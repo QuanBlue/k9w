@@ -91,7 +91,7 @@ function setup(
     exec?: boolean;
     armed?: boolean;
     debugSpec?: DebugLaunch;
-    debugFeatures?: { enabled: boolean; node: boolean; images: string[]; customImages: boolean; profiles: ("general" | "baseline" | "restricted" | "netadmin" | "sysadmin")[] };
+    debugFeatures?: { enabled: boolean; node: boolean; images: { image: string; description: string }[]; customImages: boolean; profiles: ("general" | "baseline" | "restricted" | "netadmin" | "sysadmin")[] };
   } = {},
 ) {
   const [path, query] = url.split("?");
@@ -386,7 +386,7 @@ describe("ShellView full coverage", () => {
     const debugFeatures = {
       enabled: true,
       node: true,
-      images: ["busybox:1.36"],
+      images: [{ image: "busybox:1.36", description: "basic shell tools" }],
       customImages: false,
       profiles: ["general" as const],
     };
@@ -447,7 +447,7 @@ describe("ShellView full coverage", () => {
     const debugFeatures = {
       enabled: true,
       node: true,
-      images: ["busybox:1.36"],
+      images: [{ image: "busybox:1.36", description: "basic shell tools" }],
       customImages: false,
       profiles: ["general" as const],
     };

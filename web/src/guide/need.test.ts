@@ -12,7 +12,7 @@ const ON: Features = {
   portForward: true,
   ai: true,
   rightsizing: true,
-  debug: { enabled: true, node: true, images: ["busybox:1.36"], customImages: false, profiles: ["general", "baseline", "restricted", "netadmin"] },
+  debug: { enabled: true, node: true, images: [{ image: "busybox:1.36", description: "basic shell tools" }], customImages: false, profiles: ["general", "baseline", "restricted", "netadmin"] },
 };
 const OFF: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false, ai: false, rightsizing: false };
 

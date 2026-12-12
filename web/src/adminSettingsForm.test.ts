@@ -335,13 +335,29 @@ describe("router leave guard", () => {
   });
 
   it("groups and validates the Debug settings section", async () => {
-    const { debugImageListProblem, debugNamespaceProblem, durationProblem, groupsOf, GROUP_TITLES } = await import("./adminSettings");
+    const {
+      debugImageListProblem,
+      debugImageRowsProblems,
+      debugNamespaceProblem,
+      durationProblem,
+      groupsOf,
+      GROUP_TITLES,
+      normalize,
+      parseDebugImages,
+      sameValue,
+      showValue,
+    } = await import("./adminSettings");
+    const { MAX_DEBUG_IMAGE_DESC_LEN, MAX_DEBUG_IMAGES, normalizeImageRef } = await import("./imageRef");
     expect(GROUP_TITLES.debug).toBe("Debug");
 
+    const defaultImgs = JSON.stringify([
+      { image: "busybox:1.36", description: "basic shell tools" },
+      { image: "alpine:3.21", description: "apk package manager" },
+    ]);
     const dbgSettings: SettingInfo[] = [
       { key: "feature-exec", group: "features", kind: "bool", value: "true", default: "false", source: "web", confirm: false, help: "" },
       { key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
-      { key: "debug-images", group: "debug", kind: "list", value: "busybox:1.36,alpine:3.21", default: "busybox:1.36", source: "default", confirm: false, help: "" },
+      { key: "debug-images", group: "debug", kind: "json-list", value: defaultImgs, default: defaultImgs, source: "default", confirm: false, help: "" },
       { key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
       { key: "listen", group: "network", kind: "string", value: ":8080", default: ":8080", source: "default", confirm: true, help: "" },
     ];
@@ -351,9 +367,57 @@ describe("router leave guard", () => {
       ["network", ["listen"]],
     ]);
 
+    // Normalisation, order sensitivity, and human summary for json-list
+    expect(normalizeImageRef("busybox:1.36")).toBe("docker.io/library/busybox:1.36");
+    expect(normalizeImageRef("index.docker.io/library/busybox:1.36")).toBe("docker.io/library/busybox:1.36");
+    expect(normalizeImageRef("busybox")).toBe("docker.io/library/busybox:latest");
+    expect(parseDebugImages("busybox:1.36, alpine:3.21")).toEqual([
+      { image: "busybox:1.36", description: "" },
+      { image: "alpine:3.21", description: "" },
+    ]);
+    const reordered = JSON.stringify([
+      { image: "alpine:3.21", description: "apk package manager" },
+      { image: "busybox:1.36", description: "basic shell tools" },
+    ]);
+    expect(sameValue("json-list", defaultImgs, reordered)).toBe(false);
+    expect(
+      sameValue(
+        "json-list",
+        defaultImgs,
+        JSON.stringify([
+          { image: " busybox:1.36 ", description: " basic shell tools " },
+          { image: "alpine:3.21", description: "apk package manager" },
+        ]),
+      ),
+    ).toBe(true);
+    expect(normalize("json-list", '[{"image":" busybox:1.36 ","description":" tools "}]')).toBe(
+      '[{"image":"busybox:1.36","description":"tools"}]',
+    );
+    expect(showValue("json-list", defaultImgs)).toBe("busybox:1.36 (basic shell tools), alpine:3.21 (apk package manager)");
+    expect(showValue("json-list", "[]")).toBe("(empty)");
+
+    // Validation: legacy comma list, JSON list, duplicates (normalised), descriptions, 32-row limit
     expect(debugImageListProblem("busybox:1.36, nicolaka/netshoot:v0.13, alpine:3.21")).toBe("");
+    expect(debugImageListProblem(defaultImgs)).toBe("");
     expect(debugImageListProblem("busybox:1.36, bad image")).toContain("spaces");
     expect(debugImageListProblem("UPPER/img:1")).toContain("invalid image reference");
+    expect(
+      debugImageListProblem(
+        JSON.stringify([
+          { image: "busybox:1.36", description: "a" },
+          { image: "docker.io/library/busybox:1.36", description: "b" },
+        ]),
+      ),
+    ).toContain("duplicate image");
+    expect(
+      debugImageListProblem(JSON.stringify([{ image: "busybox:1.36", description: "x".repeat(MAX_DEBUG_IMAGE_DESC_LEN + 1) }])),
+    ).toContain("at most 80");
+    expect(
+      debugImageListProblem(JSON.stringify([{ image: "busybox:1.36", description: "bad\nline" }])),
+    ).toContain("printable");
+    const over33 = Array.from({ length: MAX_DEBUG_IMAGES + 1 }, (_, i) => ({ image: `reg.local/img:${i}`, description: "" }));
+    expect(debugImageRowsProblems(over33).list).toContain("at most 32");
+
     expect(debugNamespaceProblem("default")).toBe("");
     expect(debugNamespaceProblem("")).toContain("required");
     expect(debugNamespaceProblem("Bad_NS")).toContain("lowercase");

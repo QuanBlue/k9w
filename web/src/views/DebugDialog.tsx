@@ -11,6 +11,7 @@ import type { PodLike } from "../containers";
 import {
   buildDebugMsg,
   debugFormError,
+  debugImageLabel,
   defaultTargetContainer,
   podContainers,
   type DebugTarget,
@@ -46,7 +47,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
     props.features.profiles.includes("general") ? "general" : (props.features.profiles[0] ?? "general");
 
   const [mode, setMode] = createSignal<DebugMode>(isNode ? "node" : "ephemeral");
-  const [image, setImage] = createSignal(props.features.images[0] ?? "");
+  const [image, setImage] = createSignal(props.features.images[0]?.image ?? "");
   const [profile, setProfile] = createSignal<DebugProfile>(defaultProfile());
   const [command, setCommand] = createSignal("sh");
 
@@ -108,6 +109,12 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
       ? `Debug node ${props.target.name}`
       : `Debug pod ${props.target.ns ? props.target.ns + "/" : ""}${props.target.name}`;
 
+  const imageOptions = () =>
+    props.features.images.map((entry) => ({
+      value: entry.image,
+      label: debugImageLabel(entry),
+    }));
+
   const targetOptions = () => [
     ...(containers() ?? []).map((c) => ({
       value: c.name,
@@ -167,7 +174,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                     if (isNode) firstFocus = el;
                   }}
                   value={image()}
-                  options={props.features.images}
+                  options={imageOptions()}
                   onChange={setImage}
                 />
               </Show>
@@ -178,7 +185,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
               caret
               placeholder="e.g. busybox:1.36"
               value={image()}
-              options={props.features.images}
+              options={imageOptions()}
               onInput={setImage}
               onPick={setImage}
             />
@@ -284,7 +291,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                               value={setImages()[c.name] ?? ""}
                               options={[
                                 { value: "", label: `(keep ${c.image || "current"})` },
-                                ...props.features.images.map((img) => ({ value: img, label: img })),
+                                ...imageOptions(),
                               ]}
                               onChange={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
                             />
@@ -295,7 +302,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                             caret
                             placeholder={c.image ? `keep ${c.image}` : "keep current"}
                             value={setImages()[c.name] ?? ""}
-                            options={props.features.images}
+                            options={imageOptions()}
                             onInput={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
                             onPick={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
                           />

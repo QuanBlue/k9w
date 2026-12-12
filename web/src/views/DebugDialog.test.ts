@@ -3,6 +3,7 @@ import type { DebugFeatures } from "../api";
 import {
   buildDebugMsg,
   debugFormError,
+  debugImageLabel,
   debugImageProblem,
   defaultTargetContainer,
   podContainers,
@@ -24,7 +25,11 @@ import DebugDialog from "./DebugDialog";
 const BASE_FEATURES: DebugFeatures = {
   enabled: true,
   node: false,
-  images: ["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"],
+  images: [
+    { image: "busybox:1.36", description: "basic shell tools" },
+    { image: "nicolaka/netshoot:v0.13", description: "network troubleshooting" },
+    { image: "alpine:3.21", description: "" },
+  ],
   customImages: false,
   profiles: ["general", "baseline", "restricted", "netadmin"],
 };
@@ -97,6 +102,9 @@ describe("debug pure helpers", () => {
     expect(debugImageProblem("busybox@sha256:short")).toContain("digest");
     expect(debugImageProblem("/leading/slash")).toContain("invalid");
     expect(debugImageProblem("UPPER/case")).toContain("invalid");
+
+    expect(debugImageLabel({ image: "busybox:1.36", description: "basic shell tools" })).toBe("busybox:1.36 — basic shell tools");
+    expect(debugImageLabel({ image: "alpine:3.21", description: "" })).toBe("alpine:3.21");
   });
 
   it("extracts pod containers and chooses default Target container", () => {
@@ -249,9 +257,18 @@ describe("DebugDialog", () => {
     expect(textOf(root)).toContain("Debug pod prod/api-0");
     expect(textOf(root)).toContain("stays in the pod until the pod is replaced");
     expect(byId(root, "dbg-mode")?.props["data-value"]).toBe("ephemeral");
-    // Allowlist-only -> Select button, not free-text input
-    expect(byId(root, "dbg-image")?.tag).toBe("button");
-    expect(byId(root, "dbg-image")?.props["data-value"]).toBe("busybox:1.36");
+    // Allowlist-only -> Select button showing "image — description" for the default first image
+    const imgBtn = byId(root, "dbg-image")!;
+    expect(imgBtn.tag).toBe("button");
+    expect(imgBtn.props["data-value"]).toBe("busybox:1.36");
+    expect(textOf(imgBtn)).toContain("busybox:1.36 — basic shell tools");
+    // Opening image dropdown shows descriptions when present and plain image when empty
+    imgBtn.props.onClick({ detail: 1 });
+    const imgOptTexts = findAll(root, "li").map((li) => textOf(li));
+    expect(imgOptTexts.some((t) => t.includes("busybox:1.36 — basic shell tools"))).toBe(true);
+    expect(imgOptTexts.some((t) => t.includes("nicolaka/netshoot:v0.13 — network troubleshooting"))).toBe(true);
+    expect(imgOptTexts.some((t) => t.includes("alpine:3.21") && !t.includes("alpine:3.21 —"))).toBe(true);
+    findAll(root, "li").find((li) => li.props["data-value"] === "busybox:1.36")!.props.onClick({ preventDefault() {} });
     // Default target container = first running ("web")
     expect(byId(root, "dbg-target")?.props["data-value"]).toBe("web");
     // Profile list does NOT contain sysadmin
@@ -293,9 +310,14 @@ describe("DebugDialog", () => {
     );
     await flush();
 
-    // Free text Combobox renders an <input>
+    // Free text Combobox renders an <input> and its suggestions include "image — description"
     const imgInput = byId(root, "dbg-image")!;
     expect(imgInput.tag).toBe("input");
+    imgInput.props.onClick();
+    expect(findAll(root, "li").some((li) => textOf(li).includes("nicolaka/netshoot:v0.13 — network troubleshooting"))).toBe(true);
+    // Picking a suggestion populates only the image ref
+    findAll(root, "li").find((li) => li.props["data-value"] === "nicolaka/netshoot:v0.13")!.props.onClick({ preventDefault() {} });
+    expect(imgInput.props.value).toBe("nicolaka/netshoot:v0.13");
     imgInput.props.onInput({ currentTarget: { value: "registry.internal/dbg:2" } });
 
     // Target defaults to "(none)" when no container is running
@@ -369,8 +391,10 @@ describe("DebugDialog", () => {
     pickSelect(root, "dbg-replace-c", "app");
     expect(byId(root, "dbg-replace-cmd")?.props.value).toBe("sleep infinity");
     pickSelect(root, "dbg-attach", "app");
-    // Set image override for sidecar
-    pickSelect(root, "dbg-img-sidecar", "alpine:3.21");
+    // Set image override for sidecar also shows "image — description"
+    byId(root, "dbg-img-sidecar")!.props.onClick({ detail: 1 });
+    expect(findAll(root, "li").some((li) => textOf(li).includes("busybox:1.36 — basic shell tools"))).toBe(true);
+    findAll(root, "li").find((li) => li.props["data-value"] === "alpine:3.21")!.props.onClick({ preventDefault() {} });
 
     findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
     expect(onStart).toHaveBeenCalledWith({

@@ -38,6 +38,7 @@ import type { Binding, KeyCtx } from "../keys";
 import { DialogBox, Hints } from "../components/MenuBox";
 import { useEnv } from "./env";
 import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
+import { DebugImagesField, DebugImagesReadOnly } from "./DebugImagesField";
 import type { SettingsStore } from "./settingsStore";
 
 const TITLES: Record<SectionId, string> = { security: "Security", server: "Server", backup: "Backup" };
@@ -617,7 +618,7 @@ export function SettingsSection(props: {
                       role="group"
                       aria-labelledby={`${rowId(s.key)}-name`}
                       aria-selected={i() === sel() ? true : undefined}
-                      classList={{ "set-sel": i() === sel(), "set-dirty": dirty(s) }}
+                      classList={{ "set-sel": i() === sel(), "set-dirty": dirty(s), "set-row-block": s.kind === "json-list" }}
                       onClick={(e) => {
                         setSel(i());
                         if (!(e.target as HTMLElement).closest("input, button, [data-menu], [data-popup], .k-cmb")) focusList();
@@ -672,7 +673,7 @@ export function SettingsSection(props: {
                               <span> · {s.readOnlyReason}</span>
                             </Show>
                           </span>
-                          <Show when={problem()}>
+                          <Show when={problem() && s.kind !== "json-list"}>
                             <span class="set-problem" role="alert">
                               {problem()}
                             </span>
@@ -683,19 +684,38 @@ export function SettingsSection(props: {
                         when={!rowReadOnly(s)}
                         fallback={
                           <span class="set-edit">
-                            <span
-                              class="set-value"
-                              classList={{
-                                "set-val-on": s.kind === "bool" && showValue(s.kind, s.value) === "on",
-                                "set-val-off": s.kind === "bool" && showValue(s.kind, s.value) === "off",
-                              }}
+                            <Show
+                              when={s.kind !== "json-list"}
+                              fallback={<DebugImagesReadOnly value={s.value} />}
                             >
-                              {s.kind === "secret" ? (s.set ? "set" : "not set") : showValue(s.kind, s.value)}
-                            </span>
+                              <span
+                                class="set-value"
+                                classList={{
+                                  "set-val-on": s.kind === "bool" && showValue(s.kind, s.value) === "on",
+                                  "set-val-off": s.kind === "bool" && showValue(s.kind, s.value) === "off",
+                                }}
+                              >
+                                {s.kind === "secret" ? (s.set ? "set" : "not set") : showValue(s.kind, s.value)}
+                              </span>
+                            </Show>
                           </span>
                         }
                       >
                       <span class="set-edit">
+                        <Show
+                          when={s.kind !== "json-list"}
+                          fallback={
+                            <DebugImagesField
+                              id={inputId(s.key)}
+                              value={valueOf(s)}
+                              disabled={reset()}
+                              describedBy={helpId}
+                              onChange={(v) => st.edit(s, v)}
+                              onFocus={selectRow}
+                              onDone={focusList}
+                            />
+                          }
+                        >
                         <Show
                           when={s.kind !== "bool"}
                           fallback={
@@ -889,6 +909,7 @@ export function SettingsSection(props: {
                               onDone={focusList}
                             />
                           </Show>
+                        </Show>
                         </Show>
                       </span>
                         <span class="set-act">

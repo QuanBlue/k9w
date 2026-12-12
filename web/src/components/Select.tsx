@@ -263,7 +263,7 @@ export function Select(props: SelectProps): JSX.Element {
 export type ComboboxProps = Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "value" | "list" | "role" | "onInput"> & {
   value: string;
   /** The suggestions; the list shows those holding the typed text. */
-  options: readonly string[];
+  options: readonly OptIn[];
   onInput: (value: string) => void;
   /** An option was taken from the list (the field's value is not set by itself). */
   onPick: (value: string) => void;

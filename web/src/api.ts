@@ -23,10 +23,15 @@ export const featuresOf = (me: Me): Features => featuresFor(me.clusterId ?? DEFA
 
 export type DebugProfile = "general" | "baseline" | "restricted" | "netadmin" | "sysadmin";
 
+export interface DebugImage {
+  image: string;
+  description: string;
+}
+
 export interface DebugFeatures {
   enabled: boolean;
   node: boolean;
-  images: string[];
+  images: DebugImage[];
   customImages: boolean;
   profiles: DebugProfile[];
 }
@@ -977,8 +982,9 @@ export function listActivity(q: { before?: string; limit?: number } = {}, o: { b
 export type SettingGroup = "features" | "debug" | "sessions" | "access" | "network" | "backup";
 /** helm: in a cluster, set by the chart's values (Admin > Backup). */
 export type SettingSource = "default" | "env" | "flag" | "web" | "helm";
-/** secret: write-only (the object storage's secret access key); the server only says whether it is set. */
-export type SettingKind = "bool" | "duration" | "string" | "list" | "secret";
+/** secret: write-only (the object storage's secret access key); the server only says whether it is set.
+ * json-list: structured JSON array setting (e.g. debug-images). */
+export type SettingKind = "bool" | "duration" | "string" | "list" | "json-list" | "secret";
 
 export interface SettingInfo {
   key: string;

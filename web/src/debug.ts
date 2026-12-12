@@ -2,13 +2,19 @@
 // OCI image reference validation, pod container inspection, and DebugMsg building.
 // Imported only by the lazy DebugDialog chunk, keeping it out of the initial bundle.
 
-import type { DebugFeatures, DebugProfile } from "./api";
+import type { DebugFeatures, DebugImage, DebugProfile } from "./api";
 import type { PodLike } from "./containers";
 import { debugImageProblem } from "./imageRef";
 import type { DebugCopyOpts, DebugMode } from "./ws/protocol";
 import type { DebugLaunch } from "./writes";
 
 export { debugImageProblem };
+
+/** Formats a debug allowlist entry for dropdown labels ("image — description", or just "image"). */
+export function debugImageLabel(entry: DebugImage): string {
+  const desc = entry.description.trim();
+  return desc ? `${entry.image} — ${desc}` : entry.image;
+}
 
 export interface DebugTarget {
   kind: "pod" | "node";
@@ -109,10 +115,11 @@ export function debugFormError(f: DebugFormState): string {
   if (f.features.profiles.length === 0) return "no debug profiles are available";
   if (!f.features.profiles.includes(f.profile)) return `profile "${f.profile}" is not allowed`;
 
+  const allowed = f.features.images.map((x) => x.image);
   const img = f.image.trim();
   if (!f.features.customImages) {
-    if (f.features.images.length === 0) return "no debug images are configured by the administrator";
-    if (!f.features.images.includes(img)) return "choose an image from the allowlist";
+    if (allowed.length === 0) return "no debug images are configured by the administrator";
+    if (!allowed.includes(img)) return "choose an image from the allowlist";
   } else {
     const imgErr = debugImageProblem(img);
     if (imgErr) return `image: ${imgErr}`;
@@ -126,7 +133,7 @@ export function debugFormError(f: DebugFormState): string {
       const v = raw.trim();
       if (!v) continue;
       if (!f.features.customImages) {
-        if (!f.features.images.includes(v)) return `${name}: choose an image from the allowlist`;
+        if (!allowed.includes(v)) return `${name}: choose an image from the allowlist`;
       } else {
         const err = debugImageProblem(v);
         if (err) return `${name}: ${err}`;

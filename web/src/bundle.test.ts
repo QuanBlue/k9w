@@ -64,6 +64,7 @@ describe("the initial bundle", () => {
     "views/AuditView.tsx",
     "views/SettingsView.tsx",
     "views/SettingFields.tsx",
+    "views/DebugImagesField.tsx",
     "views/ClustersView.tsx",
     "views/RulesView.tsx",
     "views/StatsView.tsx",

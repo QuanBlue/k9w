@@ -1,9 +1,9 @@
 // The Security and Server sections: which settings each shows, what an edit changes,
 // what to send, and what the server's refusals mean. Pure.
 
-import { ApiError, type SettingGroup, type SettingInfo, type SettingKind } from "./api";
+import { ApiError, type DebugImage, type SettingGroup, type SettingInfo, type SettingKind } from "./api";
 import { nsProblem } from "./access";
-import { debugImageProblem } from "./imageRef";
+import { debugImageDescriptionProblem, debugImageProblem, MAX_DEBUG_IMAGES, normalizeImageRef } from "./imageRef";
 
 export type SettingsSection = "security" | "server" | "backup";
 
@@ -26,7 +26,7 @@ export const GROUP_TITLES: Record<SettingGroup, string> = {
 /** Edits by key: a new value, or null to remove the web override. A key with no edit is unchanged. */
 export type Edits = Readonly<Record<string, string | null>>;
 
-/** The form of a value that is compared and sent: lists without blanks, bools as true/false. */
+/** The form of a value that is compared and sent: lists without blanks, bools as true/false, json-list canonical JSON. */
 export function normalize(kind: SettingKind, v: string): string {
   const t = v.trim();
   switch (kind) {
@@ -36,6 +36,13 @@ export function normalize(kind: SettingKind, v: string): string {
         .map((x) => x.trim())
         .filter(Boolean)
         .join(",");
+    case "json-list": {
+      const parsed = tryParseDebugImages(t);
+      if (!parsed.ok) return t;
+      return JSON.stringify(
+        parsed.rows.map((r) => ({ image: r.image.trim(), description: r.description.trim() })),
+      );
+    }
     case "bool":
       return /^(true|1|t|yes|on)$/i.test(t) ? "true" : "false";
     default:
@@ -108,6 +115,17 @@ export const needsConfirm = (cs: readonly Change[]): boolean => cs.some((c) => c
 export function showValue(kind: SettingKind, v: string): string {
   if (kind === "secret") return v === "" ? "(not set)" : "••••••••";
   if (kind === "bool") return normalize(kind, v) === "true" ? "on" : "off";
+  if (kind === "json-list") {
+    const rows = parseDebugImages(v);
+    if (rows.length === 0) return "(empty)";
+    return rows
+      .map((r) => {
+        const img = r.image.trim();
+        const desc = r.description.trim();
+        return desc ? `${img} (${desc})` : img;
+      })
+      .join(", ");
+  }
   if (kind === "duration") {
     const t = parseDuration(v);
     if (t !== null && Number.isInteger(t)) return humanDuration(t);
@@ -372,11 +390,84 @@ export function cidrListProblem(v: string): string {
   return "";
 }
 
-/** The first bad entry of a comma-separated debug image allowlist, or "". */
+export interface DebugImageRowProblem {
+  image: string;
+  description: string;
+}
+
+function tryParseDebugImages(raw: string): { ok: true; rows: DebugImage[] } | { ok: false; error: string } {
+  const t = raw.trim();
+  if (t === "") return { ok: true, rows: [] };
+  if (t.startsWith("[") && (t.endsWith("]") || /[{}\"]/.test(t))) {
+    try {
+      const parsed: unknown = JSON.parse(t);
+      if (!Array.isArray(parsed)) return { ok: false, error: "expected a JSON list of images" };
+      const rows: DebugImage[] = [];
+      for (const item of parsed) {
+        if (typeof item === "string") {
+          rows.push({ image: item, description: "" });
+        } else if (item && typeof item === "object" && !Array.isArray(item)) {
+          const obj = item as Record<string, unknown>;
+          rows.push({
+            image: typeof obj.image === "string" ? obj.image : "",
+            description: typeof obj.description === "string" ? obj.description : "",
+          });
+        } else {
+          return { ok: false, error: "each image entry must be an object or string" };
+        }
+      }
+      return { ok: true, rows };
+    } catch {
+      return { ok: false, error: "invalid debug images JSON list" };
+    }
+  }
+  // Legacy comma-separated list of OCI image references (empty descriptions).
+  const rows = t
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((image) => ({ image, description: "" }));
+  return { ok: true, rows };
+}
+
+/** Parses a debug-images setting value (JSON array or legacy comma list) into structured rows. */
+export function parseDebugImages(raw: string): DebugImage[] {
+  const r = tryParseDebugImages(raw);
+  return r.ok ? r.rows : [];
+}
+
+/** Encodes draft debug image rows without trimming so inputs do not shift under the cursor while typing. */
+export function serializeDebugImages(rows: readonly DebugImage[]): string {
+  return JSON.stringify(rows.map((r) => ({ image: r.image, description: r.description })));
+}
+
+/** Per-row and list-level validation for debug-images (max 32 rows, valid OCI refs, no duplicates after docker.io/library/ normalisation, printable <= 80 char descriptions). */
+export function debugImageRowsProblems(rows: readonly DebugImage[]): { list: string; rows: DebugImageRowProblem[] } {
+  const list = rows.length > MAX_DEBUG_IMAGES ? `at most ${MAX_DEBUG_IMAGES} images are allowed` : "";
+  const seen = new Set<string>();
+  const rowProbs: DebugImageRowProblem[] = rows.map((r) => {
+    let image = debugImageProblem(r.image);
+    if (!image) {
+      const norm = normalizeImageRef(r.image);
+      if (norm && seen.has(norm)) image = "duplicate image";
+      else if (norm) seen.add(norm);
+    }
+    const description = debugImageDescriptionProblem(r.description);
+    return { image, description };
+  });
+  return { list, rows: rowProbs };
+}
+
+/** First validation problem of a debug-images setting value (JSON list or legacy comma list), or "". */
 export function debugImageListProblem(v: string): string {
-  for (const e of parseList(v)) {
-    const p = debugImageProblem(e);
-    if (p) return `"${e}": ${p}`;
+  const parsed = tryParseDebugImages(v);
+  if (!parsed.ok) return parsed.error;
+  const { list, rows } = debugImageRowsProblems(parsed.rows);
+  if (list) return list;
+  for (let i = 0; i < rows.length; i++) {
+    const p = rows[i]!;
+    if (p.image) return `row ${i + 1}: ${p.image}`;
+    if (p.description) return `row ${i + 1} description: ${p.description}`;
   }
   return "";
 }

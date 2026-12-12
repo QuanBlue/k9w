@@ -1712,11 +1712,16 @@ describe("SettingsSection: the last rows", () => {
     dispose();
   });
 
-  it("renders the Debug section with all 7 settings, validates images/namespace/TTL, and supports Save/Discard", async () => {
+  it("renders the Debug section with all 7 settings, structured debug-images row editor (add/remove/reorder/validate), and Save/Discard", async () => {
     const { env, flash, view } = makeEnv(["k9w:super-admin"]);
+    const defaultImgs = JSON.stringify([
+      { image: "busybox:1.36", description: "basic shell tools" },
+      { image: "nicolaka/netshoot:v0.13", description: "network troubleshooting" },
+      { image: "alpine:3.21", description: "apk package manager" },
+    ]);
     const debugSettings: SettingInfo[] = [
       setting({ key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", help: "Ephemeral and copy pod debug." }),
-      setting({ key: "debug-images", group: "debug", kind: "list", value: "busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21", default: "busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21", help: "Allowed debug images." }),
+      setting({ key: "debug-images", group: "debug", kind: "json-list", value: defaultImgs, default: defaultImgs, help: "Allowed debug images." }),
       setting({ key: "debug-custom-images", group: "debug", kind: "bool", value: "false", default: "false", help: "Allow typed images." }),
       setting({ key: "debug-sysadmin-profile", group: "debug", kind: "bool", value: "false", default: "false", help: "Offer privileged sysadmin profile." }),
       setting({ key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", help: "Node debug (admin only)." }),
@@ -1748,17 +1753,54 @@ describe("SettingsSection: the last rows", () => {
       expect(findAll(root, "div").some((d) => d.props.id === `set-row-${s.key}`)).toBe(true);
     }
 
-    // images uses the comma-separated list input editor and validates OCI refs
-    const imgInput = findAll(root, "input").find((i) => i.props.id === "set-in-debug-images")!;
-    expect(imgInput.props.placeholder).toBe("comma-separated");
-    imgInput.props.onInput({ currentTarget: { value: "busybox:1.36, bad image" } });
-    expect(textOf(root)).toContain("cannot contain spaces");
+    const rowInputs = () => findAll(root, "input").filter((i) => String(i.props.class ?? "").includes("dbg-img-ref"));
+    const descInputs = () => findAll(root, "input").filter((i) => String(i.props.class ?? "").includes("dbg-img-desc"));
+    const upBtns = () => findAll(root, "button").filter((b) => String(b.props.class ?? "").includes("dbg-img-up"));
+    const downBtns = () => findAll(root, "button").filter((b) => String(b.props.class ?? "").includes("dbg-img-down"));
+    const delBtns = () => findAll(root, "button").filter((b) => String(b.props.class ?? "").includes("dbg-img-del"));
+    const addBtn = () => findAll(root, "button").find((b) => String(b.props.class ?? "").includes("dbg-img-add"))!;
 
-    // Save via key action is blocked while an inline validation problem exists
+    // Initial 3 structured rows render with images and descriptions; first row marked default
+    expect(rowInputs().map((i) => i.props.value)).toEqual(["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"]);
+    expect(descInputs().map((i) => i.props.value)).toEqual(["basic shell tools", "network troubleshooting", "apk package manager"]);
+    expect(upBtns()[0]!.props.disabled).toBe(true);
+    expect(downBtns()[2]!.props.disabled).toBe(true);
+
+    // Add a row -> starts empty and triggers inline validation
+    addBtn().props.onClick({ stopPropagation() {} });
+    expect(rowInputs()).toHaveLength(4);
+    expect(textOf(root)).toContain("an image reference is required");
+
+    // Duplicate after docker.io/library/ normalisation is flagged inline and blocks Save
+    rowInputs()[3]!.props.onInput({ currentTarget: { value: "docker.io/library/busybox:1.36" } });
+    expect(textOf(root)).toContain("duplicate image");
     view().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
     await vi.advanceTimersByTimeAsync(10);
     expect(st.summary()).toBeNull();
     expect(flash).toHaveBeenCalledWith(expect.stringContaining("debug-images"), "err");
+
+    // Invalid spaces in image and overly long description also show inline problems
+    rowInputs()[3]!.props.onInput({ currentTarget: { value: "bad image" } });
+    expect(textOf(root)).toContain("cannot contain spaces");
+    rowInputs()[3]!.props.onInput({ currentTarget: { value: "registry.local/tools:1" } });
+    descInputs()[3]!.props.onInput({ currentTarget: { value: "x".repeat(81) } });
+    expect(textOf(root)).toContain("at most 80");
+    descInputs()[3]!.props.onInput({ currentTarget: { value: "internal net tools" } });
+
+    // Reorder: move row 1 ("nicolaka/netshoot:v0.13") up to become row 0 (new default), then remove row 2 ("alpine:3.21")
+    upBtns()[1]!.props.onClick({ stopPropagation() {} });
+    expect(rowInputs().map((i) => i.props.value)).toEqual([
+      "nicolaka/netshoot:v0.13",
+      "busybox:1.36",
+      "alpine:3.21",
+      "registry.local/tools:1",
+    ]);
+    delBtns()[2]!.props.onClick({ stopPropagation() {} });
+    expect(rowInputs().map((i) => i.props.value)).toEqual([
+      "nicolaka/netshoot:v0.13",
+      "busybox:1.36",
+      "registry.local/tools:1",
+    ]);
 
     // Bad namespace and below-min TTL also trigger inline validation
     st.edit(debugSettings[5]!, "Bad_NS");
@@ -1766,18 +1808,60 @@ describe("SettingsSection: the last rows", () => {
     st.edit(debugSettings[6]!, "4m0s");
     expect(textOf(root)).toContain("between 5 min and 24 h");
 
-    // Fix values -> Save opens summary, Discard clears all edits
-    st.edit(debugSettings[1]!, "busybox:1.36, registry.local/tools:1");
+    // Fix values -> Save opens summary with structured payload, Discard clears all edits
     st.edit(debugSettings[5]!, "kube-debug");
     st.edit(debugSettings[6]!, "2h0m0s");
     expect(st.changes()).toHaveLength(3);
+    expect(st.changes().find((c) => c.key === "debug-images")?.to).toBe(
+      JSON.stringify([
+        { image: "nicolaka/netshoot:v0.13", description: "network troubleshooting" },
+        { image: "busybox:1.36", description: "basic shell tools" },
+        { image: "registry.local/tools:1", description: "internal net tools" },
+      ]),
+    );
     view().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
     await vi.advanceTimersByTimeAsync(10);
     expect(st.summary()).not.toBeNull();
     st.cancelSummary();
     view().act({ action: "settingDiscard" } as Binding, {} as KeyboardEvent);
     expect(st.changes()).toHaveLength(0);
+    expect(rowInputs().map((i) => i.props.value)).toEqual(["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"]);
 
+    dispose();
+  });
+
+  it("renders read-only debug-images list with descriptions when settings are managed", async () => {
+    const { env } = makeEnv(["k9w:super-admin"]);
+    const imgs = JSON.stringify([
+      { image: "busybox:1.36", description: "basic shell tools" },
+      { image: "alpine:3.21", description: "" },
+    ]);
+    h.getSettings.mockResolvedValueOnce({
+      settings: [setting({ key: "debug-images", group: "debug", kind: "json-list", value: imgs, default: imgs, help: "Allowed debug images." })],
+      restartedAt: "t1",
+      file: "",
+      pending: null,
+      readOnly: true,
+    });
+    let st!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "server" });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    expect(textOf(root)).toContain("busybox:1.36");
+    expect(textOf(root)).toContain("basic shell tools");
+    expect(textOf(root)).toContain("alpine:3.21");
+    expect(findAll(root, "input")).toHaveLength(0);
     dispose();
   });
 });

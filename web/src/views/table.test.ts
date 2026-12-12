@@ -1212,7 +1212,7 @@ describe("Debug action wiring (pods, containers, nodes)", () => {
   const dbgFeatures = {
     enabled: true,
     node: true,
-    images: ["busybox:1.36"],
+    images: [{ image: "busybox:1.36", description: "basic shell tools" }],
     customImages: false,
     profiles: ["general" as const],
   };

@@ -379,12 +379,22 @@ test(":pulses: a tile per kind with counts, keys and mouse select, Enter opens t
   // Counts follow the fixtures: pods and a deployment exist in the namespace.
   const pods = page.locator('.pt[data-tile="pods"]');
   await expect(pods.locator(".pt-title")).toContainText("Pods - ");
+  await expect(page.locator(".pt-num")).toHaveCount(0);
+  await expect(page.locator(".menu .mk-num").first()).toContainText("<0>");
   await expect.poll(async () => Number(await pods.locator(".pt-ok").innerText()), { timeout: 20_000 }).toBeGreaterThan(0);
   await expect(pods.locator(".pt-bad")).toHaveText(/^\d+$/);
   const dep = page.locator('.pt[data-tile="deployments"]');
   await expect.poll(async () => Number(await dep.locator(".pt-ok").innerText().catch(() => "0")) + Number(await dep.locator(".pt-bad").innerText().catch(() => "0")), { timeout: 20_000 }).toBeGreaterThan(0);
-  // History: the first answer is a sample, drawn as a bar.
+  // History: server history (or first live answer) is drawn as a bar with a range summary.
   await expect(pods.locator(".pt-bar").first()).toBeVisible();
+  await expect(pods.locator(".pt-span")).toContainText("last ");
+  // Time range: default 20m in frame title; t cycles ranges and clicking a range button selects it.
+  await expect(title(page)).toContainText("[20m]");
+  await page.keyboard.press("t");
+  await expect(title(page)).toContainText("[1h]");
+  await expect(page.locator('.pulses-range[data-range="1h"]')).toHaveClass(/active/);
+  await page.locator('.pulses-range[data-range="20m"]').click();
+  await expect(title(page)).toContainText("[20m]");
   // CPU and memory: a percentage, or n/a without metrics.
   await expect(page.locator('.pt[data-tile="cpu"] .pt-counts')).toHaveText(/^(n\/a|\d+%)$/);
   // Every kind answered: none is in error (eight subscriptions plus the header's fit the connection limit).
@@ -409,18 +419,23 @@ test(":pulses: a tile per kind with counts, keys and mouse select, Enter opens t
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
   await expect(page.locator('.pt[data-tile="pods"]')).toHaveClass(/pt-sel/); // the selection is remembered
 
-  // A digit opens its tile at once, a double click too.
-  await page.keyboard.press("0");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/deployments$`));
-  await page.keyboard.press("Escape");
+  // Double click opens a tile (including CPU -> nodes); digits switch namespace favourites (0 = all).
   await page.locator('.pt[data-tile="events"]').dblclick();
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/events$`));
   await page.keyboard.press("Escape");
-  await page.keyboard.press("8");
+  await page.locator('.pt[data-tile="cpu"]').dblclick();
   await expect(page).toHaveURL(/\/ns\/_\/nodes$/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
+  await page.keyboard.press("0");
+  await expect(page).toHaveURL(/\/ns\/_all\/pulses$/);
+  await expect(title(page)).toContainText("Pulses(all)");
+  await page.keyboard.press("1");
+  await expect(page).toHaveURL(/\/ns\/default\/pulses$/);
+  await command(page, `pulses ${NS}`);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pulses$`));
 
   // The subscriptions end with the view.
-  await command(page, "pulses");
   await expect(tiles).toHaveCount(10);
   w.sent.length = 0;
   await command(page, "pods");

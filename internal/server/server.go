@@ -27,6 +27,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/overview"
 	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/protect"
+	"github.com/QuanBlue/k9w/internal/pulses"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -192,6 +193,8 @@ type Options struct {
 	PortForwards *portforward.Records
 	// History records and serves how objects changed; nil turns it off.
 	History *history.Recorder
+	// Pulses holds the in-memory health count and cluster usage history for :pulses.
+	Pulses *pulses.Store
 }
 
 // Server holds the HTTP handler and its dependencies.
@@ -227,6 +230,8 @@ type Server struct {
 	accounts             func(ctx context.Context, name string) (Account, error)
 	diag                 *diag.Cache
 	overview             *diag.Shared[*overview.Report]
+	pulses               *pulses.Store
+	pulsesAccess         *diag.Shared[*pulsesAccess]
 	// adminWarnings are problems of k9w itself the diagnostic shows to
 	// administrators (Options.AdminWarnings).
 	adminWarnings func() []diag.Finding
@@ -334,6 +339,8 @@ func New(o Options) (*Server, error) {
 		protect:              protect.ForConfig(o.Config).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:                 diag.NewCache(diagTTL, 8, 512),
 		overview:             diag.NewShared[*overview.Report](overviewTTL, 8, 512),
+		pulses:               o.Pulses,
+		pulsesAccess:         diag.NewShared[*pulsesAccess](pulsesAccessTTL, 16, 512),
 		adminWarnings:        o.AdminWarnings,
 		security:             o.Security,
 		securityCluster:      o.SecurityCluster,
@@ -435,6 +442,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/diag", s.api(s.handleDiag))
 	mux.Handle("/api/overview", s.api(s.handleOverview))
+	mux.Handle("/api/pulses/history", s.api(s.handlePulsesHistory))
 	mux.Handle("/api/cani", s.api(s.handleCanI))
 	mux.Handle("/api/rightsizing", s.api(s.handleRightSizing))
 	mux.Handle("/api/rightsizing/report", s.apiTimed(sizingTimeout, s.handleSizingReport))

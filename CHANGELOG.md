@@ -21,6 +21,13 @@ change flags, chart values or the API.
   Vim switch included.
 - The `logout` button sits on the right of the session countdown, on the same line.
 - A warning or an error message pops up over the bottom right corner of the content frame.
+### Added
+
+- **Pulses (`:pulses`) server-stored history & time ranges (`GET /api/pulses/history`):** k9w now samples resource health counts (all namespaces and per namespace from the same Table list, plus cluster CPU/memory) in the background for every cluster and keeps 24 hours in memory (`internal/pulses`), so Pulses charts open full instead of empty. Choose `20m`, `1h`, `6h` or `24h` with `t` or the range buttons next to `ns:`; the active range is shown in the frame title and each tile's header summary (like the header CPU/memory charts). History is filtered per user by RBAC (`SelfSubjectAccessReview` per kind/namespace, excluding protected namespaces and PVs bound to them) and falls back to live per-user subscriptions when server history is unavailable.
+
+### Changed
+
+- **Pulses (`:pulses`):** digits `0`-`9` now switch namespace favourites (`0` = all namespaces, `1` = `default`, `2`-`9` = recent namespaces) and show namespace hotkeys in the header, matching every namespaced resource list. Removed tile digit shortcuts and tile numbers; tiles stay reachable by `Tab`/`Shift-Tab`, arrows, `h`/`j`/`k`/`l`, `Enter`, and mouse click/double-click.
 
 ## [0.4.0] - 2026-12-12
 

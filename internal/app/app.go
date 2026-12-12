@@ -40,6 +40,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/protect"
+	"github.com/QuanBlue/k9w/internal/pulses"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/settings"
@@ -214,6 +215,8 @@ type App struct {
 	stats     *stats.Collector
 	// history records object changes; nil when off.
 	history *history.Recorder
+	// pulses keeps in-memory health count and cluster usage history for :pulses.
+	pulses *pulses.Store
 	// rightSizing samples the usage of containers; nil when off.
 	rightSizing     *rightsizing.Engine
 	stopRightSizing func()
@@ -819,7 +822,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	a.history = newHistory(ctx, cfg, d, factory, a.keys, log, now)
 	opts.History = a.history
-	a.hub = ws.NewHub(ws.ClusterSource(reg.FactoryFor), ws.HubOptions{Logger: log, Volumes: vs})
+	a.pulses = pulses.New(now)
+	opts.Pulses = a.pulses
+	a.hub = ws.NewHub(ws.ClusterSource(reg.FactoryFor), ws.HubOptions{
+		Logger:  log,
+		Volumes: vs,
+		OnUsage: func(cluster string, cpu, mem int64) {
+			a.pulses.RecordUsage(cluster, int(cpu), int(mem))
+		},
+	})
 	opts.Hub = a.hub
 	srv, err := server.New(opts)
 	if err != nil {
@@ -845,6 +856,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
 	reg.OnGone(func(id string) {
 		srv.CloseCluster(id)
+		a.pulses.Forget(id)
 		if a.sources != nil {
 			a.sources.Forget(id)
 		}
@@ -859,6 +871,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			id = ""
 		}
 		a.hub.RecordUsage(id, int64(cpu), int64(mem))
+		a.pulses.RecordUsage(id, cpu, mem)
 	})
 	reg.OnStateChange(func(id string, up bool) {
 		act, out := audit.ClusterDown, audit.Failure
@@ -903,7 +916,27 @@ func (a *App) StartMonitor(ctx context.Context) {
 	a.Clusters.ReadModes(ctx, 0)
 	ctx, a.monCancel = context.WithCancel(ctx)
 	a.Clusters.StartMonitor(ctx)
+	a.pulses.Start(ctx, a.pulseTargets, pulses.SamplerOptions{Logger: a.logger()})
 	a.history.Start(ctx)
+}
+
+func (a *App) pulseTargets() []pulses.ClusterTarget {
+	all := a.Clusters.Known()
+	out := make([]pulses.ClusterTarget, 0, len(all))
+	for _, c := range all {
+		id := c.ID
+		out = append(out, pulses.ClusterTarget{
+			ID: id,
+			Client: func() (pulses.TableLister, error) {
+				f, err := a.Clusters.FactoryByID(id)
+				if err != nil {
+					return nil, err
+				}
+				return f.Own()
+			},
+		})
+	}
+	return out
 }
 
 // clusterNetPolicy is the network policy of remote clusters (SSRF protection,

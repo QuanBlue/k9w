@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { addSample, bars, classifier, clearHistories, gridColumns, historyKey, historyOf, moveTile, nsChoices, SAMPLES, stepTile, Tally, TILES, usageBars } from "./pulses";
+import { addSample, bars, classifier, clearHistories, countSummary, currentPulseRange, formatSpan, gridColumns, historyKey, historyOf, mergeServerCounts, moveTile, nextPulseRange, nsChoices, SAMPLES, setCurrentPulseRange, stepTile, Tally, TILES, usageBars, usageSlots, usageSummary } from "./pulses";
 import type { Col, Row, TableFrame } from "./ws/protocol";
 
 const cols = (...names: string[]): Col[] => names.map((name) => ({ name, priority: 0 }));
@@ -118,8 +118,46 @@ describe("bars", () => {
   it("draws an empty sample as zero height without dividing by zero", () => {
     expect(bars([{ ok: 0, bad: 0 }])[0]!.total).toBe(0);
   });
-  it("keeps the newest n", () => {
+  it("keeps the newest n and represents null gaps", () => {
     expect(bars([{ ok: 1, bad: 0 }, { ok: 2, bad: 0 }, { ok: 3, bad: 0 }], 2)).toHaveLength(2);
+    expect(bars([{ ok: 2, bad: 0 }, null, { ok: 4, bad: 0 }])[1]).toMatchObject({ missing: true, total: 0 });
+  });
+});
+
+describe("ranges and summaries", () => {
+  beforeEach(clearHistories);
+  it("cycles ranges and remembers the selection", () => {
+    expect(currentPulseRange()).toBe("20m");
+    expect(nextPulseRange("20m")).toBe("1h");
+    expect(nextPulseRange("1h")).toBe("6h");
+    expect(nextPulseRange("6h")).toBe("24h");
+    expect(nextPulseRange("24h")).toBe("20m");
+    setCurrentPulseRange("6h");
+    expect(currentPulseRange()).toBe("6h");
+  });
+  it("merges server counts with live tally and converts usage slots with gaps", () => {
+    expect(mergeServerCounts(undefined, { ok: 1, bad: 0 })).toBeNull();
+    expect(mergeServerCounts([], { ok: 1, bad: 0 })).toBeNull();
+    expect(mergeServerCounts([[1, 0], null, [2, 1]], { ok: 3, bad: 0 })).toEqual([{ ok: 1, bad: 0 }, null, { ok: 3, bad: 0 }]);
+    expect(mergeServerCounts([[1, 0]], null)).toEqual([{ ok: 1, bad: 0 }]);
+    expect(usageSlots([null, 20, null, 85], 10)).toEqual([
+      { pct: 20, level: "ok" },
+      { pct: 0, level: "ok", missing: true },
+      { pct: 85, level: "warn" },
+    ]);
+    expect(usageSlots([null, null], 10)).toEqual([]);
+  });
+  it("formats spans and tile summaries", () => {
+    expect(formatSpan(30)).toBe("30s");
+    expect(formatSpan(1200)).toBe("20m");
+    expect(formatSpan(3600)).toBe("1h");
+    expect(formatSpan(5400)).toBe("1h 30m");
+    expect(countSummary([], 30)).toBe("");
+    expect(countSummary(bars([{ ok: 3, bad: 0 }, { ok: 3, bad: 0 }]), 30)).toBe("last 1m: 3 ok");
+    expect(countSummary(bars([{ ok: 2, bad: 0 }, { ok: 5, bad: 0 }]), 30)).toBe("last 1m: 2–5 ok");
+    expect(countSummary(bars([{ ok: 2, bad: 1 }, { ok: 3, bad: 2 }]), 60, "normal / warning")).toBe("last 2m: peak 2 warning");
+    expect(usageSummary([], 30)).toBe("");
+    expect(usageSummary(usageSlots([14, null, 34], 10), 60)).toBe("last 3m: low 14%, high 34%");
   });
 });
 

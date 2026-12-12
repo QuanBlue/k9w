@@ -1,6 +1,6 @@
 # Features
 
-> What k9w **v0.3.0** does: browse, operate and secure Kubernetes clusters from a browser tab.
+> What k9w **v0.4.0** does: browse, operate and secure Kubernetes clusters from a browser tab.
 
 **On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Telegram alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 

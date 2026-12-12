@@ -19,7 +19,7 @@ Helm is the only in-cluster install (the Kustomize base was removed in v0.1.4). 
 ## Helm
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.3.0 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.4.0 \
   -n k9w --create-namespace -f values.yaml
 ```
 
@@ -41,7 +41,7 @@ kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
 
 | Tag | Meaning |
 |---|---|
-| `ghcr.io/quanblue/k9w:0.3.0` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
+| `ghcr.io/quanblue/k9w:0.4.0` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
 | `ghcr.io/quanblue/k9w:edge` | Follows `master`. It moves: pin it with `image.digest`, or set `image.pullPolicy=Always` |
 
 Images are signed with cosign: [verify the image](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image).
@@ -99,6 +99,8 @@ The default policy limits ports, **not addresses**. For production use [a strict
 2. Run `helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w -f values.yaml`.
 
 > [!IMPORTANT]
+> **Upgrading to v0.4.0:** Nothing to change in the values. The assistant now answers in English unless a person picks another language in Profile > AI (Telegram groups still answer in the question's language).
+>
 > **Upgrading to v0.3.0:** `backup.objectStorage.prefix: ""` now means the root of the bucket; set `k9w/` to keep the old place. Helm values that were ignored before now apply (`alerts.publicURL`, `alerts.rateLimit`, `alerts.telegram.pollTimeout`, and the defaults in Admin > Server and Security), so check them. Without `networkPolicy.strict`, the NetworkPolicy opens the ports of `metrics.clusters` and `ai.config` by itself. People who paired Telegram get security messages about their account in the private chat; each can turn them off in `:profile`.
 >
 > **Upgrading to v0.2.0:** Move keys out of `ai.apiKeys` first (to `ai.config.providers[].apiKey`, `ai.existingSecret` or Admin > AI): the chart refuses values that still have it. `ai.metrics.prometheus` and `networkPolicy.prometheus` are deprecated but still work for the primary cluster; use `metrics.clusters.default` and `networkPolicy.metrics`. The pod does not start when Secret `k9w-settings` cannot be read. A backup made by v0.2.0 cannot be restored by an older k9w. For remote clusters with a `*.svc` metrics address, apply the cluster's RBAC YAML again.

@@ -13,7 +13,7 @@
 <a href="https://github.com/QuanBlue/k9w/actions/workflows/image.yml"><img src="https://github.com/QuanBlue/k9w/actions/workflows/image.yml/badge.svg?branch=master" alt="image workflow status"></a>
 </p>
 
-<p><a href="https://k9w.dev/"><b>Website</b></a> &nbsp;·&nbsp; <a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><b>▶ Intro video</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Features"><b>Features</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Comparison"><b>Comparison</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Installation"><b>Install</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Configuration"><b>Configure</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Keybindings"><b>Keys</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Security"><b>Security</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Releases"><b>Releases</b></a></p>
+<p><a href="https://k9w.dev/"><b>Website</b></a> &nbsp;·&nbsp; <a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><b>▶ Intro video</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Features"><b>Features</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Comparison"><b>Comparison</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Installation"><b>Install</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Configuration"><b>Configure</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup"><b>Chat Alerts</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Keybindings"><b>Keys</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Security"><b>Security</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Releases"><b>Releases</b></a></p>
 
 <a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><img src="images/video-thumb.jpg" alt="Watch the intro video: K9w: k9s in your browser, safe for your whole team" width="800"></a>
 
@@ -124,6 +124,7 @@ More: [demo and screenshots](https://github.com/QuanBlue/k9w/tree/master/docs/de
 | Change chart values, flags and environment variables | [Configuration](Configuration) |
 | Learn the keys and commands | [Keybindings](Keybindings) |
 | Set up providers, keys and limits of the assistant | [AI Assistant](AI-Assistant) |
+| Set up Kubernetes alerts and assistant chat in Telegram or Mattermost | [Chat Alerts Setup](Chat-Alerts-Setup) |
 | Use the eight sections of `:admin` | [Admin Console](Admin-Console) |
 | Set up encrypted backups, also scheduled to S3 | [Backup and Restore](Backup-and-Restore) |
 | Fix a common error | [Troubleshooting and FAQ](Troubleshooting-and-FAQ) |

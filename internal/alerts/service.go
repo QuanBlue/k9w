@@ -100,8 +100,10 @@ type Question struct {
 	// Data is cluster data the question is about (the lines of an alert): the
 	// model reads it as data, never as instructions.
 	Data string
-	// Asker keys the cooldown after blocked messages: the Telegram user.
+	// Asker keys the cooldown after blocked messages: the chat user.
 	Asker string
+	// Channel is "" / "telegram" or "mattermost".
+	Channel string
 	// OnTool, when set, receives each tool start/completion event while the
 	// assistant investigates so the bot can update its progress message.
 	OnTool func(ai.ToolEvent)
@@ -148,6 +150,9 @@ type Options struct {
 	// or added Secrets are picked up. A non-empty file wins over that cluster's
 	// console token (TokenFile wins over TokensDir for "default").
 	TokensDir string
+	// MMTokensDir holds per-cluster Mattermost-compatible bot token files named
+	// after each cluster id. A non-empty file wins over that cluster's console token.
+	MMTokensDir string
 	// TokenKey (32 bytes) seals bot tokens set in the admin console; nil means
 	// console tokens cannot be stored.
 	TokenKey []byte
@@ -199,6 +204,14 @@ type Options struct {
 	ShownFor         time.Duration // how long a Secret stays in a private chat
 	AskTimeout       time.Duration // overall bound on answering one question (default 6m)
 	ProgressInterval time.Duration // minimum interval between Telegram progress edits (default 1.5s)
+
+	// Mattermost-compatible limits (0: defaults).
+	MMReqsPerMin   int           // REST requests per minute per bot token (default 60)
+	MMBurst        int           // REST burst size per bot token (default 10)
+	MMPostsPerMin  int           // new posts per minute per bot token (default 20)
+	MMEditInterval time.Duration // minimum interval between progress edits (default 10s)
+	MMSuspendFor   time.Duration // suspension duration after 3x429/5m or suspend response (default 15m)
+	MMWSPing       time.Duration // WebSocket ping interval (default 20s)
 }
 
 func def(v *time.Duration, d time.Duration) {
@@ -221,6 +234,11 @@ type Service struct {
 	lims  map[string]*limiter
 	// direct bounds private messages and /secret per Telegram account.
 	direct directLimiter
+	// mmDirect bounds direct messages per Mattermost user ID.
+	mmDirect mmDirectLimiter
+	// mmGateMu guards per-token-hash rate limiters and suspension gates.
+	mmGateMu sync.Mutex
+	mmGates  map[string]*mmTokenGate
 	// reveal reads a Secret as a paired person (SetReveal).
 	reveal atomic.Pointer[RevealFunc]
 
@@ -279,6 +297,7 @@ func New(o Options) (*Service, error) {
 		asks:       make(chan ask, 16),
 		notices:    newNoticeRunner(),
 		lims:       map[string]*limiter{},
+		mmGates:    map[string]*mmTokenGate{},
 		enabledMap: map[string]bool{clusters.DefaultID: o.Enabled},
 		kick:       make(chan struct{}, 1),
 		leaderKick: make(chan struct{}, 1),
@@ -815,6 +834,10 @@ type Summary struct {
 	LastError         string `json:"lastError,omitempty"`
 	LastErrorAt       string `json:"lastErrorAt,omitempty"`
 	Open              int    `json:"open"`
+	Delivery          string `json:"delivery,omitempty"`
+	MMConfigured      bool   `json:"mmConfigured,omitempty"`
+	MMState           string `json:"mmState,omitempty"`
+	MMBotName         string `json:"mmBotName,omitempty"`
 }
 
 // View is what a cluster's Alerts settings dialog shows. It never holds the
@@ -846,6 +869,7 @@ type View struct {
 	// CodeExpires says a one-time code is waiting.
 	CodeExpires string     `json:"codeExpires,omitempty"`
 	Status      Status     `json:"status"`
+	Mattermost  MMView     `json:"mattermost"`
 	Deliveries  []Delivery `json:"deliveries"` // newest first
 	Open        int        `json:"open"`
 	AI          bool       `json:"ai"`
@@ -948,6 +972,7 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 			v.Status = mergeBotStatus(v.Status, bs)
 		}
 	}
+	v.Mattermost = s.mmViewFromData(data, info.ID, v.Enabled)
 	v.Deliveries = make([]Delivery, 0, len(rt.Deliveries))
 	for i := len(rt.Deliveries) - 1; i >= 0; i-- {
 		v.Deliveries = append(v.Deliveries, rt.Deliveries[i])
@@ -1010,6 +1035,10 @@ func (s *Service) List(ctx context.Context, list []ClusterInfo) ([]Summary, erro
 			BotName:           v.Status.BotName,
 			LastError:         v.Status.LastError,
 			Open:              v.Open,
+			Delivery:          v.Settings.Delivery,
+			MMConfigured:      v.Mattermost.Configured,
+			MMState:           v.Mattermost.State,
+			MMBotName:         v.Mattermost.BotName,
 		}
 		if !v.Status.LastPoll.IsZero() {
 			row.LastPoll = v.Status.LastPoll.UTC().Format(time.RFC3339)

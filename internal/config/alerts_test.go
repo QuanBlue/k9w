@@ -16,7 +16,11 @@ func TestAlertsFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Alerts != (Alerts{PollTimeout: DefaultAlertsPollTimeout, QuestionsPerHour: DefaultAlertsPerHour, QuestionsPerUserMinute: DefaultAlertsPerMinute}) {
+	if c.Alerts != (Alerts{
+		PollTimeout: DefaultAlertsPollTimeout, QuestionsPerHour: DefaultAlertsPerHour, QuestionsPerUserMinute: DefaultAlertsPerMinute,
+		MMRequestsPerMin: DefaultAlertsMMRequestsPerMin, MMBurst: DefaultAlertsMMBurst, MMPostsPerMin: DefaultAlertsMMPostsPerMin,
+		MMEditInterval: DefaultAlertsMMEditInterval, MMSuspendDuration: DefaultAlertsMMSuspendDuration,
+	}) {
 		t.Fatalf("defaults: %+v", c.Alerts)
 	}
 
@@ -24,12 +28,20 @@ func TestAlertsFlags(t *testing.T) {
 		"K9W_ALERTS": "true", "K9W_ALERTS_TELEGRAM_POLL_TIMEOUT": "10s",
 		"K9W_ALERTS_QUESTIONS_PER_HOUR": "7", "K9W_ALERTS_QUESTIONS_PER_USER_MINUTE": "2",
 		"K9W_ALERTS_TELEGRAM_TOKEN_FILE": " /run/token ", "K9W_ALERTS_TELEGRAM_TOKENS_DIR": " /etc/k9w/alerts/tokens ",
-		"K9W_ALERTS_PUBLIC_URL": " https://K9W.example.com/a/k9w ",
+		"K9W_ALERTS_MATTERMOST_TOKENS_DIR": " /etc/k9w/alerts/mm-tokens ",
+		"K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE": "45", "K9W_ALERTS_MATTERMOST_BURST": "8",
+		"K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE": "15", "K9W_ALERTS_MATTERMOST_EDIT_INTERVAL": "12s",
+		"K9W_ALERTS_MATTERMOST_SUSPEND_DURATION": "20m",
+		"K9W_ALERTS_PUBLIC_URL":                  " https://K9W.example.com/a/k9w ",
 	}), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Alerts{Enabled: true, TokenFile: "/run/token", TokensDir: "/etc/k9w/alerts/tokens", PollTimeout: 10 * time.Second, PublicURL: "https://k9w.example.com/a/k9w/", QuestionsPerHour: 7, QuestionsPerUserMinute: 2}
+	want := Alerts{
+		Enabled: true, TokenFile: "/run/token", TokensDir: "/etc/k9w/alerts/tokens", MMTokensDir: "/etc/k9w/alerts/mm-tokens",
+		PollTimeout: 10 * time.Second, PublicURL: "https://k9w.example.com/a/k9w/", QuestionsPerHour: 7, QuestionsPerUserMinute: 2,
+		MMRequestsPerMin: 45, MMBurst: 8, MMPostsPerMin: 15, MMEditInterval: 12 * time.Second, MMSuspendDuration: 20 * time.Minute,
+	}
 	if c.Alerts != want {
 		t.Fatalf("from the environment: %+v\nwant %+v", c.Alerts, want)
 	}
@@ -47,6 +59,8 @@ func TestAlertsFlags(t *testing.T) {
 		{"K9W_ALERTS_TELEGRAM_POLL_TIMEOUT": "soon"},
 		{"K9W_ALERTS_QUESTIONS_PER_HOUR": "many"},
 		{"K9W_ALERTS_QUESTIONS_PER_USER_MINUTE": "1.5"},
+		{"K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE": "many"},
+		{"K9W_ALERTS_MATTERMOST_EDIT_INTERVAL": "soon"},
 	} {
 		if _, err := Load(local, env(bad), io.Discard); err == nil {
 			t.Errorf("%v accepted", bad)
@@ -70,6 +84,11 @@ func TestAlertsValidate(t *testing.T) {
 		{"too many questions a minute", append([]string{"--alerts", "--alerts-questions-per-user-minute=101"}, local...), "questions-per-user-minute"},
 		{"a public URL with a query", append([]string{"--alerts", "--alerts-public-url=https://k9w.example.com/?a=1"}, local...), "--alerts-public-url"},
 		{"a public URL without a scheme", append([]string{"--alerts", "--alerts-public-url=k9w.example.com"}, local...), "--alerts-public-url"},
+		{"mm reqs out of range", append([]string{"--alerts-mattermost-requests-per-minute=0"}, local...), "mattermost-requests-per-minute"},
+		{"mm burst out of range", append([]string{"--alerts-mattermost-burst=0"}, local...), "mattermost-burst"},
+		{"mm posts out of range", append([]string{"--alerts-mattermost-posts-per-minute=0"}, local...), "mattermost-posts-per-minute"},
+		{"mm edit interval out of range", append([]string{"--alerts-mattermost-edit-interval=500ms"}, local...), "mattermost-edit-interval"},
+		{"mm suspend duration out of range", append([]string{"--alerts-mattermost-suspend-duration=10s"}, local...), "mattermost-suspend-duration"},
 		{"all good", append([]string{"--alerts", "--alerts-public-url=https://k9w.example.com"}, local...), ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

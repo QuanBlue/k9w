@@ -128,6 +128,9 @@ type Settings struct {
 	Identity      GroupIdentity `json:"identity"`
 	// Model is "<provider>/<model>"; empty uses the first usable one.
 	Model string `json:"model"`
+	// Delivery chooses where cluster alerts are sent: "telegram" (default),
+	// "mattermost", or "both". Absent field defaults to "telegram".
+	Delivery string `json:"delivery,omitempty"`
 }
 
 // DefaultSettings is what applies until the admin saves. The two rules that
@@ -136,6 +139,7 @@ func DefaultSettings() Settings {
 	s := Settings{
 		Rules: map[string]Rule{}, RepeatHours: 4, MaxPerHour: 20, Chat: true,
 		Identity: GroupIdentity{Role: RoleViewer, Namespaces: []string{}},
+		Delivery: ChannelTelegram,
 	}
 	for _, k := range Kinds {
 		s.Rules[k] = Rule{Enabled: k != KindPVCUsage && k != KindCertExpiry, Threshold: thresholds[k][0]}
@@ -171,6 +175,9 @@ func (s Settings) normalise() Settings {
 	}
 	if s.Identity.Namespaces == nil {
 		s.Identity.Namespaces = []string{}
+	}
+	if s.Delivery == "" {
+		s.Delivery = ChannelTelegram
 	}
 	return s
 }
@@ -238,6 +245,11 @@ func (s Settings) Validate() (Settings, error) {
 	}
 	if len(s.Model) > 256 {
 		return s, invalidf("unknown model")
+	}
+	switch s.Delivery {
+	case ChannelTelegram, ChannelMattermost, ChannelBoth:
+	default:
+		return s, invalidf("delivery must be telegram, mattermost or both")
 	}
 	return s, nil
 }

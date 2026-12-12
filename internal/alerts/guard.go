@@ -27,6 +27,8 @@ type GuardOptions struct {
 	// PrivateChat marks a direct-chat turn running as the person's own identity
 	// (ADR 0021 item 4): still read-only and never reading Secrets.
 	PrivateChat bool
+	// Channel selects channel-specific refusal hints ("" or "telegram", or "mattermost").
+	Channel string
 	// OnSecretRefused is called when GetObject or Describe refuses a named Secret.
 	OnSecretRefused func(ns, name string)
 }
@@ -36,6 +38,7 @@ type groupReader struct {
 	ns              []string // empty: every namespace
 	privateSecrets  bool
 	privateChat     bool
+	channel         string
 	onSecretRefused func(ns, name string)
 }
 
@@ -51,6 +54,7 @@ func GuardReaderWith(r ai.Reader, opts GuardOptions) ai.Reader {
 		ns:              slices.Clone(opts.Namespaces),
 		privateSecrets:  opts.PrivateSecrets,
 		privateChat:     opts.PrivateChat,
+		channel:         opts.Channel,
 		onSecretRefused: opts.OnSecretRefused,
 	}
 }
@@ -62,8 +66,11 @@ const (
 	noSecretsOff         = noSecretsBase + "Tell them to open k9w to see it."
 	noSecretsOn          = noSecretsBase + "A button to view the Secret privately in a direct chat with the bot will be added to your answer."
 	noSecretsPrivateBase = "Secrets are never read in Telegram chat, whoever asks. This is a rule of the Telegram chat, not about the person's account rights. Do not suggest kubectl as a way round. "
-	noSecretsPrivateOff  = noSecretsPrivateBase + "Tell them to open k9w to see it."
-	noSecretsPrivateOn   = noSecretsPrivateBase + "A button to see it will be added, or they can send /secret <namespace>/<name>."
+	noSecretsPrivateOff = noSecretsPrivateBase + "Tell them to open k9w to see it."
+	noSecretsPrivateOn  = noSecretsPrivateBase + "A button to see it will be added, or they can send /secret <namespace>/<name>."
+	noSecretsMMBase     = "Secrets are never read in chat, whoever asks. This is a rule of the chat channel, not about the person's account rights. Do not suggest kubectl as a way round. "
+	noSecretsMMOff      = noSecretsMMBase + "Tell them to open k9w to see it."
+	noSecretsMMOn       = noSecretsMMBase + "Tell them to send `secret <namespace>/<name>` in a direct message to this bot to get a one-time k9w link."
 )
 
 func refuse(msg string) error {
@@ -71,6 +78,12 @@ func refuse(msg string) error {
 }
 
 func (g *groupReader) noSecretsMsg() string {
+	if g.channel == ChannelMattermost {
+		if g.privateSecrets {
+			return noSecretsMMOn
+		}
+		return noSecretsMMOff
+	}
 	if g.privateChat {
 		if g.privateSecrets {
 			return noSecretsPrivateOn

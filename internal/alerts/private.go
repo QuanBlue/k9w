@@ -70,19 +70,24 @@ type sealedRecord struct {
 	Sealed []byte `json:"sealed,omitempty"`
 }
 
-// Pairing binds one k9w account to one Telegram user ID (1:1).
+// Pairing binds one k9w account to up to one Telegram user ID and one
+// Mattermost-compatible user ID (each 1:1, independently paired).
 type Pairing struct {
 	Username     string    `json:"username"`
 	UserID       string    `json:"userId,omitempty"`
-	TGUserID     int64     `json:"tgUserId"`
+	TGUserID     int64     `json:"tgUserId,omitempty"`
 	TGUsername   string    `json:"tgUsername,omitempty"`
 	TGName       string    `json:"tgName,omitempty"`
-	PairedAt     time.Time `json:"pairedAt"`
+	PairedAt     time.Time `json:"pairedAt,omitzero"`
 	Bot          string    `json:"bot,omitempty"`
+	MMUserID     string    `json:"mmUserId,omitempty"`
+	MMUsername   string    `json:"mmUsername,omitempty"`
+	MMBot        string    `json:"mmBot,omitempty"`
+	MMPairedAt   time.Time `json:"mmPairedAt,omitzero"`
 	MuteSecurity bool      `json:"muteSecurity,omitempty"`
 }
 
-// PendingPair is a pairing code waiting to be claimed in Telegram and confirmed in k9w.
+// PendingPair is a pairing code waiting to be claimed in chat and confirmed in k9w.
 type PendingPair struct {
 	Username      string    `json:"u"`
 	UserID        string    `json:"uid,omitempty"`
@@ -92,13 +97,17 @@ type PendingPair struct {
 	ClaimedTGUser string    `json:"tgUser,omitempty"`
 	ClaimedTGName string    `json:"tgName,omitempty"`
 	ClaimedBot    string    `json:"bot,omitempty"`
+	ClaimedMM     string    `json:"mm,omitempty"`
+	ClaimedMMUser string    `json:"mmUser,omitempty"`
+	ClaimedMMBot  string    `json:"mmBot,omitempty"`
 	ClaimedAt     time.Time `json:"cat,omitzero"`
 }
 
-// AuthWindow is a fixed 30-minute OTP window for one paired person across all bots.
+// AuthWindow is a fixed 30-minute OTP window for one paired person on one channel.
 type AuthWindow struct {
 	Username  string    `json:"u"`
-	TGUserID  int64     `json:"tg"`
+	TGUserID  int64     `json:"tg,omitempty"`
+	MMUserID  string    `json:"mm,omitempty"`
 	UserID    string    `json:"uid,omitempty"`
 	Epoch     uint64    `json:"ep"`
 	TOTPHash  string    `json:"th"`
@@ -109,7 +118,8 @@ type AuthWindow struct {
 // SecretRequest is a 15-minute request to view one named Secret privately.
 type SecretRequest struct {
 	ID        string    `json:"id"`
-	TGUserID  int64     `json:"tg"`
+	TGUserID  int64     `json:"tg,omitempty"`
+	MMUserID  string    `json:"mm,omitempty"`
 	BotHash   string    `json:"bot"`
 	Cluster   string    `json:"cl,omitempty"`
 	Choices   []string  `json:"ch,omitempty"`
@@ -122,7 +132,8 @@ type SecretRequest struct {
 type SecretTicket struct {
 	TokenHash string    `json:"h"`
 	Username  string    `json:"u"`
-	TGUserID  int64     `json:"tg"`
+	TGUserID  int64     `json:"tg,omitempty"`
+	MMUserID  string    `json:"mm,omitempty"`
 	UserID    string    `json:"uid,omitempty"`
 	Epoch     uint64    `json:"ep"`
 	TOTPHash  string    `json:"th"`
@@ -158,21 +169,43 @@ type privateState struct {
 	Shown []shownMessage `json:"shown,omitempty"`
 }
 
-// PairingStatus is what the signed-in account's pairing UI reads (never carries a code).
-type PairingStatus struct {
-	Available bool         `json:"available"`
-	Paired    bool         `json:"paired"`
-	Pairing   *Pairing     `json:"pairing,omitempty"`
-	Pending   *PendingView `json:"pending,omitempty"`
+// MMPairingView is the Mattermost-compatible pairing summary in Profile.
+type MMPairingView struct {
+	Paired   bool      `json:"paired"`
+	UserID   string    `json:"userId,omitempty"`
+	Username string    `json:"username,omitempty"`
+	PairedAt time.Time `json:"pairedAt,omitzero"`
 }
 
-// PendingView describes a pending pairing code and, once claimed, which Telegram account sent it.
+// PairingStatus is what the signed-in account's pairing UI reads (never carries a code).
+type PairingStatus struct {
+	Available  bool          `json:"available"`
+	Paired     bool          `json:"paired"`
+	Pairing    *Pairing      `json:"pairing,omitempty"`
+	Mattermost MMPairingView `json:"mattermost"`
+	Pending    *PendingView  `json:"pending,omitempty"`
+	rawPairing *Pairing
+}
+
+// AnyPairing returns the full Pairing record if either Telegram or
+// Mattermost-compatible is paired (for security notice status checks).
+func (ps PairingStatus) AnyPairing() *Pairing {
+	if ps.rawPairing != nil {
+		return ps.rawPairing
+	}
+	return ps.Pairing
+}
+
+// PendingView describes a pending pairing code and, once claimed, which chat account sent it.
 type PendingView struct {
 	ExpiresAt     time.Time `json:"expiresAt"`
 	Claimed       bool      `json:"claimed"`
+	Channel       string    `json:"channel,omitempty"`
 	ClaimedTG     int64     `json:"tgUserId,omitempty"`
 	ClaimedTGUser string    `json:"tgUsername,omitempty"`
 	ClaimedTGName string    `json:"tgName,omitempty"`
+	ClaimedMM     string    `json:"mmUserId,omitempty"`
+	ClaimedMMUser string    `json:"mmUsername,omitempty"`
 }
 
 func formatPairCode(raw string) string {
@@ -211,6 +244,14 @@ func hashSecretTicket(tok string) string {
 
 func tgBotKey(tgUserID int64, botHash string) string {
 	return strconv.FormatInt(tgUserID, 10) + ":" + botHash
+}
+
+func mmBotUserKey(mmUserID, botHash string) string {
+	return "mm:" + mmUserID + ":" + botHash
+}
+
+func mmWindowKey(username string) string {
+	return "mm:" + username
 }
 
 func pruneFailMap(m map[string]failCounter, now time.Time) {
@@ -318,6 +359,12 @@ func (s *Service) readPrivate(ctx context.Context) (privateState, error) {
 }
 
 func (s *Service) mutatePrivate(ctx context.Context, fn func(*privateState, time.Time) error) error {
+	return s.mutatePrivateWithData(ctx, func(st *privateState, now time.Time, _ map[string][]byte) error {
+		return fn(st, now)
+	})
+}
+
+func (s *Service) mutatePrivateWithData(ctx context.Context, fn func(*privateState, time.Time, map[string][]byte) error) error {
 	if len(s.o.TokenKey) == 0 {
 		return ErrNoTokenKey
 	}
@@ -337,7 +384,7 @@ func (s *Service) mutatePrivate(ctx context.Context, fn func(*privateState, time
 		}
 		now := s.now().UTC()
 		st.prune(now)
-		if err := fn(&st, now); err != nil {
+		if err := fn(&st, now, snap.Data); err != nil {
 			if errors.Is(err, errKeep) {
 				return nil
 			}
@@ -370,7 +417,7 @@ func (s *Service) mutatePrivate(ctx context.Context, fn func(*privateState, time
 // a difference means another account of the same name.
 func matchesUserID(stored, current string) bool { return stored == current }
 
-// GetPairingStatus returns the Telegram pairing state of username.
+// GetPairingStatus returns the Telegram and Mattermost-compatible pairing state of username.
 func (s *Service) GetPairingStatus(ctx context.Context, username, userID string) (PairingStatus, error) {
 	if len(s.o.TokenKey) == 0 {
 		return PairingStatus{Available: false}, nil
@@ -382,16 +429,36 @@ func (s *Service) GetPairingStatus(ctx context.Context, username, userID string)
 	out := PairingStatus{Available: true}
 	if p, ok := st.Pairings[username]; ok && matchesUserID(p.UserID, userID) {
 		pc := p
-		out.Paired = true
-		out.Pairing = &pc
+		out.rawPairing = &pc
+		if p.TGUserID > 0 {
+			out.Paired = true
+			out.Pairing = &pc
+		}
+		if p.MMUserID != "" {
+			out.Mattermost = MMPairingView{
+				Paired:   true,
+				UserID:   p.MMUserID,
+				Username: p.MMUsername,
+				PairedAt: p.MMPairedAt,
+			}
+		}
 	}
 	if pend, ok := st.PendingPairs[username]; ok && matchesUserID(pend.UserID, userID) {
+		ch := ""
+		if pend.ClaimedTG != 0 {
+			ch = ChannelTelegram
+		} else if pend.ClaimedMM != "" {
+			ch = ChannelMattermost
+		}
 		out.Pending = &PendingView{
 			ExpiresAt:     pend.ExpiresAt,
-			Claimed:       pend.ClaimedTG != 0,
+			Claimed:       pend.ClaimedTG != 0 || pend.ClaimedMM != "",
+			Channel:       ch,
 			ClaimedTG:     pend.ClaimedTG,
 			ClaimedTGUser: pend.ClaimedTGUser,
 			ClaimedTGName: pend.ClaimedTGName,
+			ClaimedMM:     pend.ClaimedMM,
+			ClaimedMMUser: pend.ClaimedMMUser,
 		}
 	}
 	return out, nil
@@ -417,9 +484,13 @@ func (s *Service) ListPairings(ctx context.Context) (map[string]Pairing, error) 
 func (s *Service) StartPairing(ctx context.Context, username, userID string) (code string, expires time.Time, err error) {
 	code = newPairCode()
 	hash := hashPairCode(code)
-	err = s.mutatePrivate(ctx, func(st *privateState, now time.Time) error {
+	err = s.mutatePrivateWithData(ctx, func(st *privateState, now time.Time, data map[string][]byte) error {
 		if p, ok := st.Pairings[username]; ok && matchesUserID(p.UserID, userID) {
-			return ErrAlreadyPaired
+			canAddMM := p.MMUserID == "" && s.hasMMConfiguredData(data)
+			canAddTG := p.TGUserID == 0 && s.hasTGConfiguredData(data)
+			if !canAddMM && !canAddTG {
+				return ErrAlreadyPaired
+			}
 		}
 		if st.PendingPairs == nil {
 			st.PendingPairs = map[string]PendingPair{}
@@ -541,6 +612,10 @@ func (s *Service) claimPairCode(ctx context.Context, code string, tgUserID int64
 			return nil
 		}
 		p := st.PendingPairs[matchedKey]
+		if cur, exists := st.Pairings[matchedKey]; exists && matchesUserID(cur.UserID, p.UserID) && cur.TGUserID != 0 {
+			outErr = ErrAlreadyPaired
+			return errKeep
+		}
 		p.CodeHash = "" // single-use
 		p.ClaimedTG = tgUserID
 		p.ClaimedTGUser = clipRunes(tgUsername, 64)
@@ -559,44 +634,154 @@ func (s *Service) claimPairCode(ctx context.Context, code string, tgUserID int64
 	return outUser, outRetry, outErr
 }
 
+// ClaimMMPairCode claims an active pair code from a Mattermost-compatible DM.
+// Enforces 5 wrong tries per MM user ID in 15 minutes and one MM user per k9w account.
+func (s *Service) ClaimMMPairCode(ctx context.Context, code, mmUserID, mmUsername, botHash string) (username string, retryAfter time.Duration, err error) {
+	want := []byte(hashPairCode(code))
+	mmKey := "mm:" + mmUserID
+	var outErr error
+	var outUser string
+	var outRetry time.Duration
+	err = s.mutatePrivate(ctx, func(st *privateState, now time.Time) error {
+		outErr, outUser, outRetry = nil, "", 0
+		if fc, ok := st.PairFails[mmKey]; ok && now.Before(fc.LockedUntil) {
+			outErr = ErrPrivateRateLimit
+			outRetry = fc.LockedUntil.Sub(now)
+			return errKeep
+		}
+		for _, p := range st.Pairings {
+			if p.MMUserID != "" && p.MMUserID == mmUserID {
+				outErr = ErrAlreadyPaired
+				return errKeep
+			}
+		}
+		matchedKey := ""
+		for k, p := range st.PendingPairs {
+			if p.CodeHash != "" && subtle.ConstantTimeCompare([]byte(p.CodeHash), want) == 1 {
+				matchedKey = k
+			}
+		}
+		if matchedKey == "" {
+			locked, retry, stored := recordFail(&st.PairFails, mmKey, now)
+			if !stored {
+				outErr = ErrPrivateRateLimit
+				return errKeep
+			}
+			if locked {
+				outErr = ErrPrivateRateLimit
+				outRetry = retry
+			} else {
+				outErr = ErrNoPendingPair
+			}
+			return nil
+		}
+		p := st.PendingPairs[matchedKey]
+		if cur, exists := st.Pairings[matchedKey]; exists && matchesUserID(cur.UserID, p.UserID) && cur.MMUserID != "" {
+			outErr = ErrAlreadyPaired
+			return errKeep
+		}
+		p.CodeHash = "" // single-use
+		p.ClaimedMM = mmUserID
+		p.ClaimedMMUser = clipRunes(mmUsername, 64)
+		p.ClaimedMMBot = botHash
+		p.ClaimedAt = now
+		p.ExpiresAt = now.Add(pairCodeTTL)
+		st.PendingPairs[matchedKey] = p
+		delete(st.PairFails, mmKey)
+		outUser = p.Username
+		return nil
+	})
+	if err != nil {
+		return "", 0, err
+	}
+	return outUser, outRetry, outErr
+}
+
 // ConfirmPairing completes a claimed pairing for username after step-up in k9w.
-// expectedTGUserID, if non-zero, must match the Telegram account that claimed the code.
+// It confirms whichever channel claimed the pending code. expectedTGUserID, if
+// non-zero, requires a Telegram claim matching that user ID.
 func (s *Service) ConfirmPairing(ctx context.Context, username, userID string, expectedTGUserID int64) (Pairing, error) {
+	return s.confirmPairing(ctx, username, userID, expectedTGUserID, "")
+}
+
+// ConfirmMMPairing completes a claimed Mattermost-compatible pairing for username.
+func (s *Service) ConfirmMMPairing(ctx context.Context, username, userID, expectedMMUserID string) (Pairing, error) {
+	return s.confirmPairing(ctx, username, userID, 0, expectedMMUserID)
+}
+
+func (s *Service) confirmPairing(ctx context.Context, username, userID string, expectedTGUserID int64, expectedMMUserID string) (Pairing, error) {
 	var res Pairing
 	err := s.mutatePrivate(ctx, func(st *privateState, now time.Time) error {
 		res = Pairing{}
-		if p, ok := st.Pairings[username]; ok && matchesUserID(p.UserID, userID) {
-			return ErrAlreadyPaired
-		}
+		cur, hasCur := st.Pairings[username]
+		sameAcct := hasCur && matchesUserID(cur.UserID, userID)
 		pend, ok := st.PendingPairs[username]
 		if !ok || !matchesUserID(pend.UserID, userID) {
-			return ErrNoPendingPair
-		}
-		if pend.ClaimedTG == 0 {
-			return ErrPairNotClaimed
-		}
-		if expectedTGUserID != 0 && pend.ClaimedTG != expectedTGUserID {
-			return ErrPairMismatch
-		}
-		for other, p := range st.Pairings {
-			if p.TGUserID == pend.ClaimedTG && other != username {
+			if sameAcct && ((expectedTGUserID != 0 && cur.TGUserID != 0) ||
+				(expectedMMUserID != "" && cur.MMUserID != "") ||
+				(expectedTGUserID == 0 && expectedMMUserID == "" && cur.TGUserID != 0 && cur.MMUserID != "")) {
 				return ErrAlreadyPaired
 			}
+			return ErrNoPendingPair
 		}
-		if st.Pairings == nil {
-			st.Pairings = map[string]Pairing{}
-		}
-		if _, exists := st.Pairings[username]; !exists && len(st.Pairings) >= maxPairings {
-			return ErrPrivateFull
-		}
-		res = Pairing{
-			Username:   username,
-			UserID:     userID,
-			TGUserID:   pend.ClaimedTG,
-			TGUsername: pend.ClaimedTGUser,
-			TGName:     pend.ClaimedTGName,
-			PairedAt:   now,
-			Bot:        pend.ClaimedBot,
+		switch {
+		case pend.ClaimedTG != 0:
+			if expectedMMUserID != "" || (expectedTGUserID != 0 && pend.ClaimedTG != expectedTGUserID) {
+				return ErrPairMismatch
+			}
+			if sameAcct && cur.TGUserID != 0 {
+				return ErrAlreadyPaired
+			}
+			for other, p := range st.Pairings {
+				if p.TGUserID == pend.ClaimedTG && other != username {
+					return ErrAlreadyPaired
+				}
+			}
+			if st.Pairings == nil {
+				st.Pairings = map[string]Pairing{}
+			}
+			if !hasCur && len(st.Pairings) >= maxPairings {
+				return ErrPrivateFull
+			}
+			base := Pairing{Username: username, UserID: userID}
+			if sameAcct {
+				base = cur
+			}
+			base.TGUserID = pend.ClaimedTG
+			base.TGUsername = pend.ClaimedTGUser
+			base.TGName = pend.ClaimedTGName
+			base.PairedAt = now
+			base.Bot = pend.ClaimedBot
+			res = base
+		case pend.ClaimedMM != "":
+			if expectedTGUserID != 0 || (expectedMMUserID != "" && pend.ClaimedMM != expectedMMUserID) {
+				return ErrPairMismatch
+			}
+			if sameAcct && cur.MMUserID != "" {
+				return ErrAlreadyPaired
+			}
+			for other, p := range st.Pairings {
+				if p.MMUserID != "" && p.MMUserID == pend.ClaimedMM && other != username {
+					return ErrAlreadyPaired
+				}
+			}
+			if st.Pairings == nil {
+				st.Pairings = map[string]Pairing{}
+			}
+			if !hasCur && len(st.Pairings) >= maxPairings {
+				return ErrPrivateFull
+			}
+			base := Pairing{Username: username, UserID: userID}
+			if sameAcct {
+				base = cur
+			}
+			base.MMUserID = pend.ClaimedMM
+			base.MMUsername = pend.ClaimedMMUser
+			base.MMBot = pend.ClaimedMMBot
+			base.MMPairedAt = now
+			res = base
+		default:
+			return ErrPairNotClaimed
 		}
 		st.Pairings[username] = res
 		delete(st.PendingPairs, username)
@@ -627,15 +812,38 @@ func dropTGState(st *privateState, tgUserID int64) {
 	}
 }
 
-// Unpair removes username's pairing, pending code, active OTP window,
-// pending tickets, requests, and private conversation pointers.
+func dropMMState(st *privateState, mmUserID string) {
+	if mmUserID == "" {
+		return
+	}
+	prefix := "mm:" + mmUserID + ":"
+	for k, r := range st.Requests {
+		if r.MMUserID == mmUserID {
+			delete(st.Requests, k)
+		}
+	}
+	for k := range st.PendingReqs {
+		if strings.HasPrefix(k, prefix) {
+			delete(st.PendingReqs, k)
+		}
+	}
+	for k := range st.PrivateConvs {
+		if strings.HasPrefix(k, prefix) {
+			delete(st.PrivateConvs, k)
+		}
+	}
+}
+
+// Unpair removes username's Telegram and Mattermost-compatible pairings,
+// pending codes, active OTP windows, tickets, requests, and private convs.
 func (s *Service) Unpair(ctx context.Context, username string) (removed Pairing, existed bool, err error) {
 	err = s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
 		removed, existed = Pairing{}, false
 		p, hadPairing := st.Pairings[username]
 		_, hadPending := st.PendingPairs[username]
 		_, hadWindow := st.Windows[username]
-		if !hadPairing && !hadPending && !hadWindow {
+		_, hadMMWindow := st.Windows[mmWindowKey(username)]
+		if !hadPairing && !hadPending && !hadWindow && !hadMMWindow {
 			return errKeep
 		}
 		if hadPairing {
@@ -643,9 +851,11 @@ func (s *Service) Unpair(ctx context.Context, username string) (removed Pairing,
 			existed = true
 			delete(st.Pairings, username)
 			dropTGState(st, p.TGUserID)
+			dropMMState(st, p.MMUserID)
 		}
 		delete(st.PendingPairs, username)
 		delete(st.Windows, username)
+		delete(st.Windows, mmWindowKey(username))
 		for k, t := range st.Tickets {
 			if t.Username == username {
 				delete(st.Tickets, k)
@@ -656,14 +866,110 @@ func (s *Service) Unpair(ctx context.Context, username string) (removed Pairing,
 	return removed, existed, err
 }
 
+// UnpairTelegram removes only username's Telegram pairing and Telegram private
+// state, preserving any independent Mattermost-compatible pairing.
+func (s *Service) UnpairTelegram(ctx context.Context, username string) (removed Pairing, existed bool, err error) {
+	err = s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		removed, existed = Pairing{}, false
+		p, hadPairing := st.Pairings[username]
+		pend, hadPending := st.PendingPairs[username]
+		_, hadWindow := st.Windows[username]
+		hasTG := hadPairing && p.TGUserID > 0
+		dropPend := hadPending && pend.ClaimedMM == ""
+		if !hasTG && !dropPend && !hadWindow {
+			return errKeep
+		}
+		if hasTG {
+			removed = p
+			existed = true
+			dropTGState(st, p.TGUserID)
+			p.TGUserID, p.TGUsername, p.TGName, p.Bot, p.PairedAt = 0, "", "", "", time.Time{}
+			if p.MMUserID == "" {
+				delete(st.Pairings, username)
+			} else {
+				st.Pairings[username] = p
+			}
+		}
+		if dropPend {
+			delete(st.PendingPairs, username)
+		}
+		delete(st.Windows, username)
+		for k, t := range st.Tickets {
+			if t.Username == username && t.MMUserID == "" {
+				delete(st.Tickets, k)
+			}
+		}
+		return nil
+	})
+	return removed, existed, err
+}
+
+// UnpairMattermost removes only username's Mattermost-compatible pairing and
+// private state, preserving any independent Telegram pairing.
+func (s *Service) UnpairMattermost(ctx context.Context, username string) (removed Pairing, existed bool, err error) {
+	err = s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		removed, existed = Pairing{}, false
+		p, hadPairing := st.Pairings[username]
+		pend, hadPending := st.PendingPairs[username]
+		_, hadWindow := st.Windows[mmWindowKey(username)]
+		hasMM := hadPairing && p.MMUserID != ""
+		dropPend := hadPending && pend.ClaimedTG == 0
+		if !hasMM && !dropPend && !hadWindow {
+			return errKeep
+		}
+		if hasMM {
+			removed = p
+			existed = true
+			dropMMState(st, p.MMUserID)
+			p.MMUserID, p.MMUsername, p.MMBot, p.MMPairedAt = "", "", "", time.Time{}
+			if p.TGUserID == 0 {
+				delete(st.Pairings, username)
+			} else {
+				st.Pairings[username] = p
+			}
+		}
+		if dropPend {
+			delete(st.PendingPairs, username)
+		}
+		delete(st.Windows, mmWindowKey(username))
+		for k, t := range st.Tickets {
+			if t.Username == username && t.MMUserID != "" {
+				delete(st.Tickets, k)
+			}
+		}
+		return nil
+	})
+	return removed, existed, err
+}
+
 // PairingByTG returns the confirmed pairing for tgUserID.
 func (s *Service) PairingByTG(ctx context.Context, tgUserID int64) (Pairing, bool, error) {
+	if tgUserID <= 0 {
+		return Pairing{}, false, nil
+	}
 	st, err := s.readPrivate(ctx)
 	if err != nil {
 		return Pairing{}, false, err
 	}
 	for _, p := range st.Pairings {
 		if p.TGUserID == tgUserID {
+			return p, true, nil
+		}
+	}
+	return Pairing{}, false, nil
+}
+
+// PairingByMM returns the confirmed pairing for mmUserID.
+func (s *Service) PairingByMM(ctx context.Context, mmUserID string) (Pairing, bool, error) {
+	if mmUserID == "" {
+		return Pairing{}, false, nil
+	}
+	st, err := s.readPrivate(ctx)
+	if err != nil {
+		return Pairing{}, false, err
+	}
+	for _, p := range st.Pairings {
+		if p.MMUserID == mmUserID {
 			return p, true, nil
 		}
 	}
@@ -934,6 +1240,144 @@ func (s *Service) SetPrivateConv(ctx context.Context, tgUserID int64, botHash, c
 // ClearPrivateConv forgets the active private-chat conversation of (tgUserID, botHash).
 func (s *Service) ClearPrivateConv(ctx context.Context, tgUserID int64, botHash string) error {
 	key := tgBotKey(tgUserID, botHash)
+	return s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		if _, ok := st.PrivateConvs[key]; !ok {
+			return errKeep
+		}
+		delete(st.PrivateConvs, key)
+		return nil
+	})
+}
+
+// OpenMMAuthWindow opens a fixed 30-minute OTP window for a Mattermost-compatible DM user.
+func (s *Service) OpenMMAuthWindow(ctx context.Context, w AuthWindow) (AuthWindow, error) {
+	key := mmWindowKey(w.Username)
+	var out AuthWindow
+	err := s.mutatePrivate(ctx, func(st *privateState, now time.Time) error {
+		if st.Windows == nil {
+			st.Windows = map[string]AuthWindow{}
+		}
+		if _, exists := st.Windows[key]; !exists {
+			evictOldest(st.Windows, maxWindows, func(v AuthWindow) time.Time { return v.ExpiresAt })
+		}
+		out = w
+		out.OpenedAt = now
+		out.ExpiresAt = now.Add(authWindowTTL)
+		st.Windows[key] = out
+		delete(st.OTPFails, w.Username)
+		return nil
+	})
+	return out, err
+}
+
+// GetMMAuthWindow returns the unexpired Mattermost-compatible OTP window of username.
+func (s *Service) GetMMAuthWindow(ctx context.Context, username string) (AuthWindow, bool, error) {
+	st, err := s.readPrivate(ctx)
+	if err != nil {
+		return AuthWindow{}, false, err
+	}
+	w, ok := st.Windows[mmWindowKey(username)]
+	return w, ok, nil
+}
+
+// LockMMWindow ends username's active Mattermost-compatible OTP window, tickets, pending requests, and convs.
+func (s *Service) LockMMWindow(ctx context.Context, username, mmUserID string) (hadWindow bool, err error) {
+	key := mmWindowKey(username)
+	err = s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		hadWindow = false
+		_, hadWindow = st.Windows[key]
+		changed := hadWindow
+		delete(st.Windows, key)
+		for k, t := range st.Tickets {
+			if t.Username == username && t.MMUserID != "" {
+				delete(st.Tickets, k)
+				changed = true
+			}
+		}
+		prefix := "mm:" + mmUserID + ":"
+		for k := range st.PendingReqs {
+			if strings.HasPrefix(k, prefix) {
+				delete(st.PendingReqs, k)
+				changed = true
+			}
+		}
+		for k := range st.PrivateConvs {
+			if strings.HasPrefix(k, prefix) {
+				delete(st.PrivateConvs, k)
+				changed = true
+			}
+		}
+		if !changed {
+			return errKeep
+		}
+		return nil
+	})
+	return hadWindow, err
+}
+
+// SetMMPendingRequest remembers a Mattermost-compatible Secret request waiting for OTP.
+func (s *Service) SetMMPendingRequest(ctx context.Context, mmUserID, botHash, reqID string) error {
+	return s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		if _, ok := st.Requests[reqID]; !ok {
+			return errKeep
+		}
+		if st.PendingReqs == nil {
+			st.PendingReqs = map[string]string{}
+		}
+		st.PendingReqs[mmBotUserKey(mmUserID, botHash)] = reqID
+		return nil
+	})
+}
+
+// TakeMMPendingRequest returns and clears the pending Secret request waiting for OTP.
+func (s *Service) TakeMMPendingRequest(ctx context.Context, mmUserID, botHash string) (SecretRequest, bool, error) {
+	key := mmBotUserKey(mmUserID, botHash)
+	var out SecretRequest
+	var found bool
+	err := s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		out, found = SecretRequest{}, false
+		reqID, ok := st.PendingReqs[key]
+		if !ok {
+			return errKeep
+		}
+		delete(st.PendingReqs, key)
+		r, rok := st.Requests[reqID]
+		if rok && r.MMUserID == mmUserID && r.BotHash == botHash {
+			out, found = r, true
+		}
+		return nil
+	})
+	return out, found, err
+}
+
+// GetMMPrivateConv returns the active Mattermost-compatible DM conversation.
+func (s *Service) GetMMPrivateConv(ctx context.Context, mmUserID, botHash string) (PrivateConv, bool, error) {
+	st, err := s.readPrivate(ctx)
+	if err != nil {
+		return PrivateConv{}, false, err
+	}
+	c, ok := st.PrivateConvs[mmBotUserKey(mmUserID, botHash)]
+	return c, ok, nil
+}
+
+// SetMMPrivateConv records the active Mattermost-compatible DM conversation.
+func (s *Service) SetMMPrivateConv(ctx context.Context, mmUserID, botHash, cluster, conv string) error {
+	key := mmBotUserKey(mmUserID, botHash)
+	return s.mutatePrivate(ctx, func(st *privateState, now time.Time) error {
+		if st.PrivateConvs == nil {
+			st.PrivateConvs = map[string]PrivateConv{}
+		}
+		if _, exists := st.PrivateConvs[key]; !exists {
+			evictOldest(st.PrivateConvs, maxPrivateConvs, func(v PrivateConv) time.Time { return v.ActiveAt })
+		}
+		st.PrivateConvs[key] = PrivateConv{Cluster: cluster, Conv: conv, ActiveAt: now}
+		return nil
+	})
+}
+
+// ClearMMPrivateConv forgets the active Mattermost-compatible DM conversation.
+func (s *Service) ClearMMPrivateConv(ctx context.Context, mmUserID, botHash string) error {
+	key := mmBotUserKey(mmUserID, botHash)
 	return s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
 		if _, ok := st.PrivateConvs[key]; !ok {
 			return errKeep

@@ -18,6 +18,9 @@ export type Level = (typeof LEVELS)[number];
  * - a level (at least that role somewhere): editor, admin, cluster-admin (opens the admin console), super-admin;
  * - write: writes are on (`--read-only=false`) and the reader is at least an editor somewhere;
  * - exec, pf: the shell or port forwarding is on and the reader is at least an editor (pods/exec, pods/portforward);
+ * - debug: pod debug containers (ephemeral / copy pod) are on (features.exec + debug.enabled) and editor+;
+ * - nodeDebug: node debug is on (features.exec + debug.node) and admin+;
+ * - anyDebug: either pod debug or node debug is usable by this reader;
  * - reveal: Secret reveal is on and the reader is at least an editor (a viewer never reads Secrets; an editor does only where
  *   the install lets the group k9w:editor read them, rbac.editorSecrets, which the page cannot tell: the server answers 403 otherwise);
  * - ai: the assistant is on for this account;
@@ -28,8 +31,8 @@ export type Level = (typeof LEVELS)[number];
  * - "!super-admin": below k9w:super-admin. For the cluster admin's own variant of a text that a
  *   super-admin reads in a wider form: hiding it is no loss, so it adds nothing to the note.
  */
-export type Atom = Exclude<Level, "viewer"> | "write" | "exec" | "pf" | "reveal" | "ai" | "rightsizing" | "login" | "passkeys" | "local" | "!super-admin";
-export const ATOMS: readonly Atom[] = ["editor", "admin", "cluster-admin", "super-admin", "write", "exec", "pf", "reveal", "ai", "rightsizing", "login", "passkeys", "local", "!super-admin"];
+export type Atom = Exclude<Level, "viewer"> | "write" | "exec" | "debug" | "nodeDebug" | "anyDebug" | "pf" | "reveal" | "ai" | "rightsizing" | "login" | "passkeys" | "local" | "!super-admin";
+export const ATOMS: readonly Atom[] = ["editor", "admin", "cluster-admin", "super-admin", "write", "exec", "debug", "nodeDebug", "anyDebug", "pf", "reveal", "ai", "rightsizing", "login", "passkeys", "local", "!super-admin"];
 
 /** Every atom must hold. */
 export type Need = Atom | readonly Atom[];
@@ -102,6 +105,10 @@ export function readerOf(me: Me | undefined, where: Where = { passkeys: passkeys
   // A feature the server has off counts first: no role would make it appear.
   const both = (on: boolean, l: Level): Cause | null => (!on ? "feature" : at(l));
   const dev = me.mode === "dev";
+  const debugOn = !!features.exec && !!features.debug?.enabled;
+  const nodeDebugOn = !!features.exec && !!features.debug?.node;
+  const debugCause = both(debugOn, "editor");
+  const nodeDebugCause = both(nodeDebugOn, "admin");
   const miss: Record<Atom, Cause | null> = {
     editor: at("editor"),
     admin: at("admin"),
@@ -109,6 +116,9 @@ export function readerOf(me: Me | undefined, where: Where = { passkeys: passkeys
     "super-admin": at("super-admin"),
     write: both(!features.readOnly, "editor"),
     exec: both(features.exec, "editor"),
+    debug: debugCause,
+    nodeDebug: nodeDebugCause,
+    anyDebug: debugCause === null || nodeDebugCause === null ? null : debugOn || nodeDebugOn ? "role" : "feature",
     pf: both(features.portForward, "editor"),
     reveal: both(features.secretReveal, "editor"),
     // Off on the server, or not allowed to this account (its group): the role then.

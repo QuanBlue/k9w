@@ -133,6 +133,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `p` | Previous container logs (pods and containers) |
 | `Shift-l` | [Logs of all containers](#logs-of-all-containers) of a pod (pods and containers) |
 | `s` | Shell (pods and containers); needs the server flag, see below |
+| `Shift-d` | Debug containers (pods, containers and nodes); needs `--feature-exec` and debug enabled, see [Debug containers](#debug-containers) |
 | `Shift-b` | Bookmark this list (see [Bookmarks](#bookmarks-bm); not in containers) |
 | `Shift-f` | Port forward (pods, containers and services); needs the server flag, see [Port forwarding](#port-forwarding) |
 | `Shift-j` | Jump to the owner of the row (see [Related objects](#related-objects); not in containers or Helm releases) |
@@ -331,6 +332,29 @@ While the terminal runs, every key goes to the container, including `Esc` (vim, 
 | The server needs a recent two-factor verification | A "Verify it's you" dialog opens; see below |
 
 A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idle-timeout`) is closed by the server, and every shell after the maximum lifetime (default 4 hours, `--exec-max-lifetime`).
+
+## Debug containers
+
+Needs `--feature-exec` and debug enabled on the server (`debug.enabled` for pods, `debug.node.enabled` and an admin / cluster-admin role for nodes). Without them, `Shift-d` is hidden from hints and refused with a reason.
+
+`Shift-d` on a pod, a container in the Containers view, or a node opens the Debug dialog:
+
+- **Mode**: **Ephemeral container** or **Copy pod** on pods and containers; **Node** only on nodes.
+- **Image**: chosen from the administrator's allowlist (`debug.images`), or free text when custom images are enabled (`debug.customImages`).
+- **Profile**: `general`, `baseline`, `restricted`, `netadmin`, plus `sysadmin` (privileged) only when `debug.sysadminProfile` is enabled.
+- **Target container** (ephemeral): defaults to the first running container (or the selected container from Containers), or `(none)`.
+- **Command**: defaults to `sh` (split into arguments, supporting single and double quotes).
+- **Copy options**: share processes (on), strip labels (on), strip probes (on), set image per container, replace the command of one container (default `sleep infinity`), and choose whether to attach to the debug container or that container.
+
+| Key | In the debug dialog / session |
+|---|---|
+| `Tab` `Shift-Tab` | Next or previous field or button |
+| `Enter` | `<OK>` (start the debug session) |
+| `Esc`, click outside | Cancel the dialog |
+| `Ctrl-Shift-X` | Close the running debug session |
+| `Esc` `Enter` | Leave the end screen after the session finishes |
+
+While the container starts, progress lines (`debugStatus`) appear above the terminal; once attached, the title shows `debug <pod>/<container>`. When the session ends, an end screen reports what happened to the pod or container: copy and node debug pods are deleted (or kept/failed, with their TTL as a safety net), while an ephemeral container stays in the pod until the pod is replaced and is visible in the Containers view (`EPHEMERAL` column) and the logs/shell pickers.
 
 ## Port forwarding
 
@@ -738,6 +762,7 @@ The k9s keys, each only in its resource list. All but `h` need `--read-only=fals
 | `c` | Nodes | Cordon, after a confirmation |
 | `u` | Nodes | Uncordon, after a confirmation |
 | `Shift-r` | Nodes | Drain (below) |
+| `Shift-d` | Nodes | Debug node (admin / cluster-admin only; needs node debug enabled, see [Debug containers](#debug-containers)) |
 | `i` | Pods, deployments, statefulsets, daemonsets, replicasets, cronjobs | Set image: one field per container and init container. `<OK>` once an image changed; leaving with changes asks Save, Discard or Cancel |
 | `t` | CronJobs | Trigger: create a Job from the job template now, after a confirmation |
 | `s` | CronJobs | Suspend, or resume a suspended one, after a confirmation |

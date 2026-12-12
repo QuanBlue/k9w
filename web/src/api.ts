@@ -974,7 +974,7 @@ export function listActivity(q: { before?: string; limit?: number } = {}, o: { b
 
 // ---- server settings (admin console) ----
 
-export type SettingGroup = "features" | "sessions" | "access" | "network" | "backup";
+export type SettingGroup = "features" | "debug" | "sessions" | "access" | "network" | "backup";
 /** helm: in a cluster, set by the chart's values (Admin > Backup). */
 export type SettingSource = "default" | "env" | "flag" | "web" | "helm";
 /** secret: write-only (the object storage's secret access key); the server only says whether it is set. */

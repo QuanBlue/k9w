@@ -2,13 +2,14 @@
 // what to send, and what the server's refusals mean. Pure.
 
 import { ApiError, type SettingGroup, type SettingInfo, type SettingKind } from "./api";
+import { nsProblem } from "./access";
 
 export type SettingsSection = "security" | "server" | "backup";
 
-/** Security = sessions + access; Server = features + network, in this order; Backup's object storage = backup. */
+/** Security = sessions + access; Server = features + debug + network, in this order; Backup's object storage = backup. */
 export const SECTION_GROUPS: Record<SettingsSection, readonly SettingGroup[]> = {
   security: ["sessions", "access"],
-  server: ["features", "network"],
+  server: ["features", "debug", "network"],
   backup: ["backup"],
 };
 
@@ -16,6 +17,7 @@ export const GROUP_TITLES: Record<SettingGroup, string> = {
   sessions: "Sessions",
   access: "Access",
   features: "Features",
+  debug: "Debug",
   network: "Network",
   backup: "Object storage",
 };
@@ -121,10 +123,20 @@ export const PAIRED_KEYS: Readonly<Record<string, string>> = {
 /** The primary cluster's connection: still settings keys, but edited in Admin > Clusters, not in a section. */
 export const PRIMARY_KEYS: readonly string[] = ["kubeconfig", "context"];
 
+/** Settings belonging to the Debug section (whether the server tags them group "debug" or "features"). */
+export const isDebugSettingKey = (key: string): boolean =>
+  key.startsWith("debug.") || key.startsWith("debug-") || key.startsWith("feature-debug");
+
+/** The effective group of a setting for display. */
+function effectiveGroup(s: SettingInfo): SettingGroup {
+  if (s.group === "debug" || (s.group === "features" && isDebugSettingKey(s.key))) return "debug";
+  return s.group;
+}
+
 /** The settings of a section, grouped in the section's order; groups with nothing are left out. */
 export function groupsOf(section: SettingsSection, settings: readonly SettingInfo[]): { group: SettingGroup; items: SettingInfo[] }[] {
   return SECTION_GROUPS[section]
-    .map((group) => ({ group, items: settings.filter((s) => s.group === group && !PRIMARY_KEYS.includes(s.key)) }))
+    .map((group) => ({ group, items: settings.filter((s) => effectiveGroup(s) === group && !PRIMARY_KEYS.includes(s.key)) }))
     .filter((g) => g.items.length > 0);
 }
 
@@ -276,6 +288,8 @@ export function durationProblem(key: string, secs: number, other: (key: string) 
       return min !== null && secs < min ? `not shorter than the idle timeout (${humanDuration(min)})` : "";
     }
     case "exec-idle-timeout":
+    case "debug-pod-ttl":
+    case "debug.podTTL":
       return secs < 1 || secs > 86400 ? "between 1 s and 24 h" : "";
     default:
       return "";
@@ -365,6 +379,61 @@ export function cidrListProblem(v: string): string {
     if (p) return `"${e}": ${p}`;
   }
   return "";
+}
+
+const IMG_DIGEST = /^[a-z0-9]+(?:[+._-][a-z0-9]+)*:[a-fA-F0-9]{32,}$/;
+const IMG_TAG = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$/;
+const IMG_COMP = /^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*$/;
+const IMG_DOMAIN =
+  /^(?:localhost(?::[0-9]{1,5})?|(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+)(?::[0-9]{1,5})?|\[[0-9a-fA-F:]+\](?::[0-9]{1,5})?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]{1,5})$/;
+
+/** Why one entry is not a valid OCI image reference (no spaces, <= 255 chars); "" when valid. */
+export function debugImageEntryProblem(entry: string): string {
+  const image = entry.trim();
+  if (image === "") return "an image reference is required";
+  if (/\s/.test(image)) return "cannot contain spaces";
+  if (!/^[!-~]+$/.test(image)) return "only printable ASCII characters are allowed";
+  if (image.length > 255) return "at most 255 characters";
+  let rest = image;
+  const at = rest.indexOf("@");
+  if (at >= 0) {
+    if (!IMG_DIGEST.test(rest.slice(at + 1))) return "invalid image digest";
+    rest = rest.slice(0, at);
+  }
+  const slash = rest.lastIndexOf("/");
+  const colon = rest.lastIndexOf(":");
+  if (colon > slash) {
+    if (!IMG_TAG.test(rest.slice(colon + 1))) return "invalid image tag";
+    rest = rest.slice(0, colon);
+  }
+  if (rest === "" || rest.startsWith("/") || rest.endsWith("/")) return "not a valid OCI image reference";
+  const parts = rest.split("/");
+  let i = 0;
+  if (parts.length > 1 && (parts[0]!.includes(".") || parts[0]!.includes(":") || parts[0] === "localhost")) {
+    if (!IMG_DOMAIN.test(parts[0]!)) return "invalid image registry";
+    i = 1;
+  }
+  if (i >= parts.length) return "not a valid OCI image reference";
+  for (; i < parts.length; i++) {
+    if (!IMG_COMP.test(parts[i]!)) return "not a valid OCI image reference";
+  }
+  return "";
+}
+
+/** The first bad entry of a comma-separated debug image allowlist, or "". */
+export function debugImageListProblem(v: string): string {
+  for (const e of parseList(v)) {
+    const p = debugImageEntryProblem(e);
+    if (p) return `"${e}": ${p}`;
+  }
+  return "";
+}
+
+/** Validation for debug.node.namespace (non-empty DNS-1123 label). */
+export function debugNamespaceProblem(v: string): string {
+  const t = v.trim();
+  if (t === "") return "a namespace name is required";
+  return nsProblem(t);
 }
 
 // ---- the dialog that guards leaving with unsaved edits ----

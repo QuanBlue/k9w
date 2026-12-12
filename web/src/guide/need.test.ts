@@ -5,7 +5,15 @@ import { sectionFor } from "./from";
 import { ATOMS, blocked, EVERYONE, guideFor, hiddenNote, levelOf, nearest, passkeysHere, readerOf, type Need } from "./need";
 import { find, units } from "./search";
 
-const ON: Features = { readOnly: false, exec: true, secretReveal: true, portForward: true, ai: true, rightsizing: true };
+const ON: Features = {
+  readOnly: false,
+  exec: true,
+  secretReveal: true,
+  portForward: true,
+  ai: true,
+  rightsizing: true,
+  debug: { enabled: true, node: true, images: ["busybox:1.36"], customImages: false, profiles: ["general", "baseline", "restricted", "netadmin"] },
+};
 const OFF: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false, ai: false, rightsizing: false };
 
 function me(over: Partial<Me> = {}): Me {
@@ -96,6 +104,7 @@ describe("the tags of the guide", () => {
     const of = (id: string) => sec(GUIDE, id)?.need;
     expect(of("shell")).toBe("exec");
     expect(of("portforward")).toBe("pf");
+    expect(of("debug")).toBe("anyDebug");
     expect(of("assistant")).toBe("ai");
     expect(of("admin")).toBe("cluster-admin");
     expect(of("backup")).toBe("super-admin");
@@ -166,6 +175,25 @@ describe("the guide for a reader", () => {
     expect(allText(v.secs)).not.toContain("A k9w cluster admin sees the events of its clusters only");
     expect(v.hidden).toEqual({ role: false, feature: false });
     expect(hiddenNote(v, superAdmin)).toBe("");
+  });
+
+  it("hides the debug section when role is too low or debug feature is off, and hides node debug from editors", () => {
+    // Viewer: debug section hidden by role
+    expect(ids(guideFor(GUIDE, viewer).secs)).not.toContain("debug");
+    // Super-admin with debug off: hidden by feature
+    const noDbg = readerOf(me({ superAdmin: true, features: { ...ON, debug: undefined } }), here);
+    expect(ids(guideFor(GUIDE, noDbg).secs)).not.toContain("debug");
+    expect(guideFor(GUIDE, noDbg).hidden).toEqual({ role: false, feature: true });
+    // Editor with debug on: sees pod debug, does NOT see node debug
+    const edView = guideFor(GUIDE, editor);
+    expect(ids(edView.secs)).toContain("debug");
+    expect(JSON.stringify(sec(edView.secs, "debug"))).toContain("Ephemeral container");
+    expect(JSON.stringify(sec(edView.secs, "debug"))).not.toContain("Node debug");
+    // Super-admin with debug on: sees both pod debug and node debug
+    const admView = guideFor(GUIDE, superAdmin);
+    expect(JSON.stringify(sec(admView.secs, "debug"))).toContain("Node debug");
+    // Help shortcut from Debug view opens the debug section
+    expect(sectionFor({ title: "Debug", ctxs: [] })).toBe("debug");
   });
 
   it("keeps no heading without its blocks, and merges lists split to tag a part", () => {

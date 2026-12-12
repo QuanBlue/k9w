@@ -335,7 +335,7 @@ A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idl
 
 ## Debug containers
 
-Needs `--feature-exec` (`feature-exec`) and `--feature-debug` (`feature-debug`, enabled in **Admin > Server > Debug**; nodes also require `debug-node-enabled` and an admin / cluster-admin role). Without them, `Shift-d` is hidden from hints and refused with a reason.
+Needs `--feature-exec` (`feature-exec`), global `--feature-debug` (`feature-debug` in **Admin > Server > Debug**), and the cluster's Debug switch in **Admin > Clusters > Edit > Debug** (nodes also require the cluster's Node debug switch and an admin / cluster-admin role). Without them, `Shift-d` is hidden from hints and refused with a reason.
 
 `Shift-d` on a pod, a container in the Containers view, or a node opens the Debug dialog:
 

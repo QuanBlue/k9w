@@ -2725,12 +2725,13 @@ Interactive debugging via ephemeral containers (`mode: "ephemeral"`), debug pod 
 
 ### P.1 Feature info in `GET /api/me`
 
-`features.debug` is computed per user and cluster:
+`features.debug` is computed per user and selected cluster:
 
 ```jsonc
 "debug": {
-  "enabled": true,            // feature-exec && feature-debug (ephemeral + copy; RBAC still applies)
-  "node": false,              // feature-exec && feature-debug && debug-node-enabled && admin or cluster-admin of this cluster
+  "enabled": true,            // feature-exec && feature-debug && cluster debug on (ephemeral + copy; RBAC still applies)
+  "node": false,              // that && cluster node debug on && admin or cluster-admin of this cluster
+  "nodeNamespace": "default", // per-cluster namespace for node debug pods (included when node is true)
   "images": [                 // ordered allowlist; first entry is the dialog default
     {"image": "busybox:1.36", "description": "basic shell tools"},
     {"image": "nicolaka/netshoot:v0.13", "description": "network troubleshooting"},
@@ -2751,7 +2752,7 @@ Client → server:
   "mode": "ephemeral",              // "ephemeral" | "copy" | "node"
   "ns": "default",                  // ephemeral, copy
   "pod": "web-0",                   // ephemeral, copy
-  "node": "worker-1",               // node (pod is created in debug-node-namespace)
+  "node": "worker-1",               // node (pod is created in the cluster's nodeNamespace)
   "image": "busybox:1.36",          // must be in debug-images allowlist
   "profile": "general",             // "general" | "baseline" | "restricted" | "netadmin" | "sysadmin"
   "target": "app",                  // ephemeral: optional targetContainerName
@@ -2780,21 +2781,45 @@ Refusal `err` reasons (checked in order; every refusal is audited and creates no
 
 | Reason | HTTP-like code | Meaning |
 |---|---|---|
-| `feature_disabled` | 403 | `feature-exec` or `feature-debug` (for `node`: also `debug-node-enabled`) is off, or switched off at runtime |
+| `feature_disabled` | 403 | `feature-exec`, global `feature-debug`, or the cluster's debug switch (for `node`: also the cluster's node debug switch) is off, or switched off at runtime |
 | `stepup_required` | 401 | no recent two-factor step-up (outside dev mode) |
 | `image_not_allowed` | 403 | `image` or a `copy.setImage` entry is not in `debug-images` (after normalising `docker.io/library/` and implicit `:latest`) |
 | `profile_not_allowed` | 403 | `profile: "sysadmin"` while `debug-sysadmin-profile` is off |
 | `role_required` | 403 | `mode: "node"` by a user who is neither admin nor cluster-admin of that cluster |
-| `namespace_protected` | 403 | target namespace (or `debug-node-namespace` for `node`) is protected |
+| `namespace_protected` | 403 | target namespace (or the cluster's `nodeNamespace` for `node`) is protected |
 | `too_many_shells` | 429 | per-user or per-connection shell limit reached |
+| `pod_security` | 403 | Pod Security Admission refused creating the node/copy debug pod in the namespace (message names the namespace and fix) |
+| `namespace_not_found` | 404 | target or node debug namespace does not exist on the cluster (message names the namespace and fix) |
 | `rbac` | 403 | Kubernetes RBAC refused creating, watching or attaching to the debug container/pod |
 | `pull_failed` | 502 | image pull failed (`ErrImagePull` / `ImagePullBackOff`) |
 | `start_timeout` | 504 | container did not reach `Running` within 2 minutes |
 
 Running debug sessions also emit `idle_timeout` / `max_lifetime` (408) and `access_removed` / `access_unverified` (403) with `cleanup` on the final error frame.
 
-### P.3 Settings and audit
+### P.3 Global settings and sweeper status (`GET`/`PUT /api/admin/settings`)
 
-Six settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug` (master switch), `debug-images` (`kind: "json-list"`, JSON array of `{"image":"...","description":"..."}` entries, max 32, no duplicate images after `docker.io/library/` normalisation, description ≤ 80 printable chars; legacy comma-separated lists are also accepted and migrated on read), `debug-sysadmin-profile`, `debug-node-enabled`, `debug-node-namespace` (DNS-1123 label), `debug-pod-ttl` (`5m`–`24h`). The optional cluster-wide pod sweeper (`--debug-sweeper` / `debug.sweeper.enabled`) is deployment-only and off by default.
+Four global settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug` (master switch), `debug-images` (`kind: "json-list"`, JSON array of `{"image":"...","description":"..."}` entries, max 32, no duplicate images after `docker.io/library/` normalisation, description ≤ 80 printable chars; legacy comma-separated lists are also accepted and migrated on read), `debug-sysadmin-profile`, and `debug-pod-ttl` (`5m`–`24h`). The former global `debug-node-enabled` and `debug-node-namespace` keys are retired (dropped from `settings.json` / `k9w-settings` after one-time migration to per-cluster settings).
 
-Audit actions: `debug_start` and `debug_end` (counted alongside `exec_start` in activity statistics and change-action filters; `debug_end` is quiet in security feeds like `exec_end`). Detail includes `mode`, `profile`, `image`, `pod`, `container`, `target`, `node`, `cleanup`, `end`, `exit`, `ms`, and `session` (bounded to 160 characters).
+`GET /api/admin/settings` also includes a read-only `debugSweeper` object (never editable via `PUT`):
+
+```jsonc
+"debugSweeper": {
+  "enabled": true,                    // set by --debug-sweeper / Helm debug.sweeper.enabled
+  "lastRun": "2026-12-12T12:00:00Z",  // RFC 3339 UTC timestamp; omitted before first sweep or when disabled
+  "lastRemoved": 1,                   // pods removed in the last sweep (when enabled)
+  "totalRemoved": 4,                  // cumulative pods removed since process start (when enabled)
+  "lastError": ""                     // last sweep error, omitted when empty
+}
+```
+
+### P.4 Per-cluster debug settings and readiness test
+
+| Endpoint | Who | Purpose |
+|---|---|---|
+| `GET /api/admin/clusters/{id}/debug` | `k9w:super-admin` or cluster-admin of `{id}` | Returns resolved per-cluster debug config (`enabled`, `nodeEnabled`, `nodeNamespace`, `source`: `"web" \| "deployment" \| "default"`, `globalEnabled`, `execEnabled`, `writable`, `canEdit`, optional `updatedAt`, `by`). |
+| `PUT /api/admin/clusters/{id}/debug` | `k9w:super-admin` (step-up required) | Body: `{"enabled": bool, "nodeEnabled": bool, "nodeNamespace": "<dns-label>"}`. Saves sealed per-cluster override under `debug.<id>`, tears down active debug (or node debug) sessions on `{id}` when switched off, and returns the updated view. Audited as `cluster_debug_settings`. |
+| `POST /api/admin/clusters/{id}/debug/test` | `k9w:super-admin` or cluster-admin of `{id}` | Optional body: `{"nodeNamespace": "<dns-label>"}` (defaults to cluster's configured `nodeNamespace`). Runs read-only checks (`namespace_exists`, `namespace_protected`, `pod_security`, `editor_rbac`) using cluster `{id}`'s identity and returns `{"ok": bool, "cluster": "<id>", "nodeNamespace": "...", "checks": [{"id", "label", "status": "ok"\|"fail"\|"warn", "message", "fix"?, "snippet"?}]}`. Audited as `cluster_debug_test`. |
+
+### P.5 Audit
+
+Audit actions: `debug_start`, `debug_end` (counted alongside `exec_start` in activity statistics and change-action filters; `debug_end` is quiet in security feeds like `exec_end`), `cluster_debug_settings`, and `cluster_debug_test`. Detail for `debug_start`/`debug_end` includes `mode`, `profile`, `image`, `pod`, `container`, `target`, `node`, `cleanup`, `end`, `exit`, `ms`, and `session` (bounded to 160 characters).

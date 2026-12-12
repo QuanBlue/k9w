@@ -198,13 +198,14 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Reveal Secret values and Helm release values |
 | `features.portForward` | `false` | Port forwarding to pods and Services over HTTP (`K9W_FEATURE_PORT_FORWARD`). See [Port forwarding](#port-forwarding) |
-| `features.debug` | `false` | Master switch for debug containers — ephemeral, copy pod, and node when `debug.node.enabled` is also `true` (`K9W_FEATURE_DEBUG`; also requires `features.exec: true`). When `true`, `<release>-edit` adds `get, patch, update` on `pods/ephemeralcontainers`. Live-editable in Admin > Server > Debug (`feature-debug`) |
+| `features.debug` | `false` | Global master switch for debug containers (`K9W_FEATURE_DEBUG`; also requires `features.exec: true`). When `false`, debug is off on every cluster. When `true`, `<release>-edit` adds `get, patch, update` on `pods/ephemeralcontainers` on the primary cluster; per-cluster on/off switches live in `debug.clusters` and **Admin > Clusters > Edit > Debug**. Live-editable in **Admin > Server > Debug** (`feature-debug`) |
 | `debug.images` | `[{image: busybox:1.36, description: basic shell tools}, {image: nicolaka/netshoot:v0.13, description: network troubleshooting}, {image: alpine:3.21, description: apk package manager}]` | OCI image allowlist offered in the debug dialog — users may pick only from this list (`{image, description}` objects or plain image strings for compatibility; first entry is the default; at most 32 entries, no duplicates; `K9W_DEBUG_IMAGES`; setting `debug-images`). Debug containers have no separate `imagePullSecret` field: ephemeral containers and copy pods use the target pod's `imagePullSecrets`, and node debug pods have none (in air-gapped clusters, mirror the images into an internal registry and list the internal references; pull credentials come from the pod or node registry config) |
 | `debug.sysadminProfile` | `false` | Allow the privileged `sysadmin` kubectl debug profile (`K9W_DEBUG_SYSADMIN_PROFILE`; setting `debug-sysadmin-profile`) |
-| `debug.node.enabled` | `false` | Node debug pods for cluster-wide admins and cluster admins (`K9W_DEBUG_NODE_ENABLED`; also requires `features.debug: true` and `features.exec: true`; setting `debug-node-enabled`) |
-| `debug.node.namespace` | `default` | Namespace where node debug pods are created (`K9W_DEBUG_NODE_NAMESPACE`; setting `debug-node-namespace`) |
+| `debug.node.enabled` | `false` | Primary cluster (`default`) default for node debug pods (`K9W_DEBUG_NODE_ENABLED`; overridden per cluster by `debug.clusters.default.node.enabled` or **Admin > Clusters > Edit > Debug**) |
+| `debug.node.namespace` | `default` | Primary cluster (`default`) default namespace where node debug pods are created (`K9W_DEBUG_NODE_NAMESPACE`; overridden per cluster by `debug.clusters.default.node.namespace` or **Admin > Clusters > Edit > Debug**) |
+| `debug.clusters` | `{}` | Optional per-cluster debug defaults keyed by cluster id (`default` or remote cluster id): `{enabled, node: {enabled, namespace}}` (`K9W_DEBUG_CLUSTERS`). Console overrides in **Admin > Clusters > Edit > Debug** win per cluster; new clusters without an entry default to both switches off and namespace `default` |
 | `debug.podTTL` | `1h` | `activeDeadlineSeconds` safety-net TTL for copy and node debug pods (`5m`–`24h`; `K9W_DEBUG_POD_TTL`; setting `debug-pod-ttl`) |
-| `debug.sweeper.enabled` | `false` | Deployment-only background sweeper (every 10 min) deleting finished or expired (`> 2×podTTL`) pods carrying both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` (`K9W_DEBUG_SWEEPER`). Grants `list, delete` on `pods` to k9w's ServiceAccount only when `true` |
+| `debug.sweeper.enabled` | `false` | Deployment-only background sweeper (every 10 min) deleting finished or expired (`> 2×podTTL`) pods carrying both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` (`K9W_DEBUG_SWEEPER`). Grants `list, delete` on `pods` to k9w's ServiceAccount only when `true`. Shown read-only in **Admin > Server > Debug** with last run and pod counts |
 | `portForwardOrigin` | `""` | With `features.portForward`: a separate origin for the forwarded pages, such as `https://pf.example.com` (`K9W_PORT_FORWARD_ORIGIN`; `https`, no path). Route that host to the same Service |
 | `execIdleTimeout` | `15m` | Close a shell without input |
 | `execMaxLifetime` | `4h` | Close a shell that has been open this long, busy or not (`K9W_EXEC_MAX_LIFETIME`; 1s to 24h) |
@@ -338,6 +339,41 @@ a delete even with `readOnly=false`.
 
 Enable write actions, shell or Secret reveal only on a dedicated host, not under a
 shared sub path (next section).
+
+### Debug containers across multiple clusters
+
+Global debug defaults (`features.debug`, `debug.images`, `debug.sysadminProfile`, `debug.podTTL`)
+live under **Admin > Server > Debug**, while each cluster controls its own pod debug switch,
+node debug switch, and node debug namespace in **Admin > Clusters > Edit > Debug** (or
+declaratively via `debug.clusters.<id>`):
+
+```yaml
+features:
+  exec: true
+  debug: true
+debug:
+  clusters:
+    default:
+      enabled: true
+      node:
+        enabled: true
+        namespace: ops-debug
+    staging:
+      enabled: true
+      node:
+        enabled: false
+```
+
+`debug.node.enabled` and `debug.node.namespace` remain supported as defaults for the primary
+cluster (`default`). Console overrides in **Admin > Clusters > Edit > Debug** win per cluster.
+Use the **Test** button on each cluster's Debug tab to verify (read-only) that the node debug
+namespace exists, is not protected in k9w, allows privileged pods under Pod Security Admission
+(`pod-security.kubernetes.io/enforce: privileged` or absent), and that remote clusters added by
+kubeconfig have `pods/ephemeralcontainers` granted on their editor role (apply the generated
+manifest from **Admin > Clusters > Edit > Access > RBAC YAML**).
+
+The optional sweeper (`debug.sweeper.enabled: true`) is deployment-only (grants `list, delete` on
+`pods` to k9w's ServiceAccount) and is shown read-only with its last-run stats in **Admin > Server > Debug**.
 
 ## Port forwarding
 

@@ -1,7 +1,7 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/k9w` binary in Chromium against a
-kind cluster. `run.sh` runs twelve server modes by default; two more run on request,
+kind cluster. `run.sh` runs thirteen server modes by default; two more run on request,
 `local-webkit` (in WebKit) and `local-authz` (needs a second cluster):
 
 | Project      | Server                                                          | Spec                  |
@@ -18,6 +18,7 @@ kind cluster. `run.sh` runs twelve server modes by default; two more run on requ
 | `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs`, `dev-ai-diag.spec.mjs` |
 | `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
+| `local-mm` | `serve --kubeconfig --users-file <tmp> --feature-ai --ai-config <tmp> --alerts-mattermost-edit-interval=1s` (with `fake-mm.mjs` and `fake-llm.mjs`) | `local-mm.spec.mjs` |
 | `local-webkit` | `serve --kubeconfig --users-file <tmp>`, in **WebKit** | `local-webkit.spec.mjs` |
 | `local-authz` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-exec --feature-port-forward --feature-ai --protected-namespaces authz-locked --install-name e2e-authz`; needs `E2E_SECOND_KUBECONFIG` | `local-authz.spec.mjs` |
 
@@ -32,6 +33,8 @@ The cluster diagnostic of the header has a spec in three modes: `dev-diag` (the 
 The two `pf` modes apply `fixtures-pf.yaml` (namespace `k9w-e2e-pf`: a busybox pod with a small web page on port 8080 and, on port 8081, a script that echoes the request head or speaks WebSocket; and a Service). `local-pf` checks the refusals (RBAC, protected namespace, CSRF), the step-up, the sandbox of the opened page (no origin, no cookies, no k9w API), that no cookie or credential reaches the pod, a WebSocket, `:pf`, and that a link dies when stopped and at logout. `dev-pf` checks a Service forward and the separate origin.
 
 The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#the-fake-model-server)). `dev-ai` runs the whole assistant in a browser, from the key that opens it to a confirmed write. `dev-ai-readonly` checks that on a read-only server a proposal is advice only and nothing reaches the cluster. `local-ai` checks the group rule (the viewer gets no assistant), the step-up on a confirmed proposal, that a conversation is stored encrypted and continues after a restart of the server and a plain logout, and that sign out everywhere deletes it.
+
+`local-mm` starts `fake-mm.mjs` (a scripted Mattermost-compatible API v4 REST + WebSocket server on a free loopback port) and `fake-llm.mjs`. It configures a cluster's Mattermost-compatible channel in Admin > Clusters > Alerts, tests the connection, enables delivery and alerts, sends a Markdown test message (no HTML tags), verifies channel `@bot_k9w help` and an AI answer via `@bot_k9w`, verifies complete silence in an unconfigured channel, pairs an account via Profile > Chat apps (`pair CODE` in a DM + Confirm), verifies DM `help`, and asserts the bot token never appears in any API/page response, fake-server post, or server log.
 
 ## Run
 

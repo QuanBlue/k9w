@@ -653,6 +653,7 @@ func (s *Service) runLeader(ctx context.Context) {
 			wsURL    string
 			gen      int64
 			clusters []string
+			channels map[string][]string
 		}
 		wantTokens := map[string]*tokGroup{}
 		wantMM := map[string]*mmGroup{}
@@ -695,12 +696,19 @@ func (s *Service) runLeader(ctx context.Context) {
 				mh := tokenHash(mtok)
 				g := wantMM[mh]
 				if g == nil {
-					g = &mmGroup{tok: mtok, apiURL: mcfg.APIURL, wsURL: mcfg.WSURL, gen: mcfg.Gen}
+					g = &mmGroup{
+						tok:      mtok,
+						apiURL:   mcfg.APIURL,
+						wsURL:    mcfg.WSURL,
+						gen:      mcfg.Gen,
+						channels: map[string][]string{},
+					}
 					wantMM[mh] = g
 				} else if mcfg.Gen > g.gen {
 					g.gen = mcfg.Gen
 				}
 				g.clusters = append(g.clusters, c.ID)
+				g.channels[mcfg.ChannelID] = append(g.channels[mcfg.ChannelID], c.ID)
 			}
 		}
 
@@ -757,21 +765,28 @@ func (s *Service) runLeader(ctx context.Context) {
 		// Start or update MM WebSocket workers per unique bot token.
 		for h, g := range wantMM {
 			sortClusterIDs(g.clusters)
+			for chID := range g.channels {
+				sortClusterIDs(g.channels[chID])
+			}
 			if mw := mmPollers[h]; mw != nil {
-				mw.setClusters(g.clusters)
+				mw.setTargets(g.clusters, g.channels)
 				continue
 			}
 			mctx, cancel := context.WithCancel(ctx)
 			done := make(chan struct{})
-			mw := &mmPollerWorker{cancel: cancel, done: done, apiURL: g.apiURL, wsURL: g.wsURL, gen: g.gen, clusters: slices.Clone(g.clusters)}
+			mw := &mmPollerWorker{cancel: cancel, done: done, apiURL: g.apiURL, wsURL: g.wsURL, gen: g.gen}
+			mw.setTargets(g.clusters, g.channels)
 			mmPollers[h] = mw
 			tok, th, apiURL, wsURL := g.tok, h, g.apiURL, g.wsURL
-			go func() { defer close(done); s.mmRunToken(mctx, tok, th, apiURL, wsURL, mw.getClusters) }()
+			go func() {
+				defer close(done)
+				s.mmRunToken(mctx, tok, th, apiURL, wsURL, mw.getClusters, mw.getChannelClusters)
+			}()
 		}
 	}
 
 	reconcile()
-	t := time.NewTicker(s.o.Tick)
+	t := time.NewTicker(min(s.o.Tick, mmChannelRefreshMax))
 	defer t.Stop()
 	for {
 		select {

@@ -526,6 +526,54 @@ bad alerts-empty-map-token 'alerts.telegram.tokens.prod is empty' "${url[@]}" --
 bad alerts-bad-cluster-id 'Prod' "${url[@]}" --set alerts.telegram.tokens.Prod=123456:TEST-A
 bad alerts-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.telegram.tokens.bad/id=123456:TEST-A'
 bad alerts-bad-existing-tokens-name 'existingTokensSecret' "${url[@]}" --set alerts.telegram.existingTokensSecret=Bad_Name
+
+# Mattermost-compatible alerts: off by default; deployment tokens (values map or existingTokensSecret),
+# per-bot-token rate limits, egress policy, and NOTES section only when configured (never leaks tokens).
+! grep -qE 'K9W_ALERTS_MATTERMOST|alerts-mm-tokens|Mattermost-compatible' "$out/defaults.yaml" || { echo "FAIL  defaults: Mattermost-compatible alerts rendered when off"; fail=1; }
+notes_chart="$out/notes-chart"
+cp -r "$chart" "$notes_chart"
+{ echo '{{- define "k9w.testNotes" -}}'; cat "$notes_chart/templates/NOTES.txt"; echo '{{- end -}}'; } > "$notes_chart/templates/_notes_test.tpl"
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes\ndata:\n  notes: |\n{{- include "k9w.testNotes" . | nindent 4 }}\n' > "$notes_chart/templates/notes-render.yaml"
+! helm template k9w "$notes_chart" -n k9w "${url[@]}" --show-only templates/notes-render.yaml | grep -q 'MATTERMOST-COMPATIBLE ALERTS' || { echo "FAIL  defaults: Mattermost NOTES shown when off"; fail=1; }
+good alerts-mm-tokens-remote "${url[@]}" --set 'alerts.mattermost.tokens.prod= mm-tok-prod ' --set alerts.mattermost.tokens.staging=mm-tok-stg
+f="$out/alerts-mm-tokens-remote.yaml"
+grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-mm-tokens-remote: Secret missing"; fail=1; }
+grep -q "\"prod\": \"$(printf 'mm-tok-prod' | base64)\"" "$f" && grep -q "\"staging\": \"$(printf 'mm-tok-stg' | base64)\"" "$f" || { echo "FAIL  alerts-mm-tokens-remote: cluster keys not base64-encoded and trimmed"; fail=1; }
+grep -q 'checksum/alerts-mm-tokens:' "$f" || { echo "FAIL  alerts-mm-tokens-remote: checksum annotation missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-mm-tokens-remote: K9W_ALERTS_MATTERMOST_TOKENS_DIR missing"; fail=1; }
+grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" && grep -q 'secretName: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-mm-tokens-remote: mm tokens dir not mounted"; fail=1; }
+grep -A1 'name: K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE$' "$f" | grep -q '"60"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_SUSPEND_DURATION$' "$f" | grep -q '"15m"' || { echo "FAIL  alerts-mm-tokens-remote: default rate-limit env vars missing"; fail=1; }
+grep -q 'Mattermost-compatible chat server / bot gateway' "$f" && grep -q 'port: 443' "$f" || { echo "FAIL  alerts-mm-tokens-remote: Mattermost egress missing"; fail=1; }
+! grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-tokens-remote: primary ClusterRole rendered for remote-only token"; fail=1; }
+notes_mm="$(helm template k9w "$notes_chart" -n k9w "${url[@]}" --set alerts.mattermost.tokens.prod=mm-tok-prod --show-only templates/notes-render.yaml)"
+grep -q 'MATTERMOST-COMPATIBLE ALERTS' <<<"$notes_mm" && grep -q 'https://bot-gateway.example.com' <<<"$notes_mm" || { echo "FAIL  alerts-mm-tokens-remote: Mattermost NOTES missing"; fail=1; }
+! grep -q 'mm-tok-prod' <<<"$notes_mm" || { echo "FAIL  alerts-mm-tokens-remote: bot token leaked in NOTES"; fail=1; }
+good alerts-mm-primary-token "${url[@]}" --set alerts.mattermost.tokens.default=mm-tok-default
+grep -q 'resources: \[pods, nodes\]' "$out/alerts-mm-primary-token.yaml" || { echo "FAIL  alerts-mm-primary-token: primary ClusterRole missing"; fail=1; }
+good alerts-mm-existing-tokens "${url[@]}" --set alerts.mattermost.existingTokensSecret=mm-all-clusters
+f="$out/alerts-mm-existing-tokens.yaml"
+grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-mm-existing-tokens: tokens dir env missing"; fail=1; }
+grep -q 'secretName: mm-all-clusters$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" || { echo "FAIL  alerts-mm-existing-tokens: existingTokensSecret not mounted"; fail=1; }
+! grep -qE 'name: k9w-alerts-mm-tokens$|checksum/alerts-mm-tokens' "$f" || { echo "FAIL  alerts-mm-existing-tokens: chart Secret rendered"; fail=1; }
+good alerts-mm-tuned "${url[@]}" --set alerts.mattermost.requestsPerMinute=120 --set alerts.mattermost.burst=20 --set alerts.mattermost.postsPerMinute=40 --set alerts.mattermost.editInterval=15s --set alerts.mattermost.suspendDuration=30m
+f="$out/alerts-mm-tuned.yaml"
+grep -A1 'name: K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE$' "$f" | grep -q '"120"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_BURST$' "$f" | grep -q '"20"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE$' "$f" | grep -q '"40"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_EDIT_INTERVAL$' "$f" | grep -q '"15s"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_SUSPEND_DURATION$' "$f" | grep -q '"30m"' || { echo "FAIL  alerts-mm-tuned: tuned rate-limit env vars missing"; fail=1; }
+good alerts-mm-netpol "${url[@]}" --set networkPolicy.mattermost.enabled=true --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24' --set 'networkPolicy.mattermost.ports={443,8065}'
+f="$out/alerts-mm-netpol.yaml"
+grep -q 'cidr: 198.51.100.0/24' "$f" && grep -q 'port: 8065' "$f" || { echo "FAIL  alerts-mm-netpol: Mattermost egress rule missing"; fail=1; }
+good alerts-mm-strict "${url[@]}" --set alerts.mattermost.tokens.prod=mm-tok-prod --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24'
+bad alerts-mm-strict-open 'networkPolicy.mattermost.to' "${url[@]}" --set alerts.mattermost.tokens.prod=mm-tok-prod --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+bad alerts-mm-strict-enabled-open 'networkPolicy.mattermost.to' "${url[@]}" --set networkPolicy.mattermost.enabled=true --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+bad alerts-mm-existing-and-map 'exclude each other' "${url[@]}" --set alerts.mattermost.existingTokensSecret=mm-all --set alerts.mattermost.tokens.prod=mm-tok
+bad alerts-mm-blank-map-token 'alerts.mattermost.tokens.prod is empty' "${url[@]}" --set 'alerts.mattermost.tokens.prod=   '
+bad alerts-mm-empty-map-token 'alerts.mattermost.tokens.prod is empty' "${url[@]}" --set 'alerts.mattermost.tokens.prod='
+bad alerts-mm-bad-cluster-id 'Prod' "${url[@]}" --set alerts.mattermost.tokens.Prod=mm-tok
+bad alerts-mm-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.mattermost.tokens.bad/id=mm-tok'
+bad alerts-mm-bad-existing-tokens-name 'existingTokensSecret' "${url[@]}" --set alerts.mattermost.existingTokensSecret=Bad_Name
+bad alerts-mm-bad-rpm 'requestsPerMinute' "${url[@]}" --set alerts.mattermost.requestsPerMinute=0
+bad alerts-mm-bad-burst 'burst' "${url[@]}" --set alerts.mattermost.burst=101
+bad alerts-mm-bad-ppm 'postsPerMinute' "${url[@]}" --set alerts.mattermost.postsPerMinute=301
+bad alerts-mm-unknown-key 'additional properties' "${url[@]}" --set alerts.mattermost.token=mm-tok
 bad metrics-vm-select-url 'without /select/...' "${url[@]}" --set 'metrics.clusters.default.kind=victoriametrics-cluster' --set 'metrics.clusters.default.url=http://vm:8481/select/0/prometheus'
 bad metrics-tenant-on-prom 'victoriametrics-cluster' "${url[@]}" --set 'metrics.clusters.default.kind=prometheus' --set 'metrics.clusters.default.url=http://prom:9090' --set-string 'metrics.clusters.default.tenant=1'
 bad metrics-ca-and-insecure 'exclude each other' "${url[@]}" --set 'metrics.clusters.default.url=https://prom:9090' --set 'metrics.clusters.default.caConfigMap=ca' --set 'metrics.clusters.default.insecureSkipTLSVerify=true'
@@ -771,8 +819,8 @@ expect editor-secrets-all-shared K9W_PROTECT_RELEASE_NAMESPACE objects
 expect editor-secrets-all-shared-forced-namespace K9W_PROTECT_RELEASE_NAMESPACE namespace
 # In objects mode the Secrets the pod mounts are k9w's own objects too.
 expect editor-secrets-all-shared K9W_RELEASE_OBJECT_NAMES prom-k9w,my-ai,my-tls
-tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all
-expect editor-secrets-all-shared-alerts K9W_RELEASE_OBJECT_NAMES prom-k9w,my-tg,my-tg-all
+tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all --set alerts.mattermost.existingTokensSecret=my-mm-all
+expect editor-secrets-all-shared-alerts K9W_RELEASE_OBJECT_NAMES prom-k9w,my-tg,my-tg-all,my-mm-all
 tpl editor-secrets-all-shared-metrics prom monitoring --set rbac.editorSecrets=all --set metrics.existingSecrets=my-metrics-dir --set 'metrics.clusters.prod.url=http://prom:9090' --set 'metrics.clusters.prod.auth.type=bearer' --set 'metrics.clusters.prod.auth.existingSecret=my-prod-metric'
 expect editor-secrets-all-shared-metrics K9W_RELEASE_OBJECT_NAMES prom-k9w,my-metrics-dir,my-prod-metric
 grep -q 'name: monitoring-prom-k9w-secrets-read$' "$out/editor-secrets-all-shared.yaml" || { echo "FAIL  editor-secrets-all-shared: no Secrets role"; fail=1; }

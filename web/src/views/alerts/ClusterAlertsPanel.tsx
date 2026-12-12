@@ -63,11 +63,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     }
     if (id === "group") {
       if (store.canManageBot() && store.view()?.enabled) void store.doLinkCode();
-      else if (store.view()?.enabled && store.view()?.linked) void store.doTest();
+      else if (store.canSendTest()) void store.doTest();
       return;
     }
     if (id === "mmToken") {
-      if (store.canEditMm() && !store.mmRemoving()) {
+      if (store.canEditMmToken() && !store.mmRemoving()) {
         if (store.mm().configured && !store.mmEditingToken()) store.startReplaceMmToken();
         else (document.getElementById("al-in-mm-token") as HTMLInputElement | null)?.focus();
       }

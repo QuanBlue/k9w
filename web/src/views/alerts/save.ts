@@ -48,8 +48,9 @@ export interface AlertsSaveCtx {
   setEditingRuleNs: Setter<Record<string, boolean>>;
   canManageBot: () => boolean;
   canEditToken: () => boolean;
-  canEditMm: () => boolean;
-  mmConfigured: () => boolean;
+  canEditMmConfig: () => boolean;
+  canEditMmToken: () => boolean;
+  hasMmToken: () => boolean;
   mmApiUrlVal: () => string;
   mmWsUrlVal: () => string;
   mmChannelIdVal: () => string;
@@ -76,7 +77,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     if (!ctx.props.embedded) ctx.flash("nothing to save", "warn");
     return null;
   }
-  const mmReady = ctx.mmDirty() && ctx.canEditMm();
+  const mmReady = ctx.mmDirty() && (ctx.mmRemoving() ? ctx.canEditMmToken() : ctx.canEditMmConfig());
   if (mmReady && !ctx.mmRemoving()) {
     const mmErr = firstMattermostError(
       validateMattermostDraft(
@@ -84,9 +85,9 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
           apiUrl: ctx.mmApiUrlVal(),
           wsUrl: ctx.mmWsUrlVal(),
           channelId: ctx.mmChannelIdVal(),
-          token: ctx.draftMmToken(),
+          token: ctx.canEditMmToken() ? ctx.draftMmToken() : "",
         },
-        ctx.mmConfigured(),
+        ctx.hasMmToken(),
       ),
     );
     if (mmErr) {
@@ -197,7 +198,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
             apiUrl: ctx.mmApiUrlVal().trim(),
             wsUrl: ctx.mmWsUrlVal().trim(),
             channelId: ctx.mmChannelIdVal().trim(),
-            token: ctx.draftMmToken().trim(),
+            token: ctx.canEditMmToken() ? ctx.draftMmToken().trim() : "",
           });
         }
         ctx.clearMmDrafts();
@@ -214,9 +215,9 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
           rules: s.rules,
           repeatHours: s.repeatHours,
           maxPerHour: s.maxPerHour,
-          ...(s.delivery !== undefined || ctx.deliveryDirty() ? { delivery: effectiveDelivery(s) } : {}),
         };
         if (v.canManageBot) {
+          if (s.delivery !== undefined || ctx.deliveryDirty()) patch.delivery = effectiveDelivery(s);
           patch.chat = s.chat;
           patch.privateSecrets = Boolean(s.privateSecrets);
           patch.secretsInChat = Boolean(s.secretsInChat);
@@ -234,6 +235,8 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     if (!ctx.props.embedded) ctx.flash(`alert settings saved for ${ctx.props.cluster.id}`);
     return null;
   } catch (e) {
+    const mmTokenRejected =
+      e instanceof ApiError && (e.code === "token_from_file" || e.code === "token_unavailable" || e.status === 409 || e.status === 501);
     const msg =
       ctx.props.embedded && e instanceof ApiError && e.code === "stepup_required"
         ? "cancelled: saving needs a two-factor verification"
@@ -242,7 +245,8 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
       ctx.setErr(msg);
       ctx.flash(msg, "err");
     }
-    if (changedAnything) {
+    if (changedAnything || mmTokenRejected) {
+      if (mmTokenRejected) ctx.clearMmDrafts();
       await ctx.load(false, true);
       ctx.props.onChanged?.();
     }

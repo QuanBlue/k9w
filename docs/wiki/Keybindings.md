@@ -166,7 +166,7 @@ All keys go to the container.
 | `:ai` `:aikeys` | Assistant, your API keys |
 | `:admin [section]` `:users` `:stats` `:audit` `:backup` | Admin console (e.g. `:admin alerts`, `:admin clusters`) |
 | `:theme [name]` | 45 themes (default: k9s dark; includes Teleport and Teleport Light; `:theme auto` follows the OS) |
-| `:profile [section]` `:activity` `:passwd` `:passkeys` `:sessions` `:telegram` `:logout` | Your account (e.g. `:profile stats`, `1`–`7` switch sections) |
+| `:profile [section]` `:activity` `:passwd` `:passkeys` `:sessions` `:telegram` `:logout` | Your account (e.g. `:profile stats`, `1`–`7` switch sections; section `3` is **Chat apps** for Telegram and Mattermost-compatible pairing) |
 | `:guide` `:about` | User guide, version |
 
 ## Differences from k9s

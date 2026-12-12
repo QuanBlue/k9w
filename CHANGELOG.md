@@ -7,6 +7,14 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Mattermost-compatible alerts and assistant channel (ADR 0026):** a second per-cluster chat channel for Mattermost and chat platforms built on the Mattermost API v4, configurable alongside or instead of Telegram (`delivery`: `telegram`, `mattermost`, or `both`, super-admin only) in **Admin > Clusters (`n`)**, via Helm (`alerts.mattermost.*`, `networkPolicy.mattermost.*`), or via CLI/env (`--alerts-mattermost-*` / `K9W_ALERTS_MATTERMOST_*`). Supports separate REST gateway and WebSocket URLs, write-only AES-256-GCM cluster-bound bot tokens, per-bot-token rate limits and 429 suspension backoff, silent handling of unconfigured channels, `@mention`/reply-threaded channel assistant and commands (`help`, `ask`, `new`, `pair`, `secret`, 6-digit TOTP), dual personal pairing and account security notices, and one-time browser Secret links only (Secret values are never sent to this channel).
+
+### Changed
+
+- **Profile > Chat apps:** section 3 of `:profile` is renamed from **Telegram** to **Chat apps** (`:telegram` still opens it) and manages both personal Telegram and Mattermost-compatible account pairing, claims/confirmation, and shared account security notices.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added

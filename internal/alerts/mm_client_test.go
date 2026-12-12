@@ -52,6 +52,7 @@ type fakeMM struct {
 	edits       []mmEditedPost
 	deleted     []string
 	typingCalls []string
+	reqs        []string
 	nextPost    int
 	wsConns     int
 
@@ -93,6 +94,7 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.mu.Lock()
+	f.reqs = append(f.reqs, r.Method+" "+r.URL.Path)
 	hook := f.onREST
 	f.mu.Unlock()
 	if hook != nil && hook(w, r) {
@@ -305,6 +307,18 @@ func (f *fakeMM) allDeleted() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.deleted...)
+}
+
+func (f *fakeMM) allReqs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.reqs...)
+}
+
+func (f *fakeMM) resetReqs() {
+	f.mu.Lock()
+	f.reqs = nil
+	f.mu.Unlock()
 }
 
 func TestMMValidationAndDerivation(t *testing.T) {

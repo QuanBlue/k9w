@@ -45,12 +45,14 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
   const mm = () => props.store.mm();
   const status = () => formatMattermostState(mm(), when);
   const derivedWs = () => deriveMattermostWsUrl(props.store.mmApiUrlVal());
-  const canEdit = () => props.store.canEditMm();
-  const readonlyReason = () => {
+  const canEditConfig = () => props.store.canEditMmConfig();
+  const canEditToken = () => props.store.canEditMmToken();
+  const tokenReadonlyReason = () => {
     if (!v().canManageBot) return SUPER_ADMIN_ONLY;
-    if (mm().source === "file") return "Managed by the deployment.";
-    return "This installation has no key to store a token.";
+    if (mm().source === "file") return "Managed by the deployment (alerts.mattermost.*).";
+    return "This installation has no key to store a token; set it in alerts.mattermost.*.";
   };
+  const configReadonlyReason = () => (!v().canManageBot ? SUPER_ADMIN_ONLY : "This installation has no key to store a token; set it in alerts.mattermost.*.");
 
   return (
     <section class="set-group" aria-label="Mattermost-compatible">
@@ -71,6 +73,11 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         <span class="al-mm-status-text" classList={{ "al-bad": status().level === "err" }} data-mm-status-text>
           {status().detail}
         </span>
+        <Show when={mm().lastConnect && mm().state !== "ok"}>
+          <span class="set-meta" data-mm-last-connect>
+            Last connect: {when(mm().lastConnect)}
+          </span>
+        </Show>
         <Show when={mm().lastError && mm().state !== "ok"}>
           <span class="set-problem" role="alert" data-mm-last-error>
             {mm().state === "error" ? (mm().lastErrorAt ? `(${when(mm().lastErrorAt)})` : "") : `Last error: ${mm().lastError}${mm().lastErrorAt ? ` (${when(mm().lastErrorAt)})` : ""}`}
@@ -91,7 +98,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </span>
         <div class="set-id">
           <div class="set-head">
-            <label class="set-key" for={canEdit() && !props.store.mmRemoving() ? "al-in-mm-api" : undefined}>
+            <label class="set-key" for={canEditConfig() && !props.store.mmRemoving() ? "al-in-mm-api" : undefined}>
               API URL
             </label>
             <Show when={props.store.mmApiUrlDirty()}>
@@ -103,8 +110,8 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               REST base URL. Some platforms built on the Mattermost API route bots through a separate gateway URL; use it here.
             </span>
             <span class="set-meta">
-              <Show when={!canEdit()} fallback={<>e.g. https://chat.example.com or https://bot-gateway.example.com</>}>
-                {readonlyReason()}
+              <Show when={!canEditConfig()} fallback={<>e.g. https://chat.example.com or https://bot-gateway.example.com</>}>
+                {configReadonlyReason()}
               </Show>
               <Show when={props.store.mmApiUrlDirty() && mm().apiUrl}>
                 <span class="set-was"> · was {mm().apiUrl}</span>
@@ -121,7 +128,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </div>
         <span class="set-edit">
           <Show
-            when={canEdit() && !props.store.mmRemoving()}
+            when={canEditConfig() && !props.store.mmRemoving()}
             fallback={<span class="set-value">{mm().apiUrl || "not set"}</span>}
           >
             <input
@@ -171,7 +178,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </span>
         <div class="set-id">
           <div class="set-head">
-            <label class="set-key" for={canEdit() && !props.store.mmRemoving() ? "al-in-mm-ws" : undefined}>
+            <label class="set-key" for={canEditConfig() && !props.store.mmRemoving() ? "al-in-mm-ws" : undefined}>
               WebSocket URL
             </label>
             <span class="set-src">optional</span>
@@ -186,7 +193,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
             <span class="set-meta">
               <Show
                 when={!props.store.mmWsUrlVal().trim() && derivedWs()}
-                fallback={canEdit() ? "optional · derived from API URL when empty" : readonlyReason()}
+                fallback={canEditConfig() ? "optional · derived from API URL when empty" : configReadonlyReason()}
               >
                 Derived: {derivedWs()}
               </Show>
@@ -205,7 +212,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </div>
         <span class="set-edit">
           <Show
-            when={canEdit() && !props.store.mmRemoving()}
+            when={canEditConfig() && !props.store.mmRemoving()}
             fallback={<span class="set-value">{mm().wsUrl || (derivedWs() ? `derived (${derivedWs()})` : "auto")}</span>}
           >
             <input
@@ -255,7 +262,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </span>
         <div class="set-id">
           <div class="set-head">
-            <label class="set-key" for={canEdit() && !props.store.mmRemoving() ? "al-in-mm-channel" : undefined}>
+            <label class="set-key" for={canEditConfig() && !props.store.mmRemoving() ? "al-in-mm-channel" : undefined}>
               Channel ID
             </label>
             <Show when={props.store.mmChannelIdDirty()}>
@@ -267,7 +274,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               26 lowercase letters/digits. Find it in the channel menu &gt; View Info.
             </span>
             <span class="set-meta">
-              {canEdit() ? "26 lowercase letters or digits" : readonlyReason()}
+              {canEditConfig() ? "26 lowercase letters or digits" : configReadonlyReason()}
               <Show when={props.store.mmChannelIdDirty() && mm().channelId}>
                 <span class="set-was"> · was {mm().channelId}</span>
               </Show>
@@ -283,7 +290,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </div>
         <span class="set-edit">
           <Show
-            when={canEdit() && !props.store.mmRemoving()}
+            when={canEditConfig() && !props.store.mmRemoving()}
             fallback={<span class="set-value">{mm().channelId || "not set"}</span>}
           >
             <input
@@ -336,15 +343,15 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
           <div class="set-head">
             <label
               class="set-key"
-              for={canEdit() && !props.store.mmRemoving() && (!mm().configured || props.store.mmEditingToken()) ? "al-in-mm-token" : undefined}
+              for={canEditToken() && !props.store.mmRemoving() && (!mm().configured || props.store.mmEditingToken()) ? "al-in-mm-token" : undefined}
             >
               Bot token
             </label>
             <span
-              class={`set-src ${mm().configured ? (mm().source === "file" ? "set-src-flag" : "set-src-web") : ""}`}
+              class={`set-src ${mm().source === "file" ? "set-src-flag" : mm().configured ? "set-src-web" : ""}`}
               data-mm-token-badge
             >
-              {mm().configured ? (mm().source === "file" ? "Configured · file" : "Configured") : "not set"}
+              {mm().source === "file" ? "set in deployment" : mm().configured ? "Configured" : "not set"}
             </span>
             <Show when={props.store.mmTokenDirty()}>
               <span class="set-edited">● {props.store.mmRemoving() ? "removing" : "edited"}</span>
@@ -354,8 +361,8 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
             <span class="set-help">Mattermost-compatible bot access token. Write-only: stored sealed and never shown again.</span>
             <span class="set-meta">
               <Show
-                when={canEdit()}
-                fallback={readonlyReason()}
+                when={canEditToken()}
+                fallback={tokenReadonlyReason()}
               >
                 {props.store.mmRemoving()
                   ? "Will be removed when you Save."
@@ -377,17 +384,17 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </div>
         <span class="set-edit">
           <Show
-            when={canEdit()}
+            when={canEditToken()}
             fallback={
               <span class="al-token-editor">
                 <span class="al-token-masked-wrap">
-                  <Show when={mm().configured}>
+                  <Show when={mm().configured || mm().source === "file"}>
                     <span class="al-token-masked" aria-hidden="true">••••••••••••</span>
                   </Show>
                   <span class="set-value" data-mm-token-readonly>
-                    {mm().configured ? (mm().source === "file" ? "Configured (deployment)" : "Configured") : "not set"}
+                    {mm().source === "file" ? "set in deployment" : mm().configured ? "Configured" : "not set"}
                   </span>
-                  <Show when={v().canManageBot && mm().configured}>
+                  <Show when={v().canManageBot && (mm().configured || mm().source === "file")}>
                     <button
                       type="button"
                       class="btn al-mm-test"
@@ -554,7 +561,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
             class="tool set-ico"
             tabindex="-1"
             data-act="mm-remove"
-            disabled={!canEdit() || !mm().configured}
+            disabled={!canEditToken() || !mm().configured}
             title={props.store.mmRemoving() ? "Keep Mattermost-compatible configuration" : "Remove Mattermost-compatible configuration on Save"}
             aria-label="Remove Mattermost-compatible configuration"
             onMouseDown={noMouseFocus}
@@ -590,7 +597,7 @@ export function DeliverySection(props: { store: AlertsPanelStore }): JSX.Element
         </span>
         <div class="set-id">
           <div class="set-head">
-            <label class="set-key" for="al-in-delivery">
+            <label class="set-key" for={v().canManageBot ? "al-in-delivery" : undefined}>
               Deliver alerts to
             </label>
             <Show when={props.store.deliveryDirty()}>
@@ -600,7 +607,7 @@ export function DeliverySection(props: { store: AlertsPanelStore }): JSX.Element
           <div class="set-sub">
             <span class="set-help">Choose which chat channel receives alerts and test messages for this cluster.</span>
             <span class="set-meta">
-              default Telegram
+              default Telegram{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
               <Show when={props.store.deliveryDirty()}>
                 <span class="set-was"> · was {deliveryLabel(effectiveDelivery(v().settings))}</span>
               </Show>
@@ -608,18 +615,20 @@ export function DeliverySection(props: { store: AlertsPanelStore }): JSX.Element
           </div>
         </div>
         <span class="set-edit">
-          <Select
-            id="al-in-delivery"
-            value={val()}
-            options={DELIVERY_OPTIONS}
-            onChange={(next) => {
-              props.store.setSel(idxOf("delivery"));
-              props.store.editSettings((st) => void (st.delivery = next as DeliveryChannel));
-            }}
-          />
+          <Show when={v().canManageBot} fallback={<span class="set-value" data-delivery-readonly>{deliveryLabel(val())}</span>}>
+            <Select
+              id="al-in-delivery"
+              value={val()}
+              options={DELIVERY_OPTIONS}
+              onChange={(next) => {
+                props.store.setSel(idxOf("delivery"));
+                props.store.editSettings((st) => void (st.delivery = next as DeliveryChannel));
+              }}
+            />
+          </Show>
         </span>
         <RowEditIcons
-          resetDisabled={val() === "telegram"}
+          resetDisabled={!v().canManageBot || val() === "telegram"}
           resetTitle="Reset to default (Telegram) (R)"
           resetLabel="Reset deliver alerts to default"
           onReset={() => {

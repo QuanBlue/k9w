@@ -443,10 +443,10 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 		t.Fatalf("quoted reply conv=%q", q3.Conv)
 	}
 
-	// 4. Reply "ask" to alert post AND "ask dlv99" both analyse alert with alert data.
+	// 4. Reply "ask" to alert post AND "@bot ask <id>" both analyse alert with alert data.
 	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-4", ChannelID: testMMChanID, UserID: testMMUserID, RootID: "alert-post-1", Message: "ask"})
 	waitFor(t, "reply ask alert answered", func() bool { return aiQuestions(e.ai) >= 4 })
-	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-5", ChannelID: testMMChanID, UserID: testMMUserID, Message: "ask dlv99"})
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-5", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot ask dlv99"})
 	waitFor(t, "ask <id> answered", func() bool { return aiQuestions(e.ai) >= 5 })
 	e.ai.mu.Lock()
 	q4, q5 := e.ai.questions[3], e.ai.questions[4]
@@ -455,8 +455,8 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 		t.Fatalf("alert analysis data: q4=%q q5=%q", q4.Data, q5.Data)
 	}
 
-	// 5. "new" resets active conversation; "help" lists commands; "secret" redirects to DM.
-	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-new", ChannelID: testMMChanID, UserID: testMMUserID, Message: "new"})
+	// 5. "@bot new" resets active conversation; "@bot help" lists commands; "@bot secret" redirects to DM.
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-new", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot new"})
 	waitFor(t, "new confirmation", func() bool {
 		for _, p := range fm.allPosts() {
 			if strings.Contains(p.Message, "Started a new conversation") {
@@ -465,7 +465,7 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 		}
 		return false
 	})
-	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-help", ChannelID: testMMChanID, UserID: testMMUserID, Message: "help"})
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-help", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot help"})
 	waitFor(t, "channel help", func() bool {
 		for _, p := range fm.allPosts() {
 			if strings.Contains(p.Message, "Channel commands") && strings.Contains(p.Message, "Direct message commands") {
@@ -474,7 +474,7 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 		}
 		return false
 	})
-	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-sec", ChannelID: testMMChanID, UserID: testMMUserID, Message: "secret web/db"})
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-sec", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot secret web/db"})
 	waitFor(t, "channel secret redirect", func() bool {
 		for _, p := range fm.allPosts() {
 			if strings.Contains(p.Message, "Request Secrets in a direct message") {
@@ -484,13 +484,13 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 		return false
 	})
 
-	// 6. "pair CODE" in channel voids pending pair code & deletes post; 6-digit OTP never reaches AI.
+	// 6. "@bot pair CODE" in configured channel voids pending pair code & deletes post; 6-digit OTP never reaches AI.
 	code, _, err := e.s.StartPairing(ctx, "alice", "uid-alice")
 	if err != nil {
 		t.Fatal(err)
 	}
 	beforeAI := aiQuestions(e.ai)
-	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-pair-leak", ChannelID: testMMChanID, UserID: testMMUserID, Message: "pair " + code})
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-pair-leak", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot pair " + code})
 	waitFor(t, "pair code voided in channel", func() bool {
 		stP, _ := e.s.GetPairingStatus(ctx, "alice", "uid-alice")
 		return stP.Pending == nil
@@ -511,26 +511,60 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 		t.Fatalf("expected pair and OTP channel posts deleted, got %v", del)
 	}
 
-	// 7. Unlinked channel addressed -> one rate-limited notLinked reply.
-	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-unlinked-1", ChannelID: "unlinked000000000000000001", UserID: testMMUserID, Message: "@k9w_mm_bot hello"})
-	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-unlinked-2", ChannelID: "unlinked000000000000000001", UserID: testMMUserID, Message: "@k9w_mm_bot hello again"})
-	waitFor(t, "unlinked reply", func() bool {
-		for _, p := range fm.allPosts() {
-			if p.ChannelID == "unlinked000000000000000001" && strings.Contains(p.Message, mmNotLinkedText) {
+	// 7. Unconfigured channel and plain chatter in configured channel are completely silent (zero REST calls).
+	code2, _, err := e.s.StartPairing(ctx, "alice", "uid-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm.resetReqs()
+	const unconfiguredCh = "unlinked000000000000000001"
+	fm.pushPostedString("O", "", mmPost{ID: "u-unlinked-1", ChannelID: unconfiguredCh, UserID: testMMUserID, Message: "@k9w_mm_bot hello"})
+	fm.pushPostedString("O", "", mmPost{ID: "u-unlinked-2", ChannelID: unconfiguredCh, UserID: testMMUserID, Message: "@k9w_mm_bot help"})
+	fm.pushPostedString("O", "", mmPost{ID: "u-unlinked-pair", ChannelID: unconfiguredCh, UserID: testMMUserID, Message: "@k9w_mm_bot pair " + code2})
+	fm.pushPostedString("O", "", mmPost{ID: "u-unlinked-plain", ChannelID: unconfiguredCh, UserID: testMMUserID, Message: "help everyone"})
+	// Plain chatter in configured channel without @mention or reply-to-bot.
+	fm.pushPostedString("O", "", mmPost{ID: "u-plain-help", ChannelID: testMMChanID, UserID: testMMUserID, Message: "help me check staging"})
+	fm.pushPostedString("O", "", mmPost{ID: "u-plain-ask", ChannelID: testMMChanID, UserID: testMMUserID, Message: "ask ops about this"})
+	fm.pushPostedString("O", "", mmPost{ID: "u-plain-new", ChannelID: testMMChanID, UserID: testMMUserID, Message: "new release is out"})
+	fm.pushPostedString("O", "", mmPost{ID: "u-plain-secret", ChannelID: testMMChanID, UserID: testMMUserID, Message: "secret santa signup"})
+	fm.pushPostedString("O", "", mmPost{ID: "u-plain-pair", ChannelID: testMMChanID, UserID: testMMUserID, Message: "pair " + code2})
+	// Reply to another human's post in configured channel.
+	fm.pushPostedString("O", "", mmPost{ID: "u-reply-human", ChannelID: testMMChanID, UserID: testMMUserID, RootID: "human-post-99", Props: map[string]any{"reply_post": map[string]any{"id": "human-post-99", "user_id": "otheruser00000000000000001"}}, Message: "help with this?"})
+	// Push a sentinel @mention in the configured channel to synchronize the WS reader before checking reqs.
+	beforeHelp := len(fm.allPosts())
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-sync-sentinel", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot help"})
+	waitFor(t, "sentinel help reply", func() bool { return len(fm.allPosts()) > beforeHelp })
+	for _, req := range fm.allReqs() {
+		if req != "POST /api/v4/posts" {
+			t.Fatalf("unexpected REST call for ignored/unconfigured posts (expected only sentinel POST): %v", fm.allReqs())
+		}
+	}
+	if got := len(fm.allReqs()); got != 1 {
+		t.Fatalf("expected exactly 1 REST call (sentinel reply), got %d: %v", got, fm.allReqs())
+	}
+	// Pair code from unconfigured channel and plain channel chatter must still be pending (never voided).
+	if stP, _ := e.s.GetPairingStatus(ctx, "alice", "uid-alice"); stP.Pending == nil {
+		t.Fatal("pair code was voided by unconfigured/unmentioned channel post")
+	}
+
+	// 8. Dynamic channel-set refresh: configuring "prod" on testMMChanID2 adds it to the in-memory set.
+	if err := e.s.SetEnabled(ctx, "prod", true, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetMattermost(ctx, "prod", MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID2, Token: testMMToken}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	beforeProd := len(fm.allPosts())
+	waitFor(t, "prod channel accepted after config refresh", func() bool {
+		fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-prod-help", ChannelID: testMMChanID2, UserID: testMMUserID, Message: "@k9w_mm_bot help"})
+		time.Sleep(30 * time.Millisecond)
+		for _, p := range fm.allPosts()[beforeProd:] {
+			if p.ChannelID == testMMChanID2 && strings.Contains(p.Message, "Channel commands") {
 				return true
 			}
 		}
 		return false
 	})
-	unlinkedCount := 0
-	for _, p := range fm.allPosts() {
-		if p.ChannelID == "unlinked000000000000000001" {
-			unlinkedCount++
-		}
-	}
-	if unlinkedCount != 1 {
-		t.Fatalf("expected 1 rate-limited unlinked reply, got %d", unlinkedCount)
-	}
 }
 
 func TestMMDirectMessagesPairingSecretsAndProposals(t *testing.T) {
@@ -563,7 +597,7 @@ func TestMMDirectMessagesPairingSecretsAndProposals(t *testing.T) {
 			ChannelType: "D",
 			SenderName:  sender,
 			Post:        mmPost{ID: "dm-" + randomText(4), ChannelID: testMMDMChan, UserID: userID, Message: msg},
-		}, []string{primaryID}, cache)
+		}, func() []string { return []string{primaryID} }, nil, cache)
 		drainAsksInTest(t, e)
 	}
 
@@ -770,4 +804,144 @@ func TestMMNoticesDualAndMMOnly(t *testing.T) {
 	evs := append([]audit.Event(nil), e.audit.events...)
 	e.audit.mu.Unlock()
 	_ = evs
+}
+
+type countingBackend struct {
+	store.Backend
+	loads atomic.Int64
+}
+
+func (cb *countingBackend) Load(ctx context.Context) (store.Snapshot, error) {
+	cb.loads.Add(1)
+	return cb.Backend.Load(ctx)
+}
+
+func TestMMBotUnconfiguredChannelAndLookupDeferral(t *testing.T) {
+	ctx := t.Context()
+	cb := &countingBackend{Backend: store.NewMemoryBackend()}
+	e, fm, _ := newMMEnv(t, func(o *Options) {
+		o.Backend = cb
+	})
+	if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID, Token: testMMToken}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	st := DefaultSettings()
+	st.Delivery = ChannelMattermost
+	if _, err := e.s.PutSettings(ctx, primaryID, st); err != nil {
+		t.Fatal(err)
+	}
+	code, _, err := e.s.StartPairing(ctx, "alice", "uid-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap, _ := cb.Backend.Load(ctx)
+	c, _, th, _, err := e.s.mmClientFromData(snap.Data, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}
+	mw := &mmPollerWorker{}
+	mw.setTargets([]string{primaryID}, map[string][]string{testMMChanID: {primaryID}})
+	cache := &mmUserCache{}
+
+	// 1. Unconfigured channel (even with @mention, pair CODE, and empty SenderName):
+	//    zero store reads and zero REST API calls.
+	fm.resetReqs()
+	cb.loads.Store(0)
+	const otherCh = "other000000000000000000001"
+	for _, msg := range []string{"@k9w_mm_bot help", "@k9w_mm_bot pair " + code, "help me", "ask why?", "pair " + code} {
+		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+			ChannelType: "O",
+			Post:        mmPost{ID: "u-" + randomText(4), ChannelID: otherCh, UserID: testMMUserID, Message: msg},
+		}, mw.getClusters, mw.getChannelClusters, cache)
+	}
+	if got := cb.loads.Load(); got != 0 {
+		t.Fatalf("unconfigured channel caused %d store reads, want 0", got)
+	}
+	if reqs := fm.allReqs(); len(reqs) != 0 {
+		t.Fatalf("unconfigured channel made REST calls %v, want none", reqs)
+	}
+
+	// 2. Configured channel, plain chatter (no @mention, no reply) with empty SenderName:
+	//    zero store reads and zero REST API calls.
+	for _, msg := range []string{"help me check pods", "ask ops", "new rollout", "reset cache", "secret santa", "pair " + code} {
+		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+			ChannelType: "O",
+			Post:        mmPost{ID: "p-" + randomText(4), ChannelID: testMMChanID, UserID: testMMUserID, Message: msg},
+		}, mw.getClusters, mw.getChannelClusters, cache)
+	}
+	if got := cb.loads.Load(); got != 0 {
+		t.Fatalf("plain channel chatter caused %d store reads, want 0", got)
+	}
+	if reqs := fm.allReqs(); len(reqs) != 0 {
+		t.Fatalf("plain channel chatter made REST calls %v, want none", reqs)
+	}
+
+	// 3. Configured channel, reply to another human's post with empty SenderName:
+	//    zero REST API calls (no user lookup, no reply).
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O",
+		Post: mmPost{
+			ID: "r-human", ChannelID: testMMChanID, UserID: testMMUserID, RootID: "human-1",
+			Props:   map[string]any{"reply_post": map[string]any{"id": "human-1", "user_id": "someoneelse"}},
+			Message: "help with this?",
+		},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	if reqs := fm.allReqs(); len(reqs) != 0 {
+		t.Fatalf("reply to human post made REST calls %v, want none", reqs)
+	}
+
+	// 4. Configured channel, @mention with empty SenderName -> accepted, resolves username lazily.
+	e.ai.answer = Answer{Conv: "c-lazy", Text: "looks healthy"}
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O",
+		Post:        mmPost{ID: "m-ask", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot why is api slow?"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	drainAsksInTest(t, e)
+	sawUserLookup := false
+	for _, r := range fm.allReqs() {
+		if r == "GET /api/v4/users/"+testMMUserID {
+			sawUserLookup = true
+		}
+	}
+	if !sawUserLookup {
+		t.Fatalf("expected lazy user lookup after acceptance, reqs=%v", fm.allReqs())
+	}
+
+	// 5. Reply to a bot post with plain "help" and "pair CODE" works in configured channel.
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O",
+		SenderName:  "alice_mm",
+		Post: mmPost{
+			ID: "r-bot-help", ChannelID: testMMChanID, UserID: testMMUserID, ReplyToID: "bot-post-1",
+			Props:   map[string]any{"reply_post": map[string]any{"id": "bot-post-1", "user_id": testMMBotID}},
+			Message: "help",
+		},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O",
+		SenderName:  "alice_mm",
+		Post: mmPost{
+			ID: "r-bot-pair", ChannelID: testMMChanID, UserID: testMMUserID, ReplyToID: "bot-post-1",
+			Props:   map[string]any{"reply_post": map[string]any{"id": "bot-post-1", "user_id": testMMBotID}},
+			Message: "pair " + code,
+		},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	if stP, _ := e.s.GetPairingStatus(ctx, "alice", "uid-alice"); stP.Pending != nil {
+		t.Fatal("pair code posted in reply to bot post in configured channel should be voided")
+	}
+
+	// 6. Unpaired DM with empty SenderName does NOT trigger GET /api/v4/users/{id}.
+	freshCache := &mmUserCache{}
+	fm.resetReqs()
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "D",
+		Post:        mmPost{ID: "dm-unpaired", ChannelID: testMMDMChan, UserID: "unknown-dm-user", Message: "hello"},
+	}, mw.getClusters, mw.getChannelClusters, freshCache)
+	for _, r := range fm.allReqs() {
+		if strings.HasPrefix(r, "GET /api/v4/users/") {
+			t.Fatalf("unpaired DM should not call getUser, reqs=%v", fm.allReqs())
+		}
+	}
 }

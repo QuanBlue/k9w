@@ -44,16 +44,18 @@ export const DELIVERY_CHANNELS = ["telegram", "mattermost", "both"] as const;
 export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
 
 export type MattermostState = "ok" | "error" | "unauthorized" | "forbidden" | "suspended" | "off";
-export type MattermostSource = "console" | "file" | "";
+export type MattermostSource = "web" | "file" | "";
 
 export interface MattermostView {
   configured: boolean;
   source: MattermostSource;
+  storable: boolean;
   apiUrl: string;
   wsUrl: string;
   channelId: string;
   botName: string;
   state: MattermostState;
+  lastConnect: string;
   lastError: string;
   lastErrorAt: string;
   suspendedUntil: string;
@@ -68,6 +70,7 @@ export interface MattermostConfigInput {
 
 export interface MattermostTestInput {
   apiUrl?: string;
+  wsUrl?: string;
   token?: string;
   channelId?: string;
 }
@@ -134,6 +137,10 @@ export interface ClusterAlertSummary {
   lastError?: string;
   lastErrorAt?: string;
   open: number;
+  delivery?: DeliveryChannel;
+  mmConfigured?: boolean;
+  mmState?: MattermostState;
+  mmBotName?: string;
 }
 
 export interface AlertsOverview {

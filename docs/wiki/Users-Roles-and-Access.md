@@ -83,10 +83,10 @@ Given by a super-admin, on all namespaces of one cluster. On that cluster only, 
 - adds `viewer` and `editor` rows for single users in listed namespaces;
 - creates and manages accounts whose rights are all within its reach;
 - renames, labels and tests the cluster;
-- toggles its Telegram alert switch, edits its alert rules and limits, and sends test messages (bot token, group link and group assistant settings stay super-admin only);
+- toggles its alert switch, edits its alert rules and limits, and sends test messages (bot tokens, delivery choice, Telegram group link, Mattermost-compatible channel config and group assistant settings stay super-admin only);
 - sees the Alerts overview, Audit log and Statistics of its clusters.
 
-It cannot change settings, AI (global or per-cluster), alert bot tokens or group links, backups, groups, metrics sources, per-cluster right-sizing switches, or add or delete clusters.
+It cannot change settings, AI (global or per-cluster), alert bot tokens, delivery targets or channel links, backups, groups, metrics sources, per-cluster right-sizing switches, or add or delete clusters.
 
 ## Console capabilities
 

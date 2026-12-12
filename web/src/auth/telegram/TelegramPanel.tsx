@@ -2,10 +2,11 @@
 // signed-in account with personal Telegram and Mattermost-compatible accounts for private Secret
 // viewing, security messages, and the private-chat assistant (ADR 0021, ADR 0026).
 
-import { createEffect, createSignal, lazy, onCleanup, onMount, Show, Suspense, type JSX } from "solid-js";
+import { createEffect, createSignal, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
 import {
   ApiError,
   cancelTelegramPairCode,
+  confirmMattermostPairing,
   confirmTelegramPairing,
   createTelegramPairCode,
   errorText,
@@ -55,7 +56,8 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
   let alive = true;
   onCleanup(() => (alive = false));
 
-  const needsPairing = (s: TelegramPairingStatus) => !s.paired || (s.mattermost !== undefined && !s.mattermost.paired);
+  const needsPairing = (s: TelegramPairingStatus) =>
+    !s.paired || (s.mattermost !== undefined && !s.mattermost.paired) || ((s.mmBots?.length ?? 0) > 0 && !s.mattermost?.paired);
 
   async function load(background = false) {
     try {
@@ -149,6 +151,17 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
     }, true);
   }
 
+  function confirmMmClaim(mmUserId: string) {
+    return run(async () => {
+      await withStepUp(() => confirmMattermostPairing(mmUserId));
+      if (!alive) return;
+      setCode("");
+      setNote("Mattermost-compatible account paired.");
+      props.onFlash?.("Mattermost-compatible account paired");
+      await load(false);
+    }, true);
+  }
+
   function doUnpair() {
     setConfirmUnpair(false);
     return run(async () => {
@@ -195,9 +208,19 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
     });
   }
 
+  const hasTgBots = () => (status()?.bots?.length ?? 0) > 0;
+  const hasMmBots = () => (status()?.mmBots?.length ?? 0) > 0;
+  const mmOnly = () => !hasTgBots() && hasMmBots();
+
   const botHint = () => {
     const bots = status()?.bots ?? [];
     if (bots.length === 0) return "the k9w Telegram bot";
+    return bots.map((b) => `@${b}`).join(" or ");
+  };
+
+  const mmBotHint = () => {
+    const bots = status()?.mmBots ?? [];
+    if (bots.length === 0) return "the Mattermost-compatible bot";
     return bots.map((b) => `@${b}`).join(" or ");
   };
 
@@ -205,6 +228,8 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
   const pairing = () => status()?.pairing;
   const mm = () => status()?.mattermost;
   const mmPaired = () => Boolean(mm()?.paired);
+  const isMmClaim = () => Boolean(pending()?.claimed && (pending()?.channel === "mattermost" || Boolean(pending()?.mmUserId)));
+  const isTgClaim = () => Boolean(pending()?.claimed && !isMmClaim());
 
   return (
     <>
@@ -274,7 +299,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
           )}
         </Show>
 
-        <Show when={status()?.available && status()!.paired && status()!.notices}>
+        <Show when={status()?.available && (status()!.paired || mmPaired()) && status()!.notices}>
           {(n) => (
             <div class="tgpair-box" data-state={n().security ? "notices-on" : "notices-off"}>
               <p>
@@ -300,7 +325,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
         </Show>
 
         {/* Unpaired, claimed in Telegram -> confirm showing name and numeric ID */}
-        <Show when={status()?.available && !status()!.paired && pending()?.claimed}>
+        <Show when={status()?.available && !status()!.paired && isTgClaim()}>
           <div class="tgpair-box" data-state="claimed">
             <p class="acct-hint">
               A Telegram account entered your pairing code. Confirm only if this is your own Telegram account:
@@ -339,11 +364,11 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
               fallback={
                 <p class="acct-hint">
                   A pairing code is active until {formatLocaleDateTime(pending()!.expiresAt)}. Send <code>/pair &lt;code&gt;</code> in a private chat with{" "}
-                  {botHint()}, or <code>pair &lt;code&gt;</code> in a direct message to the Mattermost-compatible bot, or generate a new code.
+                  {botHint()}, or <code>pair &lt;code&gt;</code> in a direct message to {mmBotHint()}, or generate a new code.
                 </p>
               }
             >
-              <Show when={!status()!.paired}>
+              <Show when={!status()!.paired && !mmOnly()}>
                 <p class="acct-hint">
                   Open a private chat with <b>{botHint()}</b> and send:
                 </p>
@@ -355,7 +380,15 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
                 </div>
               </Show>
               <p class="acct-hint">
-                {status()!.paired ? "In a direct message to the Mattermost-compatible bot, send:" : "Or in a direct message to the Mattermost-compatible bot, send:"}
+                {status()!.paired || mmOnly() ? (
+                  <>
+                    In a direct message to <b>{mmBotHint()}</b>, send:
+                  </>
+                ) : (
+                  <>
+                    Or in a direct message to <b>{mmBotHint()}</b>, send:
+                  </>
+                )}
               </p>
               <div class="tgpair-code-row">
                 <code class="tgpair-code" data-mm-code>pair {code()}</code>
@@ -365,7 +398,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
               </div>
             </Show>
             <p class="acct-hint" role="status">
-              {status()!.paired ? "Waiting for Mattermost-compatible pairing…" : "Waiting for Telegram confirmation…"} (expires{" "}
+              {status()!.paired || mmOnly() ? "Waiting for Mattermost-compatible pairing…" : "Waiting for Telegram confirmation…"} (expires{" "}
               {formatLocaleDateTime(pending()!.expiresAt)})
             </p>
             <div class="tgpair-actions">
@@ -380,11 +413,11 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
         </Show>
 
         {/* Unpaired, idle */}
-        <Show when={status()?.available && !status()!.paired && !pending()}>
+        <Show when={status()?.available && !status()!.paired && !pending() && !mmOnly()}>
           <div class="tgpair-box" data-state="unpaired">
             <p class="acct-hint">
               Not paired yet. Generate a one-time code (valid for 10 minutes), send <code>/pair &lt;code&gt;</code> to {botHint()} in Telegram or{" "}
-              <code>pair &lt;code&gt;</code> in a direct message to the Mattermost-compatible bot, then confirm it here.
+              <code>pair &lt;code&gt;</code> in a direct message to {mmBotHint()}, then confirm it here.
             </p>
             <div class="tgpair-actions">
               <button type="button" class="btn btn-primary" disabled={busy()} onClick={() => void generateCode()}>
@@ -398,15 +431,69 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
         <Show when={status() && (status()!.available || mmPaired())}>
           <div data-channel="mattermost">
             <h3 class="tgpair-heading">Mattermost-compatible</h3>
-            <Show
-              when={mmPaired()}
-              fallback={
+            <Switch>
+              <Match when={mmPaired()}>
+                <div class="tgpair-box" data-state="mm-paired">
+                  <dl class="tgpair-dl">
+                    <dt>Username:</dt>
+                    <dd>{mm()?.username ? `@${mm()!.username}` : "—"}</dd>
+                    <Show when={mm()?.userId}>
+                      <dt>User ID:</dt>
+                      <dd>{mm()!.userId}</dd>
+                    </Show>
+                    <Show when={mm()?.pairedAt}>
+                      <dt>Paired:</dt>
+                      <dd>{formatLocaleDateTime(mm()!.pairedAt!)}</dd>
+                    </Show>
+                  </dl>
+                  <div class="tgpair-actions">
+                    <button
+                      type="button"
+                      class="btn btn-danger"
+                      data-act="unpair-mm"
+                      aria-label="Unpair Mattermost-compatible"
+                      disabled={busy()}
+                      onClick={() => setConfirmUnpairMm(true)}
+                    >
+                      &lt;Unpair&gt;
+                    </button>
+                  </div>
+                </div>
+              </Match>
+              <Match when={status()!.available && isMmClaim()}>
+                <div class="tgpair-box" data-state="mm-claimed">
+                  <p class="acct-hint">
+                    A Mattermost-compatible account entered your pairing code. Confirm only if this is your own account:
+                  </p>
+                  <dl class="tgpair-dl">
+                    <dt>Username:</dt>
+                    <dd>{pending()!.mmUsername ? `@${pending()!.mmUsername}` : "—"}</dd>
+                    <dt>User ID:</dt>
+                    <dd>{pending()!.mmUserId}</dd>
+                  </dl>
+                  <div class="tgpair-actions">
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      data-act="confirm-mm"
+                      disabled={busy()}
+                      onClick={() => void confirmMmClaim(pending()!.mmUserId!)}
+                    >
+                      &lt;Confirm pairing&gt;
+                    </button>
+                    <button type="button" class="btn btn-dim" data-act="cancel-mm" disabled={busy()} onClick={() => void cancelPending()}>
+                      &lt;Cancel&gt;
+                    </button>
+                  </div>
+                </div>
+              </Match>
+              <Match when={true}>
                 <div class="tgpair-box" data-state="mm-unpaired">
                   <p class="acct-hint">
-                    Not paired yet. Send <code>pair &lt;code&gt;</code> in a direct message to the Mattermost-compatible bot
-                    {status()!.paired ? "." : " using the pairing code above."}
+                    Not paired yet. Send <code>pair &lt;code&gt;</code> in a direct message to {mmBotHint()}
+                    {status()!.paired || mmOnly() ? "." : " using the pairing code above."}
                   </p>
-                  <Show when={status()!.paired && !pending()}>
+                  <Show when={(status()!.paired || mmOnly()) && !pending()}>
                     <div class="tgpair-actions">
                       <button type="button" class="btn btn-primary" data-act="gen-mm-code" disabled={busy()} onClick={() => void generateCode()}>
                         &lt;Generate pairing code&gt;
@@ -414,31 +501,8 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
                     </div>
                   </Show>
                 </div>
-              }
-            >
-              <div class="tgpair-box" data-state="mm-paired">
-                <dl class="tgpair-dl">
-                  <dt>Username:</dt>
-                  <dd>{mm()?.username ? `@${mm()!.username}` : "—"}</dd>
-                  <Show when={mm()?.pairedAt}>
-                    <dt>Paired:</dt>
-                    <dd>{formatLocaleDateTime(mm()!.pairedAt!)}</dd>
-                  </Show>
-                </dl>
-                <div class="tgpair-actions">
-                  <button
-                    type="button"
-                    class="btn btn-danger"
-                    data-act="unpair-mm"
-                    aria-label="Unpair Mattermost-compatible"
-                    disabled={busy()}
-                    onClick={() => setConfirmUnpairMm(true)}
-                  >
-                    &lt;Unpair&gt;
-                  </button>
-                </div>
-              </div>
-            </Show>
+              </Match>
+            </Switch>
           </div>
         </Show>
 

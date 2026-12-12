@@ -5,6 +5,7 @@ import type {
   AlertSettings,
   DeliveryChannel,
   MattermostConfigInput,
+  MattermostSource,
   MattermostTestResult,
   MattermostView,
 } from "./api";
@@ -21,11 +22,13 @@ export const DELIVERY_OPTIONS: readonly { value: DeliveryChannel; label: string 
 export const EMPTY_MATTERMOST: MattermostView = {
   configured: false,
   source: "",
+  storable: false,
   apiUrl: "",
   wsUrl: "",
   channelId: "",
   botName: "",
   state: "off",
+  lastConnect: "",
   lastError: "",
   lastErrorAt: "",
   suspendedUntil: "",
@@ -62,16 +65,20 @@ export function deliveryLabel(d: DeliveryChannel): string {
 }
 
 /** Normalise an optional MattermostView from the API so every string field is safe to read. */
-export function normalizeMattermost(mm?: Partial<MattermostView> | null): MattermostView {
-  if (!mm) return EMPTY_MATTERMOST;
+export function normalizeMattermost(mm?: Partial<MattermostView> | null, fallbackStorable = false): MattermostView {
+  if (!mm) return { ...EMPTY_MATTERMOST, storable: fallbackStorable };
+  const source: MattermostSource = mm.source === "web" || mm.source === "file" ? mm.source : "";
+  const storable = source === "file" ? false : mm.storable !== undefined ? Boolean(mm.storable) : fallbackStorable;
   return {
     configured: Boolean(mm.configured),
-    source: mm.source === "console" || mm.source === "file" ? mm.source : "",
+    source,
+    storable,
     apiUrl: mm.apiUrl ?? "",
     wsUrl: mm.wsUrl ?? "",
     channelId: mm.channelId ?? "",
     botName: mm.botName ?? "",
     state: mm.state ?? "off",
+    lastConnect: mm.lastConnect ?? "",
     lastError: mm.lastError ?? "",
     lastErrorAt: mm.lastErrorAt ?? "",
     suspendedUntil: mm.suspendedUntil ?? "",
@@ -142,13 +149,14 @@ export function firstMattermostError(errs: MattermostFieldErrors): string | null
 
 /** Validate inputs before POST .../mattermost/test. */
 export function validateMattermostTest(
-  draft: Pick<MattermostConfigInput, "apiUrl" | "channelId" | "token">,
-  configured: boolean,
+  draft: Pick<MattermostConfigInput, "apiUrl" | "channelId" | "token"> & { wsUrl?: string },
+  hasToken: boolean,
 ): string | null {
   return (
     validateApiUrl(draft.apiUrl) ??
+    (draft.wsUrl !== undefined ? validateWsUrl(draft.wsUrl) : null) ??
     validateChannelId(draft.channelId) ??
-    (!configured && !draft.token.trim() ? "Bot token is required" : null)
+    (!hasToken && !draft.token.trim() ? "Bot token is required" : null)
   );
 }
 
@@ -159,7 +167,7 @@ export function deriveMattermostWsUrl(apiUrl: string): string {
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   u.search = "";
   u.hash = "";
-  const cleanPath = u.pathname.replace(/\/+$/, "");
+  const cleanPath = u.pathname.replace(/\/+$/, "").replace(/\/api\/v4$/, "");
   u.pathname = cleanPath.endsWith("/api/v4/websocket") ? cleanPath : `${cleanPath}/api/v4/websocket`;
   return u.toString();
 }
@@ -167,12 +175,16 @@ export function deriveMattermostWsUrl(apiUrl: string): string {
 /** Format runtime Mattermost-compatible state into a badge, severity level, and status line. */
 export function formatMattermostState(mm: MattermostView, formatTime: (s?: string) => string): MattermostStateDisplay {
   switch (mm.state) {
-    case "ok":
+    case "ok": {
+      const parts = ["Connected"];
+      if (mm.botName) parts.push(`@${mm.botName}`);
+      if (mm.lastConnect) parts.push(`last connect ${formatTime(mm.lastConnect)}`);
       return {
         badge: "ok",
         level: "ok",
-        detail: mm.botName ? `Connected · @${mm.botName}` : "Connected",
+        detail: parts.join(" · "),
       };
+    }
     case "suspended":
       return {
         badge: "suspended",

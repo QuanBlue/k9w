@@ -42,7 +42,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - **Browse:** a cluster overview of what needs attention, any resource (CRDs included) with live updates, filters and label selectors, logs of all pods of a workload, describe, YAML, XRay, metrics, bookmarks, 45 themes.
 - **Operate** (opt-in): shell, edit, delete, scale, restart, cordon and drain, set image, rollout undo, trigger CronJobs, port forwarding, Helm history and rollback.
 - **Accounts:** local users with TOTP or passkeys, per-cluster roles (viewer, editor, cluster admin), an admin console, an audit log, several clusters, encrypted backups.
-- **AI assistant** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject. Anthropic, OpenAI and OpenAI-compatible endpoints (Ollama, vLLM, ...).
+- **AI assistant & chat alerts** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject (Anthropic, OpenAI and OpenAI-compatible endpoints); per-cluster alerts and assistant chat on Telegram and Mattermost-compatible (API v4) channels.
 
 The full list: [docs/features.md](docs/features.md).
 

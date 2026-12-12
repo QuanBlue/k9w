@@ -423,7 +423,7 @@
       }
     },
     "alerts": {
-      "description": "Per-cluster Telegram alerts and read-only group assistant chat, configured in Admin > Clusters (n).",
+      "description": "Per-cluster Telegram and Mattermost-compatible alerts and read-only channel assistant chat, configured in Admin > Clusters (n).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -443,6 +443,25 @@
             "tokenKey": {"type": "string", "pattern": "^[-._a-zA-Z0-9]+$"},
             "existingTokensSecret": {"description": "Existing Secret in the release namespace whose keys are cluster ids, each holding a Telegram bot token.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
             "pollTimeout": {"$ref": "#/definitions/duration"}
+          }
+        },
+        "mattermost": {
+          "description": "Mattermost-compatible (API v4) alert and assistant channel: optional deployment bot tokens and per-bot-token rate limits.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tokens": {
+              "description": "Mattermost-compatible bot tokens by cluster id, put by the chart in the Secret <fullname>-alerts-mm-tokens.",
+              "type": "object",
+              "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+              "additionalProperties": {"type": "string"}
+            },
+            "existingTokensSecret": {"description": "Existing Secret in the release namespace whose keys are cluster ids, each holding a Mattermost-compatible bot token.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
+            "requestsPerMinute": {"type": "integer", "minimum": 1, "maximum": 600},
+            "burst": {"type": "integer", "minimum": 1, "maximum": 100},
+            "postsPerMinute": {"type": "integer", "minimum": 1, "maximum": 300},
+            "editInterval": {"$ref": "#/definitions/duration"},
+            "suspendDuration": {"$ref": "#/definitions/duration"}
           }
         },
         "rateLimit": {
@@ -587,6 +606,7 @@
           }
         },
         "telegram": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "to": {"type": "array", "items": {"type": "object"}}, "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}}},
+        "mattermost": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "to": {"type": "array", "items": {"type": "object"}}, "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}}},
         "kubelet": {
           "type": "object",
           "additionalProperties": false,

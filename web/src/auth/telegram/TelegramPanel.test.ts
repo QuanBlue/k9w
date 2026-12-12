@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   createTelegramPairCode: vi.fn(),
   cancelTelegramPairCode: vi.fn(),
   confirmTelegramPairing: vi.fn(),
+  confirmMattermostPairing: vi.fn(),
   unpairTelegram: vi.fn(),
   unpairMattermost: vi.fn(),
   setTelegramNotices: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("../../api", async (orig) => ({
   createTelegramPairCode: (...a: unknown[]) => h.createTelegramPairCode(...a),
   cancelTelegramPairCode: (...a: unknown[]) => h.cancelTelegramPairCode(...a),
   confirmTelegramPairing: (...a: unknown[]) => h.confirmTelegramPairing(...a),
+  confirmMattermostPairing: (...a: unknown[]) => h.confirmMattermostPairing(...a),
   unpairTelegram: (...a: unknown[]) => h.unpairTelegram(...a),
   unpairMattermost: (...a: unknown[]) => h.unpairMattermost(...a),
   setTelegramNotices: (...a: unknown[]) => h.setTelegramNotices(...a),
@@ -50,6 +52,7 @@ describe("TelegramPanel", () => {
     h.createTelegramPairCode.mockReset();
     h.cancelTelegramPairCode.mockReset();
     h.confirmTelegramPairing.mockReset();
+    h.confirmMattermostPairing.mockReset();
     h.unpairTelegram.mockReset();
     h.unpairMattermost.mockReset();
     h.setTelegramNotices.mockReset();
@@ -556,5 +559,108 @@ describe("TelegramPanel", () => {
     t3.dispose();
     resMm(undefined);
     await pMm;
+
+    // 4) Mattermost-only bots (bots: [], mmBots: ["bot_k9w"]): generate code -> claimed in MM DM ->
+    //    step-up cancel quietly -> confirm via POST /api/auth/telegram/confirm { mmUserId } -> paired + notices.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: [],
+      mmBots: ["bot_k9w"],
+      mattermost: { paired: false },
+    });
+    const t4 = mount();
+    await flush();
+    expect(textOf(t4.root)).toContain("@bot_k9w");
+    const genMmOnly = findAll(t4.root, "button").find((b) => b.props["data-act"] === "gen-mm-code")!;
+    h.createTelegramPairCode.mockResolvedValueOnce({ code: "ONLY-MM01", expiresAt: "2030-01-01T00:10:00Z" });
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: [],
+      mmBots: ["bot_k9w"],
+      pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: false },
+      mattermost: { paired: false },
+    });
+    await genMmOnly.props.onClick();
+    await flush();
+    expect(textOf(t4.root)).toContain("pair ONLY-MM01");
+    expect(textOf(t4.root)).not.toContain("/pair ONLY-MM01");
+    expect(textOf(t4.root)).toContain("Waiting for Mattermost-compatible pairing");
+
+    // Poll sees Mattermost claim -> shows claimed account & Confirm button (not Telegram claim box).
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: [],
+      mmBots: ["bot_k9w"],
+      pending: {
+        expiresAt: "2030-01-01T00:10:00Z",
+        claimed: true,
+        channel: "mattermost",
+        mmUserId: "mmuser00000000000000000001",
+        mmUsername: "alice_mm",
+      },
+      mattermost: { paired: false },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    await flush();
+    expect(textOf(t4.root)).toContain("@alice_mm");
+    expect(textOf(t4.root)).toContain("mmuser00000000000000000001");
+    const confirmMmBtn = findAll(t4.root, "button").find((b) => b.props["data-act"] === "confirm-mm")!;
+
+    // Step-up cancel quietly leaves pending claim in place
+    h.withStepUp.mockRejectedValueOnce(new ApiError(401, "stepup_required", "cancelled"));
+    await confirmMmBtn.props.onClick();
+    await flush();
+    expect(textOf(t4.root)).not.toContain("cancelled");
+
+    // Confirm succeeds -> paired state shows username, userId, pairedAt, and security notices!
+    h.confirmMattermostPairing.mockResolvedValueOnce({
+      pairing: { username: "alice", tgUserId: 0, pairedAt: "", mmUserId: "mmuser00000000000000000001", mmUsername: "alice_mm", mmPairedAt: "2030-01-01T00:05:00Z" },
+    });
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: [],
+      mmBots: ["bot_k9w"],
+      mattermost: { paired: true, userId: "mmuser00000000000000000001", username: "alice_mm", pairedAt: "2030-01-01T00:05:00Z" },
+      notices: { security: true, available: true },
+    });
+    await confirmMmBtn.props.onClick();
+    await flush();
+    expect(h.confirmMattermostPairing).toHaveBeenCalledWith("mmuser00000000000000000001");
+    expect(t4.onFlash).toHaveBeenCalledWith("Mattermost-compatible account paired");
+    expect(textOf(t4.root)).toContain("mmuser00000000000000000001");
+    expect(textOf(t4.root)).toContain("Security messages: on");
+    t4.dispose();
+
+    // 5) MM claim without username + Cancel + unmount during confirmMmClaim
+    h.getTelegramPairing.mockResolvedValue({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: [],
+      mmBots: ["bot_k9w"],
+      pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: true, channel: "mattermost", mmUserId: "mmuser2" },
+      mattermost: { paired: false },
+    });
+    const t5 = mount();
+    await flush();
+    expect(textOf(t5.root)).toContain("mmuser2");
+    h.cancelTelegramPairCode.mockResolvedValueOnce(undefined);
+    const cancelMmBtn = findAll(t5.root, "button").find((b) => b.props["data-act"] === "cancel-mm")!;
+    await cancelMmBtn.props.onClick();
+    await flush();
+    let resConfirm!: (v: any) => void;
+    h.confirmMattermostPairing.mockReturnValueOnce(new Promise((r) => (resConfirm = r)));
+    const pC = findAll(t5.root, "button").find((b) => b.props["data-act"] === "confirm-mm")!.props.onClick();
+    t5.dispose();
+    resConfirm({});
+    await pC;
   });
 });

@@ -255,7 +255,7 @@ The Helm chart under `deploy/helm/k9w` is the only in-cluster install.
 | UI preferences of each account (theme, line wrap, panel sizes) | File `prefs.json` or Secret `k9w-prefs`, cached in each browser's localStorage; the browser only in dev mode | Yes, in local mode and in a cluster |
 | Object change history | Secrets `k9w-history-0` … `k9w-history-7` or files `history/history-N.json`, compressed and sealed with a key derived from `conv-key`; memory in dev mode | Yes, except in dev mode |
 | Right-sizing samples (hourly use per container) | Secret `k9w-rightsizing` or file `rightsizing.json` in the data directory; memory without one | Yes, in a cluster and with a data directory |
-| Per-cluster alert switches, rules, sealed bot tokens, linked Telegram groups, poller offsets, open alerts | Secret `k9w-alerts` or file `alerts.json` (v1 auto-migrates to v2 with `alerts.json.v1.bak`) | Yes |
+| Per-cluster alert switches, delivery mode, rules, sealed Telegram and Mattermost-compatible bot tokens, linked groups/channels, poller offsets, open alerts | Secret `k9w-alerts` or file `alerts.json` (v1 auto-migrates to v2 with `alerts.json.v1.bak`) | Yes |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting | Secrets `k9w-conv-0` … `k9w-conv-15` or files `conversations/conv-N.json`, sealed with `conv-key`; memory in dev mode; a running turn in process memory | Yes, except a running turn |
 | Assistant settings made on the web (providers, limits) and API keys, encrypted | File `ai.json` or Secret `k9w-ai`; the encryption key is `ai-key` in `k9w-keys` | Yes |

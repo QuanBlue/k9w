@@ -489,7 +489,7 @@ export const BINDINGS: readonly Binding[] = [
     keys: ["n"],
     action: "clusterAlerts",
     help: "Alerts (Edit > Alerts tab)",
-    info: "Configure Telegram and Mattermost-compatible alerts, rules, limits, and channels for this cluster. Super-admins set bot tokens and channel links; cluster admins may edit switch, delivery, rules, and limits.",
+    info: "Configure Telegram and Mattermost-compatible alerts, rules, limits, and channels for this cluster. Super-admins set bot tokens, delivery, and channel links; cluster admins may edit switch, rules, and limits.",
     ctx: "clusters",
     group: "resource",
   },

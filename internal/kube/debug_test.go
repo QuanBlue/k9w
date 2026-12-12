@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
@@ -816,5 +817,36 @@ func TestDebugSweeper(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"app-failed", "dbg-fresh", "dbg-other-mgr", "dbg-unmanaged"}) {
 		t.Fatalf("remaining pods = %v, want [app-failed dbg-fresh dbg-other-mgr dbg-unmanaged]", names)
+	}
+
+	// Status() tracks enabled state, lastRun, lastRemoved, totalRemoved, and lastError.
+	var nilSw *DebugSweeper
+	if st := nilSw.Status(); st.Enabled || st.LastRun != nil || st.TotalRemoved != 0 {
+		t.Fatalf("nil Status() = %+v", st)
+	}
+	st := sw.Status()
+	if !st.Enabled || st.LastRun == nil || !st.LastRun.Equal(now) || st.LastRemoved != 3 || st.TotalRemoved != 3 || st.LastError != "" {
+		t.Fatalf("Status after first sweep = %+v", st)
+	}
+	// Second run finds nothing to delete: lastRemoved resets to 0 while totalRemoved stays 3.
+	later := now.Add(10 * time.Minute)
+	sw.Now = func() time.Time { return later }
+	if n2, err := sw.SweepOnce(context.Background()); err != nil || n2 != 0 {
+		t.Fatalf("second sweep n=%d err=%v", n2, err)
+	}
+	st2 := sw.Status()
+	if st2.LastRun == nil || !st2.LastRun.Equal(later) || st2.LastRemoved != 0 || st2.TotalRemoved != 3 || st2.LastError != "" {
+		t.Fatalf("Status after second sweep = %+v", st2)
+	}
+	// List error records LastError without zeroing TotalRemoved.
+	cs.PrependReactor("list", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden: cannot list pods")
+	})
+	if _, err := sw.SweepOnce(context.Background()); err == nil {
+		t.Fatal("expected list error")
+	}
+	st3 := sw.Status()
+	if !strings.Contains(st3.LastError, "forbidden") || st3.TotalRemoved != 3 || st3.LastRemoved != 0 {
+		t.Fatalf("Status after error = %+v", st3)
 	}
 }

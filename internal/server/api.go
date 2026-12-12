@@ -251,12 +251,14 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		!s.cfg.Dev && kube.IsSuperAdmin(groups), s.adminClusters(id.Username, groups), s.topRole(id.Username, groups), s.timezone()})
 }
 
-// debugFeatures is the "debug" object inside /api/me features (ADR 0027).
+// debugFeatures is the "debug" object inside /api/me features (ADR 0027),
+// computed for the selected cluster.
 type debugFeatures struct {
-	Enabled  bool                `json:"enabled"`
-	Node     bool                `json:"node"`
-	Images   []config.DebugImage `json:"images"`
-	Profiles []string            `json:"profiles"`
+	Enabled       bool                `json:"enabled"`
+	Node          bool                `json:"node"`
+	NodeNamespace string              `json:"nodeNamespace,omitempty"`
+	Images        []config.DebugImage `json:"images"`
+	Profiles      []string            `json:"profiles"`
 }
 
 type meFeatures struct {
@@ -266,17 +268,25 @@ type meFeatures struct {
 
 func (s *Server) meFeatures(f config.Features, id kube.Identity, hasAccess bool) meFeatures {
 	dbg := s.debugConfig()
+	cdbg := s.clusterDebugFor(id.Cluster)
 	imgs := dbg.Images
 	if imgs == nil {
 		imgs = []config.DebugImage{}
 	}
+	podOn := hasAccess && f.Exec && f.Debug && cdbg.Enabled
+	nodeOn := podOn && cdbg.NodeEnabled && ws.IsNodeDebugAdmin(id)
+	nodeNS := ""
+	if nodeOn {
+		nodeNS = cdbg.NodeNamespace
+	}
 	return meFeatures{
 		Features: f,
 		Debug: &debugFeatures{
-			Enabled:  hasAccess && f.Exec && f.Debug,
-			Node:     hasAccess && f.Exec && f.Debug && dbg.NodeEnabled && ws.IsNodeDebugAdmin(id),
-			Images:   imgs,
-			Profiles: kube.DebugProfiles(dbg.SysadminProfile),
+			Enabled:       podOn,
+			Node:          nodeOn,
+			NodeNamespace: nodeNS,
+			Images:        imgs,
+			Profiles:      kube.DebugProfiles(dbg.SysadminProfile),
 		},
 	}
 }

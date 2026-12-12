@@ -177,6 +177,10 @@ type Deps struct {
 	// LogLevel, when set, lets in-cluster live settings update the active slog
 	// level without restarting the process.
 	LogLevel *slog.LevelVar
+	// LegacyDebug optionally supplies retired global debug values for
+	// first-start per-cluster migration (tests; production reads settings.Store
+	// or runtimeSettings).
+	LegacyDebug *settings.LegacyDebug
 
 	// guard fences the stores a restore replaces; New sets it on its copy so
 	// that every store factory wraps what it returns.
@@ -216,7 +220,8 @@ type App struct {
 	// history records object changes; nil when off.
 	history *history.Recorder
 	// debugSweeper deletes finished/expired k9w.io/debug pods when enabled.
-	debugSweeper *kube.DebugSweeper
+	debugSweeper   *kube.DebugSweeper
+	sweeperInitErr string
 	// pulses keeps in-memory health count and cluster usage history for :pulses.
 	pulses *pulses.Store
 	// rightSizing samples the usage of containers; nil when off.
@@ -424,6 +429,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		maxStale = clustersMaxStale
 	}
 	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale, Install: cfg.InstallName, MonitorInterval: clusterMonitorInterval})
+	reg.SetDebugDefaults(cfg.Debug, cfg.Dev)
 	a := &App{Factory: factory, Clusters: reg, log: log}
 	central, err := centralState(ctx, cfg, d)
 	if err != nil {
@@ -629,17 +635,23 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			adm.Handle("GET /api/admin/audit", svc.Scoped(false, list))
 			adm.Handle("GET /api/admin/audit/actions", svc.Scoped(false, auditActions))
 		}
+		sweeperStatus := func() kube.DebugSweeperStatus {
+			if a.debugSweeper != nil {
+				return a.debugSweeper.Status()
+			}
+			return kube.DebugSweeperStatus{Enabled: false, LastError: a.sweeperInitErr}
+		}
 		if cfg.Mode == config.ModeInCluster {
 			// Runtime overrides persist in Secret k9w-settings when available;
 			// deployment settings and groups still come from Helm chart values.
-			(&settingsAPI{cfg: cfg, svc: svc, audit: opts.Audit, now: now, policy: svc.GroupPolicy(), managed: a.runtime == nil, runtime: a.runtime, started: now()}).mount(adm)
+			(&settingsAPI{cfg: cfg, svc: svc, audit: opts.Audit, now: now, policy: svc.GroupPolicy(), managed: a.runtime == nil, runtime: a.runtime, started: now(), sweeperStatus: sweeperStatus}).mount(adm)
 			mountManagedGroups(adm, svc)
 		}
 		if cfg.UsersFile != "" {
 			(&settingsAPI{
 				sup: d.Supervisor, cfg: cfg, users: a.users, svc: svc, audit: opts.Audit, now: now,
 				version: d.Version, checkCluster: d.ClusterCheck, policy: svc.GroupPolicy(), log: log,
-				refuseKubeconfig: d.KubeconfigPolicy,
+				refuseKubeconfig: d.KubeconfigPolicy, sweeperStatus: sweeperStatus,
 			}).mount(adm)
 			rbac := d.RBAC
 			var rbacOnce sync.Once
@@ -675,6 +687,18 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if err != nil {
 			return fail(err)
 		}
+		if reg.Writable() {
+			mctx, mcancel := context.WithTimeout(ctx, startupTimeout)
+			_, merr := reg.MigrateDebug(mctx, a.debugMigrationSeed(cfg, d))
+			mcancel()
+			if merr != nil {
+				log.Warn("clusters: cannot migrate legacy debug settings", "err", merr)
+			} else if a.runtime != nil {
+				dctx, dcancel := context.WithTimeout(ctx, startupTimeout)
+				a.runtime.DropRetired(dctx)
+				dcancel()
+			}
+		}
 		// Who administers which cluster, and who may change which account: the
 		// access tables say.
 		reg.SetProtected(cfg.ProtectedNamespaces)
@@ -708,6 +732,22 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		svc.SetAssign(ca.assign)
 		ca.mount(adm)
+		liveFeatures := func() config.Features {
+			if a.runtime != nil {
+				return a.runtime.Features()
+			}
+			return cfg.Features
+		}
+		(&debugAPI{
+			reg:      reg,
+			svc:      svc,
+			audit:    opts.Audit,
+			now:      now,
+			log:      log,
+			protect:  protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome),
+			features: liveFeatures,
+			limit:    newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+		}).mount(adm)
 		if mb, problem := clusterBackend(cfg, d); mb != nil {
 			a.sources.Configure(d.guard.wrap(mb), a.keys.AI)
 		} else {
@@ -859,6 +899,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	if cfg.Debug.Sweeper {
 		if cs, err := factory.OwnClientset(); err != nil {
+			a.sweeperInitErr = "cannot build cluster client: " + err.Error()
 			log.Warn("debug sweeper: cannot build cluster client; sweeper disabled", "err", err)
 		} else {
 			ttlFn := func() time.Duration {
@@ -884,6 +925,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 	})
 	reg.OnAccessChange(srv.RecheckCluster)
+	reg.OnDebugChange(srv.ClusterDebugChanged)
 	// The figures of the header graph, also while nobody has k9w open.
 	reg.OnUsageRead(func(id string, cpu, mem int) {
 		if id == clusters.DefaultID {
@@ -1281,6 +1323,39 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 			a.stats.Security(stats.SecSession, user, addr)
 		},
 	})
+}
+
+func (a *App) debugMigrationSeed(cfg *config.Config, d Deps) clusters.DebugSeed {
+	var leg settings.LegacyDebug
+	switch {
+	case d.LegacyDebug != nil:
+		leg = *d.LegacyDebug
+	case a.runtime != nil:
+		leg = a.runtime.LegacyDebug()
+	case d.Supervisor != nil && d.Supervisor.Store() != nil:
+		leg = d.Supervisor.Store().LegacyDebug()
+	}
+	featureDebug := cfg.Features.Debug
+	if a.runtime != nil {
+		featureDebug = a.runtime.Features().Debug
+	}
+	if leg.FeatureDebug != nil {
+		featureDebug = *leg.FeatureDebug
+	}
+	nodeEnabled := cfg.Debug.NodeEnabled
+	if leg.NodeEnabled != nil {
+		nodeEnabled = *leg.NodeEnabled
+	}
+	nodeNS := cfg.Debug.NodeNamespace
+	if leg.NodeNamespace != "" {
+		nodeNS = leg.NodeNamespace
+	}
+	return clusters.DebugSeed{
+		HasLegacyKeys: leg.HasNodeSettings(),
+		FeatureDebug:  featureDebug,
+		NodeEnabled:   nodeEnabled,
+		NodeNamespace: nodeNS,
+	}
 }
 
 func isDir(p string) bool {

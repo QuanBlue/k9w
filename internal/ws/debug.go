@@ -3,12 +3,16 @@ package ws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -58,6 +62,25 @@ func (c *conn) debugConfig() config.Debug {
 	return d
 }
 
+func (c *conn) clusterDebug(dbg config.Debug) ClusterDebug {
+	if c.h != nil && c.h.ClusterDebugFn != nil {
+		cd := c.h.ClusterDebugFn(c.id.Cluster)
+		if cd.NodeNamespace == "" {
+			cd.NodeNamespace = config.DefaultDebugNodeNamespace
+		}
+		return cd
+	}
+	ns := dbg.NodeNamespace
+	if ns == "" {
+		ns = config.DefaultDebugNodeNamespace
+	}
+	return ClusterDebug{
+		Enabled:       true,
+		NodeEnabled:   dbg.NodeEnabled,
+		NodeNamespace: ns,
+	}
+}
+
 func debugResource(mode string) string {
 	switch kube.DebugMode(mode) {
 	case kube.DebugModeEphemeral:
@@ -83,6 +106,7 @@ func boolOrDefault(p *bool, def bool) bool {
 // refusal is audited and creates nothing in Kubernetes.
 func (c *conn) debug(m ClientMsg) {
 	dbg := c.debugConfig()
+	cdbg := c.clusterDebug(dbg)
 	cmd := m.Command
 	if len(cmd) == 0 {
 		cmd = []string{"sh"}
@@ -90,7 +114,7 @@ func (c *conn) debug(m ClientMsg) {
 	targetNS := m.NS
 	targetName := m.Pod
 	if kube.DebugMode(m.Mode) == kube.DebugModeNode {
-		targetNS = dbg.NodeNamespace
+		targetNS = cdbg.NodeNamespace
 		targetName = m.Node
 	}
 	ev := AuditEvent{
@@ -109,7 +133,7 @@ func (c *conn) debug(m ClientMsg) {
 		Node:      m.Node,
 	}
 
-	// Gate 1: feature-exec and feature-debug (node also requires debug-node-enabled).
+	// Gate 1: feature-exec, global feature-debug master switch, and per-cluster debug switches.
 	if !c.execEnabled() {
 		ev.Outcome = "denied: feature_disabled"
 		c.audit(ev)
@@ -125,15 +149,25 @@ func (c *conn) debug(m ClientMsg) {
 		c.audit(ev)
 		msg := "debug containers are disabled on this server (enable feature-debug in Admin > Server > Debug)"
 		if kube.DebugMode(m.Mode) == kube.DebugModeNode {
-			msg = "node debug is disabled on this server (enable feature-debug and debug-node-enabled in Admin > Server > Debug)"
+			msg = "node debug is disabled on this server (enable feature-debug in Admin > Server > Debug and node debug in Admin > Clusters > Edit > Debug)"
 		}
 		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", msg))
 		return
 	}
-	if kube.DebugMode(m.Mode) == kube.DebugModeNode && !dbg.NodeEnabled {
+	if !cdbg.Enabled {
 		ev.Outcome = "denied: feature_disabled"
 		c.audit(ev)
-		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "node debug is disabled on this server (enable debug-node-enabled in Admin > Server > Debug)"))
+		msg := "debug containers are disabled on this cluster (enable Debug in Admin > Clusters > Edit > Debug)"
+		if kube.DebugMode(m.Mode) == kube.DebugModeNode {
+			msg = "node debug is disabled on this cluster (enable Debug and Node debug in Admin > Clusters > Edit > Debug)"
+		}
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", msg))
+		return
+	}
+	if kube.DebugMode(m.Mode) == kube.DebugModeNode && !cdbg.NodeEnabled {
+		ev.Outcome = "denied: feature_disabled"
+		c.audit(ev)
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "node debug is disabled on this cluster (enable Node debug in Admin > Clusters > Edit > Debug)"))
 		return
 	}
 
@@ -423,11 +457,15 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 			c.audit(ev)
 			return
 		}
-		if forbidden(createErr) {
-			ev.Outcome = "denied: rbac"
-			c.refusedByCluster()
+		if reason, statusCode, msg := classifyDebugCreateErr(kube.DebugMode(m.Mode), targetNS, createErr); reason != "" {
+			if reason == "rbac" {
+				ev.Outcome = "denied: rbac"
+				c.refusedByCluster()
+			} else {
+				ev.Outcome = "denied: " + reason
+			}
 			c.audit(ev)
-			c.sendDebugFinal(st, errReasonFrame(st.id, http.StatusForbidden, "rbac", kubeErrMsg(createErr)))
+			c.sendDebugFinal(st, errReasonFrame(st.id, statusCode, reason, msg))
 			return
 		}
 		ev.Outcome = "error"
@@ -616,6 +654,49 @@ func (c *conn) sendDebugFinal(st *ioStream, f []byte) {
 		delete(c.streams, st.id)
 		c.enqueue(f)
 	}
+}
+
+func isPodSecurityErr(msg string) bool {
+	low := strings.ToLower(msg)
+	return strings.Contains(low, "violates podsecurity") || strings.Contains(low, "podsecurity")
+}
+
+func isNamespaceNotFoundErr(mode kube.DebugMode, err error, raw string) bool {
+	if !apierrors.IsNotFound(err) {
+		if se, ok := kube.AsStatus(err); !ok || se.Code != http.StatusNotFound {
+			return false
+		}
+	}
+	if mode == kube.DebugModeNode {
+		return true
+	}
+	return strings.Contains(strings.ToLower(raw), "namespaces ")
+}
+
+func classifyDebugCreateErr(mode kube.DebugMode, targetNS string, err error) (reason string, status int, msg string) {
+	raw := kubeErrMsg(err)
+	if forbidden(err) {
+		if isPodSecurityErr(raw) {
+			if mode == kube.DebugModeNode {
+				return "pod_security", http.StatusForbidden, fmt.Sprintf(
+					"Pod Security Admission refused the node debug pod in namespace %q (%s). Fix: pick a privileged namespace in Admin > Clusters > Edit > Debug, or run: kubectl label namespace %s pod-security.kubernetes.io/enforce=privileged --overwrite",
+					targetNS, raw, targetNS,
+				)
+			}
+			return "pod_security", http.StatusForbidden, fmt.Sprintf(
+				"Pod Security Admission refused the debug container in namespace %q (%s). Try the baseline or restricted profile, or adjust the namespace Pod Security labels.",
+				targetNS, raw,
+			)
+		}
+		return "rbac", http.StatusForbidden, raw
+	}
+	if isNamespaceNotFoundErr(mode, err, raw) {
+		return "namespace_not_found", http.StatusNotFound, fmt.Sprintf(
+			"Node debug namespace %q does not exist on this cluster. Fix: create it (kubectl create namespace %s) or choose an existing namespace in Admin > Clusters > Edit > Debug.",
+			targetNS, targetNS,
+		)
+	}
+	return "", 0, ""
 }
 
 func kubeErrMsg(err error) string {

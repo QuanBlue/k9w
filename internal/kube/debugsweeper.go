@@ -3,6 +3,7 @@ package kube
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +20,16 @@ const DefaultSweepInterval = 10 * time.Minute
 // app.kubernetes.io/managed-by=k9w so the sweeper never touches unrelated pods.
 const DebugSweeperSelector = DebugLabel + "," + DebugManagedByLabel + "=" + FieldManager
 
+// DebugSweeperStatus is the read-only runtime status of DebugSweeper shown in
+// Admin > Server > Debug.
+type DebugSweeperStatus struct {
+	Enabled      bool       `json:"enabled"`
+	LastRun      *time.Time `json:"lastRun,omitempty"`
+	LastRemoved  int        `json:"lastRemoved"`
+	TotalRemoved int        `json:"totalRemoved"`
+	LastError    string     `json:"lastError,omitempty"`
+}
+
 // DebugSweeper periodically removes finished (Succeeded/Failed) or expired
 // (> 2*TTL) pods labelled k9w.io/debug using k9w's own ServiceAccount.
 // Off by default (Helm debug.sweeper.enabled).
@@ -28,6 +39,42 @@ type DebugSweeper struct {
 	TTLFn     func() time.Duration
 	Now       func() time.Time
 	Logger    *slog.Logger
+
+	mu           sync.Mutex
+	lastRun      time.Time
+	lastRemoved  int
+	totalRemoved int
+	lastError    string
+}
+
+// Status returns a read-only snapshot of the sweeper's configuration and run
+// counters. Safe to call on a nil receiver (reports Enabled: false).
+func (s *DebugSweeper) Status() DebugSweeperStatus {
+	if s == nil || s.Clientset == nil {
+		return DebugSweeperStatus{Enabled: false}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := DebugSweeperStatus{
+		Enabled:      true,
+		LastRemoved:  s.lastRemoved,
+		TotalRemoved: s.totalRemoved,
+		LastError:    s.lastError,
+	}
+	if !s.lastRun.IsZero() {
+		t := s.lastRun.UTC()
+		out.LastRun = &t
+	}
+	return out
+}
+
+func (s *DebugSweeper) recordRun(at time.Time, removed int, errMsg string) {
+	s.mu.Lock()
+	s.lastRun = at.UTC()
+	s.lastRemoved = removed
+	s.totalRemoved += removed
+	s.lastError = errMsg
+	s.mu.Unlock()
 }
 
 // Start runs SweepOnce every Interval until ctx ends.
@@ -80,9 +127,11 @@ func (s *DebugSweeper) SweepOnce(ctx context.Context) (int, error) {
 	maxAge := 2 * ttl
 	list, err := s.Clientset.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: DebugSweeperSelector})
 	if err != nil {
+		s.recordRun(now, 0, err.Error())
 		return 0, err
 	}
 	deleted := 0
+	var firstDelErr string
 	grace := int64(0)
 	for i := range list.Items {
 		p := &list.Items[i]
@@ -104,6 +153,9 @@ func (s *DebugSweeper) SweepOnce(ctx context.Context) (int, error) {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
+			if firstDelErr == "" {
+				firstDelErr = err.Error()
+			}
 			if s.Logger != nil {
 				s.Logger.Warn("debug sweeper: delete failed", "ns", p.Namespace, "pod", p.Name, "err", err)
 			}
@@ -111,5 +163,6 @@ func (s *DebugSweeper) SweepOnce(ctx context.Context) (int, error) {
 		}
 		deleted++
 	}
+	s.recordRun(now, deleted, firstDelErr)
 	return deleted, nil
 }

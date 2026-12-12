@@ -15,14 +15,16 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/roles"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 func TestMeDebugFeature(t *testing.T) {
 	type meDebug struct {
-		Enabled  bool                `json:"enabled"`
-		Node     bool                `json:"node"`
-		Images   []config.DebugImage `json:"images"`
-		Profiles []string            `json:"profiles"`
+		Enabled       bool                `json:"enabled"`
+		Node          bool                `json:"node"`
+		NodeNamespace string              `json:"nodeNamespace"`
+		Images        []config.DebugImage `json:"images"`
+		Profiles      []string            `json:"profiles"`
 	}
 	type meResp struct {
 		Features struct {
@@ -60,11 +62,16 @@ func TestMeDebugFeature(t *testing.T) {
 		}
 	})
 
-	t.Run("feature-debug off disables node debug even when debug-node-enabled is on", func(t *testing.T) {
+	t.Run("feature-debug off disables node debug even when cluster debug and node debug are on", func(t *testing.T) {
 		api := newWriteAPI(t)
 		liveFeat := config.Features{Exec: true, Debug: false}
 		e := newEnvWith(t, api.srv.URL, false, &writeAuth{id: &kube.Identity{Username: "alice", Groups: []string{roles.SuperAdmin}}},
-			func(o *Options) { o.FeaturesFn = func() config.Features { return liveFeat } },
+			func(o *Options) {
+				o.FeaturesFn = func() config.Features { return liveFeat }
+				o.ClusterDebugFn = func(string) ws.ClusterDebug {
+					return ws.ClusterDebug{Enabled: true, NodeEnabled: true, NodeNamespace: "ops"}
+				}
+			},
 			"--feature-exec=true", "--feature-debug=false", "--debug-node-enabled=true")
 		me := readMe(t, e.s, "")
 		if me.Features.Debug.Enabled || me.Features.Debug.Node {
@@ -72,7 +79,7 @@ func TestMeDebugFeature(t *testing.T) {
 		}
 		liveFeat.Debug = true
 		meOn := readMe(t, e.s, "")
-		if !meOn.Features.Debug.Enabled || !meOn.Features.Debug.Node {
+		if !meOn.Features.Debug.Enabled || !meOn.Features.Debug.Node || meOn.Features.Debug.NodeNamespace != "ops" {
 			t.Fatalf("node debug should turn on when feature-debug flips on: %+v", meOn.Features.Debug)
 		}
 	})
@@ -80,7 +87,11 @@ func TestMeDebugFeature(t *testing.T) {
 	t.Run("images and sysadmin profile", func(t *testing.T) {
 		api := newWriteAPI(t)
 		e := newEnvWith(t, api.srv.URL, false, &writeAuth{id: &kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}},
-			nil,
+			func(o *Options) {
+				o.ClusterDebugFn = func(string) ws.ClusterDebug {
+					return ws.ClusterDebug{Enabled: true, NodeEnabled: true, NodeNamespace: "default"}
+				}
+			},
 			"--feature-exec=true",
 			"--feature-debug=true",
 			`--debug-images=[{"image":"busybox:1.36","description":"shell tools"},{"image":"alpine:3.21","description":"apk"}]`,
@@ -119,10 +130,16 @@ func TestMeDebugFeature(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				id := tc.id
 				var a *writeAuth
+				var mod func(*Options)
 				if !id.Dev {
 					a = &writeAuth{id: &id}
+					mod = func(o *Options) {
+						o.ClusterDebugFn = func(string) ws.ClusterDebug {
+							return ws.ClusterDebug{Enabled: true, NodeEnabled: true, NodeNamespace: "default"}
+						}
+					}
 				}
-				e := newEnvWith(t, api.srv.URL, id.Dev, a, nil,
+				e := newEnvWith(t, api.srv.URL, id.Dev, a, mod,
 					"--feature-exec=true", "--feature-debug=true", "--debug-node-enabled=true")
 				me := readMe(t, e.s, "")
 				if me.Features.Debug.Node != tc.wantNode {
@@ -134,20 +151,51 @@ func TestMeDebugFeature(t *testing.T) {
 			})
 		}
 
-		// Live DebugFn reflects dynamic changes without restart.
+		// Live ClusterDebugFn and DebugFn reflect dynamic changes without restart.
 		live := config.DefaultDebug()
-		live.NodeEnabled = false
+		liveCluster := ws.ClusterDebug{Enabled: true, NodeEnabled: false, NodeNamespace: "ops"}
 		e := newEnvWith(t, api.srv.URL, true, nil, func(o *Options) {
 			o.DebugFn = func() config.Debug { return live }
+			o.ClusterDebugFn = func(string) ws.ClusterDebug { return liveCluster }
 		}, "--feature-exec=true", "--feature-debug=true")
-		if me := readMe(t, e.s, ""); me.Features.Debug.Node {
-			t.Fatal("expected node=false initially")
+		if me := readMe(t, e.s, ""); !me.Features.Debug.Enabled || me.Features.Debug.Node {
+			t.Fatalf("expected enabled=true node=false initially, got %+v", me.Features.Debug)
 		}
-		live.NodeEnabled = true
+		liveCluster.NodeEnabled = true
 		live.SysadminProfile = true
 		me := readMe(t, e.s, "")
-		if !me.Features.Debug.Node || !slices.Contains(me.Features.Debug.Profiles, "sysadmin") {
+		if !me.Features.Debug.Node || me.Features.Debug.NodeNamespace != "ops" || !slices.Contains(me.Features.Debug.Profiles, "sysadmin") {
 			t.Fatalf("live update not reflected: %+v", me.Features.Debug)
+		}
+	})
+
+	t.Run("per-cluster effective rules matrix across clusters", func(t *testing.T) {
+		e := newScopeEnvWith(t, kube.Identity{Username: "root", Groups: []string{roles.SuperAdmin}}, nil, func(o *Options) {
+			o.Config.Features.Exec = true
+			o.Config.Features.Debug = true
+		})
+		// ops: debug on + node on (ns="ops-dbg"); prod: debug on + node off; default: debug off (even with node on).
+		if _, err := e.reg.SetDebug(context.Background(), "ops", clusters.DebugConfig{Enabled: true, NodeEnabled: true, NodeNamespace: "ops-dbg"}, "root"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.reg.SetDebug(context.Background(), "prod", clusters.DebugConfig{Enabled: true, NodeEnabled: false, NodeNamespace: "default"}, "root"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.reg.SetDebug(context.Background(), clusters.DefaultID, clusters.DebugConfig{Enabled: false, NodeEnabled: true, NodeNamespace: "default"}, "root"); err != nil {
+			t.Fatal(err)
+		}
+
+		meOps := readMe(t, e.s, "ops").Features.Debug
+		if !meOps.Enabled || !meOps.Node || meOps.NodeNamespace != "ops-dbg" {
+			t.Fatalf("ops = %+v, want enabled=true node=true ns=ops-dbg", meOps)
+		}
+		meProd := readMe(t, e.s, "prod").Features.Debug
+		if !meProd.Enabled || meProd.Node || meProd.NodeNamespace != "" {
+			t.Fatalf("prod = %+v, want enabled=true node=false ns=''", meProd)
+		}
+		meDef := readMe(t, e.s, clusters.DefaultID).Features.Debug
+		if meDef.Enabled || meDef.Node {
+			t.Fatalf("default = %+v, want enabled=false node=false (cluster debug off disables node too)", meDef)
 		}
 	})
 
@@ -155,8 +203,12 @@ func TestMeDebugFeature(t *testing.T) {
 		e := newScopeEnvWith(t, kube.Identity{Username: "alice", Groups: []string{"k9w:ops"}}, nil, func(o *Options) {
 			o.Config.Features.Exec = true
 			o.Config.Features.Debug = true
-			o.Config.Debug.NodeEnabled = true
 		})
+		for _, id := range []string{clusters.DefaultID, "ops", "prod"} {
+			if _, err := e.reg.SetDebug(context.Background(), id, clusters.DebugConfig{Enabled: true, NodeEnabled: true, NodeNamespace: "default"}, "root"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		// ops: alice is cluster-admin; prod: alice is editor; default: alice is ns-scoped admin.
 		if _, err := e.reg.SetAccess(context.Background(), "ops", []clusters.AccessEntry{
 			{Subject: clusters.SubjectUser, Name: "alice", Role: clusters.RoleClusterAdmin, Namespaces: []string{}},
@@ -205,8 +257,12 @@ func TestNodeDebugRoleResolution(t *testing.T) {
 	e := newScopeEnvWith(t, kube.Identity{Username: "root", Groups: []string{roles.SuperAdmin}}, nil, func(o *Options) {
 		o.Config.Features.Exec = true
 		o.Config.Features.Debug = true
-		o.Config.Debug.NodeEnabled = true
 	})
+	for _, id := range []string{clusters.DefaultID, "ops", "prod"} {
+		if _, err := e.reg.SetDebug(context.Background(), id, clusters.DebugConfig{Enabled: true, NodeEnabled: true, NodeNamespace: "default"}, "root"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e.auth.stepUp = time.Now().Add(time.Hour)
 
 	// Configure access tables:

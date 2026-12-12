@@ -342,3 +342,38 @@ func TestDebugImagesMigrationAndLimits(t *testing.T) {
 		t.Fatal("debug-images accepted > MaxJSONListLen")
 	}
 }
+
+func TestRetiredNodeDebugKeysCapturedBeforeDrop(t *testing.T) {
+	for _, k := range []string{"debug-node-enabled", "debug-node-namespace"} {
+		if _, ok := Lookup(k); ok {
+			t.Fatalf("%q should be retired and not in Keys", k)
+		}
+		if !isRetired(k) {
+			t.Fatalf("%q should be in Retired", k)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), FileName)
+	raw := `{"version":1,"values":{"feature-debug":"true","debug-node-enabled":"true","debug-node-namespace":"ops"}}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := NewStore(path)
+	f, err := st.Load()
+	if err != nil {
+		t.Fatalf("Store.Load: %v", err)
+	}
+	if _, ok := f.Values["debug-node-enabled"]; ok {
+		t.Fatal("debug-node-enabled should be dropped on load")
+	}
+	if _, ok := f.Values["debug-node-namespace"]; ok {
+		t.Fatal("debug-node-namespace should be dropped on load")
+	}
+	if f.Values["feature-debug"] != "true" {
+		t.Fatalf("feature-debug = %q, want true", f.Values["feature-debug"])
+	}
+	leg := st.LegacyDebug()
+	if !leg.HasNodeSettings() || leg.FeatureDebug == nil || !*leg.FeatureDebug || leg.NodeEnabled == nil || !*leg.NodeEnabled || leg.NodeNamespace != "ops" {
+		t.Fatalf("LegacyDebug = %+v", leg)
+	}
+}

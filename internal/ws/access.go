@@ -166,10 +166,17 @@ func (c *conn) checkAccess(ctx context.Context, unverified map[any]int) {
 		c.closeShells()
 	}
 	if c.h.DebugEnabledFn != nil && !c.debugEnabled() {
-		c.closeDebug(false)
+		c.closeDebug(false, "debug containers were disabled on this server (feature-debug is off)")
 	}
-	if c.h.DebugConfigFn != nil && !c.debugConfig().NodeEnabled {
-		c.closeDebug(true)
+	if c.h.ClusterDebugFn != nil {
+		cdbg := c.clusterDebug(c.debugConfig())
+		if !cdbg.Enabled {
+			c.closeDebug(false, "debug containers were disabled on this cluster (Admin > Clusters > Edit > Debug)")
+		} else if !cdbg.NodeEnabled {
+			c.closeDebug(true, "node debug was disabled on this cluster (Admin > Clusters > Edit > Debug)")
+		}
+	} else if c.h.DebugConfigFn != nil && !c.debugConfig().NodeEnabled {
+		c.closeDebug(true, "node debug was disabled on this server")
 	}
 	type streamTarget struct {
 		st        *ioStream

@@ -47,6 +47,11 @@ type runtimeSettings struct {
 	// onDebug is called after the debug settings changed.
 	onDebug func(old, now config.Debug)
 
+	// legacyDebug captures retired debug-node-* keys read from k9w-settings so
+	// first-start migration can seed per-cluster debug settings before they are dropped.
+	legacyDebug settings.LegacyDebug
+	hasRetired  bool
+
 	// op orders Reload and Update: a reload that read the store before a save
 	// must not put the old values back.
 	op sync.Mutex
@@ -146,11 +151,83 @@ func (s *runtimeSettings) Overrides() map[string]string {
 	return out
 }
 
+// LegacyDebug returns any retired global debug-node-* settings found in
+// k9w-settings before they were dropped.
+func (s *runtimeSettings) LegacyDebug() settings.LegacyDebug {
+	if s == nil {
+		return settings.LegacyDebug{}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.legacyDebug
+}
+
+// DropRetired removes retired setting keys (such as debug-node-enabled and
+// debug-node-namespace) from Secret k9w-settings after migration finishes.
+func (s *runtimeSettings) DropRetired(ctx context.Context) {
+	if s == nil || s.backend == nil {
+		return
+	}
+	s.mu.RLock()
+	need := s.hasRetired
+	s.mu.RUnlock()
+	if !need {
+		return
+	}
+	s.op.Lock()
+	defer s.op.Unlock()
+	const maxAttempts = 5
+	for range maxAttempts {
+		snap, err := s.backend.Load(ctx)
+		if err != nil {
+			return
+		}
+		vals, err := decodeRuntimeDoc(snap.Data[settingsSecretDataKey])
+		if err != nil {
+			return
+		}
+		var dropped []string
+		for _, k := range settings.Retired {
+			if _, ok := vals[k]; ok {
+				delete(vals, k)
+				dropped = append(dropped, k)
+			}
+		}
+		if len(dropped) == 0 {
+			s.mu.Lock()
+			s.hasRetired = false
+			s.mu.Unlock()
+			return
+		}
+		b, _ := json.Marshal(runtimeSettingsDoc{Version: settings.Version, Values: vals})
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		data[settingsSecretDataKey] = b
+		err = s.backend.Save(ctx, snap, data)
+		if err == nil {
+			s.mu.Lock()
+			s.hasRetired = false
+			s.mu.Unlock()
+			if s.log != nil {
+				s.log.Info("settings: dropped retired keys from k9w-settings after migration", "keys", dropped)
+			}
+			return
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			if s.log != nil {
+				s.log.Warn("settings: cannot clean retired keys from k9w-settings", "err", err)
+			}
+			return
+		}
+	}
+}
+
 func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	switch key {
 	case "read-only", "feature-exec", "feature-secret-reveal", "feature-debug",
-		"debug-images", "debug-sysadmin-profile",
-		"debug-node-enabled", "debug-node-namespace", "debug-pod-ttl",
+		"debug-images", "debug-sysadmin-profile", "debug-pod-ttl",
 		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone":
 		return true, ""
 	case "log-level":
@@ -209,6 +286,12 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 
 	for _, k := range keys {
 		v := values[k]
+		if !strict && slices.Contains(settings.Retired, k) {
+			if s.log != nil {
+				s.log.Warn("settings: ignoring retired setting in k9w-settings (moved to per-cluster Debug settings)", "key", k)
+			}
+			continue
+		}
 		if ok, reason := s.canEditLive(k); !ok {
 			if strict {
 				return cfg, nil, settingsErr(http.StatusConflict, "settings_managed", fmt.Sprintf("--%s: %s", k, reason))
@@ -220,7 +303,7 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 		}
 		switch k {
 		case "read-only", "feature-exec", "feature-secret-reveal", "feature-port-forward", "feature-ai",
-			"feature-debug", "debug-sysadmin-profile", "debug-node-enabled":
+			"feature-debug", "debug-sysadmin-profile":
 			b, err := strconv.ParseBool(strings.TrimSpace(v))
 			if err != nil {
 				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: invalid boolean %q", k, v)); e != nil {
@@ -244,8 +327,6 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 				cfg.Features.Debug = b
 			case "debug-sysadmin-profile":
 				cfg.Debug.SysadminProfile = b
-			case "debug-node-enabled":
-				cfg.Debug.NodeEnabled = b
 			}
 		case "debug-images":
 			imgs, err := config.ParseDebugImages(v)
@@ -257,16 +338,6 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 			}
 			cfg.Debug.Images = imgs
 			clean[k] = config.MarshalDebugImages(imgs)
-		case "debug-node-namespace":
-			ns, err := config.ValidateDebugNamespace(v)
-			if err != nil {
-				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--debug-node-namespace: %v", err)); e != nil {
-					return cfg, nil, e
-				}
-				continue
-			}
-			cfg.Debug.NodeNamespace = ns
-			clean[k] = ns
 		case "debug-pod-ttl":
 			d, err := time.ParseDuration(strings.TrimSpace(v))
 			if err != nil || config.ValidateDebugPodTTL(d) != nil {
@@ -402,6 +473,24 @@ func (s *runtimeSettings) Reload(ctx context.Context) error {
 	vals, err := decodeRuntimeDoc(snap.Data[settingsSecretDataKey])
 	if err != nil {
 		return err
+	}
+	leg := settings.ExtractLegacyDebug(vals)
+	retiredFound := false
+	for _, rk := range settings.Retired {
+		if _, ok := vals[rk]; ok {
+			retiredFound = true
+			break
+		}
+	}
+	if leg.HasNodeSettings() || retiredFound {
+		s.mu.Lock()
+		if leg.HasNodeSettings() && !s.legacyDebug.HasNodeSettings() {
+			s.legacyDebug = leg
+		}
+		if retiredFound {
+			s.hasRetired = true
+		}
+		s.mu.Unlock()
 	}
 	ncfg, clean, _ := s.applyOverrides(s.base, vals, false)
 	s.applyLiveSideEffects(ncfg, clean)

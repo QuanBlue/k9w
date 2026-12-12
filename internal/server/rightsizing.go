@@ -12,9 +12,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
+	"github.com/QuanBlue/k9w/internal/ws"
 )
 
 // maxWorkloads bounds the objects of one kind and scope in a report.
@@ -78,6 +80,28 @@ func (s *Server) debugConfig() config.Debug {
 		d.PodTTL = config.DefaultDebugPodTTL
 	}
 	return d
+}
+
+func (s *Server) clusterDebugFor(cluster string) ws.ClusterDebug {
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	if s.clusterDebugFn != nil {
+		d := s.clusterDebugFn(cluster)
+		if d.NodeNamespace == "" {
+			d.NodeNamespace = config.DefaultDebugNodeNamespace
+		}
+		return d
+	}
+	d := s.clusters.DebugOf(cluster)
+	if d.NodeNamespace == "" {
+		d.NodeNamespace = config.DefaultDebugNodeNamespace
+	}
+	return ws.ClusterDebug{
+		Enabled:       d.Enabled,
+		NodeEnabled:   d.NodeEnabled,
+		NodeNamespace: d.NodeNamespace,
+	}
 }
 
 // DropRightSizing frees what the sizing report keeps in memory (the right-sizing

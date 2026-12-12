@@ -393,7 +393,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
-	dbg, dbgImagesRaw, err := debugFlags(fs, getenv, &f.Debug)
+	dbg, dbgImagesRaw, dbgClustersRaw, err := debugFlags(fs, getenv, &f.Debug)
 	if err != nil {
 		return nil, err
 	}
@@ -582,6 +582,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if c.Debug.Images, err = ParseDebugImages(*dbgImagesRaw); err != nil {
 		return nil, fmt.Errorf("--debug-images: %w", err)
+	}
+	if c.Debug.Clusters, err = ParseDebugClusters(*dbgClustersRaw); err != nil {
+		return nil, fmt.Errorf("--debug-clusters: %w", err)
 	}
 	if *pfOrigin != "" {
 		if c.PortForwardOrigin, err = ParsePortForwardOrigin(*pfOrigin); err != nil {

@@ -225,16 +225,39 @@ func (c *conn) closeShells() {
 	}
 }
 
-// CloseDebug ends open debug sessions when feature-debug (nodeOnly false,
-// closing ephemeral, copy, and node sessions) or debug-node-enabled (nodeOnly
-// true) is switched off at runtime.
+func normClusterID(cluster string) string {
+	if cluster == "" {
+		return "default"
+	}
+	return cluster
+}
+
+// CloseDebug ends open debug sessions across all clusters when global
+// feature-debug (nodeOnly false) or node debug (nodeOnly true) is switched off.
 func (h *Handler) CloseDebug(nodeOnly bool) {
+	msg := "debug containers were disabled on this server (feature-debug is off)"
+	if nodeOnly {
+		msg = "node debug was disabled on this server"
+	}
 	for _, c := range h.openConns(func(*conn) bool { return true }) {
-		c.closeDebug(nodeOnly)
+		c.closeDebug(nodeOnly, msg)
 	}
 }
 
-func (c *conn) closeDebug(nodeOnly bool) {
+// CloseClusterDebug ends open debug sessions on one cluster when that cluster's
+// debug switch (nodeOnly false) or node-debug switch (nodeOnly true) is turned off.
+func (h *Handler) CloseClusterDebug(cluster string, nodeOnly bool) {
+	want := normClusterID(cluster)
+	msg := "debug containers were disabled on this cluster (Admin > Clusters > Edit > Debug)"
+	if nodeOnly {
+		msg = "node debug was disabled on this cluster (Admin > Clusters > Edit > Debug)"
+	}
+	for _, c := range h.openConns(func(c *conn) bool { return normClusterID(c.id.Cluster) == want }) {
+		c.closeDebug(nodeOnly, msg)
+	}
+}
+
+func (c *conn) closeDebug(nodeOnly bool, msg string) {
 	c.mu.Lock()
 	var list []*ioStream
 	for _, st := range c.streams {
@@ -246,10 +269,6 @@ func (c *conn) closeDebug(nodeOnly bool) {
 		}
 	}
 	c.mu.Unlock()
-	msg := "debug containers were disabled on this server (feature-debug is off)"
-	if nodeOnly {
-		msg = "node debug was disabled on this server (debug-node-enabled is off)"
-	}
 	for _, st := range list {
 		c.expire(st, endFeatureOff, http.StatusForbidden, msg)
 	}

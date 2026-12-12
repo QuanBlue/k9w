@@ -15,7 +15,9 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -36,14 +38,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 	}
 	rs := mustRuntimeSettings(t, store.NewMemoryBackend(), &base, new(slog.LevelVar), false, false, slog.New(slog.DiscardHandler))
 
-	var onDebugCalls int
-	var lastOld, lastNew config.Debug
-	rs.SetOnDebug(func(old, cur config.Debug) {
-		onDebugCalls++
-		lastOld, lastNew = old, cur
-	})
-
-	// All 6 debug settings are exposed under group "debug" and live-editable.
+	// Only the 4 global debug settings remain in Admin > Server > Debug; node settings moved per-cluster.
 	rows := (&settingsAPI{cfg: &base, runtime: rs}).rows(nil)
 	found := map[string]settingRow{}
 	for _, r := range rows {
@@ -55,15 +50,16 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		}
 	}
 	for _, k := range []string{
-		"feature-debug", "debug-images",
-		"debug-sysadmin-profile", "debug-node-enabled", "debug-node-namespace", "debug-pod-ttl",
+		"feature-debug", "debug-images", "debug-sysadmin-profile", "debug-pod-ttl",
 	} {
 		if _, ok := found[k]; !ok {
 			t.Errorf("missing debug setting %q in admin settings rows", k)
 		}
 	}
-	if _, ok := found["debug-custom-images"]; ok {
-		t.Error("retired debug-custom-images should not be exposed in admin settings rows")
+	for _, retired := range []string{"debug-custom-images", "debug-node-enabled", "debug-node-namespace"} {
+		if _, ok := found[retired]; ok {
+			t.Errorf("retired %q should not be exposed in admin settings rows", retired)
+		}
 	}
 	if found["debug-images"].Kind != settings.KindJSONList {
 		t.Fatalf("debug-images kind = %q, want %q", found["debug-images"].Kind, settings.KindJSONList)
@@ -71,7 +67,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 
 	strPtr := func(s string) *string { return &s }
 
-	// Valid live update of all 6 settings using the structured JSON-list format.
+	// Valid live update of all 4 global settings using the structured JSON-list format.
 	wantImgs := []config.DebugImage{
 		{Image: "busybox:1.36", Description: "shell tools"},
 		{Image: "alpine:3.21", Description: "apk tools"},
@@ -80,8 +76,6 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		"feature-debug":          strPtr("true"),
 		"debug-images":           strPtr(config.MarshalDebugImages(wantImgs)),
 		"debug-sysadmin-profile": strPtr("true"),
-		"debug-node-enabled":     strPtr("true"),
-		"debug-node-namespace":   strPtr("ops"),
 		"debug-pod-ttl":          strPtr("30m"),
 	}); err != nil {
 		t.Fatalf("Update failed: %v", err)
@@ -90,13 +84,8 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		t.Fatal("feature-debug did not flip to true")
 	}
 	got := rs.Debug()
-	if !slices.Equal(got.Images, wantImgs) ||
-		!got.SysadminProfile || !got.NodeEnabled ||
-		got.NodeNamespace != "ops" || got.PodTTL != 30*time.Minute {
+	if !slices.Equal(got.Images, wantImgs) || !got.SysadminProfile || got.PodTTL != 30*time.Minute {
 		t.Fatalf("Debug() = %+v", got)
-	}
-	if onDebugCalls != 1 || lastOld.NodeEnabled || !lastNew.NodeEnabled {
-		t.Fatalf("onDebugCalls=%d old=%+v new=%+v", onDebugCalls, lastOld, lastNew)
 	}
 
 	// Reordering debug-images counts as a change and persists the new order (first row is default).
@@ -117,7 +106,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		}
 	}
 
-	// Validation refusals leave live settings unchanged.
+	// Validation refusals and retired keys leave live settings unchanged.
 	for name, patch := range map[string]map[string]*string{
 		"bad image":          {"debug-images": strPtr("NOT A VALID IMAGE")},
 		"duplicate image":    {"debug-images": strPtr(`[{"image":"busybox:1.36","description":"a"},{"image":"docker.io/library/busybox:1.36","description":"b"}]`)},
@@ -126,25 +115,25 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		"ttl too small":      {"debug-pod-ttl": strPtr("4m59s")},
 		"ttl too large":      {"debug-pod-ttl": strPtr("24h1s")},
 		"bad ttl":            {"debug-pod-ttl": strPtr("soon")},
-		"bad namespace":      {"debug-node-namespace": strPtr("Bad_NS")},
-		"bad bool":           {"debug-node-enabled": strPtr("maybe")},
-		"retired key":        {"debug-custom-images": strPtr("true")},
+		"retired custom":     {"debug-custom-images": strPtr("true")},
+		"retired node on":    {"debug-node-enabled": strPtr("true")},
+		"retired node ns":    {"debug-node-namespace": strPtr("ops")},
 	} {
 		if _, err := rs.Update(ctx, patch); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
 	}
-	if rs.Debug().NodeNamespace != "ops" || rs.Debug().PodTTL != 30*time.Minute || !slices.Equal(rs.Debug().Images, reordered) {
+	if rs.Debug().PodTTL != 30*time.Minute || !slices.Equal(rs.Debug().Images, reordered) {
 		t.Fatalf("failed updates mutated state: %+v", rs.Debug())
 	}
 
-	// Legacy comma-separated stored value and retired debug-custom-images in k9w-settings do not break startup/Reload().
+	// Legacy comma-separated stored value and retired keys in k9w-settings are captured for migration and dropped cleanly.
 	legacyBackend := store.NewMemoryBackend()
 	snap, err := legacyBackend.Load(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyDoc := `{"version":1,"values":{"debug-images":"busybox:1.36,alpine:3.21","debug-custom-images":"true"}}`
+	legacyDoc := `{"version":1,"values":{"feature-debug":"true","debug-images":"busybox:1.36,alpine:3.21","debug-custom-images":"true","debug-node-enabled":"true","debug-node-namespace":"ops"}}`
 	if err := legacyBackend.Save(ctx, snap, map[string][]byte{settingsSecretDataKey: []byte(legacyDoc)}); err != nil {
 		t.Fatal(err)
 	}
@@ -156,36 +145,51 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 	if !slices.Equal(rsLegacy.Debug().Images, wantMigrated) {
 		t.Fatalf("migrated Debug().Images = %+v, want %+v", rsLegacy.Debug().Images, wantMigrated)
 	}
-	if _, ok := rsLegacy.Overrides()["debug-custom-images"]; ok {
-		t.Fatalf("retired debug-custom-images remained in overrides: %+v", rsLegacy.Overrides())
+	leg := rsLegacy.LegacyDebug()
+	if !leg.HasNodeSettings() || leg.NodeEnabled == nil || !*leg.NodeEnabled || leg.NodeNamespace != "ops" || leg.FeatureDebug == nil || !*leg.FeatureDebug {
+		t.Fatalf("LegacyDebug = %+v", leg)
 	}
-	if gotOv := rsLegacy.Overrides()["debug-images"]; gotOv != config.MarshalDebugImages(wantMigrated) {
-		t.Fatalf("migrated override = %q, want canonical JSON %q", gotOv, config.MarshalDebugImages(wantMigrated))
+	for _, rk := range []string{"debug-custom-images", "debug-node-enabled", "debug-node-namespace"} {
+		if _, ok := rsLegacy.Overrides()[rk]; ok {
+			t.Fatalf("retired %q remained in overrides: %+v", rk, rsLegacy.Overrides())
+		}
+	}
+	rsLegacy.DropRetired(ctx)
+	snapAfter, _ := legacyBackend.Load(ctx)
+	valsAfter, _ := decodeRuntimeDoc(snapAfter.Data[settingsSecretDataKey])
+	if _, ok := valsAfter["debug-node-enabled"]; ok {
+		t.Fatalf("DropRetired left debug-node-enabled in k9w-settings: %+v", valsAfter)
 	}
 
 	// Resetting to nil reverts to deployment defaults.
 	if _, err := rs.Update(ctx, map[string]*string{
-		"feature-debug":        nil,
-		"debug-images":         nil,
-		"debug-node-enabled":   nil,
-		"debug-node-namespace": nil,
-		"debug-pod-ttl":        nil,
+		"feature-debug": nil,
+		"debug-images":  nil,
+		"debug-pod-ttl": nil,
 	}); err != nil {
 		t.Fatalf("reset failed: %v", err)
 	}
-	if rs.Features().Debug || !slices.Equal(rs.Debug().Images, config.DefaultDebugImages) || rs.Debug().NodeEnabled || rs.Debug().NodeNamespace != "default" || rs.Debug().PodTTL != time.Hour {
+	if rs.Features().Debug || !slices.Equal(rs.Debug().Images, config.DefaultDebugImages) || rs.Debug().PodTTL != time.Hour {
 		t.Fatalf("reset did not restore defaults: feat=%+v dbg=%+v", rs.Features(), rs.Debug())
 	}
 
-	// GET /api/admin/settings returns the debug group over HTTP with structured default value.
-	api := &settingsAPI{cfg: &base, runtime: rs}
+	// GET /api/admin/settings returns the 4 global debug rows plus read-only debugSweeper status.
+	lastRun := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	api := &settingsAPI{
+		cfg:     &base,
+		runtime: rs,
+		sweeperStatus: func() kube.DebugSweeperStatus {
+			return kube.DebugSweeperStatus{Enabled: true, LastRun: &lastRun, LastRemoved: 2, TotalRemoved: 5, LastError: "warn"}
+		},
+	}
 	rec := httptest.NewRecorder()
 	api.get(rec, httptest.NewRequest(http.MethodGet, "/api/admin/settings", nil), auth.Session{Username: "root"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/admin/settings = %d: %s", rec.Code, rec.Body.String())
 	}
 	var payload struct {
-		Settings []settingRow `json:"settings"`
+		Settings     []settingRow            `json:"settings"`
+		DebugSweeper kube.DebugSweeperStatus `json:"debugSweeper"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
@@ -200,11 +204,14 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 			}
 		}
 	}
-	if dbgCount != 6 {
-		t.Fatalf("HTTP /api/admin/settings returned %d debug rows, want 6", dbgCount)
+	if dbgCount != 4 {
+		t.Fatalf("HTTP /api/admin/settings returned %d debug rows, want 4", dbgCount)
 	}
 	if dbgImgRow.Kind != settings.KindJSONList || dbgImgRow.Value != config.MarshalDebugImages(config.DefaultDebugImages) {
 		t.Fatalf("debug-images row = %+v", dbgImgRow)
+	}
+	if !payload.DebugSweeper.Enabled || payload.DebugSweeper.LastRemoved != 2 || payload.DebugSweeper.TotalRemoved != 5 || payload.DebugSweeper.LastError != "warn" || payload.DebugSweeper.LastRun == nil {
+		t.Fatalf("debugSweeper = %+v", payload.DebugSweeper)
 	}
 }
 
@@ -353,5 +360,86 @@ func TestWSAuditorDebugAndStats(t *testing.T) {
 	}
 	if ures.Totals.Execs != 1 || ures.Totals.Refused != 1 {
 		t.Fatalf("user totals = %+v, want Execs=1 Refused=1", ures.Totals)
+	}
+}
+
+func TestClusterDebugAPIAndMigration(t *testing.T) {
+	// Pre-seed k9w-settings with legacy debug-node-enabled + debug-node-namespace to verify end-to-end startup migration.
+	sb := store.NewMemoryBackend()
+	snap, err := sb.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDoc := `{"version":1,"values":{"feature-debug":"true","debug-node-enabled":"true","debug-node-namespace":"ops"}}`
+	if err := sb.Save(context.Background(), snap, map[string][]byte{settingsSecretDataKey: []byte(legacyDoc)}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newClusterEnvWithDeps(t, "", func(d *Deps) {
+		d.SettingsBackend = sb
+	}, "--feature-exec=true")
+	c := adminClient(t, e)
+
+	// Startup migration seeded primary cluster from legacy k9w-settings and dropped the retired keys.
+	r := c.do(http.MethodGet, "/api/admin/clusters/default/debug", "")
+	if r.status != http.StatusOK {
+		t.Fatalf("GET cluster debug = %d: %s", r.status, r.body)
+	}
+	var view clusterDebugView
+	if err := json.Unmarshal([]byte(r.body), &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.Enabled || !view.NodeEnabled || view.NodeNamespace != "ops" || view.Source != "web" || !view.CanEdit || !view.GlobalEnabled {
+		t.Fatalf("migrated view = %+v", view)
+	}
+
+	// Super-admin updates per-cluster debug settings.
+	r = c.do(http.MethodPut, "/api/admin/clusters/default/debug", `{"enabled":true,"nodeEnabled":false,"nodeNamespace":"dbg-ns"}`)
+	if r.status != http.StatusOK {
+		t.Fatalf("PUT cluster debug = %d: %s", r.status, r.body)
+	}
+	if err := json.Unmarshal([]byte(r.body), &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.Enabled || view.NodeEnabled || view.NodeNamespace != "dbg-ns" {
+		t.Fatalf("updated view = %+v", view)
+	}
+	// Invalid namespace is rejected with 400.
+	r = c.do(http.MethodPut, "/api/admin/clusters/default/debug", `{"enabled":true,"nodeEnabled":true,"nodeNamespace":"Bad_NS"}`)
+	expect(t, r, http.StatusBadRequest, "invalid_debug_settings")
+
+	// Cluster-admin of default can GET (canEdit=false) and POST /debug/test, but gets 403 on PUT.
+	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{
+		{Subject: clusters.SubjectUser, Name: "cadmin", Role: clusters.RoleClusterAdmin, Namespaces: []string{}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.addUser("cadmin", "k9w:viewer")
+	ca := e.client()
+	ca.enroll("cadmin")
+	r = ca.do(http.MethodGet, "/api/admin/clusters/default/debug", "")
+	if r.status != http.StatusOK {
+		t.Fatalf("cluster-admin GET = %d: %s", r.status, r.body)
+	}
+	if err := json.Unmarshal([]byte(r.body), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.CanEdit {
+		t.Fatalf("cluster-admin should have canEdit=false: %+v", view)
+	}
+	r = ca.do(http.MethodPut, "/api/admin/clusters/default/debug", `{"enabled":true,"nodeEnabled":true,"nodeNamespace":"default"}`)
+	if r.status != http.StatusForbidden {
+		t.Fatalf("cluster-admin PUT = %d, want 403: %s", r.status, r.body)
+	}
+	r = ca.do(http.MethodPost, "/api/admin/clusters/default/debug/test", `{"nodeNamespace":"default"}`)
+	if r.status != http.StatusOK {
+		t.Fatalf("cluster-admin POST /debug/test = %d: %s", r.status, r.body)
+	}
+	var testRes clusters.DebugTestResult
+	if err := json.Unmarshal([]byte(r.body), &testRes); err != nil {
+		t.Fatal(err)
+	}
+	if testRes.Cluster != clusters.DefaultID || testRes.NodeNamespace != "default" || len(testRes.Checks) != 4 {
+		t.Fatalf("testRes = %+v", testRes)
 	}
 }

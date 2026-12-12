@@ -286,6 +286,7 @@ func (s *Store) Create(ctx context.Context, c Stored) error {
 			return ErrExists
 		}
 		data[entryPrefix+c.ID] = raw
+		delete(data, debugPrefix+c.ID)
 		return nil
 	})
 }
@@ -335,6 +336,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 		}
 		delete(data, entryPrefix+id)
 		delete(data, lookPrefix+id)
+		delete(data, debugPrefix+id)
 		return nil
 	})
 }

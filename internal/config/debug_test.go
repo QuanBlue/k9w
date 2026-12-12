@@ -260,16 +260,51 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		}
 	}
 	for name, args := range map[string][]string{
-		"ttl too small":   append(slices.Clone(baseArgs), "--debug-pod-ttl=4m59s"),
-		"ttl too large":   append(slices.Clone(baseArgs), "--debug-pod-ttl=24h1s"),
-		"bad namespace":   append(slices.Clone(baseArgs), "--debug-node-namespace=Bad_NS"),
-		"empty namespace": append(slices.Clone(baseArgs), "--debug-node-namespace="),
-		"bad image":       append(slices.Clone(baseArgs), "--debug-images=NOT_VALID"),
-		"duplicate image": append(slices.Clone(baseArgs), "--debug-images=busybox:1.36,docker.io/library/busybox:1.36"),
-		"removed flag":    append(slices.Clone(baseArgs), "--debug-custom-images=true"),
+		"ttl too small":        append(slices.Clone(baseArgs), "--debug-pod-ttl=4m59s"),
+		"ttl too large":        append(slices.Clone(baseArgs), "--debug-pod-ttl=24h1s"),
+		"bad namespace":        append(slices.Clone(baseArgs), "--debug-node-namespace=Bad_NS"),
+		"empty namespace":      append(slices.Clone(baseArgs), "--debug-node-namespace="),
+		"bad image":            append(slices.Clone(baseArgs), "--debug-images=NOT_VALID"),
+		"duplicate image":      append(slices.Clone(baseArgs), "--debug-images=busybox:1.36,docker.io/library/busybox:1.36"),
+		"removed flag":         append(slices.Clone(baseArgs), "--debug-custom-images=true"),
+		"bad clusters json":    append(slices.Clone(baseArgs), "--debug-clusters={not json"),
+		"bad cluster id":       append(slices.Clone(baseArgs), `--debug-clusters={"Bad_ID":{"enabled":true}}`),
+		"bad cluster ns":       append(slices.Clone(baseArgs), `--debug-clusters={"prod":{"node":{"namespace":"Bad_NS"}}}`),
+		"unknown cluster key":  append(slices.Clone(baseArgs), `--debug-clusters={"prod":{"extra":true}}`),
+		"trailing clusters":    append(slices.Clone(baseArgs), `--debug-clusters={"prod":{"enabled":true}}{}`),
 	} {
 		if _, err := Load(args, noEnv, io.Discard); err == nil {
 			t.Errorf("%s: expected validation error", name)
 		}
+	}
+
+	// --debug-clusters / K9W_DEBUG_CLUSTERS parsing and ClusterDefaults precedence.
+	cfg, err = Load(append(slices.Clone(baseArgs),
+		"--debug-node-enabled=true",
+		"--debug-node-namespace=ops",
+		`--debug-clusters={"prod":{"enabled":true,"node":{"enabled":true,"namespace":"dbg-prod"}},"staging":{"enabled":true}}`,
+	), noEnv, io.Discard)
+	if err != nil {
+		t.Fatalf("--debug-clusters: %v", err)
+	}
+	defPrimary, fromDep := cfg.Debug.ClusterDefaults("default", false)
+	if !fromDep || defPrimary.Enabled || !defPrimary.NodeEnabled || defPrimary.NodeNamespace != "ops" {
+		t.Fatalf("primary non-dev defaults = %+v fromDep=%v", defPrimary, fromDep)
+	}
+	defPrimaryDev, _ := cfg.Debug.ClusterDefaults("default", true)
+	if !defPrimaryDev.Enabled || !defPrimaryDev.NodeEnabled || defPrimaryDev.NodeNamespace != "ops" {
+		t.Fatalf("primary dev defaults = %+v", defPrimaryDev)
+	}
+	defProd, fromDep := cfg.Debug.ClusterDefaults("prod", false)
+	if !fromDep || !defProd.Enabled || !defProd.NodeEnabled || defProd.NodeNamespace != "dbg-prod" {
+		t.Fatalf("prod defaults = %+v fromDep=%v", defProd, fromDep)
+	}
+	defStaging, fromDep := cfg.Debug.ClusterDefaults("staging", false)
+	if !fromDep || !defStaging.Enabled || defStaging.NodeEnabled || defStaging.NodeNamespace != DefaultDebugNodeNamespace {
+		t.Fatalf("staging defaults = %+v fromDep=%v", defStaging, fromDep)
+	}
+	defNew, fromDep := cfg.Debug.ClusterDefaults("brand-new", false)
+	if fromDep || defNew.Enabled || defNew.NodeEnabled || defNew.NodeNamespace != DefaultDebugNodeNamespace {
+		t.Fatalf("brand-new defaults = %+v fromDep=%v", defNew, fromDep)
 	}
 }

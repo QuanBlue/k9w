@@ -272,6 +272,12 @@ var (
 	// ClusterAISettings is a per-cluster AI model availability policy change
 	// (Resource "clusters", Name the cluster, Detail "mode=all|selected|off ...").
 	ClusterAISettings = Action{"cluster_ai_settings"}
+	// ClusterDebugSettings is a per-cluster debug settings change in Admin > Clusters > Edit > Debug
+	// (Resource "clusters", Name the cluster, Detail "enabled=on|off node=on|off ns=...").
+	ClusterDebugSettings = Action{"cluster_debug_settings"}
+	// ClusterDebugTest is a read-only debug readiness check for one cluster
+	// (Resource "clusters", Name the cluster, Detail "ns=... ok=true|false").
+	ClusterDebugTest = Action{"cluster_debug_test"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -285,7 +291,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings}
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

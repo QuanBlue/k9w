@@ -19,6 +19,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
 	"k8s.io/client-go/tools/clientcmd"
@@ -68,9 +69,17 @@ type settingsAPI struct {
 	// managed: in a cluster without k9w-settings, all settings are read-only,
 	// set by the chart values. get shows the effective values; put and confirm
 	// answer 409. When runtime is set, runtime-safe settings edit live.
-	managed bool
-	runtime *runtimeSettings
-	started time.Time
+	managed       bool
+	runtime       *runtimeSettings
+	started       time.Time
+	sweeperStatus func() kube.DebugSweeperStatus
+}
+
+func (s *settingsAPI) sweeper() kube.DebugSweeperStatus {
+	if s.sweeperStatus != nil {
+		return s.sweeperStatus()
+	}
+	return kube.DebugSweeperStatus{Enabled: s.cfg != nil && s.cfg.Debug.Sweeper}
 }
 
 func settingsErr(status int, code, msg string) *auth.Error {
@@ -194,8 +203,9 @@ const liveClusterHint = "Runtime settings (features, session/exec timeouts, log 
 func (s *settingsAPI) getManaged(w http.ResponseWriter) {
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
 		"settings": s.rows(nil), "pending": nil, "file": "",
-		"restartedAt": s.started.UTC().Format(time.RFC3339),
-		"readOnly":    true, "hint": managedHint,
+		"restartedAt":  s.started.UTC().Format(time.RFC3339),
+		"readOnly":     true, "hint": managedHint,
+		"debugSweeper": s.sweeper(),
 	})
 }
 
@@ -203,9 +213,10 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	if s.runtime != nil {
 		writeSettingsJSON(w, http.StatusOK, map[string]any{
 			"settings": s.rows(nil), "pending": nil,
-			"file":        "Secret " + store.SettingsSecretName,
-			"restartedAt": s.started.UTC().Format(time.RFC3339),
-			"readOnly":    false, "live": true, "hint": liveClusterHint,
+			"file":         "Secret " + store.SettingsSecretName,
+			"restartedAt":  s.started.UTC().Format(time.RFC3339),
+			"readOnly":     false, "live": true, "hint": liveClusterHint,
+			"debugSweeper": s.sweeper(),
 		})
 		return nil
 	}
@@ -228,7 +239,8 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	path := absPath(s.sup.Store().Path())
 	out := map[string]any{
 		"settings": rows, "pending": pending, "file": path,
-		"restartedAt": s.sup.RestartedAt().UTC().Format(time.RFC3339),
+		"restartedAt":  s.sup.RestartedAt().UTC().Format(time.RFC3339),
+		"debugSweeper": s.sweeper(),
 	}
 	// What a downgrade or an unusable file left behind, for the console to say.
 	if u := f.Unknown(); len(u) > 0 {

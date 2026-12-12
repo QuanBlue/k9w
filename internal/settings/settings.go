@@ -95,8 +95,6 @@ var Keys = []Key{
 	{"feature-debug", GroupDebug, KindBool, "false", false, nil},
 	{"debug-images", GroupDebug, KindJSONList, config.MarshalDebugImages(config.DefaultDebugImages), false, nil},
 	{"debug-sysadmin-profile", GroupDebug, KindBool, "false", false, nil},
-	{"debug-node-enabled", GroupDebug, KindBool, "false", false, nil},
-	{"debug-node-namespace", GroupDebug, KindString, config.DefaultDebugNodeNamespace, false, nil},
 	{"debug-pod-ttl", GroupDebug, KindDuration, config.DefaultDebugPodTTL.String(), false, nil},
 	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false, nil},
 	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false, nil},
@@ -137,7 +135,7 @@ func InGroup(group string) []Key {
 // Retired are keys an older version accepted. A stored file may still hold
 // them: they are ignored, dropped when the file is read, and logged. They
 // never reach the serve arguments.
-var Retired = []string{"require-2fa", "debug-custom-images"}
+var Retired = []string{"require-2fa", "debug-custom-images", "debug-node-enabled", "debug-node-namespace"}
 
 func isRetired(name string) bool { return slices.Contains(Retired, name) }
 
@@ -177,7 +175,7 @@ func dropRetired(f *File) []string {
 
 func warnRetired(path string, gone []string) {
 	if len(gone) > 0 {
-		slog.Warn("settings: dropped keys that are no longer supported (a second factor is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"; debug images come from debug-images); their defaults apply", "file", path, "keys", gone)
+		slog.Warn("settings: dropped keys that are no longer supported (a second factor is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"; debug images come from debug-images; node debug settings moved to per-cluster Debug settings); their defaults apply", "file", path, "keys", gone)
 	}
 }
 
@@ -211,10 +209,6 @@ func Value(cfg *config.Config, key string) string {
 		return config.MarshalDebugImages(cfg.Debug.Images)
 	case "debug-sysadmin-profile":
 		return strconv.FormatBool(cfg.Debug.SysadminProfile)
-	case "debug-node-enabled":
-		return strconv.FormatBool(cfg.Debug.NodeEnabled)
-	case "debug-node-namespace":
-		return cfg.Debug.NodeNamespace
 	case "debug-pod-ttl":
 		return cfg.Debug.PodTTL.String()
 	case "session-idle-timeout":
@@ -612,6 +606,43 @@ func save(path string, f *File, key []byte) error {
 	return nil
 }
 
+// LegacyDebug holds retired global node-debug values captured from a verified
+// settings file before dropRetired removes them, so first-start migration can
+// seed existing clusters' per-cluster debug settings once.
+type LegacyDebug struct {
+	FeatureDebug  *bool
+	NodeEnabled   *bool
+	NodeNamespace string
+}
+
+// HasNodeSettings reports whether the file carried either of the retired global
+// node-debug keys.
+func (l LegacyDebug) HasNodeSettings() bool {
+	return l.NodeEnabled != nil || l.NodeNamespace != ""
+}
+
+// ExtractLegacyDebug reads any retired global node-debug settings (and the
+// accompanying feature-debug value) from a map of setting values.
+func ExtractLegacyDebug(values map[string]string) LegacyDebug {
+	var out LegacyDebug
+	if v, ok := values["feature-debug"]; ok {
+		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			out.FeatureDebug = &b
+		}
+	}
+	if v, ok := values["debug-node-enabled"]; ok {
+		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			out.NodeEnabled = &b
+		}
+	}
+	if v, ok := values["debug-node-namespace"]; ok {
+		if ns, err := config.ValidateDebugNamespace(v); err == nil {
+			out.NodeNamespace = ns
+		}
+	}
+	return out
+}
+
 // Store serializes read-modify-write cycles on one settings file, for the
 // supervisor and the API handlers of one process.
 type Store struct {
@@ -626,6 +657,31 @@ type Store struct {
 	// (migrated false) or was signed for the first time (migrated true).
 	// It must not block.
 	OnIntegrity func(migrated bool)
+
+	// legacyDebug captures retired debug-node-* keys before dropRetired deletes
+	// them on first load so the app can seed per-cluster debug settings.
+	legacyDebug LegacyDebug
+}
+
+// LegacyDebug returns any retired global debug values captured from this file
+// before they were dropped.
+func (s *Store) LegacyDebug() LegacyDebug {
+	if s == nil {
+		return LegacyDebug{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.legacyDebug
+}
+
+func (s *Store) captureLegacyDebug(f *File) {
+	if f == nil || s.legacyDebug.HasNodeSettings() {
+		return
+	}
+	leg := ExtractLegacyDebug(f.Values)
+	if leg.HasNodeSettings() {
+		s.legacyDebug = leg
+	}
 }
 
 // ErrIntegrity is returned by Load when the file's MAC is missing or wrong:
@@ -665,6 +721,7 @@ func (s *Store) load() (*File, error) {
 	if err != nil || s.key == nil {
 		if f != nil {
 			f.MAC = ""
+			s.captureLegacyDebug(f)
 			s.dropRetired(f)
 			migrateDebugImages(f)
 		}
@@ -680,10 +737,14 @@ func (s *Store) load() (*File, error) {
 	err = integrity.Verify(s.key, settingsDomain, f.Clone(), sig)
 	switch {
 	case err == nil:
+		s.captureLegacyDebug(f)
 		s.dropRetired(f)
 		migrateDebugImages(f)
 		return f, nil
 	case errors.Is(err, integrity.ErrMissing) && migrating:
+		s.captureLegacyDebug(f)
+		gone := dropRetired(f)
+		warnRetired(s.path, gone)
 		migrateDebugImages(f)
 		if err := save(s.path, f, s.key); err != nil {
 			return nil, err

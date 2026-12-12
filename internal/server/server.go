@@ -180,6 +180,9 @@ type Options struct {
 	FeaturesFn func() config.Features
 	// DebugFn, when set, supplies Config.Debug dynamically at runtime.
 	DebugFn func() config.Debug
+	// ClusterDebugFn, when set, supplies per-cluster debug settings for a
+	// cluster id. Nil reads them from Clusters.DebugOf(cluster).
+	ClusterDebugFn func(cluster string) ws.ClusterDebug
 	// ExecIdleFn, when set, overrides Config.ExecIdleTimeout dynamically.
 	ExecIdleFn func() time.Duration
 	// TimezoneFn, when set, supplies Config.Timezone dynamically at runtime.
@@ -222,6 +225,7 @@ type Server struct {
 	rightSizingClusterOn func(cluster string) bool
 	featuresFn           func() config.Features
 	debugFn              func() config.Debug
+	clusterDebugFn       func(cluster string) ws.ClusterDebug
 	timezoneFn           func() string
 	sizing               SizingSources
 	collector            *rightsizing.Collector
@@ -325,6 +329,7 @@ func New(o Options) (*Server, error) {
 	}
 	if o.Clusters == nil {
 		o.Clusters = clusters.New(o.Kube, nil, clusters.Options{})
+		o.Clusters.SetDebugDefaults(o.Config.Debug, o.Config.Dev)
 	}
 	s := &Server{
 		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
@@ -336,6 +341,7 @@ func New(o Options) (*Server, error) {
 		rightSizingClusterOn: o.RightSizingClusterOn,
 		featuresFn:           o.FeaturesFn,
 		debugFn:              o.DebugFn,
+		clusterDebugFn:       o.ClusterDebugFn,
 		timezoneFn:           o.TimezoneFn,
 		sizing:               o.Sizing,
 		collector:            &rightsizing.Collector{},
@@ -395,10 +401,11 @@ func New(o Options) (*Server, error) {
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions, LogHeadroom: ws.DefaultLogHeadroom,
 		Identify: s.identifyScoped, Logger: o.Logger,
 		Streams:      ws.ClusterStreams(s.clusters.FactoryFor),
-		ExecEnabled:  o.Config.Features.Exec,
-		DebugEnabled: o.Config.Features.Debug,
-		DebugConfig:  o.Config.Debug,
-		Dev:          o.Config.Dev,
+		ExecEnabled:    o.Config.Features.Exec,
+		DebugEnabled:   o.Config.Features.Debug,
+		DebugConfig:    o.Config.Debug,
+		ClusterDebugFn: s.clusterDebugFor,
+		Dev:            o.Config.Dev,
 		StepUp: func(r *http.Request) error {
 			if _, ok := o.Auth.StepUp(r); !ok {
 				return errors.New("step-up required")
@@ -568,10 +575,22 @@ func (s *Server) FeaturesChanged(old, now config.Features) {
 }
 
 // DebugChanged closes open node debug sessions when node debug is switched off
-// at runtime.
+// globally (kept for compatibility; per-cluster changes call ClusterDebugChanged).
 func (s *Server) DebugChanged(old, now config.Debug) {
 	if old.NodeEnabled && !now.NodeEnabled {
 		s.ws.CloseDebug(true)
+	}
+}
+
+// ClusterDebugChanged closes active debug sessions on cluster when its debug or
+// node-debug switch is turned off at runtime.
+func (s *Server) ClusterDebugChanged(cluster string, old, now clusters.DebugConfig) {
+	if old.Enabled && !now.Enabled {
+		s.ws.CloseClusterDebug(cluster, false)
+		return
+	}
+	if old.NodeEnabled && !now.NodeEnabled {
+		s.ws.CloseClusterDebug(cluster, true)
 	}
 }
 

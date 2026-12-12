@@ -250,7 +250,7 @@ func TestDebugGateOrder(t *testing.T) {
 		}{
 			"exec off, debug on": {false, true, false, `{"op":"debug","id":"1","mode":"ephemeral","ns":"default","pod":"p","image":"evil:1","profile":"sysadmin","cols":80,"rows":24}`, "feature-exec"},
 			"exec on, debug off": {true, false, false, `{"op":"debug","id":"1","mode":"copy","ns":"default","pod":"p","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "feature-debug"},
-			"node off":           {true, true, false, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "debug-node-enabled"},
+			"node off":           {true, true, false, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "Admin > Clusters > Edit > Debug"},
 			"node on, debug off": {true, false, true, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "feature-debug"},
 			"node on, exec off":  {false, true, true, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "feature-exec"},
 		} {
@@ -775,6 +775,134 @@ func TestDebugFlowsAndCleanup(t *testing.T) {
 		evs := waitAuditCount(t, aud, 1)
 		if evs[0].Outcome != "denied: rbac" {
 			t.Fatalf("audit = %+v", evs[0])
+		}
+	})
+
+	t.Run("per-cluster debug settings, namespace, protection, PSA and missing namespace errors", func(t *testing.T) {
+		// Per-cluster enabled=false refuses ephemeral even when global feature-debug=true.
+		ds := newFakeDebugStreamer()
+		c, _, _ := debugServer(t, ds, func(h *Handler) {
+			h.ClusterDebugFn = func(cluster string) ClusterDebug {
+				return ClusterDebug{Enabled: false, NodeEnabled: true, NodeNamespace: "ops"}
+			}
+		})
+		write(t, c, `{"op":"debug","id":"c1","mode":"ephemeral","ns":"default","pod":"web-0","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		f := readDebugFrame(t, c)
+		if f.T != "err" || f.Code != 403 || f.Reason != "feature_disabled" || !strings.Contains(f.Message, "Admin > Clusters > Edit > Debug") {
+			t.Fatalf("cluster off frame = %+v", f)
+		}
+
+		// Per-cluster NodeNamespace is checked against Gate 8 Protect and passed to CreateNodeDebugPod.
+		var protectedNS string
+		ds2 := newFakeDebugStreamer()
+		c2, _, _ := debugServer(t, ds2, func(h *Handler) {
+			h.ClusterDebugFn = func(cluster string) ClusterDebug {
+				return ClusterDebug{Enabled: true, NodeEnabled: true, NodeNamespace: "k9w-system"}
+			}
+			h.Protect = func(_ kube.Identity, _, _, ns, _ string) string {
+				protectedNS = ns
+				if ns == "k9w-system" {
+					return "namespace k9w-system is protected"
+				}
+				return ""
+			}
+		})
+		write(t, c2, `{"op":"debug","id":"p1","mode":"node","node":"worker-1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		f2 := readDebugFrame(t, c2)
+		if f2.T != "err" || f2.Code != 403 || f2.Reason != "namespace_protected" || protectedNS != "k9w-system" {
+			t.Fatalf("protected per-cluster ns: frame=%+v checkedNS=%q", f2, protectedNS)
+		}
+
+		// PSA 403 maps to reason="pod_security" naming the per-cluster namespace and fix.
+		ds3 := newFakeDebugStreamer()
+		ds3.nodeErr = &kube.StatusError{Code: 403, Reason: "Forbidden", Message: `pods "k9w-dbg-node-1" is forbidden: violates PodSecurity "restricted:latest": host namespaces`}
+		c3, _, aud3 := debugServer(t, ds3, func(h *Handler) {
+			h.ClusterDebugFn = func(string) ClusterDebug {
+				return ClusterDebug{Enabled: true, NodeEnabled: true, NodeNamespace: "locked-ns"}
+			}
+		})
+		write(t, c3, `{"op":"debug","id":"psa1","mode":"node","node":"worker-1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		_ = readDebugFrame(t, c3) // debugStatus
+		f3 := readDebugFrame(t, c3)
+		if f3.T != "err" || f3.Code != 403 || f3.Reason != "pod_security" || !strings.Contains(f3.Message, "locked-ns") || !strings.Contains(f3.Message, "pod-security.kubernetes.io/enforce=privileged") {
+			t.Fatalf("PSA frame = %+v", f3)
+		}
+		if ds3.lastNodeNS != "locked-ns" {
+			t.Fatalf("CreateNodeDebugPod ns = %q, want locked-ns", ds3.lastNodeNS)
+		}
+		evs3 := waitAuditCount(t, aud3, 1)
+		if evs3[0].Outcome != "denied: pod_security" || evs3[0].Namespace != "locked-ns" {
+			t.Fatalf("PSA audit = %+v", evs3[0])
+		}
+
+		// Missing namespace 404 maps to reason="namespace_not_found" naming the namespace and fix.
+		ds4 := newFakeDebugStreamer()
+		ds4.nodeErr = &kube.StatusError{Code: 404, Reason: "NotFound", Message: `namespaces "ghost-ns" not found`}
+		c4, _, _ := debugServer(t, ds4, func(h *Handler) {
+			h.ClusterDebugFn = func(string) ClusterDebug {
+				return ClusterDebug{Enabled: true, NodeEnabled: true, NodeNamespace: "ghost-ns"}
+			}
+		})
+		write(t, c4, `{"op":"debug","id":"nf1","mode":"node","node":"worker-1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		_ = readDebugFrame(t, c4) // debugStatus
+		f4 := readDebugFrame(t, c4)
+		if f4.T != "err" || f4.Code != 404 || f4.Reason != "namespace_not_found" || !strings.Contains(f4.Message, "ghost-ns") || !strings.Contains(f4.Message, "kubectl create namespace ghost-ns") {
+			t.Fatalf("missing ns frame = %+v", f4)
+		}
+	})
+
+	t.Run("CloseClusterDebug tears down only matching cluster", func(t *testing.T) {
+		ds := newFakeDebugStreamer()
+		var hd *Handler
+		h := &Handler{
+			Origin:       "https://k9w.example.com",
+			Streams:      func(kube.Identity) (Streamer, error) { return ds, nil },
+			ExecEnabled:  true,
+			DebugEnabled: true,
+			DebugConfig:  config.DefaultDebug(),
+			Dev:          true,
+			hangupWait:   20 * time.Millisecond,
+			ClusterDebugFn: func(string) ClusterDebug {
+				return ClusterDebug{Enabled: true, NodeEnabled: true, NodeNamespace: "default"}
+			},
+			Identify: func(r *http.Request) (kube.Identity, error) {
+				cl := r.URL.Query().Get("cluster")
+				return kube.Identity{Username: "root", Cluster: cl, Groups: []string{roles.SuperAdmin}}, nil
+			},
+		}
+		hd = h
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		dialCluster := func(cl string) *websocket.Conn {
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+			conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"?cluster="+cl, &websocket.DialOptions{
+				HTTPHeader: http.Header{"Origin": {"https://k9w.example.com"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.CloseNow() })
+			return conn
+		}
+		cA := dialCluster("ops")
+		cB := dialCluster("prod")
+		write(t, cA, `{"op":"debug","id":"a1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		for readDebugFrame(t, cA).T != "debugReady" {
+		}
+		write(t, cB, `{"op":"debug","id":"b1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		for readDebugFrame(t, cB).T != "debugReady" {
+		}
+		// Turning off node debug on "ops" ends a1 but leaves b1 on "prod" alive.
+		hd.CloseClusterDebug("ops", true)
+		fA := readDebugFrame(t, cA)
+		if fA.ID != "a1" || fA.T != "err" || fA.Reason != "feature_disabled" || fA.Cleanup != "deleted" {
+			t.Fatalf("ops frame = %+v", fA)
+		}
+		sendBin(t, cB, "b1", []byte("exit 0\n"))
+		fB := readDebugFrame(t, cB)
+		if fB.ID != "b1" || fB.T != "exit" || fB.Cleanup != "deleted" {
+			t.Fatalf("prod frame should stay alive, got %+v", fB)
 		}
 	})
 }

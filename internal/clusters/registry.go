@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
@@ -153,6 +154,8 @@ type entry struct {
 	acc atomic.Pointer[accessState]
 	// look is the label and colour (look.go); nil: none.
 	look atomic.Pointer[Look]
+	// debug is the stored per-cluster debug override (debug.go); nil: use deployment/default.
+	debug atomic.Pointer[DebugConfig]
 	// home is set when the monitor finds that a stored cluster is the cluster
 	// k9w runs in (a record from a backup or another installation, never vetted
 	// by Add): it is refused like an unknown cluster.
@@ -229,8 +232,12 @@ type Registry struct {
 
 	monCtx     context.Context // set by StartMonitor; guarded by wmu
 	monitoring atomic.Bool
-	onGone     func(id string) // guarded by wmu
-	onAccess   func(id string) // guarded by wmu
+	onGone   func(id string)                        // guarded by wmu
+	onAccess func(id string)                        // guarded by wmu
+	onDebug  func(id string, old, now DebugConfig)  // guarded by wmu
+
+	debugDefaults config.Debug // guarded by wmu before serving
+	debugDev      bool
 
 	mu      sync.RWMutex
 	entries map[string]*entry
@@ -523,9 +530,10 @@ func (r *Registry) Load(ctx context.Context) error {
 		r.startEntry(e)
 	}
 	_ = r.loadPrimaryAccess(ctx) // logged there; an unread table gives administrators only
-	// The looks are decoration: a read that fails leaves the clusters without them.
+	// The looks are decoration; per-cluster debug settings are loaded alongside them.
 	if snap, err := r.store.b.Load(ctx); err == nil {
 		r.setLooks(snap)
+		r.setDebugs(snap, false)
 	}
 	return nil
 }
@@ -1136,6 +1144,10 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	}
 	prev := old.lookNow()
 	e.look.Store(&prev)
+	if dbg := old.debug.Load(); dbg != nil {
+		cp := *dbg
+		e.debug.Store(&cp)
+	}
 	r.mu.Lock()
 	r.entries[id] = e
 	r.mu.Unlock()

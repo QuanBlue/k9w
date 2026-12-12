@@ -59,6 +59,14 @@ const (
 	subPerSec = 10
 )
 
+// ClusterDebug holds per-cluster debug container settings resolved for one
+// cluster (from Admin > Clusters > Edit > Debug or deployment defaults).
+type ClusterDebug struct {
+	Enabled       bool
+	NodeEnabled   bool
+	NodeNamespace string
+}
+
 // Handler serves /ws.
 type Handler struct {
 	Hub *Hub
@@ -83,10 +91,14 @@ type Handler struct {
 	// DebugEnabledFn, when set, overrides DebugEnabled dynamically at runtime.
 	DebugEnabled   bool
 	DebugEnabledFn func() bool
-	// DebugConfig holds debug settings (allowlist, profiles, node debug, TTL).
+	// DebugConfig holds global debug settings (allowlist, profiles, TTL).
 	// DebugConfigFn, when set, overrides DebugConfig dynamically at runtime.
 	DebugConfig   config.Debug
 	DebugConfigFn func() config.Debug
+	// ClusterDebugFn returns the per-cluster debug settings for a cluster id.
+	// Nil falls back to enabled=true with DebugConfig's NodeEnabled/NodeNamespace
+	// (for standalone ws unit tests).
+	ClusterDebugFn func(cluster string) ClusterDebug
 	// Dev skips the step-up check: dev mode has no accounts.
 	Dev bool
 	// StepUp is called with the upgrade request at every exec start outside

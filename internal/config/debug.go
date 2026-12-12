@@ -39,14 +39,41 @@ var DefaultDebugImages = []DebugImage{
 	{Image: "alpine:3.21", Description: "apk package manager"},
 }
 
+// ClusterDebugNodeDefaults are the deployment defaults for node debug on one
+// cluster (from --debug-clusters / Helm debug.clusters.<id>.node).
+type ClusterDebugNodeDefaults struct {
+	Enabled   *bool  `json:"enabled,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// ClusterDebugDefaults are the deployment defaults for debug containers on one
+// cluster (from --debug-clusters / Helm debug.clusters.<id>).
+type ClusterDebugDefaults struct {
+	Enabled *bool                     `json:"enabled,omitempty"`
+	Node    *ClusterDebugNodeDefaults `json:"node,omitempty"`
+}
+
+// ClusterDebugSettings is the resolved per-cluster debug configuration.
+type ClusterDebugSettings struct {
+	Enabled       bool
+	NodeEnabled   bool
+	NodeNamespace string
+}
+
 // Debug configures debug containers (ephemeral, copy pod, node).
-// Features.Debug (--feature-debug) is the master switch for all debug modes.
+// Features.Debug (--feature-debug) is the master switch for all debug modes;
+// when off, debug is off on every cluster.
 type Debug struct {
 	Images          []DebugImage
 	SysadminProfile bool
-	NodeEnabled     bool
-	NodeNamespace   string
-	PodTTL          time.Duration
+	// NodeEnabled and NodeNamespace are deployment defaults for the primary
+	// cluster ("default"), kept for CLI/env/Helm compatibility and migration.
+	NodeEnabled   bool
+	NodeNamespace string
+	// Clusters holds per-cluster deployment defaults (--debug-clusters /
+	// K9W_DEBUG_CLUSTERS / Helm debug.clusters.<id>).
+	Clusters map[string]ClusterDebugDefaults
+	PodTTL   time.Duration
 	// Sweeper turns on the optional background cleanup of finished/expired
 	// k9w.io/debug pods using k9w's own ServiceAccount (default false).
 	Sweeper bool
@@ -54,6 +81,45 @@ type Debug struct {
 	// loaded marks a Debug built by debugFlags (so an explicit empty namespace
 	// or zero TTL is rejected instead of defaulted for hand-built test Configs).
 	loaded bool
+}
+
+// ClusterDefaults returns the deployment default debug settings for cluster id
+// ("" or "default" is the primary cluster) and whether any deployment-level
+// override (Clusters[id], or legacy primary NodeEnabled/NodeNamespace) applied.
+// In dev mode (dev=true), the primary cluster defaults to Enabled=true when
+// Clusters["default"].Enabled is unset (global --feature-debug still gates it).
+func (d Debug) ClusterDefaults(id string, dev bool) (cfg ClusterDebugSettings, fromDeployment bool) {
+	if id == "" {
+		id = "default"
+	}
+	cfg = ClusterDebugSettings{NodeNamespace: DefaultDebugNodeNamespace}
+	if id == "default" {
+		cfg.NodeEnabled = d.NodeEnabled
+		if d.NodeNamespace != "" {
+			cfg.NodeNamespace = d.NodeNamespace
+		}
+		if dev {
+			cfg.Enabled = true
+		}
+		if d.NodeEnabled || (d.NodeNamespace != "" && d.NodeNamespace != DefaultDebugNodeNamespace) {
+			fromDeployment = true
+		}
+	}
+	if cd, ok := d.Clusters[id]; ok {
+		fromDeployment = true
+		if cd.Enabled != nil {
+			cfg.Enabled = *cd.Enabled
+		}
+		if cd.Node != nil {
+			if cd.Node.Enabled != nil {
+				cfg.NodeEnabled = *cd.Node.Enabled
+			}
+			if cd.Node.Namespace != "" {
+				cfg.NodeNamespace = cd.Node.Namespace
+			}
+		}
+	}
+	return cfg, fromDeployment
 }
 
 // DefaultDebug returns the safe default Debug settings.
@@ -394,19 +460,66 @@ func ValidateDebugPodTTL(d time.Duration) error {
 	return nil
 }
 
-func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug, *string, error) {
+// MaxClusterIDLen matches internal/clusters.MaxIDLen so cluster ids in
+// --debug-clusters follow the same rule without a package cycle.
+const maxDebugClusterIDLen = 40
+
+func validDebugClusterID(id string) bool {
+	return id == "default" || (len(id) > 0 && len(id) <= maxDebugClusterIDLen && validDNSLabel(id))
+}
+
+// ParseDebugClusters parses a JSON object mapping cluster id ->
+// {"enabled":bool,"node":{"enabled":bool,"namespace":string}}.
+func ParseDebugClusters(s string) (map[string]ClusterDebugDefaults, error) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return nil, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	var raw map[string]ClusterDebugDefaults
+	if err := dec.Decode(&raw); err != nil {
+		return nil, fmt.Errorf("invalid debug clusters JSON: %w", err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("invalid debug clusters JSON: trailing data")
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]ClusterDebugDefaults, len(raw))
+	for id, entry := range raw {
+		if !validDebugClusterID(id) {
+			return nil, fmt.Errorf("invalid cluster id %q: must be \"default\" or a DNS-1123 label of at most %d characters", id, maxDebugClusterIDLen)
+		}
+		if entry.Node != nil && strings.TrimSpace(entry.Node.Namespace) != "" {
+			ns, err := ValidateDebugNamespace(entry.Node.Namespace)
+			if err != nil {
+				return nil, fmt.Errorf("cluster %q node.namespace: %w", id, err)
+			}
+			nc := *entry.Node
+			nc.Namespace = ns
+			entry.Node = &nc
+		}
+		out[id] = entry
+	}
+	return out, nil
+}
+
+func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug, *string, *string, error) {
 	d := DefaultDebug()
 	d.loaded = true
 	var err error
 	if s := getenv("K9W_FEATURE_DEBUG"); s != "" {
 		if *on, err = strconv.ParseBool(s); err != nil {
-			return nil, nil, fmt.Errorf("K9W_FEATURE_DEBUG: invalid boolean %q", s)
+			return nil, nil, nil, fmt.Errorf("K9W_FEATURE_DEBUG: invalid boolean %q", s)
 		}
 	}
 	imagesRaw := MarshalDebugImages(DefaultDebugImages)
 	if s := getenv("K9W_DEBUG_IMAGES"); s != "" {
 		imagesRaw = s
 	}
+	clustersRaw := getenv("K9W_DEBUG_CLUSTERS")
 	for _, b := range []struct {
 		k string
 		v *bool
@@ -417,7 +530,7 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 	} {
 		if s := getenv(b.k); s != "" {
 			if *b.v, err = strconv.ParseBool(s); err != nil {
-				return nil, nil, fmt.Errorf("%s: invalid boolean %q", b.k, s)
+				return nil, nil, nil, fmt.Errorf("%s: invalid boolean %q", b.k, s)
 			}
 		}
 	}
@@ -426,21 +539,22 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 	}
 	if s := getenv("K9W_DEBUG_POD_TTL"); s != "" {
 		if d.PodTTL, err = time.ParseDuration(s); err != nil {
-			return nil, nil, fmt.Errorf("K9W_DEBUG_POD_TTL: invalid duration %q", s)
+			return nil, nil, nil, fmt.Errorf("K9W_DEBUG_POD_TTL: invalid duration %q", s)
 		}
 	}
-	fs.BoolVar(on, "feature-debug", *on, "allow debug containers (ephemeral, copy pod, and node when --debug-node-enabled is also set); also needs --feature-exec and a two-factor step-up outside dev mode (env K9W_FEATURE_DEBUG)")
+	fs.BoolVar(on, "feature-debug", *on, "master switch for debug containers (ephemeral, copy pod, and node); when off, debug is off on every cluster; also needs --feature-exec, per-cluster Debug enabled, and a two-factor step-up outside dev mode (env K9W_FEATURE_DEBUG)")
 	fs.StringVar(&imagesRaw, "debug-images", imagesRaw, "OCI image allowlist offered for debug containers: JSON list of {image,description} or comma-separated refs; first row is the default (env K9W_DEBUG_IMAGES)")
 	fs.BoolVar(&d.SysadminProfile, "debug-sysadmin-profile", d.SysadminProfile, "allow the privileged sysadmin profile for debug containers (env K9W_DEBUG_SYSADMIN_PROFILE)")
-	fs.BoolVar(&d.NodeEnabled, "debug-node-enabled", d.NodeEnabled, "allow node debug pods for administrators and cluster admins; also needs --feature-debug and --feature-exec (env K9W_DEBUG_NODE_ENABLED)")
-	fs.StringVar(&d.NodeNamespace, "debug-node-namespace", d.NodeNamespace, "namespace where node debug pods are created (env K9W_DEBUG_NODE_NAMESPACE)")
+	fs.BoolVar(&d.NodeEnabled, "debug-node-enabled", d.NodeEnabled, "default for node debug pods on the primary cluster (administrators and cluster admins); also needs --feature-debug, --feature-exec, and cluster debug enabled (env K9W_DEBUG_NODE_ENABLED)")
+	fs.StringVar(&d.NodeNamespace, "debug-node-namespace", d.NodeNamespace, "default namespace for node debug pods on the primary cluster (env K9W_DEBUG_NODE_NAMESPACE)")
+	fs.StringVar(&clustersRaw, "debug-clusters", clustersRaw, "per-cluster debug defaults as a JSON map of cluster id to {enabled,node:{enabled,namespace}} (env K9W_DEBUG_CLUSTERS)")
 	fs.DurationVar(&d.PodTTL, "debug-pod-ttl", d.PodTTL, "activeDeadlineSeconds safety-net TTL for copy and node debug pods, 5m to 24h (env K9W_DEBUG_POD_TTL)")
 	fs.BoolVar(&d.Sweeper, "debug-sweeper", d.Sweeper, "periodically delete finished or expired k9w.io/debug pods with k9w's own ServiceAccount (env K9W_DEBUG_SWEEPER)")
-	return &d, &imagesRaw, nil
+	return &d, &imagesRaw, &clustersRaw, nil
 }
 
 func (d *Debug) validate() error {
-	if !d.loaded && d.Images == nil && d.NodeNamespace == "" && d.PodTTL == 0 {
+	if !d.loaded && d.Images == nil && d.NodeNamespace == "" && d.PodTTL == 0 && len(d.Clusters) == 0 {
 		// Hand-built Config in tests: fill defaults so unrelated tests pass.
 		*d = DefaultDebug()
 		return nil
@@ -470,6 +584,21 @@ func (d *Debug) validate() error {
 		return fmt.Errorf("--debug-node-namespace: %w", err)
 	}
 	d.NodeNamespace = ns
+	for id, entry := range d.Clusters {
+		if !validDebugClusterID(id) {
+			return fmt.Errorf("--debug-clusters: invalid cluster id %q", id)
+		}
+		if entry.Node != nil && strings.TrimSpace(entry.Node.Namespace) != "" {
+			cns, err := ValidateDebugNamespace(entry.Node.Namespace)
+			if err != nil {
+				return fmt.Errorf("--debug-clusters: cluster %q node.namespace: %w", id, err)
+			}
+			nc := *entry.Node
+			nc.Namespace = cns
+			entry.Node = &nc
+			d.Clusters[id] = entry
+		}
+	}
 	if err := ValidateDebugPodTTL(d.PodTTL); err != nil {
 		return err
 	}

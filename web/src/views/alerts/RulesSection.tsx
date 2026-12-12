@@ -262,7 +262,7 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Maximum alert messages sent to the Telegram group per hour (1–600).</span>
+            <span class="set-help">Maximum alert messages sent to the alert group or channel per hour (1–600).</span>
             <span class="set-meta">
               default {DEFAULT_MAX_PER_HOUR} / hour
               <Show when={props.store.maxDirty()}>

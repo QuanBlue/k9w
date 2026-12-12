@@ -254,7 +254,7 @@ export function SwitchBotSection(props: { store: AlertsPanelStore }): JSX.Elemen
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Watch this cluster and deliver alerts to its Telegram group across every replica without a restart.</span>
+            <span class="set-help">Watch this cluster and deliver alerts to its configured chat channels across every replica without a restart.</span>
             <span class="set-meta">
               {v().primary ? `deployment default ${v().deploymentEnabled ? "on" : "off"}` : "default off"}
               <Show when={props.store.enabledDirty()}>

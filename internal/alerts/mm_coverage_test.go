@@ -540,8 +540,15 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 
 	// onMMPosted ignores empty/self/bot posts.
 	before := len(fm.allPosts())
-	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{ChannelType: "O", Post: mmPost{ID: "x1", ChannelID: testMMChanID, UserID: testMMBotID, Message: "hi"}}, clusters, cache)
-	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{ChannelType: "O", Post: mmPost{ID: "x2", ChannelID: testMMChanID, UserID: testMMUserID, Message: "hi", Props: map[string]any{"from_bot": "true"}}}, clusters, cache)
+	getCl := func() []string { return clusters }
+	getCh := func(ch string) []string {
+		if ch == testMMChanID {
+			return clusters
+		}
+		return nil
+	}
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{ChannelType: "O", Post: mmPost{ID: "x1", ChannelID: testMMChanID, UserID: testMMBotID, Message: "hi"}}, getCl, getCh, cache)
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{ChannelType: "O", Post: mmPost{ID: "x2", ChannelID: testMMChanID, UserID: testMMUserID, Message: "hi", Props: map[string]any{"from_bot": "true"}}}, getCl, getCh, cache)
 	if len(fm.allPosts()) != before {
 		t.Fatal("self/bot post produced reply")
 	}
@@ -553,16 +560,16 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 		if p.UserID == "" {
 			p.UserID = testMMUserID
 		}
-		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{ChannelType: "O", SenderName: "alice_mm", Post: p}, clusters, cache)
+		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{ChannelType: "O", SenderName: "alice_mm", Post: p}, getCl, getCh, cache)
 		drainAsksInTest(t, e)
 	}
 
-	sendCh(mmPost{ID: "ch-pair-novoid", Message: "pair NOPE"})
+	sendCh(mmPost{ID: "ch-pair-novoid", Message: "@k9w_mm_bot pair NOPE"})
 	sendCh(mmPost{ID: "ch-ign-help", Message: "helpfulness is nice"})
 	sendCh(mmPost{ID: "ch-ign-sec", Message: "secretly working"})
 	sendCh(mmPost{ID: "ch-ign-new", Message: "newscaster"})
 	sendCh(mmPost{ID: "ch-ign-plain", Message: "random chatter"})
-	sendCh(mmPost{ID: "ch-bare-ask", Message: "ask"})
+	sendCh(mmPost{ID: "ch-bare-ask", Message: "@k9w_mm_bot ask"})
 	sendCh(mmPost{ID: "ch-empty-mention", Message: "@k9w_mm_bot"})
 	_ = mutate(ctx, e.s.o.Backend, clusterKey("prod", keyRuntime), func(rt *runtime) error {
 		rt.MMAlerts = []mmAlertPost{{PostID: "mm-al-1", DeliveryID: "d1", Kind: KindCrashLoop, Items: []string{"web/p1"}}}
@@ -570,13 +577,17 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 		rt.MMActiveAt = e.clock.now()
 		return nil
 	})
-	sendCh(mmPost{ID: "ch-ask-free", Message: "ask prod why is it slow?"})
+	sendCh(mmPost{ID: "ch-ask-free", Message: "@k9w_mm_bot ask prod why is it slow?"})
 	sendCh(mmPost{ID: "ch-reply-al-q", RootID: "mm-al-1", Message: "what caused this?"})
 	sendCh(mmPost{ID: "ch-reply-bot-rp", ReplyToID: "unknown-bot-post", Props: map[string]any{"reply_post": map[string]any{"id": "unknown-bot-post", "user_id": testMMBotID, "message": `\[prod\] CrashLoop`}}, Message: "explain"})
-	sendCh(mmPost{ID: "ch-new-prod", Message: "new prod"})
-	sendCh(mmPost{ID: "ch-new-prod-again", Message: "new prod"})
-	sendCh(mmPost{ID: "ch-new-prod-q", Message: "new prod check nodes"})
-	sendCh(mmPost{ID: "ch-help-multi", Message: "help"})
+	sendCh(mmPost{ID: "ch-new-prod", Message: "@k9w_mm_bot new prod"})
+	sendCh(mmPost{ID: "ch-new-prod-again", Message: "@k9w_mm_bot new prod"})
+	sendCh(mmPost{ID: "ch-new-prod-q", Message: "@k9w_mm_bot new prod check nodes"})
+	sendCh(mmPost{ID: "ch-help-multi", Message: "@k9w_mm_bot help"})
+
+	// Stale channel-set entry (in-memory claims channel, store has different channel) -> silent.
+	e.s.onMMChannelMessage(ctx, c, &mmMessenger{c: c}, th, self, mmPost{ID: "ch-stale", ChannelID: "stale000000000000000000000", UserID: testMMUserID, Message: "@k9w_mm_bot help"}, func() string { return "alice_mm" }, "@k9w_mm_bot help", clusters)
+	e.s.onMMChannelMessage(ctx, c, &mmMessenger{c: c}, th, self, mmPost{ID: "ch-empty-cl", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot help"}, func() string { return "alice_mm" }, "@k9w_mm_bot help", nil)
 
 	// mmNotLinked pruning old entry >24h.
 	_ = mutate(ctx, e.s.o.Backend, mmBotKey(th), func(bs *mmBotState) error {
@@ -589,7 +600,7 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
 			ChannelType: "D", SenderName: "alice_mm",
 			Post: mmPost{ID: "dm-" + randomText(4), ChannelID: testMMDMChan, UserID: uid, Message: msg},
-		}, clusters, cache)
+		}, getCl, getCh, cache)
 		drainAsksInTest(t, e)
 	}
 
@@ -671,7 +682,7 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 	sendDM(testMMUserID, "why is api crashing?")
 	sendDM(testMMUserID, "prod why is api crashing?")
 	sendDM(testMMUserID, "follow up without cluster")
-	e.s.onMMDirectQuestion(ctx, &mmMessenger{c: c}, th, self, mmPost{ID: "dm-nocl", ChannelID: testMMDMChan, UserID: testMMUserID, RootID: "r0"}, "alice_mm", "hi", nil)
+	e.s.onMMDirectQuestion(ctx, &mmMessenger{c: c}, th, self, mmPost{ID: "dm-nocl", ChannelID: testMMDMChan, UserID: testMMUserID, RootID: "r0"}, func() string { return "alice_mm" }, "hi", nil)
 
 	// ValidateMMWindow & checkPairedMMAccount failure branches.
 	if _, ok, _ := e.s.ValidateMMWindow(ctx, "wrong", testMMUserID, origAcct.ID, origAcct.SessionEpoch, origAcct.TOTPFingerprint); ok {
@@ -711,7 +722,7 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
 			ChannelType: "D", SenderName: "spammer",
 			Post: mmPost{ID: "sp-" + randomText(4), ChannelID: testMMDMChan, UserID: "spam-u", Message: "hi"},
-		}, clusters, cache)
+		}, getCl, getCh, cache)
 	}
 
 	// answerOne MM error branches.
@@ -725,7 +736,7 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 
 	// Unavailable (no TokenKey / no Auth) paths.
 	eNoPriv := newEnv(t, func(o *Options) { o.TokenKey = nil; o.Auth = nil })
-	eNoPriv.s.onMMDirectPair(ctx, c, mmM, th, mmPost{ID: "p1", ChannelID: testMMDMChan, UserID: "u"}, "u", "CODE")
+	eNoPriv.s.onMMDirectPair(ctx, c, mmM, th, mmPost{ID: "p1", ChannelID: testMMDMChan, UserID: "u"}, func() string { return "u" }, "CODE")
 	eNoPriv.s.onMMDirectLock(ctx, mmM, th, mmPost{ID: "p2", ChannelID: testMMDMChan, UserID: "u"})
 	eNoPriv.s.onMMDirectUnpair(ctx, mmM, mmPost{ID: "p3", ChannelID: testMMDMChan, UserID: "u"})
 	eNoPriv.s.replyIfMMNotPaired(ctx, th, mmM, testMMDMChan, "u", pairInactive, false)
@@ -737,7 +748,7 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 	e.s.setMMBotStatus(cctx, th, testMMBotID, "k9w_mm_bot", &mmError{Status: http.StatusUnauthorized})
 	rctx, rcancel := context.WithTimeout(ctx, 30*time.Millisecond)
 	defer rcancel()
-	e.s.mmRunToken(rctx, testMMToken, th, "http://bad.example.com", "", func() []string { return clusters })
+	e.s.mmRunToken(rctx, testMMToken, th, "http://bad.example.com", "", getCl, getCh)
 
 	// mmRunToken with /users/me 401 triggers OnHello 401 stop and records status.
 	fm401 := newFakeMM(t)
@@ -745,7 +756,7 @@ func TestMMBotChannelAndDirectEdgeCases(t *testing.T) {
 	setFakeMMStatus(fm401, "/api/v4/users/me", http.StatusUnauthorized, `{"message":"bad"}`)
 	rctx2, rcancel2 := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer rcancel2()
-	e.s.mmRunToken(rctx2, "tok-401-test", tokenHash("tok-401-test"), fm401.URL, fm401.wsURL(), func() []string { return clusters })
+	e.s.mmRunToken(rctx2, "tok-401-test", tokenHash("tok-401-test"), fm401.URL, fm401.wsURL(), getCl, getCh)
 }
 
 func TestMMPrivateAndNoticesEdgeCases(t *testing.T) {
@@ -964,13 +975,13 @@ func TestMMMessengerAndFlushEdges(t *testing.T) {
 	th := tokenHash(testMMToken)
 	self := mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}
 	p0 := mmPost{ID: "p0", ChannelID: testMMDMChan, UserID: testMMUserID, Message: "hi"}
-	eFail.s.onMMChannelMessage(ctx, c2, mmM, th, self, p0, "alice", "help", []string{primaryID})
-	eFail.s.onMMDirectPair(ctx, c2, mmM, th, p0, "alice", "CODE")
+	eFail.s.onMMChannelMessage(ctx, c2, mmM, th, self, p0, func() string { return "alice" }, "@k9w_mm_bot help", []string{primaryID})
+	eFail.s.onMMDirectPair(ctx, c2, mmM, th, p0, func() string { return "alice" }, "CODE")
 	eFail.s.onMMDirectLock(ctx, mmM, th, p0)
 	eFail.s.onMMDirectUnpair(ctx, mmM, p0)
 	eFail.s.onMMDirectSecret(ctx, mmM, th, p0, "web/db", []string{primaryID})
 	eFail.s.onMMDirectOTP(ctx, c2, mmM, th, p0, "123456", []string{primaryID})
-	eFail.s.onMMDirectQuestion(ctx, mmM, th, self, p0, "alice", "hi", []string{primaryID})
+	eFail.s.onMMDirectQuestion(ctx, mmM, th, self, p0, func() string { return "alice" }, "hi", []string{primaryID})
 	eFail.s.sendMMSecretLink(ctx, mmM, testMMDMChan, Pairing{MMUserID: testMMUserID}, AccountInfo{Username: "alice"}, SecretRequest{Cluster: primaryID}, "")
 	_, _, _ = eFail.s.ValidateMMWindow(ctx, "alice", testMMUserID, "u1", 1, "fp")
 	eFail.s.setMMBotStatus(ctx, th, testMMBotID, "bot", nil)

@@ -18,13 +18,14 @@ import (
 // Secret values, OTP seeds and tokens are never sent to this channel.
 
 const (
-	mmNotLinkedText    = "This channel is not configured for k9w alerts."
-	mmNotPairedText    = "Your account is not paired with k9w. Generate a pairing code in k9w Profile and send `pair <code>` here."
-	mmUnavailableText  = "⚠️ **Private chat unavailable**\nPairing and private Secret viewing are not available right now."
-	mmNoTOTPText       = "⚠️ **Authenticator app (TOTP) required**\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first."
-	mmPrivateLockedTxt = "🔒 **Private session locked**\nSend your 6-digit k9w authenticator code (TOTP) to open a 30-min window."
-	mmAccountInactText = "⛔ **Account unavailable**\nYour k9w account is disabled, needs a password change, or has disallowed groups.\nSign in to k9w to check your account."
-	maxMMUserCache     = 500
+	mmNotLinkedText     = "This channel is not configured for k9w alerts."
+	mmNotPairedText     = "Your account is not paired with k9w. Generate a pairing code in k9w Profile and send `pair <code>` here."
+	mmUnavailableText   = "⚠️ **Private chat unavailable**\nPairing and private Secret viewing are not available right now."
+	mmNoTOTPText        = "⚠️ **Authenticator app (TOTP) required**\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first."
+	mmPrivateLockedTxt  = "🔒 **Private session locked**\nSend your 6-digit k9w authenticator code (TOTP) to open a 30-min window."
+	mmAccountInactText  = "⛔ **Account unavailable**\nYour k9w account is disabled, needs a password change, or has disallowed groups.\nSign in to k9w to check your account."
+	maxMMUserCache      = 500
+	mmChannelRefreshMax = 30 * time.Second
 )
 
 type mmBotSelf struct {
@@ -40,6 +41,7 @@ type mmPollerWorker struct {
 	gen      int64
 	mu       sync.RWMutex
 	clusters []string
+	channels map[string][]string
 }
 
 func (w *mmPollerWorker) getClusters() []string {
@@ -48,9 +50,20 @@ func (w *mmPollerWorker) getClusters() []string {
 	return slices.Clone(w.clusters)
 }
 
-func (w *mmPollerWorker) setClusters(cs []string) {
+func (w *mmPollerWorker) getChannelClusters(channelID string) []string {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return slices.Clone(w.channels[channelID])
+}
+
+func (w *mmPollerWorker) setTargets(cs []string, ch map[string][]string) {
+	cp := make(map[string][]string, len(ch))
+	for k, v := range ch {
+		cp[k] = slices.Clone(v)
+	}
 	w.mu.Lock()
 	w.clusters = slices.Clone(cs)
+	w.channels = cp
 	w.mu.Unlock()
 }
 
@@ -91,7 +104,7 @@ func (uc *mmUserCache) resolveName(ctx context.Context, c *mmClient, userID, fal
 // mmRunToken maintains one Mattermost-compatible WebSocket connection for a
 // distinct bot token until ctx ends. On HTTP 401/403 it records the status and
 // waits for ctx cancellation instead of retrying in a loop.
-func (s *Service) mmRunToken(ctx context.Context, tok, tokHash, apiURL, wsURL string, getClusters func() []string) {
+func (s *Service) mmRunToken(ctx context.Context, tok, tokHash, apiURL, wsURL string, getClusters func() []string, getChannelClusters func(string) []string) {
 	gate := s.mmGateFor(tokHash)
 	if bs, err := read[mmBotState](ctx, s.o.Backend, mmBotKey(tokHash)); err == nil {
 		gate.seedSuspension(bs.SuspendedUntil)
@@ -136,7 +149,7 @@ func (s *Service) mmRunToken(ctx context.Context, tok, tokHash, apiURL, wsURL st
 			selfMu.RLock()
 			curSelf := self
 			selfMu.RUnlock()
-			s.onMMPosted(pctx, c, tokHash, curSelf, ev, getClusters(), cache)
+			s.onMMPosted(pctx, c, tokHash, curSelf, ev, getClusters, getChannelClusters, cache)
 		},
 		OnError: func(ectx context.Context, perr error) {
 			if ectx.Err() != nil {
@@ -233,14 +246,25 @@ func (s *Service) mmNotLinked(ctx context.Context, tokHash string, m messenger, 
 	}
 }
 
-func (s *Service) onMMPosted(ctx context.Context, c *mmClient, tokHash string, self mmBotSelf, ev mmPostedEvent, clusterIDs []string, cache *mmUserCache) {
+func (s *Service) onMMPosted(
+	ctx context.Context,
+	c *mmClient,
+	tokHash string,
+	self mmBotSelf,
+	ev mmPostedEvent,
+	getClusters func() []string,
+	getChannelClusters func(string) []string,
+	cache *mmUserCache,
+) {
 	post := ev.Post
 	text := strings.TrimSpace(post.Message)
 	if post.UserID == "" || (self.id != "" && post.UserID == self.id) || mmIsBotPost(post) || text == "" {
 		return
 	}
 	m := &mmMessenger{c: c, botUserID: self.id, editInterval: s.mmEditInterval()}
-	senderName := cache.resolveName(ctx, c, post.UserID, ev.SenderName)
+	resolveSender := func() string {
+		return cache.resolveName(ctx, c, post.UserID, ev.SenderName)
+	}
 
 	if strings.EqualFold(ev.ChannelType, "D") {
 		if ok, first := s.mmDirect.allow(post.UserID, s.now()); !ok {
@@ -249,73 +273,58 @@ func (s *Service) onMMPosted(ctx context.Context, c *mmClient, tokHash string, s
 			}
 			return
 		}
-		s.onMMDirectMessage(ctx, c, m, tokHash, self, post, senderName, text, clusterIDs)
+		var clusterIDs []string
+		if getClusters != nil {
+			clusterIDs = getClusters()
+		}
+		s.onMMDirectMessage(ctx, c, m, tokHash, self, post, resolveSender, text, clusterIDs)
 		return
 	}
-	s.onMMChannelMessage(ctx, c, m, tokHash, self, post, senderName, text, clusterIDs)
+	// Drop posts from unconfigured channels before any store read, user lookup,
+	// or API call. In unconfigured channels the bot is completely silent.
+	var linkedClusters []string
+	if getChannelClusters != nil {
+		linkedClusters = getChannelClusters(post.ChannelID)
+	}
+	if len(linkedClusters) == 0 {
+		return
+	}
+	s.onMMChannelMessage(ctx, c, m, tokHash, self, post, resolveSender, text, linkedClusters)
 }
 
-func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messenger, tokHash string, self mmBotSelf, post mmPost, senderName, text string, clusterIDs []string) {
+func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messenger, tokHash string, self mmBotSelf, post mmPost, resolveSender func() string, text string, linkedClusters []string) {
+	if len(linkedClusters) == 0 {
+		return
+	}
+	stripped, mentioned := mention(text, self.name)
+	parent := mmParentID(post)
+	// Plain top-level channel chatter that neither @mentions the bot nor
+	// replies to a post is ignored before any store read or API call.
+	if !mentioned && parent == "" {
+		return
+	}
+
 	snap, err := s.loadSnap(ctx)
 	if err != nil {
 		s.log.Warn("alerts: cannot read Mattermost-compatible channel config", "err", err)
 		return
 	}
-	var linkedClusters []string
-	for _, cid := range clusterIDs {
+	var activeClusters []string
+	for _, cid := range linkedClusters {
 		cfg, cfgErr := decode[mmConfig](snap.Data, clusterKey(cid, keyMM))
 		if cfgErr == nil && cfg.ChannelID != "" && cfg.ChannelID == post.ChannelID {
-			linkedClusters = append(linkedClusters, cid)
+			activeClusters = append(activeClusters, cid)
 		}
+	}
+	if len(activeClusters) == 0 {
+		return
 	}
 
 	replyRoot := post.ID
 	if post.RootID != "" {
 		replyRoot = post.RootID
 	}
-	parent := mmParentID(post)
 	_, rpUser, rpText := mmReplyPostInfo(post)
-
-	// Guard against pasting pairing codes into a public channel even if unlinked.
-	stripped, mentioned := mention(text, self.name)
-	cmdSrc := text
-	if mentioned {
-		cmdSrc = stripped
-	}
-	cmd, rest := mmCommand(cmdSrc)
-	if cmd == "pair" {
-		_ = c.deletePost(ctx, post.ID)
-		voided := false
-		if rest != "" && s.privateAvailable() {
-			if v, verr := s.voidPairCode(ctx, rest); verr == nil && v {
-				voided = true
-				s.o.Audit.Record(audit.Event{
-					Time: s.now(), User: "mattermost", Action: audit.TelegramPair, Resource: "mattermost",
-					Outcome: audit.Denied, Detail: fmt.Sprintf("channel=mattermost mm_user=%s group=%s reason=code_in_group", post.UserID, post.ChannelID),
-				})
-			}
-		}
-		if len(linkedClusters) > 0 {
-			msg := "🔐 **Pair in a direct message, not in this channel**\n"
-			if voided {
-				msg += "Everyone here could read that code, so k9w has cancelled it.\nGenerate a new one in k9w Profile and send `pair <code>` in a direct message to this bot."
-			} else {
-				msg += "Generate a code in k9w Profile and send `pair <code>` in a direct message to this bot."
-			}
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, msg)
-		}
-		return
-	}
-
-	if len(linkedClusters) == 0 {
-		// Only reply "not linked" if someone explicitly addressed the bot.
-		addressed := mentioned || (rpUser != "" && rpUser == self.id) ||
-			cmd == "ask" || cmd == "help" || cmd == "new" || cmd == "reset" || cmd == "secret"
-		if addressed {
-			s.mmNotLinked(ctx, tokHash, m, post.ChannelID, replyRoot, "ch:"+post.ChannelID, mmNotLinkedText)
-		}
-		return
-	}
 
 	// Check if replying to a tracked bot answer thread or alert post.
 	var (
@@ -326,7 +335,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		alertHit      *mmAlertPost
 	)
 	if parent != "" {
-		for _, cid := range linkedClusters {
+		for _, cid := range activeClusters {
 			rt, rerr := decode[runtime](snap.Data, clusterKey(cid, keyRuntime))
 			if rerr != nil {
 				continue
@@ -348,33 +357,56 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		}
 	}
 
+	// In a configured channel, a post is for the bot only when it @mentions
+	// the bot or replies to a bot post.
+	if !mentioned && !toBot {
+		return
+	}
+
+	cmdSrc := text
+	if mentioned {
+		cmdSrc = stripped
+	}
+	cmd, rest := mmCommand(cmdSrc)
+	if cmd == "pair" {
+		_ = c.deletePost(ctx, post.ID)
+		voided := false
+		if rest != "" && s.privateAvailable() {
+			if v, verr := s.voidPairCode(ctx, rest); verr == nil && v {
+				voided = true
+				s.o.Audit.Record(audit.Event{
+					Time: s.now(), User: "mattermost", Action: audit.TelegramPair, Resource: "mattermost",
+					Outcome: audit.Denied, Detail: fmt.Sprintf("channel=mattermost mm_user=%s group=%s reason=code_in_group", post.UserID, post.ChannelID),
+				})
+			}
+		}
+		msg := "🔐 **Pair in a direct message, not in this channel**\n"
+		if voided {
+			msg += "Everyone here could read that code, so k9w has cancelled it.\nGenerate a new one in k9w Profile and send `pair <code>` in a direct message to this bot."
+		} else {
+			msg += "Generate a code in k9w Profile and send `pair <code>` in a direct message to this bot."
+		}
+		s.mmReply(ctx, m, post.ChannelID, replyRoot, msg)
+		return
+	}
+
 	var question, data, path string
-	target := linkedClusters[0]
+	target := activeClusters[0]
 	var conv string
 
 	switch cmd {
 	case "help", "start":
-		if mentioned || toBot || strings.HasPrefix(text, "/") || strings.EqualFold(text, "help") || strings.EqualFold(text, "start") {
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, linkedClusters))
-			return
-		}
+		s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
 		return
 	case "secret":
-		if mentioned || toBot || strings.HasPrefix(text, "/") || strings.HasPrefix(strings.ToLower(text), "secret ") || strings.EqualFold(text, "secret") {
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, "🔐 **Request Secrets in a direct message**\nSend `secret <namespace>/<name>` (or `secret <cluster> <namespace>/<name>`) in a direct message to this bot. Secret values are never sent to this channel; k9w sends a one-time link.")
-			return
-		}
+		s.mmReply(ctx, m, post.ChannelID, replyRoot, "🔐 **Request Secrets in a direct message**\nSend `secret <namespace>/<name>` (or `secret <cluster> <namespace>/<name>`) in a direct message to this bot. Secret values are never sent to this channel; k9w sends a one-time link.")
 		return
 	case "new", "reset":
-		if !mentioned && !toBot && !strings.HasPrefix(text, "/") && !strings.EqualFold(text, "new") && !strings.EqualFold(text, "reset") &&
-			!strings.HasPrefix(strings.ToLower(text), "new ") && !strings.HasPrefix(strings.ToLower(text), "reset ") {
-			return
-		}
 		q := strings.TrimSpace(rest)
-		if len(linkedClusters) > 1 {
-			if head, tail, ok := strings.Cut(q, " "); ok && slices.Contains(linkedClusters, head) {
+		if len(activeClusters) > 1 {
+			if head, tail, ok := strings.Cut(q, " "); ok && slices.Contains(activeClusters, head) {
 				target, q = head, strings.TrimSpace(tail)
-			} else if slices.Contains(linkedClusters, q) {
+			} else if slices.Contains(activeClusters, q) {
 				target, q = q, ""
 			}
 		}
@@ -394,7 +426,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		}
 		s.enqueue(ctx, m, ask{
 			channel: ChannelMattermost, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
-			text: q, mmUserID: post.UserID, mmUsername: senderName, botName: self.name, botHash: tokHash,
+			text: q, mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash,
 		})
 		return
 	case "ask":
@@ -406,7 +438,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 			path = alertHit.Path
 		} else if rest != "" {
 			// Check if rest matches a delivery ID in any linked cluster (replacement for Ask AI button).
-			if cid, d, ok := s.findDeliveryByID(snap.Data, linkedClusters, rest); ok {
+			if cid, d, ok := s.findDeliveryByID(snap.Data, activeClusters, rest); ok {
 				target = cid
 				question = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
 				data = kindTitles[d.Kind] + " alert:\n" + strings.Join(d.Items, "\n")
@@ -415,20 +447,17 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 				question = rest
 			}
 		} else {
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, linkedClusters))
+			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
 			return
 		}
 	default:
-		if !mentioned && !toBot {
-			return
-		}
 		if mentioned {
 			question = strings.TrimSpace(stripped)
 		} else {
 			question = text
 		}
 		if question == "" {
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, linkedClusters))
+			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
 			return
 		}
 	}
@@ -448,13 +477,13 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 			data = kindTitles[alertHit.Kind] + " alert:\n" + strings.Join(alertHit.Items, "\n")
 			path = alertHit.Path
 		case toBot && rpText != "":
-			if tagged := alertClusterFromText(rpText); tagged != "" && slices.Contains(linkedClusters, tagged) {
+			if tagged := alertClusterFromText(rpText); tagged != "" && slices.Contains(activeClusters, tagged) {
 				target = tagged
 			}
 			data = clipRunes(rpText, 3000)
 		default:
-			if len(linkedClusters) > 1 {
-				if head, tail, ok := strings.Cut(strings.TrimSpace(question), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(linkedClusters, head) {
+			if len(activeClusters) > 1 {
+				if head, tail, ok := strings.Cut(strings.TrimSpace(question), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(activeClusters, head) {
 					target, question = head, strings.TrimSpace(tail)
 				}
 			}
@@ -469,7 +498,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	s.enqueue(ctx, m, ask{
 		channel: ChannelMattermost, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
 		conv: conv, text: question, data: data, path: path,
-		mmUserID: post.UserID, mmUsername: senderName, botName: self.name, botHash: tokHash,
+		mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash,
 	})
 }
 
@@ -583,7 +612,7 @@ func (s *Service) replyIfMMNotPaired(ctx context.Context, tokHash string, m mess
 	return false
 }
 
-func (s *Service) onMMDirectMessage(ctx context.Context, c *mmClient, m messenger, tokHash string, self mmBotSelf, post mmPost, senderName, text string, clusterIDs []string) {
+func (s *Service) onMMDirectMessage(ctx context.Context, c *mmClient, m messenger, tokHash string, self mmBotSelf, post mmPost, resolveSender func() string, text string, clusterIDs []string) {
 	if otp, isOTP := otpOf(text); isOTP {
 		s.onMMDirectOTP(ctx, c, m, tokHash, post, otp, clusterIDs)
 		return
@@ -591,7 +620,7 @@ func (s *Service) onMMDirectMessage(ctx context.Context, c *mmClient, m messenge
 	cmd, rest := mmCommand(text)
 	switch cmd {
 	case "pair":
-		s.onMMDirectPair(ctx, c, m, tokHash, post, senderName, rest)
+		s.onMMDirectPair(ctx, c, m, tokHash, post, resolveSender, rest)
 	case "help", "start":
 		s.onMMDirectHelp(ctx, m, tokHash, post, clusterIDs)
 	case "new", "reset":
@@ -603,11 +632,11 @@ func (s *Service) onMMDirectMessage(ctx context.Context, c *mmClient, m messenge
 	case "secret":
 		s.onMMDirectSecret(ctx, m, tokHash, post, rest, clusterIDs)
 	default:
-		s.onMMDirectQuestion(ctx, m, tokHash, self, post, senderName, text, clusterIDs)
+		s.onMMDirectQuestion(ctx, m, tokHash, self, post, resolveSender, text, clusterIDs)
 	}
 }
 
-func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, tokHash string, post mmPost, senderName, code string) {
+func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, tokHash string, post mmPost, resolveSender func() string, code string) {
 	_ = c.deletePost(ctx, post.ID)
 	if code == "" {
 		s.mmReply(ctx, m, post.ChannelID, "", formatMMPairSteps())
@@ -617,7 +646,7 @@ func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, 
 		s.mmReply(ctx, m, post.ChannelID, "", mmUnavailableText)
 		return
 	}
-	username, wait, err := s.ClaimMMPairCode(ctx, code, post.UserID, senderName, tokHash)
+	username, wait, err := s.ClaimMMPairCode(ctx, code, post.UserID, resolveSender(), tokHash)
 	switch {
 	case err == nil:
 		s.o.Audit.Record(audit.Event{
@@ -890,7 +919,7 @@ func (s *Service) onMMDirectOTP(ctx context.Context, c *mmClient, m messenger, t
 	s.mmReply(ctx, m, post.ChannelID, "", "🔓 **Verified**\nPrivate window open for 30 min (fixed, not extended by use).\n\n• Ask a question or request a change\n• View a Secret via one-time link with `secret <namespace>/<name>`\n• Send `lock` to end early")
 }
 
-func (s *Service) onMMDirectQuestion(ctx context.Context, m messenger, tokHash string, self mmBotSelf, post mmPost, senderName, text string, clusterIDs []string) {
+func (s *Service) onMMDirectQuestion(ctx context.Context, m messenger, tokHash string, self mmBotSelf, post mmPost, resolveSender func() string, text string, clusterIDs []string) {
 	p, acct, state, _ := s.checkPairedMMAccount(ctx, post.UserID)
 	if !s.replyIfMMNotPaired(ctx, tokHash, m, post.ChannelID, post.UserID, state, true) {
 		return
@@ -933,7 +962,7 @@ func (s *Service) onMMDirectQuestion(ctx context.Context, m messenger, tokHash s
 	}
 	s.enqueue(ctx, m, ask{
 		channel: ChannelMattermost, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
-		conv: conv, text: question, mmUserID: post.UserID, mmUsername: senderName,
+		conv: conv, text: question, mmUserID: post.UserID, mmUsername: resolveSender(),
 		botName: self.name, botHash: tokHash, private: true, username: acct.Username,
 	})
 }
@@ -961,22 +990,21 @@ func formatMMChannelHelp(botName string, linkedClusters []string) string {
 		cluster = linkedClusters[n-1] + " "
 		pick = "Name the cluster first: `" + strings.Join(linkedClusters, "`, `") + "`.\n"
 	}
-	mentionHint := ""
+	at := ""
 	if botName != "" {
-		mentionHint = "`@" + botName + " " + cluster + "why does pod api-1 keep restarting?`\n"
+		at = "@" + botName + " "
 	}
 	return "🤖 **k9w bot**\n\n" +
 		"💬 **Ask a question**\n" +
-		mentionHint +
-		"`ask " + cluster + "why does pod api-1 keep restarting?`\n" +
-		"`ask <alert-id>` (or reply `ask` to an alert to analyse it)\n" +
+		"`" + at + cluster + "why does pod api-1 keep restarting?`\n" +
+		"`" + at + "ask <alert-id>` (or reply `ask` to an alert to analyse it)\n" +
 		pick +
-		"Reply to any alert or bot answer to continue the conversation.\n\n" +
-		"⌨️ **Channel commands**\n" +
-		"• `ask <question>` — ask the assistant\n" +
-		"• `ask <alert-id>` — analyse a recent alert\n" +
-		"• `new` — start a fresh conversation\n" +
-		"• `help` — show this message\n\n" +
+		"Mention the bot or reply to any alert or bot answer to continue the conversation.\n\n" +
+		"⌨️ **Channel commands** (mention the bot or reply to a bot post)\n" +
+		"• `" + at + "ask <question>` — ask the assistant\n" +
+		"• `" + at + "ask <alert-id>` — analyse a recent alert\n" +
+		"• `" + at + "new` — start a fresh conversation\n" +
+		"• `" + at + "help` — show this message\n\n" +
 		"🔐 **Direct message commands**\n" +
 		"• `pair <code>` — pair your k9w account\n" +
 		"• `secret " + cluster + "<namespace>/<name>` — get a one-time k9w Secret link\n" +

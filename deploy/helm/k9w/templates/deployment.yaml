@@ -13,10 +13,13 @@
 {{- /* Nil-safe: with `helm upgrade --reuse-values` from an older chart there is no `audit`. */ -}}
 {{- $auditPersist := ((.Values.audit).persistence).enabled -}}
 {{- $hook := (.Values.audit).webhook | default dict -}}
+{{- if and (not $hook.url) (or (not (empty ($hook.tokenSecret).name)) (not (empty $hook.caConfigMap))) -}}
+{{- fail "audit.webhook.tokenSecret.name and audit.webhook.caConfigMap require audit.webhook.url" -}}
+{{- end -}}
 {{- $hookToken := and $hook.url (not (empty ($hook.tokenSecret).name)) -}}
 {{- $hookCA := and $hook.url (not (empty $hook.caConfigMap)) -}}
 {{- /* Above one pod the pods are rolled one by one and told how many they are. */ -}}
-{{- $replicas := int .Values.replicaCount -}}
+{{- $replicas := int (.Values.replicaCount | default 1) -}}
 {{- $ha := gt $replicas 1 -}}
 {{- include "k9w.checkReplicas" . -}}
 {{- include "k9w.checkMemory" ((.Values.resources).limits).memory -}}

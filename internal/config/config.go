@@ -542,10 +542,14 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.VisitAll(func(f *flag.Flag) {
 		c.Usage[f.Name] = f.Usage
 		c.Sources[f.Name] = "default"
+		envName := "K9W_" + strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))
+		if f.Name == "release-fullname" {
+			envName = "K9W_FULLNAME"
+		}
 		switch {
 		case visited[f.Name]:
 			c.Sources[f.Name] = "flag"
-		case f.Name != "context" && f.Name != "dev-kubeconfig" && getenv("K9W_"+strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))) != "":
+		case f.Name != "context" && f.Name != "dev-kubeconfig" && f.Name != "ignore-settings" && getenv(envName) != "":
 			c.Sources[f.Name] = "env"
 		}
 	})

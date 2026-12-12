@@ -24,7 +24,7 @@ auth:
   groups: [k9w:viewer, k9w:editor, k9w:super-admin]
 
 # Deployment defaults for runtime features. A k9w:super-admin can switch readOnly, exec,
-# secretReveal and portForward live in Admin > Security / Server (Secret k9w-settings, no
+# secretReveal, portForward and debug live in Admin > Security / Server (Secret k9w-settings, no
 # pod restart).
 features:
   readOnly: true        # false: allow edit, delete, scale, restart, drain
@@ -171,7 +171,7 @@ protect:
   #          (no write, shell or port forward in it, whatever their roles); only k9w's own objects
   #          are hidden from them: those named like the chart's fullname or "k9w" (or "k9w-..."),
   #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
-  #          you name in serviceAccount.name, audit.persistence.existingClaim (or legacy persistence.existingClaim),
+  #          you name in serviceAccount.name, imagePullSecrets, audit.persistence.existingClaim (or legacy persistence.existingClaim),
   #          ai.existingSecret, metrics.existingSecrets, metrics.clusters.<id>.auth.existingSecret,
   #          alerts.telegram.existingSecrets, alerts.telegram.clusters.<id>.existingSecret (and legacy
   #          alerts.telegram.existingSecret / existingTokensSecret), alerts.mattermost.existingSecrets,

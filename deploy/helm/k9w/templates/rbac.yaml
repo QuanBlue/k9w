@@ -138,7 +138,7 @@ rules:
   - apiGroups: [""]
     resources: [pods, nodes]
     verbs: [get, list]
-  {{- if .Values.alerts.certificateExpiry }}
+  {{- if (.Values.alerts).certificateExpiry }}
   - apiGroups: [""]
     resources: [secrets]
     verbs: [list]
@@ -195,7 +195,7 @@ subjects:
 {{- if and (eq (toString (.Values.rbac).viewNodes) "true") .Values.rbac.createDefaultBindings }}
 {{- $nodeGroups := list }}
 {{- range $group, $role := .Values.rbac.defaultBindings }}
-{{- if has $role (list "view" "edit") }}{{ $nodeGroups = append $nodeGroups $group }}{{ end }}
+{{- if and (has $role (list "view" "edit")) (or (has $group $.Values.auth.groups) (and (eq $group "k9w:admin") (has "k9w:super-admin" $.Values.auth.groups))) }}{{ $nodeGroups = append $nodeGroups $group }}{{ end }}
 {{- end }}
 {{- if $nodeGroups }}
 ---

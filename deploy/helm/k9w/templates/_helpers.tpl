@@ -305,6 +305,9 @@ Secret, and Telegram alert token Secrets).
 {{- $mc := index $metrics.clusters $id | default dict -}}
 {{- if (($mc.auth | default dict).existingSecret) -}}{{- $names = append $names $mc.auth.existingSecret -}}{{- end -}}
 {{- end -}}
+{{- range (.Values.imagePullSecrets | default list) -}}
+{{- if and (kindIs "map" .) .name -}}{{- $names = append $names (toString .name) -}}{{- end -}}
+{{- end -}}
 {{- $names | uniq | join "," -}}
 {{- end -}}
 
@@ -883,14 +886,21 @@ The port of an http(s) URL: the one written in it, or that of its scheme; "" for
 
 {{/*
 Ports the pod itself connects to for the metrics sources of the values (JSON list). A source of a
-remote cluster without `direct` goes through that cluster's API server, so it needs none.
+remote cluster targeting an in-cluster *.svc hostname without `direct` goes through that cluster's
+API server (services/proxy), so it needs no direct egress port; external URLs and `direct: true`
+sources are dialed directly by k9w.
 */}}
 {{- define "k9w.metricsPorts" -}}
 {{- $ports := list -}}
 {{- range $id, $mc := (include "k9w.effectiveMetricsClusters" . | fromJson) -}}
 {{- $mc = $mc | default dict -}}
-{{- if and $mc.url (or (eq (toString $id) "default") $mc.direct) -}}
+{{- if $mc.url -}}
+{{- $u := urlParse (toString $mc.url | trim) -}}
+{{- $host := regexReplaceAll ":[0-9]+$" (default "" $u.host) "" | lower | trimSuffix "." -}}
+{{- $isSvc := or (hasSuffix ".svc" $host) (contains ".svc." $host) -}}
+{{- if or (eq (toString $id) "default") $mc.direct (not $isSvc) -}}
 {{- with include "k9w.urlPort" $mc.url -}}{{- $ports = append $ports (int .) -}}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- toJson ($ports | uniq) -}}
@@ -953,24 +963,42 @@ into a compact JSON object for K9W_DEBUG_CLUSTERS. Empty when debug.clusters is 
 {{- $raw := . | default dict -}}
 {{- $out := dict -}}
 {{- range $id := (keys $raw | sortAlpha) -}}
-{{- $entry := index $raw $id | default dict -}}
+{{- $k := toString $id -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "debug.clusters: %q is not a valid cluster id (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- $entry := index $raw $id -}}
+{{- if kindIs "invalid" $entry -}}
+{{- $entry = dict -}}
+{{- else if not (kindIs "map" $entry) -}}
+{{- fail (printf "debug.clusters.%s must be a map" $k) -}}
+{{- end -}}
 {{- $c := dict -}}
-{{- if hasKey $entry "enabled" -}}
+{{- if and (hasKey $entry "enabled") (not (kindIs "invalid" $entry.enabled)) -}}
 {{- $_ := set $c "enabled" (eq (toString $entry.enabled) "true") -}}
 {{- end -}}
-{{- if and (hasKey $entry "node") (kindIs "map" $entry.node) -}}
+{{- if and (hasKey $entry "node") (not (kindIs "invalid" $entry.node)) -}}
+{{- if not (kindIs "map" $entry.node) -}}
+{{- fail (printf "debug.clusters.%s.node must be a map" $k) -}}
+{{- end -}}
 {{- $n := dict -}}
-{{- if hasKey $entry.node "enabled" -}}
+{{- if and (hasKey $entry.node "enabled") (not (kindIs "invalid" $entry.node.enabled)) -}}
 {{- $_ := set $n "enabled" (eq (toString $entry.node.enabled) "true") -}}
 {{- end -}}
-{{- if and (hasKey $entry.node "namespace") (ne (trim (toString $entry.node.namespace)) "") -}}
-{{- $_ := set $n "namespace" (trim (toString $entry.node.namespace)) -}}
+{{- if and (hasKey $entry.node "namespace") (not (kindIs "invalid" $entry.node.namespace)) -}}
+{{- $ns := trim (toString $entry.node.namespace) -}}
+{{- if ne $ns "" -}}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) -}}
+{{- fail (printf "debug.clusters.%s.node.namespace: %q is not a valid DNS-1123 namespace label" $k $ns) -}}
+{{- end -}}
+{{- $_ := set $n "namespace" $ns -}}
+{{- end -}}
 {{- end -}}
 {{- if gt (len $n) 0 -}}
 {{- $_ := set $c "node" $n -}}
 {{- end -}}
 {{- end -}}
-{{- $_ := set $out (toString $id) $c -}}
+{{- $_ := set $out $k $c -}}
 {{- end -}}
 {{- if gt (len $out) 0 -}}{{- toJson $out -}}{{- end -}}
 {{- end -}}

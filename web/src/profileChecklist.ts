@@ -142,15 +142,27 @@ export function buildSecurityChecklist(input: ChecklistInput): ChecklistItem[] {
     }
   }
 
-  // 4. Telegram paired (suggestion, NOT a warning, and ONLY where available)
+  // 4. Chat app paired (suggestion, NOT a warning, and ONLY where available)
   if (input.telegram?.available) {
+    const mmPaired = Boolean(input.telegram.mattermost?.paired);
     if (input.telegram.paired) {
       const who = input.telegram.pairing?.tgUsername ? `@${input.telegram.pairing.tgUsername}` : input.telegram.pairing?.tgName || "your personal Telegram account";
+      const mmWho = input.telegram.mattermost?.username ? `@${input.telegram.mattermost.username}` : "Mattermost-compatible";
       items.push({
         id: "telegram",
         status: "ok",
         title: "Telegram paired",
-        detail: `Paired with ${who}.`,
+        detail: mmPaired ? `Paired with ${who} and ${mmWho}.` : `Paired with ${who}.`,
+        actionLabel: "Manage",
+        section: "telegram",
+      });
+    } else if (mmPaired) {
+      const mmWho = input.telegram.mattermost?.username ? `@${input.telegram.mattermost.username}` : "your Mattermost-compatible account";
+      items.push({
+        id: "telegram",
+        status: "ok",
+        title: "Chat app paired",
+        detail: `Paired with ${mmWho} (Mattermost-compatible).`,
         actionLabel: "Manage",
         section: "telegram",
       });

@@ -388,6 +388,7 @@ describe("sign-in refusals and failures", () => {
     await api.cancelTelegramPairCode();
     await api.confirmTelegramPairing(700);
     await api.unpairTelegram();
+    await api.unpairMattermost();
     await api.redeemTelegramSecret("tok");
     await api.listTelegramPairings();
     await api.adminUnpairTelegram("bob");

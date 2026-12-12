@@ -117,6 +117,24 @@ describe("buildSecurityChecklist", () => {
       telegram: makeTelegram({ available: false, paired: false }),
     });
     expect(unavailable.find((i) => i.id === "telegram")).toBeUndefined();
+
+    const mmOnly = buildSecurityChecklist({
+      telegram: makeTelegram({
+        paired: false,
+        pairing: undefined,
+        mattermost: { paired: true, username: "alice_mm", pairedAt: "2026-06-01T10:00:00Z" },
+      }),
+    });
+    expect(mmOnly[0]).toMatchObject({ id: "telegram", status: "ok", title: "Chat app paired", section: "telegram" });
+    expect(mmOnly[0]!.detail).toContain("@alice_mm");
+
+    const bothPaired = buildSecurityChecklist({
+      telegram: makeTelegram({
+        mattermost: { paired: true, username: "alice_mm", pairedAt: "2026-06-01T10:00:00Z" },
+      }),
+    });
+    expect(bothPaired[0]).toMatchObject({ id: "telegram", status: "ok", title: "Telegram paired" });
+    expect(bothPaired[0]!.detail).toContain("@alice_mm");
   });
 
   it("treats more than one open session as information (not warning) and links to sessions block", () => {

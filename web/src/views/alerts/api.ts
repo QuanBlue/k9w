@@ -1,5 +1,5 @@
-// Per-cluster Telegram alerts API calls (docs/api.md, "Alerts").
-// The bot token can be set and cleared (super-admin only) but never read back:
+// Per-cluster alerts API calls (docs/api.md, "Alerts"; ADR 0026).
+// Bot tokens can be set and cleared (super-admin only) but never read back:
 // a view only reports whether a usable token is set and where it comes from.
 
 import { request } from "../../api";
@@ -40,10 +40,50 @@ export interface Rule {
 
 export type Role = "viewer" | "editor" | "admin";
 
+export const DELIVERY_CHANNELS = ["telegram", "mattermost", "both"] as const;
+export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
+
+export type MattermostState = "ok" | "error" | "unauthorized" | "forbidden" | "suspended" | "off";
+export type MattermostSource = "console" | "file" | "";
+
+export interface MattermostView {
+  configured: boolean;
+  source: MattermostSource;
+  apiUrl: string;
+  wsUrl: string;
+  channelId: string;
+  botName: string;
+  state: MattermostState;
+  lastError: string;
+  lastErrorAt: string;
+  suspendedUntil: string;
+}
+
+export interface MattermostConfigInput {
+  apiUrl: string;
+  wsUrl: string;
+  channelId: string;
+  token: string;
+}
+
+export interface MattermostTestInput {
+  apiUrl?: string;
+  token?: string;
+  channelId?: string;
+}
+
+export interface MattermostTestResult {
+  ok: boolean;
+  botName?: string;
+  channelName?: string;
+  error?: string;
+}
+
 export interface AlertSettings {
   rules: Record<Kind, Rule>;
   repeatHours: number;
   maxPerHour: number;
+  delivery?: DeliveryChannel;
   chat: boolean;
   privateSecrets?: boolean;
   /** Values in the private chat, deleted after a minute, instead of links. */
@@ -56,6 +96,7 @@ export interface AlertSettingsPatch {
   rules?: Partial<Record<Kind, Rule>>;
   repeatHours?: number;
   maxPerHour?: number;
+  delivery?: DeliveryChannel;
   chat?: boolean;
   privateSecrets?: boolean;
   /** Values in the private chat, deleted after a minute, instead of links. */
@@ -131,6 +172,7 @@ export interface AlertsView {
   models: string[];
   publicURL: string;
   limits: { questionsPerHour: number; questionsPerUserPerMinute: number };
+  mattermost?: MattermostView;
 }
 
 export type TokenTestResult =
@@ -149,6 +191,12 @@ export const putClusterAlertSettings = (cluster: string, s: AlertSettingsPatch) 
 export const newClusterLinkCode = (cluster: string) => request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code`, { method: "POST", body: {} });
 export const unlinkClusterGroup = (cluster: string) => request<void>(`${clusterBase(cluster)}/link`, { method: "DELETE" });
 export const sendClusterAlertTest = (cluster: string) => request<void>(`${clusterBase(cluster)}/test`, { method: "POST", body: {} });
+export const putClusterMattermost = (cluster: string, body: MattermostConfigInput) =>
+  request<AlertsView>(`${clusterBase(cluster)}/mattermost`, { method: "PUT", body });
+export const deleteClusterMattermost = (cluster: string) =>
+  request<AlertsView>(`${clusterBase(cluster)}/mattermost`, { method: "DELETE" });
+export const testClusterMattermost = (cluster: string, body: MattermostTestInput = {}) =>
+  request<MattermostTestResult>(`${clusterBase(cluster)}/mattermost/test`, { method: "POST", body });
 
 /** "a, b c" as ["a","b","c"]. */
 export const parseList = (s: string): string[] => [...new Set(s.split(/[\s,]+/).filter(Boolean))];

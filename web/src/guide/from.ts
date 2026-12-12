@@ -28,6 +28,7 @@ const BY_TITLE: Record<string, string> = {
   Profile: "profile",
   Preferences: "profile",
   Telegram: "profile",
+  "Chat apps": "profile",
   Activity: "profile",
 };
 

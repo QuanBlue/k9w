@@ -87,14 +87,14 @@ export const en: Section[] = [
           { warn: "A link that says it was already used, though you did not use it: tell your administrator." },
           {
             keys: [
-              [":profile [section]", "Your profile page: overview, security, Telegram, preferences and activity (also `:me`; [[profile]])"],
+              [":profile [section]", "Your profile page: overview, security, chat apps, preferences and activity (also `:me`; [[profile]])"],
               [":activity", "Your recent sign-ins, security events and changes (Profile › Activity)"],
               [":logout", "Sign out of this session (also the `logout` button in the header)"],
               [":logout-all", "Sign out everywhere; also deletes your stored assistant conversations"],
               [":passwd", "Change your password; every session ends"],
               [":passkeys", "My passkeys ([[security]])", "passkeys"],
               [":sessions", "Where you are signed in"],
-              [":telegram", "Pair or unpair your personal Telegram account"],
+              [":telegram", "Pair or unpair your personal Telegram or Mattermost-compatible account"],
             ],
           },
           { text: "k9w acts as you towards Kubernetes: you see and change only what your RBAC allows. A 403 means Kubernetes refused. A password reset sends you a new link." },
@@ -103,14 +103,14 @@ export const en: Section[] = [
       {
         id: "profile",
         title: "Your profile",
-        summary: "Account overview, security factors, Telegram pairing, personal preferences, AI settings, activity and statistics.",
+        summary: "Account overview, security factors, chat app pairing, personal preferences, AI settings, activity and statistics.",
         blocks: [
           {
             text: "Open your profile with `:profile` (`:me`) or by clicking your username in the header. Every role can use it; dev mode shows Preferences only.",
           },
           {
             keys: [
-              ["1-7", "Jump to a section: 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI, 6 Activity, 7 Statistics", "login"],
+              ["1-7", "Jump to a section: 1 Overview, 2 Security, 3 Chat apps, 4 Preferences, 5 AI, 6 Activity, 7 Statistics", "login"],
               ["Tab", "Move between the sidebar and the blocks of the section (`shift-Tab` goes back)"],
               ["j k", "In the sidebar: previous or next section; in lists: move selection"],
               ["Esc", "Leave the profile page and go back"],
@@ -134,12 +134,12 @@ export const en: Section[] = [
               "You cannot remove your last usable second factor. If you lose every factor and recovery code, ask an administrator to reset two-factor sign-in.",
             ],
           },
-          { h: "Telegram", need: "login" },
+          { h: "Chat apps", need: "login" },
           {
             need: "login",
             list: [
-              "Pair your own Telegram account with a one-time code from this page.",
-              "Once paired, the bot writes to your private chat when someone signs in from a new browser, when your password or second factors change, when sign-in is locked, and when an administrator changes your account. After you change your password or a factor, the next sign-in on each browser counts as new once.",
+              "Pair your own Telegram account (`/pair <code>` to the bot) and/or Mattermost-compatible account (`pair <code>` in a direct message to the bot) with a one-time code from this page.",
+              "Once paired, the bot writes to your paired private chats when someone signs in from a new browser, when your password or second factors change, when sign-in is locked, and when an administrator changes your account. After you change your password or a factor, the next sign-in on each browser counts as new once.",
               "These messages are on by default. Turning them off asks for your second factor, and the bot sends one last message. `<Send a test message>` checks that they arrive.",
             ],
           },
@@ -305,7 +305,7 @@ export const en: Section[] = [
               [":sessions", "Where you are signed in", "login"],
               [":passwd", "Change your password", "login"],
               [":passkeys", "My passkeys", "passkeys"],
-              [":telegram", "Telegram pairing", "login"],
+              [":telegram", "Chat app pairing (Telegram and Mattermost-compatible)", "login"],
               [":ai", "The assistant, full screen", "ai"],
               [":aikeys", "My API keys for the assistant", "ai"],
               [":q", "Only says to close the tab"],
@@ -1150,8 +1150,8 @@ export const en: Section[] = [
               ["m", "Label & colour: open Edit cluster on the General tab's Label & colour section (`k9w cluster look <id> --label PROD --color red` from a shell)"],
               ["p", "Metrics source: open Edit cluster on the Metrics source tab (Prometheus or VictoriaMetrics URL for right-sizing and AI metrics)", "super-admin"],
               ["p", "Metrics source: open Edit cluster on the Metrics source tab (see whether a source is set and its kind)", "!super-admin"],
-              ["n", "Alerts: open Edit cluster on the Alerts tab (Telegram alerts, bot token, group link, rules and limits)", "super-admin"],
-              ["n", "Alerts: open Edit cluster on the Alerts tab (switch, rules, limits and test message)", "!super-admin"],
+              ["n", "Alerts: open Edit cluster on the Alerts tab (Telegram and Mattermost-compatible channels, bot tokens, delivery choice, rules and limits)", "super-admin"],
+              ["n", "Alerts: open Edit cluster on the Alerts tab (switch, delivery choice, rules, limits and test message)", "!super-admin"],
               ["Shift-r", "Right-sizing: open Edit cluster on the General tab (the switch of this cluster, without a restart)", "super-admin"],
               ["t", "Test connection: probe the cluster for version, impersonation and warnings (also on the General tab)"],
               ["y", "RBAC YAML: open Edit cluster on the Access tab's RBAC YAML section (manifest to apply on the cluster)", "super-admin"],
@@ -1214,6 +1214,19 @@ export const en: Section[] = [
               "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
               "Adding a cluster or changing its connection needs `k9w:super-admin`; a k9w cluster admin may rename, label and test its own.",
               "The label is shown in its colour in the header, the picker, `:about`, the overview's cluster block and the MARK column; there is no colour stripe.",
+            ],
+          },
+          { h: "Alerts and channels" },
+          {
+            list: [
+              "Each cluster can deliver alerts to Telegram, a Mattermost-compatible channel, or both, with per-kind rules and hourly limits.",
+            ],
+          },
+          {
+            need: "super-admin",
+            list: [
+              "Configure Telegram (bot token and group link) or a Mattermost-compatible channel: API URL (or bot gateway URL such as `https://bot-gateway.example.com`), optional WebSocket URL, 26-character Channel ID (channel menu > View Info), and a write-only bot token.",
+              "Secret values are never sent in a Mattermost-compatible channel; paired users open one-time links in k9w instead.",
             ],
           },
         ],

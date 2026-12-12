@@ -1,0 +1,180 @@
+// Unit tests for Mattermost-compatible validation, URL derivation, and state formatting.
+import { describe, expect, it } from "vitest";
+import {
+  deliveryLabel,
+  deriveMattermostWsUrl,
+  effectiveDelivery,
+  EMPTY_MATTERMOST,
+  firstMattermostError,
+  formatMattermostState,
+  formatMattermostTestResult,
+  normalizeMattermost,
+  validateApiUrl,
+  validateChannelId,
+  validateMattermostDraft,
+  validateMattermostTest,
+  validateWsUrl,
+} from "./mattermost";
+
+const VALID_CH = "chan000000000000000alerts0";
+
+describe("Mattermost-compatible helpers", () => {
+  it("resolves effective delivery channel and labels", () => {
+    expect(effectiveDelivery(undefined)).toBe("telegram");
+    expect(effectiveDelivery(null)).toBe("telegram");
+    expect(effectiveDelivery({})).toBe("telegram");
+    expect(effectiveDelivery({ delivery: "telegram" })).toBe("telegram");
+    expect(effectiveDelivery({ delivery: "mattermost" })).toBe("mattermost");
+    expect(effectiveDelivery({ delivery: "both" })).toBe("both");
+    expect(deliveryLabel("telegram")).toBe("Telegram");
+    expect(deliveryLabel("mattermost")).toBe("Mattermost-compatible");
+    expect(deliveryLabel("both")).toBe("Both");
+  });
+
+  it("normalizes partial or missing Mattermost status objects", () => {
+    expect(normalizeMattermost(undefined)).toEqual(EMPTY_MATTERMOST);
+    expect(normalizeMattermost(null)).toEqual(EMPTY_MATTERMOST);
+    expect(normalizeMattermost({ configured: true, source: "console", apiUrl: "https://chat.example.com" })).toEqual({
+      ...EMPTY_MATTERMOST,
+      configured: true,
+      source: "console",
+      apiUrl: "https://chat.example.com",
+    });
+    expect(normalizeMattermost({ configured: true, source: "file", state: "ok", botName: "bot_k9w" })).toMatchObject({
+      configured: true,
+      source: "file",
+      state: "ok",
+      botName: "bot_k9w",
+    });
+  });
+
+  it("validates API URL, WebSocket URL, and 26-char lowercase Channel ID", () => {
+    expect(validateApiUrl("https://chat.example.com")).toBeNull();
+    expect(validateApiUrl("https://bot-gateway.example.com/prefix")).toBeNull();
+    expect(validateApiUrl("http://127.0.0.1:8065")).toBeNull();
+    expect(validateApiUrl("")).toContain("required");
+    expect(validateApiUrl("https://chat.example.com /bad")).toContain("spaces");
+    expect(validateApiUrl("not-a-url")).toContain("valid");
+    expect(validateApiUrl("wss://chat.example.com")).toContain("https:// or http://");
+    expect(validateApiUrl("ftp://chat.example.com")).toContain("https:// or http://");
+
+    expect(validateWsUrl("")).toBeNull();
+    expect(validateWsUrl("   ")).toBeNull();
+    expect(validateWsUrl("wss://chat.example.com/api/v4/websocket")).toBeNull();
+    expect(validateWsUrl("ws://127.0.0.1:8065/api/v4/websocket")).toBeNull();
+    expect(validateWsUrl("wss://chat.example.com /ws")).toContain("spaces");
+    expect(validateWsUrl("://bad")).toContain("valid");
+    expect(validateWsUrl("https://chat.example.com")).toContain("wss:// or ws://");
+
+    expect(validateChannelId(VALID_CH)).toBeNull();
+    expect(validateChannelId("")).toContain("required");
+    expect(validateChannelId("TOO_SHORT")).toContain("26 lowercase");
+    expect(validateChannelId("CHAN000000000000000ALERTS0")).toContain("26 lowercase");
+    expect(validateChannelId("chan000000000000000alert-0")).toContain("26 lowercase");
+    expect(validateChannelId("a".repeat(27))).toContain("26 lowercase");
+  });
+
+  it("validates full drafts and test payloads (token required only when not configured)", () => {
+    const base = { apiUrl: "https://chat.example.com", wsUrl: "", channelId: VALID_CH, token: "" };
+    const errsUnconfigured = validateMattermostDraft(base, false);
+    expect(errsUnconfigured).toEqual({ token: "Bot token is required" });
+    expect(firstMattermostError(errsUnconfigured)).toBe("Bot token is required");
+
+    expect(validateMattermostDraft(base, true)).toEqual({});
+    expect(firstMattermostError({})).toBeNull();
+    expect(validateMattermostDraft({ ...base, token: "tok" }, false)).toEqual({});
+
+    const allBad = validateMattermostDraft({ apiUrl: "bad", wsUrl: "http://nope", channelId: "short", token: "" }, false);
+    expect(allBad.apiUrl).toBeTruthy();
+    expect(allBad.wsUrl).toBeTruthy();
+    expect(allBad.channelId).toBeTruthy();
+    expect(allBad.token).toBeTruthy();
+    expect(firstMattermostError(allBad)).toBe(allBad.apiUrl);
+
+    expect(validateMattermostTest(base, true)).toBeNull();
+    expect(validateMattermostTest(base, false)).toBe("Bot token is required");
+    expect(validateMattermostTest({ ...base, apiUrl: "" }, true)).toContain("API URL");
+    expect(validateMattermostTest({ ...base, channelId: "bad" }, true)).toContain("Channel ID");
+  });
+
+  it("derives the default WebSocket URL from API URL", () => {
+    expect(deriveMattermostWsUrl("https://chat.example.com")).toBe("wss://chat.example.com/api/v4/websocket");
+    expect(deriveMattermostWsUrl("https://chat.example.com/")).toBe("wss://chat.example.com/api/v4/websocket");
+    expect(deriveMattermostWsUrl("https://chat.example.com/sub/")).toBe("wss://chat.example.com/sub/api/v4/websocket");
+    expect(deriveMattermostWsUrl("http://127.0.0.1:8065")).toBe("ws://127.0.0.1:8065/api/v4/websocket");
+    expect(deriveMattermostWsUrl("https://chat.example.com/api/v4/websocket")).toBe("wss://chat.example.com/api/v4/websocket");
+    expect(deriveMattermostWsUrl("not-a-url")).toBe("");
+  });
+
+  it("formats every Mattermost-compatible runtime state and test result", () => {
+    const fmt = (s?: string) => (s ? `AT(${s})` : "never");
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "ok", botName: "bot_k9w" }, fmt)).toEqual({
+      badge: "ok",
+      level: "ok",
+      detail: "Connected · @bot_k9w",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "ok" }, fmt)).toEqual({
+      badge: "ok",
+      level: "ok",
+      detail: "Connected",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "suspended", suspendedUntil: "2026-12-12T12:00:00Z" }, fmt)).toEqual({
+      badge: "suspended",
+      level: "err",
+      detail: "Suspended until AT(2026-12-12T12:00:00Z)",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "suspended" }, fmt)).toEqual({
+      badge: "suspended",
+      level: "err",
+      detail: "Suspended",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "unauthorized" }, fmt)).toEqual({
+      badge: "unauthorized",
+      level: "err",
+      detail: "Unauthorized: token rejected or bot disabled",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "forbidden" }, fmt)).toEqual({
+      badge: "forbidden",
+      level: "err",
+      detail: "Forbidden: missing capability",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "error", lastError: "dial timeout" }, fmt)).toEqual({
+      badge: "error",
+      level: "err",
+      detail: "Error: dial timeout",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "error" }, fmt)).toEqual({
+      badge: "error",
+      level: "err",
+      detail: "Connection error",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "off" }, fmt)).toEqual({
+      badge: "off",
+      level: "off",
+      detail: "Off",
+    });
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: false, state: "off" }, fmt)).toEqual({
+      badge: "off",
+      level: "off",
+      detail: "Not configured",
+    });
+
+    expect(formatMattermostTestResult({ ok: true, botName: "bot_k9w", channelName: "alerts" })).toEqual({
+      state: "ok",
+      text: "ok · @bot_k9w · #alerts",
+    });
+    expect(formatMattermostTestResult({ ok: true, botName: "@bot_k9w", channelName: "#ops" })).toEqual({
+      state: "ok",
+      text: "ok · @bot_k9w · #ops",
+    });
+    expect(formatMattermostTestResult({ ok: true })).toEqual({ state: "ok", text: "ok" });
+    expect(formatMattermostTestResult({ ok: false, error: "403 missing capability" })).toEqual({
+      state: "err",
+      error: "403 missing capability",
+    });
+    expect(formatMattermostTestResult({ ok: false })).toEqual({
+      state: "err",
+      error: "Mattermost-compatible test failed",
+    });
+  });
+});

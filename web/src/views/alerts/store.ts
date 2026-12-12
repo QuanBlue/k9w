@@ -14,12 +14,23 @@ import {
   putClusterAlertToken,
   sendClusterAlertTest,
   testClusterAlertToken,
+  testClusterMattermost,
   unlinkClusterGroup,
   type AlertSettings,
   type AlertsView,
+  type DeliveryChannel,
   type Kind,
   type Rule,
 } from "./api";
+import {
+  effectiveDelivery,
+  formatMattermostTestResult,
+  normalizeMattermost,
+  validateMattermostDraft,
+  validateMattermostTest,
+  type MattermostFieldErrors,
+  type MattermostTestState,
+} from "./mattermost";
 import { saveClusterAlerts, type AlertsPanelFlags } from "./save";
 import {
   idxOf,
@@ -216,7 +227,11 @@ function createGroupActions(
     const v = view();
     if (!v) return;
     if (!v.enabled) return flash("alerts are off for this cluster", "warn");
-    if (!v.linked) return flash("no group is linked", "warn");
+    const del = effectiveDelivery(v.settings);
+    const mmConfigured = Boolean(v.mattermost?.configured);
+    if (del === "telegram" && !v.linked) return flash("no group is linked", "warn");
+    if (del === "mattermost" && !mmConfigured) return flash("Mattermost-compatible channel is not configured", "warn");
+    if (del === "both" && !v.linked && !mmConfigured) return flash("no alert channel is configured", "warn");
     try {
       await sendClusterAlertTest(props.cluster.id);
       await load(false);
@@ -241,6 +256,14 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const [editingToken, setEditingToken] = createSignal(false);
   const [tokenSaving, setTokenSaving] = createSignal(false);
   const [tokenTest, setTokenTest] = createSignal<TokenTestState | null>(null);
+  const [draftMmApiUrl, setDraftMmApiUrl] = createSignal<string | null>(null);
+  const [draftMmWsUrl, setDraftMmWsUrl] = createSignal<string | null>(null);
+  const [draftMmChannelId, setDraftMmChannelId] = createSignal<string | null>(null);
+  const [draftMmToken, setDraftMmToken] = createSignal("");
+  const [mmEditingToken, setMmEditingToken] = createSignal(false);
+  const [mmRemoving, setMmRemoving] = createSignal(false);
+  const [mmTest, setMmTest] = createSignal<MattermostTestState | null>(null);
+  const [mmShowErrors, setMmShowErrors] = createSignal(false);
   const [draftSettings, setDraftSettings] = createSignal<AlertSettings | null>(null);
   const [editingRuleNs, setEditingRuleNs] = createSignal<Record<string, boolean>>({});
   const [code, setCode] = createSignal<{ code: string; expires: string } | null>(null);
@@ -251,7 +274,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const [clusterNamespaces, setClusterNamespaces] = createSignal<string[]>([]);
 
   let listEl: HTMLDivElement | undefined;
-  const flags: AlertsPanelFlags = { alive: true, tokenTestSeq: 0, storedTokenTested: false };
+  const flags: AlertsPanelFlags = { alive: true, tokenTestSeq: 0, mmTestSeq: 0, storedTokenTested: false };
 
   const flash = (msg: string, level: "info" | "warn" | "err" = "info") => props.onFlash?.(msg, level);
   const focusList = () => queueMicrotask(() => listEl?.focus({ preventScroll: true }));
@@ -295,8 +318,14 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   const canManageBot = () => view()?.canManageBot === true;
   const canEditToken = () => canManageBot() && view()?.tokenStorable === true;
+  const mm = createMemo(() => normalizeMattermost(view()?.mattermost));
+  const canEditMm = () => canManageBot() && view()?.tokenStorable === true && mm().source !== "file";
+  const mmApiUrlVal = () => draftMmApiUrl() ?? mm().apiUrl;
+  const mmWsUrlVal = () => draftMmWsUrl() ?? mm().wsUrl;
+  const mmChannelIdVal = () => draftMmChannelId() ?? mm().channelId;
   const enabledVal = () => draftEnabled() ?? view()?.enabled ?? false;
   const settings = (): AlertSettings | null => draftSettings() ?? view()?.settings ?? null;
+  const deliveryVal = (): DeliveryChannel => effectiveDelivery(settings());
 
   const editSettings = (fn: (s: AlertSettings) => void) => {
     const next = structuredClone(settings()!);
@@ -311,6 +340,34 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     return v !== null && draftEnabled() !== null && draftEnabled() !== v.enabled;
   };
   const tokenDirty = () => clearToken() || draftToken().trim() !== "";
+  const mmApiUrlDirty = () => !mmRemoving() && draftMmApiUrl() !== null && draftMmApiUrl()!.trim() !== mm().apiUrl;
+  const mmWsUrlDirty = () => !mmRemoving() && draftMmWsUrl() !== null && draftMmWsUrl()!.trim() !== mm().wsUrl;
+  const mmChannelIdDirty = () => !mmRemoving() && draftMmChannelId() !== null && draftMmChannelId()!.trim() !== mm().channelId;
+  const mmTokenDirty = () => mmRemoving() || draftMmToken().trim() !== "";
+  const mmDirty = () => mmRemoving() || mmApiUrlDirty() || mmWsUrlDirty() || mmChannelIdDirty() || draftMmToken().trim() !== "";
+  const mmErrors = createMemo<MattermostFieldErrors>(() => {
+    if (mmRemoving() || (!mmDirty() && !mmShowErrors())) return {};
+    const all = validateMattermostDraft(
+      {
+        apiUrl: mmApiUrlVal(),
+        wsUrl: mmWsUrlVal(),
+        channelId: mmChannelIdVal(),
+        token: draftMmToken(),
+      },
+      mm().configured,
+    );
+    if (mmShowErrors()) return all;
+    return {
+      ...(mmApiUrlDirty() && all.apiUrl ? { apiUrl: all.apiUrl } : {}),
+      ...(mmWsUrlDirty() && all.wsUrl ? { wsUrl: all.wsUrl } : {}),
+      ...(mmChannelIdDirty() && all.channelId ? { channelId: all.channelId } : {}),
+    };
+  });
+  const deliveryDirty = () => {
+    const v = view();
+    const s = settings();
+    return v !== null && s !== null && effectiveDelivery(s) !== effectiveDelivery(v.settings);
+  };
   const ruleDirty = (k: Kind) => {
     const v = view();
     const s = settings();
@@ -357,12 +414,17 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     return v !== null && s !== null && s.model !== v.settings.model;
   };
   const settingsDirty = () =>
-    KINDS.some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
+    deliveryDirty() || KINDS.some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
 
   const changeCount = createMemo(() => {
     let n = 0;
     if (enabledDirty()) n++;
     if (tokenDirty()) n++;
+    if (mmApiUrlDirty()) n++;
+    if (mmWsUrlDirty()) n++;
+    if (mmChannelIdDirty()) n++;
+    if (mmTokenDirty()) n++;
+    if (deliveryDirty()) n++;
     for (const k of KINDS) if (ruleDirty(k)) n++;
     if (repeatDirty()) n++;
     if (maxDirty()) n++;
@@ -381,6 +443,18 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (dn) props.onDisplayName?.(dn);
   });
 
+  function clearMmDrafts() {
+    ++flags.mmTestSeq;
+    setDraftMmApiUrl(null);
+    setDraftMmWsUrl(null);
+    setDraftMmChannelId(null);
+    setDraftMmToken("");
+    setMmEditingToken(false);
+    setMmRemoving(false);
+    setMmTest(null);
+    setMmShowErrors(false);
+  }
+
   function clearDrafts() {
     ++flags.tokenTestSeq;
     setDraftEnabled(null);
@@ -388,8 +462,99 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     setClearToken(false);
     setEditingToken(false);
     setTokenTest(null);
+    clearMmDrafts();
     setDraftSettings(null);
     setEditingRuleNs({});
+  }
+
+  function onMmApiUrlInput(value: string) {
+    setMmRemoving(false);
+    setDraftMmApiUrl(value);
+    ++flags.mmTestSeq;
+    setMmTest(null);
+  }
+
+  function onMmWsUrlInput(value: string) {
+    setMmRemoving(false);
+    setDraftMmWsUrl(value);
+    ++flags.mmTestSeq;
+    setMmTest(null);
+  }
+
+  function onMmChannelIdInput(value: string) {
+    setMmRemoving(false);
+    setDraftMmChannelId(value);
+    ++flags.mmTestSeq;
+    setMmTest(null);
+  }
+
+  function onMmTokenInput(value: string) {
+    setMmRemoving(false);
+    setDraftMmToken(value);
+    ++flags.mmTestSeq;
+    setMmTest(null);
+  }
+
+  function startReplaceMmToken() {
+    ++flags.mmTestSeq;
+    setMmRemoving(false);
+    setDraftMmToken("");
+    setMmTest(null);
+    setMmEditingToken(true);
+    queueMicrotask(() => (document.getElementById("al-in-mm-token") as HTMLInputElement | null)?.focus());
+  }
+
+  function cancelReplaceMmToken() {
+    ++flags.mmTestSeq;
+    setDraftMmToken("");
+    setMmTest(null);
+    setMmEditingToken(false);
+    focusList();
+  }
+
+  function toggleRemoveMm() {
+    if (!canEditMm() || !mm().configured) return;
+    setMmRemoving((r) => {
+      const next = !r;
+      if (next) {
+        ++flags.mmTestSeq;
+        setDraftMmApiUrl(null);
+        setDraftMmWsUrl(null);
+        setDraftMmChannelId(null);
+        setDraftMmToken("");
+        setMmEditingToken(false);
+        setMmTest(null);
+        setMmShowErrors(false);
+      }
+      return next;
+    });
+  }
+
+  async function runMmTest() {
+    const apiUrl = mmApiUrlVal().trim();
+    const channelId = mmChannelIdVal().trim();
+    const token = draftMmToken().trim();
+    const configured = mm().configured && !mmRemoving();
+    const bad = validateMattermostTest({ apiUrl, channelId, token }, configured);
+    if (bad) {
+      setMmShowErrors(true);
+      setMmTest({ state: "err", error: bad });
+      return;
+    }
+    const seq = ++flags.mmTestSeq;
+    setMmTest({ state: "running" });
+    try {
+      const res = await testClusterMattermost(props.cluster.id, {
+        apiUrl,
+        channelId,
+        ...(token ? { token } : {}),
+      });
+      if (!flags.alive || seq !== flags.mmTestSeq) return;
+      setMmTest(formatMattermostTestResult(res));
+    } catch (e) {
+      if (!flags.alive || seq !== flags.mmTestSeq) return;
+      setMmTest({ state: "err", error: errorText(e) });
+    }
   }
 
   function discardAll() {
@@ -421,10 +586,21 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       setEditingRuleNs,
       canManageBot,
       canEditToken,
+      canEditMm,
+      mmConfigured: () => mm().configured,
+      mmApiUrlVal,
+      mmWsUrlVal,
+      mmChannelIdVal,
+      draftMmToken,
+      mmRemoving,
+      setMmShowErrors,
+      clearMmDrafts,
       enabledVal,
       settings,
       enabledDirty,
       tokenDirty,
+      mmDirty,
+      deliveryDirty,
       settingsDirty,
       flash,
       load,
@@ -449,6 +625,18 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       setTokenTest(null);
       return;
     }
+    if (id === "mmApiUrl") return setDraftMmApiUrl(null);
+    if (id === "mmWsUrl") return setDraftMmWsUrl(null);
+    if (id === "mmChannelId") return setDraftMmChannelId(null);
+    if (id === "mmToken") {
+      ++flags.mmTestSeq;
+      setDraftMmToken("");
+      setMmRemoving(false);
+      setMmEditingToken(false);
+      setMmTest(null);
+      return;
+    }
+    if (id === "delivery") return editSettings((s) => void (s.delivery = v.settings.delivery));
     if (id.startsWith("rule:")) {
       const k = id.slice(5) as Kind;
       return editSettings((s) => void (s.rules[k] = structuredClone(v.settings.rules[k])));
@@ -467,6 +655,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     const v = view();
     if (!v) return;
     if (id === "enabled") return setDraftEnabled(v.deploymentEnabled);
+    if (id === "delivery") return editSettings((s) => void (s.delivery = "telegram"));
     if (id.startsWith("rule:")) {
       const k = id.slice(5) as Kind;
       return editSettings((s) => void (s.rules[k] = defaultRule(k)));
@@ -545,6 +734,31 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     load,
     canManageBot,
     canEditToken,
+    mm,
+    canEditMm,
+    mmApiUrlVal,
+    mmWsUrlVal,
+    mmChannelIdVal,
+    draftMmToken,
+    mmEditingToken,
+    mmRemoving,
+    mmTest,
+    mmErrors,
+    mmApiUrlDirty,
+    mmWsUrlDirty,
+    mmChannelIdDirty,
+    mmTokenDirty,
+    mmDirty,
+    onMmApiUrlInput,
+    onMmWsUrlInput,
+    onMmChannelIdInput,
+    onMmTokenInput,
+    startReplaceMmToken,
+    cancelReplaceMmToken,
+    toggleRemoveMm,
+    runMmTest,
+    deliveryVal,
+    deliveryDirty,
     enabledVal,
     settings,
     editSettings,

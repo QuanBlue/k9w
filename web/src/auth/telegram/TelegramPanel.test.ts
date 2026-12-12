@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   cancelTelegramPairCode: vi.fn(),
   confirmTelegramPairing: vi.fn(),
   unpairTelegram: vi.fn(),
+  unpairMattermost: vi.fn(),
   setTelegramNotices: vi.fn(),
   testTelegramNotice: vi.fn(),
   beginTotpChange: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("../../api", async (orig) => ({
   cancelTelegramPairCode: (...a: unknown[]) => h.cancelTelegramPairCode(...a),
   confirmTelegramPairing: (...a: unknown[]) => h.confirmTelegramPairing(...a),
   unpairTelegram: (...a: unknown[]) => h.unpairTelegram(...a),
+  unpairMattermost: (...a: unknown[]) => h.unpairMattermost(...a),
   setTelegramNotices: (...a: unknown[]) => h.setTelegramNotices(...a),
   testTelegramNotice: (...a: unknown[]) => h.testTelegramNotice(...a),
   beginTotpChange: (...a: unknown[]) => h.beginTotpChange(...a),
@@ -49,6 +51,7 @@ describe("TelegramPanel", () => {
     h.cancelTelegramPairCode.mockReset();
     h.confirmTelegramPairing.mockReset();
     h.unpairTelegram.mockReset();
+    h.unpairMattermost.mockReset();
     h.setTelegramNotices.mockReset();
     h.testTelegramNotice.mockReset();
     h.beginTotpChange.mockReset();
@@ -427,5 +430,131 @@ describe("TelegramPanel", () => {
     t10.dispose();
     resAction(undefined);
     await p4;
+  });
+
+  it("shows Mattermost-compatible pairing state, pair CODE DM instructions, copy DM, and unpair with step-up", async () => {
+    // 1) Unpaired Telegram + unpaired Mattermost: shows pair CODE DM instructions and Copy DM works + handles clipboard error.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: ["k9w_bot"],
+      mattermost: { paired: false },
+    });
+    const t = mount();
+    await flush();
+    expect(textOf(t.root)).toContain("Mattermost-compatible");
+    expect(textOf(t.root)).toContain("pair &lt;code&gt;");
+
+    h.createTelegramPairCode.mockResolvedValueOnce({ code: "MMCD-5678", expiresAt: "2030-01-01T00:10:00Z" });
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: ["k9w_bot"],
+      pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: false },
+      mattermost: { paired: false },
+    });
+    await t.btn("Generate pairing code").props.onClick();
+    await flush();
+    expect(textOf(t.root)).toContain("pair MMCD-5678");
+    const copyMmBtn = findAll(t.root, "button").find((b) => b.props["data-act"] === "copy-mm")!;
+    await copyMmBtn.props.onClick();
+    expect(clipboardWrite).toHaveBeenCalledWith("pair MMCD-5678");
+    expect(textOf(t.root)).toContain("<Copied DM>");
+    clipboardWrite.mockRejectedValueOnce(new Error("no clipboard"));
+    await copyMmBtn.props.onClick();
+    expect(textOf(t.root)).toContain("<Copy DM>");
+    t.dispose();
+
+    // 2) Telegram already paired, Mattermost unpaired -> generate code, poll until paired, then unpair Mattermost-compatible.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: ["k9w_bot"],
+      pairing: { username: "alice", tgUserId: 700, tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      mattermost: { paired: false },
+    });
+    const t2 = mount();
+    await flush();
+    const genMm = findAll(t2.root, "button").find((b) => b.props["data-act"] === "gen-mm-code")!;
+    h.createTelegramPairCode.mockResolvedValueOnce({ code: "PAIR-MM01", expiresAt: "2030-01-01T00:10:00Z" });
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: ["k9w_bot"],
+      pairing: { username: "alice", tgUserId: 700, tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: false },
+      mattermost: { paired: false },
+    });
+    await genMm.props.onClick();
+    await flush();
+    expect(textOf(t2.root)).toContain("pair PAIR-MM01");
+    expect(textOf(t2.root)).toContain("Waiting for Mattermost-compatible pairing");
+
+    // Next 2 s poll sees Mattermost paired -> stops polling and shows username + Unpair button.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: ["k9w_bot"],
+      pairing: { username: "alice", tgUserId: 700, tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      mattermost: { paired: true, username: "alice_mm", pairedAt: "2030-01-01T00:05:00Z" },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    await flush();
+    expect(textOf(t2.root)).toContain("@alice_mm");
+
+    // Cancel unpair confirm, then step-up cancel quietly, then confirm unpair -> calls unpairMattermost via withStepUp.
+    const unpairMmBtn = () => findAll(t2.root, "button").find((b) => b.props["data-act"] === "unpair-mm")!;
+    unpairMmBtn().props.onClick();
+    expect(textOf(t2.root)).toContain("Unpair Mattermost-compatible");
+    findAll(t2.root, "button")
+      .find((b) => textOf(b).includes("Cancel"))!
+      .props.onClick();
+
+    unpairMmBtn().props.onClick();
+    h.withStepUp.mockRejectedValueOnce(new ApiError(401, "stepup_required", "verify"));
+    await findAll(t2.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(textOf(t2.root)).not.toContain("verify");
+
+    unpairMmBtn().props.onClick();
+    h.unpairMattermost.mockResolvedValueOnce(undefined);
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: ["k9w_bot"],
+      pairing: { username: "alice", tgUserId: 700, tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      mattermost: { paired: false },
+    });
+    await findAll(t2.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(h.unpairMattermost).toHaveBeenCalledTimes(1);
+    expect(t2.onFlash).toHaveBeenCalledWith("Mattermost-compatible account unpaired");
+    t2.dispose();
+
+    // 3) Mattermost paired without username while Telegram unavailable + unmount during unpair
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: false,
+      paired: false,
+      totpEnabled: true,
+      bots: [],
+      mattermost: { paired: true },
+    });
+    const t3 = mount();
+    await flush();
+    expect(textOf(t3.root)).not.toContain("not available on this server");
+    const u3 = findAll(t3.root, "button").find((b) => b.props["data-act"] === "unpair-mm")!;
+    u3.props.onClick();
+    let resMm!: (v: any) => void;
+    h.unpairMattermost.mockReturnValueOnce(new Promise((r) => (resMm = r)));
+    const pMm = findAll(t3.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    t3.dispose();
+    resMm(undefined);
+    await pMm;
   });
 });

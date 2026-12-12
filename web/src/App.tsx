@@ -381,13 +381,21 @@ export function App(props: AppProps): JSX.Element {
   // A namespace is looked up before it joins the quick keys, so a typo in an address does not, and its
   // empty lists can say that it is not there. When the list cannot be read, nothing is claimed.
   const [missingNs, setMissingNs] = createSignal<string | undefined>();
+  let appAlive = true;
+  onCleanup(() => {
+    appAlive = false;
+  });
   let known: Promise<readonly string[] | null> | undefined;
   // A namespace-scoped user gets its own namespaces only: that list cannot say what exists.
   const readNamespaces = () => (known = restrictedNamespaces(props.me.access) ? Promise.resolve(null) : getNamespaces().catch(() => null));
   async function noteNamespace(ns: string) {
     let list = await (known ?? readNamespaces());
+    if (!appAlive) return;
     // Made since the list was read.
-    if (list && !list.includes(ns)) list = await readNamespaces();
+    if (list && !list.includes(ns)) {
+      list = await readNamespaces();
+      if (!appAlive) return;
+    }
     const absent = !!list && !list.includes(ns);
     if (untrack(route).ns === ns) setMissingNs(absent ? ns : undefined);
     if (!absent) useNamespace(ns);

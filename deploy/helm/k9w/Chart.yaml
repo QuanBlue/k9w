@@ -3,9 +3,9 @@ name: k9w
 description: Self-hosted, keyboard-first Kubernetes web UI inspired by k9s, with multi-cluster RBAC, 2FA, Helm release management, and an optional read-only AI assistant.
 type: application
 # Chart version. Bump on any chart change.
-version: 0.4.1
-# Release tag v0.4.1 publishes the image as ghcr.io/<owner>/k9w:0.4.1 (no "v").
-appVersion: "0.4.1"
+version: 0.4.2
+# Release tag v0.4.2 publishes the image as ghcr.io/<owner>/k9w:0.4.2 (no "v").
+appVersion: "0.4.2"
 kubeVersion: ">=1.28.0-0"
 home: https://k9w.dev
 icon: https://k9w.dev/assets/logo.svg

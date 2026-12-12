@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-12
+
+### Changed
+
+- **Profile > Preferences & AI:** added a bottom `SaveBar` (`<s> Save`, `<d> Discard`, and changed-item jump pills) plus an unsaved-changes `LeaveDialog` (and browser unload prompt), matching the Admin console settings pages. Edits to Display timezone, Start page, Wrap long lines, Default model, and Answer language are now staged until saved or discarded.
+
 ## [0.4.1] - 2026-12-12
 
 ### Added
@@ -1640,7 +1646,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/QuanBlue/k9w/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/QuanBlue/k9w/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/QuanBlue/k9w/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/QuanBlue/k9w/compare/v0.2.0...v0.3.0

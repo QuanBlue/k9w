@@ -6,6 +6,7 @@ import { ApiError, errorText, type Features, type MeAccess } from "./api";
 import { isHelmRes } from "./helm";
 import type { Action, KeyCtx } from "./keys";
 import type { ResourceInfo } from "./resources";
+import type { DebugMsg } from "./ws/protocol";
 
 type Res = Pick<ResourceInfo, "group" | "resource"> & { scalable?: boolean };
 
@@ -83,6 +84,14 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
     case "decode":
     case "reveal":
       return f.secretReveal ? null : "revealing Secrets is disabled on this server";
+    case "debug":
+      if (!f.exec) return "debug containers need the shell feature (features.exec is false)";
+      if (!f.debug?.enabled) return "debug containers are disabled on this server (debug.enabled is false)";
+      return null;
+    case "nodeDebug":
+      if (!f.exec) return "node debug needs the shell feature (features.exec is false)";
+      if (!f.debug?.node) return "node debug is disabled on this server or requires an admin role";
+      return null;
     default:
       return null;
   }
@@ -92,7 +101,10 @@ const WRITE_ACTIONS: Action[] = ["edit", "delete", "kill", "scale", "restart", "
 
 /** Bound actions the server refuses: left out of the hints. */
 export function hiddenActions(r: Res, f: Features): Action[] {
-  return WRITE_ACTIONS.filter((a) => disabledReason(a, r, f) !== null);
+  const out = WRITE_ACTIONS.filter((a) => disabledReason(a, r, f) !== null);
+  if (isPodRes(r) && disabledReason("debug", r, f) !== null) out.push("debug");
+  if (isNodeRes(r) && disabledReason("nodeDebug", r, f) !== null) out.push("nodeDebug");
+  return out;
 }
 
 /** Whether the account only reads in ns ("" is all namespaces), as far as the
@@ -102,12 +114,15 @@ export function isViewer(access: MeAccess | undefined, ns: string): boolean {
   return access.role === "viewer" || (!access.all && ns !== "" && access.nsRoles?.[ns] === "viewer");
 }
 
-const NOT_FOR_VIEWERS: Action[] = [...WRITE_ACTIONS, "restore", "rollback", "values", "shell", "portForward"];
+const NOT_FOR_VIEWERS: Action[] = [...WRITE_ACTIONS, "restore", "rollback", "values", "shell", "portForward", "debug", "nodeDebug"];
 
-/** Actions left out of the hints for a read-only role. The keys still work: the
+/** Actions left out of the hints for a read-only or non-admin role. The keys still work: the
  * server refuses them, should the access table and the cluster disagree. */
 export function deniedActions(access: MeAccess | undefined, ns: string): Action[] {
-  return isViewer(access, ns) ? NOT_FOR_VIEWERS : [];
+  if (!access) return [];
+  if (isViewer(access, ns)) return NOT_FOR_VIEWERS;
+  if (access.role !== "cluster-admin" && !(access.role === "admin" && access.all)) return ["nodeDebug"];
+  return [];
 }
 
 /** User-facing text for a failed write. */
@@ -151,6 +166,20 @@ export function takeShell(path: string): boolean {
   const a = armedShell;
   armedShell = null;
   return a !== null && a.path === path && Date.now() - a.at <= SHELL_ARM_MS;
+}
+
+/** A debug session launched from DebugDialog, consumed once when ShellView mounts the /debug route. */
+export type DebugLaunch = Omit<DebugMsg, "id" | "cols" | "rows">;
+let armedDebug: { path: string; spec: DebugLaunch; at: number } | null = null;
+
+export function armDebug(path: string, spec: DebugLaunch) {
+  armedDebug = { path, spec, at: Date.now() };
+}
+
+export function takeDebug(path: string): DebugLaunch | null {
+  const a = armedDebug;
+  armedDebug = null;
+  return a !== null && a.path === path && Date.now() - a.at <= SHELL_ARM_MS ? a.spec : null;
 }
 
 // ---- decode ----

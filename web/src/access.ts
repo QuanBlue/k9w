@@ -236,6 +236,37 @@ export function roleLabel(me: Pick<Me, "access"> | null | undefined): string {
   return reachText(r);
 }
 
+/** Whether the account has cluster-wide admin or k9w cluster-admin access on the selected cluster. */
+export function isClusterLevelAdmin(
+  me: Partial<Pick<Me, "mode" | "access" | "superAdmin" | "groups" | "adminClusters" | "clusterId">> | null | undefined,
+): boolean {
+  if (!me) return false;
+  if (me.access) {
+    return me.access.role === "cluster-admin" || (me.access.role === "admin" && me.access.all);
+  }
+  if (me.mode !== "local") return true;
+  if (me.superAdmin ?? me.groups?.includes(ADMIN_GROUP)) return true;
+  return !!me.adminClusters?.includes(me.clusterId ?? "default");
+}
+
+/** Whether the user can start pod debug sessions (ephemeral / copy pod) in ns ("" = any/all). */
+export function canDebugPod(me: Pick<Me, "features" | "access"> | null | undefined, ns = ""): boolean {
+  if (!me?.features.exec || !me.features.debug?.enabled) return false;
+  const a = me.access;
+  if (!a) return true;
+  if (a.role === "viewer") return false;
+  if (!a.all && ns !== "" && a.nsRoles?.[ns] === "viewer") return false;
+  return true;
+}
+
+/** Whether the user can start node debug sessions on the selected cluster. */
+export function canDebugNode(
+  me: (Pick<Me, "features"> & Partial<Pick<Me, "mode" | "access" | "superAdmin" | "groups" | "adminClusters" | "clusterId">>) | null | undefined,
+): boolean {
+  if (!me?.features.exec || !me.features.debug?.node) return false;
+  return isClusterLevelAdmin(me);
+}
+
 // ---- shared identity: the ceiling ----
 
 // A cluster whose kubeconfig may not impersonate runs with a shared identity: every user calls it as

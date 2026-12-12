@@ -1,0 +1,421 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DebugFeatures } from "../api";
+import {
+  buildDebugMsg,
+  debugFormError,
+  debugImageProblem,
+  defaultTargetContainer,
+  podContainers,
+  splitCommand,
+} from "../debug";
+import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
+
+const h = vi.hoisted(() => ({
+  getObjectJson: vi.fn(),
+}));
+
+vi.mock("../api", async (orig) => ({
+  ...(await orig<typeof import("../api")>()),
+  getObjectJson: (...args: unknown[]) => h.getObjectJson(...args),
+}));
+
+import DebugDialog from "./DebugDialog";
+
+const BASE_FEATURES: DebugFeatures = {
+  enabled: true,
+  node: false,
+  images: ["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"],
+  customImages: false,
+  profiles: ["general", "baseline", "restricted", "netadmin"],
+};
+
+const byId = (root: Node, id: string): Node | undefined => {
+  const stack: Node[] = [root];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (n.props.id === id) return n;
+    for (let i = n.kids.length - 1; i >= 0; i--) stack.push(n.kids[i]!);
+  }
+  return undefined;
+};
+
+const pickSelect = (root: Node, id: string, value: string) => {
+  const btn = byId(root, id);
+  expect(btn, `Select #${id} should exist`).toBeDefined();
+  btn!.props.onClick?.({ detail: 1 });
+  const opt = findAll(root, "li").find((li) => li.props["data-value"] === value);
+  expect(opt, `Option ${value} in #${id}`).toBeDefined();
+  opt!.props.onClick?.({ preventDefault() {} });
+};
+
+const flush = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+beforeEach(() => {
+  h.getObjectJson.mockReset();
+  vi.stubGlobal("document", {
+    activeElement: null,
+    getElementById: () => null,
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  vi.stubGlobal("window", {
+    innerWidth: 1000,
+    innerHeight: 800,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("debug pure helpers", () => {
+  it("splits shell commands with quotes and escapes", () => {
+    expect(splitCommand("sh")).toEqual({ args: ["sh"] });
+    expect(splitCommand("sh -c 'echo hello world'")).toEqual({ args: ["sh", "-c", "echo hello world"] });
+    expect(splitCommand('sh -c "printf \\"a b\\""')).toEqual({ args: ["sh", "-c", 'printf "a b"'] });
+    expect(splitCommand("sleep   infinity")).toEqual({ args: ["sleep", "infinity"] });
+    expect(splitCommand("   ")).toEqual({ args: [] });
+    expect(splitCommand("sh -c 'unterminated")).toEqual({ args: [], error: "unclosed quote in command" });
+  });
+
+  it("validates OCI image references", () => {
+    expect(debugImageProblem("busybox:1.36")).toBe("");
+    expect(debugImageProblem("nicolaka/netshoot:v0.13")).toBe("");
+    expect(debugImageProblem("registry.local:5000/tools/debug:1.0@sha256:" + "a".repeat(64))).toBe("");
+    expect(debugImageProblem("localhost:5000/dbg")).toBe("");
+    expect(debugImageProblem("")).toContain("required");
+    expect(debugImageProblem("busybox 1.36")).toContain("spaces");
+    expect(debugImageProblem("a".repeat(256))).toContain("255");
+    expect(debugImageProblem("busybox:bad tag")).toContain("spaces");
+    expect(debugImageProblem("busybox:-bad")).toContain("tag");
+    expect(debugImageProblem("busybox:bad:tag")).toContain("invalid");
+    expect(debugImageProblem("busybox@sha256:short")).toContain("digest");
+    expect(debugImageProblem("/leading/slash")).toContain("invalid");
+    expect(debugImageProblem("UPPER/case")).toContain("invalid");
+  });
+
+  it("extracts pod containers and chooses default Target container", () => {
+    const pod = {
+      spec: {
+        containers: [
+          { name: "init-wait", image: "busybox" },
+          { name: "app", image: "nginx:1.27" },
+          { name: "sidecar", image: "envoy:1.30" },
+        ],
+      },
+      status: {
+        containerStatuses: [
+          { name: "init-wait", state: { waiting: { reason: "CrashLoopBackOff" } } },
+          { name: "app", state: { running: {} } },
+          { name: "sidecar", state: { running: {} } },
+        ],
+      },
+    };
+    expect(podContainers(pod)).toEqual([
+      { name: "init-wait", image: "busybox", running: false },
+      { name: "app", image: "nginx:1.27", running: true },
+      { name: "sidecar", image: "envoy:1.30", running: true },
+    ]);
+    // Defaults to first running container
+    expect(defaultTargetContainer(pod)).toBe("app");
+    // Respects preferred container (from ContainersList) when present
+    expect(defaultTargetContainer(pod, "sidecar")).toBe("sidecar");
+    // Falls back to first running when preferred does not exist
+    expect(defaultTargetContainer(pod, "eph-old")).toBe("app");
+    // Falls back to "" ("(none)") when no container is running
+    expect(defaultTargetContainer({ spec: { containers: [{ name: "app" }] }, status: { containerStatuses: [{ name: "app", state: { waiting: {} } }] } })).toBe("");
+  });
+
+  it("validates and builds DebugMsg payloads for ephemeral, copy, and node modes", () => {
+    const base = {
+      target: { kind: "pod" as const, ns: "default", name: "web-0" },
+      features: BASE_FEATURES,
+      mode: "ephemeral" as const,
+      image: "busybox:1.36",
+      profile: "general" as const,
+      targetContainer: "app",
+      command: "sh -l",
+      shareProcesses: true,
+      stripLabels: true,
+      stripProbes: true,
+      setImages: {},
+      replaceContainer: "",
+      replaceCommand: "sleep infinity",
+      attachTo: "debug" as const,
+    };
+    expect(debugFormError(base)).toBe("");
+    expect(buildDebugMsg(base)).toEqual({
+      op: "debug",
+      mode: "ephemeral",
+      ns: "default",
+      pod: "web-0",
+      image: "busybox:1.36",
+      profile: "general",
+      target: "app",
+      command: ["sh", "-l"],
+    });
+
+    // Rejects image outside allowlist when customImages is false
+    expect(debugFormError({ ...base, image: "evil/img:latest" })).toContain("allowlist");
+    // Accepts valid custom image when customImages is true
+    expect(debugFormError({ ...base, features: { ...BASE_FEATURES, customImages: true }, image: "my.reg/tools:1" })).toBe("");
+    // Rejects disallowed profile
+    expect(debugFormError({ ...base, profile: "sysadmin" })).toContain("not allowed");
+
+    // Copy mode with setImage, replaceCommand, attachTo
+    const copyMsg = buildDebugMsg({
+      ...base,
+      mode: "copy",
+      setImages: { app: "alpine:3.21", sidecar: "" },
+      replaceContainer: "app",
+      replaceCommand: "sleep infinity",
+      attachTo: "app",
+    });
+    expect(copyMsg).toEqual({
+      op: "debug",
+      mode: "copy",
+      ns: "default",
+      pod: "web-0",
+      image: "busybox:1.36",
+      profile: "general",
+      command: ["sh", "-l"],
+      copy: {
+        shareProcesses: true,
+        stripLabels: true,
+        stripProbes: true,
+        setImage: { app: "alpine:3.21" },
+        replaceCommand: { container: "app", command: ["sleep", "infinity"] },
+        attachTo: "app",
+      },
+    });
+
+    // Node mode ignores pod fields
+    const nodeMsg = buildDebugMsg({
+      ...base,
+      target: { kind: "node", name: "worker-1" },
+      mode: "node",
+      command: "sh",
+    });
+    expect(nodeMsg).toEqual({
+      op: "debug",
+      mode: "node",
+      node: "worker-1",
+      image: "busybox:1.36",
+      profile: "general",
+      command: ["sh"],
+    });
+  });
+});
+
+describe("DebugDialog", () => {
+  it("renders pod ephemeral defaults, allowlist Select, hides sysadmin unless enabled, and submits", async () => {
+    h.getObjectJson.mockResolvedValueOnce({
+      object: {
+        spec: {
+          containers: [
+            { name: "stopped", image: "app:1" },
+            { name: "web", image: "nginx:1.27" },
+          ],
+        },
+        status: {
+          containerStatuses: [
+            { name: "stopped", state: { terminated: {} } },
+            { name: "web", state: { running: {} } },
+          ],
+        },
+      },
+    });
+    const onStart = vi.fn();
+    const onClose = vi.fn();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(DebugDialog as any, {
+          target: { kind: "pod", ns: "prod", name: "api-0" },
+          features: BASE_FEATURES,
+          onStart,
+          onClose,
+        }) as any,
+      root,
+    );
+    await flush();
+
+    // Title in k9s border, ephemeral persistence note, no copy options yet
+    expect(textOf(root)).toContain("Debug pod prod/api-0");
+    expect(textOf(root)).toContain("stays in the pod until the pod is replaced");
+    expect(byId(root, "dbg-mode")?.props["data-value"]).toBe("ephemeral");
+    // Allowlist-only -> Select button, not free-text input
+    expect(byId(root, "dbg-image")?.tag).toBe("button");
+    expect(byId(root, "dbg-image")?.props["data-value"]).toBe("busybox:1.36");
+    // Default target container = first running ("web")
+    expect(byId(root, "dbg-target")?.props["data-value"]).toBe("web");
+    // Profile list does NOT contain sysadmin
+    byId(root, "dbg-profile")!.props.onClick({ detail: 1 });
+    const profVals = findAll(root, "li").map((li) => li.props["data-value"]);
+    expect(profVals).toEqual(["general", "baseline", "restricted", "netadmin"]);
+    expect(profVals).not.toContain("sysadmin");
+    // Close profile popup by picking netadmin
+    findAll(root, "li").find((li) => li.props["data-value"] === "netadmin")!.props.onClick({ preventDefault() {} });
+
+    // Submit form
+    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    expect(onStart).toHaveBeenCalledWith({
+      op: "debug",
+      mode: "ephemeral",
+      ns: "prod",
+      pod: "api-0",
+      image: "busybox:1.36",
+      profile: "netadmin",
+      target: "web",
+      command: ["sh"],
+    });
+    dispose();
+  });
+
+  it("allows free-text image Combobox when customImages is true and shows sysadmin when in profiles", async () => {
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "app", image: "distroless" }] }, status: {} } });
+    const onStart = vi.fn();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(DebugDialog as any, {
+          target: { kind: "pod", ns: "default", name: "app-0" },
+          features: { ...BASE_FEATURES, customImages: true, profiles: [...BASE_FEATURES.profiles, "sysadmin"] },
+          onStart,
+          onClose: vi.fn(),
+        }) as any,
+      root,
+    );
+    await flush();
+
+    // Free text Combobox renders an <input>
+    const imgInput = byId(root, "dbg-image")!;
+    expect(imgInput.tag).toBe("input");
+    imgInput.props.onInput({ currentTarget: { value: "registry.internal/dbg:2" } });
+
+    // Target defaults to "(none)" when no container is running
+    expect(byId(root, "dbg-target")?.props["data-value"]).toBe("");
+
+    // sysadmin profile is offered and displays privileged warning
+    pickSelect(root, "dbg-profile", "sysadmin");
+    expect(textOf(root)).toContain("privileged");
+
+    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    expect(onStart).toHaveBeenCalledWith({
+      op: "debug",
+      mode: "ephemeral",
+      ns: "default",
+      pod: "app-0",
+      image: "registry.internal/dbg:2",
+      profile: "sysadmin",
+      command: ["sh"],
+    });
+    dispose();
+  });
+
+  it("switches to Copy pod mode with shareProcesses, stripLabels, stripProbes, setImage, replaceCommand, and attachTo", async () => {
+    h.getObjectJson.mockResolvedValueOnce({
+      object: {
+        spec: {
+          containers: [
+            { name: "app", image: "myapp:1" },
+            { name: "sidecar", image: "proxy:1" },
+          ],
+        },
+        status: { containerStatuses: [{ name: "app", state: { running: {} } }] },
+      },
+    });
+    const onStart = vi.fn();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(DebugDialog as any, {
+          target: { kind: "pod", ns: "default", name: "crash-0" },
+          features: BASE_FEATURES,
+          onStart,
+          onClose: vi.fn(),
+        }) as any,
+      root,
+    );
+    await flush();
+
+    pickSelect(root, "dbg-mode", "copy");
+    expect(byId(root, "dbg-target")).toBeUndefined();
+    expect(textOf(root)).toContain("Copy options");
+    // All three checkboxes default to checked
+    expect(byId(root, "dbg-share-proc")?.props.checked).toBe(true);
+    expect(byId(root, "dbg-strip-labels")?.props.checked).toBe(true);
+    expect(byId(root, "dbg-strip-probes")?.props.checked).toBe(true);
+
+    // Uncheck stripProbes
+    byId(root, "dbg-strip-probes")!.props.onChange({ currentTarget: { checked: false } });
+    // Pick container to replace command (default command is "sleep infinity")
+    pickSelect(root, "dbg-replace-c", "app");
+    expect(byId(root, "dbg-replace-cmd")?.props.value).toBe("sleep infinity");
+    pickSelect(root, "dbg-attach", "app");
+    // Set image override for sidecar
+    pickSelect(root, "dbg-img-sidecar", "alpine:3.21");
+
+    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    expect(onStart).toHaveBeenCalledWith({
+      op: "debug",
+      mode: "copy",
+      ns: "default",
+      pod: "crash-0",
+      image: "busybox:1.36",
+      profile: "general",
+      command: ["sh"],
+      copy: {
+        shareProcesses: true,
+        stripLabels: true,
+        stripProbes: false,
+        setImage: { sidecar: "alpine:3.21" },
+        replaceCommand: { container: "app", command: ["sleep", "infinity"] },
+        attachTo: "app",
+      },
+    });
+    dispose();
+  });
+
+  it("renders Node-only mode for node targets and closes on Cancel", () => {
+    const onStart = vi.fn();
+    const onClose = vi.fn();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(DebugDialog as any, {
+          target: { kind: "node", name: "node-a" },
+          features: { ...BASE_FEATURES, node: true },
+          onStart,
+          onClose,
+        }) as any,
+      root,
+    );
+
+    expect(h.getObjectJson).not.toHaveBeenCalled();
+    expect(textOf(root)).toContain("Debug node node-a");
+    expect(byId(root, "dbg-mode")).toBeUndefined();
+    expect(textOf(root)).toContain("Node (host namespaces + /host)");
+    expect(byId(root, "dbg-target")).toBeUndefined();
+
+    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    expect(onStart).toHaveBeenCalledWith({
+      op: "debug",
+      mode: "node",
+      node: "node-a",
+      image: "busybox:1.36",
+      profile: "general",
+      command: ["sh"],
+    });
+
+    const cancel = findAll(root, "button").find((b) => textOf(b).includes("Cancel"))!;
+    cancel.props.onClick();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+});

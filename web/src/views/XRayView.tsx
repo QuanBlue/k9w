@@ -166,7 +166,7 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       helpTitle: "XRay",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
-      hidden: ["wide", "sortName", "sortAge", "sortStatus", "sortReady", "sortRestarts"],
+      hidden: ["wide", "sortName", "sortAge", "sortStatus", "sortReady", "sortRestarts", "debug"],
     });
   });
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Features } from "./api";
 import { bindingFor, bindingsFor, type KeyCtx } from "./keys";
-import { deniedActions, isViewer, armReveal, armShell, decodeSecret, disabledReason, hiddenActions, SHELL_ARM_MS, takeReveal, takeShell, writeCtxs, writeErrorText } from "./writes";
+import { armDebug, deniedActions, isViewer, armReveal, armShell, decodeSecret, disabledReason, hiddenActions, SHELL_ARM_MS, takeDebug, takeReveal, takeShell, writeCtxs, writeErrorText } from "./writes";
 
 const ro: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false };
 const rw: Features = { ...ro, readOnly: false };
@@ -114,6 +114,20 @@ describe("server flags", () => {
     expect(hiddenActions(secrets, all)).toEqual([]);
     expect(disabledReason("decode", secrets, { ...ro, secretReveal: true })).toBeNull();
   });
+  it("gates debug and nodeDebug on exec and debug flags", () => {
+    const dbg = { enabled: true, node: true, images: ["busybox:1.36"], customImages: false, profiles: ["general" as const] };
+    expect(disabledReason("debug", pods, { ...all, exec: false, debug: dbg })).toContain("features.exec is false");
+    expect(disabledReason("debug", pods, { ...all, exec: true, debug: { ...dbg, enabled: false } })).toContain("debug.enabled is false");
+    expect(disabledReason("debug", pods, { ...all, exec: true, debug: dbg })).toBeNull();
+    expect(hiddenActions(pods, { ...all, exec: true })).toContain("debug");
+    expect(hiddenActions(pods, { ...all, exec: true, debug: dbg })).not.toContain("debug");
+
+    expect(disabledReason("nodeDebug", nodes, { ...all, exec: false, debug: dbg })).toContain("features.exec is false");
+    expect(disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: { ...dbg, node: false } })).toContain("node debug");
+    expect(disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: dbg })).toBeNull();
+    expect(hiddenActions(nodes, { ...all, exec: true, debug: { ...dbg, node: false } })).toContain("nodeDebug");
+    expect(hiddenActions(nodes, { ...all, exec: true, debug: dbg })).not.toContain("nodeDebug");
+  });
 });
 
 describe("error texts", () => {
@@ -177,11 +191,32 @@ describe("armShell", () => {
   });
 });
 
+describe("armDebug", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is consumed once for the matching route and expires like armShell", () => {
+    vi.useFakeTimers();
+    const spec = { op: "debug" as const, mode: "ephemeral" as const, ns: "default", pod: "web-0", image: "busybox:1.36", profile: "general" as const };
+    armDebug("/ns/default/pods/web-0/debug", spec);
+    expect(takeDebug("/ns/default/pods/other/debug")).toBeNull();
+    armDebug("/ns/default/pods/web-0/debug", spec);
+    expect(takeDebug("/ns/default/pods/web-0/debug")).toEqual(spec);
+    expect(takeDebug("/ns/default/pods/web-0/debug")).toBeNull();
+
+    armDebug("/ns/default/pods/web-0/debug", spec);
+    vi.advanceTimersByTime(SHELL_ARM_MS + 1);
+    expect(takeDebug("/ns/default/pods/web-0/debug")).toBeNull();
+  });
+});
+
 describe("deniedActions", () => {
-  const access = (role: "viewer" | "editor", all = true, nsRoles?: Record<string, "viewer" | "editor">) => ({ role, all, namespaces: [], nsRoles });
-  it("hides writes and shells from a viewer", () => {
-    for (const a of ["edit", "delete", "kill", "shell", "portForward", "scale"]) expect(deniedActions(access("viewer"), "")).toContain(a);
-    expect(deniedActions(access("editor"), "a")).toEqual([]);
+  const access = (role: "viewer" | "editor" | "admin" | "cluster-admin", all = true, nsRoles?: Record<string, "viewer" | "editor">) => ({ role, all, namespaces: [], nsRoles });
+  it("hides writes, shells, and debug from a viewer; hides nodeDebug from non-cluster-admins", () => {
+    for (const a of ["edit", "delete", "kill", "shell", "portForward", "scale", "debug", "nodeDebug"]) expect(deniedActions(access("viewer"), "")).toContain(a);
+    expect(deniedActions(access("editor"), "a")).toEqual(["nodeDebug"]);
+    expect(deniedActions(access("admin", false), "a")).toEqual(["nodeDebug"]);
+    expect(deniedActions(access("admin", true), "a")).toEqual([]);
+    expect(deniedActions(access("cluster-admin", true), "a")).toEqual([]);
     expect(deniedActions(undefined, "a")).toEqual([]);
   });
   it("follows the role of a namespace", () => {

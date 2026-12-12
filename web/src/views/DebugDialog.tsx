@@ -1,0 +1,340 @@
+// Debug containers dialog (Shift-d on pods, containers, and nodes; ADR 0027).
+// Lazy-loaded chunk using the shared k9s Modal overlay and themed controls.
+
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { getObjectJson, objectPath, type DebugFeatures, type DebugProfile } from "../api";
+import { Check } from "../components/Check";
+import { Modal } from "../components/Dialogs";
+import { Hints } from "../components/MenuBox";
+import { Combobox, Select } from "../components/Select";
+import type { PodLike } from "../containers";
+import {
+  buildDebugMsg,
+  debugFormError,
+  defaultTargetContainer,
+  podContainers,
+  type DebugTarget,
+  type PodContainerInfo,
+} from "../debug";
+import type { DebugMode } from "../ws/protocol";
+import type { DebugLaunch } from "../writes";
+import "./debug.css";
+
+export type { DebugTarget };
+
+export interface DebugDialogProps {
+  target: DebugTarget;
+  features: DebugFeatures;
+  onStart: (msg: DebugLaunch) => void;
+  onClose: () => void;
+}
+
+const FORM_HINTS = [
+  ["tab", "next"],
+  ["enter", "ok"],
+  ["esc", "cancel"],
+] as const;
+
+const MODE_OPTIONS = [
+  { value: "ephemeral", label: "Ephemeral container" },
+  { value: "copy", label: "Copy pod" },
+] as const;
+
+export default function DebugDialog(props: DebugDialogProps): JSX.Element {
+  const isNode = props.target.kind === "node";
+  const defaultProfile = (): DebugProfile =>
+    props.features.profiles.includes("general") ? "general" : (props.features.profiles[0] ?? "general");
+
+  const [mode, setMode] = createSignal<DebugMode>(isNode ? "node" : "ephemeral");
+  const [image, setImage] = createSignal(props.features.images[0] ?? "");
+  const [profile, setProfile] = createSignal<DebugProfile>(defaultProfile());
+  const [command, setCommand] = createSignal("sh");
+
+  // Pod container inspection for Target container (ephemeral) and Copy options.
+  const [containers, setContainers] = createSignal<PodContainerInfo[] | null>(isNode ? [] : null);
+  const [targetContainer, setTargetContainer] = createSignal(props.target.container ?? "");
+  const [targetTouched, setTargetTouched] = createSignal(false);
+
+  // Copy pod options.
+  const [shareProcesses, setShareProcesses] = createSignal(true);
+  const [stripLabels, setStripLabels] = createSignal(true);
+  const [stripProbes, setStripProbes] = createSignal(true);
+  const [setImages, setSetImages] = createSignal<Record<string, string>>({});
+  const [replaceContainer, setReplaceContainer] = createSignal("");
+  const [replaceCommand, setReplaceCommand] = createSignal("sleep infinity");
+  const [attachTo, setAttachTo] = createSignal<"debug" | string>("debug");
+
+  let firstFocus: HTMLElement | undefined;
+  let alive = true;
+  onCleanup(() => (alive = false));
+
+  onMount(() => {
+    firstFocus?.focus();
+    if (isNode) return;
+    getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, props.target.ns ?? "", props.target.name)).then(
+      ({ object }) => {
+        if (!alive) return;
+        setContainers(podContainers(object));
+        if (!targetTouched()) setTargetContainer(defaultTargetContainer(object, props.target.container));
+      },
+      () => {
+        if (!alive) return;
+        setContainers([]);
+      },
+    );
+  });
+
+  const formState = () => ({
+    target: props.target,
+    features: props.features,
+    mode: isNode ? ("node" as const) : mode(),
+    image: image(),
+    profile: profile(),
+    targetContainer: targetContainer(),
+    command: command(),
+    shareProcesses: shareProcesses(),
+    stripLabels: stripLabels(),
+    stripProbes: stripProbes(),
+    setImages: setImages(),
+    replaceContainer: replaceContainer(),
+    replaceCommand: replaceCommand(),
+    attachTo: attachTo(),
+  });
+
+  const problem = () => debugFormError(formState());
+
+  const title = () =>
+    isNode
+      ? `Debug node ${props.target.name}`
+      : `Debug pod ${props.target.ns ? props.target.ns + "/" : ""}${props.target.name}`;
+
+  const targetOptions = () => [
+    ...(containers() ?? []).map((c) => ({
+      value: c.name,
+      label: c.name,
+      note: c.running ? "running" : undefined,
+    })),
+    { value: "", label: "(none)" },
+  ];
+
+  const replaceContainerOptions = () => [
+    { value: "", label: "(none)" },
+    ...(containers() ?? []).map((c) => ({ value: c.name, label: c.name })),
+  ];
+
+  const attachOptions = () => {
+    const rep = replaceContainer();
+    const opts = [{ value: "debug", label: "Debug container" }];
+    if (rep) opts.push({ value: rep, label: `Container: ${rep}` });
+    return opts;
+  };
+
+  function submit(e: Event) {
+    e.preventDefault();
+    if (problem()) return;
+    props.onStart(buildDebugMsg(formState()));
+  }
+
+  return (
+    <Modal title={title()} class="dbg-dialog" danger={isNode} onCancel={props.onClose} foot={<Hints items={FORM_HINTS} />}>
+      <form class="auth-form dbg-form" onSubmit={submit}>
+        <div class="dbg-fields">
+          <label for={isNode ? undefined : "dbg-mode"}>Mode:</label>
+          <Show
+            when={!isNode}
+            fallback={<span class="dbg-static" data-dbg-mode="node">Node (host namespaces + /host)</span>}
+          >
+            <Select
+              id="dbg-mode"
+              buttonRef={(el) => (firstFocus = el)}
+              value={mode()}
+              options={MODE_OPTIONS}
+              onChange={(v) => setMode(v as DebugMode)}
+            />
+          </Show>
+
+          <label for="dbg-image">Image:</label>
+          <Show
+            when={props.features.customImages}
+            fallback={
+              <Show
+                when={props.features.images.length > 0}
+                fallback={<span class="confirm-warn">No debug images configured</span>}
+              >
+                <Select
+                  id="dbg-image"
+                  buttonRef={(el) => {
+                    if (isNode) firstFocus = el;
+                  }}
+                  value={image()}
+                  options={props.features.images}
+                  onChange={setImage}
+                />
+              </Show>
+            }
+          >
+            <Combobox
+              id="dbg-image"
+              caret
+              placeholder="e.g. busybox:1.36"
+              value={image()}
+              options={props.features.images}
+              onInput={setImage}
+              onPick={setImage}
+            />
+          </Show>
+
+          <label for="dbg-profile">Profile:</label>
+          <Select
+            id="dbg-profile"
+            value={profile()}
+            options={props.features.profiles}
+            onChange={(v) => setProfile(v as DebugProfile)}
+          />
+
+          <Show when={!isNode && mode() === "ephemeral"}>
+            <label for="dbg-target">Target container:</label>
+            <Show when={containers() !== null} fallback={<span class="dbg-note">reading pod containers…</span>}>
+              <Select
+                id="dbg-target"
+                value={targetContainer()}
+                options={targetOptions()}
+                onChange={(v) => {
+                  setTargetTouched(true);
+                  setTargetContainer(v);
+                }}
+              />
+            </Show>
+          </Show>
+
+          <label for="dbg-command">Command:</label>
+          <input
+            id="dbg-command"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            placeholder="sh"
+            value={command()}
+            onInput={(e) => setCommand(e.currentTarget.value)}
+          />
+        </div>
+
+        <Show when={!isNode && mode() === "copy"}>
+          <div class="dbg-section" data-dbg-copy="">
+            <h3 class="dbg-section-title">Copy options</h3>
+            <div class="dbg-checks">
+              <Check id="dbg-share-proc" class="dbg-check" checked={shareProcesses()} onChange={setShareProcesses}>
+                Share processes
+              </Check>
+              <Check id="dbg-strip-labels" class="dbg-check" checked={stripLabels()} onChange={setStripLabels}>
+                Strip labels (detach from Services and controllers)
+              </Check>
+              <Check id="dbg-strip-probes" class="dbg-check" checked={stripProbes()} onChange={setStripProbes}>
+                Strip probes (liveness, readiness, startup)
+              </Check>
+            </div>
+
+            <Show when={(containers()?.length ?? 0) > 0}>
+              <div class="dbg-fields dbg-sub">
+                <label for="dbg-replace-c">Replace command:</label>
+                <Select
+                  id="dbg-replace-c"
+                  value={replaceContainer()}
+                  options={replaceContainerOptions()}
+                  onChange={(v) => {
+                    setReplaceContainer(v);
+                    if (!v || (attachTo() !== "debug" && attachTo() !== v)) setAttachTo("debug");
+                  }}
+                />
+
+                <Show when={replaceContainer() !== ""}>
+                  <label for="dbg-replace-cmd">Container command:</label>
+                  <input
+                    id="dbg-replace-cmd"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    placeholder="sleep infinity"
+                    value={replaceCommand()}
+                    onInput={(e) => setReplaceCommand(e.currentTarget.value)}
+                  />
+
+                  <label for="dbg-attach">Attach to:</label>
+                  <Select
+                    id="dbg-attach"
+                    value={attachTo()}
+                    options={attachOptions()}
+                    onChange={setAttachTo}
+                  />
+                </Show>
+              </div>
+
+              <div class="dbg-sub">
+                <h4 class="dbg-section-title">Set image per container</h4>
+                <div class="dbg-fields">
+                  <For each={containers() ?? []}>
+                    {(c) => (
+                      <>
+                        <label for={`dbg-img-${c.name}`}>{c.name}:</label>
+                        <Show
+                          when={props.features.customImages}
+                          fallback={
+                            <Select
+                              id={`dbg-img-${c.name}`}
+                              value={setImages()[c.name] ?? ""}
+                              options={[
+                                { value: "", label: `(keep ${c.image || "current"})` },
+                                ...props.features.images.map((img) => ({ value: img, label: img })),
+                              ]}
+                              onChange={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
+                            />
+                          }
+                        >
+                          <Combobox
+                            id={`dbg-img-${c.name}`}
+                            caret
+                            placeholder={c.image ? `keep ${c.image}` : "keep current"}
+                            value={setImages()[c.name] ?? ""}
+                            options={props.features.images}
+                            onInput={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
+                            onPick={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
+                          />
+                        </Show>
+                      </>
+                    )}
+                  </For>
+                </div>
+              </div>
+            </Show>
+          </div>
+        </Show>
+
+        <Show when={!isNode && mode() === "ephemeral"}>
+          <p class="dbg-note">The ephemeral container stays in the pod until the pod is replaced.</p>
+        </Show>
+        <Show when={isNode}>
+          <p class="confirm-warn">Node debug creates a pod on the node with host namespaces and / mounted at /host. It is deleted when the session ends.</p>
+        </Show>
+        <Show when={profile() === "sysadmin"}>
+          <p class="confirm-warn">The sysadmin profile runs the debug container privileged.</p>
+        </Show>
+        <Show when={problem()}>
+          {(err) => (
+            <p class="confirm-warn" role="alert">
+              {err()}
+            </p>
+          )}
+        </Show>
+
+        <div class="row">
+          <button type="submit" class="btn" classList={{ "btn-danger": isNode, "btn-save": !isNode }} disabled={problem() !== ""}>
+            &lt;OK&gt;
+          </button>
+          <button type="button" class="btn btn-dim" onClick={() => props.onClose()}>
+            &lt;Cancel&gt;
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

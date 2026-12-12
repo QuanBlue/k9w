@@ -1,33 +1,40 @@
 // Shell view: xterm.js (lazy chunk) over the binary frame layout (B.4).
 
-import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { errorText, getObjectJson, objectPath } from "../api";
 import { requestStepUp } from "../auth/stepup";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
-import { shellErrorText } from "../ws/errors";
+import { debugCleanupText, debugErrorText, shellErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
 import { displayKey, keyName, SHELL_EXIT, type Binding } from "../keys";
 import { formatRoute, type Route } from "../router";
 import type { Term } from "../term/xterm";
 import { activeTheme } from "../theme";
-import type { StreamFrame } from "../ws/protocol";
+import type { DebugCleanup, StreamFrame } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
-import { armShell, takeShell } from "../writes";
+import { armShell, disabledReason, takeDebug, takeShell, type DebugLaunch } from "../writes";
 import { useEnv, wireNs } from "./env";
 
 /** Same as k9s: bash when the image has it, sh otherwise. */
 export const SHELL_COMMAND = ["/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"];
 
-type Phase = "disabled" | "resolving" | "pick" | "confirm" | "loading" | "running" | "stepup" | "ended";
+type Phase = "disabled" | "resolving" | "pick" | "confirm" | "loading" | "starting" | "running" | "stepup" | "ended";
 
 export function ShellView(props: { route: Route }): JSX.Element {
   const env = useEnv();
+  const isDebug = () => props.route.view === "debug";
   let host!: HTMLDivElement;
   let frameEl: HTMLElement | undefined;
   const [phase, setPhase] = createSignal<Phase>("resolving");
   const [endText, setEndText] = createSignal("");
+  const [endLevel, setEndLevel] = createSignal<"info" | "warn" | "err">("err");
+  const [cleanupText, setCleanupText] = createSignal("");
+  const [disabledText, setDisabledText] = createSignal("Shell is disabled on this server (features.exec is false). No request was sent. Esc to go back.");
+  const [debugSpec, setDebugSpec] = createSignal<DebugLaunch | null>(null);
+  const [statusLines, setStatusLines] = createSignal<string[]>([]);
+  const [readyTarget, setReadyTarget] = createSignal<{ ns: string; pod: string; container: string } | null>(null);
   const [items, setItems] = createSignal<PickItem[]>([]);
   const [container, setContainer] = createSignal(props.route.container ?? "");
   const ns = () => wireNs(props.route.ns);
@@ -49,9 +56,18 @@ export function ShellView(props: { route: Route }): JSX.Element {
     term = undefined;
   });
 
+  function leave() {
+    if (isDebug() && debugSpec()?.mode === "ephemeral") {
+      env.flash("debug session closed: the ephemeral container stays in the pod until the pod is replaced", "info");
+    }
+    env.back();
+  }
+
   function ended(text: string, code?: number) {
     handle = undefined;
     setEndText(text);
+    setEndLevel(code === 0 ? "info" : "err");
+    setCleanupText("");
     setPhase("ended");
     if (term) {
       term.term.options.disableStdin = true;
@@ -64,12 +80,44 @@ export function ShellView(props: { route: Route }): JSX.Element {
     env.back();
   }
 
+  /** Debug sessions stay on an end screen so the user sees what happened to the pod or ephemeral container. */
+  function endDebug(text: string, level: "info" | "warn" | "err", cleanup?: DebugCleanup) {
+    handle = undefined;
+    setEndText(text);
+    setEndLevel(level);
+    setCleanupText(debugCleanupText(cleanup));
+    setPhase("ended");
+    if (term) {
+      term.term.options.disableStdin = true;
+      term.term.blur();
+    }
+    queueMicrotask(() => frameEl?.focus({ preventScroll: true }));
+  }
+
   function onFrame(f: StreamFrame) {
     if (!alive) return;
+    if (f.t === "debugStatus") {
+      setStatusLines((lines) => [...lines, f.text]);
+      return;
+    }
+    if (f.t === "debugReady") {
+      setReadyTarget({ ns: f.ns, pod: f.pod, container: f.container });
+      setPhase("running");
+      if (term) {
+        term.term.options.disableStdin = false;
+        term.fit();
+        term.term.focus();
+      }
+      return;
+    }
     // The shell exited (exit, Ctrl-d), whatever its status: go straight back,
     // like k9s. A non-zero status is usually the last command's (e.g. 130
-    // after Ctrl-c), not a failure of the session.
+    // after Ctrl-c), not a failure of the session. Debug sessions stay on the
+    // end screen so cleanup status (deleted/kept/failed/ephemeral) is visible.
     if (f.t === "exit") {
+      if (isDebug()) {
+        return endDebug(`Debug session ended (exit ${f.code}).`, f.cleanup === "failed" ? "warn" : "info", f.cleanup);
+      }
       handle = undefined;
       return env.back();
     }
@@ -80,9 +128,13 @@ export function ShellView(props: { route: Route }): JSX.Element {
       void requestStepUp().then((ok) => {
         if (!alive) return;
         if (ok) open();
+        else if (isDebug()) endDebug(debugErrorText(f.code, f.message, f.reason), "err", f.cleanup);
         else ended("shell needs a recent two-factor verification (step-up cancelled)");
       });
       return;
+    }
+    if (isDebug()) {
+      return endDebug(debugErrorText(f.code, f.message, f.reason), "err", f.cleanup);
     }
     if (f.reason === "feature_disabled") return ended("shell is disabled on this server (features.exec is false)");
     if (f.reason === "disconnected") return ended("session ended: connection to the server was lost");
@@ -99,6 +151,19 @@ export function ShellView(props: { route: Route }): JSX.Element {
   function open() {
     const t = term!;
     t.fit();
+    const dbg = debugSpec();
+    if (isDebug() && dbg) {
+      setStatusLines([]);
+      setReadyTarget(null);
+      setCleanupText("");
+      setPhase("starting");
+      t.term.options.disableStdin = true;
+      handle = env.ws.openStream(
+        { ...dbg, cols: t.term.cols, rows: t.term.rows },
+        { onFrame, onData: (b) => term?.term.write(b), onReconnect: () => null },
+      );
+      return;
+    }
     setPhase("running");
     t.term.options.disableStdin = false;
     handle = env.ws.openStream(
@@ -114,7 +179,8 @@ export function ShellView(props: { route: Route }): JSX.Element {
     try {
       mod = await import("../term/xterm");
     } catch (e) {
-      return ended(`cannot load the terminal: ${errorText(e)}`);
+      const msg = `cannot load the terminal: ${errorText(e)}`;
+      return isDebug() ? endDebug(msg, "err") : ended(msg);
     }
     if (!alive) return;
     term = mod.createTerm(host);
@@ -123,7 +189,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
     t.attachCustomKeyEventHandler((e) => {
       if (keyName(e) !== SHELL_EXIT) return true;
       e.preventDefault();
-      if (e.type === "keydown") env.back();
+      if (e.type === "keydown") leave();
       return false;
     });
     t.onData((d) => handle?.sendData(d));
@@ -141,12 +207,42 @@ export function ShellView(props: { route: Route }): JSX.Element {
     on(
       () => formatRoute(props.route),
       (path) => {
+        if (isDebug()) {
+          const spec = takeDebug(path);
+          if (!spec) {
+            setPhase("disabled");
+            setDisabledText("Start a debug session from a pod or node with Shift-d. No request was sent. Esc to go back.");
+            env.flash("start a debug session from a pod or node with Shift-d", "warn");
+            env.back();
+            return;
+          }
+          const off = disabledReason(
+            spec.mode === "node" ? "nodeDebug" : "debug",
+            { group: "", resource: spec.mode === "node" ? "nodes" : "pods" },
+            env.me.features,
+          );
+          if (off) {
+            setPhase("disabled");
+            setDisabledText(`${off}. No request was sent. Esc to go back.`);
+            env.flash(off, "err");
+            env.back();
+            return;
+          }
+          setDebugSpec(spec);
+          setStatusLines([]);
+          setReadyTarget(null);
+          setCleanupText("");
+          void begin();
+          return;
+        }
+        setDebugSpec(null);
         // A deep link, reload or history step was not armed and asks first.
         const asked = takeShell(path);
         const start = () => (asked ? void begin() : setPhase("confirm"));
         if (!env.me.features.exec) {
           // A deep link with the shell off: back, with the reason in the status line.
           setPhase("disabled");
+          setDisabledText("Shell is disabled on this server (features.exec is false). No request was sent. Esc to go back.");
           env.flash("shell is disabled on this server (features.exec is false)", "err");
           env.back();
           return;
@@ -178,7 +274,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
   createEffect(on(activeTheme, () => term?.retheme(), { defer: true }));
 
   function act(b: Binding) {
-    if (b.action === "leave") return env.back();
+    if (b.action === "leave") return leave();
     if (b.action !== "escape") return;
     // Focus is outside the terminal (a mouse click): Esc brings it back rather than leaving.
     if (phase() === "running" && term) return term.term.focus();
@@ -188,29 +284,66 @@ export function ShellView(props: { route: Route }): JSX.Element {
     const p = phase();
     env.setView({
       ctxs: p === "ended" || p === "disabled" ? ["global", "ended"] : ["global", "shell"],
-      helpTitle: "Shell",
+      helpTitle: isDebug() ? "Debug" : "Shell",
       act,
     });
     if (p === "disabled") queueMicrotask(() => frameEl?.focus({ preventScroll: true }));
   });
 
   const scope = () => `${ns() ? ns() + "/" : ""}${pod()}${container() ? ":" + container() : ""}`;
+  const frameTitle = () => {
+    const count = phase() === "running" ? "live" : phase();
+    const hint = phase() === "ended" || phase() === "disabled" ? undefined : `<${displayKey(SHELL_EXIT)}> close`;
+    if (!isDebug()) return { name: "Shell", scope: scope(), count, hint };
+    const r = readyTarget();
+    if (r) return { name: `debug ${r.pod}/${r.container}`, scope: r.ns || undefined, count, hint };
+    const spec = debugSpec();
+    const targetName = spec?.mode === "node" ? `node/${spec.node ?? pod()}` : pod();
+    return { name: `debug ${targetName}`, scope: spec?.mode === "node" ? undefined : ns() || undefined, count, hint };
+  };
+  const showBanner = () =>
+    isDebug()
+      ? readyTarget() !== null && (phase() === "running" || phase() === "ended")
+      : phase() === "running" || phase() === "ended";
 
   return (
-    <Frame title={{ name: "Shell", scope: scope(), count: phase() === "running" ? "live" : phase(), hint: phase() === "ended" || phase() === "disabled" ? undefined : `<${displayKey(SHELL_EXIT)}> close` }}>
+    <Frame title={frameTitle()}>
       <Show when={phase() === "disabled"}>
-        <Banner level="err">Shell is disabled on this server (features.exec is false). No request was sent. Esc to go back.</Banner>
+        <Banner level="err">{disabledText()}</Banner>
       </Show>
       <Show when={phase() === "loading" || phase() === "resolving"}>
-        <Banner level="info">Starting shell…</Banner>
+        <Banner level="info">{isDebug() ? "Starting debug session…" : "Starting shell…"}</Banner>
+      </Show>
+      <Show when={isDebug() && phase() === "starting"}>
+        <div class="debug-status" role="status" data-debug-status="">
+          <For each={statusLines()} fallback={<div class="debug-status-line">Starting debug session…</div>}>
+            {(line) => <div class="debug-status-line">{line}</div>}
+          </For>
+        </div>
       </Show>
       <Show when={phase() === "stepup"}>
-        <Banner level="warn">The shell needs a recent two-factor verification.</Banner>
+        <Banner level="warn">{isDebug() ? "The debug session needs a recent two-factor verification." : "The shell needs a recent two-factor verification."}</Banner>
       </Show>
       <Show when={phase() === "ended"}>
-        <Banner level="err">{endText()} · press Esc or Enter to go back</Banner>
+        <Banner level={isDebug() ? endLevel() : "err"}>
+          {endText()}
+          <Show when={cleanupText()}>{" "}{cleanupText()}</Show>
+          {" · press Esc or Enter to go back"}
+          <Show when={isDebug()}>
+            {" "}
+            <button
+              type="button"
+              class="btn banner-jump"
+              tabindex="-1"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => env.back()}
+            >
+              &lt;Back&gt;
+            </button>
+          </Show>
+        </Banner>
       </Show>
-      <Show when={phase() === "pick"}>
+      <Show when={!isDebug() && phase() === "pick"}>
         <Picker
           title={`Containers(${pod()})`}
           items={items()}
@@ -222,7 +355,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
           onCancel={() => env.back()}
         />
       </Show>
-      <Show when={phase() === "confirm"}>
+      <Show when={!isDebug() && phase() === "confirm"}>
         <ConfirmDialog
           title="Shell"
           danger
@@ -241,14 +374,28 @@ export function ShellView(props: { route: Route }): JSX.Element {
         />
       </Show>
       {/* As k9s: one bar over the terminal naming the pod and the container. */}
-      <Show when={phase() === "running" || phase() === "ended"}>
+      <Show when={showBanner()}>
         <div class="shell-banner" data-shell-banner>
-          {"<<K9w-Shell>>"} Pod: {ns()}/{pod()} | Container: {container() || "(default)"}
+          <Show
+            when={isDebug() && readyTarget()}
+            fallback={<>{"<<K9w-Shell>>"} Pod: {ns()}/{pod()} | Container: {container() || "(default)"}</>}
+          >
+            {(r) => (
+              <>
+                {"<<K9w-Debug>>"} Pod: {r().ns ? `${r().ns}/` : ""}{r().pod} | Container: {r().container}
+              </>
+            )}
+          </Show>
         </div>
       </Show>
-      <div ref={host} class="term-host" classList={{ ended: phase() === "ended" }} aria-label={`Shell in ${scope()}`} />
-      <div tabindex="-1" class="sr-only" ref={(e) => (frameEl = e)} aria-label="shell status">
-        {endText()}
+      <div
+        ref={host}
+        class="term-host"
+        classList={{ ended: phase() === "ended" }}
+        aria-label={isDebug() ? frameTitle().name : `Shell in ${scope()}`}
+      />
+      <div tabindex="-1" class="sr-only" ref={(e) => (frameEl = e)} aria-label={isDebug() ? "debug status" : "shell status"}>
+        {endText()} {cleanupText()}
       </div>
     </Frame>
   );

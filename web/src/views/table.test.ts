@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   actionDlgProps: null as any,
   bulkDlgProps: null as any,
   fwdDlgProps: null as any,
+  debugDlgProps: null as any,
   lazyLoaders: [] as { loader: () => Promise<unknown>; onCancel: (p: any) => void }[],
 }));
 
@@ -95,6 +96,10 @@ vi.mock("../components/Lazy", () => ({
       } else if (label.includes("port forward")) {
         h.fwdDlgProps = p;
         void p.target;
+      } else if (label.includes("debug")) {
+        h.debugDlgProps = p;
+        void p.target;
+        void p.features;
       } else {
         h.actionDlgProps = p;
         void p.kind;
@@ -129,7 +134,7 @@ const helmRes: ResourceInfo = {
   verbs: ["get", "list"],
 };
 
-function makeEnv(url = "/ns/default/pods", features: Record<string, boolean> = { exec: true, edit: true, delete: true, portForward: true, secretReveal: true, scale: true, restart: true, nodeOps: true, cronOps: true }) {
+function makeEnv(url = "/ns/default/pods", features: Record<string, unknown> = { exec: true, edit: true, delete: true, portForward: true, secretReveal: true, scale: true, restart: true, nodeOps: true, cronOps: true }) {
   const [path, query] = url.split("?");
   const history = { state: null, pushState() {}, replaceState() {}, back() {}, go() {} };
   const router = createRouter(history, path!, query ? "?" + query : "");
@@ -1200,5 +1205,134 @@ describe("TableFrame controls", () => {
     clr.props.onClick();
     expect(t.view().filter!.value()).toBe("");
     dispose();
+  });
+});
+
+describe("Debug action wiring (pods, containers, nodes)", () => {
+  const dbgFeatures = {
+    enabled: true,
+    node: true,
+    images: ["busybox:1.36"],
+    customImages: false,
+    profiles: ["general" as const],
+  };
+
+  it("opens DebugDialog from pods list and launches /debug route, and hides/flashes when disabled", () => {
+    const pod = reg.byGroupResource("", "pods")!;
+    // Disabled: hidden includes "debug", pressing debug flashes error
+    const tOff = makeEnv("/ns/default/pods", { exec: true });
+    const rootOff = createNode("root");
+    const dOff = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: tOff.env,
+          get children() {
+            return createComponent(ResourceList as any, { route: tOff.router.route(), res: pod });
+          },
+        }) as any,
+      rootOff,
+    );
+    tOff.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tOff.frame({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "default", name: "web-0", cells: ["web-0"] }] });
+    expect(tOff.view().hidden).toContain("debug");
+    tOff.view().act({ action: "debug" } as Binding, {} as KeyboardEvent);
+    expect(tOff.flash).toHaveBeenCalledWith(expect.stringContaining("debug.enabled is false"), "err");
+    dOff();
+
+    // Enabled: opens DebugDialog and navigates to /debug on start
+    h.debugDlgProps = null;
+    const tOn = makeEnv("/ns/default/pods", { exec: true, debug: dbgFeatures });
+    const rootOn = createNode("root");
+    const dOn = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: tOn.env,
+          get children() {
+            return createComponent(ResourceList as any, { route: tOn.router.route(), res: pod });
+          },
+        }) as any,
+      rootOn,
+    );
+    tOn.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tOn.frame({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "default", name: "web-0", cells: ["web-0"] }] });
+    expect(tOn.view().hidden).not.toContain("debug");
+    tOn.view().act({ action: "debug" } as Binding, {} as KeyboardEvent);
+    expect(h.debugDlgProps?.target).toEqual({ kind: "pod", ns: "default", name: "web-0" });
+    h.debugDlgProps.onStart({ op: "debug", mode: "ephemeral", ns: "default", pod: "web-0", image: "busybox:1.36", profile: "general" });
+    expect(tOn.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "debug" }, { child: true });
+    dOn();
+  });
+
+  it("opens DebugDialog from ContainersList with pre-selected container", async () => {
+    h.debugDlgProps = null;
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "app" }] } } });
+    const t = makeEnv("/ns/default/pods/web-0/containers", { exec: true, debug: dbgFeatures });
+    const initialRoute = t.router.route();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t.env,
+          get children() {
+            return createComponent(ContainersList as any, { route: initialRoute });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.view().hidden).not.toContain("debug");
+    t.view().act({ action: "debug" } as Binding, {} as KeyboardEvent);
+    expect(h.debugDlgProps?.target).toEqual({ kind: "pod", ns: "default", name: "web-0", container: "app" });
+    h.debugDlgProps.onStart({ op: "debug", mode: "ephemeral", ns: "default", pod: "web-0", image: "busybox:1.36", profile: "general", target: "app" });
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "debug" }, { child: true });
+    dispose();
+  });
+
+  it("opens DebugDialog from nodes list only when node debug is enabled and user is cluster-level admin", () => {
+    const node = reg.byGroupResource("", "nodes")!;
+    h.debugDlgProps = null;
+    const tEditor = makeEnv("/ns/_/nodes", { exec: true, debug: dbgFeatures });
+    (tEditor.env.me as any).mode = "local";
+    (tEditor.env.me as any).access = { role: "editor", all: true, namespaces: [] };
+    const r1 = createNode("root");
+    const d1 = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: tEditor.env,
+          get children() {
+            return createComponent(ResourceList as any, { route: tEditor.router.route(), res: node });
+          },
+        }) as any,
+      r1,
+    );
+    tEditor.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tEditor.frame({ id: "1", t: "rows", rows: [{ uid: "n1", ns: "", name: "worker-1", cells: ["worker-1"] }] });
+    tEditor.view().act({ action: "nodeDebug" } as Binding, {} as KeyboardEvent);
+    expect(h.debugDlgProps).toBeNull();
+    expect(tEditor.flash).toHaveBeenCalledWith(expect.stringContaining("admin"), "err");
+    d1();
+
+    const tAdmin = makeEnv("/ns/_/nodes", { exec: true, debug: dbgFeatures });
+    (tAdmin.env.me as any).mode = "local";
+    (tAdmin.env.me as any).access = { role: "cluster-admin", all: true, namespaces: [] };
+    const r2 = createNode("root");
+    const d2 = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: tAdmin.env,
+          get children() {
+            return createComponent(ResourceList as any, { route: tAdmin.router.route(), res: node });
+          },
+        }) as any,
+      r2,
+    );
+    tAdmin.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tAdmin.frame({ id: "1", t: "rows", rows: [{ uid: "n1", ns: "", name: "worker-1", cells: ["worker-1"] }] });
+    expect(tAdmin.view().hidden).not.toContain("nodeDebug");
+    tAdmin.view().act({ action: "nodeDebug" } as Binding, {} as KeyboardEvent);
+    expect(h.debugDlgProps?.target).toEqual({ kind: "node", name: "worker-1" });
+    h.debugDlgProps.onStart({ op: "debug", mode: "node", node: "worker-1", image: "busybox:1.36", profile: "general" });
+    expect(tAdmin.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes", name: "worker-1", view: "debug" }, { child: true });
+    d2();
   });
 });

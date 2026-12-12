@@ -2,8 +2,10 @@
 
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm, type Propagation } from "../api";
+import { isClusterLevelAdmin } from "../access";
 import { withStepUp } from "../auth/stepup";
 import type { ForwardTarget } from "../components/PortForwardDialog";
+import type { DebugTarget } from "./DebugDialog";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
 import { isBulkAction, riskyNamespaces, SINGLE_ONLY, type BulkAction, type BulkRow } from "../bulk";
@@ -27,7 +29,7 @@ import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
 import type { RowState } from "../table/status";
 import { VirtualTable } from "../table/VirtualTable";
-import { armReveal, armShell, disabledReason, hiddenActions, isHistoryRes, isPodRes, writeCtxs, writeErrorText } from "../writes";
+import { armDebug, armReveal, armShell, disabledReason, hiddenActions, isHistoryRes, isPodRes, writeCtxs, writeErrorText, type DebugLaunch } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
 import { trackViewLoading } from "../viewLoad";
 
@@ -50,6 +52,13 @@ const BulkDialog = lazyDialog(
 const ForwardDialog = lazyDialog(
   () => import("../components/PortForwardDialog"),
   "the port forward dialog",
+  (p) => p.onClose(),
+);
+
+// Debug containers (shift-d) is its own chunk: off by default and only opened on demand.
+const DebugDialog = lazyDialog(
+  () => import("./DebugDialog"),
+  "the debug dialog",
   (p) => p.onClose(),
 );
 
@@ -125,6 +134,22 @@ export function openShell(env: Env, r: Route) {
   }
   armShell(formatRoute(r));
   env.router.navigate(r, { child: true });
+}
+
+export function openDebug(env: Env, r: Route, spec: DebugLaunch) {
+  const off = disabledReason(
+    spec.mode === "node" ? "nodeDebug" : "debug",
+    { group: "", resource: spec.mode === "node" ? "nodes" : "pods" },
+    env.me.features,
+  );
+  if (off) {
+    env.flash(off, "err");
+    return;
+  }
+  const cluster = r.cluster ?? env.router.route?.()?.cluster;
+  const full: Route = cluster ? { ...r, cluster } : r;
+  armDebug(formatRoute(full), spec);
+  env.router.navigate(full, { child: true });
 }
 
 export function focusGrid() {
@@ -427,7 +452,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
 
   type Row = { ns: string; name: string };
   type Dlg = {
-    kind: "delete" | "kill" | "restart" | "uninstall" | "scale" | "cordon" | "uncordon" | "drain" | "image" | "trigger" | "suspend" | "resume" | "portforward";
+    kind: "delete" | "kill" | "restart" | "uninstall" | "scale" | "cordon" | "uncordon" | "drain" | "image" | "trigger" | "suspend" | "resume" | "portforward" | "debug" | "nodeDebug";
     row: Row;
   };
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
@@ -663,6 +688,21 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         if (!row) return;
         env.rememberCursor(path(), row.ns, row.name);
         return openShell(env, { ns: row.ns, resource: "pods", name: row.name, view: "shell" });
+      case "debug": {
+        if (!row) return;
+        const off = disabledReason("debug", listRes(), env.me.features);
+        if (off) return env.flash(off, "err");
+        setDlg({ kind: "debug", row: { ns: row.ns, name: row.name } });
+        return;
+      }
+      case "nodeDebug": {
+        if (!row) return;
+        const off = disabledReason("nodeDebug", listRes(), env.me.features);
+        if (off) return env.flash(off, "err");
+        if (!isClusterLevelAdmin(env.me)) return env.flash("node debug requires an administrator or cluster-admin role", "err");
+        setDlg({ kind: "nodeDebug", row: { ns: row.ns, name: row.name } });
+        return;
+      }
       case "edit":
       case "delete":
       case "kill":
@@ -823,8 +863,25 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
             confirmAction(d, "Suspend", `Suspend ${rowText(d.row)}? Its schedule creates no new Jobs; Jobs that run continue.`, `suspended ${rowText(d.row)}`)
           ) : d.kind === "resume" ? (
             confirmAction(d, "Resume", `Resume ${rowText(d.row)}? Its schedule creates Jobs again.`, `resumed ${rowText(d.row)}`)
-          ) :           d.kind === "portforward" ? (
+          ) : d.kind === "portforward" ? (
             <ForwardDialog target={{ kind: isPods() ? "pod" : "service", ns: d.row.ns, name: d.row.name }} onClose={closeDlg} />
+          ) : d.kind === "debug" || d.kind === "nodeDebug" ? (
+            <DebugDialog
+              target={d.kind === "nodeDebug" ? { kind: "node", name: d.row.name } : { kind: "pod", ns: d.row.ns, name: d.row.name }}
+              features={env.me.features.debug!}
+              onStart={(spec) => {
+                closeDlg();
+                env.rememberCursor(path(), d.row.ns, d.row.name);
+                openDebug(
+                  env,
+                  d.kind === "nodeDebug"
+                    ? { ns: "_", resource: "nodes", name: d.row.name, view: "debug" }
+                    : { ns: d.row.ns, resource: "pods", name: d.row.name, view: "debug" },
+                  spec,
+                );
+              }}
+              onClose={closeDlg}
+            />
           ) : d.kind === "scale" ? (
             <ScaleDialog
               title={`Scale ${rowText(d.row)}`}
@@ -917,6 +974,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
   onCleanup(() => m.dispose());
   const [err, setErr] = createSignal<string | null>(null);
   const [forward, setForward] = createSignal<ForwardTarget | null>(null);
+  const [debug, setDebug] = createSignal<DebugTarget | null>(null);
   const ns = () => wireNs(props.route.ns);
   const pod = () => props.route.name!;
   const path = () => formatRoute(props.route);
@@ -1003,6 +1061,12 @@ export function ContainersList(props: { route: Route }): JSX.Element {
         return env.router.navigate({ ns: props.route.ns, resource: "pods", name: pod(), view: "logs", container: ALL_CONTAINERS }, { child: true });
       case "shell":
         return forContainer("shell");
+      case "debug": {
+        const off = disabledReason("debug", { group: "", resource: "pods" }, env.me.features);
+        if (off) return env.flash(off, "err");
+        setDebug({ kind: "pod", ns: ns(), name: pod(), container: m.selectedRow()?.name });
+        return;
+      }
       case "portForward": {
         const row = m.selectedRow();
         if (row) setForward({ kind: "pod", ns: ns(), name: pod(), container: row.name });
@@ -1018,6 +1082,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
       helpTitle: "Containers",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
+      hidden: disabledReason("debug", { group: "", resource: "pods" }, env.me.features) ? ["debug"] : [],
     });
   });
 
@@ -1030,6 +1095,24 @@ export function ContainersList(props: { route: Route }): JSX.Element {
             target={t}
             onClose={() => {
               setForward(null);
+              focusGrid();
+            }}
+          />
+        )}
+      </Show>
+      <Show when={debug()} keyed>
+        {(t) => (
+          <DebugDialog
+            target={t}
+            features={env.me.features.debug!}
+            onStart={(spec) => {
+              setDebug(null);
+              const row = m.selectedRow();
+              if (row) env.rememberCursor(path(), row.ns, row.name);
+              openDebug(env, { ns: props.route.ns, resource: "pods", name: pod(), view: "debug" }, spec);
+            }}
+            onClose={() => {
+              setDebug(null);
               focusGrid();
             }}
           />

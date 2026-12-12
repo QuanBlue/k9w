@@ -1676,6 +1676,22 @@ body.splitting .admin-main {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.debug-status {
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.92em;
+}
+.debug-status-line {
+  white-space: pre-wrap;
+  line-height: 1.4;
+}
+.debug-status-line::before {
+  content: "> ";
+  color: var(--title);
+}
 /* xterm keeps its own CSS (lazy chunk); the fit addon subtracts this padding. */
 .term-host .xterm {
   height: 100%;

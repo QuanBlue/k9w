@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffect, createSignal } from "solid-js";
 import { createRouter, formatRoute } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
-import { armShell } from "../writes";
+import { armDebug, armShell, type DebugLaunch } from "../writes";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { ShellView } from "./ShellView";
 import type { StreamFrame } from "../ws/protocol";
@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
     retheme: vi.fn(),
   },
   pickerProps: undefined as any,
+  frameTitle: undefined as any,
   roCallback: undefined as (() => void) | undefined,
   roDisconnect: vi.fn(),
 }));
@@ -70,6 +71,7 @@ vi.mock("../theme", () => ({ activeTheme: () => themeSig() }));
 vi.mock("../components/Frame", () => ({
   Frame: (p: { title?: any; children: unknown }) => {
     createEffect(() => {
+      h.frameTitle = p.title;
       void p.title?.name;
       void p.title?.scope;
       void p.title?.count;
@@ -83,11 +85,20 @@ vi.mock("../components/Picker", () => ({
   Picker: (p: any) => ((h.pickerProps = p), null),
 }));
 
-function setup(url: string, opts: { exec?: boolean; armed?: boolean } = {}) {
+function setup(
+  url: string,
+  opts: {
+    exec?: boolean;
+    armed?: boolean;
+    debugSpec?: DebugLaunch;
+    debugFeatures?: { enabled: boolean; node: boolean; images: string[]; customImages: boolean; profiles: ("general" | "baseline" | "restricted" | "netadmin" | "sysadmin")[] };
+  } = {},
+) {
   const [path, query] = url.split("?");
   const history = { state: null, pushState() {}, replaceState() {}, back() {}, go() {} };
   const router = createRouter(history, path!, query ? "?" + query : "");
   if (opts.armed) armShell(formatRoute(router.route()));
+  if (opts.debugSpec) armDebug(formatRoute(router.route()), opts.debugSpec);
   let streamCbs: { onFrame: (f: StreamFrame) => void; onData: (b: Uint8Array) => void; onReconnect: () => unknown } | undefined;
   const sendData = vi.fn();
   const resize = vi.fn();
@@ -101,7 +112,7 @@ function setup(url: string, opts: { exec?: boolean; armed?: boolean } = {}) {
   let view: ViewHandle | null = null;
   const env = {
     router,
-    me: { features: { exec: opts.exec ?? true } },
+    me: { features: { exec: opts.exec ?? true, debug: opts.debugFeatures } },
     ws: { openStream },
     back,
     flash,
@@ -369,5 +380,130 @@ describe("ShellView full coverage", () => {
     expect(t11.flash).toHaveBeenCalledWith("cannot load the terminal: xterm chunk failed", "err");
     expect(t11.back).toHaveBeenCalled();
     t11.dispose();
+  });
+
+  it("runs a debug session: shows debugStatus lines, switches title on debugReady, and shows cleanup on end screen", async () => {
+    const debugFeatures = {
+      enabled: true,
+      node: true,
+      images: ["busybox:1.36"],
+      customImages: false,
+      profiles: ["general" as const],
+    };
+    const debugSpec: DebugLaunch = {
+      op: "debug",
+      mode: "ephemeral",
+      ns: "default",
+      pod: "web-0",
+      image: "busybox:1.36",
+      profile: "general",
+      target: "app",
+      command: ["sh"],
+    };
+    const t = setup("/ns/default/pods/web-0/debug", { debugFeatures, debugSpec });
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(t.openStream).toHaveBeenCalledWith(
+      { ...debugSpec, cols: 80, rows: 24 },
+      expect.any(Object),
+    );
+    expect(h.termMocks.options.disableStdin).toBe(true);
+    expect(h.frameTitle?.name).toBe("debug web-0");
+    expect(textOf(t.root)).toContain("Starting debug session…");
+
+    // Progress lines appear before terminal attaches
+    t.cbs().onFrame({ id: "1", t: "debugStatus", text: "pulling image busybox:1.36" });
+    t.cbs().onFrame({ id: "1", t: "debugStatus", text: "starting" });
+    expect(textOf(t.root)).toContain("pulling image busybox:1.36");
+    expect(textOf(t.root)).toContain("starting");
+
+    // debugReady transitions to running and sets title to debug <pod>/<container>
+    t.cbs().onFrame({ id: "1", t: "debugReady", ns: "default", pod: "web-0", container: "debugger-ab12c" });
+    expect(h.frameTitle?.name).toBe("debug web-0/debugger-ab12c");
+    expect(h.termMocks.options.disableStdin).toBe(false);
+    expect(h.termMocks.focus).toHaveBeenCalled();
+    expect(textOf(t.root)).toContain("<<K9w-Debug>> Pod: default/web-0 | Container: debugger-ab12c");
+
+    // Terminal I/O works identically to exec
+    t.cbs().onData(new Uint8Array([111, 107]));
+    expect(h.termMocks.write).toHaveBeenCalledWith(new Uint8Array([111, 107]));
+
+    // Exit frame stays on end screen (does NOT auto-back) and shows ephemeral cleanup note
+    t.cbs().onFrame({ id: "1", t: "exit", code: 0, cleanup: "ephemeral" });
+    expect(t.back).not.toHaveBeenCalled();
+    expect(textOf(t.root)).toContain("Debug session ended (exit 0).");
+    expect(textOf(t.root)).toContain("The ephemeral container stays in the pod until the pod is replaced.");
+    expect(t.view().ctxs).toEqual(["global", "ended"]);
+
+    // Esc or <Back> leaves the end screen
+    expect(textOf(t.root)).toContain("press Esc or Enter to go back");
+    const backBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Back"))!;
+    backBtn.props.onClick();
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("handles debug cleanup variants, refusal reasons, step-up retry, Ctrl-Shift-X ephemeral flash, and unarmed deep links", async () => {
+    const debugFeatures = {
+      enabled: true,
+      node: true,
+      images: ["busybox:1.36"],
+      customImages: false,
+      profiles: ["general" as const],
+    };
+
+    // Unarmed deep link flashes and goes back without opening a stream
+    const tUnarmed = setup("/ns/default/pods/web-0/debug", { debugFeatures });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tUnarmed.openStream).not.toHaveBeenCalled();
+    expect(tUnarmed.back).toHaveBeenCalled();
+    expect(tUnarmed.flash).toHaveBeenCalledWith(expect.stringContaining("Shift-d"), "warn");
+    tUnarmed.dispose();
+
+    // Copy pod exit cleanup variants: deleted, kept, failed
+    for (const [cleanup, expectText] of [
+      ["deleted", "Debug pod deleted."],
+      ["kept", "Debug pod kept in the cluster until its TTL expires."],
+      ["failed", "Failed to delete the debug pod; it will stop when its TTL expires."],
+    ] as const) {
+      const t = setup("/ns/default/pods/web-0/debug", {
+        debugFeatures,
+        debugSpec: { op: "debug", mode: "copy", ns: "default", pod: "web-0", image: "busybox:1.36", profile: "general" },
+      });
+      await vi.advanceTimersByTimeAsync(20);
+      t.cbs().onFrame({ id: "1", t: "exit", code: 0, cleanup });
+      expect(t.back).not.toHaveBeenCalled();
+      expect(textOf(t.root)).toContain(expectText);
+      t.dispose();
+    }
+
+    // Refusal error stays on end screen with reason text and cleanup
+    const tErr = setup("/ns/_/nodes/node-1/debug", {
+      debugFeatures,
+      debugSpec: { op: "debug", mode: "node", node: "node-1", image: "busybox:1.36", profile: "general" },
+    });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(h.frameTitle?.name).toBe("debug node/node-1");
+    tErr.cbs().onFrame({ id: "1", t: "err", code: 403, reason: "pull_failed", message: "ImagePullBackOff", cleanup: "deleted" });
+    expect(tErr.back).not.toHaveBeenCalled();
+    expect(textOf(tErr.root)).toContain("failed to pull debug image: ImagePullBackOff");
+    expect(textOf(tErr.root)).toContain("Debug pod deleted.");
+    tErr.dispose();
+
+    // stepup_required -> accepted re-opens stream
+    h.requestStepUp.mockResolvedValueOnce(true);
+    const tStep = setup("/ns/default/pods/web-0/debug", {
+      debugFeatures,
+      debugSpec: { op: "debug", mode: "ephemeral", ns: "default", pod: "web-0", image: "busybox:1.36", profile: "general" },
+    });
+    await vi.advanceTimersByTimeAsync(20);
+    tStep.cbs().onFrame({ id: "1", t: "err", code: 401, reason: "stepup_required", message: "verify" });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(tStep.openStream).toHaveBeenCalledTimes(2);
+    // Ctrl-Shift-X (leave) flashes ephemeral persistence note and goes back
+    tStep.view().act({ action: "leave", key: "", desc: "", ctx: "shell" } as any, {} as KeyboardEvent);
+    expect(tStep.flash).toHaveBeenCalledWith(expect.stringContaining("stays in the pod until the pod is replaced"), "info");
+    expect(tStep.back).toHaveBeenCalledTimes(1);
+    tStep.dispose();
   });
 });

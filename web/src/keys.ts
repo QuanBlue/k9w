@@ -26,6 +26,8 @@ export type Action =
   | "prefix"
   | "prevLogs"
   | "shell"
+  | "debug"
+  | "nodeDebug"
   | "portForward"
   | "sortName"
   | "sortAge"
@@ -186,7 +188,7 @@ export type Action =
  * - bookmarks: the bookmarks list (:bm)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
  * - marks: marking rows for a bulk action (resource lists, not Helm releases): space, ctrl-space, ctrl-a, ctrl-\
- * - pod: logs / previous logs / shell (pods and containers)
+ * - pod: logs / previous logs / shell / debug (pods and containers)
  * - alllogs: logs of all containers of a pod (pod and container lists)
  * - usage: sort by CPU and MEM (pod and node lists)
  * - wlogs: logs of all the pods (workload and service lists)
@@ -342,6 +344,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
   { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  { keys: ["D"], action: "debug", help: "Debug", ctx: "pod", group: "resource", hint: true },
   // k9s has no key for this (its logs view switches containers); shift-l is free in lists.
   { keys: ["L"], action: "allLogs", help: "Logs (all containers)", ctx: "alllogs", group: "resource", hint: true },
   { keys: ["l"], action: "logs", help: "Logs (all pods)", ctx: "wlogs", group: "resource", hint: true },
@@ -370,6 +373,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["c"], action: "cordon", help: "Cordon", ctx: "node", group: "resource", hint: true },
   { keys: ["u"], action: "uncordon", help: "Uncordon", ctx: "node", group: "resource", hint: true },
   { keys: ["R"], action: "drain", help: "Drain", ctx: "node", group: "resource", hint: true },
+  { keys: ["D"], action: "nodeDebug", help: "Debug node", ctx: "node", group: "resource", hint: true },
   { keys: ["i"], action: "setImage", help: "Set image", ctx: "image", group: "resource", hint: true },
   { keys: ["t"], action: "trigger", help: "Trigger", ctx: "cronjob", group: "resource", hint: true },
   { keys: ["s"], action: "suspend", help: "Suspend / Resume", ctx: "cronjob", group: "resource", hint: true },

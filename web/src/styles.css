@@ -318,10 +318,9 @@ body.splitting .admin-main {
   color: var(--dim);
   font-weight: normal;
 }
-/* A small outlined button under the logo, red on hover. */
-.logo-col > .logout {
+/* A small outlined button right of the session countdown, red on hover. */
+.sess-row > .logout {
   display: inline-block;
-  margin-top: 2px;
   padding: 0 0.8ch;
   line-height: calc(var(--row-h) - 4px);
   border: 1px solid color-mix(in srgb, var(--kill) 45%, transparent);
@@ -332,8 +331,8 @@ body.splitting .admin-main {
   text-decoration: none;
   cursor: pointer;
 }
-.logo-col > .logout:hover,
-.logo-col > .logout:focus-visible {
+.sess-row > .logout:hover,
+.sess-row > .logout:focus-visible {
   background: color-mix(in srgb, var(--kill) 18%, transparent);
   text-decoration: none;
 }
@@ -529,7 +528,12 @@ body.splitting .admin-main {
 .usage-alert.ua-hot {
   background: var(--error);
 }
-.logo-col > .sess-end {
+.logo-col > .sess-row {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+}
+.sess-row > .sess-end {
   line-height: var(--row-h);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -2240,6 +2244,7 @@ button.link:hover {
   padding: 4px 2px 2px;
 }
 .footer-row {
+  position: relative; /* a warning or an error box sits over the frame's bottom right corner */
   display: flex;
   gap: 1.5ch;
   align-items: center;
@@ -2318,7 +2323,6 @@ button.link:hover {
   cursor: default;
 }
 .status-line {
-  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -2350,8 +2354,8 @@ button.link:hover {
 .flash-warn > .flash-body,
 .flash-err > .flash-body {
   position: absolute;
-  right: 0;
-  bottom: calc(100% + 4px);
+  right: 1ch;
+  bottom: calc(100% + 1ch);
   z-index: 29;
   width: max-content;
   max-width: min(100%, 100ch);

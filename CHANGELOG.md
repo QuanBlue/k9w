@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Telegram assistant: live progress updates while thinking — the bot posts a `Thinking…` placeholder right away and edits it in place (throttled for Telegram rate limits and 429 `retry_after`) with the same read-step labels as the web AI Assistant, then replaces it with the final answer (or sends multi-message chunks and deletes the placeholder when long).
+- **Profile > Statistics** (`:profile stats`, section 7, `GET /api/auth/stats?range=24h|7d|30d`): every signed-in role (including viewers) can view their own activity counts over 24 h (`d`), 7 d (`w`) or 30 d (`m`) — sign-ins (ok/failed), writes/changes by kind, Secret reveals, shells/exec, port forwards and AI questions — alongside per-hour/per-day activity and sign-in charts reusing Admin > Statistics components.
+- **Profile > AI — Answer language (`k9w.ai.language`):** choose **English** (default), **Tiếng Việt**, or **Same as the question**, synced with the account through `/api/me/prefs` and enforced server-side via fixed allow-listed prompt instructions (Kubernetes terms, object names, commands and code stay in English). Applied to the web assistant and paired private Telegram chats; Telegram group chats keep answering in the question's language since they serve the whole group.
+
 ### Changed
 
 - Admin > Users: the right-click menu of a user has only `Edit` (Enter opens the user's edit modal), `End sessions`
@@ -14,27 +20,14 @@ change flags, chart values or the API.
   `end sessions`.
 - The `logout` button is under the k9w logo, next to the session countdown.
 - The one-time Secret page from Telegram is wider and shows one line a key (key, value, `<Copy>`); long values wrap.
-### Added
-
-- Telegram assistant: live progress updates while thinking — the bot posts a `Thinking…` placeholder right away and edits it in place (throttled for Telegram rate limits and 429 `retry_after`) with the same read-step labels as the web AI Assistant, then replaces it with the final answer (or sends multi-message chunks and deletes the placeholder when long).
-
-### Changed
-
 - Telegram assistant & bot messages: scannable formatting with a bold one-line conclusion, bold labels, short bullet and numbered lists, copyable `code` spans for object names and `/secret` commands, and concise bold-header layouts for fixed bot prompts (pairing, OTP, `/secret`, `/help`, errors).
+- **Personal profile (`:profile`):** sections now span the full width of the content panel like Admin console settings, while keeping a readable line length on long descriptions.
+- **Profile > AI:** the **API keys** block (`<Manage API keys>`, opening `:aikeys`) is shown only when at least one configured provider enables `allowUserKeys: true` for the caller (and stays hidden otherwise or if key status cannot be fetched).
 
 ### Fixed
 
 - Telegram assistant: questions can no longer end in silence after typing — every error path, overall timeout, provider failure, recovered panic, leader handoff/shutdown (including queued questions), and Telegram send failure (HTML → plain text → minimal error note fallback) now replies with a clear error message without leaking secrets or internal details, logs the real error server-side, and records the true outcome in the `telegram_question` audit event.
 - Telegram assistant & redaction: fixed stray trailing backticks caused by redaction eating code-span backticks (such as `imagePullSecrets: /secret …`) and stripped leftover unbalanced backticks in Telegram HTML rendering.
-### Added
-
-- **Profile > Statistics** (`:profile stats`, section 7, `GET /api/auth/stats?range=24h|7d|30d`): every signed-in role (including viewers) can view their own activity counts over 24 h (`d`), 7 d (`w`) or 30 d (`m`) — sign-ins (ok/failed), writes/changes by kind, Secret reveals, shells/exec, port forwards and AI questions — alongside per-hour/per-day activity and sign-in charts reusing Admin > Statistics components.
-- **Profile > AI — Answer language (`k9w.ai.language`):** choose **English** (default), **Tiếng Việt**, or **Same as the question**, synced with the account through `/api/me/prefs` and enforced server-side via fixed allow-listed prompt instructions (Kubernetes terms, object names, commands and code stay in English). Applied to the web assistant and paired private Telegram chats; Telegram group chats keep answering in the question's language since they serve the whole group.
-
-### Changed
-
-- **Personal profile (`:profile`):** sections now span the full width of the content panel like Admin console settings, while keeping a readable line length on long descriptions.
-- **Profile > AI:** the **API keys** block (`<Manage API keys>`, opening `:aikeys`) is shown only when at least one configured provider enables `allowUserKeys: true` for the caller (and stays hidden otherwise or if key status cannot be fetched).
 
 ## [0.3.0] - 2026-12-11
 

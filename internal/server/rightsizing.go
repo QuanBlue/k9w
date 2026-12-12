@@ -61,6 +61,25 @@ func (s *Server) timezone() string {
 	return s.cfg.Timezone
 }
 
+func (s *Server) debugConfig() config.Debug {
+	var d config.Debug
+	if s.debugFn != nil {
+		d = s.debugFn()
+	} else {
+		d = s.cfg.Debug
+	}
+	if d.Images == nil {
+		d.Images = append([]string(nil), config.DefaultDebugImages...)
+	}
+	if d.NodeNamespace == "" {
+		d.NodeNamespace = config.DefaultDebugNodeNamespace
+	}
+	if d.PodTTL <= 0 {
+		d.PodTTL = config.DefaultDebugPodTTL
+	}
+	return d
+}
+
 // DropRightSizing frees what the sizing report keeps in memory (the right-sizing
 // switch went off).
 func (s *Server) DropRightSizing() {

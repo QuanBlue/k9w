@@ -78,6 +78,9 @@ func (s *Server) wsProtect(id kube.Identity, ip, op, ns, pod string) string {
 	case "exec":
 		res = "pods/exec"
 		msg, denied = s.protect.DeniedWrite(id, ns)
+	case "debug":
+		res = "pods/debug"
+		msg, denied = s.protect.DeniedWrite(id, ns)
 	default:
 		msg, denied = s.protect.Denied(id, ns)
 	}

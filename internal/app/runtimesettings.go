@@ -44,6 +44,8 @@ type runtimeSettings struct {
 	log       *slog.Logger
 	// onFeatures is called after the features changed, with the old and the new ones.
 	onFeatures func(old, now config.Features)
+	// onDebug is called after the debug settings changed.
+	onDebug func(old, now config.Debug)
 
 	// op orders Reload and Update: a reload that read the store before a save
 	// must not put the old values back.
@@ -81,6 +83,13 @@ func (s *runtimeSettings) SetOnFeatures(f func(old, now config.Features)) {
 	s.onFeatures = f
 }
 
+// SetOnDebug sets the function called after the debug settings changed.
+func (s *runtimeSettings) SetOnDebug(f func(old, now config.Debug)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onDebug = f
+}
+
 // SetAuth binds the auth service so timeout updates apply live.
 func (s *runtimeSettings) SetAuth(svc *auth.Service) {
 	if s == nil || svc == nil {
@@ -99,6 +108,14 @@ func (s *runtimeSettings) Features() config.Features {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.effective.Features
+}
+
+func (s *runtimeSettings) Debug() config.Debug {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d := s.effective.Debug
+	d.Images = slices.Clone(d.Images)
+	return d
 }
 
 func (s *runtimeSettings) ExecIdle() time.Duration {
@@ -131,7 +148,9 @@ func (s *runtimeSettings) Overrides() map[string]string {
 
 func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	switch key {
-	case "read-only", "feature-exec", "feature-secret-reveal",
+	case "read-only", "feature-exec", "feature-secret-reveal", "feature-debug",
+		"debug-images", "debug-custom-images", "debug-sysadmin-profile",
+		"debug-node-enabled", "debug-node-namespace", "debug-pod-ttl",
 		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone":
 		return true, ""
 	case "log-level":
@@ -170,6 +189,7 @@ func decodeRuntimeDoc(raw []byte) (map[string]string, error) {
 
 func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]string, strict bool) (config.Config, map[string]string, error) {
 	cfg := base
+	cfg.Debug.Images = slices.Clone(base.Debug.Images)
 	clean := make(map[string]string, len(values))
 	keys := make([]string, 0, len(values))
 	for k := range values {
@@ -199,7 +219,8 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 			continue
 		}
 		switch k {
-		case "read-only", "feature-exec", "feature-secret-reveal", "feature-port-forward", "feature-ai":
+		case "read-only", "feature-exec", "feature-secret-reveal", "feature-port-forward", "feature-ai",
+			"feature-debug", "debug-custom-images", "debug-sysadmin-profile", "debug-node-enabled":
 			b, err := strconv.ParseBool(strings.TrimSpace(v))
 			if err != nil {
 				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: invalid boolean %q", k, v)); e != nil {
@@ -219,7 +240,45 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 				cfg.Features.PortForward = b
 			case "feature-ai":
 				cfg.Features.AI = b
+			case "feature-debug":
+				cfg.Features.Debug = b
+			case "debug-custom-images":
+				cfg.Debug.CustomImages = b
+			case "debug-sysadmin-profile":
+				cfg.Debug.SysadminProfile = b
+			case "debug-node-enabled":
+				cfg.Debug.NodeEnabled = b
 			}
+		case "debug-images":
+			imgs, err := config.ParseDebugImages(v)
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--debug-images: %v", err)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.Debug.Images = imgs
+			clean[k] = strings.Join(imgs, ",")
+		case "debug-node-namespace":
+			ns, err := config.ValidateDebugNamespace(v)
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--debug-node-namespace: %v", err)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.Debug.NodeNamespace = ns
+			clean[k] = ns
+		case "debug-pod-ttl":
+			d, err := time.ParseDuration(strings.TrimSpace(v))
+			if err != nil || config.ValidateDebugPodTTL(d) != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--debug-pod-ttl must be between %s and %s", config.MinDebugPodTTL, config.MaxDebugPodTTL)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.Debug.PodTTL = d
+			clean[k] = d.String()
 		case "session-idle-timeout":
 			d, err := time.ParseDuration(strings.TrimSpace(v))
 			if err != nil {
@@ -309,9 +368,10 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 func (s *runtimeSettings) applyLiveSideEffects(cfg config.Config, vals map[string]string) {
 	s.mu.Lock()
 	old := s.effective.Features
+	oldDbg := s.effective.Debug
 	s.effective = cfg
 	s.overrides = vals
-	authSvc, onFeatures := s.auth, s.onFeatures
+	authSvc, onFeatures, onDebug := s.auth, s.onFeatures, s.onDebug
 	s.mu.Unlock()
 
 	if s.logLevel != nil {
@@ -324,6 +384,9 @@ func (s *runtimeSettings) applyLiveSideEffects(cfg config.Config, vals map[strin
 	}
 	if onFeatures != nil && old != cfg.Features {
 		onFeatures(old, cfg.Features)
+	}
+	if onDebug != nil && oldDbg.NodeEnabled != cfg.Debug.NodeEnabled {
+		onDebug(oldDbg, cfg.Debug)
 	}
 }
 

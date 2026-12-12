@@ -128,7 +128,8 @@ protect:
   #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
   #          you name in serviceAccount.name, audit.persistence.existingClaim (or legacy persistence.existingClaim),
   #          ai.existingSecret, metrics.existingSecrets, metrics.clusters.<id>.auth.existingSecret,
-  #          alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret
+  #          alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret,
+  #          alerts.mattermost.existingTokensSecret
   #          and clusters.remote[].existingSecret.
   #          Do not name other software's objects like these.
   releaseNamespace: auto
@@ -228,12 +229,14 @@ volumeStats:
   insecureSkipTLSVerify: false
   caConfigMap: ""
 
-# Per-cluster Telegram alerts, with optional read-only assistant chat in each cluster's linked
-# group (docs/deploy.md, "Telegram alerts"). Each cluster is configured in Admin > Clusters (n).
+# Per-cluster alerts (Telegram and/or Mattermost-compatible), with optional read-only assistant
+# chat in each cluster's alert channel (docs/deploy.md, "Telegram alerts" / "Mattermost-compatible alerts").
+# Each cluster is configured in Admin > Clusters (n).
 # enabled is the default of the primary cluster's on/off switch (the console
 # switch overrides it; remote clusters default to off) and gives k9w the rights it needs on the
 # primary cluster (read pods and nodes, egress to Telegram).
-# Keep values files with tokens out of git, or pass them with --set alerts.telegram.tokens.prod=$TOKEN.
+# Keep values files with tokens out of git, or pass them with --set alerts.telegram.tokens.prod=$TOKEN
+# or --set alerts.mattermost.tokens.prod=$TOKEN.
 alerts:
   enabled: false
   telegram:
@@ -247,6 +250,29 @@ alerts:
     tokenKey: token
     existingTokensSecret: ""   # multi-cluster existing Secret whose keys are cluster ids, each a bot token
     pollTimeout: 30s           # long poll, at most 50s
+  # Mattermost-compatible channel (API v4): works with Mattermost and with chat platforms built on
+  # the Mattermost API v4. Some such platforms route REST calls through a separate bot gateway URL
+  # while the WebSocket stays on the chat server, so both URLs are configurable per cluster in
+  # Admin > Clusters > Alerts:
+  #   - API URL: the bot gateway if there is one (e.g. https://bot-gateway.example.com), else the
+  #     chat server (e.g. https://chat.example.com).
+  #   - WebSocket URL: the chat server (e.g. wss://chat.example.com/api/v4/websocket); empty
+  #     derives it from the API URL.
+  #   - Channel ID: 26-character ID from the channel menu > View Info.
+  #   - Bot token: stored encrypted in Secret k9w-alerts and never shown again (or supply per-cluster
+  #     tokens here / via existingTokensSecret to mount them from the deployment).
+  # Note: the bot owner on such platforms can read a log of everything the bot sent, so k9w never
+  # sends Secret values to this channel (Secrets are always served through a one-time k9w link).
+  # The default per-bot-token rate limits below are intentionally low because bot gateways soft- or
+  # hard-suspend bots after repeated rate-limit hits.
+  mattermost:
+    tokens: {}                 # {<cluster id>: <bot token>}, stored in <fullname>-alerts-mm-tokens
+    existingTokensSecret: ""   # multi-cluster existing Secret whose keys are cluster ids, each a bot token
+    requestsPerMinute: 60      # 1 to 600; REST requests per minute per bot token
+    burst: 10                  # 1 to 100; REST burst size per bot token
+    postsPerMinute: 20         # 1 to 300; new posts per minute per bot token
+    editInterval: 10s          # 1s to 5m; minimum interval between progress edits per message
+    suspendDuration: 15m       # 1m to 24h; pause after 3x 429 in 5m or a suspension response
   rateLimit:
     questionsPerHour: 20            # for the group
     questionsPerUserPerMinute: 5    # for one Telegram user
@@ -320,6 +346,10 @@ networkPolicy:
   telegram:   # api.telegram.org (alerts.enabled, Telegram tokens, or explicit networkPolicy.telegram.to); strict mode needs `to`
     enabled: true
     to: []    # e.g. [{ipBlock: {cidr: 149.154.160.0/20}}, {ipBlock: {cidr: 91.108.4.0/22}}]
+    ports: [443]
+  mattermost: # Mattermost-compatible chat server / bot gateway (enabled, alerts.mattermost tokens, or explicit to); strict mode needs `to`
+    enabled: false
+    to: []    # e.g. [{ipBlock: {cidr: 198.51.100.0/24}}]
     ports: [443]
   objectStorage:
     to: []

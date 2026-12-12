@@ -2,8 +2,11 @@
 {{- $np := .Values.networkPolicy -}}
 {{- $obs := include "k9w.objectStorage" . | fromJson -}}
 {{- $tg := (($.Values.alerts | default dict).telegram) | default dict -}}
+{{- $mm := (($.Values.alerts | default dict).mattermost) | default dict -}}
 {{- $alertsOn := or (($.Values.alerts).enabled) (not (empty $tg.existingSecret)) (not (empty $tg.existingTokensSecret)) (not (empty (include "k9w.alertsValueTokens" . | fromJson))) -}}
 {{- $tgOpen := and (or $alertsOn (not (empty ($np.telegram).to))) (ne (toString ($np.telegram).enabled) "false") -}}
+{{- $mmTokensOn := or (not (empty $mm.existingTokensSecret)) (not (empty (include "k9w.alertsMMValueTokens" . | fromJson))) -}}
+{{- $mmOpen := or $mmTokensOn (eq (toString ($np.mattermost).enabled) "true") (not (empty ($np.mattermost).to)) -}}
 {{- /* What the values configure, k9w must reach: the ports of the metrics sources and of the model
 providers open by themselves. strict opens nothing that is not asked for. */ -}}
 {{- $metricsPorts := ternary list (include "k9w.metricsPorts" . | fromJsonArray) (default false $np.strict) -}}
@@ -17,6 +20,7 @@ providers open by themselves. strict opens nothing that is not asked for. */ -}}
 {{- if and ($np.prometheus).enabled (not ($np.prometheus).to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
 {{- if and (($.Values.audit).webhook).url ($np.audit).enabled (not ($np.audit).to) }}{{ fail "networkPolicy.strict: networkPolicy.audit.to is empty, so egress to the audit webhook is open to any address; narrow it" }}{{ end }}
 {{- if and $alertsOn (ne (toString ($np.telegram).enabled) "false") (not ($np.telegram).to) }}{{ fail "networkPolicy.strict: networkPolicy.telegram.to is empty, so egress is open to any address on port 443; set it to the address ranges of api.telegram.org, or to your egress proxy" }}{{ end }}
+{{- if and $mmOpen (not ($np.mattermost).to) }}{{ fail "networkPolicy.strict: networkPolicy.mattermost.to is empty, so egress to the Mattermost-compatible server/gateway is open to any address; set it to your chat server and bot gateway address ranges" }}{{ end }}
 {{- if and (($np.metrics).enabled) (not ($np.metrics).to) }}{{ fail "networkPolicy.strict: networkPolicy.metrics.to is empty, so egress to the metrics source is open to any address on its ports; narrow it" }}{{ end }}
 {{- if and $.Values.volumeStats.enabled (not $np.kubelet.cidrs) }}{{ fail "networkPolicy.strict: networkPolicy.kubelet.cidrs is empty, so egress is open to any address on the kubelet port; set it to the node address ranges" }}{{ end }}
 {{- if and $obs.on (not ($np.objectStorage).to) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.to is empty, so egress to the object storage is open to any address; narrow it" }}{{ end }}
@@ -133,6 +137,18 @@ spec:
           protocol: TCP
         {{- end }}
       {{- with ($np.telegram).to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if $mmOpen }}
+    # Mattermost-compatible chat server / bot gateway (alerts.mattermost tokens, networkPolicy.mattermost.enabled, or explicit to). Without `to`, any address on these ports.
+    - ports:
+        {{- range (($np.mattermost).ports | default (list 443)) }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- with ($np.mattermost).to }}
       to:
         {{- toYaml . | nindent 8 }}
       {{- end }}

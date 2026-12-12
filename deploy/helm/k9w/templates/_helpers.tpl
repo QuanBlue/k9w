@@ -282,6 +282,8 @@ Secret, and Telegram alert token Secrets).
 {{- $tg := ((.Values.alerts | default dict).telegram) | default dict -}}
 {{- if $tg.existingSecret -}}{{- $names = append $names $tg.existingSecret -}}{{- end -}}
 {{- if $tg.existingTokensSecret -}}{{- $names = append $names $tg.existingTokensSecret -}}{{- end -}}
+{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
+{{- if $mm.existingTokensSecret -}}{{- $names = append $names $mm.existingTokensSecret -}}{{- end -}}
 {{- $ai := .Values.ai | default dict -}}
 {{- $prom := (($ai.metrics | default dict).prometheus) | default dict -}}
 {{- if (($prom.auth) | default dict).existingSecret -}}{{- $names = append $names $prom.auth.existingSecret -}}{{- end -}}
@@ -458,6 +460,31 @@ because remote clusters' switches are independent. Nil-safe for `--reuse-values`
 {{- end -}}
 {{- if and (not (empty $tokens)) $tg.existingTokensSecret -}}
 {{- fail "tokens in the values (alerts.telegram.token or alerts.telegram.tokens) and alerts.telegram.existingTokensSecret exclude each other: both are mounted at /etc/k9w/alerts/tokens/; use one" -}}
+{{- end -}}
+{{- toJson $tokens -}}
+{{- end -}}
+
+{{/*
+The Mattermost-compatible bot tokens written in alerts.mattermost.tokens, by cluster id, as JSON.
+They go into the <fullname>-alerts-mm-tokens Secret. Does not require alerts.enabled, because
+remote clusters' switches are independent. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.alertsMMValueTokens" -}}
+{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
+{{- $tokens := dict -}}
+{{- range $id, $tok := ($mm.tokens | default dict) -}}
+{{- $k := toString $id -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "alerts.mattermost.tokens: %q is not a valid cluster id / Secret key (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- $v := ternary "" (toString $tok | trim) (kindIs "invalid" $tok) -}}
+{{- if not $v -}}
+{{- fail (printf "alerts.mattermost.tokens.%s is empty" $k) -}}
+{{- end -}}
+{{- $_ := set $tokens $k $v -}}
+{{- end -}}
+{{- if and (not (empty $tokens)) $mm.existingTokensSecret -}}
+{{- fail "tokens in alerts.mattermost.tokens and alerts.mattermost.existingTokensSecret exclude each other: both are mounted at /etc/k9w/alerts/mm-tokens/; use one" -}}
 {{- end -}}
 {{- toJson $tokens -}}
 {{- end -}}

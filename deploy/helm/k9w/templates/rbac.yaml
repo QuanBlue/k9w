@@ -119,7 +119,7 @@ subjects:
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
 {{- /* Also when only the primary cluster's bot token or the certificate rule is set: the switch can be in the console. */}}
-{{- if or (.Values.alerts).enabled (.Values.alerts).certificateExpiry ((.Values.alerts).telegram).existingSecret (hasKey (include "k9w.alertsValueTokens" . | fromJson) "default") }}
+{{- if or (.Values.alerts).enabled (.Values.alerts).certificateExpiry ((.Values.alerts).telegram).existingSecret (hasKey (include "k9w.alertsValueTokens" . | fromJson) "default") (hasKey (include "k9w.alertsMMValueTokens" . | fromJson) "default") }}
 ---
 # The alert rules (alerts.enabled, or the primary cluster's bot token): k9w watches pods and nodes with its own account,
 # not as a user. Read-only. With alerts.certificateExpiry it also lists Secrets in

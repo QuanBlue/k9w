@@ -57,8 +57,8 @@ func (s *Service) collectEvents(ctx context.Context) {
 		case ce := <-s.events:
 			snap, err := s.loadSnap(ctx)
 			if err == nil {
-				l, _ := decode[Link](snap.Data, clusterKey(ce.cluster, keyLink))
-				if l.ChatID == 0 && !s.mmReadyFromData(snap.Data, ce.cluster) {
+				l, _, _ := s.tgEffectiveLink(snap.Data, ce.cluster)
+				if l.ChatID == 0 && !s.mmAlertReadyFromData(snap.Data, ce.cluster) {
 					continue // nobody to tell
 				}
 			}
@@ -94,10 +94,10 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 			s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", err)
 		} else {
 			st, serr := s.settingsFromData(snap.Data, cluster)
-			link, lerr := decode[Link](snap.Data, clusterKey(cluster, keyLink))
+			link, _, lerr := s.tgEffectiveLink(snap.Data, cluster)
 			wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
-			wantMM := st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
-			hasTarget := (wantTG && lerr == nil && link.ChatID != 0) || (wantMM && s.mmReadyFromData(snap.Data, cluster))
+			wantMM := st.Delivery == "" || st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
+			hasTarget := (wantTG && lerr == nil && link.ChatID != 0) || (wantMM && s.mmAlertReadyFromData(snap.Data, cluster))
 			if serr == nil && hasTarget {
 				vols := s.volumesFor(cluster)
 				// The kubelets are polled only while the volume rule needs it.
@@ -405,7 +405,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		return
 	}
 	wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
-	wantMM := st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
+	wantMM := st.Delivery == "" || st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
 
 	type deliveryTarget struct {
 		m      messenger
@@ -418,7 +418,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		}
 	}
 	if wantMM {
-		if mm, mcfg, merr := s.mmMessengerCtx(ctx, cluster); merr == nil {
+		if mm, mcfg, merr := s.mmMessengerCtx(ctx, cluster); merr == nil && mcfg.ChannelID != "" {
 			targets = append(targets, deliveryTarget{m: mm, chatID: mcfg.ChannelID})
 		}
 	}

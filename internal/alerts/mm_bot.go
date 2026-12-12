@@ -292,16 +292,114 @@ func (s *Service) onMMPosted(
 		s.onMMDirectMessage(ctx, c, m, tokHash, self, post, resolveSender, text, clusterIDs)
 		return
 	}
-	// Drop posts from unconfigured channels before any store read, user lookup,
-	// or API call. In unconfigured channels the bot is completely silent.
 	var linkedClusters []string
 	if getChannelClusters != nil {
 		linkedClusters = getChannelClusters(post.ChannelID)
 	}
+	// In an unconfigured channel the ONLY message handled is an explicit
+	// `@bot link <code>` claim; everything else stays completely silent.
+	if stripped, mentioned := mention(text, self.name); mentioned {
+		if cmd, rest := mmCommand(stripped); cmd == "link" && rest != "" {
+			var clusterIDs []string
+			if getClusters != nil {
+				clusterIDs = getClusters()
+			}
+			s.onMMChannelLink(ctx, c, m, self, post, resolveSender, rest, clusterIDs, len(linkedClusters) > 0)
+			return
+		}
+	}
+	// Drop posts from unconfigured channels before any store read, user lookup,
+	// or API call. In unconfigured channels the bot is completely silent.
 	if len(linkedClusters) == 0 {
 		return
 	}
 	s.onMMChannelMessage(ctx, c, m, tokHash, self, post, resolveSender, text, linkedClusters)
+}
+
+func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger, self mmBotSelf, post mmPost, resolveSender func() string, code string, clusterIDs []string, inConfiguredChannel bool) {
+	if len(clusterIDs) == 0 {
+		return
+	}
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		s.log.Warn("alerts: cannot read link codes for Mattermost-compatible channel", "err", err)
+		return
+	}
+	links := map[string]Link{}
+	for _, cid := range clusterIDs {
+		if s.mmChannelFromFile(cid) {
+			continue
+		}
+		l, lerr := decode[Link](snap.Data, clusterKey(cid, keyLink))
+		if lerr != nil {
+			continue
+		}
+		links[cid] = l
+		if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
+			continue
+		}
+		ok, uerr := s.useMMCode(ctx, cid, code, false)
+		if uerr != nil {
+			s.log.Warn("alerts: cannot claim link code for Mattermost-compatible channel", "cluster", cid, "err", uerr)
+			return
+		}
+		if ok {
+			chanName := ""
+			if ch, cerr := c.getChannel(ctx, post.ChannelID); cerr == nil {
+				chanName = clipRunes(ch.title(), 128)
+			}
+			by := clipRunes(resolveSender(), 64)
+			if by == "" {
+				by = clipRunes(post.UserID, 64)
+			}
+			var prevChan string
+			if merr := mutate(ctx, s.o.Backend, clusterKey(cid, keyMM), func(cfg *mmConfig) error {
+				prevChan = cfg.ChannelID
+				cfg.ChannelID = post.ChannelID
+				cfg.ChannelName = chanName
+				cfg.LinkedAt = s.now().UTC()
+				cfg.LinkedBy = by
+				cfg.At = s.now().UTC()
+				cfg.By = by
+				return nil
+			}); merr != nil {
+				s.log.Warn("alerts: cannot save linked Mattermost-compatible channel", "cluster", cid, "err", merr)
+				return
+			}
+			if prevChan != "" && prevChan != post.ChannelID {
+				s.forgetMM(ctx, cid)
+			}
+			s.o.Audit.Record(audit.Event{
+				Time: s.now(), User: "mattermost", Action: audit.TelegramLink, Resource: "alerts",
+				Name: auditName(chanName), Outcome: audit.Success,
+				Detail: fmt.Sprintf("channel=mattermost cluster=%s mm_channel=%s mm_user=%s", cid, post.ChannelID, post.UserID),
+			})
+			replyRoot := post.ID
+			if post.RootID != "" {
+				replyRoot = post.RootID
+			}
+			info := s.clusterInfo(cid)
+			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMLinked(cid, info.DisplayName, self.name))
+			s.Kick()
+			return
+		}
+	}
+	// No cluster matched: count wrong attempt against every active pending code.
+	for _, cid := range clusterIDs {
+		l, ok := links[cid]
+		if ok && l.CodeHash != "" && s.now().Before(l.CodeExpires) {
+			_, _ = s.useMMCode(ctx, cid, code, true)
+		}
+	}
+	// Wrong/expired code stays completely silent in unconfigured channels;
+	// only an already-configured channel gets the invalid-code hint.
+	if inConfiguredChannel {
+		replyRoot := post.ID
+		if post.RootID != "" {
+			replyRoot = post.RootID
+		}
+		s.mmReplyWithLink(ctx, m, post.ChannelID, replyRoot, m.FromHTML(invalidCodeHTML), pathAdminClusters, "Open k9w Admin")
+	}
 }
 
 func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messenger, tokHash string, self mmBotSelf, post mmPost, resolveSender func() string, text string, linkedClusters []string) {
@@ -323,7 +421,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	}
 	var activeClusters []string
 	for _, cid := range linkedClusters {
-		cfg, cfgErr := decode[mmConfig](snap.Data, clusterKey(cid, keyMM))
+		cfg, _, _, _, cfgErr := s.mmEffectiveConfig(snap.Data, cid)
 		if cfgErr == nil && cfg.ChannelID != "" && cfg.ChannelID == post.ChannelID {
 			activeClusters = append(activeClusters, cid)
 		}
@@ -634,6 +732,12 @@ func (s *Service) onMMDirectMessage(ctx context.Context, c *mmClient, m messenge
 	switch cmd {
 	case "pair":
 		s.onMMDirectPair(ctx, c, m, tokHash, post, resolveSender, rest)
+	case "link":
+		botRef := "@bot"
+		if self.name != "" {
+			botRef = "@" + self.name
+		}
+		s.mmReply(ctx, m, post.ChannelID, "", "ℹ️ **Link from a channel**\nSend `"+botRef+" link <code>` inside the alert channel you want to link (not in a direct message).")
 	case "help", "start":
 		s.onMMDirectHelp(ctx, m, tokHash, post, clusterIDs)
 	case "new", "reset":
@@ -1004,6 +1108,25 @@ func formatMMSecretUsage(clusters []string) string {
 		return "ℹ️ **Usage**\n`secret [cluster] <namespace>/<name>`"
 	}
 	return "ℹ️ **Usage**\n`secret <namespace>/<name>`"
+}
+
+func formatMMLinked(cluster, displayName, botName string) string {
+	label := "`" + cluster + "`"
+	if displayName != "" && displayName != cluster {
+		label = "**" + escapeMDText(displayName, false) + "** (`" + cluster + "`)"
+	}
+	at := ""
+	if botName != "" {
+		at = "@" + botName + " "
+	}
+	return "✅ **Channel linked to k9w**\n" +
+		"Cluster: " + label + " · alerts arrive here.\n\n" +
+		"💬 **Ask a question**\n" +
+		"`" + at + "why does pod api-1 keep restarting?`\n" +
+		"Mention the bot or reply to any alert or answer to continue.\n\n" +
+		"⌨️ **Commands**\n" +
+		"• `" + at + "new` — start a fresh conversation\n" +
+		"• `" + at + "help` — show available commands"
 }
 
 func formatMMChannelHelp(botName string, linkedClusters []string) string {

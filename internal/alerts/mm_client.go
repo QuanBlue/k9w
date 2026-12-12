@@ -126,8 +126,13 @@ func deriveMMWSURL(apiURL, wsURL string) string {
 	return u.String()
 }
 
+// validateMMChannelID validates an optional 26-character channel ID.
+// Empty means direct-message-only mode (no cluster alert channel).
 func validateMMChannelID(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
 	if !mmChannelIDRE.MatchString(raw) {
 		return "", invalidf("channel ID must be 26 lowercase letters and digits")
 	}

@@ -290,7 +290,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	prot := protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome)
 	o := alerts.Options{
-		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, TokenKey: a.keys.AI,
+		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, ConfigFile: cfg.Alerts.ConfigFile, TokenKey: a.keys.AI,
 		SourceFile: srcFile, BackupFile: bakFile,
 		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
@@ -707,10 +707,13 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	if in.Model != nil {
 		next.Model = *in.Model
 	}
+	var out alerts.Settings
 	if in.Delivery != nil {
 		next.Delivery = *in.Delivery
+		out, err = s.alerts.PutSettings(r.Context(), id, next)
+	} else {
+		out, err = s.alerts.PutSettingsKeepDelivery(r.Context(), id, next)
 	}
-	out, err := s.alerts.PutSettings(r.Context(), id, next)
 	switch {
 	case errors.Is(err, alerts.ErrInvalid):
 		return settingsErr(http.StatusBadRequest, "invalid_settings", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
@@ -743,7 +746,7 @@ func alertSummary(s alerts.Settings) string {
 	}
 	out := fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d",
 		strings.Join(on, ","), s.Identity.Role, len(s.Identity.Namespaces), chat, priv, s.RepeatHours, s.MaxPerHour)
-	if s.Delivery != "" && s.Delivery != alerts.ChannelTelegram {
+	if s.Delivery != "" {
 		out += " delivery=" + s.Delivery
 	}
 	return out
@@ -757,11 +760,22 @@ func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.S
 	if err := s.off(r, id); err != nil {
 		return err
 	}
-	code, expires, err := s.alerts.LinkCode(r.Context(), id)
+	ch := strings.TrimSpace(r.URL.Query().Get("channel"))
+	code, expires, err := s.alerts.LinkCodeFor(r.Context(), id, ch)
 	if err != nil {
+		if errors.Is(err, alerts.ErrConfigFromFile) {
+			return settingsErr(http.StatusConflict, "config_from_file", "the alert target comes from the deployment (alerts.*); change it there")
+		}
+		if errors.Is(err, alerts.ErrInvalid) {
+			return settingsErr(http.StatusBadRequest, "invalid_settings", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
+		}
 		return s.failed(err)
 	}
-	s.record(r, sess, audit.AlertCode, id, audit.Success, "")
+	detail := ""
+	if ch != "" {
+		detail = "channel=" + ch
+	}
+	s.record(r, sess, audit.AlertCode, id, audit.Success, detail)
 	writeSettingsJSON(w, http.StatusOK, map[string]string{"code": code, "expires": expires.Format(time.RFC3339)})
 	return nil
 }
@@ -774,10 +788,27 @@ func (s *alertsAPI) unlink(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	if s.alerts == nil {
 		return errAlertsOff
 	}
-	if err := s.alerts.Unlink(r.Context(), id); err != nil {
-		return s.failed(err)
+	ch := strings.TrimSpace(r.URL.Query().Get("channel"))
+	var uerr error
+	switch ch {
+	case "", alerts.ChannelTelegram:
+		uerr = s.alerts.Unlink(r.Context(), id)
+	case alerts.ChannelMattermost:
+		uerr = s.alerts.UnlinkMattermost(r.Context(), id)
+	default:
+		return settingsErr(http.StatusBadRequest, "invalid_settings", "channel must be telegram or mattermost")
 	}
-	s.record(r, sess, audit.TelegramUnlink, id, audit.Success, "")
+	if uerr != nil {
+		if errors.Is(uerr, alerts.ErrConfigFromFile) {
+			return settingsErr(http.StatusConflict, "config_from_file", "the alert target comes from the deployment (alerts.*); change it there")
+		}
+		return s.failed(uerr)
+	}
+	detail := ""
+	if ch == alerts.ChannelMattermost {
+		detail = "channel=mattermost"
+	}
+	s.record(r, sess, audit.TelegramUnlink, id, audit.Success, detail)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -800,7 +831,7 @@ func (s *alertsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	switch {
 	case errors.Is(err, alerts.ErrNotLinked):
 		msg := "no Telegram group is linked"
-		if st, serr := s.alerts.Settings(r.Context(), id); serr == nil && st.Delivery != "" && st.Delivery != alerts.ChannelTelegram {
+		if v, verr := s.alerts.View(r.Context(), id); verr == nil && (v.Settings.Delivery == alerts.ChannelMattermost || v.Settings.Delivery == alerts.ChannelBoth || v.Mattermost.Configured) {
 			msg = "no alert channel is linked or configured"
 		}
 		return settingsErr(http.StatusConflict, "not_linked", msg)

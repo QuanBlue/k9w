@@ -57,18 +57,20 @@ type deletedMessage struct {
 // bot sends.
 type fakeTelegram struct {
 	*httptest.Server
-	mu        sync.Mutex
-	tokens    map[string]string // token -> bot username
-	updates   map[string][]tgUpdate
-	offsets   []int64
-	polls     int
-	pollsBy   map[string]int
-	sent      []sentMessage
-	edits     []editedMessage
-	deleted   []deletedMessage
-	callbacks []string
-	commands  [][]tgCommand
-	nextID    int64
+	mu           sync.Mutex
+	tokens       map[string]string // token -> bot username
+	updates      map[string][]tgUpdate
+	offsets      []int64
+	polls        int
+	pollsBy      map[string]int
+	sent         []sentMessage
+	edits        []editedMessage
+	deleted      []deletedMessage
+	callbacks    []string
+	commands     [][]tgCommand
+	nextID       int64
+	chats        map[int64]tgChat
+	getChatCalls int
 	// fail maps a method to the description of an error answer; "parse"
 	// refuses only messages with a parse mode.
 	fail map[string]string
@@ -83,6 +85,7 @@ func newFakeTelegram(t *testing.T) *fakeTelegram {
 		updates: map[string][]tgUpdate{},
 		pollsBy: map[string]int{},
 		nextID:  1000,
+		chats:   map[int64]tgChat{},
 		fail:    map[string]string{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -153,6 +156,13 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 			id = 43
 		}
 		reply(tgUser{ID: id, IsBot: true, Username: botName})
+	case "getChat":
+		f.getChatCalls++
+		if ch, ok := f.chats[p.Chat]; ok {
+			reply(ch)
+		} else {
+			reply(tgChat{ID: p.Chat, Type: "supergroup", Title: "Ops Group"})
+		}
 	case "getUpdates":
 		f.polls++
 		f.pollsBy[tok]++

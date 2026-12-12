@@ -14,11 +14,7 @@ import (
 // Mattermost-compatible admin routes and pairing unpair handler (ADR 0026).
 
 func normDelivery(d string) string {
-	d = strings.TrimSpace(d)
-	if d == "" {
-		return alerts.ChannelTelegram
-	}
-	return d
+	return strings.TrimSpace(d)
 }
 
 // mmError maps Mattermost-compatible configuration errors; none carries the token.
@@ -26,6 +22,8 @@ func (s *alertsAPI) mmError(err error) error {
 	switch {
 	case errors.Is(err, alerts.ErrInvalid):
 		return settingsErr(http.StatusBadRequest, "invalid_mattermost", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
+	case errors.Is(err, alerts.ErrConfigFromFile):
+		return settingsErr(http.StatusConflict, "config_from_file", "the Mattermost-compatible configuration comes from the deployment (alerts.mattermost.*); change it there")
 	case errors.Is(err, alerts.ErrTokenFromFile):
 		return settingsErr(http.StatusConflict, "token_from_file", "the bot token comes from the deployment (alerts.mattermost.*); change it there")
 	case errors.Is(err, alerts.ErrNoTokenKey):
@@ -102,12 +100,15 @@ func (s *alertsAPI) testMattermost(w http.ResponseWriter, r *http.Request, sess 
 		writeSettingsJSON(w, http.StatusOK, out)
 		return nil
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{
-		"ok":          true,
-		"botName":     res.BotName,
-		"channelName": res.ChannelName,
-		"ms":          res.Took.Milliseconds(),
-	})
+	out := map[string]any{
+		"ok":      true,
+		"botName": res.BotName,
+		"ms":      res.Took.Milliseconds(),
+	}
+	if res.ChannelName != "" {
+		out["channelName"] = res.ChannelName
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }
 

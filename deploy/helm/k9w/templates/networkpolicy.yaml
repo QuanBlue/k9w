@@ -1,12 +1,12 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy -}}
 {{- $obs := include "k9w.objectStorage" . | fromJson -}}
-{{- $tg := (($.Values.alerts | default dict).telegram) | default dict -}}
-{{- $mm := (($.Values.alerts | default dict).mattermost) | default dict -}}
-{{- $alertsOn := or (($.Values.alerts).enabled) (not (empty $tg.existingSecret)) (not (empty $tg.existingTokensSecret)) (not (empty (include "k9w.alertsValueTokens" . | fromJson))) -}}
+{{- $tgPlan := include "k9w.alertsTGPlan" . | fromJson -}}
+{{- $mmPlan := include "k9w.alertsMMPlan" . | fromJson -}}
+{{- $alertsOn := or (($.Values.alerts).enabled) $tgPlan.legacyPrimarySecret (ne ($tgPlan.existingSecrets | default "") "") (not (empty $tgPlan.valueTokens)) (not (empty $tgPlan.clusterSecrets)) (not (empty ($tgPlan.configClusters | default dict))) -}}
 {{- $tgOpen := and (or $alertsOn (not (empty ($np.telegram).to))) (ne (toString ($np.telegram).enabled) "false") -}}
-{{- $mmTokensOn := or (not (empty $mm.existingTokensSecret)) (not (empty (include "k9w.alertsMMValueTokens" . | fromJson))) -}}
-{{- $mmOpen := or $mmTokensOn (eq (toString ($np.mattermost).enabled) "true") (not (empty ($np.mattermost).to)) -}}
+{{- $mmConfigured := or (ne ($mmPlan.existingSecrets | default "") "") (not (empty $mmPlan.valueTokens)) (not (empty $mmPlan.clusterSecrets)) (not (empty $mmPlan.config)) -}}
+{{- $mmOpen := or $mmConfigured (eq (toString ($np.mattermost).enabled) "true") (not (empty ($np.mattermost).to)) -}}
 {{- /* What the values configure, k9w must reach: the ports of the metrics sources and of the model
 providers open by themselves. strict opens nothing that is not asked for. */ -}}
 {{- $metricsPorts := ternary list (include "k9w.metricsPorts" . | fromJsonArray) (default false $np.strict) -}}
@@ -142,7 +142,7 @@ spec:
       {{- end }}
     {{- end }}
     {{- if $mmOpen }}
-    # Mattermost-compatible chat server / bot gateway (alerts.mattermost tokens, networkPolicy.mattermost.enabled, or explicit to). Without `to`, any address on these ports.
+    # Mattermost-compatible chat server / bot gateway (alerts.mattermost clusters/secrets, networkPolicy.mattermost.enabled, or explicit to). Without `to`, any address on these ports.
     - ports:
         {{- range (($np.mattermost).ports | default (list 443)) }}
         - port: {{ . }}

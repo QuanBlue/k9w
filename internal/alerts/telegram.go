@@ -197,6 +197,12 @@ func (c *client) getMe(ctx context.Context) (tgUser, error) {
 	return u, err
 }
 
+func (c *client) getChat(ctx context.Context, chatID int64) (tgChat, error) {
+	var ch tgChat
+	err := c.call(ctx, "getChat", map[string]any{"chat_id": chatID}, &ch)
+	return ch, err
+}
+
 func (c *client) setMyCommands(ctx context.Context) error {
 	return c.call(ctx, "setMyCommands", map[string]any{"commands": botCommands}, nil)
 }

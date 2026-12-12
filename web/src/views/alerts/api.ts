@@ -40,7 +40,7 @@ export interface Rule {
 
 export type Role = "viewer" | "editor" | "admin";
 
-export const DELIVERY_CHANNELS = ["telegram", "mattermost", "both"] as const;
+export const DELIVERY_CHANNELS = ["", "telegram", "mattermost", "both"] as const;
 export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
 
 export type MattermostState = "ok" | "error" | "unauthorized" | "forbidden" | "suspended" | "off";
@@ -49,10 +49,14 @@ export type MattermostSource = "web" | "file" | "";
 export interface MattermostView {
   configured: boolean;
   source: MattermostSource;
+  configSource?: MattermostSource;
+  channelSource?: MattermostSource;
   storable: boolean;
   apiUrl: string;
   wsUrl: string;
   channelId: string;
+  channelName?: string;
+  linkedAt?: string;
   botName: string;
   state: MattermostState;
   lastConnect: string;
@@ -169,6 +173,7 @@ export interface AlertsView {
   /** True for super-admins: may set/clear bot token, link/unlink group, and change assistant settings. */
   canManageBot: boolean;
   linked: boolean;
+  linkSource?: "file" | "web" | "";
   chatTitle?: string;
   linkedAt?: string;
   codeExpires?: string;
@@ -195,8 +200,10 @@ export const putClusterAlertToken = (cluster: string, token: string) => request<
 export const testClusterAlertToken = (cluster: string, token: string) => request<TokenTestResult>(`${clusterBase(cluster)}/token/test`, { method: "POST", body: { token } });
 export const deleteClusterAlertToken = (cluster: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "DELETE" });
 export const putClusterAlertSettings = (cluster: string, s: AlertSettingsPatch) => request<AlertSettings>(`${clusterBase(cluster)}/settings`, { method: "PUT", body: s });
-export const newClusterLinkCode = (cluster: string) => request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code`, { method: "POST", body: {} });
-export const unlinkClusterGroup = (cluster: string) => request<void>(`${clusterBase(cluster)}/link`, { method: "DELETE" });
+export const newClusterLinkCode = (cluster: string, channel?: "telegram" | "mattermost") =>
+  request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code${channel ? `?channel=${channel}` : ""}`, { method: "POST", body: {} });
+export const unlinkClusterGroup = (cluster: string, channel?: "telegram" | "mattermost") =>
+  request<void>(`${clusterBase(cluster)}/link${channel ? `?channel=${channel}` : ""}`, { method: "DELETE" });
 export const sendClusterAlertTest = (cluster: string) => request<void>(`${clusterBase(cluster)}/test`, { method: "POST", body: {} });
 export const putClusterMattermost = (cluster: string, body: MattermostConfigInput) =>
   request<AlertsView>(`${clusterBase(cluster)}/mattermost`, { method: "PUT", body });

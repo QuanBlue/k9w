@@ -128,9 +128,9 @@ protect:
   #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
   #          you name in serviceAccount.name, audit.persistence.existingClaim (or legacy persistence.existingClaim),
   #          ai.existingSecret, metrics.existingSecrets, metrics.clusters.<id>.auth.existingSecret,
-  #          alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret,
-  #          alerts.mattermost.existingTokensSecret
-  #          and clusters.remote[].existingSecret.
+  #          alerts.telegram.existingSecrets, alerts.telegram.clusters.<id>.existingSecret (and legacy
+  #          alerts.telegram.existingSecret / existingTokensSecret), alerts.mattermost.existingSecrets,
+  #          alerts.mattermost.clusters.<id>.existingSecret and clusters.remote[].existingSecret.
   #          Do not name other software's objects like these.
   releaseNamespace: auto
 
@@ -243,39 +243,70 @@ volumeStats:
 # enabled is the default of the primary cluster's on/off switch (the console
 # switch overrides it; remote clusters default to off) and gives k9w the rights it needs on the
 # primary cluster (read pods and nodes, egress to Telegram).
-# Keep values files with tokens out of git, or pass them with --set alerts.telegram.tokens.prod=$TOKEN
-# or --set alerts.mattermost.tokens.prod=$TOKEN.
+# Keep values files with tokens out of git, or pass them with
+# --set alerts.telegram.clusters.default.token=$TOKEN /
+# --set alerts.mattermost.clusters.default.token=$TOKEN (or use existingSecrets / existingSecret).
 alerts:
   enabled: false
   telegram:
-    # Optional bot tokens from the deployment; they win over console tokens for those clusters
-    # (without them, each cluster's token is set in Admin > Clusters (n) and kept sealed in
-    # the Secret k9w-alerts). Tokens given here work even with alerts.enabled=false
-    # (remote clusters' switches are independent).
-    token: ""                  # primary cluster's bot token (shorthand for tokens.default)
-    tokens: {}                 # {<cluster id>: <bot token>}, stored in <fullname>-alerts-tokens
-    existingSecret: ""         # single-cluster (primary only) existing Secret (key: tokenKey)
+    # Optional existing Secret whose keys are cluster ids holding Telegram bot tokens.
+    # Excludes inline `clusters.<id>.token` (and legacy `token` / `tokens`).
+    existingSecrets: ""
+    # Map keyed by cluster id (`default` for primary cluster, or remote cluster id).
+    # Tokens and optional chatId given here win over console values for those clusters
+    # and work even when alerts.enabled=false (remote clusters' switches are independent).
+    clusters: {}
+    #   default:
+    #     token: ""                  # moved to `<fullname>-alerts-tokens`
+    #     # chatId: -1001234567890   # optional declarative group chat ID (negative int64; wins over /link)
+    #     # existingSecret: ""       # optional per-cluster Secret
+    #     # secretKey: token
+    #   prod:
+    #     token: ""
+    pollTimeout: 30s                 # long poll, at most 50s
+    # Legacy keys (deprecated; prefer `clusters.<id>` and `existingSecrets` above; `clusters.<id>`
+    # wins over legacy keys for the same cluster):
+    token: ""                  # legacy shorthand for tokens.default
+    tokens: {}                 # legacy {<cluster id>: <bot token>}
+    existingSecret: ""         # legacy single-cluster (primary only) existing Secret (key: tokenKey)
     tokenKey: token
-    existingTokensSecret: ""   # multi-cluster existing Secret whose keys are cluster ids, each a bot token
-    pollTimeout: 30s           # long poll, at most 50s
+    existingTokensSecret: ""   # legacy alias for existingSecrets
   # Mattermost-compatible channel (API v4): works with Mattermost and with chat platforms built on
   # the Mattermost API v4. Some such platforms route REST calls through a separate bot gateway URL
-  # while the WebSocket stays on the chat server, so both URLs are configurable per cluster in
-  # Admin > Clusters > Alerts:
+  # while the WebSocket stays on the chat server, so both URLs are configurable either here in the
+  # deployment or per cluster in Admin > Clusters > Alerts:
   #   - API URL: the bot gateway if there is one (e.g. https://bot-gateway.example.com), else the
   #     chat server (e.g. https://chat.example.com).
-  #   - WebSocket URL: the chat server (e.g. wss://chat.example.com/api/v4/websocket); empty
-  #     derives it from the API URL.
-  #   - Channel ID: 26-character ID from the channel menu > View Info.
+  #   - WebSocket URL: the chat server (e.g. wss://chat.example.com/api/v4/websocket); optional,
+  #     empty derives it from the API URL (most deployments only need apiUrl).
+  #   - Channel ID: optional 26-character ID from the channel menu > View Info. Empty runs in
+  #     direct-message-only mode, or lets you link a channel with a one-time code in Admin > Clusters > Alerts.
   #   - Bot token: stored encrypted in Secret k9w-alerts and never shown again (or supply per-cluster
-  #     tokens here / via existingTokensSecret to mount them from the deployment).
+  #     tokens here / via existingSecret / existingSecrets to mount them from the deployment).
+  # Clusters with apiUrl (or Telegram chatId) in alerts.*.clusters win over console values and are
+  # shown read-only in Admin > Clusters > Alerts (rendered into ConfigMap <fullname>-alerts-config;
+  # tokens are moved to Secret <fullname>-alerts-mm-tokens or mounted from existing Secrets).
   # Note: the bot owner on such platforms can read a log of everything the bot sent, so k9w never
   # sends Secret values to this channel (Secrets are always served through a one-time k9w link).
   # The default per-bot-token rate limits below are intentionally low because bot gateways soft- or
   # hard-suspend bots after repeated rate-limit hits.
   mattermost:
-    tokens: {}                 # {<cluster id>: <bot token>}, stored in <fullname>-alerts-mm-tokens
-    existingTokensSecret: ""   # multi-cluster existing Secret whose keys are cluster ids, each a bot token
+    # Optional existing Secret whose keys are cluster ids holding Mattermost-compatible bot tokens.
+    # Excludes inline `clusters.<id>.token`.
+    existingSecrets: ""
+    # Map keyed by cluster id (`default` for primary cluster, or remote cluster id):
+    clusters: {}
+    #   default:
+    #     apiUrl: https://bot-gateway.example.com          # bot gateway if the platform has one, else the chat server
+    #     wsUrl: wss://chat.example.com/api/v4/websocket   # optional; empty derives from apiUrl (most deployments only need apiUrl)
+    #     channelId: ""                                    # optional; 26 chars (empty: direct messages only, or link via code)
+    #     delivery: ""                                     # optional; empty sends alerts to every configured channel (telegram | mattermost | both)
+    #     token: ""                                        # moved to `<fullname>-alerts-mm-tokens`
+    #     # existingSecret: ""                             # optional per-cluster Secret
+    #     # secretKey: token
+    #   prod:
+    #     apiUrl: https://chat.example.com
+    #     token: ""
     requestsPerMinute: 60      # 1 to 600; REST requests per minute per bot token
     burst: 10                  # 1 to 100; REST burst size per bot token
     postsPerMinute: 20         # 1 to 300; new posts per minute per bot token

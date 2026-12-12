@@ -362,10 +362,13 @@ func TestMMValidationAndDerivation(t *testing.T) {
 		t.Fatalf("derive explicit path: %q", got)
 	}
 
+	if got, err := validateMMChannelID(""); err != nil || got != "" {
+		t.Fatalf("empty channel id (DM-only): %q %v", got, err)
+	}
 	if _, err := validateMMChannelID(testMMChanID); err != nil {
 		t.Fatalf("valid channel id: %v", err)
 	}
-	for _, bad := range []string{"", "short", "UPPERCASE12345678901234567", "a1b2c3d4e5f6g7h8i9j0k1l2m!", testMMChanID + "a"} {
+	for _, bad := range []string{"short", "UPPERCASE12345678901234567", "a1b2c3d4e5f6g7h8i9j0k1l2m!", testMMChanID + "a"} {
 		if _, err := validateMMChannelID(bad); err == nil {
 			t.Errorf("validateMMChannelID(%q) accepted", bad)
 		}

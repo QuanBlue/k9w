@@ -549,6 +549,13 @@ export interface TelegramPending {
   tgName?: string;
 }
 
+/** Mattermost-compatible account pairing (ADR 0026). */
+export interface MattermostPairing {
+  paired: boolean;
+  username?: string;
+  pairedAt?: string;
+}
+
 export interface TelegramPairingStatus {
   available: boolean;
   paired: boolean;
@@ -557,6 +564,7 @@ export interface TelegramPairingStatus {
   totpEnabled: boolean;
   bots: string[];
   notices?: TelegramNotices;
+  mattermost?: MattermostPairing;
 }
 
 export interface TelegramSecretPayload {
@@ -575,6 +583,7 @@ export const confirmTelegramPairing = (tgUserId: number) => request<{ pairing: T
 export const setTelegramNotices = (security: boolean) => request<TelegramNotices>("/api/auth/telegram/notices", { method: "PUT", body: { security } });
 export const testTelegramNotice = () => request<void>("/api/auth/telegram/notices/test", { method: "POST", body: {} });
 export const unpairTelegram = () => request<void>("/api/auth/telegram", { method: "DELETE" });
+export const unpairMattermost = () => request<void>("/api/auth/mattermost", { method: "DELETE" });
 /** Public one-time Secret link redeem (ADR 0021): creates no session. */
 export const redeemTelegramSecret = (token: string) => request<TelegramSecretPayload>("/api/auth/telegram-secret", { method: "POST", body: { token }, auth: true });
 

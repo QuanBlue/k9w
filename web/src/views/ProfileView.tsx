@@ -60,7 +60,7 @@ function lazyPanel<C extends Component<any>>(load: () => Promise<{ default: C }>
 const TotpPanel = lazyPanel(() => import("../auth/totp/TotpPanel"), "authenticator settings");
 const PasskeysPanel = lazyPanel(() => import("../auth/passkeys/PasskeysPanel"), "the passkeys panel");
 const SessionsPanel = lazyPanel(() => import("../auth/sessions/SessionsPanel"), "the sessions panel");
-const TelegramPanel = lazyPanel(() => import("../auth/telegram/TelegramPanel"), "Telegram pairing");
+const TelegramPanel = lazyPanel(() => import("../auth/telegram/TelegramPanel"), "Chat apps pairing");
 const ProfileAiPanel = lazyPanel(() => import("./ProfileAiPanel"), "AI preferences");
 const ActivityPanel = lazyPanel(() => import("./ActivityPanel"), "your activity log");
 const ProfileStatsPanel = lazyPanel(() => import("./ProfileStatsPanel"), "your activity statistics");
@@ -611,11 +611,11 @@ function TelegramSection(): JSX.Element {
   let root!: HTMLDivElement;
 
   onMount(() => focusIfFree(root));
-  createEffect(() => env.setView({ ctxs: ["global", "nav"], helpTitle: "Telegram", act: makeScrollAct(env, () => root) }));
+  createEffect(() => env.setView({ ctxs: ["global", "nav"], helpTitle: "Chat apps", act: makeScrollAct(env, () => root) }));
 
   return (
-    <Frame title={{ name: "Telegram" }}>
-      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Telegram">
+    <Frame title={{ name: "Chat apps" }}>
+      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Chat apps">
         <TelegramPanel autoFocus onFlash={(m) => env.flash(m)} />
       </div>
     </Frame>

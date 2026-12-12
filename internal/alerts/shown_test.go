@@ -129,7 +129,7 @@ func TestSecretValuesFallBackAndRefuse(t *testing.T) {
 	e.tg.fail["deleteMessage"] = "Bad Request: message can't be deleted"
 	e.tg.mu.Unlock()
 	e.deliver(t, privateUpdate(700, "/secret app/db-pass"))
-	eventually(t, "the person is told", func() bool { return strings.Contains(last(t, e).Text, "please delete it yourself") })
+	eventually(t, "the person is told", func() bool { return strings.Contains(last(t, e).Text, "Please delete it yourself") })
 	eventually(t, "not tried for ever", func() bool { return shownLeft(t, e) == 0 })
 }
 

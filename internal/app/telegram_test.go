@@ -126,10 +126,11 @@ func newTGPrivateStub(t *testing.T) *tgPrivateStub {
 			return
 		}
 		var p struct {
-			Offset int64  `json:"offset"`
-			Chat   int64  `json:"chat_id"`
-			Text   string `json:"text"`
-			Markup struct {
+			Offset    int64  `json:"offset"`
+			Chat      int64  `json:"chat_id"`
+			MessageID int    `json:"message_id"`
+			Text      string `json:"text"`
+			Markup    struct {
 				Rows [][]struct {
 					Text string `json:"text"`
 					URL  string `json:"url"`
@@ -168,6 +169,15 @@ func newTGPrivateStub(t *testing.T) *tgPrivateStub {
 			}
 			s.sent = append(s.sent, rec)
 			result = map[string]any{"message_id": len(s.sent)}
+		case "editMessageText":
+			rec := tgSentRec{Token: tok, Chat: p.Chat, Text: p.Text}
+			for _, row := range p.Markup.Rows {
+				rec.Buttons = append(rec.Buttons, row...)
+			}
+			if p.MessageID >= 1 && p.MessageID <= len(s.sent) {
+				s.sent[p.MessageID-1] = rec
+			}
+			result = map[string]any{"message_id": p.MessageID}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
 	}))
@@ -386,17 +396,19 @@ func TestTelegramSecretEndToEndAndSecurityMatrix(t *testing.T) {
 
 	// Different person (bob, 800) pressing alice's button -> refused.
 	tg.sendPrivate(botToken, 800, "Bob", "bob_tg", "/start "+payload)
-	_, pos = tg.waitSent(t, pos, func(m tgSentRec) bool { return m.Chat == 800 && strings.Contains(m.Text, "different person or bot") })
+	_, pos = tg.waitSent(t, pos, func(m tgSentRec) bool {
+		return m.Chat == 800 && strings.Contains(m.Text, "Secret request invalid or expired")
+	})
 
 	// Same person (alice, 700) using request through ANOTHER bot (botToken2) -> refused.
 	tg.sendPrivate(botToken2, 700, "Alice", "alice_tg", "/start "+payload)
 	_, pos = tg.waitSent(t, pos, func(m tgSentRec) bool {
-		return m.Token == botToken2 && m.Chat == 700 && strings.Contains(m.Text, "different person or bot")
+		return m.Token == botToken2 && m.Chat == 700 && strings.Contains(m.Text, "Secret request invalid or expired")
 	})
 
 	// 4. OTP wrong-attempt limit (5 tries) MUST NOT lock web sign-in!
 	tg.sendPrivate(botToken, 700, "Alice", "alice_tg", "/start "+payload)
-	_, pos = tg.waitSent(t, pos, func(m tgSentRec) bool { return m.Chat == 700 && strings.Contains(m.Text, "6-digit") })
+	_, pos = tg.waitSent(t, pos, func(m tgSentRec) bool { return m.Chat == 700 && strings.Contains(m.Text, "6 digits (TOTP)") })
 	for range 5 {
 		from := tg.sentLen()
 		tg.sendPrivate(botToken, 700, "Alice", "alice_tg", "000000")
@@ -414,14 +426,14 @@ func TestTelegramSecretEndToEndAndSecurityMatrix(t *testing.T) {
 	e.clock.Advance(16 * time.Minute)
 	from := tg.sentLen()
 	tg.sendPrivate(botToken, 700, "Alice", "alice_tg", webCode)
-	_, pos = tg.waitSent(t, from, func(m tgSentRec) bool { return m.Chat == 700 && strings.Contains(m.Text, "Wrong or already-used") })
+	_, pos = tg.waitSent(t, from, func(m tgSentRec) bool { return m.Chat == 700 && strings.Contains(m.Text, "Wrong authenticator code") })
 
 	// Re-request & unlock with fresh OTP -> gets #tgsecret= link, and replaying THAT OTP in web step-up fails!
 	tg.sendGroup(botToken, -100, 700, "Alice", "/secret app/db-pass")
 	btnMsg, pos = tg.waitSent(t, pos, func(m tgSentRec) bool { return m.Chat == -100 && len(m.Buttons) == 1 })
 	payload = strings.TrimPrefix(btnMsg.Buttons[0].URL, "https://t.me/k9w_bot?start=")
 	tg.sendPrivate(botToken, 700, "Alice", "alice_tg", "/start "+payload)
-	_, pos = tg.waitSent(t, pos, func(m tgSentRec) bool { return m.Chat == 700 && strings.Contains(m.Text, "6-digit") })
+	_, pos = tg.waitSent(t, pos, func(m tgSentRec) bool { return m.Chat == 700 && strings.Contains(m.Text, "6 digits (TOTP)") })
 	e.clock.Advance(35 * time.Second)
 	tgOTP := e.code(aliceSecret)
 	tg.sendPrivate(botToken, 700, "Alice", "alice_tg", tgOTP)
@@ -599,12 +611,12 @@ func TestTelegramSecretEndToEndAndSecurityMatrix(t *testing.T) {
 	if a := e.audit.String(); !strings.Contains(a, "via=telegram-chat") {
 		t.Fatal("no secret_reveal with via=telegram-chat in the audit log")
 	}
-	if m := inChat(800, "Bob", "app/db-pass", "did not show this Secret"); strings.Contains(m.Text, "pw-primary") {
+	if m := inChat(800, "Bob", "app/db-pass", "Could not show Secret"); strings.Contains(m.Text, "pw-primary") {
 		t.Fatal("a viewer saw a Secret in the chat")
 	}
-	inChat(700, "Alice", "k9w/k9w-keys", "did not show this Secret")
+	inChat(700, "Alice", "k9w/k9w-keys", "Could not show Secret")
 	expect(t, put(root, `{"values":{"feature-secret-reveal":"false"}}`), http.StatusOK, "")
-	inChat(700, "Alice", "app/db-pass", "did not show this Secret")
+	inChat(700, "Alice", "app/db-pass", "Could not show Secret")
 	expect(t, put(root, `{"values":{"feature-secret-reveal":"true"}}`), http.StatusOK, "")
 	if _, rerr := e.app.tgAPI.revealForChat(t.Context(), alerts.SecretTicket{Username: "alice", TGUserID: 800, Cluster: clusters.DefaultID, Namespace: "app", Name: "db-pass"}); rerr == nil {
 		t.Fatal("revealed without a valid window")

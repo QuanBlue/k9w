@@ -321,7 +321,7 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 
 	linked := formatLinked("prod", "Production")
 	if !strings.Contains(linked, "✅ <b>Group linked to k9w</b>") ||
-		!strings.Contains(linked, "cluster <code>prod</code>") ||
+		!strings.Contains(linked, "Cluster: <code>prod</code>") ||
 		!strings.Contains(linked, "/new") ||
 		!strings.Contains(linked, "<i>Read-only · Production (prod)</i>") {
 		t.Fatalf("linked message: %s", linked)
@@ -340,7 +340,75 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 	}
 
 	rl := formatRateLimited("limit <5>/min")
-	if rl != "⏳ <b>Rate limit reached</b>\n\nlimit &lt;5&gt;/min" {
+	if rl != "⏳ <b>Rate limit reached</b>\nlimit &lt;5&gt;/min" {
 		t.Fatalf("rate limit: %q", rl)
+	}
+}
+
+func TestRenderScannableMarkdownAndBrokenBackticks(t *testing.T) {
+	// Bold conclusion, bold labels, copyable /secret commands, bullet & numbered lists.
+	in := strings.Join([]string{
+		"**Pod đang crash-loop vì row Quartz cũ trong DB.**",
+		"",
+		"Pod `dms4/dms-service-7dfdd54b98-m8vhf` dùng các Secret sau:",
+		"- **Env (envFrom):** `/secret dms4/dms-secret`",
+		"- **Volume:** `/secret dms4/mobile-integration-secret`",
+		"- **imagePullSecrets:** `/secret dms4/dms-registry`",
+		"",
+		"## 🛠 Các bước xử lý",
+		"1. Kiểm tra `mobile-integration-secret`",
+		"  1. Xác nhận file `service-account.json`",
+		"2. Khởi động lại pod",
+		"",
+		"**Lưu ý:** giữ nguyên các thuật ngữ Kubernetes.",
+	}, "\n")
+	got := Render(in)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 chunk, got %d", len(got))
+	}
+	for _, want := range []string{
+		"<b>Pod đang crash-loop vì row Quartz cũ trong DB.</b>",
+		"• <b>Env (envFrom):</b> <code>/secret dms4/dms-secret</code>",
+		"• <b>imagePullSecrets:</b> <code>/secret dms4/dms-registry</code>",
+		"<b>🛠 Các bước xử lý</b>",
+		"1. Kiểm tra <code>mobile-integration-secret</code>",
+		"  1. Xác nhận file <code>service-account.json</code>",
+		"2. Khởi động lại pod",
+		"<b>Lưu ý:</b> giữ nguyên các thuật ngữ Kubernetes.",
+	} {
+		if !strings.Contains(got[0], want) {
+			t.Fatalf("missing %q in rendered:\n%s", want, got[0])
+		}
+	}
+
+	// Unbalanced backticks, double-backtick code spans, and redaction inside code spans.
+	edges := []struct {
+		in, want string
+	}{
+		{"• imagePullSecrets: [REDACTED] dms4/dms-registry`", "• imagePullSecrets: [REDACTED] dms4/dms-registry"},
+		{"Check `dms4/dms-pod", "Check dms4/dms-pod"},
+		{"Use ``/secret dms4/app`` here", "Use <code>/secret dms4/app</code> here"},
+		{"Password: `[REDACTED]` and `DB_PASSWORD=[REDACTED]`", "Password: <code>[REDACTED]</code> and <code>DB_PASSWORD=[REDACTED]</code>"},
+		{"## Heading with `unclosed", "<b>Heading with unclosed</b>"},
+	}
+	for _, tc := range edges {
+		res := Render(tc.in)
+		if len(res) != 1 || res[0] != tc.want {
+			t.Errorf("Render(%q) = %q, want %q", tc.in, res, tc.want)
+		}
+		if strings.Contains(res[0], "`") {
+			t.Errorf("Render(%q) still contains raw backtick: %q", tc.in, res[0])
+		}
+	}
+
+	// clipUnits handles <=0 budget, fitting text, and UTF-16 surrogate pairs.
+	if clipUnits("abc", 0) != "" {
+		t.Fatalf("clipUnits budget 0: %q", clipUnits("abc", 0))
+	}
+	if clipUnits("abc", 10) != "abc" {
+		t.Fatalf("clipUnits fits: %q", clipUnits("abc", 10))
+	}
+	if got := clipUnits("😀😀😀", 5); units(got) > 5 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("clipUnits emoji: %q (units=%d)", got, units(got))
 	}
 }

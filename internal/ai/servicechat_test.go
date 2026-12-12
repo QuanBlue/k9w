@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
 )
@@ -226,5 +227,49 @@ spec:
 	}
 	if n := len(diffOps(big, other)); n != 4200 {
 		t.Fatalf("large documents: %d", n)
+	}
+}
+
+func TestServiceTurnOnToolAndOutcomeCodes(t *testing.T) {
+	e := newEnv(t)
+	e.put("v1/configmaps", "web", "settings", kube.Object{
+		"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": "settings", "namespace": "web"},
+		"data":     map[string]any{"mode": "fast"},
+	})
+	e.script(
+		stepCalls("", mkCall("1", ToolGetYAML, `{"gvr":"v1/configmaps","namespace":"web","name":"settings"}`)),
+		stepText("Done."),
+	)
+	var seen []ToolEvent
+	a := e.svc.AskService(context.Background(), ServiceQuestion{
+		Identity: idGroup, Reader: e.rd, Model: modelRef, Text: "check configmap",
+		OnTool: func(ev ToolEvent) { seen = append(seen, ev) },
+	})
+	if a.End != EndAnswer || a.Code != "" || len(seen) < 2 || seen[0].State != "start" || seen[1].State != "ok" {
+		t.Fatalf("OnTool/outcome: ans=%+v seen=%+v", a, seen)
+	}
+
+	// DeadlineExceeded maps to EndError + Code="timeout".
+	dctx, dcancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer dcancel()
+	e.script(stepText("late"))
+	to := e.svc.AskService(dctx, ServiceQuestion{Identity: idGroup, Reader: e.rd, Model: modelRef, Text: "slow"})
+	if to.End != EndError || to.Code != "timeout" {
+		t.Fatalf("timeout outcome: %+v", to)
+	}
+
+	// Canceled maps to EndStopped + Code="cancelled".
+	cctx, ccancel := context.WithCancel(context.Background())
+	ccancel()
+	e.script(stepText("late"))
+	cn := e.svc.AskService(cctx, ServiceQuestion{Identity: idGroup, Reader: e.rd, Model: modelRef, Text: "cancel"})
+	if cn.End != EndStopped || cn.Code != "cancelled" {
+		t.Fatalf("cancel outcome: %+v", cn)
+	}
+
+	// ProbeError with zero timeout phrases "in time" without "0s".
+	if got := ProbeError(&ProviderError{Code: "network"}, 0); strings.Contains(got, "0s") || !strings.Contains(got, "no answer in time") {
+		t.Fatalf("ProbeError(network, 0) = %q", got)
 	}
 }

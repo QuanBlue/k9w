@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	privateUnavailableHTML = "⚠️ <b>Private chat unavailable</b>\n\nTelegram pairing and private Secret viewing are not available on this server right now."
-	accountInactiveHTML    = "⛔ <b>Account unavailable</b>\n\nYour k9w account is disabled, needs a password change, or has disallowed groups. Sign in to k9w to check your account."
-	privateChatOffHTML     = "ℹ️ <b>Assistant disabled</b>\n\nQuestions from Telegram are turned off for this cluster."
-	noTOTPHTML             = "⚠️ <b>Authenticator app (TOTP) required</b>\n\nYour k9w account does not have TOTP enabled. Add an authenticator app in k9w first — passkeys cannot be used in Telegram chat."
+	privateUnavailableHTML = "⚠️ <b>Private chat unavailable</b>\nTelegram pairing and private Secret viewing are not available right now."
+	accountInactiveHTML    = "⛔ <b>Account unavailable</b>\nYour k9w account is disabled, needs a password change, or has disallowed groups.\nSign in to k9w to check your account."
+	privateChatOffHTML     = "ℹ️ <b>Assistant disabled</b>\nQuestions from Telegram are turned off for this cluster."
+	noTOTPHTML             = "⚠️ <b>Authenticator app (TOTP) required</b>\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first — passkeys cannot be used in Telegram."
+	privateLockedHTML      = "🔒 <b>Private session locked</b>\nSend your 6-digit k9w authenticator code (TOTP) to open a 30-min window."
 )
 
 type pairCheck uint8
@@ -92,9 +93,9 @@ func parseSecretArgs(rest string, allowed []string) (cluster, ns, name string, n
 
 func formatSecretUsage(clusters []string) string {
 	if len(clusters) > 1 {
-		return "ℹ️ Usage: <code>/secret [cluster] &lt;namespace&gt;/&lt;name&gt;</code>"
+		return "ℹ️ <b>Usage</b>\n<code>/secret [cluster] &lt;namespace&gt;/&lt;name&gt;</code>"
 	}
-	return "ℹ️ Usage: <code>/secret &lt;namespace&gt;/&lt;name&gt;</code>"
+	return "ℹ️ <b>Usage</b>\n<code>/secret &lt;namespace&gt;/&lt;name&gt;</code>"
 }
 
 func waitMinutes(d time.Duration) int {
@@ -199,9 +200,9 @@ func (s *Service) onGroupPair(ctx context.Context, c *client, self botSelf, m *t
 	if !linked {
 		return
 	}
-	html := "🔐 <b>Pair in a private chat, not in this group</b>\n\n"
+	html := "🔐 <b>Pair in a private chat, not in this group</b>\n"
 	if voided {
-		html += "Everyone here could read that code, so k9w has cancelled it. Generate a new one in k9w and send it in the private chat."
+		html += "Everyone here could read that code, so k9w has cancelled it.\nGenerate a new one in k9w and send it in the private chat."
 	} else {
 		html += "Generate a code in k9w and send it in the private chat."
 	}
@@ -211,7 +212,7 @@ func (s *Service) onGroupPair(ctx context.Context, c *client, self botSelf, m *t
 // onGroupCode handles a 6-digit code addressed to the bot in a group.
 func (s *Service) onGroupCode(ctx context.Context, c *client, self botSelf, m *tgMessage) {
 	deleted := c.deleteMessage(ctx, m.Chat.ID, m.MessageID)
-	s.sendToPrivate(ctx, c, self, m.Chat.ID, "🔐 <b>Send codes in a private chat, not in this group</b>\n\nWait for the next code of your authenticator app and send that one in the private chat.", !deleted)
+	s.sendToPrivate(ctx, c, self, m.Chat.ID, "🔐 <b>Send codes in a private chat, not in this group</b>\nWait for the next 6-digit authenticator code and send it in the private chat.", !deleted)
 }
 
 // sendHelp answers /help in a group, with a button to the private chat.
@@ -229,7 +230,7 @@ func (s *Service) sendHelp(ctx context.Context, c *client, self botSelf, m *tgMe
 // undeleted: the message with the code is still there, and why.
 func (s *Service) sendToPrivate(ctx context.Context, c *client, self botSelf, chat int64, html string, undeleted bool) {
 	if undeleted {
-		html += "\n\n⚠️ I could not delete your message: please delete it yourself. To let me do it, make me an admin of this group with the right to <b>delete messages</b>."
+		html += "\n\n⚠️ <b>Delete your message</b>\nI could not delete it. Make me a group admin with <b>delete messages</b> to do it automatically."
 	}
 	var buttons []button
 	if self.name != "" {
@@ -244,7 +245,7 @@ func (s *Service) sendToPrivate(ctx context.Context, c *client, self botSelf, ch
 
 func (s *Service) onGroupSecret(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, linkedClusters []string, rest string) {
 	if m.From.IsBot {
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, "⚠️ Anonymous admins and bots cannot request Secrets. Send <code>/secret</code> from your personal Telegram account.")
+		s.reply(ctx, c, m.Chat.ID, m.MessageID, "⚠️ <b>Personal account required</b>\nAnonymous admins and bots cannot request Secrets.\nSend <code>/secret</code> from your personal Telegram account.")
 		return
 	}
 	cluster, ns, name, needCluster, ok := parseSecretArgs(rest, linkedClusters)
@@ -283,7 +284,7 @@ func (s *Service) sendClusterPick(ctx context.Context, c *client, tokHash string
 	for i, cid := range choices {
 		buttons = append(buttons, button{Text: cid, Data: fmt.Sprintf("secpick:%s:%d", req.ID, i)})
 	}
-	html := "🔐 Choose the cluster for <code>" + escape(ns+"/"+name) + "</code>:"
+	html := "🔐 <b>Choose a cluster</b>\nSecret: <code>" + escape(ns+"/"+name) + "</code>"
 	if _, err := c.send(ctx, chatID, html, replyTo, buttons); err != nil && ctx.Err() == nil {
 		s.log.Warn("alerts: cannot send cluster picker", "err", err)
 	}
@@ -302,7 +303,7 @@ func (s *Service) storeSecretRequest(ctx context.Context, c *client, chatID, rep
 			Namespace: ns, Name: name, Outcome: audit.Denied,
 			Detail: fmt.Sprintf("tg_user=%d cluster=%s reason=disabled", tgUserID, cluster),
 		})
-		s.reply(ctx, c, chatID, replyTo, "ℹ️ Private Secret viewing is turned off for cluster <code>"+escape(cluster)+"</code>. Open k9w to see this Secret.")
+		s.reply(ctx, c, chatID, replyTo, "ℹ️ <b>Private Secret viewing is off</b>\nCluster: <code>"+escape(cluster)+"</code>\nOpen k9w to view this Secret.")
 		return SecretRequest{}, false
 	}
 	if !s.privateAvailable() {
@@ -336,7 +337,7 @@ func (s *Service) sendGroupSecretButton(ctx context.Context, c *client, self bot
 			Namespace: req.Namespace, Name: req.Name, Outcome: audit.Denied,
 			Detail: fmt.Sprintf("tg_user=%d cluster=%s reason=disabled", from.ID, req.Cluster),
 		})
-		s.reply(ctx, c, chatID, replyTo, "ℹ️ Private Secret viewing is turned off for cluster <code>"+escape(req.Cluster)+"</code>. Open k9w to see this Secret.")
+		s.reply(ctx, c, chatID, replyTo, "ℹ️ <b>Private Secret viewing is off</b>\nCluster: <code>"+escape(req.Cluster)+"</code>\nOpen k9w to view this Secret.")
 		return
 	}
 	if self.name == "" {
@@ -349,7 +350,7 @@ func (s *Service) sendGroupSecretButton(ctx context.Context, c *client, self bot
 		Detail: fmt.Sprintf("tg_user=%d cluster=%s", from.ID, req.Cluster),
 	})
 	// Neutral wording: never hints whether the Secret exists or what rights the person has.
-	html := "🔐 Use the button below to view <code>" + escape(req.Namespace+"/"+req.Name) + "</code> on <code>" + escape(req.Cluster) + "</code> privately. Only you can use it (valid for 15 minutes)."
+	html := "🔐 <b>View Secret privately</b>\nSecret: <code>" + escape(req.Namespace+"/"+req.Name) + "</code> · cluster <code>" + escape(req.Cluster) + "</code>\nOnly you can use the button below (valid 15 min)."
 	btn := []button{{Text: "View Secret privately", URL: "https://t.me/" + self.name + "?start=v_" + req.ID}}
 	if _, err := c.send(ctx, chatID, html, replyTo, btn); err != nil && ctx.Err() == nil {
 		s.log.Warn("alerts: cannot send secret button", "cluster", req.Cluster, "err", err)
@@ -500,21 +501,21 @@ func (s *Service) onPrivatePair(ctx context.Context, c *client, tokHash string, 
 			Time: s.now(), User: username, Action: audit.TelegramPair, Resource: "telegram",
 			Outcome: audit.Success, Detail: fmt.Sprintf("tg_user=%d step=claimed", m.From.ID),
 		})
-		s.reply(ctx, c, m.Chat.ID, 0, "✅ <b>Code accepted</b>\n\nReturn to k9w, check that it shows your Telegram name and ID (<code>"+strconv.FormatInt(m.From.ID, 10)+"</code>), and confirm the pairing for <code>"+escape(username)+"</code>.")
+		s.reply(ctx, c, m.Chat.ID, 0, "✅ <b>Code accepted</b>\nAccount: <code>"+escape(username)+"</code> · Telegram ID <code>"+strconv.FormatInt(m.From.ID, 10)+"</code>\nReturn to k9w, check your Telegram name and ID, and confirm.")
 	case errors.Is(err, ErrPrivateRateLimit):
 		s.o.Audit.Record(audit.Event{
 			Time: s.now(), User: "telegram", Action: audit.TelegramPair, Resource: "telegram",
 			Outcome: audit.Denied, Detail: fmt.Sprintf("tg_user=%d reason=rate_limited", m.From.ID),
 		})
-		s.reply(ctx, c, m.Chat.ID, 0, fmt.Sprintf("⏳ <b>Too many wrong codes</b>\n\nTry again in %d minutes.", waitMinutes(wait)))
+		s.reply(ctx, c, m.Chat.ID, 0, fmt.Sprintf("⏳ <b>Too many wrong codes</b>\nTry again in %d min.", waitMinutes(wait)))
 	case errors.Is(err, ErrAlreadyPaired):
-		s.reply(ctx, c, m.Chat.ID, 0, "ℹ️ This Telegram account is already paired with k9w. Send <code>/unpair</code> first to pair a different account.")
+		s.reply(ctx, c, m.Chat.ID, 0, "ℹ️ <b>Already paired</b>\nThis Telegram account is already paired with k9w.\nSend /unpair first to pair a different account.")
 	case errors.Is(err, ErrNoPendingPair):
 		s.o.Audit.Record(audit.Event{
 			Time: s.now(), User: "telegram", Action: audit.TelegramPair, Resource: "telegram",
 			Outcome: audit.Denied, Detail: fmt.Sprintf("tg_user=%d reason=invalid_code", m.From.ID),
 		})
-		s.reply(ctx, c, m.Chat.ID, 0, "⚠️ <b>Invalid pairing code</b>\n\nThat code is invalid or expired. Generate a new code in k9w.")
+		s.reply(ctx, c, m.Chat.ID, 0, "⚠️ <b>Invalid pairing code</b>\nThat code is invalid or expired.\nGenerate a new code in k9w.")
 	default:
 		s.reply(ctx, c, m.Chat.ID, 0, privateUnavailableHTML)
 	}
@@ -551,7 +552,7 @@ func (s *Service) onPrivateLock(ctx context.Context, c *client, m *tgMessage) {
 		s.reply(ctx, c, m.Chat.ID, m.MessageID, privateUnavailableHTML)
 		return
 	}
-	s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔒 <b>Private session locked</b>\n\nSend a new 6-digit authenticator code next time you want to unlock.")
+	s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔒 <b>Private session locked</b>\nSend a new 6-digit authenticator code next time to unlock.")
 }
 
 func (s *Service) onPrivateUnpair(ctx context.Context, c *client, m *tgMessage) {
@@ -565,7 +566,7 @@ func (s *Service) onPrivateUnpair(ctx context.Context, c *client, m *tgMessage) 
 		return
 	}
 	if !found {
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, "ℹ️ This Telegram account is not paired with k9w.")
+		s.reply(ctx, c, m.Chat.ID, m.MessageID, "ℹ️ <b>Not paired</b>\nThis Telegram account is not paired with k9w.")
 		return
 	}
 	if _, _, err := s.Unpair(ctx, p.Username); err != nil {
@@ -576,7 +577,7 @@ func (s *Service) onPrivateUnpair(ctx context.Context, c *client, m *tgMessage) 
 		Time: s.now(), User: p.Username, Action: audit.TelegramUnpair, Resource: "telegram",
 		Outcome: audit.Success, Detail: fmt.Sprintf("tg_user=%d via=telegram", m.From.ID),
 	})
-	s.reply(ctx, c, m.Chat.ID, m.MessageID, "✅ <b>Unpaired</b>\n\nYour Telegram account is no longer paired with k9w and any open window has ended.")
+	s.reply(ctx, c, m.Chat.ID, m.MessageID, "✅ <b>Unpaired</b>\nYour Telegram account is no longer paired with k9w.\nAny open private window has ended.")
 }
 
 func (s *Service) onPrivateNew(ctx context.Context, c *client, tokHash string, m *tgMessage) {
@@ -585,7 +586,7 @@ func (s *Service) onPrivateNew(ctx context.Context, c *client, tokHash string, m
 		return
 	}
 	_ = s.ClearPrivateConv(ctx, m.From.ID, tokHash)
-	s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 Started a new private conversation.")
+	s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 <b>Started a new private conversation</b>\nYour next question starts fresh.")
 }
 
 func (s *Service) onPrivateStartSecret(ctx context.Context, c *client, tokHash string, m *tgMessage, reqID string, clusterIDs []string) {
@@ -607,7 +608,7 @@ func (s *Service) onPrivateStartSecret(ctx context.Context, c *client, tokHash s
 			Time: s.now(), User: acct.Username, Action: audit.TelegramSecretRequest, Resource: "v1/secrets",
 			Namespace: req.Namespace, Name: req.Name, Outcome: audit.Denied, Detail: detail,
 		})
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, "⚠️ That Secret request is invalid, expired, or belongs to a different person or bot.")
+		s.reply(ctx, c, m.Chat.ID, m.MessageID, "⚠️ <b>Secret request invalid or expired</b>\nIt may have expired or belong to another person or bot.\nRun <code>/secret</code> again.")
 		return
 	}
 	s.handlePrivateSecretRequest(ctx, c, tokHash, m.Chat.ID, m.MessageID, p, acct, req)
@@ -651,7 +652,7 @@ func (s *Service) handlePrivateSecretRequest(ctx context.Context, c *client, tok
 			Namespace: req.Namespace, Name: req.Name, Outcome: audit.Denied,
 			Detail: fmt.Sprintf("tg_user=%d cluster=%s reason=disabled", p.TGUserID, req.Cluster),
 		})
-		s.reply(ctx, c, chatID, replyTo, "ℹ️ Private Secret viewing is turned off for cluster <code>"+escape(req.Cluster)+"</code>. Open k9w to see this Secret.")
+		s.reply(ctx, c, chatID, replyTo, "ℹ️ <b>Private Secret viewing is off</b>\nCluster: <code>"+escape(req.Cluster)+"</code>\nOpen k9w to view this Secret.")
 		return
 	}
 	if !acct.TOTPEnabled {
@@ -669,7 +670,7 @@ func (s *Service) handlePrivateSecretRequest(ctx context.Context, c *client, tok
 		s.reply(ctx, c, chatID, replyTo, privateUnavailableHTML)
 		return
 	}
-	s.reply(ctx, c, chatID, replyTo, "🔐 Send your 6-digit k9w authenticator (TOTP) code to open a 30-minute private window and see <code>"+escape(req.Namespace+"/"+req.Name)+"</code> on <code>"+escape(req.Cluster)+"</code>.")
+	s.reply(ctx, c, chatID, replyTo, "🔐 <b>Send your k9w authenticator code</b>\n6 digits (TOTP). It opens a private window for 30 min.\nSecret: <code>"+escape(req.Namespace+"/"+req.Name)+"</code> · cluster <code>"+escape(req.Cluster)+"</code>")
 }
 
 // sendSecret answers a verified request: the values, where the cluster allows
@@ -681,7 +682,7 @@ func (s *Service) sendSecret(ctx context.Context, c *client, tokHash string, cha
 		return
 	}
 	if !st.PrivateSecrets {
-		s.reply(ctx, c, chatID, replyTo, prefix+"ℹ️ Private Secret viewing is turned off for cluster <code>"+escape(req.Cluster)+"</code>. Open k9w to see this Secret.")
+		s.reply(ctx, c, chatID, replyTo, prefix+"ℹ️ <b>Private Secret viewing is off</b>\nCluster: <code>"+escape(req.Cluster)+"</code>\nOpen k9w to view this Secret.")
 		return
 	}
 	ticket := SecretTicket{
@@ -698,7 +699,7 @@ func (s *Service) sendSecret(ctx context.Context, c *client, tokHash string, cha
 		return
 	}
 	if s.secretURL("x") == "" {
-		s.reply(ctx, c, chatID, replyTo, prefix+"⚠️ k9w has no public URL configured, so a one-time link cannot be created. Open k9w directly.")
+		s.reply(ctx, c, chatID, replyTo, prefix+"⚠️ <b>Cannot create one-time link</b>\nk9w has no public URL configured.\nOpen k9w directly to view this Secret.")
 		return
 	}
 	token, _, err := s.CreateSecretTicket(ctx, ticket)
@@ -708,9 +709,8 @@ func (s *Service) sendSecret(ctx context.Context, c *client, tokHash string, cha
 	}
 	link := s.secretURL(token)
 	html := prefix +
-		"🔑 <b>One-time Secret link</b>\n\n" +
-		"Cluster: <code>" + escape(req.Cluster) + "</code>\n" +
-		"Secret: <code>" + escape(req.Namespace+"/"+req.Name) + "</code>\n\n" +
+		"🔑 <b>One-time Secret link</b>\n" +
+		"Secret: <code>" + escape(req.Namespace+"/"+req.Name) + "</code> · cluster <code>" + escape(req.Cluster) + "</code>\n" +
 		"Valid for <b>60 seconds</b>, single use. Open the link and press <b>Show Secret</b>.\n" +
 		"<a href=\"" + escape(link) + "\">Open Secret in k9w</a>"
 	var buttons []button
@@ -743,7 +743,7 @@ func (s *Service) onPrivateOTP(ctx context.Context, c *client, tokHash string, m
 			Time: s.now(), User: acct.Username, Action: audit.TelegramOTP, Resource: "telegram",
 			Outcome: audit.Denied, Detail: fmt.Sprintf("tg_user=%d reason=locked", m.From.ID),
 		})
-		s.reply(ctx, c, m.Chat.ID, 0, fmt.Sprintf("⏳ <b>Too many wrong codes</b>\n\nTry again in %d minutes.", waitMinutes(wait)))
+		s.reply(ctx, c, m.Chat.ID, 0, fmt.Sprintf("⏳ <b>Too many wrong codes</b>\nTry again in %d min.", waitMinutes(wait)))
 		return
 	}
 	verified, err := s.o.Auth.VerifyTOTP(ctx, acct.Username, code)
@@ -758,10 +758,10 @@ func (s *Service) onPrivateOTP(ctx context.Context, c *client, tokHash string, m
 				Outcome: audit.Denied, Detail: fmt.Sprintf("tg_user=%d reason=wrong_code", m.From.ID),
 			})
 			if nowLocked {
-				s.reply(ctx, c, m.Chat.ID, 0, fmt.Sprintf("⏳ <b>Too many wrong codes</b>\n\nTry again in %d minutes.", waitMinutes(lockWait)))
+				s.reply(ctx, c, m.Chat.ID, 0, fmt.Sprintf("⏳ <b>Too many wrong codes</b>\nTry again in %d min.", waitMinutes(lockWait)))
 				return
 			}
-			s.reply(ctx, c, m.Chat.ID, 0, "⚠️ Wrong or already-used authenticator code. Try the next code from your authenticator app.")
+			s.reply(ctx, c, m.Chat.ID, 0, "⚠️ <b>Wrong authenticator code</b>\nThat code is wrong or already used.\nTry the next 6-digit code from your authenticator app.")
 		case errors.Is(err, ErrAccountInactive):
 			s.o.Audit.Record(audit.Event{
 				Time: s.now(), User: acct.Username, Action: audit.TelegramOTP, Resource: "telegram",
@@ -793,10 +793,10 @@ func (s *Service) onPrivateOTP(ctx context.Context, c *client, tokHash string, m
 	})
 	if req, hasPending, err := s.TakePendingRequest(ctx, m.From.ID, tokHash); err == nil && hasPending &&
 		req.TGUserID == m.From.ID && req.BotHash == tokHash && req.Cluster != "" && slices.Contains(clusterIDs, req.Cluster) {
-		s.sendSecret(ctx, c, tokHash, m.Chat.ID, 0, p, verified, req, "🔓 <b>Verified</b> — private window open for 30 minutes.\n\n")
+		s.sendSecret(ctx, c, tokHash, m.Chat.ID, 0, p, verified, req, "🔓 <b>Verified</b> — private window open for 30 min.\n\n")
 		return
 	}
-	s.reply(ctx, c, m.Chat.ID, 0, "🔓 <b>Verified</b>\n\nYour private window is open for 30 minutes (fixed, not extended by use). You can ask questions or for a change here, see a Secret with <code>/secret</code>, or send /lock to end it early.")
+	s.reply(ctx, c, m.Chat.ID, 0, "🔓 <b>Verified</b>\nPrivate window open for 30 min (fixed, not extended by use).\n\n• Ask a question or request a change\n• View a Secret with <code>/secret</code>\n• Send /lock to end early")
 }
 
 func (s *Service) onPrivateQuestion(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, text string, clusterIDs []string) {
@@ -812,11 +812,11 @@ func (s *Service) onPrivateQuestion(ctx context.Context, c *client, tokHash stri
 		s.reply(ctx, c, m.Chat.ID, m.MessageID, privateUnavailableHTML)
 		return
 	} else if !ok {
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔒 Your private session is locked. Send your 6-digit k9w authenticator code to open a 30-minute window.")
+		s.reply(ctx, c, m.Chat.ID, m.MessageID, privateLockedHTML)
 		return
 	}
 	if len(clusterIDs) == 0 {
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, "ℹ️ No cluster is active on this bot.")
+		s.reply(ctx, c, m.Chat.ID, m.MessageID, "ℹ️ <b>No active cluster</b>\nNo cluster is active on this bot right now.")
 		return
 	}
 	pc, hasConv, _ := s.GetPrivateConv(ctx, m.From.ID, tokHash)
@@ -832,7 +832,7 @@ func (s *Service) onPrivateQuestion(ctx context.Context, c *client, tokHash stri
 			for i, cid := range clusterIDs {
 				escaped[i] = "<code>" + escape(cid) + "</code>"
 			}
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, "ℹ️ This bot serves multiple clusters ("+strings.Join(escaped, ", ")+"). Start your question with the cluster ID, e.g. <code>"+escape(clusterIDs[0])+" why is api crashing?</code>.")
+			s.reply(ctx, c, m.Chat.ID, m.MessageID, "ℹ️ <b>Name the cluster first</b>\nClusters: "+strings.Join(escaped, ", ")+"\nExample: <code>"+escape(clusterIDs[0])+" why is api crashing?</code>")
 			return
 		}
 	}

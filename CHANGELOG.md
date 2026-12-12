@@ -14,6 +14,18 @@ change flags, chart values or the API.
   `end sessions`.
 - The `logout` button is under the k9w logo, next to the session countdown.
 - The one-time Secret page from Telegram is wider and shows one line a key (key, value, `<Copy>`); long values wrap.
+### Added
+
+- Telegram assistant: live progress updates while thinking — the bot posts a `Thinking…` placeholder right away and edits it in place (throttled for Telegram rate limits and 429 `retry_after`) with the same read-step labels as the web AI Assistant, then replaces it with the final answer (or sends multi-message chunks and deletes the placeholder when long).
+
+### Changed
+
+- Telegram assistant & bot messages: scannable formatting with a bold one-line conclusion, bold labels, short bullet and numbered lists, copyable `code` spans for object names and `/secret` commands, and concise bold-header layouts for fixed bot prompts (pairing, OTP, `/secret`, `/help`, errors).
+
+### Fixed
+
+- Telegram assistant: questions can no longer end in silence after typing — every error path, overall timeout, provider failure, recovered panic, leader handoff/shutdown (including queued questions), and Telegram send failure (HTML → plain text → minimal error note fallback) now replies with a clear error message without leaking secrets or internal details, logs the real error server-side, and records the true outcome in the `telegram_question` audit event.
+- Telegram assistant & redaction: fixed stray trailing backticks caused by redaction eating code-span backticks (such as `imagePullSecrets: /secret …`) and stripped leftover unbalanced backticks in Telegram HTML rendering.
 
 ## [0.3.0] - 2026-12-11
 

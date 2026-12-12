@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/QuanBlue/k9w/internal/netguard"
 )
 
 // Mattermost-compatible API v4 REST + WebSocket client (ADR 0026).
@@ -398,17 +401,74 @@ func (g *mmTokenGate) wait(ctx context.Context, isNewPost bool) error {
 	}
 }
 
+func noMMRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// defaultMMNetPolicy is the fallback outbound policy when Options.Net is nil:
+// link-local, cloud metadata, unspecified and multicast addresses are always
+// refused; private ranges and loopback are allowed (local mode and tests).
+// In-cluster runs pass a policy with AllowLoopback: false and Own populated.
+func defaultMMNetPolicy() *netguard.Policy {
+	return &netguard.Policy{AllowLoopback: true, AllowFlag: netguard.NoOption}
+}
+
+// mmGuardedHTTPClient returns a netguard-protected REST client for
+// Mattermost-compatible API calls: dial-time address checks (including socket
+// Control), proxy-destination checks (GuardProxy), TLS 1.2+, and no redirects.
+func mmGuardedHTTPClient(pol *netguard.Policy) *http.Client {
+	if pol == nil {
+		pol = defaultMMNetPolicy()
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 pol.GuardProxy(http.ProxyFromEnvironment),
+			DialContext:           pol.DialContext,
+			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: callTimeout,
+			IdleConnTimeout:       90 * time.Second,
+			ForceAttemptHTTP2:     true,
+		},
+		CheckRedirect: noMMRedirect,
+	}
+}
+
+// mmGuardedWSClient returns a netguard-protected HTTP/1.1 client for
+// Mattermost-compatible WebSocket upgrades (RFC 6455 requires HTTP/1.1;
+// ForceAttemptHTTP2 stays false). Redirects are not followed.
+func mmGuardedWSClient(pol *netguard.Policy) *http.Client {
+	if pol == nil {
+		pol = defaultMMNetPolicy()
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:               pol.GuardProxy(http.ProxyFromEnvironment),
+			DialContext:         pol.DialContext,
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout: 15 * time.Second,
+			IdleConnTimeout:     90 * time.Second,
+		},
+		CheckRedirect: noMMRedirect,
+	}
+}
+
 type mmClient struct {
 	apiURL  string
 	wsURL   string
 	token   string
 	hc      *http.Client
+	wsHC    *http.Client
 	gate    *mmTokenGate
 	now     func() time.Time
 	pingInt time.Duration
 }
 
 func newMMClient(apiURL, wsURL, token string, hc *http.Client, gate *mmTokenGate) (*mmClient, error) {
+	return newMMClientWithPolicy(apiURL, wsURL, token, hc, nil, nil, gate)
+}
+
+func newMMClientWithPolicy(apiURL, wsURL, token string, hc, wsHC *http.Client, pol *netguard.Policy, gate *mmTokenGate) (*mmClient, error) {
 	api, err := validateMMAPIURL(apiURL)
 	if err != nil {
 		return nil, err
@@ -421,11 +481,22 @@ func newMMClient(apiURL, wsURL, token string, hc *http.Client, gate *mmTokenGate
 	if err != nil {
 		return nil, err
 	}
-	var c http.Client
+	var restClient, wsClient *http.Client
 	if hc != nil {
-		c = *hc
+		rc := *hc
+		rc.CheckRedirect = noMMRedirect
+		restClient = &rc
+		if wsHC != nil {
+			wc := *wsHC
+			wc.CheckRedirect = noMMRedirect
+			wsClient = &wc
+		} else {
+			wsClient = restClient
+		}
+	} else {
+		restClient = mmGuardedHTTPClient(pol)
+		wsClient = mmGuardedWSClient(pol)
 	}
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if gate == nil {
 		gate = newMMTokenGate(mmGateLimits{})
 	}
@@ -433,7 +504,8 @@ func newMMClient(apiURL, wsURL, token string, hc *http.Client, gate *mmTokenGate
 		apiURL:  api,
 		wsURL:   deriveMMWSURL(api, ws),
 		token:   tok,
-		hc:      &c,
+		hc:      restClient,
+		wsHC:    wsClient,
 		gate:    gate,
 		now:     gate.now,
 		pingInt: defaultMMWSPing,
@@ -500,6 +572,10 @@ func (c *mmClient) call(ctx context.Context, method, path string, body, out any,
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		var be *netguard.BlockedError
+		if errors.As(err, &be) {
+			return fmt.Errorf("mattermost: %s %s failed: %w", method, path, be)
+		}
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
@@ -805,7 +881,7 @@ func (c *mmClient) runWS(ctx context.Context, h mmWSHandlers) {
 
 		dialCtx, dialCancel := context.WithTimeout(ctx, callTimeout)
 		conn, resp, err := websocket.Dial(dialCtx, c.wsURL, &websocket.DialOptions{
-			HTTPClient: c.hc,
+			HTTPClient: c.wsHC,
 			HTTPHeader: http.Header{
 				"Authorization": {"Bearer " + c.token},
 				"User-Agent":    {"k9w"},
@@ -847,7 +923,12 @@ func (c *mmClient) runWS(ctx context.Context, h mmWSHandlers) {
 					}
 				}
 			} else if h.OnError != nil {
-				h.OnError(ctx, fmt.Errorf("mattermost: websocket connect failed: %s", c.scrub(err.Error())))
+				var be *netguard.BlockedError
+				if errors.As(err, &be) {
+					h.OnError(ctx, fmt.Errorf("mattermost: websocket connect failed: %w", be))
+				} else {
+					h.OnError(ctx, fmt.Errorf("mattermost: websocket connect failed: %s", c.scrub(err.Error())))
+				}
 			}
 			wait := min(jitterDuration(backoff), maxB)
 			backoff = min(backoff*2, maxB)

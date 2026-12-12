@@ -493,11 +493,12 @@ grep -q 'port: 443' "$f" || { echo "FAIL  alerts-tokens-remote: Telegram egress 
 good alerts-token-and-map "${url[@]}" --set alerts.telegram.token=123456:TEST-DEF --set alerts.telegram.tokens.prod=654321:TEST-PROD
 f="$out/alerts-token-and-map.yaml"
 grep -q "\"default\": \"$(printf '123456:TEST-DEF' | base64)\"" "$f" && grep -q "\"prod\": \"$(printf '654321:TEST-PROD' | base64)\"" "$f" || { echo "FAIL  alerts-token-and-map: merged keys missing"; fail=1; }
-# existingTokensSecret mounts the existing Secret at /etc/k9w/alerts/tokens without creating a Secret.
+# existingTokensSecret mounts the existing Secret at /etc/k9w/alerts/tokens without creating a Secret, and renders primary RBAC (the Secret may hold a "default" key).
 good alerts-existing-tokens "${url[@]}" --set alerts.telegram.existingTokensSecret=tg-all-clusters
 f="$out/alerts-existing-tokens.yaml"
 grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/tokens' || { echo "FAIL  alerts-existing-tokens: tokens dir env missing"; fail=1; }
 grep -q 'secretName: tg-all-clusters$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/tokens$' "$f" || { echo "FAIL  alerts-existing-tokens: existingTokensSecret not mounted"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-existing-tokens: primary alerts ClusterRole missing"; fail=1; }
 ! grep -qE 'name: k9w-alerts-tokens$|checksum/alerts-tokens' "$f" || { echo "FAIL  alerts-existing-tokens: chart Secret rendered"; fail=1; }
 # Legacy existingSecret (default) + values tokens for remote clusters (no default): both mount on disjoint paths.
 good alerts-mixed-existing-and-remote "${url[@]}" --set alerts.telegram.existingSecret=tg-primary --set alerts.telegram.tokens.prod=123456:TEST-PROD
@@ -537,6 +538,7 @@ grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w
 good alerts-tg-existing-secrets "${url[@]}" --set alerts.telegram.existingSecrets=tg-all-new
 f="$out/alerts-tg-existing-secrets.yaml"
 grep -q 'secretName: tg-all-new$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/tokens$' "$f" || { echo "FAIL  alerts-tg-existing-secrets: Secret not mounted"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-tg-existing-secrets: primary alerts ClusterRole missing"; fail=1; }
 ! grep -qE 'name: k9w-alerts-tokens$|checksum/alerts-tokens' "$f" || { echo "FAIL  alerts-tg-existing-secrets: chart Secret rendered"; fail=1; }
 good alerts-tg-per-cluster-secret "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-DEF --set alerts.telegram.clusters.prod.existingSecret=tg-prod-sec --set alerts.telegram.clusters.prod.secretKey=bot
 f="$out/alerts-tg-per-cluster-secret.yaml"
@@ -639,12 +641,18 @@ f="$out/alerts-mm-per-cluster-secret.yaml"
 ! grep -qE 'name: k9w-alerts-mm-tokens$|checksum/alerts-mm-tokens' "$f" || { echo "FAIL  alerts-mm-per-cluster-secret: chart Secret rendered"; fail=1; }
 grep -q 'projected:' "$f" && grep -q 'name: mm-primary-sec$' "$f" && grep -q 'key: bot-token$' "$f" && grep -q 'path: default$' "$f" && grep -q 'name: mm-prod-sec$' "$f" && grep -q 'path: prod$' "$f" || { echo "FAIL  alerts-mm-per-cluster-secret: projected secrets missing"; fail=1; }
 
-# 4) Top-level existingSecrets mounts directly at /etc/k9w/alerts/mm-tokens (with or without clusters config).
+# 4) Top-level existingSecrets mounts directly at /etc/k9w/alerts/mm-tokens (with or without clusters config) and renders primary RBAC.
 good alerts-mm-existing-secrets "${url[@]}" --set alerts.mattermost.existingSecrets=mm-all-clusters --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
 f="$out/alerts-mm-existing-secrets.yaml"
 grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-mm-existing-secrets: tokens dir env missing"; fail=1; }
 grep -q 'secretName: mm-all-clusters$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" && grep -q '^  name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-existing-secrets: mount or ConfigMap missing"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-existing-secrets: primary alerts ClusterRole missing"; fail=1; }
 ! grep -qE 'name: k9w-alerts-mm-tokens$|checksum/alerts-mm-tokens' "$f" || { echo "FAIL  alerts-mm-existing-secrets: chart Secret rendered"; fail=1; }
+good alerts-mm-existing-secrets-only "${url[@]}" --set alerts.mattermost.existingSecrets=mm-only-sec
+f="$out/alerts-mm-existing-secrets-only.yaml"
+grep -q 'secretName: mm-only-sec$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: Secret not mounted"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: primary alerts ClusterRole missing"; fail=1; }
+! grep -qE 'name: k9w-alerts-mm-tokens$|name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: unexpected Secret or ConfigMap rendered"; fail=1; }
 
 # 5) Rate-limit tuning, NetworkPolicy, strict NetworkPolicy, and refuse/schema rules.
 good alerts-mm-tuned "${url[@]}" --set alerts.mattermost.requestsPerMinute=120 --set alerts.mattermost.burst=20 --set alerts.mattermost.postsPerMinute=40 --set alerts.mattermost.editInterval=15s --set alerts.mattermost.suspendDuration=30m

@@ -67,19 +67,34 @@ describe("Mattermost-compatible helpers", () => {
     expect(validateApiUrl("https://chat.example.com")).toBeNull();
     expect(validateApiUrl("https://bot-gateway.example.com/prefix")).toBeNull();
     expect(validateApiUrl("http://127.0.0.1:8065")).toBeNull();
+    expect(validateApiUrl("http://localhost:8065")).toBeNull();
+    expect(validateApiUrl("http://[::1]:8065")).toBeNull();
     expect(validateApiUrl("")).toContain("required");
     expect(validateApiUrl("https://chat.example.com /bad")).toContain("spaces");
     expect(validateApiUrl("not-a-url")).toContain("valid");
-    expect(validateApiUrl("wss://chat.example.com")).toContain("https:// or http://");
-    expect(validateApiUrl("ftp://chat.example.com")).toContain("https:// or http://");
+    expect(validateApiUrl("wss://chat.example.com")).toContain("https://");
+    expect(validateApiUrl("ftp://chat.example.com")).toContain("https://");
+    expect(validateApiUrl("http://chat.example.com")).toContain("loopback");
+    expect(validateApiUrl("http://10.0.0.5:8065")).toContain("loopback");
+    expect(validateApiUrl("http://127.0.0.2:8065")).toContain("loopback");
+    expect(validateApiUrl("https://user:pass@chat.example.com")).toContain("credentials");
+    expect(validateApiUrl("https://chat.example.com?foo=bar")).toContain("query");
+    expect(validateApiUrl("https://chat.example.com#frag")).toContain("fragment");
 
     expect(validateWsUrl("")).toBeNull();
     expect(validateWsUrl("   ")).toBeNull();
     expect(validateWsUrl("wss://chat.example.com/api/v4/websocket")).toBeNull();
     expect(validateWsUrl("ws://127.0.0.1:8065/api/v4/websocket")).toBeNull();
+    expect(validateWsUrl("ws://localhost:8065/api/v4/websocket")).toBeNull();
+    expect(validateWsUrl("ws://[::1]:8065/api/v4/websocket")).toBeNull();
     expect(validateWsUrl("wss://chat.example.com /ws")).toContain("spaces");
     expect(validateWsUrl("://bad")).toContain("valid");
-    expect(validateWsUrl("https://chat.example.com")).toContain("wss:// or ws://");
+    expect(validateWsUrl("https://chat.example.com")).toContain("wss://");
+    expect(validateWsUrl("ws://chat.example.com/api/v4/websocket")).toContain("loopback");
+    expect(validateWsUrl("ws://10.0.0.5:8065/api/v4/websocket")).toContain("loopback");
+    expect(validateWsUrl("wss://user:pass@chat.example.com/ws")).toContain("credentials");
+    expect(validateWsUrl("wss://chat.example.com/ws?a=1")).toContain("query");
+    expect(validateWsUrl("wss://chat.example.com/ws#h")).toContain("fragment");
 
     expect(validateChannelId(VALID_CH)).toBeNull();
     expect(validateChannelId("")).toBeNull();
@@ -111,7 +126,9 @@ describe("Mattermost-compatible helpers", () => {
     expect(validateMattermostTest({ apiUrl: base.apiUrl, channelId: base.channelId, token: "" }, true)).toBeNull();
     expect(validateMattermostTest(base, false)).toBe("Bot token is required");
     expect(validateMattermostTest({ ...base, apiUrl: "" }, true)).toContain("API URL");
-    expect(validateMattermostTest({ ...base, wsUrl: "https://bad" }, true)).toContain("wss:// or ws://");
+    expect(validateMattermostTest({ ...base, wsUrl: "https://bad" }, true)).toContain("wss://");
+    expect(validateMattermostTest({ ...base, apiUrl: "http://chat.example.com" }, true)).toContain("loopback");
+    expect(validateMattermostTest({ ...base, wsUrl: "ws://chat.example.com/ws" }, true)).toContain("loopback");
     expect(validateMattermostTest({ ...base, channelId: "bad" }, true)).toContain("Channel ID");
   });
 
@@ -121,6 +138,9 @@ describe("Mattermost-compatible helpers", () => {
     expect(deriveMattermostWsUrl("https://chat.example.com/api/v4")).toBe("wss://chat.example.com/api/v4/websocket");
     expect(deriveMattermostWsUrl("https://chat.example.com/sub/")).toBe("wss://chat.example.com/sub/api/v4/websocket");
     expect(deriveMattermostWsUrl("http://127.0.0.1:8065")).toBe("ws://127.0.0.1:8065/api/v4/websocket");
+    expect(deriveMattermostWsUrl("http://localhost:8065")).toBe("ws://localhost:8065/api/v4/websocket");
+    expect(deriveMattermostWsUrl("http://[::1]:8065")).toBe("ws://[::1]:8065/api/v4/websocket");
+    expect(deriveMattermostWsUrl("http://chat.example.com")).toBe("");
     expect(deriveMattermostWsUrl("https://chat.example.com/api/v4/websocket")).toBe("wss://chat.example.com/api/v4/websocket");
     expect(deriveMattermostWsUrl("not-a-url")).toBe("");
   });

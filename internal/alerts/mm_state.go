@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -252,6 +254,26 @@ func (s *Service) hasTGConfiguredData(data map[string][]byte) bool {
 	return false
 }
 
+func (s *Service) mmNetPolicy() *netguard.Policy {
+	if s.o.Net != nil {
+		return s.o.Net
+	}
+	return defaultMMNetPolicy()
+}
+
+func (s *Service) checkMMURLs(ctx context.Context, apiURL, wsURL string) error {
+	pol := s.mmNetPolicy()
+	if err := pol.CheckServer(ctx, apiURL); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if wsURL != "" {
+		if err := pol.CheckServer(ctx, wsURL); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	return nil
+}
+
 func (s *Service) mmClientFromData(data map[string][]byte, cluster string) (c *mmClient, cfg mmConfig, tokHash, botID string, err error) {
 	cfg, tok, _, err := s.mmConfigFromData(data, cluster)
 	if err != nil {
@@ -266,7 +288,7 @@ func (s *Service) mmClientFromData(data map[string][]byte, cluster string) (c *m
 		gate.seedSuspension(bs.SuspendedUntil)
 		botID = bs.BotID
 	}
-	c, err = newMMClient(cfg.APIURL, cfg.WSURL, tok, s.o.HTTPClient, gate)
+	c, err = newMMClientWithPolicy(cfg.APIURL, cfg.WSURL, tok, s.mmHTTP, s.mmWSHTTP, s.mmNetPolicy(), gate)
 	if err != nil {
 		return nil, cfg, "", "", err
 	}
@@ -304,6 +326,9 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 	}
 	wsURL, err := validateMMWSURL(in.WSURL)
 	if err != nil {
+		return err
+	}
+	if err := s.checkMMURLs(ctx, apiURL, wsURL); err != nil {
 		return err
 	}
 	chanID, err := validateMMChannelID(in.ChannelID)
@@ -494,6 +519,9 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 	if err != nil {
 		return MMTestResult{}, err
 	}
+	if err := s.checkMMURLs(ctx, apiURL, wsURL); err != nil {
+		return MMTestResult{}, err
+	}
 	chanID, err := validateMMChannelID(chanIn)
 	if err != nil {
 		return MMTestResult{}, err
@@ -503,7 +531,7 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 		return MMTestResult{}, err
 	}
 	gate := s.mmGateFor(tokenHash(tok))
-	c, err := newMMClient(apiURL, wsURL, tok, s.o.HTTPClient, gate)
+	c, err := newMMClientWithPolicy(apiURL, wsURL, tok, s.mmHTTP, s.mmWSHTTP, s.mmNetPolicy(), gate)
 	if err != nil {
 		return MMTestResult{}, err
 	}

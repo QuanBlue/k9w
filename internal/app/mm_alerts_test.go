@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/coder/websocket"
 	"k8s.io/client-go/rest"
@@ -480,6 +482,12 @@ func TestMattermostPairingNoticesAndSecretRedeem(t *testing.T) {
 		t.Fatalf("admin pairings missing dual fields: %v", alicePair)
 	}
 
+	// Advance past the 15-minute step-up window: pairing code creation now requires
+	// step-up, while both DELETE /api/auth/telegram and DELETE /api/auth/mattermost
+	// follow the identical rule (session + Origin + CSRF, no step-up).
+	e.clock.Advance(16 * time.Minute)
+	expect(t, alice.post("/api/auth/telegram/code", `{}`), http.StatusUnauthorized, "stepup_required")
+
 	// DELETE /api/auth/telegram keeps Mattermost pairing!
 	expect(t, alice.do(http.MethodDelete, "/api/auth/telegram", ""), http.StatusNoContent, "")
 	stAfterTG := alice.do(http.MethodGet, "/api/auth/telegram", "").json()
@@ -487,8 +495,19 @@ func TestMattermostPairingNoticesAndSecretRedeem(t *testing.T) {
 		t.Fatalf("DELETE /api/auth/telegram dropped MM: %v", stAfterTG)
 	}
 
-	// DELETE /api/auth/mattermost: method check, auth check, unpair + unpaired notice!
+	// DELETE /api/auth/mattermost: method check, Origin, CSRF, session, and unpair + unpaired notice (no step-up, matching Telegram)!
 	expect(t, alice.do(http.MethodGet, "/api/auth/mattermost", ""), http.StatusMethodNotAllowed, "method_not_allowed")
+	reqNoOrig, _ := http.NewRequest(http.MethodDelete, e.srv.URL+"/api/auth/mattermost", nil)
+	reqNoOrig.Header.Set("Origin", "https://evil.example")
+	if rNoOrig, err := http.DefaultClient.Do(reqNoOrig); err != nil || rNoOrig.StatusCode != http.StatusForbidden {
+		t.Fatalf("bad origin DELETE /api/auth/mattermost: %v %v", rNoOrig, err)
+	} else {
+		_ = rNoOrig.Body.Close()
+	}
+	savedCSRF := alice.csrf
+	alice.csrf = "wrong-csrf"
+	expect(t, alice.do(http.MethodDelete, "/api/auth/mattermost", ""), http.StatusForbidden, "csrf_failed")
+	alice.csrf = savedCSRF
 	unauth := e.client()
 	expect(t, unauth.do(http.MethodDelete, "/api/auth/mattermost", ""), http.StatusUnauthorized, "unauthenticated")
 	expect(t, alice.do(http.MethodDelete, "/api/auth/mattermost", ""), http.StatusNoContent, "")
@@ -705,5 +724,55 @@ func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), appMMToken) {
 		t.Fatalf("MM token leaked in logs")
+	}
+}
+
+func TestAlertsNetPolicyAndMattermostSSRF(t *testing.T) {
+	own := []netip.Addr{netip.MustParseAddr("10.96.0.1")}
+
+	// Local mode allows loopback and private networks, refuses metadata/link-local/unspecified.
+	local := alertsNetPolicy(&config.Config{Mode: config.ModeLocal}, own)
+	if !local.AllowLoopback || local.AllowFlag != netguard.NoOption {
+		t.Fatalf("local alertsNetPolicy: %+v", local)
+	}
+	if err := local.Check(netip.MustParseAddr("127.0.0.1")); err != nil {
+		t.Fatalf("local mode must allow loopback: %v", err)
+	}
+	if err := local.Check(netip.MustParseAddr("10.20.30.40")); err != nil {
+		t.Fatalf("local mode must allow internal chat server IP: %v", err)
+	}
+	if err := local.Check(netip.MustParseAddr("169.254.169.254")); !netguard.IsBlocked(err) {
+		t.Fatalf("local mode must block cloud metadata: %v", err)
+	}
+
+	// In-cluster mode refuses loopback, Own cluster API server, and metadata/link-local; allows private & public.
+	inCluster := alertsNetPolicy(&config.Config{Mode: config.ModeInCluster}, own)
+	if inCluster.AllowLoopback || len(inCluster.Own) != 1 || inCluster.Own[0] != own[0] || inCluster.AllowFlag != netguard.NoOption {
+		t.Fatalf("in-cluster alertsNetPolicy: %+v", inCluster)
+	}
+	for _, blocked := range []string{"127.0.0.1", "::1", "10.96.0.1", "169.254.169.254", "168.63.129.16", "0.0.0.0"} {
+		if err := inCluster.Check(netip.MustParseAddr(blocked)); !netguard.IsBlocked(err) {
+			t.Errorf("in-cluster mode must block %s, got %v", blocked, err)
+		}
+	}
+	for _, allowed := range []string{"10.20.30.40", "192.168.1.50", "172.16.0.10", "198.51.100.10"} {
+		if err := inCluster.Check(netip.MustParseAddr(allowed)); err != nil {
+			t.Errorf("in-cluster mode must allow %s, got %v", allowed, err)
+		}
+	}
+
+	// End-to-end HTTP API: PUT and POST /mattermost/test refuse metadata SSRF with 400 invalid_mattermost.
+	tg, prov := newTGStub(t), &groupProvider{}
+	e, _, _ := newAlertsEnv(t, tg, prov, "--alerts")
+	root := adminClient(t, e)
+	rPut := root.do(http.MethodPut, defaultAlertsPath+"/mattermost", `{"apiUrl":"https://169.254.169.254","token":"`+appMMToken+`"}`)
+	expect(t, rPut, http.StatusBadRequest, "invalid_mattermost")
+	if !strings.Contains(string(rPut.body), "SSRF protection") {
+		t.Fatalf("PUT metadata missing SSRF protection text: %s", rPut.body)
+	}
+	rTest := root.post(defaultAlertsPath+"/mattermost/test", `{"apiUrl":"https://10.20.30.40","wsUrl":"wss://169.254.169.254/api/v4/websocket","token":"`+appMMToken+`"}`)
+	expect(t, rTest, http.StatusBadRequest, "invalid_mattermost")
+	if !strings.Contains(string(rTest.body), "SSRF protection") {
+		t.Fatalf("POST test blocked wsUrl missing SSRF protection text: %s", rTest.body)
 	}
 }

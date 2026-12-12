@@ -172,6 +172,28 @@ ADR 0027, `docs/features.md`, `docs/keybindings.md`, `docs/security.md` (threat 
 image, privileged, node root), `docs/configuration.md`, `docs/api.md` (WS message), Helm README /
 values, `CHANGELOG.md` (Unreleased).
 
+### 6.1 README, wiki, landing page (owner request 2026-12-12: SEO as strong as possible)
+
+Follow the approach of commit `aed2b238` (SEO pass for landing page, repo, wiki, Artifact Hub)
+and `a0852422` (meta descriptions ≤ 155 chars, image alt text).
+
+- **README.md**: feature bullet in "Features", a row in "How k9w compares" (kubectl debug /
+  ephemeral containers in the browser), key `D` in "Keys", a short "Debug pods without a shell"
+  subsection with a screenshot (alt text with keywords). Natural keywords: kubectl debug,
+  ephemeral containers, debug distroless pod, netshoot, busybox, debug node.
+- **Wiki** (`docs/wiki`): new `Debug-Containers.md` (what / when / three modes / settings /
+  permissions / security / FAQ), linked from `_Sidebar.md`, `Home.md`, `Features.md`,
+  `Keybindings.md`, `Security.md`, `Configuration.md`, `Comparison.md`.
+- **Landing page** (`site/`): new keyword page `site/kubectl-debug-in-browser/index.html` in the
+  style of the existing `k9s-in-browser/` page: unique `<title>` (≤ 60 chars) and meta description
+  (≤ 155), canonical, Open Graph/Twitter card with image + alt, JSON-LD (`SoftwareApplication` +
+  `FAQPage` + `BreadcrumbList`), one H1, H2s per mode, FAQ ("How do I debug a distroless pod?",
+  "What is an ephemeral container?", "Can I remove an ephemeral container?", "Is node debug safe?").
+  Add a feature card on `site/index.html` linking to it, cross-links from the other keyword pages,
+  entries in `sitemap.xml` (lastmod) and `llms.txt`. No new external requests; keep page weight low.
+- Screenshots: capture the debug dialog and a session with `hack/capture-shots.sh` (or the
+  existing shots flow), compressed like the other images in `site/img` / `docs/wiki/images`.
+
 ## 7. Tests and gates
 
 - Go unit: profiles table, `BuildDebugCopy`, `BuildNodeDebugPod`, image normalise/allow, gate
@@ -188,6 +210,6 @@ values, `CHANGELOG.md` (Unreleased).
 
 - **A — backend**: §4 (kube, profiles, ws, settings/config/flags, audit, cleanup, RBAC/Helm, AI policy) + Go tests + `docs/api.md`.
 - **B — web**: §5 against the ADR contract + vitest, with a fake server message flow for tests.
-- **C — integration**: merge A+B, reconcile, e2e on kind, docs §6, CHANGELOG, all gates.
+- **C — integration**: merge A+B, reconcile, e2e on kind, docs §6 incl. README, wiki and landing page SEO (§6.1), CHANGELOG, all gates.
 
 A and B run in parallel on `feat/dbg-backend` / `feat/dbg-web`, merged into `feat/debug-containers`.

@@ -81,7 +81,7 @@ A Public bot with the default capabilities (`messaging:read|write|dm`, `channels
    conversation, as in Telegram. When k9w answers it sets `root_id` to the asking post, which
    is a thread on Mattermost and a quoted reply on platforms like the tested one.
 5. **No buttons.** Telegram inline buttons become text: URL buttons become Markdown links;
-   callback buttons become reply commands (`ask`, `ack`, `new`, `help`, `pair CODE`,
+   callback buttons become reply commands (`ask`, `new`, `help`, `pair CODE`,
    `secret ns/name`, a six-digit code) that the user sends as a reply or a DM. AI proposals are
    confirmed only through the k9w link, as in a not-linked Telegram group.
 6. **Who may talk to the bot.** Questions are accepted in the configured alert channel of a

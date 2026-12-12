@@ -613,8 +613,8 @@ network, and everyone in the group reads it.
 commands (`/ask`, `/link`) and replies to its own messages. To have plain `@botname` mentions
 answered too, turn privacy mode off (`/setprivacy`) or make the bot a group admin, then remove
 it from the group and add it again. When several clusters share a group, replying to a cluster's
-alert message routes the follow-up to that cluster automatically; for a new question, prefix
-`[cluster-id]` (or `/ask <cluster-id> …`) to pick a cluster.
+alert message routes the follow-up to that cluster automatically; for a new question, start with
+`<cluster-id> <question>` (for example `/ask <cluster-id> …` or `@botname <cluster-id> …`) to pick a cluster.
 
 **Codes sent to the group by mistake.** The bot cancels a `/pair` code it sees in a group and points
 to the private chat. To let it also delete the message, make the bot a group admin with the right to
@@ -644,7 +644,8 @@ Objects in protected namespaces, and k9w's own, are never named in the group.
 the same limits and records as any account, under the name `_telegram` for the primary cluster and
 `_telegram-<cluster>` for remote clusters.
 
-**Without `alerts.enabled`** the chart does not give k9w the rights to read primary-cluster pods and
+**Without `alerts.enabled`** (and without a primary-cluster token/config entry or shared
+`existingSecrets` in Helm), the chart does not give k9w the rights to read primary-cluster pods and
 nodes. If no `alerts.telegram` token values or Secrets are set either, it also leaves out Telegram
 egress, so turning a cluster's switch on in the console cannot reach Telegram until `alerts.enabled:
 true` or a token source is configured (and you can still turn the primary cluster's switch off in
@@ -723,7 +724,8 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
      assistant, Secret one-time links and account security notices work; cluster alerts are not
      posted to a channel and channel messages stay silent). To link an alert channel after saving,
      press `#` on the *Alert channel* row to generate a one-time code and send `@<bot> link <code>`
-     in the channel (hyphens like `ABCD-1234` are accepted; `×` unlinks back to DM-only mode). You
+     in the channel (codes are shown without hyphens and accepted as displayed; optional hyphens
+     are tolerated only on Mattermost-compatible channels; `×` unlinks back to DM-only mode). You
      can also paste a 26-character Channel ID from the channel menu > **View Info** as an optional
      advanced field.
 
@@ -818,6 +820,11 @@ networkPolicy:
       - ipBlock: {cidr: 198.51.100.0/24}
 ```
 
+> [!IMPORTANT]
+> **Mattermost-only install with `networkPolicy.strict: true`:** Because `alerts.enabled: true`
+> turns on Telegram egress by default, set `networkPolicy.telegram.enabled: false` if you do not
+> use Telegram — otherwise Helm refuses to render until `networkPolicy.telegram.to` is set.
+
 ### Bot kinds and direct messages
 
 Platforms built on Mattermost API v4 distinguish between **private** and **public** bots:
@@ -873,8 +880,9 @@ enforces conservative **per-bot-token** client-side limits by default:
   (`--alerts-mattermost-burst`).
 - `20` new posts/minute (`--alerts-mattermost-posts-per-minute`).
 - `10s` minimum interval between progress edits (`--alerts-mattermost-edit-interval`).
-- HTTP `429` responses honour `Retry-After` with exponential backoff. Three `429` responses within
-  5 minutes — or a gateway suspension response — pause that bot token for `15m`
+- HTTP `429` REST responses wait for `Retry-After` or `X-Ratelimit-Reset` (default `1s`, capped at
+  `15m`); WebSocket reconnects use jittered exponential backoff (`1s` to `2m`). Three `429`
+  responses within 5 minutes — or a gateway suspension response — pause that bot token for `15m`
   (`--alerts-mattermost-suspend-duration`) and mark its status `suspended` in Admin > Clusters.
 - HTTP `401` marks the channel `unauthorized` and stops retrying until the token is updated. HTTP
   `403` indicates the bot is not in the channel or is blocked by the platform's capability or

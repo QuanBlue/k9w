@@ -415,11 +415,11 @@ export function SettingsSection(props: {
       const p = cidrListProblem(e);
       return p ? `${p}.` : "";
     }
-    if (s.key === "debug-images" || s.key === "debug.images") {
+    if (s.key === "debug-images") {
       const p = debugImageListProblem(e);
       return p ? `${p}.` : "";
     }
-    if (s.key === "debug-node-namespace" || s.key === "debug.node.namespace") {
+    if (s.key === "debug-node-namespace") {
       const p = debugNamespaceProblem(e);
       return p ? `${p}.` : "";
     }

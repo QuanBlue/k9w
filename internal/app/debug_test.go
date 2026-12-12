@@ -90,11 +90,18 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		t.Fatalf("onDebugCalls=%d old=%+v new=%+v", onDebugCalls, lastOld, lastNew)
 	}
 
+	// Exact TTL bounds: 5m and 24h succeed; 4m59s and 24h1s fail.
+	for _, okTTL := range []string{"5m", "24h", "30m"} {
+		if _, err := rs.Update(ctx, map[string]*string{"debug-pod-ttl": strPtr(okTTL)}); err != nil {
+			t.Fatalf("ttl %s: unexpected error: %v", okTTL, err)
+		}
+	}
+
 	// Validation refusals leave live settings unchanged.
 	for name, patch := range map[string]map[string]*string{
 		"bad image":     {"debug-images": strPtr("NOT A VALID IMAGE")},
-		"ttl too small": {"debug-pod-ttl": strPtr("1m")},
-		"ttl too large": {"debug-pod-ttl": strPtr("48h")},
+		"ttl too small": {"debug-pod-ttl": strPtr("4m59s")},
+		"ttl too large": {"debug-pod-ttl": strPtr("24h1s")},
 		"bad ttl":       {"debug-pod-ttl": strPtr("soon")},
 		"bad namespace": {"debug-node-namespace": strPtr("Bad_NS")},
 		"bad bool":      {"debug-node-enabled": strPtr("maybe")},

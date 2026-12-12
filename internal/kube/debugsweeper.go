@@ -15,6 +15,10 @@ import (
 // debug pods when enabled.
 const DefaultSweepInterval = 10 * time.Minute
 
+// DebugSweeperSelector restricts listing to pods carrying both k9w.io/debug and
+// app.kubernetes.io/managed-by=k9w so the sweeper never touches unrelated pods.
+const DebugSweeperSelector = DebugLabel + "," + DebugManagedByLabel + "=" + FieldManager
+
 // DebugSweeper periodically removes finished (Succeeded/Failed) or expired
 // (> 2*TTL) pods labelled k9w.io/debug using k9w's own ServiceAccount.
 // Off by default (Helm debug.sweeper.enabled).
@@ -56,8 +60,9 @@ func (s *DebugSweeper) Start(ctx context.Context) {
 	}()
 }
 
-// SweepOnce lists all pods carrying k9w.io/debug and deletes those whose phase
-// is Succeeded/Failed or whose age exceeds 2*TTL.
+// SweepOnce lists all pods carrying both k9w.io/debug and
+// app.kubernetes.io/managed-by=k9w and deletes those whose phase is
+// Succeeded/Failed or whose age exceeds 2*TTL.
 func (s *DebugSweeper) SweepOnce(ctx context.Context) (int, error) {
 	if s == nil || s.Clientset == nil {
 		return 0, nil
@@ -73,7 +78,7 @@ func (s *DebugSweeper) SweepOnce(ctx context.Context) (int, error) {
 		}
 	}
 	maxAge := 2 * ttl
-	list, err := s.Clientset.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: DebugLabel})
+	list, err := s.Clientset.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: DebugSweeperSelector})
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +86,7 @@ func (s *DebugSweeper) SweepOnce(ctx context.Context) (int, error) {
 	grace := int64(0)
 	for i := range list.Items {
 		p := &list.Items[i]
-		if p.Labels[DebugLabel] == "" {
+		if p.Labels[DebugLabel] == "" || p.Labels[DebugManagedByLabel] != FieldManager {
 			continue
 		}
 		finished := p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed

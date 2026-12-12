@@ -7,6 +7,9 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
@@ -173,4 +176,134 @@ func TestMeDebugFeature(t *testing.T) {
 			t.Fatalf("prod (lowered super-admin): got %+v, want enabled=true node=false", meRootProd.Features.Debug)
 		}
 	})
+}
+
+// TestNodeDebugRoleResolution verifies IsNodeDebugAdmin and /api/me debug.node
+// end-to-end through real clusters.Registry.Resolve + kube.Identity + WebSocket
+// Gate 7 for super-admin, cluster-admin (cluster X vs Y), namespace-scoped
+// admin, and editor.
+func TestNodeDebugRoleResolution(t *testing.T) {
+	e := newScopeEnvWith(t, kube.Identity{Username: "root", Groups: []string{roles.SuperAdmin}}, nil, func(o *Options) {
+		o.Config.Features.Exec = true
+		o.Config.Features.Debug = true
+		o.Config.Debug.NodeEnabled = true
+	})
+	e.auth.stepUp = time.Now().Add(time.Hour)
+
+	// Configure access tables:
+	// - default (primary): super-admin implicit admin; bob is ns-scoped admin; carol is editor
+	// - ops (cluster X): super-admin implicit admin; alice is cluster-admin
+	// - prod (cluster Y): super-admin implicit admin; alice is editor
+	if _, err := e.reg.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{
+		{Subject: clusters.SubjectUser, Name: "bob", Role: clusters.RoleAdmin, Namespaces: []string{"app"}},
+		{Subject: clusters.SubjectUser, Name: "carol", Role: clusters.RoleEditor, Namespaces: []string{}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.reg.SetAccess(context.Background(), "ops", []clusters.AccessEntry{
+		{Subject: clusters.SubjectUser, Name: "alice", Role: clusters.RoleClusterAdmin, Namespaces: []string{}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.reg.SetAccess(context.Background(), "prod", []clusters.AccessEntry{
+		{Subject: clusters.SubjectUser, Name: "alice", Role: clusters.RoleEditor, Namespaces: []string{}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	web := httptest.NewServer(e.s.Handler())
+	t.Cleanup(web.Close)
+
+	checkMeNode := func(t *testing.T, cluster string) bool {
+		t.Helper()
+		path := "/api/me"
+		if cluster != "" {
+			path += "?cluster=" + cluster
+		}
+		req := httptest.NewRequest(http.MethodGet, e.s.cfg.ExternalURL.String()+path, nil)
+		rec := httptest.NewRecorder()
+		e.s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Features struct {
+				Debug struct {
+					Node bool `json:"node"`
+				} `json:"debug"`
+			} `json:"features"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Features.Debug.Node
+	}
+
+	checkWSNode := func(t *testing.T, cluster string) (tType, reason string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		wsURL := web.URL + "/ws"
+		if cluster != "" {
+			wsURL += "?cluster=" + cluster
+		}
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+			Host: "127.0.0.1:8080", HTTPHeader: http.Header{"Origin": {"http://127.0.0.1:8080"}},
+		})
+		if err != nil {
+			t.Fatalf("dial %s: %v", wsURL, err)
+		}
+		defer conn.CloseNow()
+		msg := `{"op":"debug","id":"n1","mode":"node","node":"worker-1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`
+		if err := conn.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read ws frame: %v", err)
+		}
+		var frame struct {
+			T      string `json:"t"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(data, &frame); err != nil {
+			t.Fatalf("unmarshal %q: %v", data, err)
+		}
+		return frame.T, frame.Reason
+	}
+
+	cases := []struct {
+		name      string
+		id        kube.Identity
+		cluster   string
+		wantAllow bool
+	}{
+		{"super-admin on primary", kube.Identity{Username: "root", Groups: []string{roles.SuperAdmin}}, clusters.DefaultID, true},
+		{"super-admin on ops", kube.Identity{Username: "root", Groups: []string{roles.SuperAdmin}}, "ops", true},
+		{"super-admin on prod", kube.Identity{Username: "root", Groups: []string{roles.SuperAdmin}}, "prod", true},
+		{"cluster-admin on X (ops)", kube.Identity{Username: "alice", Groups: []string{"k9w:ops"}}, "ops", true},
+		{"cluster-admin on Y (prod, editor)", kube.Identity{Username: "alice", Groups: []string{"k9w:ops"}}, "prod", false},
+		{"ns-scoped admin", kube.Identity{Username: "bob", Groups: []string{"k9w:ops"}}, clusters.DefaultID, false},
+		{"editor", kube.Identity{Username: "carol", Groups: []string{"k9w:editor"}}, clusters.DefaultID, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e.auth.id = tc.id
+			gotMe := checkMeNode(t, tc.cluster)
+			if gotMe != tc.wantAllow {
+				t.Fatalf("/api/me debug.node = %v, want %v", gotMe, tc.wantAllow)
+			}
+			ft, reason := checkWSNode(t, tc.cluster)
+			if tc.wantAllow {
+				if ft != "debugStatus" {
+					t.Fatalf("WS frame = (%q, %q), want debugStatus (allowed past Gate 7)", ft, reason)
+				}
+			} else {
+				if ft != "err" || reason != "role_required" {
+					t.Fatalf("WS frame = (%q, %q), want (err, role_required)", ft, reason)
+				}
+			}
+		})
+	}
 }

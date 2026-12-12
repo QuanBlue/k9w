@@ -1715,13 +1715,13 @@ describe("SettingsSection: the last rows", () => {
   it("renders the Debug section with all 7 settings, validates images/namespace/TTL, and supports Save/Discard", async () => {
     const { env, flash, view } = makeEnv(["k9w:super-admin"]);
     const debugSettings: SettingInfo[] = [
-      setting({ key: "debug.enabled", group: "debug", kind: "bool", value: "false", default: "false", help: "Ephemeral and copy pod debug." }),
-      setting({ key: "debug.images", group: "debug", kind: "list", value: "busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21", default: "busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21", help: "Allowed debug images." }),
-      setting({ key: "debug.customImages", group: "debug", kind: "bool", value: "false", default: "false", help: "Allow typed images." }),
-      setting({ key: "debug.sysadminProfile", group: "debug", kind: "bool", value: "false", default: "false", help: "Offer privileged sysadmin profile." }),
-      setting({ key: "debug.node.enabled", group: "debug", kind: "bool", value: "false", default: "false", help: "Node debug (admin only)." }),
-      setting({ key: "debug.node.namespace", group: "debug", kind: "string", value: "default", default: "default", help: "Namespace for node debug pods." }),
-      setting({ key: "debug.podTTL", group: "debug", kind: "duration", value: "1h0m0s", default: "1h0m0s", help: "TTL of copy/node debug pods." }),
+      setting({ key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", help: "Ephemeral and copy pod debug." }),
+      setting({ key: "debug-images", group: "debug", kind: "list", value: "busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21", default: "busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21", help: "Allowed debug images." }),
+      setting({ key: "debug-custom-images", group: "debug", kind: "bool", value: "false", default: "false", help: "Allow typed images." }),
+      setting({ key: "debug-sysadmin-profile", group: "debug", kind: "bool", value: "false", default: "false", help: "Offer privileged sysadmin profile." }),
+      setting({ key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", help: "Node debug (admin only)." }),
+      setting({ key: "debug-node-namespace", group: "debug", kind: "string", value: "default", default: "default", help: "Namespace for node debug pods." }),
+      setting({ key: "debug-pod-ttl", group: "debug", kind: "duration", value: "1h0m0s", default: "1h0m0s", help: "TTL of copy/node debug pods." }),
     ];
     h.getSettings.mockResolvedValueOnce({ settings: debugSettings, restartedAt: "t1", file: "/data/settings.json", pending: null });
 
@@ -1749,7 +1749,7 @@ describe("SettingsSection: the last rows", () => {
     }
 
     // images uses the comma-separated list input editor and validates OCI refs
-    const imgInput = findAll(root, "input").find((i) => i.props.id === "set-in-debug.images")!;
+    const imgInput = findAll(root, "input").find((i) => i.props.id === "set-in-debug-images")!;
     expect(imgInput.props.placeholder).toBe("comma-separated");
     imgInput.props.onInput({ currentTarget: { value: "busybox:1.36, bad image" } });
     expect(textOf(root)).toContain("cannot contain spaces");
@@ -1758,11 +1758,13 @@ describe("SettingsSection: the last rows", () => {
     view().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
     await vi.advanceTimersByTimeAsync(10);
     expect(st.summary()).toBeNull();
-    expect(flash).toHaveBeenCalledWith(expect.stringContaining("debug.images"), "err");
+    expect(flash).toHaveBeenCalledWith(expect.stringContaining("debug-images"), "err");
 
-    // Bad namespace also triggers inline validation
+    // Bad namespace and below-min TTL also trigger inline validation
     st.edit(debugSettings[5]!, "Bad_NS");
     expect(textOf(root)).toContain("lowercase");
+    st.edit(debugSettings[6]!, "4m0s");
+    expect(textOf(root)).toContain("between 5 min and 24 h");
 
     // Fix values -> Save opens summary, Discard clears all edits
     st.edit(debugSettings[1]!, "busybox:1.36, registry.local/tools:1");

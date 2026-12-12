@@ -335,34 +335,34 @@ describe("router leave guard", () => {
   });
 
   it("groups and validates the Debug settings section", async () => {
-    const { debugImageListProblem, debugNamespaceProblem, durationProblem, groupsOf, GROUP_TITLES, isDebugSettingKey } = await import("./adminSettings");
+    const { debugImageListProblem, debugNamespaceProblem, durationProblem, groupsOf, GROUP_TITLES } = await import("./adminSettings");
     expect(GROUP_TITLES.debug).toBe("Debug");
-    expect(isDebugSettingKey("debug.enabled")).toBe(true);
-    expect(isDebugSettingKey("debug-images")).toBe(true);
-    expect(isDebugSettingKey("feature-exec")).toBe(false);
 
     const dbgSettings: SettingInfo[] = [
       { key: "feature-exec", group: "features", kind: "bool", value: "true", default: "false", source: "web", confirm: false, help: "" },
-      { key: "debug-enabled", group: "debug", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
+      { key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
       { key: "debug-images", group: "debug", kind: "list", value: "busybox:1.36,alpine:3.21", default: "busybox:1.36", source: "default", confirm: false, help: "" },
-      { key: "debug.node.enabled", group: "features", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
+      { key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
       { key: "listen", group: "network", kind: "string", value: ":8080", default: ":8080", source: "default", confirm: true, help: "" },
     ];
     expect(groupsOf("server", dbgSettings).map((g) => [g.group, g.items.map((i) => i.key)])).toEqual([
       ["features", ["feature-exec"]],
-      ["debug", ["debug-enabled", "debug-images", "debug.node.enabled"]],
+      ["debug", ["feature-debug", "debug-images", "debug-node-enabled"]],
       ["network", ["listen"]],
     ]);
 
     expect(debugImageListProblem("busybox:1.36, nicolaka/netshoot:v0.13, alpine:3.21")).toBe("");
     expect(debugImageListProblem("busybox:1.36, bad image")).toContain("spaces");
-    expect(debugImageListProblem("UPPER/img:1")).toContain("not a valid OCI image reference");
+    expect(debugImageListProblem("UPPER/img:1")).toContain("invalid image reference");
     expect(debugNamespaceProblem("default")).toBe("");
     expect(debugNamespaceProblem("")).toContain("required");
     expect(debugNamespaceProblem("Bad_NS")).toContain("lowercase");
-    expect(durationProblem("debug-pod-ttl", 0)).toBe("between 1 s and 24 h");
-    expect(durationProblem("debug.podTTL", 3600)).toBe("");
-    expect(durationProblem("debug.podTTL", 86401)).toBe("between 1 s and 24 h");
+    expect(durationProblem("debug-pod-ttl", 0)).toBe("between 5 min and 24 h");
+    expect(durationProblem("debug-pod-ttl", 299)).toBe("between 5 min and 24 h");
+    expect(durationProblem("debug-pod-ttl", 300)).toBe("");
+    expect(durationProblem("debug-pod-ttl", 3600)).toBe("");
+    expect(durationProblem("debug-pod-ttl", 86400)).toBe("");
+    expect(durationProblem("debug-pod-ttl", 86401)).toBe("between 5 min and 24 h");
   });
 });
 

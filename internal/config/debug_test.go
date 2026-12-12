@@ -149,10 +149,15 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		t.Fatalf("env not applied: %+v %+v", cfg.Features, cfg.Debug)
 	}
 
-	// Validation refusals.
+	// Validation bounds: 5m and 24h are accepted; 4m59s and 24h1s are refused.
+	for _, okTTL := range []string{"5m", "1h", "24h"} {
+		if _, err := Load(append(slices.Clone(baseArgs), "--debug-pod-ttl="+okTTL), noEnv, io.Discard); err != nil {
+			t.Errorf("ttl %s: unexpected error: %v", okTTL, err)
+		}
+	}
 	for name, args := range map[string][]string{
-		"ttl too small":   append(slices.Clone(baseArgs), "--debug-pod-ttl=4m"),
-		"ttl too large":   append(slices.Clone(baseArgs), "--debug-pod-ttl=25h"),
+		"ttl too small":   append(slices.Clone(baseArgs), "--debug-pod-ttl=4m59s"),
+		"ttl too large":   append(slices.Clone(baseArgs), "--debug-pod-ttl=24h1s"),
 		"bad namespace":   append(slices.Clone(baseArgs), "--debug-node-namespace=Bad_NS"),
 		"empty namespace": append(slices.Clone(baseArgs), "--debug-node-namespace="),
 		"bad image":       append(slices.Clone(baseArgs), "--debug-images=NOT_VALID"),

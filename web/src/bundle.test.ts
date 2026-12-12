@@ -72,6 +72,7 @@ describe("the initial bundle", () => {
     "views/HelmHistory.tsx",
     "views/DebugDialog.tsx",
     "debug.ts",
+    "imageRef.ts",
     "components/DiagPanel.tsx",
     "components/ThemePicker.tsx",
     "components/ClusterPicker.tsx",

@@ -312,6 +312,9 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
         <Show when={!isNode && mode() === "ephemeral"}>
           <p class="dbg-note">The ephemeral container stays in the pod until the pod is replaced.</p>
         </Show>
+        <Show when={!isNode && mode() === "copy" && !stripLabels()}>
+          <p class="confirm-warn">Keeping labels lets a ReplicaSet or Service adopt the copy pod, and the controller may scale the real pod down.</p>
+        </Show>
         <Show when={isNode}>
           <p class="confirm-warn">Node debug creates a pod on the node with host namespaces and / mounted at /host. It is deleted when the session ends.</p>
         </Show>

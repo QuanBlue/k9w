@@ -34,15 +34,15 @@ Runtime settings, same mechanism as the other admin settings (`internal/settings
 env and Helm value equivalents (follow how `exec` / `rightsizing` are wired: `internal/config/config.go`
 `Features`, `internal/server/rightsizing.go` `features()`/`featuresFor()`).
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `debug.enabled` | bool | false | ephemeral + copy pod modes |
-| `debug.images` | list of string | the 3 defaults | images offered in the dialog |
-| `debug.customImages` | bool | false | allow a typed image not in the list |
-| `debug.sysadminProfile` | bool | false | offer `sysadmin` (privileged) |
-| `debug.node.enabled` | bool | false | node debug (admin / cluster-admin only) |
-| `debug.node.namespace` | string | `default` | namespace where node debug pods are created |
-| `debug.podTTL` | duration | `1h` | `activeDeadlineSeconds` of copy/node pods |
+| Setting key (group `debug`) | Helm value | Type | Default | Meaning |
+|---|---|---|---|---|
+| `feature-debug` | `features.debug` | bool | false | ephemeral + copy pod modes |
+| `debug-images` | `debug.images` | list of string | the 3 defaults | images offered in the dialog |
+| `debug-custom-images` | `debug.customImages` | bool | false | allow a typed image not in the list |
+| `debug-sysadmin-profile` | `debug.sysadminProfile` | bool | false | offer `sysadmin` (privileged) |
+| `debug-node-enabled` | `debug.node.enabled` | bool | false | node debug (admin / cluster-admin only) |
+| `debug-node-namespace` | `debug.node.namespace` | string | `default` | namespace where node debug pods are created |
+| `debug-pod-ttl` | `debug.podTTL` | duration | `1h` (`5m`–`24h`) | `activeDeadlineSeconds` of copy/node pods |
 
 UI rules: SettingsView + Save/Discard, no "? keys" on admin cards, no duplicate key-hint strings,
 no ⓘ in menus. Image validation: a reference parseable as an OCI image reference (no spaces,
@@ -113,7 +113,7 @@ Gate order (each refusal audited like `exec`):
 8. protected namespace (`c.protected`, action `"debug"`; for node mode check `debug.node.namespace`)
 9. RBAC: whatever the API server returns to the impersonated user → `denied: rbac`
 
-Then: create (ephemeral / copy / node) → send progress frames (`{"type":"debugStatus","id":..,"text":..}`)
+Then: create (ephemeral / copy / node) → send progress frames (`{"id":..,"t":"debugStatus","text":..}`)
 → wait running → attach → stream. On end: copy/node pod deleted (user identity; failure logged
 and audited, TTL still stops it). Ephemeral containers cannot be removed (Kubernetes); the end
 frame tells the user it stays until the pod is replaced.

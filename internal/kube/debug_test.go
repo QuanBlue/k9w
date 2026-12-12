@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestDebugProfileTable(t *testing.T) {
@@ -728,25 +729,38 @@ func TestDeleteDebugPod(t *testing.T) {
 
 func TestDebugSweeper(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	k9wLabels := func(mode string) map[string]string {
+		return map[string]string{DebugLabel: mode, DebugManagedByLabel: FieldManager}
+	}
 	cs := fake.NewClientset(
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "dbg-done", Namespace: "a", UID: "u1", Labels: map[string]string{DebugLabel: "copy"}, CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Minute))},
+			ObjectMeta: metav1.ObjectMeta{Name: "dbg-done", Namespace: "a", UID: "u1", Labels: k9wLabels("copy"), CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Minute))},
 			Status:     corev1.PodStatus{Phase: corev1.PodSucceeded},
 		},
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "dbg-failed", Namespace: "b", UID: "u2", Labels: map[string]string{DebugLabel: "node"}, CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Minute))},
+			ObjectMeta: metav1.ObjectMeta{Name: "dbg-failed", Namespace: "b", UID: "u2", Labels: k9wLabels("node"), CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Minute))},
 			Status:     corev1.PodStatus{Phase: corev1.PodFailed},
 		},
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "dbg-stale", Namespace: "a", UID: "u3", Labels: map[string]string{DebugLabel: "copy"}, CreationTimestamp: metav1.NewTime(now.Add(-3 * time.Hour))},
+			ObjectMeta: metav1.ObjectMeta{Name: "dbg-stale", Namespace: "a", UID: "u3", Labels: k9wLabels("copy"), CreationTimestamp: metav1.NewTime(now.Add(-3 * time.Hour))},
 			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 		},
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "dbg-fresh", Namespace: "a", UID: "u4", Labels: map[string]string{DebugLabel: "copy"}, CreationTimestamp: metav1.NewTime(now.Add(-30 * time.Minute))},
+			ObjectMeta: metav1.ObjectMeta{Name: "dbg-fresh", Namespace: "a", UID: "u4", Labels: k9wLabels("copy"), CreationTimestamp: metav1.NewTime(now.Add(-30 * time.Minute))},
 			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 		},
+		// Carries k9w.io/debug without app.kubernetes.io/managed-by=k9w: must NOT be deleted.
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "app-failed", Namespace: "a", UID: "u5", Labels: map[string]string{"app": "web"}, CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Hour))},
+			ObjectMeta: metav1.ObjectMeta{Name: "dbg-unmanaged", Namespace: "a", UID: "u5", Labels: map[string]string{DebugLabel: "copy"}, CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Hour))},
+			Status:     corev1.PodStatus{Phase: corev1.PodFailed},
+		},
+		// Carries k9w.io/debug with another manager: must NOT be deleted.
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "dbg-other-mgr", Namespace: "a", UID: "u6", Labels: map[string]string{DebugLabel: "copy", DebugManagedByLabel: "other"}, CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Hour))},
+			Status:     corev1.PodStatus{Phase: corev1.PodFailed},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "app-failed", Namespace: "a", UID: "u7", Labels: map[string]string{"app": "web"}, CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Hour))},
 			Status:     corev1.PodStatus{Phase: corev1.PodFailed},
 		},
 	)
@@ -763,6 +777,18 @@ func TestDebugSweeper(t *testing.T) {
 	if n != 3 {
 		t.Fatalf("deleted = %d, want 3", n)
 	}
+
+	// Verify the list call restricted by BOTH k9w.io/debug and app.kubernetes.io/managed-by=k9w.
+	var listSel string
+	for _, a := range cs.Actions() {
+		if la, ok := a.(ktesting.ListAction); ok && a.GetResource().Resource == "pods" {
+			listSel = la.GetListRestrictions().Labels.String()
+		}
+	}
+	if !strings.Contains(listSel, DebugLabel) || !strings.Contains(listSel, DebugManagedByLabel+"="+FieldManager) {
+		t.Fatalf("list selector = %q, want both %s and %s=%s", listSel, DebugLabel, DebugManagedByLabel, FieldManager)
+	}
+
 	rem, err := cs.CoreV1().Pods("").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -772,7 +798,7 @@ func TestDebugSweeper(t *testing.T) {
 		names = append(names, p.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"app-failed", "dbg-fresh"}) {
-		t.Fatalf("remaining pods = %v, want [app-failed dbg-fresh]", names)
+	if !slices.Equal(names, []string{"app-failed", "dbg-fresh", "dbg-other-mgr", "dbg-unmanaged"}) {
+		t.Fatalf("remaining pods = %v, want [app-failed dbg-fresh dbg-other-mgr dbg-unmanaged]", names)
 	}
 }

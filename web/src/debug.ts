@@ -4,8 +4,11 @@
 
 import type { DebugFeatures, DebugProfile } from "./api";
 import type { PodLike } from "./containers";
+import { debugImageProblem } from "./imageRef";
 import type { DebugCopyOpts, DebugMode } from "./ws/protocol";
 import type { DebugLaunch } from "./writes";
+
+export { debugImageProblem };
 
 export interface DebugTarget {
   kind: "pod" | "node";
@@ -19,50 +22,6 @@ export interface PodContainerInfo {
   name: string;
   image: string;
   running: boolean;
-}
-
-const MAX_IMAGE_LEN = 255;
-const DIGEST_RE = /^[a-z0-9]+(?:[+._-][a-z0-9]+)*:[a-fA-F0-9]{32,}$/;
-const TAG_RE = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$/;
-const PATH_COMP_RE = /^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*$/;
-const DOMAIN_RE =
-  /^(?:localhost(?::[0-9]{1,5})?|(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+)(?::[0-9]{1,5})?|\[[0-9a-fA-F:]+\](?::[0-9]{1,5})?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]{1,5})$/;
-
-/** Validates an OCI image reference (no spaces, <= 255 chars, valid repo/tag/digest). Returns "" when valid. */
-export function debugImageProblem(raw: string): string {
-  const image = raw.trim();
-  if (image === "") return "an image is required";
-  if (/\s/.test(image)) return "an image cannot contain spaces";
-  if (!/^[!-~]+$/.test(image)) return "only printable ASCII characters are allowed";
-  if (image.length > MAX_IMAGE_LEN) return `at most ${MAX_IMAGE_LEN} characters`;
-
-  let rest = image;
-  const at = rest.indexOf("@");
-  if (at >= 0) {
-    const digest = rest.slice(at + 1);
-    if (!DIGEST_RE.test(digest)) return "invalid image digest";
-    rest = rest.slice(0, at);
-  }
-  const lastSlash = rest.lastIndexOf("/");
-  const colon = rest.lastIndexOf(":");
-  if (colon > lastSlash) {
-    const tag = rest.slice(colon + 1);
-    if (!TAG_RE.test(tag)) return "invalid image tag";
-    rest = rest.slice(0, colon);
-  }
-  if (rest === "" || rest.startsWith("/") || rest.endsWith("/")) return "invalid image reference";
-
-  const parts = rest.split("/");
-  let start = 0;
-  if (parts.length > 1 && (parts[0]!.includes(".") || parts[0]!.includes(":") || parts[0] === "localhost")) {
-    if (!DOMAIN_RE.test(parts[0]!)) return "invalid image registry";
-    start = 1;
-  }
-  if (start >= parts.length) return "invalid image reference";
-  for (let i = start; i < parts.length; i++) {
-    if (!PATH_COMP_RE.test(parts[i]!)) return "invalid image reference";
-  }
-  return "";
 }
 
 /** Splits a shell-style command string into argv tokens, supporting single/double quotes and backslash escapes. */

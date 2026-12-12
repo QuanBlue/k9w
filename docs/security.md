@@ -822,7 +822,7 @@ Who may use a cluster, and with which permissions, is decided per cluster. Every
 |---|---|---|---|
 | `none` | nothing | Names the account but gives no access. | k9w:super-admin; a k9w cluster admin to a user, in listed namespaces |
 | `viewer` | ClusterRole view | get, list and watch most objects. No Secrets, no changes. | k9w:super-admin; a k9w cluster admin to a user, in listed namespaces |
-| `editor` | ClusterRoles view and k9w-edit | view, plus create, delete, deletecollection, patch, update on workloads, pods (logs, exec, port forward), services, config maps, volume claims and the like. No Secrets, RBAC or impersonation. | k9w:super-admin; a k9w cluster admin to a user, in listed namespaces |
+| `editor` | ClusterRoles view and k9w-edit | view, plus create, delete, deletecollection, patch, update on workloads, pods (logs, exec, port forward, debug via pods/ephemeralcontainers), services, config maps, volume claims and the like. No Secrets, RBAC or impersonation. | k9w:super-admin; a k9w cluster admin to a user, in listed namespaces |
 | `admin` | all namespaces: cluster-admin; namespaces: ClusterRole admin | All namespaces: everything. A namespace: everything in it, Secrets and roles included. | k9w:super-admin |
 | `custom` | the group's own bindings | Whatever the cluster's bindings for that group allow; k9w does not know. | k9w:super-admin |
 | `cluster-admin` | ClusterRoles admin and k9w-cluster-read (group k9w:cluster-admin) | The k9w cluster admin (not the Kubernetes ClusterRole cluster-admin): everything in every namespace but kube-system and the protected ones, which k9w refuses; reads nodes, namespaces and volumes; no cluster-scoped writes. In k9w: this cluster's accounts and viewer or editor rows. | k9w:super-admin |

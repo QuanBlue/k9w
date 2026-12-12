@@ -347,10 +347,21 @@ describe("DebugDialog", () => {
     pickSelect(root, "dbg-mode", "copy");
     expect(byId(root, "dbg-target")).toBeUndefined();
     expect(textOf(root)).toContain("Copy options");
-    // All three checkboxes default to checked
+    // All three checkboxes default to checked; no keep-labels warning yet
     expect(byId(root, "dbg-share-proc")?.props.checked).toBe(true);
     expect(byId(root, "dbg-strip-labels")?.props.checked).toBe(true);
     expect(byId(root, "dbg-strip-probes")?.props.checked).toBe(true);
+    expect(textOf(root)).not.toContain("ReplicaSet");
+
+    // Unchecking stripLabels displays the ReplicaSet/Service adoption warning in confirm-warn style
+    byId(root, "dbg-strip-labels")!.props.onChange({ currentTarget: { checked: false } });
+    const warn = findAll(root, "p").find((p) => p.props.class === "confirm-warn" && textOf(p).includes("ReplicaSet"));
+    expect(warn).toBeDefined();
+    expect(textOf(warn!)).toContain("Service");
+    expect(textOf(warn!)).toContain("scale");
+    // Re-checking stripLabels hides the warning again
+    byId(root, "dbg-strip-labels")!.props.onChange({ currentTarget: { checked: true } });
+    expect(textOf(root)).not.toContain("ReplicaSet");
 
     // Uncheck stripProbes
     byId(root, "dbg-strip-probes")!.props.onChange({ currentTarget: { checked: false } });

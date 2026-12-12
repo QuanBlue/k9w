@@ -127,7 +127,7 @@ export const ACCESS_ROLES: readonly RoleInfo[] = [
   {
     role: "editor",
     binds: "ClusterRoles view and k9w-edit",
-    can: `view, plus ${EDIT_VERBS.join(", ")} on workloads, pods (logs, exec, port forward), services, config maps, volume claims and the like. No Secrets, RBAC or impersonation.`,
+    can: `view, plus ${EDIT_VERBS.join(", ")} on workloads, pods (logs, exec, port forward, debug via pods/ephemeralcontainers), services, config maps, volume claims and the like. No Secrets, RBAC or impersonation.`,
     givenBy: ANY,
   },
   { role: "admin", binds: "all namespaces: cluster-admin; namespaces: ClusterRole admin", can: "All namespaces: everything. A namespace: everything in it, Secrets and roles included.", givenBy: SUPER },

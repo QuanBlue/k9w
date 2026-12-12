@@ -84,6 +84,7 @@ func ClusterStreams(f FactoryFunc) StreamerFunc {
 type clientSource struct{ c *kube.Client }
 
 var _ AccessChecker = clientSource{}
+var _ DebugStreamer = clientSource{}
 
 func (s clientSource) Can(ctx context.Context, a kube.Access) (bool, error) { return s.c.Can(ctx, a) }
 
@@ -116,6 +117,41 @@ func (s clientSource) Logs(ctx context.Context, ns, pod string, o kube.LogOption
 
 func (s clientSource) Exec(ctx context.Context, ns, pod string, o kube.ExecOptions) (int, error) {
 	return s.c.Exec(ctx, ns, pod, o)
+}
+
+func (s clientSource) AddEphemeralContainer(ctx context.Context, ns, pod string, spec kube.EphemeralSpec) (string, error) {
+	return s.c.AddEphemeralContainer(ctx, ns, pod, spec)
+}
+
+func (s clientSource) CreateDebugCopy(ctx context.Context, ns, src string, o kube.CopyOptions) (string, string, error) {
+	return s.c.CreateDebugCopy(ctx, ns, src, o)
+}
+
+func (s clientSource) CreateNodeDebugPod(ctx context.Context, ns, node string, o kube.NodeOptions) (string, string, error) {
+	return s.c.CreateNodeDebugPod(ctx, ns, node, o)
+}
+
+func (s clientSource) WaitContainerRunning(ctx context.Context, ns, pod, container string, kind kube.ContainerKind, progress func(string)) error {
+	return s.c.WaitContainerRunning(ctx, ns, pod, container, kind, progress)
+}
+
+func (s clientSource) Attach(ctx context.Context, ns, pod, container string, o kube.ExecOptions) (int, error) {
+	return s.c.Attach(ctx, ns, pod, container, o)
+}
+
+func (s clientSource) DeleteDebugPod(ctx context.Context, ns, name string) error {
+	return s.c.DeleteDebugPod(ctx, ns, name)
+}
+
+// DebugStreamer runs debug container operations using the user's impersonated
+// Kubernetes identity. clientSource implements it; tests use a fake.
+type DebugStreamer interface {
+	AddEphemeralContainer(ctx context.Context, ns, pod string, spec kube.EphemeralSpec) (string, error)
+	CreateDebugCopy(ctx context.Context, ns, src string, o kube.CopyOptions) (podName, container string, err error)
+	CreateNodeDebugPod(ctx context.Context, ns, node string, o kube.NodeOptions) (podName, container string, err error)
+	WaitContainerRunning(ctx context.Context, ns, pod, container string, kind kube.ContainerKind, progress func(string)) error
+	Attach(ctx context.Context, ns, pod, container string, o kube.ExecOptions) (int, error)
+	DeleteDebugPod(ctx context.Context, ns, name string) error
 }
 
 // Streamer opens log and exec streams for one identity.

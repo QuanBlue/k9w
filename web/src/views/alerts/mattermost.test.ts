@@ -20,12 +20,14 @@ const VALID_CH = "chan000000000000000alerts0";
 
 describe("Mattermost-compatible helpers", () => {
   it("resolves effective delivery channel and labels", () => {
-    expect(effectiveDelivery(undefined)).toBe("telegram");
-    expect(effectiveDelivery(null)).toBe("telegram");
-    expect(effectiveDelivery({})).toBe("telegram");
+    expect(effectiveDelivery(undefined)).toBe("");
+    expect(effectiveDelivery(null)).toBe("");
+    expect(effectiveDelivery({})).toBe("");
+    expect(effectiveDelivery({ delivery: "" })).toBe("");
     expect(effectiveDelivery({ delivery: "telegram" })).toBe("telegram");
     expect(effectiveDelivery({ delivery: "mattermost" })).toBe("mattermost");
     expect(effectiveDelivery({ delivery: "both" })).toBe("both");
+    expect(deliveryLabel("")).toBe("All configured (auto)");
     expect(deliveryLabel("telegram")).toBe("Telegram");
     expect(deliveryLabel("mattermost")).toBe("Mattermost-compatible");
     expect(deliveryLabel("both")).toBe("Both");
@@ -35,21 +37,28 @@ describe("Mattermost-compatible helpers", () => {
     expect(normalizeMattermost(undefined)).toEqual(EMPTY_MATTERMOST);
     expect(normalizeMattermost(null)).toEqual(EMPTY_MATTERMOST);
     expect(normalizeMattermost(undefined, true)).toEqual({ ...EMPTY_MATTERMOST, storable: true });
-    expect(normalizeMattermost({ configured: true, source: "web", storable: true, apiUrl: "https://chat.example.com", lastConnect: "2026-12-12T10:00:00Z" })).toEqual({
+    expect(normalizeMattermost({ configured: true, source: "web", configSource: "web", channelSource: "web", channelName: "Ops Alerts", linkedAt: "2026-12-12T09:00:00Z", storable: true, apiUrl: "https://chat.example.com", lastConnect: "2026-12-12T10:00:00Z" })).toEqual({
       ...EMPTY_MATTERMOST,
       configured: true,
       source: "web",
+      configSource: "web",
+      channelSource: "web",
+      channelName: "Ops Alerts",
+      linkedAt: "2026-12-12T09:00:00Z",
       storable: true,
       apiUrl: "https://chat.example.com",
       lastConnect: "2026-12-12T10:00:00Z",
     });
-    expect(normalizeMattermost({ configured: true, source: "file", storable: true, state: "ok", botName: "bot_k9w" })).toMatchObject({
+    expect(normalizeMattermost({ configured: true, source: "file", configSource: "file", channelSource: "file", storable: true, state: "ok", botName: "bot_k9w" })).toMatchObject({
       configured: true,
       source: "file",
+      configSource: "file",
+      channelSource: "file",
       storable: false,
       state: "ok",
       botName: "bot_k9w",
     });
+    expect(normalizeMattermost({ configured: true, source: "web", configSource: "file", storable: true }).storable).toBe(false);
     expect(normalizeMattermost({ configured: false }, true).storable).toBe(true);
     expect(normalizeMattermost({ configured: false, source: "other" as any }).source).toBe("");
   });
@@ -73,7 +82,8 @@ describe("Mattermost-compatible helpers", () => {
     expect(validateWsUrl("https://chat.example.com")).toContain("wss:// or ws://");
 
     expect(validateChannelId(VALID_CH)).toBeNull();
-    expect(validateChannelId("")).toContain("required");
+    expect(validateChannelId("")).toBeNull();
+    expect(validateChannelId("   ")).toBeNull();
     expect(validateChannelId("TOO_SHORT")).toContain("26 lowercase");
     expect(validateChannelId("CHAN000000000000000ALERTS0")).toContain("26 lowercase");
     expect(validateChannelId("chan000000000000000alert-0")).toContain("26 lowercase");

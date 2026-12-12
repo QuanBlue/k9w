@@ -217,7 +217,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
           maxPerHour: s.maxPerHour,
         };
         if (v.canManageBot) {
-          if (s.delivery !== undefined || ctx.deliveryDirty()) patch.delivery = effectiveDelivery(s);
+          if (ctx.deliveryDirty()) patch.delivery = effectiveDelivery(s);
           patch.chat = s.chat;
           patch.privateSecrets = Boolean(s.privateSecrets);
           patch.secretsInChat = Boolean(s.secretsInChat);
@@ -236,7 +236,8 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     return null;
   } catch (e) {
     const mmTokenRejected =
-      e instanceof ApiError && (e.code === "token_from_file" || e.code === "token_unavailable" || e.status === 409 || e.status === 501);
+      e instanceof ApiError &&
+      (e.code === "token_from_file" || e.code === "config_from_file" || e.code === "token_unavailable" || e.status === 409 || e.status === 501);
     const msg =
       ctx.props.embedded && e instanceof ApiError && e.code === "stepup_required"
         ? "cancelled: saving needs a two-factor verification"

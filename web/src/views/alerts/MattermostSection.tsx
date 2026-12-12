@@ -4,6 +4,7 @@
 
 import { Match, Show, Switch, type JSX } from "solid-js";
 import { Select } from "../../components/Select";
+import { formatLocaleTime } from "../../timezone";
 import type { DeliveryChannel } from "./api";
 import {
   DELIVERY_OPTIONS,
@@ -47,12 +48,24 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
   const derivedWs = () => deriveMattermostWsUrl(props.store.mmApiUrlVal());
   const canEditConfig = () => props.store.canEditMmConfig();
   const canEditToken = () => props.store.canEditMmToken();
+  const configFromFile = () => props.store.mmConfigFromFile();
+  const channelFromFile = () => props.store.mmChannelFromFile();
+  const channelLabel = () => {
+    const m = mm();
+    if (!m.channelId) return "";
+    return m.channelName ? `#${m.channelName} (${m.channelId})` : m.channelId;
+  };
   const tokenReadonlyReason = () => {
     if (!v().canManageBot) return SUPER_ADMIN_ONLY;
     if (mm().source === "file") return "Managed by the deployment (alerts.mattermost.*).";
+    if (configFromFile()) return "Set in the deployment (Helm)";
     return "This installation has no key to store a token; set it in alerts.mattermost.*.";
   };
-  const configReadonlyReason = () => (!v().canManageBot ? SUPER_ADMIN_ONLY : "This installation has no key to store a token; set it in alerts.mattermost.*.");
+  const configReadonlyReason = () => {
+    if (!v().canManageBot) return SUPER_ADMIN_ONLY;
+    if (configFromFile()) return "Set in the deployment (Helm)";
+    return "This installation has no key to store a token; set it in alerts.mattermost.*.";
+  };
 
   return (
     <section class="set-group" aria-label="Mattermost-compatible">
@@ -66,8 +79,13 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
           {status().badge}
         </span>
         <Show when={mm().configured}>
-          <span class={`set-src ${mm().source === "file" ? "set-src-flag" : "set-src-web"}`} data-mm-configured-badge>
-            {mm().source === "file" ? "Configured · file" : "Configured"}
+          <span class={`set-src ${mm().source === "file" || configFromFile() ? "set-src-flag" : "set-src-web"}`} data-mm-configured-badge>
+            {configFromFile() ? "Set in the deployment (Helm)" : mm().source === "file" ? "Configured · file" : "Configured"}
+          </span>
+        </Show>
+        <Show when={mm().configured && !mm().channelId}>
+          <span class="set-src" data-mm-dm-only>
+            No alert channel: direct messages only
           </span>
         </Show>
         <span class="al-mm-status-text" classList={{ "al-bad": status().level === "err" }} data-mm-status-text>
@@ -188,7 +206,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
           </div>
           <div class="set-sub">
             <span class="set-help">
-              Chat server WebSocket, e.g. wss://chat.example.com/api/v4/websocket. Empty: derived from the API URL.
+              Chat server WebSocket, e.g. wss://chat.example.com/api/v4/websocket. Empty: derived from the API URL (most deployments only need API URL).
             </span>
             <span class="set-meta">
               <Show
@@ -249,7 +267,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </span>
       </div>
 
-      {/* Channel ID */}
+      {/* Alert channel (link code or optional manual Channel ID) */}
       <div
         id="al-row-mmChannelId"
         data-setting="mmChannelId"
@@ -263,18 +281,36 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         <div class="set-id">
           <div class="set-head">
             <label class="set-key" for={canEditConfig() && !props.store.mmRemoving() ? "al-in-mm-channel" : undefined}>
-              Channel ID
+              Alert channel
             </label>
+            <span
+              class={`set-src ${channelFromFile() ? "set-src-flag" : mm().channelId ? "set-src-web" : ""}`}
+              data-mm-channel-badge
+            >
+              {channelFromFile() ? "Set in the deployment (Helm)" : mm().channelId ? "linked" : mm().configured ? "direct messages only" : "optional"}
+            </span>
             <Show when={props.store.mmChannelIdDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">
-              26 lowercase letters/digits. Find it in the channel menu &gt; View Info.
+            <span class="set-help" data-mm-channel-help>
+              {mm().channelId
+                ? channelFromFile()
+                  ? `${channelLabel()} · Set in the deployment (Helm)`
+                  : `${channelLabel()}${mm().linkedAt ? ` · linked ${when(mm().linkedAt)}` : ""}`
+                : mm().configured
+                  ? "No alert channel: direct messages only. Generate a one-time link code and send @bot link <code> in a channel, or set a Channel ID manually."
+                  : "Optional: link a channel with a one-time code after saving, or enter a 26-char Channel ID from channel menu > View Info (empty: direct messages only)."}
             </span>
             <span class="set-meta">
-              {canEditConfig() ? "26 lowercase letters or digits" : configReadonlyReason()}
+              {channelFromFile()
+                ? "Set in the deployment (Helm)"
+                : canEditConfig()
+                  ? "optional (advanced: manual 26-char Channel ID, or use # to link via code)"
+                  : configFromFile()
+                    ? "Link a channel with # (@bot link <code>), or leave empty for direct messages only"
+                    : configReadonlyReason()}
               <Show when={props.store.mmChannelIdDirty() && mm().channelId}>
                 <span class="set-was"> · was {mm().channelId}</span>
               </Show>
@@ -290,8 +326,8 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
         </div>
         <span class="set-edit">
           <Show
-            when={canEditConfig() && !props.store.mmRemoving()}
-            fallback={<span class="set-value">{mm().channelId || "not set"}</span>}
+            when={canEditConfig() && !channelFromFile() && !props.store.mmRemoving()}
+            fallback={<span class="set-value" data-mm-channel-readonly>{channelLabel() || (mm().configured ? "direct messages only" : "not set")}</span>}
           >
             <input
               id="al-in-mm-channel"
@@ -301,7 +337,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               autocomplete="off"
               spellcheck={false}
               disabled={props.store.saving()}
-              placeholder="26 lowercase letters/digits"
+              placeholder="optional: 26 chars (or link via #)"
               value={props.store.mmChannelIdVal()}
               onFocus={() => props.store.setSel(idxOf("mmChannelId"))}
               onInput={(e) => props.store.onMmChannelIdInput(e.currentTarget.value)}
@@ -309,7 +345,49 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
             />
           </Show>
         </span>
-        <span class="set-act">
+        <span class="set-act al-group-act">
+          <button
+            type="button"
+            class="tool set-ico"
+            tabindex="-1"
+            data-act="mm-link"
+            disabled={!props.store.canLinkMmChannel()}
+            title={
+              channelFromFile()
+                ? "Set in the deployment (Helm)"
+                : !v().canManageBot
+                  ? SUPER_ADMIN_ONLY
+                  : !v().enabled
+                    ? "Turn alerts on and save first"
+                    : !mm().configured
+                      ? "Configure API URL and bot token first"
+                      : "Generate one-time channel link code"
+            }
+            aria-label="Generate Mattermost-compatible link code"
+            onMouseDown={noMouseFocus}
+            onClick={() => {
+              props.store.setSel(idxOf("mmChannelId"));
+              void props.store.doLinkCode("mattermost");
+            }}
+          >
+            #
+          </button>
+          <button
+            type="button"
+            class="tool set-ico"
+            tabindex="-1"
+            data-act="mm-unlink"
+            disabled={!props.store.canUnlinkMmChannel()}
+            title={channelFromFile() ? "Set in the deployment (Helm)" : !v().canManageBot ? SUPER_ADMIN_ONLY : "Unlink Mattermost-compatible channel"}
+            aria-label="Unlink Mattermost-compatible channel"
+            onMouseDown={noMouseFocus}
+            onClick={() => {
+              props.store.setSel(idxOf("mmChannelId"));
+              props.store.askUnlink("mattermost");
+            }}
+          >
+            ×
+          </button>
           <button
             type="button"
             class="tool set-ico"
@@ -327,6 +405,16 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
           </button>
         </span>
       </div>
+      <Show when={props.store.code()?.channel === "mattermost" ? props.store.code() : null}>
+        {(c) => (
+          <div class="al-code" role="status" data-mm-link-code>
+            <p>
+              In the channel, send <code>@{mm().botName || "bot"} link {c().code}</code>
+            </p>
+            <p class="set-meta">The code works once, until {formatLocaleTime(c().expires)}. It is not shown again.</p>
+          </div>
+        )}
+      </Show>
 
       {/* Bot token + Test + Replace / Remove */}
       <div
@@ -605,9 +693,9 @@ export function DeliverySection(props: { store: AlertsPanelStore }): JSX.Element
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Choose which chat channel receives alerts and test messages for this cluster.</span>
+            <span class="set-help">Choose which chat channel receives alerts and test messages for this cluster. Empty sends to every configured channel.</span>
             <span class="set-meta">
-              default Telegram{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
+              default All configured (auto){!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
               <Show when={props.store.deliveryDirty()}>
                 <span class="set-was"> · was {deliveryLabel(effectiveDelivery(v().settings))}</span>
               </Show>
@@ -628,8 +716,8 @@ export function DeliverySection(props: { store: AlertsPanelStore }): JSX.Element
           </Show>
         </span>
         <RowEditIcons
-          resetDisabled={!v().canManageBot || val() === "telegram"}
-          resetTitle="Reset to default (Telegram) (R)"
+          resetDisabled={!v().canManageBot || val() === ""}
+          resetTitle="Reset to default (All configured) (R)"
           resetLabel="Reset deliver alerts to default"
           onReset={() => {
             props.store.setSel(idxOf("delivery"));

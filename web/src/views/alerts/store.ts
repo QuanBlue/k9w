@@ -173,24 +173,35 @@ function createTokenActions(
   return { toggleClearToken, startEditToken, cancelEditToken, onTokenInput, runTokenTest, saveEditedToken, onTokenKeyDown };
 }
 
-/** Telegram group link code, unlink, and test message actions. */
+export type LinkCodeState = { code: string; expires: string; channel: "telegram" | "mattermost" };
+
+/** Telegram group & Mattermost-compatible channel link code, unlink, and test message actions. */
 function createGroupActions(
   props: ClusterAlertsPanelProps,
   view: Accessor<AlertsView | null>,
-  setCode: Setter<{ code: string; expires: string } | null>,
-  setUnlinking: Setter<boolean>,
+  mm: Accessor<ReturnType<typeof normalizeMattermost>>,
+  setCode: Setter<LinkCodeState | null>,
+  unlinking: Accessor<"telegram" | "mattermost" | null>,
+  setUnlinking: Setter<"telegram" | "mattermost" | null>,
   setErr: Setter<string>,
   flash: (msg: string, level?: "info" | "warn" | "err") => void,
   load: (background?: boolean, keepErr?: boolean) => Promise<void>,
 ) {
-  async function doLinkCode() {
+  async function doLinkCode(channel: "telegram" | "mattermost" = "telegram") {
     const v = view();
     if (!v) return;
     if (!v.canManageBot) return flash(SUPER_ADMIN_ONLY, "warn");
     if (!v.enabled) return flash("turn alerts on and save first", "warn");
+    if (channel === "telegram" && v.linkSource === "file") {
+      return flash("Telegram group is set in the deployment (Helm)", "warn");
+    }
+    if (channel === "mattermost") {
+      if (mm().channelSource === "file") return flash("Channel is set in the deployment (Helm)", "warn");
+      if (!mm().configured) return flash("configure Mattermost-compatible API URL and token first", "warn");
+    }
     try {
-      const c = await withStepUp(() => newClusterLinkCode(props.cluster.id));
-      setCode(c);
+      const c = await withStepUp(() => newClusterLinkCode(props.cluster.id, channel === "mattermost" ? "mattermost" : undefined));
+      setCode({ ...c, channel });
       await load(false);
       props.onChanged?.();
     } catch (e) {
@@ -200,22 +211,30 @@ function createGroupActions(
     }
   }
 
-  function askUnlink() {
+  function askUnlink(channel: "telegram" | "mattermost" = "telegram") {
     const v = view();
     if (!v) return;
     if (!v.canManageBot) return flash(SUPER_ADMIN_ONLY, "warn");
+    if (channel === "mattermost") {
+      if (mm().channelSource === "file") return flash("Channel is set in the deployment (Helm)", "warn");
+      if (!mm().channelId) return flash("no channel is linked", "warn");
+      setUnlinking("mattermost");
+      return;
+    }
+    if (v.linkSource === "file") return flash("Telegram group is set in the deployment (Helm)", "warn");
     if (!v.linked) return flash("no group is linked", "warn");
-    setUnlinking(true);
+    setUnlinking("telegram");
   }
 
   async function doUnlink() {
-    setUnlinking(false);
+    const ch = unlinking() ?? "telegram";
+    setUnlinking(null);
     try {
-      await withStepUp(() => unlinkClusterGroup(props.cluster.id));
+      await withStepUp(() => unlinkClusterGroup(props.cluster.id, ch === "mattermost" ? "mattermost" : undefined));
       setCode(null);
       await load(false);
       props.onChanged?.();
-      flash(`unlinked Telegram group for ${props.cluster.id}`);
+      flash(ch === "mattermost" ? `unlinked Mattermost-compatible channel for ${props.cluster.id}` : `unlinked Telegram group for ${props.cluster.id}`);
     } catch (e) {
       const msg = errorText(e);
       setErr(msg);
@@ -228,10 +247,12 @@ function createGroupActions(
     if (!v) return;
     if (!v.enabled) return flash("alerts are off for this cluster", "warn");
     const del = effectiveDelivery(v.settings);
-    const mmConfigured = Boolean(v.mattermost?.configured);
+    const mmHasChannel = Boolean(v.mattermost?.configured && v.mattermost?.channelId);
     if (del === "telegram" && !v.linked) return flash("no group is linked", "warn");
-    if (del === "mattermost" && !mmConfigured) return flash("Mattermost-compatible channel is not configured", "warn");
-    if (del === "both" && !v.linked && !mmConfigured) return flash("no alert channel is configured", "warn");
+    if (del === "mattermost" && !mmHasChannel) return flash("Mattermost-compatible channel is not configured", "warn");
+    if ((del === "" || del === "both") && !v.linked && !mmHasChannel) {
+      return flash(del === "" && !v.mattermost?.configured ? "no group is linked" : "no alert channel is configured", "warn");
+    }
     try {
       await sendClusterAlertTest(props.cluster.id);
       await load(false);
@@ -266,8 +287,8 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const [mmShowErrors, setMmShowErrors] = createSignal(false);
   const [draftSettings, setDraftSettings] = createSignal<AlertSettings | null>(null);
   const [editingRuleNs, setEditingRuleNs] = createSignal<Record<string, boolean>>({});
-  const [code, setCode] = createSignal<{ code: string; expires: string } | null>(null);
-  const [unlinking, setUnlinking] = createSignal(false);
+  const [code, setCode] = createSignal<LinkCodeState | null>(null);
+  const [unlinking, setUnlinking] = createSignal<"telegram" | "mattermost" | null>(null);
   const [showKeys, setShowKeys] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [sel, setSel] = createSignal(0);
@@ -288,6 +309,9 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       setView(v);
       if (!keepErr) setErr("");
       if (v.linked && (!prev || !prev.linked || prev.linkedAt !== v.linkedAt)) setCode(null);
+      const mmCh = v.mattermost?.channelId ?? "";
+      const prevMmCh = prev?.mattermost?.channelId ?? "";
+      if (mmCh && (!prev || prevMmCh !== mmCh || prev.mattermost?.linkedAt !== v.mattermost?.linkedAt)) setCode(null);
     } catch (e) {
       if (!flags.alive) return;
       setErr(errorText(e));
@@ -318,9 +342,14 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   const canManageBot = () => view()?.canManageBot === true;
   const canEditToken = () => canManageBot() && view()?.tokenStorable === true;
+  const tgLinkFromFile = () => view()?.linkSource === "file";
   const mm = createMemo(() => normalizeMattermost(view()?.mattermost, view()?.tokenStorable ?? false));
+  const mmConfigFromFile = () => mm().configSource === "file";
+  const mmChannelFromFile = () => mm().channelSource === "file";
   const canEditMmToken = () => canManageBot() && mm().storable;
-  const canEditMmConfig = () => canManageBot() && (mm().storable || mm().source === "file");
+  const canEditMmConfig = () => canManageBot() && !mmConfigFromFile() && (mm().storable || mm().source === "file");
+  const canLinkMmChannel = () => canManageBot() && Boolean(view()?.enabled) && mm().configured && !mmChannelFromFile();
+  const canUnlinkMmChannel = () => canManageBot() && Boolean(mm().channelId) && !mmChannelFromFile();
   const hasMmToken = () => mm().configured || mm().source === "file";
   const mmApiUrlVal = () => draftMmApiUrl() ?? mm().apiUrl;
   const mmWsUrlVal = () => draftMmWsUrl() ?? mm().wsUrl;
@@ -332,10 +361,10 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     const v = view();
     if (!v || !v.enabled) return false;
     const del = effectiveDelivery(v.settings);
-    const mmOk = Boolean(v.mattermost?.configured);
+    const mmOk = Boolean(v.mattermost?.configured && v.mattermost?.channelId);
+    if (del === "telegram") return v.linked;
     if (del === "mattermost") return mmOk;
-    if (del === "both") return v.linked || mmOk;
-    return v.linked;
+    return v.linked || mmOk;
   };
 
   const editSettings = (fn: (s: AlertSettings) => void) => {
@@ -542,6 +571,19 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   }
 
   async function runMmTest() {
+    if (mmConfigFromFile()) {
+      const seq = ++flags.mmTestSeq;
+      setMmTest({ state: "running" });
+      try {
+        const res = await testClusterMattermost(props.cluster.id, {});
+        if (!flags.alive || seq !== flags.mmTestSeq) return;
+        setMmTest(formatMattermostTestResult(res));
+      } catch (e) {
+        if (!flags.alive || seq !== flags.mmTestSeq) return;
+        setMmTest({ state: "err", error: errorText(e) });
+      }
+      return;
+    }
     const apiUrl = mmApiUrlVal().trim();
     const wsUrl = mmWsUrlVal().trim();
     const channelId = mmChannelIdVal().trim();
@@ -559,7 +601,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       const res = await testClusterMattermost(props.cluster.id, {
         apiUrl,
         ...(wsUrl ? { wsUrl } : {}),
-        channelId,
+        ...(channelId ? { channelId } : {}),
         ...(token ? { token } : {}),
       });
       if (!flags.alive || seq !== flags.mmTestSeq) return;
@@ -676,7 +718,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (id === "repeatHours") return editSettings((s) => void (s.repeatHours = DEFAULT_REPEAT_HOURS));
     if (id === "maxPerHour") return editSettings((s) => void (s.maxPerHour = DEFAULT_MAX_PER_HOUR));
     if (!canManageBot()) return;
-    if (id === "delivery") return editSettings((s) => void (s.delivery = "telegram"));
+    if (id === "delivery") return editSettings((s) => void (s.delivery = ""));
     if (id === "chat") return editSettings((s) => void (s.chat = true));
     if (id === "privateSecrets") return editSettings((s) => void (s.privateSecrets = false));
     if (id === "secretsInChat") return editSettings((s) => void (s.secretsInChat = false));
@@ -703,7 +745,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     focusList,
     load,
   );
-  const groupActs = createGroupActions(props, view, setCode, setUnlinking, setErr, flash, load);
+  const groupActs = createGroupActions(props, view, mm, setCode, unlinking, setUnlinking, setErr, flash, load);
 
   const rowClick = (id: RowId) => (e: MouseEvent) => {
     setSel(idxOf(id));
@@ -748,9 +790,14 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     load,
     canManageBot,
     canEditToken,
+    tgLinkFromFile,
     mm,
+    mmConfigFromFile,
+    mmChannelFromFile,
     canEditMmConfig,
     canEditMmToken,
+    canLinkMmChannel,
+    canUnlinkMmChannel,
     canSendTest,
     mmApiUrlVal,
     mmWsUrlVal,

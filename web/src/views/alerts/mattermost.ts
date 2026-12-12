@@ -14,6 +14,7 @@ import type {
 export const CHANNEL_ID_RE = /^[a-z0-9]{26}$/;
 
 export const DELIVERY_OPTIONS: readonly { value: DeliveryChannel; label: string }[] = [
+  { value: "", label: "All configured (auto)" },
   { value: "telegram", label: "Telegram" },
   { value: "mattermost", label: "Mattermost-compatible" },
   { value: "both", label: "Both" },
@@ -22,10 +23,14 @@ export const DELIVERY_OPTIONS: readonly { value: DeliveryChannel; label: string 
 export const EMPTY_MATTERMOST: MattermostView = {
   configured: false,
   source: "",
+  configSource: "",
+  channelSource: "",
   storable: false,
   apiUrl: "",
   wsUrl: "",
   channelId: "",
+  channelName: "",
+  linkedAt: "",
   botName: "",
   state: "off",
   lastConnect: "",
@@ -52,30 +57,37 @@ export type MattermostTestState =
   | { state: "ok"; text: string }
   | { state: "err"; error: string };
 
-/** Effective alert delivery channel; absent defaults to "telegram". */
+/** Effective alert delivery channel; absent defaults to "" (all configured channels automatically). */
 export function effectiveDelivery(s?: Pick<AlertSettings, "delivery"> | null): DeliveryChannel {
   const d = s?.delivery;
-  return d === "mattermost" || d === "both" ? d : "telegram";
+  return d === "telegram" || d === "mattermost" || d === "both" ? d : "";
 }
 
 export function deliveryLabel(d: DeliveryChannel): string {
+  if (d === "telegram") return "Telegram";
   if (d === "mattermost") return "Mattermost-compatible";
   if (d === "both") return "Both";
-  return "Telegram";
+  return "All configured (auto)";
 }
 
 /** Normalise an optional MattermostView from the API so every string field is safe to read. */
 export function normalizeMattermost(mm?: Partial<MattermostView> | null, fallbackStorable = false): MattermostView {
   if (!mm) return { ...EMPTY_MATTERMOST, storable: fallbackStorable };
   const source: MattermostSource = mm.source === "web" || mm.source === "file" ? mm.source : "";
-  const storable = source === "file" ? false : mm.storable !== undefined ? Boolean(mm.storable) : fallbackStorable;
+  const configSource: MattermostSource = mm.configSource === "web" || mm.configSource === "file" ? mm.configSource : "";
+  const channelSource: MattermostSource = mm.channelSource === "web" || mm.channelSource === "file" ? mm.channelSource : "";
+  const storable = source === "file" || configSource === "file" ? false : mm.storable !== undefined ? Boolean(mm.storable) : fallbackStorable;
   return {
     configured: Boolean(mm.configured),
     source,
+    configSource,
+    channelSource,
     storable,
     apiUrl: mm.apiUrl ?? "",
     wsUrl: mm.wsUrl ?? "",
     channelId: mm.channelId ?? "",
+    channelName: mm.channelName ?? "",
+    linkedAt: mm.linkedAt ?? "",
     botName: mm.botName ?? "",
     state: mm.state ?? "off",
     lastConnect: mm.lastConnect ?? "",
@@ -119,10 +131,10 @@ export function validateWsUrl(raw: string): string | null {
   return null;
 }
 
-/** Validate 26-char lowercase alphanumeric Channel ID. */
+/** Validate optional 26-char lowercase alphanumeric Channel ID (empty = direct messages only). */
 export function validateChannelId(raw: string): string | null {
   const s = raw.trim();
-  if (!s) return "Channel ID is required";
+  if (!s) return null;
   if (!CHANNEL_ID_RE.test(s)) return "Channel ID must be 26 lowercase letters or digits";
   return null;
 }

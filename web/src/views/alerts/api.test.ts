@@ -44,7 +44,9 @@ describe("alerts api", () => {
     await deleteClusterAlertToken("prod");
     await putClusterAlertSettings("prod", s);
     await newClusterLinkCode("prod");
+    await newClusterLinkCode("prod", "mattermost");
     await unlinkClusterGroup("prod");
+    await unlinkClusterGroup("prod", "mattermost");
     await sendClusterAlertTest("prod");
     await putClusterMattermost("prod", {
       apiUrl: "https://bot-gateway.example.com",
@@ -70,7 +72,9 @@ describe("alerts api", () => {
       ["/api/admin/clusters/prod/alerts/token", { method: "DELETE" }],
       ["/api/admin/clusters/prod/alerts/settings", { method: "PUT", body: s }],
       ["/api/admin/clusters/prod/alerts/link-code", { method: "POST", body: {} }],
+      ["/api/admin/clusters/prod/alerts/link-code?channel=mattermost", { method: "POST", body: {} }],
       ["/api/admin/clusters/prod/alerts/link", { method: "DELETE" }],
+      ["/api/admin/clusters/prod/alerts/link?channel=mattermost", { method: "DELETE" }],
       ["/api/admin/clusters/prod/alerts/test", { method: "POST", body: {} }],
       [
         "/api/admin/clusters/prod/alerts/mattermost",

@@ -81,6 +81,8 @@ describe("cluster rows", () => {
     expect(alertCell({ ...base, delivery: "both", lastError: "tg down", mmConfigured: true, mmState: "error" })).toBe("err");
     expect(alertCell({ ...base, mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · mm @bot_k9w");
     expect(alertCell({ ...base, mmConfigured: true, mmState: "suspended" })).toBe("err (mm suspended)");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "", mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · mm @bot_k9w");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "", mmConfigured: true, mmState: "off" })).toBe("on (mm off)");
     expect([alertClass("on · mm @bot_k9w"), alertClass("on · tg+mm"), alertClass("err (mm suspended)"), alertClass("on (no mm)")]).toEqual([
       "cl-ok",
       "cl-ok",

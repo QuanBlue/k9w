@@ -7,6 +7,7 @@ import type { AlertsPanelStore } from "./store";
 
 export function GroupSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
+  const fromFile = () => props.store.tgLinkFromFile();
 
   return (
     <section class="set-group" aria-label="Telegram group">
@@ -24,8 +25,8 @@ export function GroupSection(props: { store: AlertsPanelStore }): JSX.Element {
         <div class="set-id">
           <div class="set-head">
             <span class="set-key">Linked group</span>
-            <span class={`set-src ${v().linked ? "set-src-web" : ""}`} data-group-badge>
-              {v().linked ? "linked" : "not linked"}
+            <span class={`set-src ${fromFile() ? "set-src-flag" : v().linked ? "set-src-web" : ""}`} data-group-badge>
+              {fromFile() ? "Set in the deployment (Helm)" : v().linked ? "linked" : "not linked"}
             </span>
             <Show when={v().status.botName}>
               <span class="set-src">@{v().status.botName}</span>
@@ -33,7 +34,13 @@ export function GroupSection(props: { store: AlertsPanelStore }): JSX.Element {
           </div>
           <div class="set-sub">
             <span class="set-help" data-group>
-              {v().linked ? `${v().chatTitle || "(no title)"} · linked ${when(v().linkedAt)}` : "Generate a one-time link code and send /link <code> inside the Telegram group."}
+              {v().linked
+                ? fromFile()
+                  ? `${v().chatTitle || "(no title)"} · Set in the deployment (Helm)`
+                  : `${v().chatTitle || "(no title)"} · linked ${when(v().linkedAt)}`
+                : fromFile()
+                  ? "Invalid Telegram chatId in the deployment (Helm)."
+                  : "Generate a one-time link code and send /link <code> inside the Telegram group."}
             </span>
             <span class="set-meta">
               Last poll: {when(v().status.lastPoll)}
@@ -57,13 +64,21 @@ export function GroupSection(props: { store: AlertsPanelStore }): JSX.Element {
             class="tool set-ico"
             tabindex="-1"
             data-act="link"
-            disabled={!v().canManageBot || !v().enabled}
-            title={!v().canManageBot ? SUPER_ADMIN_ONLY : !v().enabled ? "Turn alerts on and save first" : "Generate one-time link code (l)"}
+            disabled={!v().canManageBot || !v().enabled || fromFile()}
+            title={
+              fromFile()
+                ? "Set in the deployment (Helm)"
+                : !v().canManageBot
+                  ? SUPER_ADMIN_ONLY
+                  : !v().enabled
+                    ? "Turn alerts on and save first"
+                    : "Generate one-time link code (l)"
+            }
             aria-label="Generate link code"
             onMouseDown={noMouseFocus}
             onClick={() => {
               props.store.setSel(idxOf("group"));
-              void props.store.doLinkCode();
+              void props.store.doLinkCode("telegram");
             }}
           >
             #
@@ -74,7 +89,7 @@ export function GroupSection(props: { store: AlertsPanelStore }): JSX.Element {
             tabindex="-1"
             data-act="test"
             disabled={!props.store.canSendTest()}
-            title={!v().enabled ? "Alerts are off" : !props.store.canSendTest() ? "Link a group first" : "Send test message (t)"}
+            title={!v().enabled ? "Alerts are off" : !props.store.canSendTest() ? "Link a group or channel first" : "Send test message (t)"}
             aria-label="Send test message"
             onMouseDown={noMouseFocus}
             onClick={() => {
@@ -104,20 +119,20 @@ export function GroupSection(props: { store: AlertsPanelStore }): JSX.Element {
             class="tool set-ico"
             tabindex="-1"
             data-act="unlink"
-            disabled={!v().canManageBot || !v().linked}
-            title={!v().canManageBot ? SUPER_ADMIN_ONLY : "Unlink the Telegram group (u)"}
+            disabled={!v().canManageBot || !v().linked || fromFile()}
+            title={fromFile() ? "Set in the deployment (Helm)" : !v().canManageBot ? SUPER_ADMIN_ONLY : "Unlink the Telegram group (u)"}
             aria-label="Unlink Telegram group"
             onMouseDown={noMouseFocus}
             onClick={() => {
               props.store.setSel(idxOf("group"));
-              props.store.askUnlink();
+              props.store.askUnlink("telegram");
             }}
           >
             ×
           </button>
         </span>
       </div>
-      <Show when={props.store.code()}>
+      <Show when={props.store.code()?.channel === "telegram" ? props.store.code() : null}>
         {(c) => (
           <div class="al-code" role="status" data-link-code>
             <p>

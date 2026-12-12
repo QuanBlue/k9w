@@ -101,11 +101,11 @@ function mmErrLabel(state: string | undefined): string {
 export function alertCell(a: ClusterAlertSummary | undefined): string {
   if (!a) return "-";
   if (!a.enabled) return "off";
-  const del = a.delivery === "mattermost" || a.delivery === "both" ? a.delivery : "telegram";
+  const del = a.delivery === "telegram" || a.delivery === "mattermost" || a.delivery === "both" ? a.delivery : "";
   const mmTag = a.mmBotName ? `mm @${a.mmBotName}` : "mm";
   const mmErr = a.mmConfigured ? mmErrLabel(a.mmState) : "";
 
-  if (del === "mattermost") {
+  if (del === "mattermost" || (del === "" && !a.tokenSet && a.mmConfigured)) {
     if (!a.mmConfigured) return "on (no mm)";
     if (mmErr) return mmErr;
     if (a.mmState === "off") return "on (mm off)";

@@ -176,6 +176,7 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   expect(meOff.features.exec).toBe(true);
   expect(meOff.features.debug.enabled).toBe(false);
   expect(meOff.features.debug.node).toBe(false);
+  expect(meOff.features.debug.images).toEqual([{ image: "busybox:1.36", description: "" }]);
 
   // Flag off: Debug (D) is hidden from pod hints and Shift+D flashes disabled without opening dialog.
   await selectRow(page, TARGET_POD);
@@ -214,13 +215,45 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   });
   expect(fNode).toMatchObject({ t: "err", code: 403, reason: "feature_disabled" });
 
-  // Enable feature-debug and debug-node-enabled live via Admin Settings API (sysadmin and customImages remain off).
-  await putSettings(page, { "feature-debug": "true", "debug-node-enabled": "true" });
+  // Enable feature-debug, debug-node-enabled, and update debug-images with the structured JSON-list payload.
+  const structuredImages = JSON.stringify([{ image: "busybox:1.36", description: "basic shell tools" }]);
+  await putSettings(
+    page,
+    { "feature-debug": "true", "debug-node-enabled": "true", "debug-images": structuredImages },
+    (m) => m?.features?.debug?.enabled === true && m?.features?.debug?.images?.[0]?.description === "basic shell tools",
+  );
   const meOn = (await api(page, "GET", "/api/me")).body;
   expect(meOn.features.debug.enabled).toBe(true);
   expect(meOn.features.debug.node).toBe(true);
   expect(meOn.features.debug.customImages).toBe(false);
+  expect(meOn.features.debug.images).toEqual([{ image: "busybox:1.36", description: "basic shell tools" }]);
   expect(meOn.features.debug.profiles).toEqual(["general", "baseline", "restricted", "netadmin"]);
+
+  // Admin > Server exposes debug-images as kind "json-list" and renders the structured row editor.
+  const adminSettings = (await api(page, "GET", "/api/admin/settings")).body;
+  const dbgImgSetting = adminSettings.settings.find((s) => s.key === "debug-images");
+  expect(dbgImgSetting).toMatchObject({ key: "debug-images", group: "debug", kind: "json-list", value: structuredImages });
+
+  await page.goto(`${BASE}/ns/_/admin/server`);
+  const imgRow = page.locator("#set-row-debug-images");
+  await expect(imgRow).toBeVisible();
+  await expect(imgRow.locator(".dbg-img-ref").first()).toHaveValue("busybox:1.36");
+  await expect(imgRow.locator(".dbg-img-desc").first()).toHaveValue("basic shell tools");
+
+  // Exercise add, inline duplicate validation, reorder, remove, and Discard in the row editor.
+  await imgRow.locator(".dbg-img-add").click();
+  await expect(imgRow.locator(".dbg-img-row")).toHaveCount(2);
+  await imgRow.locator(".dbg-img-ref").nth(1).fill("docker.io/library/busybox:1.36");
+  await expect(imgRow).toContainText(/duplicate image/i);
+  await imgRow.locator(".dbg-img-ref").nth(1).fill("alpine:3.21");
+  await imgRow.locator(".dbg-img-desc").nth(1).fill("apk tools");
+  await imgRow.locator(".dbg-img-up").nth(1).click();
+  await expect(imgRow.locator(".dbg-img-ref").first()).toHaveValue("alpine:3.21");
+  await imgRow.locator(".dbg-img-del").nth(1).click();
+  await expect(imgRow.locator(".dbg-img-row")).toHaveCount(1);
+  await expect(imgRow.locator(".dbg-img-ref").first()).toHaveValue("alpine:3.21");
+  await page.locator(".savebar").getByRole("button", { name: /Discard/i }).click();
+  await expect(imgRow.locator(".dbg-img-ref").first()).toHaveValue("busybox:1.36");
 });
 
 test("custom image refused when not allowed; sysadmin hidden and refused unless enabled", async () => {
@@ -231,8 +264,10 @@ test("custom image refused when not allowed; sysadmin hidden and refused unless 
 
   await page.keyboard.press("Shift+D");
   await expect(dialog()).toBeVisible();
-  // Custom images off -> image control is an allowlist Select button, not a free-text input.
+  // Custom images off -> image control is an allowlist Select button showing "image — description".
   await expect(dialog().locator("button#dbg-image")).toBeVisible();
+  await expect(dialog().locator("button#dbg-image")).toHaveAttribute("data-value", "busybox:1.36");
+  await expect(dialog().locator("button#dbg-image")).toContainText("busybox:1.36 — basic shell tools");
   await expect(dialog().locator("input#dbg-image")).toHaveCount(0);
   // Sysadmin profile is NOT offered by default.
   await expectOptions(dialog().locator("#dbg-profile"), ["general", "baseline", "restricted", "netadmin"]);

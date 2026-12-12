@@ -45,7 +45,7 @@ All debug modes require `features.exec` (`--feature-exec`) and default to off. A
 | Helm value | Setting key | Flag / Env | Default | Purpose |
 |---|---|---|---|---|
 | `features.debug` | `feature-debug` | `--feature-debug` / `K9W_FEATURE_DEBUG` | `false` | Enable ephemeral container and copy-pod debug (`Shift-d`); adds `pods/ephemeralcontainers` to `<release>-edit` |
-| `debug.images` | `debug-images` | `--debug-images` / `K9W_DEBUG_IMAGES` | `busybox:1.36`, `nicolaka/netshoot:v0.13`, `alpine:3.21` | OCI image allowlist offered in the debug dialog |
+| `debug.images` | `debug-images` | `--debug-images` / `K9W_DEBUG_IMAGES` | `busybox:1.36` ("basic shell tools"), `nicolaka/netshoot:v0.13` ("network troubleshooting"), `alpine:3.21` ("apk package manager") | Ordered OCI image allowlist (`{image, description}` objects, or plain strings / legacy comma list; first row is the default; max 32, no duplicates). Uses the target pod's `imagePullSecrets` (node debug pods have none); mirror images to an internal registry in air-gapped clusters |
 | `debug.customImages` | `debug-custom-images` | `--debug-custom-images` / `K9W_DEBUG_CUSTOM_IMAGES` | `false` | Allow free-text OCI images outside `debug.images` |
 | `debug.sysadminProfile` | `debug-sysadmin-profile` | `--debug-sysadmin-profile` / `K9W_DEBUG_SYSADMIN_PROFILE` | `false` | Offer the privileged `sysadmin` kubectl profile |
 | `debug.node.enabled` | `debug-node-enabled` | `--debug-node-enabled` / `K9W_DEBUG_NODE_ENABLED` | `false` | Enable node debug pods (cluster-wide admin / cluster-admin only) |

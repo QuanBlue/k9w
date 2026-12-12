@@ -15,8 +15,14 @@ gates than a shell.
 1. Three modes: ephemeral (`pods/ephemeralcontainers`), copy pod, node. Ephemeral + copy need
    `features.exec` **and** `debug.enabled` (default off), editor+ (RBAC decides). Node needs
    `debug.node.enabled` (default off) and the user being admin or cluster-admin of the cluster.
-2. Images come from an admin allowlist (`debug.images`); free text only with `debug.customImages`
-   (default off). Server-side check; the client list is only a convenience.
+2. Images come from an admin allowlist (`debug.images`, an ordered list of `{image, description}`
+   entries — at most 32, no duplicates after `docker.io/library/` normalisation; the first entry is
+   the dialog default); free text only with `debug.customImages` (default off). Server-side check
+   uses the image reference only; the client list and descriptions are a convenience. Debug
+   containers have no separate `imagePullSecret` field: ephemeral containers and copy pods use the
+   target pod's own `imagePullSecrets`, and node debug pods have none (in air-gapped clusters, mirror
+   the images into an internal registry and list the internal references; pull credentials come from
+   the pod or node registry configuration).
 3. Profiles follow kubectl (`general`, `baseline`, `restricted`, `netadmin`, `sysadmin`);
    `sysadmin` (privileged) only with `debug.sysadminProfile` (default off).
 4. Every Kubernetes call uses the user's impersonated identity. Copy/node pods carry
@@ -37,7 +43,11 @@ gates than a shell.
 "debug": {
   "enabled": true,            // ephemeral + copy usable by this user on this cluster (flags only; RBAC still applies)
   "node": false,              // node debug usable by this user (flag + admin/cluster-admin)
-  "images": ["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"],
+  "images": [
+    {"image": "busybox:1.36", "description": "basic shell tools"},
+    {"image": "nicolaka/netshoot:v0.13", "description": "network troubleshooting"},
+    {"image": "alpine:3.21", "description": "apk package manager"}
+  ],
   "customImages": false,
   "profiles": ["general", "baseline", "restricted", "netadmin"]  // + "sysadmin" when allowed
 }

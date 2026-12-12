@@ -115,7 +115,7 @@ See `docs/decisions/0001-contract-clarifications.md`.
 
 ```jsonc
 // GET /api/me
-{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true,"debug":{"enabled":false,"node":false,"images":["busybox:1.36","nicolaka/netshoot:v0.13","alpine:3.21"],"customImages":false,"profiles":["general","baseline","restricted","netadmin"]}},"csrfToken":"..."}
+{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true,"debug":{"enabled":false,"node":false,"images":[{"image":"busybox:1.36","description":"basic shell tools"},{"image":"nicolaka/netshoot:v0.13","description":"network troubleshooting"},{"image":"alpine:3.21","description":"apk package manager"}],"customImages":false,"profiles":["general","baseline","restricted","netadmin"]}},"csrfToken":"..."}
 
 // GET /api/namespaces
 {"namespaces":["default","kube-system"]}
@@ -2719,7 +2719,11 @@ Interactive debugging via ephemeral containers (`mode: "ephemeral"`), debug pod 
 "debug": {
   "enabled": true,            // features.exec && debug.enabled (ephemeral + copy; RBAC still applies)
   "node": false,              // features.exec && debug.node.enabled && admin or cluster-admin of this cluster
-  "images": ["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"],
+  "images": [                 // ordered allowlist; first entry is the dialog default
+    {"image": "busybox:1.36", "description": "basic shell tools"},
+    {"image": "nicolaka/netshoot:v0.13", "description": "network troubleshooting"},
+    {"image": "alpine:3.21", "description": "apk package manager"}
+  ],
   "customImages": false,
   "profiles": ["general", "baseline", "restricted", "netadmin"] // + "sysadmin" when debug.sysadminProfile is true
 }
@@ -2780,6 +2784,6 @@ Running debug sessions also emit `idle_timeout` / `max_lifetime` (408) and `acce
 
 ### P.3 Settings and audit
 
-Seven settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug`, `debug-images`, `debug-custom-images`, `debug-sysadmin-profile`, `debug-node-enabled`, `debug-node-namespace` (DNS-1123 label), `debug-pod-ttl` (`5m`–`24h`). The optional cluster-wide pod sweeper (`--debug-sweeper` / `debug.sweeper.enabled`) is deployment-only and off by default.
+Seven settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug`, `debug-images` (`kind: "json-list"`, JSON array of `{"image":"...","description":"..."}` entries, max 32, no duplicate images after `docker.io/library/` normalisation, description ≤ 80 printable chars; legacy comma-separated lists are also accepted and migrated on read), `debug-custom-images`, `debug-sysadmin-profile`, `debug-node-enabled`, `debug-node-namespace` (DNS-1123 label), `debug-pod-ttl` (`5m`–`24h`). The optional cluster-wide pod sweeper (`--debug-sweeper` / `debug.sweeper.enabled`) is deployment-only and off by default.
 
 Audit actions: `debug_start` and `debug_end` (counted alongside `exec_start` in activity statistics and change-action filters; `debug_end` is quiet in security feeds like `exec_end`). Detail includes `mode`, `profile`, `image`, `pod`, `container`, `target`, `node`, `cleanup`, `end`, `exit`, `ms`, and `session` (bounded to 160 characters).

@@ -30,7 +30,7 @@ Pods built from distroless, scratch, or minimal images have no `/bin/sh`, so a r
 
 ### 1. Ephemeral container
 
-Press <kbd>Shift-d</kbd> on a pod (or inside the Containers view) and keep **Mode: Ephemeral container**. Pick an allowlisted image (`busybox:1.36`, `nicolaka/netshoot:v0.13`, `alpine:3.21`), a security profile, the target container whose process namespace to share (defaults to the first running container), and a command (default `sh`).
+Press <kbd>Shift-d</kbd> on a pod (or inside the Containers view) and keep **Mode: Ephemeral container**. Pick an allowlisted image (`busybox:1.36 — basic shell tools`, `nicolaka/netshoot:v0.13 — network troubleshooting`, `alpine:3.21 — apk package manager`), a security profile, the target container whose process namespace to share (defaults to the first running container), and a command (default `sh`).
 
 While Kubernetes pulls and starts the container, live progress lines appear above the terminal (`adding ephemeral container`, `pulling image ...`). Once attached, the frame title shows `debug <pod>/<debugger-xxxxx>` and the shell opens inside the pod's namespaces. Ephemeral containers also appear in the pod's Containers view (`EPHEMERAL` column) and in logs/shell container pickers.
 
@@ -49,7 +49,7 @@ Switch **Mode** to **Copy pod** when a pod is in `CrashLoopBackOff`, when you ne
 - **Replace command**: overrides one container's `command` (default `sleep infinity`) and lets you attach either to the added debug container or directly to that container.
 - **Set image per container**: overrides any container's image (every override is checked against the same image allowlist).
 
-Copy pods are labelled `k9w.io/debug: copy` and `app.kubernetes.io/managed-by: k9w`, carry `activeDeadlineSeconds = debug-pod-ttl`, and are deleted automatically when the session ends.
+Copy pods keep the source pod's `imagePullSecrets`, are labelled `k9w.io/debug: copy` and `app.kubernetes.io/managed-by: k9w`, carry `activeDeadlineSeconds = debug-pod-ttl`, and are deleted automatically when the session ends.
 
 ### 3. Node debug
 
@@ -76,13 +76,18 @@ Seven settings live under **Admin > Server** (section **Debug**, group `debug`) 
 | Setting key | Flag | Env var | Helm value | Default |
 |---|---|---|---|---|
 | `feature-debug` | `--feature-debug` | `K9W_FEATURE_DEBUG` | `features.debug` | `false` |
-| `debug-images` | `--debug-images` | `K9W_DEBUG_IMAGES` | `debug.images` | `busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21` |
+| `debug-images` | `--debug-images` | `K9W_DEBUG_IMAGES` | `debug.images` | `busybox:1.36` ("basic shell tools"), `nicolaka/netshoot:v0.13` ("network troubleshooting"), `alpine:3.21` ("apk package manager") |
 | `debug-custom-images` | `--debug-custom-images` | `K9W_DEBUG_CUSTOM_IMAGES` | `debug.customImages` | `false` |
 | `debug-sysadmin-profile` | `--debug-sysadmin-profile` | `K9W_DEBUG_SYSADMIN_PROFILE` | `debug.sysadminProfile` | `false` |
 | `debug-node-enabled` | `--debug-node-enabled` | `K9W_DEBUG_NODE_ENABLED` | `debug.node.enabled` | `false` |
 | `debug-node-namespace` | `--debug-node-namespace` | `K9W_DEBUG_NODE_NAMESPACE` | `debug.node.namespace` | `default` |
 | `debug-pod-ttl` | `--debug-pod-ttl` | `K9W_DEBUG_POD_TTL` | `debug.podTTL` | `1h` (`5m`–`24h`) |
 | *(deployment only)* | `--debug-sweeper` | `K9W_DEBUG_SWEEPER` | `debug.sweeper.enabled` | `false` |
+
+In **Admin > Server**, `debug-images` is edited as an ordered list of `{image, description}` rows (add, remove, reorder; at most 32 entries, no duplicates after `docker.io/library/` normalisation, optional description up to 80 printable characters). The first row is the default image in the debug dialog. `--debug-images` and `K9W_DEBUG_IMAGES` accept either the JSON list or a legacy comma-separated list of image references (empty descriptions); Helm `debug.images` accepts `{image, description}` objects or plain strings.
+
+> [!TIP]
+> **Private registries and air-gapped clusters:** debug containers do not configure a separate `imagePullSecret`. Ephemeral containers and copy pods use the target pod's own `imagePullSecrets`, while node debug pods have none. In air-gapped clusters, mirror the debug images into your internal registry, list those internal references in `debug-images`, and rely on the pod's `imagePullSecrets` or the node's container-runtime registry configuration.
 
 See [Configuration](Configuration#debug-containers-debug) for examples.
 

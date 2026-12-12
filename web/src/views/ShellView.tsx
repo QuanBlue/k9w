@@ -1,6 +1,6 @@
 // Shell view: xterm.js (lazy chunk) over the binary frame layout (B.4).
 
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, Index, on, onCleanup, Show, type JSX } from "solid-js";
 import { errorText, getObjectJson, objectPath } from "../api";
 import { requestStepUp } from "../auth/stepup";
 import { ConfirmDialog } from "../components/Dialogs";
@@ -12,6 +12,7 @@ import { displayKey, keyName, SHELL_EXIT, type Binding } from "../keys";
 import { formatRoute, type Route } from "../router";
 import type { Term } from "../term/xterm";
 import { activeTheme } from "../theme";
+import { spinnerAt, SPINNER_MS } from "../viewLoad";
 import type { DebugCleanup, StreamFrame } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { armShell, disabledReason, takeDebug, takeShell, type DebugLaunch } from "../writes";
@@ -315,11 +316,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
         <Banner level="info">{isDebug() ? "Starting debug session…" : "Starting shell…"}</Banner>
       </Show>
       <Show when={isDebug() && phase() === "starting"}>
-        <div class="debug-status" role="status" data-debug-status="">
-          <For each={statusLines()} fallback={<div class="debug-status-line">Starting debug session…</div>}>
-            {(line) => <div class="debug-status-line">{line}</div>}
-          </For>
-        </div>
+        <DebugStartStatus lines={statusLines()} />
       </Show>
       <Show when={phase() === "stepup"}>
         <Banner level="warn">{isDebug() ? "The debug session needs a recent two-factor verification." : "The shell needs a recent two-factor verification."}</Banner>
@@ -398,5 +395,54 @@ export function ShellView(props: { route: Route }): JSX.Element {
         {endText()} {cleanupText()}
       </div>
     </Frame>
+  );
+}
+
+/** Progress panel while a debug session starts: completed steps get ✓, the active step gets the braille spinner + elapsed seconds. */
+function DebugStartStatus(props: { lines: readonly string[] }): JSX.Element {
+  const t0 = Date.now();
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const [frame, setFrame] = createSignal(reduced ? "…" : spinnerAt(0));
+  const [elapsed, setElapsed] = createSignal(0);
+  if (!reduced) {
+    const spinId = setInterval(() => setFrame(spinnerAt(Date.now() - t0)), SPINNER_MS);
+    onCleanup(() => clearInterval(spinId));
+  }
+  const secId = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+  onCleanup(() => clearInterval(secId));
+  const displayLines = () => (props.lines.length > 0 ? props.lines : ["Starting debug session…"]);
+  return (
+    <div class="debug-status" role="status" data-debug-status="">
+      <Index each={displayLines()}>
+        {(line, idx) => {
+          const isLast = () => idx === displayLines().length - 1;
+          return (
+            <div class="debug-status-line" classList={{ "debug-status-line-done": !isLast(), "debug-status-line-active": isLast() }}>
+              <Show
+                when={isLast()}
+                fallback={
+                  <span class="debug-status-done" aria-hidden="true">
+                    ✓
+                  </span>
+                }
+              >
+                <span class="debug-status-spin" data-debug-spin="" aria-hidden="true">
+                  {reduced ? "…" : frame()}
+                </span>
+              </Show>
+              <span class="debug-status-text">{line()}</span>
+              <Show when={isLast()}>
+                <span class="debug-status-elapsed" data-debug-elapsed="">
+                  {elapsed()}s
+                </span>
+              </Show>
+            </div>
+          );
+        }}
+      </Index>
+      <div class="debug-status-hint" data-debug-hint="">
+        This can take a minute while the image is pulled, please wait…
+      </div>
+    </div>
   );
 }

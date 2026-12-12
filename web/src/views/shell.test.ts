@@ -504,4 +504,76 @@ describe("ShellView full coverage", () => {
     expect(tStep.back).toHaveBeenCalledTimes(1);
     tStep.dispose();
   });
+
+  it("animates spinner and elapsed seconds on the active debug status line, marks earlier lines with ✓, respects prefers-reduced-motion, and stops timers on ready/error", async () => {
+    const debugFeatures = {
+      enabled: true,
+      node: true,
+      images: [{ image: "nicolaka/netshoot:v0.13", description: "network troubleshooting" }],
+      profiles: ["general" as const],
+    };
+    const debugSpec: DebugLaunch = {
+      op: "debug",
+      mode: "ephemeral",
+      ns: "default",
+      pod: "web-0",
+      image: "nicolaka/netshoot:v0.13",
+      profile: "general",
+      command: ["sh"],
+    };
+
+    // Normal motion: spinner animates, elapsed ticks, earlier lines get ✓, hint is shown
+    const t = setup("/ns/default/pods/web-0/debug", { debugFeatures, debugSpec });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(textOf(t.root)).toContain("This can take a minute while the image is pulled, please wait…");
+
+    t.cbs().onFrame({ id: "1", t: "debugStatus", text: "adding ephemeral container" });
+    t.cbs().onFrame({ id: "1", t: "debugStatus", text: "pulling image nicolaka/netshoot:v0.13" });
+
+    const lines = () => findAll(t.root, "div").filter((d) => d.props.class === "debug-status-line");
+    expect(lines()).toHaveLength(2);
+    // Earlier line gets ✓ and no spinner/elapsed
+    expect(textOf(lines()[0]!)).toContain("✓");
+    expect(textOf(lines()[0]!)).toContain("adding ephemeral container");
+    // Last line has spinner + elapsed seconds
+    const spinEl = () => findAll(t.root, "span").find((s) => "data-debug-spin" in s.props);
+    const elapsedEl = () => findAll(t.root, "span").find((s) => "data-debug-elapsed" in s.props);
+    const firstGlyph = textOf(spinEl()!);
+    expect(firstGlyph).toBe("⠋");
+    expect(textOf(elapsedEl()!)).toBe("0s");
+
+    await vi.advanceTimersByTimeAsync(80);
+    expect(textOf(spinEl()!)).not.toBe(firstGlyph);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(textOf(elapsedEl()!)).toBe("2s");
+
+    // debugReady unmounts status panel and stops all timers
+    t.cbs().onFrame({ id: "1", t: "debugReady", ns: "default", pod: "web-0", container: "debugger-ab12c" });
+    expect(findAll(t.root, "div").some((d) => "data-debug-status" in d.props)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    t.dispose();
+
+    // Error also stops all timers
+    const tErr = setup("/ns/default/pods/web-0/debug", { debugFeatures, debugSpec });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    tErr.cbs().onFrame({ id: "1", t: "err", code: 502, reason: "pull_failed", message: "ImagePullBackOff" });
+    expect(findAll(tErr.root, "div").some((d) => "data-debug-status" in d.props)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    tErr.dispose();
+
+    // prefers-reduced-motion: reduce shows static "…" and schedules no spinner interval
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const tRed = setup("/ns/default/pods/web-0/debug", { debugFeatures, debugSpec });
+    await vi.advanceTimersByTimeAsync(20);
+    tRed.cbs().onFrame({ id: "1", t: "debugStatus", text: "pulling image nicolaka/netshoot:v0.13" });
+    const redSpin = findAll(tRed.root, "span").find((s) => "data-debug-spin" in s.props)!;
+    expect(textOf(redSpin)).toBe("…");
+    await vi.advanceTimersByTimeAsync(160);
+    expect(textOf(redSpin)).toBe("…");
+    // Only the 1s elapsed timer is running, not the 80ms spinner timer
+    expect(vi.getTimerCount()).toBe(1);
+    tRed.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

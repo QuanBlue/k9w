@@ -15,6 +15,10 @@ change flags, chart values or the API.
 - Telegram groups: a person who paired their Telegram account with k9w gets answers in their own answer language
   (Profile > AI), the `Ask AI` button of an alert included; people who did not pair, or chose no language, still get
   answers in the language of the question.
+- **Personal profile:** a setting row keeps its control right after its text instead of at the far edge of a wide
+  screen; tables and charts still use the whole width.
+- On/off states are coloured everywhere (green on, red off), Profile > Telegram security messages and the editor's
+  Vim switch included.
 - The `logout` button sits on the right of the session countdown, on the same line.
 - A warning or an error message pops up over the bottom right corner of the content frame.
 

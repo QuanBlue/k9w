@@ -245,7 +245,9 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
           {(n) => (
             <div class="tgpair-box" data-state={n().security ? "notices-on" : "notices-off"}>
               <p>
-                <b>Security messages: {n().security ? "on" : "off"}</b>
+                <b>
+                  Security messages: <span class={n().security ? "set-val-on" : "set-val-off"}>{n().security ? "on" : "off"}</span>
+                </b>
               </p>
               <p class="acct-hint">
                 The bot writes to your private chat when someone signs in to your account from a new browser, when your password, passkeys,

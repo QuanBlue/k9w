@@ -203,8 +203,8 @@ const liveClusterHint = "Runtime settings (features, session/exec timeouts, log 
 func (s *settingsAPI) getManaged(w http.ResponseWriter) {
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
 		"settings": s.rows(nil), "pending": nil, "file": "",
-		"restartedAt":  s.started.UTC().Format(time.RFC3339),
-		"readOnly":     true, "hint": managedHint,
+		"restartedAt": s.started.UTC().Format(time.RFC3339),
+		"readOnly":    true, "hint": managedHint,
 		"debugSweeper": s.sweeper(),
 	})
 }
@@ -213,9 +213,9 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	if s.runtime != nil {
 		writeSettingsJSON(w, http.StatusOK, map[string]any{
 			"settings": s.rows(nil), "pending": nil,
-			"file":         "Secret " + store.SettingsSecretName,
-			"restartedAt":  s.started.UTC().Format(time.RFC3339),
-			"readOnly":     false, "live": true, "hint": liveClusterHint,
+			"file":        "Secret " + store.SettingsSecretName,
+			"restartedAt": s.started.UTC().Format(time.RFC3339),
+			"readOnly":    false, "live": true, "hint": liveClusterHint,
 			"debugSweeper": s.sweeper(),
 		})
 		return nil

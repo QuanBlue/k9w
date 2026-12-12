@@ -400,7 +400,7 @@ func New(o Options) (*Server, error) {
 	wsh := &ws.Handler{
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions, LogHeadroom: ws.DefaultLogHeadroom,
 		Identify: s.identifyScoped, Logger: o.Logger,
-		Streams:      ws.ClusterStreams(s.clusters.FactoryFor),
+		Streams:        ws.ClusterStreams(s.clusters.FactoryFor),
 		ExecEnabled:    o.Config.Features.Exec,
 		DebugEnabled:   o.Config.Features.Debug,
 		DebugConfig:    o.Config.Debug,

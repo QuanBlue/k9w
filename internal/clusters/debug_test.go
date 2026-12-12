@@ -41,8 +41,10 @@ func TestClusterDebugStoreAndMigration(t *testing.T) {
 	}
 
 	reg := New(nil, st, Options{
-		Test:     func(context.Context, Credentials) TestResult { return TestResult{OK: true} },
-		ReadMode: func(context.Context, Credentials) (*sharedState, error) { return &sharedState{mode: ModeImpersonation}, nil },
+		Test: func(context.Context, Credentials) TestResult { return TestResult{OK: true} },
+		ReadMode: func(context.Context, Credentials) (*sharedState, error) {
+			return &sharedState{mode: ModeImpersonation}, nil
+		},
 	})
 	reg.SetDebugDefaults(config.Debug{
 		NodeEnabled:   false,

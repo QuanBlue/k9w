@@ -232,9 +232,9 @@ type Registry struct {
 
 	monCtx     context.Context // set by StartMonitor; guarded by wmu
 	monitoring atomic.Bool
-	onGone   func(id string)                        // guarded by wmu
-	onAccess func(id string)                        // guarded by wmu
-	onDebug  func(id string, old, now DebugConfig)  // guarded by wmu
+	onGone     func(id string)                       // guarded by wmu
+	onAccess   func(id string)                       // guarded by wmu
+	onDebug    func(id string, old, now DebugConfig) // guarded by wmu
 
 	debugDefaults config.Debug // guarded by wmu before serving
 	debugDev      bool

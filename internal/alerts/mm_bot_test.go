@@ -507,6 +507,9 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 	if aiQuestions(e.ai) != beforeAI {
 		t.Fatal("OTP in channel reached AI")
 	}
+	if del := fm.allDeleted(); len(del) < 2 {
+		t.Fatalf("expected pair and OTP channel posts deleted, got %v", del)
+	}
 
 	// 7. Unlinked channel addressed -> one rate-limited notLinked reply.
 	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-unlinked-1", ChannelID: "unlinked000000000000000001", UserID: testMMUserID, Message: "@k9w_mm_bot hello"})

@@ -682,10 +682,6 @@ func splitMMMarkdown(md string, limit int) []string {
 			}
 			if curLen > 0 && curLen+add+reserve > limit {
 				flush()
-				add = pLen
-				if curLen > 0 {
-					add++
-				}
 			}
 			if curLen > 0 {
 				cur.WriteByte('\n')

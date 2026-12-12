@@ -734,3 +734,36 @@ Ports of the model providers of ai.config (JSON list): those with a baseURL; the
 {{- end -}}
 {{- toJson ($ports | uniq) -}}
 {{- end -}}
+
+{{/*
+Normalises debug.images (list of {image, description} objects and/or plain image strings)
+into a JSON array of {"image":...,"description":...} for K9W_DEBUG_IMAGES.
+*/}}
+{{- define "k9w.debugImages" -}}
+{{- $out := list -}}
+{{- $seen := dict -}}
+{{- range $i, $item := . -}}
+{{- $img := "" -}}
+{{- $desc := "" -}}
+{{- if kindIs "string" $item -}}
+{{- $img = trim $item -}}
+{{- else if kindIs "map" $item -}}
+{{- $img = trim (toString (default "" $item.image)) -}}
+{{- $desc = trim (toString (default "" $item.description)) -}}
+{{- else -}}
+{{- fail (printf "debug.images[%d]: must be an object {image, description} or an image string" $i) -}}
+{{- end -}}
+{{- if eq $img "" -}}
+{{- fail (printf "debug.images[%d].image: image reference is required" $i) -}}
+{{- end -}}
+{{- if hasKey $seen $img -}}
+{{- fail (printf "debug.images[%d]: duplicate image %q" $i $img) -}}
+{{- end -}}
+{{- $_ := set $seen $img true -}}
+{{- $out = append $out (dict "image" $img "description" $desc) -}}
+{{- end -}}
+{{- if gt (len $out) 32 -}}
+{{- fail "debug.images: at most 32 images are allowed" -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}

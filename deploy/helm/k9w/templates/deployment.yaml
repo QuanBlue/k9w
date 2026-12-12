@@ -234,9 +234,9 @@ spec:
               value: "true"
             {{- end }}
             {{- $dbg := .Values.debug | default dict }}
-            {{- if $dbg.images }}
+            {{- if and (hasKey $dbg "images") (kindIs "slice" $dbg.images) }}
             - name: K9W_DEBUG_IMAGES
-              value: {{ join "," $dbg.images | quote }}
+              value: {{ include "k9w.debugImages" $dbg.images | quote }}
             {{- end }}
             {{- if $dbg.customImages }}
             - name: K9W_DEBUG_CUSTOM_IMAGES

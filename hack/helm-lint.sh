@@ -914,6 +914,9 @@ good clusters-older-values "${url[@]}" --set clusters=null
 ! grep -q 'debug-sweeper' "$out/defaults.yaml" || { echo "FAIL  defaults: debug-sweeper ClusterRole rendered when off"; fail=1; }
 ! grep -q 'K9W_FEATURE_DEBUG' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_FEATURE_DEBUG set when off"; fail=1; }
 ! grep -q 'K9W_DEBUG_SWEEPER' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_DEBUG_SWEEPER set when off"; fail=1; }
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$out/defaults.yaml" | grep -q 'basic shell tools' || { echo "FAIL  defaults: K9W_DEBUG_IMAGES missing default description"; fail=1; }
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$out/defaults.yaml" | grep -q 'network troubleshooting' || { echo "FAIL  defaults: K9W_DEBUG_IMAGES missing netshoot description"; fail=1; }
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$out/defaults.yaml" | grep -q 'apk package manager' || { echo "FAIL  defaults: K9W_DEBUG_IMAGES missing alpine description"; fail=1; }
 good debug-on "${url[@]}" --set features.exec=true --set features.debug=true
 f="$out/debug-on.yaml"
 grep -A1 'name: K9W_FEATURE_DEBUG$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-on: K9W_FEATURE_DEBUG missing"; fail=1; }
@@ -932,7 +935,14 @@ grep -A1 'name: K9W_DEBUG_NODE_NAMESPACE$' "$f" | grep -q 'value: "ops"' || { ec
 grep -A1 'name: K9W_DEBUG_POD_TTL$' "$f" | grep -q 'value: "30m"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_POD_TTL missing"; fail=1; }
 grep -A1 'name: K9W_DEBUG_CUSTOM_IMAGES$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_CUSTOM_IMAGES missing"; fail=1; }
 grep -A1 'name: K9W_DEBUG_SYSADMIN_PROFILE$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_SYSADMIN_PROFILE missing"; fail=1; }
-grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'value: "busybox:1.36,alpine:3.21"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_IMAGES missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'value: "\[{\\"description\\":\\"\\",\\"image\\":\\"busybox:1.36\\"},{\\"description\\":\\"\\",\\"image\\":\\"alpine:3.21\\"}\]"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_IMAGES legacy strings not normalised"; fail=1; }
+good debug-structured-images "${url[@]}" --set features.exec=true --set features.debug=true \
+  --set 'debug.images[0].image=registry.internal/net:v1' --set 'debug.images[0].description=network tools' \
+  --set 'debug.images[1]=busybox:1.36'
+f="$out/debug-structured-images.yaml"
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'value: "\[{\\"description\\":\\"network tools\\",\\"image\\":\\"registry.internal/net:v1\\"},{\\"description\\":\\"\\",\\"image\\":\\"busybox:1.36\\"}\]"' || { echo "FAIL  debug-structured-images: K9W_DEBUG_IMAGES mismatch"; fail=1; }
+good debug-empty-images "${url[@]}" --set features.exec=true --set features.debug=true --set-json 'debug.images=[]'
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$out/debug-empty-images.yaml" | grep -q 'value: "\[\]"' || { echo "FAIL  debug-empty-images: K9W_DEBUG_IMAGES not []"; fail=1; }
 good debug-older-values "${url[@]}" --set debug=null
 
 echo "== refuse"
@@ -985,6 +995,10 @@ bad clusters-unknown-key "additional properties" "${url[@]}" --set clusters.mode
 bad debug-bad-namespace "namespace" "${url[@]}" --set debug.node.namespace=Bad_NS
 bad debug-bad-ttl "podTTL" "${url[@]}" --set debug.podTTL=forever
 bad debug-unknown-key "additional properties" "${url[@]}" --set debug.extra=true
+bad debug-image-pull-secret "additional properties" "${url[@]}" --set 'debug.images[0].image=busybox:1.36' --set 'debug.images[0].imagePullSecret=regcred'
+bad debug-image-missing-ref "images" "${url[@]}" --set 'debug.images[0].description=tools'
+bad debug-image-long-desc "images" "${url[@]}" --set 'debug.images[0].image=busybox:1.36' --set "debug.images[0].description=$(printf 'a%.0s' {1..81})"
+bad debug-image-dup "duplicate image" "${url[@]}" --set 'debug.images={busybox:1.36,busybox:1.36}'
 bad clusters-remote-default-id "/clusters/remote/0/id" "${url[@]}" --set 'clusters.remote[0].id=default' --set 'clusters.remote[0].existingSecret=s'
 bad clusters-remote-bad-id "/clusters/remote/0/id" "${url[@]}" --set 'clusters.remote[0].id=Prod' --set 'clusters.remote[0].existingSecret=s'
 bad clusters-remote-dup-id "duplicate cluster id" "${url[@]}" --set 'clusters.remote[0].id=prod' --set 'clusters.remote[0].existingSecret=s1' --set 'clusters.remote[1].id=prod' --set 'clusters.remote[1].existingSecret=s2'

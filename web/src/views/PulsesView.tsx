@@ -1,10 +1,12 @@
 // :pulses, a dashboard of the state of the cluster: a tile per kind of object with its
-// counts (healthy / unhealthy) and a small history of both, and CPU and memory. The counts
-// come from the same table subscriptions the lists use, one per kind, and end with the view.
+// counts (healthy / unhealthy) and a history of both, plus CPU and memory. Live counts
+// come from the same table subscriptions the lists use (one per kind, dropped when you
+// leave); past history comes from GET /api/pulses/history (RBAC-filtered per caller) and
+// falls back to in-browser session samples for any kind without server history.
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import type { Binding } from "../keys";
-import { getNamespaces } from "../api";
+import { getNamespaces, getPulsesHistory, type PulsesHistory } from "../api";
 import { Frame } from "../components/Frame";
 import { NsPicker } from "../components/NsPicker";
 import { cursorPt, cursorTipStyle, type CursorPt } from "../components/cursorTip";
@@ -14,18 +16,31 @@ import { ALL_NS, CLUSTER_NS, formatRoute, type Route } from "../router";
 import {
   addSample,
   bars,
+  countSummary,
+  currentPulseRange,
   gridColumns,
+  HISTORY_REFRESH_MS,
   historyKey,
   historyOf,
+  mergeServerCounts,
   moveTile,
+  nextPulseRange,
+  PULSE_RANGES,
   PULSES_RES,
   SAMPLE_MS,
+  SAMPLES,
+  setCurrentPulseRange,
   stepTile,
   Tally,
   TILES,
   usageBars,
+  usageSlots,
+  usageSummary,
+  type Bar,
+  type PulseRange,
   type Tile,
   type TallyStatus,
+  type UsageBar,
 } from "../pulses";
 import { focusGrid } from "./TableView";
 import { scopeOf, useEnv, wireNs } from "./env";
@@ -46,10 +61,14 @@ export function PulsesView(props: { route: Route }): JSX.Element {
   const cluster = env.router.cluster();
   const path = formatRoute(props.route);
   const [sel, setSel] = createSignal(Math.min(Math.max(Number(env.recallCursor(path)?.name) || 0, 0), TILES.length - 1));
-  /** Bumped when a history gets a sample. */
+  const [range, setRange] = createSignal<PulseRange>(currentPulseRange());
+  const [serverHist, setServerHist] = createSignal<PulsesHistory | null>(null);
+  /** Bumped when a fallback history gets a sample. */
   const [version, setVersion] = createSignal(0);
   const [width, setWidth] = createSignal(1200);
   let grid!: HTMLDivElement;
+  let histSeq = 0;
+
   // The namespace picker: the names are read when it opens (undefined: reading; null: not allowed).
   const [picking, setPicking] = createSignal(false);
   const [names, setNames] = createSignal<string[] | null | undefined>(undefined);
@@ -69,7 +88,28 @@ export function PulsesView(props: { route: Route }): JSX.Element {
     env.router.navigate({ ns: v === "" ? ALL_NS : v, resource: PULSES_RES });
   }
 
-  // One subscription per kind, namespaced ones in the namespace of the route.
+  function loadHistory(r: PulseRange, background = false) {
+    const mine = ++histSeq;
+    const reqNs = ns === CLUSTER_NS ? ALL_NS : ns;
+    void getPulsesHistory(reqNs, r, background ? { background: true } : {}).then(
+      (data) => {
+        if (mine === histSeq) setServerHist(data);
+      },
+      () => {
+        // Keep fallback live WS / usage history when server history is unavailable.
+      },
+    );
+  }
+
+  function pickRange(r: PulseRange) {
+    if (r === range()) return;
+    setRange(r);
+    setCurrentPulseRange(r);
+    setServerHist(null);
+    loadHistory(r);
+  }
+
+  // One live subscription per kind, namespaced ones in the namespace of the route.
   const snaps = new Map<string, Accessor<Snap>>();
   const tallies: { tile: Tile; tally: Tally; key: string }[] = [];
   const sample = (t: { tally: Tally; key: string }) => {
@@ -94,7 +134,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
     const unsub = env.ws.subscribe(res.gvr, s.namespaced ? wireNs(ns) : "", (f) => {
       tally.apply(f);
       setSnap({ ok: tally.ok, bad: tally.bad, status: tally.status, message: tally.error?.message });
-      // The first answer is the first sample, so a tile does not wait 15 s for its chart.
+      // The first answer is the first fallback sample, so a tile without server history does not wait 15 s.
       if (!sampled && tally.status === "ok") {
         sampled = true;
         if (historyOf(key).length === 0) sample(entry);
@@ -106,6 +146,10 @@ export function PulsesView(props: { route: Route }): JSX.Element {
     for (const t of tallies) if (t.tally.status === "ok") sample(t);
   }, SAMPLE_MS);
   onCleanup(() => clearInterval(timer));
+
+  loadHistory(range());
+  const histTimer = setInterval(() => loadHistory(range(), true), HISTORY_REFRESH_MS);
+  onCleanup(() => clearInterval(histTimer));
 
   onMount(() => {
     const ro = new ResizeObserver(() => setWidth(grid.clientWidth));
@@ -128,8 +172,19 @@ export function PulsesView(props: { route: Route }): JSX.Element {
 
   function act(b: Binding, e: KeyboardEvent) {
     switch (b.action) {
-      case "pulseJump":
-        return open(Number(e.key));
+      case "nsFav": {
+        const favs = favourites();
+        const i = Number(e.key);
+        const target = favs[i];
+        if (target === undefined) {
+          env.flash(`no namespace on <${i}>`, "warn");
+          return;
+        }
+        env.router.navigate({ ns: target === "" ? ALL_NS : target, resource: PULSES_RES });
+        return;
+      }
+      case "pulseRange":
+        return pickRange(nextPulseRange(range()));
       case "select":
         return open(sel());
       case "pulseNs":
@@ -155,17 +210,63 @@ export function PulsesView(props: { route: Route }): JSX.Element {
 
   createEffect(() => {
     env.setView({
-      ctxs: ["global", "nav", "pulses"],
+      ctxs: ["global", "nav", "nsKeys", "pulses"],
       labels: { select: "Open" },
       helpTitle: "Pulses",
       act,
-      numHints: TILES.map((t) => ({ key: String(t.n), label: t.title, num: true, press: String(t.n), active: sel() === t.n })),
     });
   });
 
+  const countSeries = (tile: Tile): { bars: Bar[]; stepSec: number } => {
+    const snap = snaps.get(tile.id)?.();
+    const sh = serverHist();
+    const merged = mergeServerCounts(sh?.counts?.[tile.id], snap?.status === "ok" ? { ok: snap.ok, bad: snap.bad } : null);
+    if (merged && sh) return { bars: bars(merged, sh.slots), stepSec: sh.stepSec };
+    version();
+    const namespaced = !("usage" in tile.src) && tile.src.namespaced;
+    return { bars: bars(historyOf(historyKey(cluster, namespaced ? ns : "", tile.id)), SAMPLES), stepSec: SAMPLE_MS / 1000 };
+  };
+
+  const usageSeries = (tile: Tile): { bars: UsageBar[]; stepSec: number; now: number | null } => {
+    const key = "usage" in tile.src ? tile.src.usage : "cpu";
+    const live = env.usageHistory().map((u) => u[key]);
+    const liveNow = live.at(-1) ?? null;
+    const sh = serverHist();
+    const srvRaw = tile.id === "cpu" ? sh?.usage?.cpu : sh?.usage?.memory;
+    if (srvRaw && srvRaw.length > 0 && sh) {
+      const merged = srvRaw.slice();
+      if (liveNow !== null && Number.isFinite(liveNow)) merged[merged.length - 1] = liveNow;
+      const list = usageSlots(merged, sh.slots);
+      const lastKnown = [...list].reverse().find((b) => !b.missing);
+      return { bars: list, stepSec: sh.stepSec, now: liveNow ?? (lastKnown ? lastKnown.pct : null) };
+    }
+    const list = usageBars(live, SAMPLES);
+    return { bars: list, stepSec: SAMPLE_MS / 1000, now: liveNow ?? (list.length > 0 ? list.at(-1)!.pct : null) };
+  };
+
   return (
-    <Frame title={{ name: "Pulses", scope: scopeOf(ns) }}>
+    <Frame title={{ name: "Pulses", scope: scopeOf(ns), count: range() }}>
       <div class="pulses-bar">
+        <div class="pulses-ranges" role="group" aria-label="Time range">
+          <span class="pulses-range-lbl">range (t):</span>
+          <For each={PULSE_RANGES}>
+            {(r) => (
+              <button
+                type="button"
+                class="pulses-range"
+                classList={{ active: range() === r }}
+                aria-pressed={range() === r}
+                data-range={r}
+                tabindex="-1"
+                title={`Show the last ${r} (t cycles)`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pickRange(r)}
+              >
+                {r}
+              </button>
+            )}
+          </For>
+        </div>
         <button type="button" class="pulses-ns" id="pulses-ns" aria-haspopup="dialog" title="Choose the namespace (n)" onClick={openPicker}>
           ns: <b>{scopeOf(ns) ?? "all"}</b> ▾
         </button>
@@ -185,11 +286,8 @@ export function PulsesView(props: { route: Route }): JSX.Element {
               tile={tile}
               selected={sel() === tile.n}
               snap={snaps.get(tile.id)}
-              history={() => {
-                version();
-                return historyOf(historyKey(cluster, "usage" in tile.src || !tile.src.namespaced ? "" : ns, tile.id));
-              }}
-              usage={() => ("usage" in tile.src ? env.usageHistory().map((u) => u[(tile.src as { usage: "cpu" | "mem" }).usage]) : [])}
+              counts={() => countSeries(tile)}
+              usage={() => usageSeries(tile)}
               onSelect={() => setSel(tile.n)}
               onOpen={() => open(tile.n)}
             />
@@ -207,34 +305,42 @@ function TileBox(props: {
   tile: Tile;
   selected: boolean;
   snap?: Accessor<Snap>;
-  history: () => ReturnType<typeof historyOf>;
-  usage: () => (number | null)[];
+  counts: () => { bars: Bar[]; stepSec: number };
+  usage: () => { bars: UsageBar[]; stepSec: number; now: number | null };
   onSelect: () => void;
   onOpen: () => void;
 }): JSX.Element {
   const [hi, setHi] = createSignal<number | null>(null);
   const [pt, setPt] = createSignal<CursorPt | null>(null);
   const isUsage = "usage" in props.tile.src;
-  const barList = () => bars(props.history());
-  const ub = () => usageBars(props.usage());
-  const status = (): Snap["status"] => (isUsage ? (ub().length > 0 ? "ok" : "na") : (props.snap?.().status ?? "na"));
+  const countData = () => (isUsage ? { bars: [] as Bar[], stepSec: SAMPLE_MS / 1000 } : props.counts());
+  const usageData = () => (isUsage ? props.usage() : { bars: [] as UsageBar[], stepSec: SAMPLE_MS / 1000, now: null as number | null });
+  const status = (): Snap["status"] => (isUsage ? (usageData().bars.length > 0 ? "ok" : "na") : (props.snap?.().status ?? "na"));
+  const spanText = () => {
+    if (status() !== "ok") return "";
+    if (isUsage) return usageSummary(usageData().bars, usageData().stepSec);
+    return countSummary(countData().bars, countData().stepSec, props.tile.words);
+  };
   const tip = () => {
     const i = hi();
     if (i === null || status() !== "ok") return "";
     if (isUsage) {
-      const list = ub();
+      const { bars: list, stepSec } = usageData();
       const b = list[i];
-      return b ? `${props.tile.title} ${Math.round(b.pct)}% · ${sampleAge(i, list.length, SAMPLE_MS / 1000)}` : "";
+      return b && !b.missing ? `${props.tile.title} ${Math.round(b.pct)}% · ${sampleAge(i, list.length, stepSec)}` : "";
     }
-    const list = barList();
+    const { bars: list, stepSec } = countData();
     const b = list[i];
-    if (!b) return "";
+    if (!b || b.missing) return "";
     const [wOk, wBad] = props.tile.words ? props.tile.words.split(" / ") : ["ok", "bad"];
-    return `${b.ok} ${wOk} / ${b.bad} ${wBad} · ${sampleAge(i, list.length, SAMPLE_MS / 1000)}`;
+    return `${b.ok} ${wOk} / ${b.bad} ${wBad} · ${sampleAge(i, list.length, stepSec)}`;
   };
   const head = (): JSX.Element => {
     const s = props.snap?.();
-    if (isUsage) return <>{ub().length > 0 ? <span class="pt-ok">{`${ub().at(-1)!.pct}%`}</span> : "n/a"}</>;
+    if (isUsage) {
+      const now = usageData().now;
+      return <>{now !== null ? <span class="pt-ok">{`${Math.round(now)}%`}</span> : "n/a"}</>;
+    }
     if (!s || status() !== "ok") return <>{status() === "na" ? "n/a" : NOTES[status() as Exclude<TallyStatus, "ok">]}</>;
     return (
       <>
@@ -244,7 +350,10 @@ function TileBox(props: {
   };
   const label = () => {
     const s = props.snap?.();
-    if (isUsage) return `${props.tile.title}: ${ub().length > 0 ? `${ub().at(-1)!.pct}%` : "n/a"}`;
+    if (isUsage) {
+      const now = usageData().now;
+      return `${props.tile.title}: ${now !== null ? `${Math.round(now)}%` : "n/a"}`;
+    }
     return status() === "ok" && s ? `${props.tile.title}: ${s.ok} ${props.tile.words ? "normal" : "ok"}, ${s.bad} ${props.tile.words ? "warning" : "bad"}` : `${props.tile.title}: ${status()}`;
   };
   return (
@@ -261,10 +370,12 @@ function TileBox(props: {
       onDblClick={props.onOpen}
     >
       <div class="pt-head" title={props.tile.words ? `${props.tile.words}; click selects, double click opens` : "click selects, double click opens"}>
-        <span class="pt-num">{props.tile.n}</span>
         <span class="pt-title">
           {props.tile.title} - <span class="pt-counts">{head()}</span>
         </span>
+        <Show when={spanText()}>
+          <span class="pt-span">{spanText()}</span>
+        </Show>
       </div>
       <div
         class="pt-chart"
@@ -286,22 +397,23 @@ function TileBox(props: {
           <Show
             when={isUsage}
             fallback={
-              <For each={barList()}>
+              <For each={countData().bars}>
                 {(b, i) => (
                   <span
                     class="pt-bar"
-                    classList={{ "pt-bar-zero": b.total === 0 }}
-                    style={{ height: `${b.total * 100}%` }}
-                    data-hot={hi() === i() ? "" : undefined}
+                    classList={{ "pt-bar-zero": !b.missing && b.total === 0, "pt-bar-gap": !!b.missing }}
+                    style={{ height: b.missing ? "0%" : `${b.total * 100}%` }}
+                    data-hot={!b.missing && hi() === i() ? "" : undefined}
                     onMouseEnter={(e) => {
+                      if (b.missing) return;
                       setHi(i());
                       setPt(cursorPt(e));
                     }}
                   >
-                    <Show when={b.ok > 0}>
+                    <Show when={!b.missing && b.ok > 0}>
                       <i class="b-ok" style={{ flex: `${b.ok} 1 0` }} />
                     </Show>
-                    <Show when={b.bad > 0}>
+                    <Show when={!b.missing && b.bad > 0}>
                       <i class="b-bad" style={{ flex: `${b.bad} 1 0` }} />
                     </Show>
                   </span>
@@ -309,18 +421,22 @@ function TileBox(props: {
               </For>
             }
           >
-            <For each={ub()}>
+            <For each={usageData().bars}>
               {(b, i) => (
                 <span
                   class="pt-bar"
-                  style={{ height: `${b.pct}%` }}
-                  data-hot={hi() === i() ? "" : undefined}
+                  classList={{ "pt-bar-gap": !!b.missing }}
+                  style={{ height: b.missing ? "0%" : `${b.pct}%` }}
+                  data-hot={!b.missing && hi() === i() ? "" : undefined}
                   onMouseEnter={(e) => {
+                    if (b.missing) return;
                     setHi(i());
                     setPt(cursorPt(e));
                   }}
                 >
-                  <i class={`b-${b.level}`} style={{ flex: "1" }} />
+                  <Show when={!b.missing}>
+                    <i class={`b-${b.level}`} style={{ flex: "1" }} />
+                  </Show>
                 </span>
               )}
             </For>

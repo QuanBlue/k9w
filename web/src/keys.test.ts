@@ -39,6 +39,7 @@ const VIEWS: Record<string, KeyCtx[]> = {
   backup: ["global", "nav", "backup"],
   stats: ["global", "nav", "stats"],
   aiadmin: ["global", "nav", "aiadmin"],
+  pulses: ["global", "nav", "nsKeys", "pulses"],
 };
 
 describe("keyboard dispatcher", () => {
@@ -107,6 +108,15 @@ describe("keyboard dispatcher", () => {
     }
     expect(actionFor(ev("Escape"), VIEWS.shellEnded)).toBe("escape");
     expect(actionFor(ev("Enter"), VIEWS.shellEnded)).toBe("escape");
+  });
+
+  it("pulses binds digits to nsFav and t to pulseRange", () => {
+    expect(actionFor(ev("0"), VIEWS.pulses)).toBe("nsFav");
+    expect(actionFor(ev("9"), VIEWS.pulses)).toBe("nsFav");
+    expect(actionFor(ev("t"), VIEWS.pulses)).toBe("pulseRange");
+    expect(actionFor(ev("n"), VIEWS.pulses)).toBe("pulseNs");
+    expect(actionFor(ev("Tab"), VIEWS.pulses)).toBe("pulseNext");
+    expect(actionFor(ev("Enter"), VIEWS.pulses)).toBe("select");
   });
 
   it("maps Ctrl-f / Ctrl-b to page moves", () => {

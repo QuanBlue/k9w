@@ -125,9 +125,9 @@ export type Action =
   | "treeToggle"
   | "collapse"
   | "expand"
-  | "pulseJump"
   | "pulseNext"
   | "pulseNs"
+  | "pulseRange"
   | "ovBlock"
   | "ovNext"
   | "ovRefresh"
@@ -208,7 +208,7 @@ export type Action =
  *   the workload, pod or service under the cursor (k9s :xray)
  * - users: account and group administration (:users, members of k9w:super-admin or k9w cluster admins); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
- * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
+ * - pulses: the Pulses dashboard (:pulses): Tab / Shift-Tab and the arrows move, n picks the namespace (0-9 via nsKeys), t cycles the time range, Enter opens
  * - overview: the cluster overview (:overview, the page k9w opens on): a summary of cards; 1-4 or Enter on the focused card (Tab / Shift-Tab) open one in full (a click only focuses); there Enter opens the row, d describes, / filters, c cycles the reason, r reads again
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
@@ -425,9 +425,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["i"], action: "roleInfo", help: "What a group can do", ctx: "users", group: "resource" },
   { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse group", ctx: "users", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
-  // Pulses dashboard (:pulses); the arrows and j k come from the nav context
-  { keys: digits(0, 9), action: "pulseJump", help: "Open tile 0-9 (Deployments ... Mem)", ctx: "pulses", group: "navigation" },
+  // Pulses dashboard (:pulses); 0-9 come from nsKeys, arrows and j k from nav
   { keys: ["n"], action: "pulseNs", help: "Choose the namespace (all, or one)", ctx: "pulses", group: "navigation", hint: true },
+  { keys: ["t"], action: "pulseRange", help: "Time range (20m, 1h, 6h, 24h)", ctx: "pulses", group: "general", hint: true },
   { keys: ["Tab"], action: "pulseNext", help: "Next tile (Shift-Tab: previous)", ctx: "pulses", group: "navigation", hint: true },
   { keys: ["h", "ArrowLeft"], action: "left", help: "Tile to the left", ctx: "pulses", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "right", help: "Tile to the right", ctx: "pulses", group: "navigation" },

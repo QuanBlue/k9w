@@ -1091,8 +1091,37 @@ body.splitting .admin-main {
 }
 .pulses-bar {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 1.5ch;
   padding: 0 2px 4px;
+}
+.pulses-ranges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4ch;
+}
+.pulses-range-lbl {
+  color: var(--dim);
+  margin-right: 0.2ch;
+}
+.pulses-range {
+  font: inherit;
+  color: var(--dim);
+  background: transparent;
+  border: 1px solid var(--sep);
+  padding: 0 0.8ch;
+  cursor: pointer;
+}
+.pulses-range:hover,
+.pulses-range:focus-visible {
+  color: var(--text);
+  border-color: var(--border);
+}
+.pulses-range.active {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+  border-color: var(--cursor-bg);
 }
 .pulses-ns {
   font: inherit;
@@ -1125,6 +1154,8 @@ body.splitting .admin-main {
 .pt-head {
   flex: none;
   display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 1ch;
   padding: 0 1ch;
   line-height: var(--row-h);
@@ -1132,13 +1163,19 @@ body.splitting .admin-main {
   overflow: hidden;
   color: var(--text);
 }
-.pt-num {
-  color: var(--menu-num);
-}
 .pt-title {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pt-span {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+  font-size: 0.9em;
 }
 .pt-ok {
   color: var(--on);
@@ -1160,11 +1197,14 @@ body.splitting .admin-main {
   background: var(--cursor-bg);
   color: var(--cursor-fg);
 }
-.pt-sel .pt-num,
 .pt-sel .pt-ok,
 .pt-sel .pt-bad,
-.pt-sel .pt-zero {
+.pt-sel .pt-zero,
+.pt-sel .pt-span {
   color: inherit;
+}
+.pt-sel .pt-span {
+  opacity: 0.85;
 }
 .pt-sel .pt-bad:not(.pt-zero) {
   text-decoration: underline;
@@ -1176,7 +1216,7 @@ body.splitting .admin-main {
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 1px;
   padding: 6px 1ch 4px;
 }
 .pt-bar {
@@ -1186,6 +1226,10 @@ body.splitting .admin-main {
   min-height: 2px;
   display: flex;
   flex-direction: column-reverse; /* the healthy part at the bottom, the unhealthy one on top */
+}
+.pt-bar-gap {
+  min-height: 0;
+  background: transparent;
 }
 .pt-bar[data-hot] {
   outline: 1px solid var(--border-focus);

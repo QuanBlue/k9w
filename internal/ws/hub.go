@@ -169,6 +169,10 @@ type HubOptions struct {
 	// Volumes, when set, adds USED and %USED to the persistentvolumeclaims and
 	// persistentvolumes tables. Nil leaves those tables as the server sends them.
 	Volumes VolumeStats
+
+	// OnUsage, when set, is called after each successful cluster stats poll with
+	// the cluster id ("" for the primary cluster) and CPU/memory percentages.
+	OnUsage func(cluster string, cpu, mem int64)
 }
 
 func (o *HubOptions) defaults() {

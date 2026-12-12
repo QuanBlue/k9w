@@ -391,11 +391,12 @@ export const en: Section[] = [
           { h: "Pulses" },
           {
             keys: [
-              [":pulses", "One tile per kind with healthy and unhealthy counts, plus CPU and memory"],
+              [":pulses", "One tile per kind with healthy and unhealthy counts, server-stored history, and CPU / memory"],
+              ["0-9", "Switch namespace favourite (`0` = all namespaces), as in namespaced lists"],
               ["n", "Choose the namespace (`:pulses <ns>` also works)"],
-              ["0-9", "Open the list of that tile"],
-              ["Tab", "Next tile; arrows move too"],
-              ["Enter", "Open the selected tile"],
+              ["t", "Cycle the time range (`20m`, `1h`, `6h`, `24h`; or click a range chip)"],
+              ["Tab", "Next tile (`Shift-Tab` previous); arrows and `h j k l` move too"],
+              ["Enter", "Open the selected tile (double-click also opens)"],
               ["Esc", "Back"],
             ],
           },

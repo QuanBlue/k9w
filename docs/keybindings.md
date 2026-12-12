@@ -780,7 +780,9 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 
 ## Pulses (`:pulses`)
 
-`:pulses` (also `:pulse` and `:pu`) is a dashboard of the cluster's state, after the k9s view of the same name. The route is `/ns/<namespace>/pulses`; the namespaced kinds are counted in that namespace (or in all of them), and the title shows which. One tile per kind, numbered 0-9: Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes, CPU and Memory. A tile's title reads `Kind - ok/bad` (the bad count in the error colour when it is above 0) and its chart has one bar per sample, taken when the view opens and then every 15 seconds, the newest 40 kept in memory for the session and per cluster and namespace; ok is green with the bad part stacked on top in red. The counts come from the same live table subscriptions as the lists (one per kind, dropped when you leave the view); a kind you may not read says `no access`.
+`:pulses` (also `:pulse` and `:pu`) is a dashboard of the cluster's state, after the k9s view of the same name. The route is `/ns/<namespace>/pulses`; the namespaced kinds are counted in that namespace (or in all of them), and the title reads `Pulses(<scope>)[<range>]`. One tile per kind: Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes, CPU and Memory. A tile's title reads `Kind - ok/bad` (the bad count in the error colour when it is above 0) with a range summary on the right (such as `last 20m: peak 2 bad` or `last 20m: low 14%, high 34%`), and its chart shows ok in green with the bad part stacked on top in red.
+
+k9w samples the resource counts and cluster CPU/memory in the background for every cluster (kept in memory for 24 hours, so the charts start full when you open the view and reset on restart). `GET /api/pulses/history` filters the stored series by your own RBAC (`list` per kind and per namespace, excluding protected namespaces and PVs bound to them). Live counts still come from your own live table subscriptions (one per kind, dropped when you leave); any kind without server history falls back to in-browser 15-second samples, and a kind you may not read says `no access`.
 
 | Kind | Bad when |
 |---|---|
@@ -789,16 +791,17 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 | Jobs | the job has failed |
 | PersistentVolumes | the phase is not `Bound` or `Available` |
 | Events | the type is `Warning` (Normal is ok) |
-| CPU, Memory | not counted: the tile shows the header's cluster usage in percent and its history (green under 70 %, yellow under 90 %, red above); `n/a` without metrics-server |
+| CPU, Memory | not counted: the tile shows the cluster's CPU and memory usage in percent and its stored history (green under 70 %, yellow under 90 %, red above); `n/a` without metrics-server |
 
 | Key | Action |
 |---|---|
-| `0`-`9` | Open the list of that tile (CPU and Memory open the nodes) |
-| `Enter` | Open the selected tile's list |
+| `0`-`9` | Switch namespace favourite (`0` = all namespaces, `1` = `default`, `2`-`9` = recent namespaces), as in every namespaced list |
 | `n`, click on the `ns:` chip | Choose the namespace: a picker with `all` first, then the namespaces you may list (or your recent ones and a typed name when listing is forbidden); `/` filters, `j` `k` move, `Enter` picks, `Esc` or a click outside closes. Picking navigates to `/ns/<namespace>/pulses` (Back returns); `:pulses <namespace>` and `:pulses all` do the same |
+| `t`, click on `20m` / `1h` / `6h` / `24h` | Cycle or choose the time range shown by the charts and tile summaries (`20m` 30 s/bar, `1h` 1 m/bar, `6h` 10 m/bar, `24h` 30 m/bar) |
 | `Tab` `Shift-Tab` | Next / previous tile |
 | `h` `j` `k` `l`, arrows | Move between tiles |
 | `g` `G` | First / last tile |
+| `Enter` | Open the selected tile's list (CPU and Memory open the nodes) |
 | click, double click | Select a tile, open it |
 | `Esc` | Back (from an opened list, back to the dashboard) |
 

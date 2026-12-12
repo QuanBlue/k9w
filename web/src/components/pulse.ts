@@ -124,6 +124,11 @@ export function sampleAge(idx: number, len: number, stepSeconds = STEP_SECONDS):
   const sec = (len - 1 - idx) * stepSeconds;
   if (sec <= 0) return "now";
   if (sec < 60) return `${sec}s ago`;
+  if (sec >= 3600) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return m > 0 ? `${h}h ${m}m ago` : `${h}h ago`;
+  }
   const m = Math.floor(sec / 60);
   const rem = sec % 60;
   return rem > 0 ? `${m}m ${rem}s ago` : `${m}m ago`;

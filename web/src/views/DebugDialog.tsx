@@ -10,8 +10,17 @@ import { Select } from "../components/Select";
 import type { PodLike } from "../containers";
 import {
   buildDebugMsg,
+  DEBUG_COMMAND_HELP,
+  DEBUG_COPY_HELP,
+  DEBUG_MODE_HELP,
+  DEBUG_PROFILE_HELP,
+  debugAttachHelp,
   debugFormError,
+  debugImageHelp,
   debugImageLabel,
+  debugReplaceCommandHelp,
+  debugReplaceContainerHelp,
+  debugTargetHelp,
   defaultTargetContainer,
   podContainers,
   type DebugTarget,
@@ -159,6 +168,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
               onChange={(v) => setMode(v as DebugMode)}
             />
           </Show>
+          <div class="dbg-help" data-dbg-help="mode">{DEBUG_MODE_HELP[isNode ? "node" : mode()]}</div>
 
           <label for="dbg-image">Image:</label>
           <Show
@@ -175,6 +185,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
               onChange={setImage}
             />
           </Show>
+          <div class="dbg-help" data-dbg-help="image">{debugImageHelp(props.features.images, image())}</div>
 
           <label for="dbg-profile">Profile:</label>
           <Select
@@ -183,6 +194,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
             options={props.features.profiles}
             onChange={(v) => setProfile(v as DebugProfile)}
           />
+          <div class="dbg-help" data-dbg-help="profile">{DEBUG_PROFILE_HELP[profile()]}</div>
 
           <Show when={!isNode && mode() === "ephemeral"}>
             <label for="dbg-target">Target container:</label>
@@ -197,6 +209,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                 }}
               />
             </Show>
+            <div class="dbg-help" data-dbg-help="target">{debugTargetHelp(targetContainer())}</div>
           </Show>
 
           <label for="dbg-command">Command:</label>
@@ -209,21 +222,31 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
             value={command()}
             onInput={(e) => setCommand(e.currentTarget.value)}
           />
+          <div class="dbg-help" data-dbg-help="command">{DEBUG_COMMAND_HELP}</div>
         </div>
 
         <Show when={!isNode && mode() === "copy"}>
           <div class="dbg-section" data-dbg-copy="">
             <h3 class="dbg-section-title">Copy options</h3>
             <div class="dbg-checks">
-              <Check id="dbg-share-proc" class="dbg-check" checked={shareProcesses()} onChange={setShareProcesses}>
-                Share processes
-              </Check>
-              <Check id="dbg-strip-labels" class="dbg-check" checked={stripLabels()} onChange={setStripLabels}>
-                Strip labels (detach from Services and controllers)
-              </Check>
-              <Check id="dbg-strip-probes" class="dbg-check" checked={stripProbes()} onChange={setStripProbes}>
-                Strip probes (liveness, readiness, startup)
-              </Check>
+              <div class="dbg-check-row">
+                <Check id="dbg-share-proc" class="dbg-check" checked={shareProcesses()} onChange={setShareProcesses}>
+                  Share processes
+                </Check>
+                <div class="dbg-check-help" data-dbg-help="share-processes">{DEBUG_COPY_HELP.shareProcesses}</div>
+              </div>
+              <div class="dbg-check-row">
+                <Check id="dbg-strip-labels" class="dbg-check" checked={stripLabels()} onChange={setStripLabels}>
+                  Strip labels
+                </Check>
+                <div class="dbg-check-help" data-dbg-help="strip-labels">{DEBUG_COPY_HELP.stripLabels}</div>
+              </div>
+              <div class="dbg-check-row">
+                <Check id="dbg-strip-probes" class="dbg-check" checked={stripProbes()} onChange={setStripProbes}>
+                  Strip probes
+                </Check>
+                <div class="dbg-check-help" data-dbg-help="strip-probes">{DEBUG_COPY_HELP.stripProbes}</div>
+              </div>
             </div>
 
             <Show when={(containers()?.length ?? 0) > 0}>
@@ -238,6 +261,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                     if (!v || (attachTo() !== "debug" && attachTo() !== v)) setAttachTo("debug");
                   }}
                 />
+                <div class="dbg-help" data-dbg-help="replace-container">{debugReplaceContainerHelp(replaceContainer())}</div>
 
                 <Show when={replaceContainer() !== ""}>
                   <label for="dbg-replace-cmd">Container command:</label>
@@ -250,6 +274,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                     value={replaceCommand()}
                     onInput={(e) => setReplaceCommand(e.currentTarget.value)}
                   />
+                  <div class="dbg-help" data-dbg-help="replace-command">{debugReplaceCommandHelp(replaceContainer())}</div>
 
                   <label for="dbg-attach">Attach to:</label>
                   <Select
@@ -258,11 +283,13 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                     options={attachOptions()}
                     onChange={setAttachTo}
                   />
+                  <div class="dbg-help" data-dbg-help="attach-to">{debugAttachHelp(attachTo())}</div>
                 </Show>
               </div>
 
               <div class="dbg-sub">
                 <h4 class="dbg-section-title">Set image per container</h4>
+                <div class="dbg-sub-help" data-dbg-help="set-image">{DEBUG_COPY_HELP.setImage}</div>
                 <div class="dbg-fields">
                   <For each={containers() ?? []}>
                     {(c) => (
@@ -286,14 +313,11 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
           </div>
         </Show>
 
-        <Show when={!isNode && mode() === "ephemeral"}>
-          <p class="dbg-note">The ephemeral container stays in the pod until the pod is replaced.</p>
-        </Show>
         <Show when={!isNode && mode() === "copy" && !stripLabels()}>
           <p class="confirm-warn">Keeping labels lets a ReplicaSet or Service adopt the copy pod, and the controller may scale the real pod down.</p>
         </Show>
         <Show when={isNode}>
-          <p class="confirm-warn">Node debug creates a pod on the node with host namespaces and / mounted at /host. It is deleted when the session ends.</p>
+          <p class="confirm-warn">Node debug grants host-level access via host namespaces and /host. Delete happens automatically when the session ends.</p>
         </Show>
         <Show when={profile() === "sysadmin"}>
           <p class="confirm-warn">The sysadmin profile runs the debug container privileged.</p>

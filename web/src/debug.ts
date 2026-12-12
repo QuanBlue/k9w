@@ -13,6 +13,61 @@ export function debugImageLabel(entry: DebugImage): string {
   return desc ? `${entry.image} — ${desc}` : entry.image;
 }
 
+/** Short dim help text explaining each debug mode and how it differs from the others. */
+export const DEBUG_MODE_HELP: Readonly<Record<DebugMode, string>> = {
+  ephemeral:
+    "Adds a temporary container to the running pod, shares its network (and target container's processes), no restart; cannot be removed — stays in the pod until the pod is replaced.",
+  copy: "Creates a separate copy of the pod with a debug container; the original keeps running; good for CrashLoopBackOff or changing the command/image; deleted when you exit.",
+  node: "Creates a pod on the node with the host's namespaces and / at /host (admin only); deleted when you exit.",
+};
+
+/** Short dim help text for each kubectl debug security profile. */
+export const DEBUG_PROFILE_HELP: Readonly<Record<DebugProfile, string>> = {
+  general: "kubectl default profile for the chosen mode.",
+  baseline: "No extra privileges or added capabilities (no host namespaces on nodes).",
+  restricted: "Non-root, no capabilities, RuntimeDefault seccomp — for restricted namespaces.",
+  netadmin: "Adds NET_ADMIN and NET_RAW for tcpdump, iptables, and network debugging.",
+  sysadmin: "Privileged container with full access (enabled by admin).",
+};
+
+/** Short dim help text for the selected image from the admin allowlist. */
+export function debugImageHelp(images: readonly DebugImage[], selected: string): string {
+  const desc = images.find((e) => e.image === selected)?.description.trim();
+  return desc ? `${desc} · images come from the admin list.` : "Images come from the admin list.";
+}
+
+/** Short dim help text for the ephemeral Target container selection. */
+export function debugTargetHelp(target: string): string {
+  return target
+    ? `Shares ${target}'s process namespace so ps shows its processes and /proc/<pid>/root reaches its filesystem.`
+    : "Shares only the pod network; no container's process namespace or /proc/<pid>/root is shared.";
+}
+
+export const DEBUG_COMMAND_HELP = "What runs in the debug container (sh by default; netshoot has bash/zsh).";
+
+export const DEBUG_COPY_HELP = {
+  shareProcesses: "Share one process namespace across containers in the copy pod so ps shows their processes.",
+  stripLabels: "Remove pod labels so Services and ReplicaSets do not route traffic to or adopt the copy pod.",
+  stripProbes: "Remove liveness, readiness, and startup probes so kubelet does not kill or restart the copy pod.",
+  setImage: "Override a container's image in the copy pod from the admin list; leave as keep to use its current image.",
+} as const;
+
+export function debugReplaceContainerHelp(container: string): string {
+  return container
+    ? `Replaces ${container}'s entrypoint in the copy pod so it stays up or runs a diagnostic command.`
+    : "Optionally replace one container's entrypoint (useful to stop a CrashLoopBackOff container from exiting).";
+}
+
+export function debugReplaceCommandHelp(container: string): string {
+  return `Command run in ${container} instead of its original entrypoint (e.g. sleep infinity).`;
+}
+
+export function debugAttachHelp(attachTo: string): string {
+  return attachTo === "debug"
+    ? "Attach the terminal to the added debug container."
+    : `Attach the terminal directly to ${attachTo} (no separate debug container is added).`;
+}
+
 export interface DebugTarget {
   kind: "pod" | "node";
   ns?: string;

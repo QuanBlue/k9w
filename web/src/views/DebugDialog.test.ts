@@ -369,17 +369,18 @@ describe("DebugDialog", () => {
     expect(byId(root, "dbg-share-proc")?.props.checked).toBe(true);
     expect(byId(root, "dbg-strip-labels")?.props.checked).toBe(true);
     expect(byId(root, "dbg-strip-probes")?.props.checked).toBe(true);
-    expect(textOf(root)).not.toContain("ReplicaSet");
+    const keepLabelsWarn = () => findAll(root, "p").find((p) => p.props.class === "confirm-warn" && textOf(p).includes("ReplicaSet"));
+    expect(keepLabelsWarn()).toBeUndefined();
 
     // Unchecking stripLabels displays the ReplicaSet/Service adoption warning in confirm-warn style
     byId(root, "dbg-strip-labels")!.props.onChange({ currentTarget: { checked: false } });
-    const warn = findAll(root, "p").find((p) => p.props.class === "confirm-warn" && textOf(p).includes("ReplicaSet"));
+    const warn = keepLabelsWarn();
     expect(warn).toBeDefined();
     expect(textOf(warn!)).toContain("Service");
     expect(textOf(warn!)).toContain("scale");
     // Re-checking stripLabels hides the warning again
     byId(root, "dbg-strip-labels")!.props.onChange({ currentTarget: { checked: true } });
-    expect(textOf(root)).not.toContain("ReplicaSet");
+    expect(keepLabelsWarn()).toBeUndefined();
 
     // Uncheck stripProbes
     byId(root, "dbg-strip-probes")!.props.onChange({ currentTarget: { checked: false } });
@@ -448,5 +449,100 @@ describe("DebugDialog", () => {
     cancel.props.onClick();
     expect(onClose).toHaveBeenCalledTimes(1);
     dispose();
+  });
+
+  it("shows dynamic dim help lines under every field that update with selection", async () => {
+    h.getObjectJson.mockResolvedValueOnce({
+      object: {
+        spec: { containers: [{ name: "app", image: "nginx:1.27" }] },
+        status: { containerStatuses: [{ name: "app", state: { running: {} } }] },
+      },
+    });
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(DebugDialog as any, {
+          target: { kind: "pod", ns: "default", name: "web-0" },
+          features: { ...BASE_FEATURES, profiles: [...BASE_FEATURES.profiles, "sysadmin"] },
+          onStart: vi.fn(),
+          onClose: vi.fn(),
+        }) as any,
+      root,
+    );
+    await flush();
+
+    const helpText = (key: string) => {
+      const el = findAll(root, "div").find((d) => d.props["data-dbg-help"] === key);
+      expect(el, `help line ${key} should render`).toBeDefined();
+      return textOf(el!);
+    };
+
+    // Ephemeral mode help lines
+    expect(helpText("mode")).toContain("cannot be removed");
+    expect(helpText("image")).toContain("basic shell tools");
+    expect(helpText("image")).toContain("images come from the admin list");
+    expect(helpText("profile")).toContain("kubectl default");
+    expect(helpText("target")).toContain("/proc/<pid>/root");
+    expect(helpText("command")).toContain("netshoot");
+
+    // Switching image updates image help line (with description vs empty description)
+    pickSelect(root, "dbg-image", "nicolaka/netshoot:v0.13");
+    expect(helpText("image")).toContain("network troubleshooting");
+    expect(helpText("image")).toContain("images come from the admin list");
+    pickSelect(root, "dbg-image", "alpine:3.21");
+    expect(helpText("image")).toBe("Images come from the admin list.");
+
+    // Switching profile updates profile help line for each profile
+    for (const [prof, expectWord] of [
+      ["baseline", "No extra privileges"],
+      ["restricted", "RuntimeDefault seccomp"],
+      ["netadmin", "NET_ADMIN"],
+      ["sysadmin", "Privileged"],
+      ["general", "kubectl default"],
+    ] as const) {
+      pickSelect(root, "dbg-profile", prof);
+      expect(helpText("profile")).toContain(expectWord);
+    }
+
+    // Switching Target container to "(none)" updates target help line
+    pickSelect(root, "dbg-target", "");
+    expect(helpText("target")).toContain("only the pod network");
+
+    // Switching to Copy pod updates mode help and shows hints for every copy option
+    pickSelect(root, "dbg-mode", "copy");
+    expect(helpText("mode")).toContain("CrashLoopBackOff");
+    expect(helpText("mode")).toContain("deleted when you exit");
+    expect(helpText("share-processes")).toContain("process namespace");
+    expect(helpText("strip-labels")).toContain("Services and ReplicaSets");
+    expect(helpText("strip-probes")).toContain("liveness, readiness, and startup");
+    expect(helpText("replace-container")).toContain("CrashLoopBackOff");
+    expect(helpText("set-image")).toContain("admin list");
+
+    // Picking a container to replace shows container command + attach-to help and updates with selection
+    pickSelect(root, "dbg-replace-c", "app");
+    expect(helpText("replace-container")).toContain("app");
+    expect(helpText("replace-command")).toContain("sleep infinity");
+    expect(helpText("attach-to")).toContain("debug container");
+    pickSelect(root, "dbg-attach", "app");
+    expect(helpText("attach-to")).toContain("directly to app");
+
+    dispose();
+
+    // Node mode shows node mode help line
+    const nodeRoot = createNode("root");
+    const disposeNode = render(
+      () =>
+        createComponent(DebugDialog as any, {
+          target: { kind: "node", name: "worker-1" },
+          features: { ...BASE_FEATURES, node: true },
+          onStart: vi.fn(),
+          onClose: vi.fn(),
+        }) as any,
+      nodeRoot,
+    );
+    const nodeModeHelp = findAll(nodeRoot, "div").find((d) => d.props["data-dbg-help"] === "mode");
+    expect(textOf(nodeModeHelp!)).toContain("/host");
+    expect(textOf(nodeModeHelp!)).toContain("admin only");
+    disposeNode();
   });
 });

@@ -1797,15 +1797,25 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await page.keyboard.press("v");
   await expect(row(page, viewer.name)).toHaveCount(2);
 
-  // The right-click menu: a user row has the user's actions, a group row the group's; tree / flat is a button.
+  // The right-click menu: a user row has Edit, End sessions and Delete (the rest is in the edit modal), a group
+  // row the group's actions; tree / flat is a button.
   const menu = page.locator(".ctx-box");
   await page.locator(`#main-grid .tbody [role=row][data-key="u:${group}/${viewer.name}"]`).click({ button: "right" });
-  await expect(menu).toContainText("Reset password");
-  await expect(menu).toContainText(`Remove from ${group}`);
-  for (const t of ["Add group", "Delete group", "Tree / flat", "What a group can do"]) await expect(menu).not.toContainText(t);
+  await expect(menu).toContainText("Edit");
+  await expect(menu).toContainText("End sessions");
+  await expect(menu).toContainText("Delete");
+  for (const t of ["Reset password", `Remove from ${group}`, "Add user", "Add group", "Delete group", "Tree / flat", "What a group can do"])
+    await expect(menu).not.toContainText(t);
   await shot(page, "admin-user-menu");
-  await page.keyboard.press("Escape");
+  // Edit opens the user's edit modal, which has the other actions.
+  await menu.getByText("Edit", { exact: true }).click();
   await expect(menu).toHaveCount(0);
+  const userModal = page.locator(".dialog-edit");
+  await expect(userModal).toContainText(`Edit user ${viewer.name}`);
+  await expect(userModal).toContainText(/reset password/i);
+  await expect(userModal).toContainText(new RegExp(`remove from ${group}`, "i"));
+  await page.keyboard.press("Escape");
+  await expect(userModal).toHaveCount(0);
   await grp(group).click({ button: "right" });
   await expect(menu).toContainText("Delete group");
   await expect(menu).not.toContainText("Reset password");
@@ -1912,14 +1922,18 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await dialog().getByRole("button", { name: "<Done>" }).click();
   await expect(row(page, user)).toContainText("Link pending");
 
-  // Double click opens the default action of a user row: its groups.
+  // Double click opens the default action of a user row: its edit modal; e opens its groups.
   await row(page, user).first().click();
   await shot(page, "admin-actions-users");
   await row(page, user).dblclick();
+  await expect(page.locator(".dialog-edit")).toContainText(`Edit user ${user}`);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".dialog-edit")).toHaveCount(0);
+  await page.keyboard.press("e");
   await expect(dialog()).toContainText(`Groups of ${user}`);
   await dialog().getByRole("button", { name: "<Cancel>" }).click(); // nothing changed: closes at once
   await expect(dialog()).toHaveCount(0);
-  await row(page, user).dblclick();
+  await page.keyboard.press("e");
   await dialog().getByRole("radio", { name: /k9w:editor/ }).check();
   await dialog().getByRole("button", { name: "<Cancel>" }).click(); // changed: asks
   await expect(dialog().last()).toContainText("Discard the changes?");
@@ -1983,7 +1997,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
     "<e> Edit groups",
     "<p> Reset password",
     "<t> Reset 2FA",
-    "<x> Sign out",
+    "<x> End sessions",
     "<s> Disable",
     "<-> Remove from k9w:viewer",
     "<ctrl-d> Delete",

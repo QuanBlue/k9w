@@ -363,6 +363,13 @@
         "maxVersions": {"type": "integer", "minimum": 2, "maximum": 500}
       }
     },
+    "pulses": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "history": {"description": "Let k9w's own account list (read-only) the kinds the Pulses view counts, cluster-wide, so the server keeps 24 h of Pulses history. Default true.", "type": "boolean"}
+      }
+    },
     "rightsizing": {
       "type": "object",
       "additionalProperties": false,

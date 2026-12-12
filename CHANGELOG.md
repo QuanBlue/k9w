@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Helm `pulses.history` (default `true`): a read-only ClusterRole that lets k9w's account list the kinds the Pulses view
+  counts, so the server keeps their history in a cluster too. `false` leaves the permission out; the view then samples
+  only while it is open.
+
 ### Changed
 
 - **Telegram messages:**

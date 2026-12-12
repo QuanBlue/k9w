@@ -63,7 +63,7 @@ Investigates with your own permissions, cannot write, proposes fixes that you co
 
 - People who like the k9s workflow (`j`/`k`, `/`, `:`, `Enter`) and want it in a browser. Everything is also clickable.
 - Teams that want to open a cluster to people without SSH to a jump host or a kubeconfig on each laptop: users sign in with a password and a second factor.
-- Operators who want risky capabilities (writes, shell, Secret reveal, port forwarding, AI) off until they turn them on.
+- Operators who want risky capabilities (writes, shell, debug containers, Secret reveal, port forwarding, AI) off until they turn them on.
 
 ## Status
 
@@ -123,6 +123,7 @@ More: [demo and screenshots](https://github.com/QuanBlue/k9w/tree/master/docs/de
 | Install with Helm, upgrade, uninstall, set up Ingress or Gateway | [Installation](Installation) |
 | Change chart values, flags and environment variables | [Configuration](Configuration) |
 | Learn the keys and commands | [Keybindings](Keybindings) |
+| Debug distroless pods, CrashLoop pods, or nodes (`kubectl debug`) | [Debug Containers](Debug-Containers) |
 | Set up providers, keys and limits of the assistant | [AI Assistant](AI-Assistant) |
 | Use the eight sections of `:admin` | [Admin Console](Admin-Console) |
 | Set up encrypted backups, also scheduled to S3 | [Backup and Restore](Backup-and-Restore) |

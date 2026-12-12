@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kubectl debug in Browser: Debug Distroless Pods | k9w</title>
+<meta name="description" content="Run kubectl debug in a Kubernetes web UI: attach ephemeral containers, copy pods, or debug nodes with busybox or netshoot—RBAC-enforced, zero kubeconfig.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/kubectl-debug-in-browser/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="kubectl debug in Browser: Debug Distroless Pods | k9w">
+<meta property="og:description" content="Debug distroless and scratch pods without a shell right from your browser: ephemeral containers, copy pods, and node debug with busybox or netshoot, governed by Kubernetes RBAC and 2FA.">
+<meta property="og:url" content="https://k9w.dev/kubectl-debug-in-browser/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w Kubernetes web UI running kubectl debug ephemeral containers on a distroless pod">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="kubectl debug in Browser: Debug Distroless Pods | k9w">
+<meta name="twitter:description" content="Debug distroless and scratch pods without a shell right from your browser: ephemeral containers, copy pods, and node debug with busybox or netshoot, governed by Kubernetes RBAC and 2FA.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w Kubernetes web UI running kubectl debug ephemeral containers on a distroless pod">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "kubectl debug in Browser",
+      "item": "https://k9w.dev/kubectl-debug-in-browser/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/kubectl-debug-in-browser/",
+  "description": "Self-hosted, keyboard-first Kubernetes web UI with built-in kubectl debug support: ephemeral containers for distroless pods without a shell, copy pod debugging for CrashLoop workloads, and admin-only node debugging with image allowlists, kubectl security profiles, 2FA step-up, and Kubernetes RBAC impersonation.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.4.2",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "screenshot": [
+    "https://k9w.dev/img/debug-dialog.webp",
+    "https://k9w.dev/img/debug-session.webp"
+  ],
+  "featureList": [
+    "Ephemeral containers (pods/ephemeralcontainers) for distroless and minimal pods",
+    "Copy pod debugging with process sharing, label/probe stripping, and command replacement",
+    "Admin-only kubectl debug node with host namespaces and /host mount",
+    "Admin-managed OCI image allowlist (busybox, netshoot, alpine, or private registries)",
+    "kubectl v1.32 security profiles (general, baseline, restricted, netadmin, opt-in sysadmin)",
+    "Automatic debug pod deletion on exit with activeDeadlineSeconds TTL safety net"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How do I debug a distroless pod?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Distroless and scratch images contain no /bin/sh, so a normal container shell fails. In k9w, press Shift-d on the pod, choose Ephemeral container, pick an allowlisted image such as busybox:1.36 or nicolaka/netshoot:v0.13, select the target container, and press Enter. k9w attaches an ephemeral container sharing the pod's network and process namespaces so you can run ps, nslookup, ss, or curl without restarting the workload."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is an ephemeral container?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "An ephemeral container is a special temporary container added to a running Kubernetes pod via the pods/ephemeralcontainers subresource. Unlike regular containers, it is meant solely for interactive troubleshooting, shares the pod's IP address and target container's process namespace, and does not trigger a pod restart."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I remove an ephemeral container?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The Kubernetes API does not allow removing entries from spec.ephemeralContainers once created. When you exit the debug shell, the ephemeral container stops and stays listed in the pod's Containers view until the pod is replaced. If you need a clean pod spec with automatic deletion after debugging, use Copy pod mode instead."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is node debug safe?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Node debugging grants powerful host access—under the general or sysadmin profile it mounts the node's root filesystem at /host with hostPID, hostNetwork, and hostIPC. k9w keeps node debug disabled by default behind its own flag (debug.node.enabled), restricts it server-side to cluster-wide admins and per-cluster cluster-admins (refusing editors, viewers, and namespace-scoped admins), enforces 2FA step-up and audit logging, and deletes the node debug pod on exit with an activeDeadlineSeconds TTL safety net."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which debug images can users run?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "By default k9w restricts debug containers server-side to an admin-managed allowlist: busybox:1.36, nicolaka/netshoot:v0.13, and alpine:3.21. Administrators can replace the list with internal registry images in Admin > Server or Helm values. Typing arbitrary images is disabled unless debug.customImages is explicitly enabled."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <a href="../#features" class="active">Features</a>
+      <a href="../#security">Security</a>
+      <a href="../#compare">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#features">Features</a></li>
+        <li aria-current="page">kubectl debug in Browser</li>
+      </ol>
+    </nav>
+    <h1>kubectl debug in your browser: debug distroless pods without a shell</h1>
+    <p class="lede">Production containers built from distroless or scratch images have no <code>/bin/sh</code>, so a regular shell fails. k9w brings all three modes of <code>kubectl debug</code>—ephemeral containers, copy pods, and node debugging—into a self-hosted Kubernetes web UI with image allowlists, security profiles, 2FA step-up, and Kubernetes RBAC impersonation.</p>
+    <div class="cta">
+      <a class="btn solid" href="#enable">Enable debug containers</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Debug-Containers"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Three kubectl debug modes in one Kubernetes web UI</h2>
+      <p>Press <kbd>Shift-d</kbd> on any pod, container, or node. Every mode stays off by default until enabled and runs with the signed-in user's impersonated Kubernetes RBAC identity—no kubeconfigs on developer laptops.</p>
+    </div>
+    <figure class="shot"><img src="../img/debug-dialog.webp" width="1920" height="1140" alt="k9w Kubernetes web UI kubectl debug dialog configuring an ephemeral busybox:1.36 container with general profile for a running pod"></figure>
+    <div class="table-scroll" style="margin-top:2rem">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Mode</th>
+            <th scope="col">kubectl debug equivalent</th>
+            <th scope="col">Who can use it</th>
+            <th scope="col">Automatic cleanup</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Ephemeral container</th>
+            <td class="col-hl"><code>kubectl debug -it pod/x --image busybox:1.36 --target=app --profile=general -- sh</code></td>
+            <td>Editor+ (<code>pods/ephemeralcontainers</code> RBAC decides)</td>
+            <td>Stays in pod spec until pod is replaced (Kubernetes API limit)</td>
+          </tr>
+          <tr>
+            <th scope="row">Copy pod</th>
+            <td class="col-hl"><code>kubectl debug pod/x -it --copy-to=x-debug --share-processes --image ...</code></td>
+            <td>Editor+ (pod create/delete/attach RBAC decides)</td>
+            <td>Deleted on exit/disconnect + <code>activeDeadlineSeconds</code> TTL</td>
+          </tr>
+          <tr>
+            <th scope="row">Node debug</th>
+            <td class="col-hl"><code>kubectl debug node/n -it --image ...</code></td>
+            <td>Cluster-wide admin or cluster-admin only (own flag, off)</td>
+            <td>Deleted on exit/disconnect + <code>activeDeadlineSeconds</code> TTL</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Ephemeral containers: debug a pod without a shell</h2>
+      <p>Attach <code>busybox:1.36</code>, <code>nicolaka/netshoot:v0.13</code>, or <code>alpine:3.21</code> straight into a running distroless pod. Share the target container's process namespace and the pod's network stack to inspect processes, DNS, sockets, and localhost health endpoints without restarting the pod.</p>
+    </div>
+    <figure class="shot"><img src="../img/debug-session.webp" width="1920" height="1140" loading="lazy" alt="Live ephemeral container debug session in k9w running id, ps, nslookup, and localhost healthz checks inside a Kubernetes pod"></figure>
+    <div class="points">
+      <article><h3>Live start progress</h3><p>Streams status lines (<code>adding ephemeral container</code>, <code>pulling image …</code>) before attaching, and surfaces pull or startup errors immediately.</p></article>
+      <article><h3>Target container PID sharing</h3><p>Defaults to the first running container so <code>ps</code> and <code>/proc</code> inspect the live process—even when the app image is distroless or scratch.</p></article>
+      <article><h3>Visible in Containers view</h3><p>Attached ephemeral containers show up in the pod's Containers list (<code>EPHEMERAL</code> column) and in logs and shell container pickers.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Copy pod debugging for CrashLoopBackOff workloads</h2>
+      <p>When a pod crashes before you can attach—or when you must leave a production pod's spec untouched—switch Mode to <strong>Copy pod</strong>. k9w clones the pod into a detached debug copy and deletes it when you exit.</p>
+    </div>
+    <div class="two-col">
+      <div class="panel-box accent">
+        <h3>Safe defaults for live workloads</h3>
+        <ul>
+          <li><strong>Strip labels (on by default):</strong> detaches the copy from Services and ReplicaSets. Unchecking it warns that a controller may adopt the copy and scale a real pod down.</li>
+          <li><strong>Strip probes (on by default):</strong> removes liveness, readiness, and startup probes so kubelet does not kill the pod mid-investigation.</li>
+          <li><strong>Share processes (on by default):</strong> sets <code>shareProcessNamespace: true</code> between the debug container and app containers.</li>
+        </ul>
+      </div>
+      <div class="panel-box">
+        <h3>Override commands and images</h3>
+        <ul>
+          <li><strong>Replace a crashing command:</strong> override any container's command (default <code>sleep infinity</code>) and attach either to the debug container or straight to that container.</li>
+          <li><strong>Set image per container:</strong> swap a container's image on the copy (checked against the same server-side image allowlist).</li>
+          <li><strong>Guaranteed cleanup:</strong> deleted on exit, disconnect, or shutdown with a <code>5m</code>–<code>24h</code> <code>activeDeadlineSeconds</code> TTL safety net.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>kubectl debug node from the browser (admin only)</h2>
+      <p>Need to inspect <code>/host/etc/os-release</code>, host networking, or node logs without SSH keys or bastion hosts? Press <kbd>Shift-d</kbd> on a node in <code>:nodes</code> when node debugging is enabled.</p>
+    </div>
+    <div class="points">
+      <article><h3>Admin &amp; cluster-admin only</h3><p>Gated behind its own flag (<code>debug.node.enabled</code>, off by default) and restricted server-side to cluster-wide <code>k9w:admin</code> and per-cluster <code>k9w:cluster-admin</code>. Editors, viewers, and namespace-scoped admins are refused.</p></article>
+      <article><h3>Configurable namespace &amp; TTL</h3><p>Creates the node pod in <code>debug.node.namespace</code> (default <code>default</code>, checked against protected namespaces) with <code>toleration: Exists</code> and <code>activeDeadlineSeconds</code>.</p></article>
+      <article><h3>Auto-deleted on exit</h3><p>Deleted immediately when the session closes (grace 0, bounded 5 s) under the user's impersonated identity, plus an optional cluster-wide sweeper.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Image allowlist, kubectl profiles, and security controls</h2>
+      <p>Running a debug container in a production namespace is riskier than an ordinary shell. k9w enforces tighter server-side guardrails before anything reaches the Kubernetes API server.</p>
+    </div>
+    <div class="two-col">
+      <div class="panel-box">
+        <h3>Allowlisted images &amp; kubectl profiles</h3>
+        <ul>
+          <li><strong>Admin-managed allowlist:</strong> defaults to <code>busybox:1.36</code>, <code>nicolaka/netshoot:v0.13</code>, and <code>alpine:3.21</code>, normalised across Docker Hub shorthands. Point it at your private registry in <strong>Admin &gt; Server</strong> or Helm values.</li>
+          <li><strong>No arbitrary images by default:</strong> free-text image input stays off unless <code>debug.customImages</code> is enabled.</li>
+          <li><strong>Five kubectl v1.32 profiles:</strong> <code>general</code>, <code>baseline</code>, <code>restricted</code>, and <code>netadmin</code> are available; privileged <code>sysadmin</code> stays hidden and refused unless <code>debug.sysadminProfile</code> is enabled.</li>
+        </ul>
+      </div>
+      <div class="panel-box">
+        <h3>RBAC, 2FA step-up, audit &amp; AI policy</h3>
+        <ul>
+          <li><strong>Kubernetes RBAC decides:</strong> every API call impersonates the user. Helm grants <code>pods/ephemeralcontainers</code> to editors only when <code>features.debug=true</code>.</li>
+          <li><strong>Fresh 2FA &amp; shell limits:</strong> shares step-up verification, per-user shell limits, idle/max lifetime timeouts, and protected namespaces with <code>exec</code>.</li>
+          <li><strong>Audited &amp; human-only:</strong> logged as <code>debug_start</code> / <code>debug_end</code> with mode, image, profile, and cleanup outcome. The AI assistant and chat channels can never create debug containers or debug pods.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note">Read the full threat notes (arbitrary images, privileged containers, node root access, and persistent ephemeral containers) in <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#debug-containers">docs/security.md</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0027-debug-containers.md">ADR 0027</a>.</p>
+  </div>
+</section>
+
+<section class="block line" id="enable">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Enable debug containers in k9w</h2>
+      <p>Try it locally against kind or your kubeconfig in dev mode, or enable it in-cluster through Helm values (and live-tune settings in <strong>Admin &gt; Server</strong>).</p>
+    </div>
+    <div class="two-col">
+      <div class="code">
+<pre><code><span class="c"># Local dev mode (loopback only, no login)</span>
+./bin/k9w serve --dev-kubeconfig \
+  --feature-exec \
+  --feature-debug \
+  --debug-node-enabled
+<span class="c"># Open http://127.0.0.1:8080 and press Shift-d on a pod or node</span></code></pre>
+      </div>
+      <div class="code">
+<pre><code><span class="c"># In-cluster with Helm (also adds pods/ephemeralcontainers to editors)</span>
+helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
+  --set features.exec=true \
+  --set features.debug=true \
+  --set 'debug.images={busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21}' \
+  --set debug.podTTL=1h</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap narrow">
+    <h2 class="center">Frequently asked questions about kubectl debug in k9w</h2>
+    <details><summary>How do I debug a distroless pod?</summary><p>Distroless and scratch images contain no <code>/bin/sh</code>, so a normal container shell fails. In k9w, press <kbd>Shift-d</kbd> on the pod, keep <strong>Ephemeral container</strong> selected, pick an allowlisted image such as <code>busybox:1.36</code> or <code>nicolaka/netshoot:v0.13</code>, select the target container, and press <kbd>Enter</kbd>. k9w attaches an ephemeral container sharing the pod's network and process namespaces without restarting the workload.</p></details>
+    <details><summary>What is an ephemeral container?</summary><p>An ephemeral container is a temporary troubleshooting container added to a running Kubernetes pod via the <code>pods/ephemeralcontainers</code> subresource. It shares the pod's IP address and the target container's process namespace without recreating the pod.</p></details>
+    <details><summary>Can I remove an ephemeral container?</summary><p>No. The Kubernetes API does not allow removing entries from <code>spec.ephemeralContainers</code> once added. When you exit the debug shell, the ephemeral container stops and remains visible in the pod's Containers view until the pod is replaced. Use <strong>Copy pod</strong> mode whenever you want automatic deletion after debugging.</p></details>
+    <details><summary>Is node debug safe?</summary><p>Node debugging grants host-level access—under the <code>general</code> or <code>sysadmin</code> profile, it mounts the node's root filesystem at <code>/host</code> with <code>hostPID</code>, <code>hostNetwork</code>, and <code>hostIPC</code>. k9w keeps node debug off by default behind <code>debug.node.enabled</code>, limits it server-side to cluster-wide admins and per-cluster cluster-admins, requires a fresh 2FA step-up, audits every session, and deletes the debug pod on exit with an <code>activeDeadlineSeconds</code> TTL safety net.</p></details>
+    <details><summary>Which debug images can users run?</summary><p>By default k9w restricts debug containers server-side to <code>busybox:1.36</code>, <code>nicolaka/netshoot:v0.13</code>, and <code>alpine:3.21</code>. Administrators can edit the allowlist to point at an internal registry in <strong>Admin &gt; Server</strong> or Helm values; free-text images stay blocked unless <code>debug.customImages</code> is turned on.</p></details>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h4>Product</h4><a href="../#tour">Tour</a><a href="../#features">Features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../#ai">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h4>Compare</h4><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h4>Project</h4><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

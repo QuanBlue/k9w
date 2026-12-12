@@ -35,6 +35,7 @@ k9w brings the keyboard-first k9s navigation model (`j`/`k`, `/`, `:`, `Enter`, 
 | <kbd>l</kbd> <kbd>p</kbd> | Logs / previous logs |
 | <kbd>Shift-l</kbd> | Logs of all containers of a pod |
 | <kbd>s</kbd> | Shell (pods, containers) |
+| <kbd>Shift-d</kbd> | Debug containers — ephemeral container, copy pod, or node debug ([Debug Containers](Debug-Containers)) |
 | <kbd>Shift-f</kbd> | Port forward |
 | <kbd>Shift-j</kbd> | Jump to the owner |
 | <kbd>Shift-x</kbd> | XRay of a pod, workload, Job, CronJob or Service |
@@ -69,7 +70,8 @@ k9w brings the keyboard-first k9s navigation model (`j`/`k`, `/`, `:`, `Enter`, 
 | <kbd>Ctrl-k</kbd> | Pods | Kill (force delete) |
 | <kbd>s</kbd> | Deployments and other scalables | Scale |
 | <kbd>r</kbd> | Deployments, StatefulSets, DaemonSets | Rollout restart |
-| <kbd>c</kbd> / <kbd>u</kbd> / <kbd>r</kbd> | Nodes | Cordon / uncordon / drain |
+| <kbd>c</kbd> / <kbd>u</kbd> / <kbd>Shift-r</kbd> | Nodes | Cordon / uncordon / drain |
+| <kbd>Shift-d</kbd> | Nodes | Node debug pod (admin / cluster-admin only; [Debug Containers](Debug-Containers)) |
 | <kbd>i</kbd> | Pods and workloads | Set image |
 | <kbd>t</kbd> / <kbd>s</kbd> | CronJobs | Trigger / suspend or resume |
 | <kbd>h</kbd> | Workloads | Rollout history (a read); `r` there rolls back |

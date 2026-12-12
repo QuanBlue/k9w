@@ -14,18 +14,20 @@
 - **Keyboard-first workflow:** k9s-style navigation (`j`/`k`, `:` command bar with completion, `/` regex/label/fuzzy filters, `d` describe, `y` YAML, `l` logs, `s` scale, `r` restart, `Enter` drill-down, `Esc` back, `Shift-x` XRay, `?` context-sensitive help, `:guide` in-app manual). All controls are also clickable.
 - **Dynamic resource & CRD support:** Discovers API resources dynamically and renders server-side columns without plugins.
 - **Helm release manager (`:helm`):** Lists releases, revision history, notes, manifests, and values; supports rollback and uninstall behind opt-in flags.
+- **Debug containers (`Shift-d`, `--feature-debug`, `--debug-node-enabled`):** Brings `kubectl debug` into the browser (off by default, requires `--feature-exec`) with three modes: ephemeral containers (`pods/ephemeralcontainers`) for distroless pods without a shell, copy pod debugging for CrashLoop workloads (share processes, strip labels/probes, override commands/images), and admin-only node debugging (`kubectl debug node`). Enforces an admin-managed OCI image allowlist (`busybox:1.36`, `nicolaka/netshoot:v0.13`, `alpine:3.21`), `kubectl` v1.32 security profiles (`general`, `baseline`, `restricted`, `netadmin`, opt-in `sysadmin`), automatic pod cleanup on exit + `activeDeadlineSeconds` TTL (`5m`–`24h`), 2FA step-up, and Kubernetes RBAC impersonation.
 - **Multi-cluster & RBAC (`:ctx`, `:admin`):** Super-admins register remote clusters with per-cluster access tables (viewer, editor, k9w cluster admin, namespace scoping). Requests impersonate the logged-in user (`k9w:<name>`) so Kubernetes RBAC enforces permissions; clusters whose credentials cannot impersonate run with a shared identity where k9w enforces roles.
 - **Optional read-only AI assistant (`--feature-ai`):** Off by default. Uses a read-only cluster client (`GET` only, no shell) with the user's own permissions, and proposes fixes as YAML diffs that require explicit user confirmation (and step-up 2FA outside dev mode). Supports Anthropic, OpenAI, and OpenAI-compatible servers (e.g., Ollama, vLLM).
 - **45 built-in themes & deep links:** Every cluster, namespace, resource, and view has a shareable URL.
 
 ## Security Model
 
-- **Secure by default:** Starts read-only (`--read-only=false` required for writes). Container shell (`--feature-exec`), port forwarding (`--feature-port-forward`), Secret value reveal (`--feature-secret-reveal`), and AI assistant (`--feature-ai`) are all disabled by default.
+- **Secure by default:** Starts read-only (`--read-only=false` required for writes). Container shell (`--feature-exec`), debug containers (`--feature-debug`, `--debug-node-enabled`), port forwarding (`--feature-port-forward`), Secret value reveal (`--feature-secret-reveal`), and AI assistant (`--feature-ai`) are all disabled by default.
 - **Authentication:** Local accounts require a password plus TOTP or passkey two-factor authentication (outside `--dev-kubeconfig` loopback mode). Writes and shells require a fresh 2FA check. OIDC and passwordless sign-in are not yet implemented.
 - **Audit & protection:** Structured audit logging to stdout (and file in local mode), protected namespaces (`--protected-namespaces`), strict Content-Security-Policy, and refusal of `exec` kubeconfig plugins for remote clusters.
 
 ## Comparisons & Positioning
 
+- [kubectl debug in Browser](https://k9w.dev/kubectl-debug-in-browser/): Debug distroless pods without a shell using ephemeral containers, copy pods, and admin-only node debug in k9w.
 - [k9w vs k9s (k9s in Browser)](https://k9w.dev/k9s-in-browser/): When to keep local terminal k9s vs running k9w in a browser with shareable URLs and team RBAC.
 - [k9w vs Kubernetes Dashboard](https://k9w.dev/kubernetes-dashboard-alternative/): Single-binary keyboard-first alternative with read-only defaults, 2FA, multi-cluster, and Helm releases.
 - [k9w vs Lens & OpenLens](https://k9w.dev/lens-alternative/): Apache-2.0 self-hosted web UI alternative to Electron desktop apps, with zero telemetry and built-in logs, shell, and Helm.

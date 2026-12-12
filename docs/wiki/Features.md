@@ -7,14 +7,14 @@
 k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go backend and an embedded SolidJS frontend. It follows the k9s keyboard workflow while keeping every action clickable, runs read-only by default, and enforces per-cluster permissions through Kubernetes RBAC impersonation. See [Comparison](Comparison) for how k9w compares with k9s, Kubernetes Dashboard, Lens and Headlamp, [Installation](Installation) to deploy with Helm, and [Security](Security) for the threat model.
 
 > [!NOTE]
-> Writes, shell, Secret reveal, port forwarding, right-sizing, Telegram alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
+> Writes, shell, debug containers, Secret reveal, port forwarding, right-sizing, Telegram alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
 
 ## Feature map
 
 | Area | What you get | Read more |
 |---|---|---|
 | [Browse](#browse) | Any resource with live updates, filters, XRay, change history, logs, YAML | [Keybindings](Keybindings) |
-| [Operate](#operate) | Shell, edit, scale, drain, port forwarding, Helm, restore (opt-in) | [Configuration](Configuration) |
+| [Operate](#operate) | Shell, debug containers (`Shift-d`), edit, scale, drain, port forwarding, Helm, restore (opt-in) | [Debug Containers](Debug-Containers) · [Configuration](Configuration) |
 | [Overview](#overview) | What needs attention, nodes, events, Pulses, diagnostic | [Keybindings](Keybindings) |
 | [Right-sizing](#rightsizing) | Sizing report (workloads, volumes, nodes, projection), XLSX/CSV export | [Configuration](Configuration) |
 | [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) |
@@ -58,6 +58,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 ## <img src="images/icon-server.svg" alt="" width="22"> Operate
 
 - **Shell** in a container (`--feature-exec`).
+- **Debug containers** (`Shift-d`, `--feature-debug` / `--debug-node-enabled`, needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods. See [Debug Containers](Debug-Containers).
 - **Writes** (`--read-only=false`): edit YAML in a vim editor, delete, scale, restart, set image, rollout undo, trigger or suspend CronJobs. A concurrent change is never overwritten.
 - **Nodes:** cordon, uncordon and drain through the Eviction API, so PodDisruptionBudgets hold.
 - **Bulk actions:** mark rows with <kbd>Space</kbd>, then act on all of them.

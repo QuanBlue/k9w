@@ -41,6 +41,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 - **Browse:** a cluster overview of what needs attention, any resource (CRDs included) with live updates, filters and label selectors, logs of all pods of a workload, describe, YAML, XRay, metrics, bookmarks, 45 themes.
 - **Operate & Helm release manager** (opt-in): shell, edit, delete, scale, restart, cordon and drain, set image, rollout undo, trigger CronJobs, port forwarding, Helm release history and rollback.
+- **Debug containers — `kubectl debug` in the browser** (opt-in): attach **ephemeral containers** to debug distroless pods without a shell, create a debug copy of a crashing pod, or run `kubectl debug node` (admin / cluster-admin only) using an admin-managed image allowlist (`busybox`, `netshoot`, `alpine`) and kubectl security profiles. See [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/) and the [Debug Containers wiki](https://github.com/QuanBlue/k9w/wiki/Debug-Containers).
 - **Accounts & multi-cluster RBAC:** local users with TOTP or passkeys, per-cluster roles (viewer, editor, cluster admin), an admin console, an audit log, several clusters, encrypted backups.
 - **Optional AI assistant** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject. Anthropic, OpenAI and OpenAI-compatible endpoints (Ollama, vLLM, ...).
 
@@ -64,17 +65,34 @@ The full list: [docs/features.md](docs/features.md).
 
 **[More screenshots →](docs/demo)**
 
+## Debug pods without a shell
+
+Many production images (distroless, scratch, minimal Go or Rust binaries) ship without `/bin/sh`, so opening a regular shell (`s`) fails. With `--feature-exec` and `--feature-debug`, pressing `Shift-d` (`D`) on any pod or node brings `kubectl debug` into your Kubernetes web UI:
+
+- **Ephemeral containers:** attach `busybox:1.36`, `nicolaka/netshoot:v0.13`, `alpine:3.21`, or an internal registry image directly to a running pod's process and network namespaces without restarting it.
+- **Copy pod:** clone a `CrashLoopBackOff` pod with labels and probes stripped (so Services and ReplicaSets ignore the copy), override an image or replace a failing command with `sleep infinity`, and auto-delete the copy when you exit.
+- **Node debug (`--debug-node-enabled`):** cluster-wide admins and cluster admins can run `kubectl debug node` with `/host` mounted and automatic pod cleanup plus a TTL safety net.
+
+<table>
+  <tr>
+    <td width="50%"><img src="site/img/debug-dialog.webp" alt="k9w Kubernetes web UI kubectl debug dialog configuring an ephemeral busybox container for a distroless pod"><br><sub>Debug dialog (<code>Shift-d</code>): ephemeral container, copy pod, or node</sub></td>
+    <td width="50%"><img src="site/img/debug-session.webp" alt="Running ephemeral debug container session inspecting processes, DNS, and localhost healthz inside a pod without a shell"><br><sub>Live ephemeral debug session inspecting target processes and DNS</sub></td>
+  </tr>
+</table>
+
+Read the full guide: [kubectl debug in your browser](https://k9w.dev/kubectl-debug-in-browser/) · [Wiki: Debug Containers](https://github.com/QuanBlue/k9w/wiki/Debug-Containers).
+
 ## How k9w compares
 
-| Tool | Form factor | Navigation | Auth & RBAC | Footprint & setup | Best fit |
-|---|---|---|---|---|---|
-| **k9w** | Self-hosted web UI (single static binary, local or in-cluster) | Keyboard-first (k9s keys) + mouse | Built-in accounts, 2FA (TOTP/passkey), K8s impersonation, multi-cluster RBAC | ~41 MB binary, ~34 MB idle RAM, no database | Teams wanting the k9s workflow in a browser with multi-cluster RBAC |
-| **k9s** | Terminal UI (TUI) on your machine | Keyboard-first | Local kubeconfig | Small local CLI binary | Individual engineers working in a terminal with direct cluster access |
-| **Kubernetes Dashboard** | In-cluster web UI | Mouse-driven | Bearer token, kubeconfig, or external auth proxy | Multi-component deployment | Basic in-cluster inspection behind an existing auth proxy |
-| **Lens / OpenLens** | Desktop app (Electron) | Mouse-driven | Local kubeconfigs (Lens Desktop adds commercial account/licensing) | Heavy desktop app | Individual desktop users wanting a feature-rich GUI and extensions |
-| **Headlamp** | Web UI (in-cluster) or desktop app | Mouse-driven | ServiceAccount token, OIDC, or kubeconfig | Go backend + React frontend | Teams wanting an extensible CNCF web UI with OIDC and plugins |
+| Tool | Form factor | Navigation | Auth & RBAC | Debug containers | Footprint & setup | Best fit |
+|---|---|---|---|---|---|---|
+| **k9w** | Self-hosted web UI (single static binary, local or in-cluster) | Keyboard-first (k9s keys) + mouse | Built-in accounts, 2FA (TOTP/passkey), K8s impersonation, multi-cluster RBAC | Built-in `kubectl debug`: ephemeral containers, copy pod, node (opt-in) | ~41 MB binary, ~34 MB idle RAM, no database | Teams wanting the k9s workflow in a browser with multi-cluster RBAC |
+| **k9s** | Terminal UI (TUI) on your machine | Keyboard-first | Local kubeconfig | Via plugins or local `kubectl debug` | Small local CLI binary | Individual engineers working in a terminal with direct cluster access |
+| **Kubernetes Dashboard** | In-cluster web UI | Mouse-driven | Bearer token, kubeconfig, or external auth proxy | No (regular shell only) | Multi-component deployment | Basic in-cluster inspection behind an existing auth proxy |
+| **Lens / OpenLens** | Desktop app (Electron) | Mouse-driven | Local kubeconfigs (Lens Desktop adds commercial account/licensing) | Via integrated terminal / extensions | Heavy desktop app | Individual desktop users wanting a feature-rich GUI and extensions |
+| **Headlamp** | Web UI (in-cluster) or desktop app | Mouse-driven | ServiceAccount token, OIDC, or kubeconfig | No (regular shell only) | Go backend + React frontend | Teams wanting an extensible CNCF web UI with OIDC and plugins |
 
-Detailed comparison guides: [k9s in the browser](https://k9w.dev/k9s-in-browser/) · [Kubernetes Dashboard alternative](https://k9w.dev/kubernetes-dashboard-alternative/) · [Lens alternative](https://k9w.dev/lens-alternative/) · [Headlamp alternative](https://k9w.dev/headlamp-alternative/) · [Wiki comparison](https://github.com/QuanBlue/k9w/wiki/Comparison).
+Detailed guides & comparisons: [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/) · [k9s in the browser](https://k9w.dev/k9s-in-browser/) · [Kubernetes Dashboard alternative](https://k9w.dev/kubernetes-dashboard-alternative/) · [Lens alternative](https://k9w.dev/lens-alternative/) · [Headlamp alternative](https://k9w.dev/headlamp-alternative/) · [Wiki comparison](https://github.com/QuanBlue/k9w/wiki/Comparison).
 
 ## Quick start
 
@@ -149,6 +167,8 @@ Gateway API, values, backups and uninstalling: [docs/deploy.md](docs/deploy.md).
 |---|---|---|
 | Write actions | **Off** (read-only) | `--read-only=false` |
 | Shell | **Off** | `--feature-exec` |
+| Debug containers (ephemeral & copy pod) | **Off** | `--feature-debug` (also needs `--feature-exec`) |
+| Node debug | **Off** | `--debug-node-enabled` (admin / cluster-admin only; also needs `--feature-exec`) |
 | Secret values | **Masked** on the server | `--feature-secret-reveal` |
 | Port forwarding | **Off** | `--feature-port-forward` |
 | AI assistant | **Off** | `--feature-ai` |
@@ -168,6 +188,7 @@ The threat model and every control: [docs/security.md](docs/security.md). To rep
 | `:` | Command bar: `:pods`, `:deploy`, `:ns`, `:ctx`, `:helm` |
 | `d` `y` | Describe / YAML |
 | `l` `s` | Logs / shell (on pods); `l` on a workload or service: logs of all its pods |
+| `Shift-d` | Debug containers: ephemeral container, copy pod, or node debug (`kubectl debug`, opt-in) |
 | `Shift-b` | Bookmark the list; `:bm` shows the bookmarks |
 | `shift-f` | Port forward a pod or Service, when it is on (`:pf` lists them) |
 | `a` | Assistant, when it is on |

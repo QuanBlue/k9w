@@ -6,7 +6,7 @@
 
 k9w is a self-hosted, keyboard-first Kubernetes web UI inspired by the k9s workflow. Different teams have different constraints — terminal vs browser, single-user vs shared RBAC, desktop app vs in-cluster deployment, plugin ecosystem vs single binary. This page compares k9w factually against the tools people most often evaluate alongside it.
 
-For deeper side-by-side breakdowns on the website, see [k9s in browser](https://k9w.dev/k9s-in-browser/), [Kubernetes Dashboard alternative](https://k9w.dev/kubernetes-dashboard-alternative/), [Lens alternative](https://k9w.dev/lens-alternative/) and [Headlamp alternative](https://k9w.dev/headlamp-alternative/).
+For deeper side-by-side breakdowns on the website, see [kubectl debug in browser](https://k9w.dev/kubectl-debug-in-browser/), [k9s in browser](https://k9w.dev/k9s-in-browser/), [Kubernetes Dashboard alternative](https://k9w.dev/kubernetes-dashboard-alternative/), [Lens alternative](https://k9w.dev/lens-alternative/) and [Headlamp alternative](https://k9w.dev/headlamp-alternative/).
 
 > [!NOTE]
 > k9w is an independent project. It is inspired by the k9s workflow but is not affiliated with or endorsed by the k9s project.
@@ -19,6 +19,7 @@ For deeper side-by-side breakdowns on the website, see [k9s in browser](https://
 | **Interface & keyboard workflow** | Keyboard-first k9s workflow (`j`/`k`, `/`, `:`, `Enter`), also fully clickable | Pure keyboard TUI | Mouse-driven web UI | Mouse-driven desktop GUI | Mouse-driven web UI |
 | **Multi-cluster & RBAC** | Multi-cluster (`:ctx`), per-cluster & per-namespace Kubernetes RBAC via impersonation | Multi-context via local kubeconfig; local kubeconfig permissions | Single cluster per install; Bearer token / kubeconfig RBAC | Multi-cluster via local kubeconfigs; local kubeconfig permissions | Multi-cluster; OIDC / ServiceAccount token RBAC |
 | **Helm support** | Built-in (`:helm` list, values, history, opt-in writes) | Built-in (`:helm`) | Not built in | Built-in | Via plugin |
+| **Debug containers (`kubectl debug`)** | Built-in ([Debug Containers](Debug-Containers)): ephemeral containers, copy pod, node debug (opt-in, allowlisted images & profiles) | Via local `kubectl debug` / plugins | Not built in (regular shell only) | Via integrated terminal / extensions | Not built in (regular shell only) |
 | **Footprint** | Single Go binary + embedded SolidJS UI; no database | Single Go binary; minimal memory | Multiple pods (web, api, auth, Kong proxy) | Electron desktop app (higher RAM usage) | Lightweight Go backend + React frontend |
 | **Auth & 2FA** | Local accounts with mandatory 2FA (TOTP or passkeys) + step-up; no OIDC yet | Local kubeconfig / exec plugins | Bearer token / kubeconfig; external proxy for SSO | Local kubeconfig; Lens Desktop requires Lens account | OIDC, ServiceAccount token, kubeconfig |
 | **AI assistant** | Opt-in, read-only, user-confirmed proposals (Anthropic, OpenAI, local OpenAI-compatible) | No | No | Lens Prism (commercial add-on in Lens Desktop) | Optional AI assistant plugin |

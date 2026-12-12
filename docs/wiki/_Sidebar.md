@@ -14,6 +14,7 @@
 **Use**
 
 - [Keybindings](Keybindings)
+- [Debug Containers](Debug-Containers)
 - [AI Assistant](AI-Assistant)
 
 **Operate**

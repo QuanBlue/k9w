@@ -342,34 +342,58 @@ describe("ProfileView", () => {
     themeBtn.props.onClick();
     expect(t.onTheme).toHaveBeenCalledTimes(1);
 
-    // Timezone Select applies immediately (personal > server)
+    // Timezone, Start page, and Wrap stage edits until Save (or Discard)
+    const saveBtn = () => findAll(t.root, "button").find((b) => b.props.class?.includes("btn-save"))!;
+    const discardBtn = () => findAll(t.root, "button").find((b) => b.props.class?.includes("btn-discard"))!;
+    expect(saveBtn().props.disabled).toBe(true);
+    expect(discardBtn().props.disabled).toBe(true);
+
     const tzBtn = findAll(t.root, "button").find((b) => b.props.id === "profile-timezone")!;
     tzBtn.props.onClick({ detail: 1 });
     const browserOpt = findAll(t.root, "li").find((li) => li.props["data-value"] === "browser")!;
     browserOpt.props.onClick({ preventDefault: vi.fn() });
-    expect(personalTimezone()).toBe("browser");
-    expect(store.get("k9w.timezone")).toBe("browser");
+    expect(personalTimezone()).toBe("");
+    expect(saveBtn().props.disabled).toBe(false);
+    expect(textOf(t.root)).toContain("1 change");
 
-    // Start page Select supports Pulses and "Use the last page I viewed"
+    // Discard restores the saved value
+    discardBtn().props.onClick();
+    expect(tzBtn.props["data-value"]).toBe("");
+    expect(saveBtn().props.disabled).toBe(true);
+    expect(t.flash).toHaveBeenLastCalledWith("edits discarded");
+
+    // Re-pick timezone, Start page ("Use the last page I viewed"), and Wrap, then Save
+    tzBtn.props.onClick({ detail: 1 });
+    findAll(t.root, "li")
+      .find((li) => li.props["data-value"] === "browser")!
+      .props.onClick({ preventDefault: vi.fn() });
+
     const startBtn = findAll(t.root, "button").find((b) => b.props.id === "profile-start")!;
     startBtn.props.onClick({ detail: 1 });
     findAll(t.root, "li")
       .find((li) => li.props["data-value"] === LAST_VIEWED_VALUE)!
       .props.onClick({ preventDefault: vi.fn() });
+    expect(readStartPath()).toBe("");
+    saveBtn().props.onClick();
+    expect(personalTimezone()).toBe("browser");
+    expect(store.get("k9w.timezone")).toBe("browser");
     expect(readStartPath()).toBe("/ns/team-a/pods");
     expect(store.get("k9w.start")).toBe("/ns/team-a/pods");
+    expect(t.flash).toHaveBeenLastCalledWith("preferences saved");
 
     startBtn.props.onClick({ detail: 1 });
     findAll(t.root, "li")
       .find((li) => li.props["data-value"] === PULSES_START)!
       .props.onClick({ preventDefault: vi.fn() });
-    expect(readStartPath()).toBe(PULSES_START);
 
     const wrapCb = findAll(t.root, "input").find((i) => i.props.id === "profile-wrap")!;
     expect(wrapCb.props.checked).toBe(false);
     wrapCb.props.onChange({ currentTarget: { checked: true } });
-    expect(readWrap()).toBe(true);
+    expect(readWrap()).toBe(false);
     expect(wrapCb.props.checked).toBe(true);
+    saveBtn().props.onClick();
+    expect(readStartPath()).toBe(PULSES_START);
+    expect(readWrap()).toBe(true);
 
     // Reset to defaults opens confirmation, then clears SYNCED_KEYS and notifies listeners
     store.set("k9w.theme", "dracula");

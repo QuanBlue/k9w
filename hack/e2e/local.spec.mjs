@@ -3100,6 +3100,7 @@ test("personal timezone syncs across browsers and Profile Activity shows the use
     await expect(page).toHaveURL(/\/ns\/_\/k9w-profile\/preferences$/);
     const putPrefs = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT" && r.ok());
     await choose(page.locator("#profile-timezone"), "Asia/Tokyo");
+    await page.locator(".savebar .btn-save").click();
     await putPrefs;
 
     // Profile > Activity (:activity) shows the user's own events and supports client-side filters.
@@ -3126,6 +3127,7 @@ test("personal timezone syncs across browsers and Profile Activity shows the use
     await command(page, "profile preferences").catch(() => {});
     const resetPut = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT", { timeout: 5_000 }).catch(() => null);
     await choose(page.locator("#profile-timezone"), "").catch(() => {});
+    await page.locator(".savebar .btn-save").click().catch(() => {});
     await resetPut;
     await ctx2.close().catch(() => {});
     await page.goto(`${BASE}/ns/${NS}/pods`).catch(() => {});

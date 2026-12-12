@@ -1079,8 +1079,8 @@ Every image that [image.yml](../.github/workflows/image.yml) pushes (`:edge`, `:
 
 ```sh
 # A release: the identity names the tag.
-cosign verify ghcr.io/quanblue/k9w:0.4.1 \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.4.1 \
+cosign verify ghcr.io/quanblue/k9w:0.4.2 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.4.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # edge: built from the default branch. The identity ends in the branch's name:
@@ -1095,10 +1095,10 @@ The output names the digest that was verified (`docker-manifest-digest`). Deploy
 Each platform image also has its SPDX SBOM as a signed attestation, attached to the digest of the platform (not of the multi-arch index):
 
 ```sh
-digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.4.1 |
+digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.4.2 |
   jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest')
 cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.4.1 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.4.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >attestation.json
 ```
 

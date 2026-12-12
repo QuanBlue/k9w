@@ -5,6 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type Component, type ComponentProps, type JSX } from "solid-js";
 import { roleLabel } from "../access";
+import { unsavedTitle } from "../adminSettings";
 import { errorText, getTelegramPairing, listClusters, listSessions, type ClusterInfo, type Me, type SessionList, type TelegramPairingStatus } from "../api";
 import { listPasskeys, type PasskeyList } from "../auth/webauthn";
 import { loadBookmarks } from "../bookmarks";
@@ -13,12 +14,14 @@ import { statusLabel } from "../clusters";
 import { Check } from "../components/Check";
 import { chunkText, orElse, reloadPage } from "../components/ChunkFailed";
 import { ClusterMark } from "../components/ClusterMark";
-import { ConfirmDialog } from "../components/Dialogs";
+import { ConfirmDialog, LeaveDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
+import { SaveBar, type SaveBarChangedItem } from "../components/SaveBar";
 import { Select } from "../components/Select";
 import { SideConsole } from "../components/SideConsole";
 import type { Binding } from "../keys";
-import { resetSyncedPrefs } from "../prefs";
+import { flushPrefs, resetSyncedPrefs } from "../prefs";
+import type { ProfileAiFormHandle } from "./ProfileAiPanel";
 import { onPrefsApplied } from "../prefsBus";
 import { clusterRoleText, profileRoute, sectionsFor, stepSection, type ProfileSection, type SecurityBlock } from "../profile";
 import { buildSecurityChecklist, type ChecklistStatus } from "../profileChecklist";
@@ -630,48 +633,140 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
   let startBtn: HTMLButtonElement | undefined;
   let wrapInput: HTMLInputElement | undefined;
   let resetBtn!: HTMLButtonElement;
-  const [wrap, setWrap] = createSignal(readWrap());
-  const [startPath, setStartPath] = createSignal(readStartPath());
+  const [savedTz, setSavedTz] = createSignal(personalTimezone());
+  const [draftTz, setDraftTz] = createSignal(savedTz());
+  const [savedStart, setSavedStart] = createSignal(readStartPath());
+  const [draftStart, setDraftStart] = createSignal(savedStart());
+  const [savedWrap, setSavedWrap] = createSignal(readWrap());
+  const [draftWrap, setDraftWrap] = createSignal(savedWrap());
   const [bookmarks, setBookmarks] = createSignal(loadBookmarks());
   const [confirmReset, setConfirmReset] = createSignal(false);
+  const [leave, setLeave] = createSignal<{ go: () => void } | null>(null);
   const [prefIdx, setPrefIdx] = createSignal(0);
+
+  const changes = createMemo<SaveBarChangedItem[]>(() => {
+    const out: SaveBarChangedItem[] = [];
+    if (draftTz() !== savedTz()) {
+      out.push({
+        id: "timezone",
+        label: "Display timezone",
+        onJump: () => focusPref(1),
+      });
+    }
+    if (draftStart() !== savedStart()) {
+      out.push({
+        id: "start",
+        label: "Start page",
+        onJump: () => focusPref(2),
+      });
+    }
+    if (draftWrap() !== savedWrap()) {
+      out.push({
+        id: "wrap",
+        label: "Wrap long lines",
+        onJump: () => focusPref(3),
+      });
+    }
+    return out;
+  });
 
   onMount(() => {
     focusIfFree(root);
     onCleanup(
       onPrefsApplied(() => {
-        setWrap(readWrap());
-        setStartPath(readStartPath());
+        const nextTz = personalTimezone();
+        const nextStart = readStartPath();
+        const nextWrap = readWrap();
+        if (draftTz() === savedTz()) setDraftTz(nextTz);
+        if (draftStart() === savedStart()) setDraftStart(nextStart);
+        if (draftWrap() === savedWrap()) setDraftWrap(nextWrap);
+        setSavedTz(nextTz);
+        setSavedStart(nextStart);
+        setSavedWrap(nextWrap);
       }),
     );
+    const offGuard = env.router?.setGuard?.((_to, go) => {
+      if (changes().length === 0) return true;
+      setLeave({ go });
+      return false;
+    });
+    const unload = (e: BeforeUnloadEvent) => {
+      if (changes().length === 0) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    if (typeof window !== "undefined") window.addEventListener("beforeunload", unload);
+    onCleanup(() => {
+      offGuard?.();
+      if (typeof window !== "undefined") window.removeEventListener("beforeunload", unload);
+    });
   });
 
-  const tzOptions = createMemo(() => profileTimezoneOptions(personalTimezone()));
-  const startOptions = createMemo(() => startPageOptions(startPath(), bookmarks(), lastViewedStartPath()));
+  const tzOptions = createMemo(() => profileTimezoneOptions(draftTz()));
+  const startOptions = createMemo(() => startPageOptions(draftStart(), bookmarks(), lastViewedStartPath()));
 
   function pickTimezone(v: string) {
-    if (setPersonalTimezone(v)) {
-      env.flash(`display timezone: ${timezoneBadgeLabel()}`);
-    }
+    setDraftTz(v);
   }
 
   function pickStartPage(v: string) {
     const next = v === LAST_VIEWED_VALUE ? (lastViewedStartPath() ?? "") : v;
-    if (writeStartPath(next)) {
-      setStartPath(readStartPath());
-      setBookmarks(loadBookmarks());
-      env.flash(readStartPath() ? `start page set to ${readStartPath()}` : "start page set to overview");
-    }
+    setDraftStart(next);
   }
 
   function toggleWrap(next: boolean) {
-    setWrap(next);
-    writeWrap(next);
+    setDraftWrap(next);
+  }
+
+  function save(after?: () => void) {
+    if (changes().length === 0) {
+      env.flash("no changes to save", "warn");
+      return;
+    }
+    if (draftTz() !== savedTz()) {
+      setPersonalTimezone(draftTz());
+      const cur = personalTimezone();
+      setSavedTz(cur);
+      setDraftTz(cur);
+    }
+    if (draftStart() !== savedStart()) {
+      writeStartPath(draftStart());
+      const cur = readStartPath();
+      setSavedStart(cur);
+      setDraftStart(cur);
+      setBookmarks(loadBookmarks());
+    }
+    if (draftWrap() !== savedWrap()) {
+      writeWrap(draftWrap());
+      const cur = readWrap();
+      setSavedWrap(cur);
+      setDraftWrap(cur);
+    }
+    void flushPrefs();
+    env.flash("preferences saved");
+    after?.();
+  }
+
+  function discard() {
+    if (changes().length === 0) {
+      env.flash("no edits to discard", "warn");
+      return;
+    }
+    setDraftTz(savedTz());
+    setDraftStart(savedStart());
+    setDraftWrap(savedWrap());
+    env.flash("edits discarded");
   }
 
   function confirmResetDefaults() {
     setConfirmReset(false);
     resetSyncedPrefs();
+    setSavedTz(personalTimezone());
+    setDraftTz(personalTimezone());
+    setSavedStart(readStartPath());
+    setDraftStart(readStartPath());
+    setSavedWrap(readWrap());
+    setDraftWrap(readWrap());
     env.flash("preferences reset to defaults");
   }
 
@@ -685,17 +780,25 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
     });
   }
 
+  const scrollAct = makeScrollAct(env, () => root);
   createEffect(() =>
     env.setView({
-      ctxs: ["global", "nav"],
+      ctxs: ["global", "nav", "profilePrefs"],
       helpTitle: "Preferences",
-      act: makeScrollAct(env, () => root),
+      act(b) {
+        if (b.action === "settingSave") return save();
+        if (b.action === "settingDiscard") return discard();
+        return scrollAct(b);
+      },
       panes: { count: 5, current: prefIdx, go: focusPref },
     }),
   );
 
+  const count = () => changes().length;
+
   return (
-    <Frame title={{ name: "Preferences" }}>
+    <Frame title={{ name: "Preferences", count: count() > 0 ? `${count()} edited` : undefined }}>
+      <div class="set-wrap">
       <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Preferences">
         <Show when={env.me.mode !== "local"}>
           <p class="set-note prof-dev-note" role="note">
@@ -727,7 +830,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
                 class="prof-select"
                 aria-labelledby="profile-pref-timezone-name"
                 buttonRef={(el) => (tzBtn = el)}
-                value={personalTimezone()}
+                value={draftTz()}
                 options={tzOptions()}
                 onChange={pickTimezone}
                 onKeyDown={(e) => {
@@ -744,8 +847,8 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
             name="Start page"
             help="Page opened when you visit the root address of k9w. Deep links and bookmarks always open their own page."
             meta={
-              <Show when={startPath()}>
-                <span class="prof-val">{startPath()}</span>
+              <Show when={draftStart()}>
+                <span class="prof-val">{draftStart()}</span>
               </Show>
             }
             onFocusIn={() => setPrefIdx(2)}
@@ -755,7 +858,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
                 class="prof-select"
                 aria-labelledby="profile-pref-start-name"
                 buttonRef={(el) => (startBtn = el)}
-                value={startPath()}
+                value={draftStart()}
                 options={startOptions()}
                 onChange={pickStartPage}
                 onKeyDown={(e) => {
@@ -776,7 +879,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
               <Check
                 id="profile-wrap"
                 class="set-bool"
-                checked={wrap()}
+                checked={draftWrap()}
                 enterToggles
                 inputRef={(el) => (wrapInput = el)}
                 aria-labelledby="profile-pref-wrap-name"
@@ -799,6 +902,33 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           />
         </ProfileGroup>
       </div>
+      <SaveBar
+        status={count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
+        changedItems={changes()}
+        canSave={count() > 0}
+        canDiscard={count() > 0}
+        onSave={() => save()}
+        onDiscard={() => discard()}
+      />
+      </div>
+      <Show when={leave()} keyed>
+        {(l) => (
+          <LeaveDialog
+            title={unsavedTitle("Preferences", count())}
+            message={`Leaving drops what you changed here: ${changes().map((c) => c.label).join(", ")}.`}
+            onSave={() => {
+              setLeave(null);
+              save(l.go);
+            }}
+            onDiscard={() => {
+              setLeave(null);
+              discard();
+              l.go();
+            }}
+            onCancel={() => setLeave(null)}
+          />
+        )}
+      </Show>
       <Show when={confirmReset()}>
         <ConfirmDialog
           title="Reset preferences to defaults"
@@ -821,19 +951,47 @@ function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number; o
   const env = useEnv();
   let root!: HTMLDivElement;
   let focusAi: ((i: number) => void) | undefined;
+  const [form, setForm] = createSignal<ProfileAiFormHandle | undefined>(undefined);
+  const [leave, setLeave] = createSignal<{ go: () => void } | null>(null);
   const [aiIdx, setAiIdx] = createSignal(0);
   const [paneCount, setPaneCount] = createSignal(3);
 
-  onMount(() => focusIfFree(root));
+  const changes = () => form()?.changes() ?? [];
+  const count = () => changes().length;
+
+  onMount(() => {
+    focusIfFree(root);
+    const offGuard = env.router?.setGuard?.((_to, go) => {
+      if (count() === 0) return true;
+      setLeave({ go });
+      return false;
+    });
+    const unload = (e: BeforeUnloadEvent) => {
+      if (count() === 0) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    if (typeof window !== "undefined") window.addEventListener("beforeunload", unload);
+    onCleanup(() => {
+      offGuard?.();
+      if (typeof window !== "undefined") window.removeEventListener("beforeunload", unload);
+    });
+  });
+
+  const scrollAct = makeScrollAct(env, () => root);
   createEffect(() => {
-    const count = paneCount();
+    const n = paneCount();
     env.setView({
-      ctxs: ["global", "nav"],
+      ctxs: ["global", "nav", "profilePrefs"],
       helpTitle: "AI",
-      act: makeScrollAct(env, () => root),
+      act(b) {
+        if (b.action === "settingSave") return void form()?.save();
+        if (b.action === "settingDiscard") return void form()?.discard();
+        return scrollAct(b);
+      },
       panes: {
-        count,
-        current: () => Math.min(aiIdx(), count - 1),
+        count: n,
+        current: () => Math.min(aiIdx(), n - 1),
         go: (i) => {
           setAiIdx(i);
           queueMicrotask(() => focusAi?.(i));
@@ -843,18 +1001,47 @@ function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number; o
   });
 
   return (
-    <Frame title={{ name: "AI" }}>
+    <Frame title={{ name: "AI", count: count() > 0 ? `${count()} edited` : undefined }}>
+      <div class="set-wrap">
       <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="AI">
         <ProfileAiPanel
           onApiKeys={props.onApiKeys}
-          onFlash={(m) => env.flash(m)}
+          onFlash={(m, lvl) => (lvl ? env.flash(m, lvl) : env.flash(m))}
           keysVersion={props.keysVersion}
           onConversationsDeleted={props.onConversationsDeleted}
           onFocusIndex={setAiIdx}
           onFocusCount={setPaneCount}
           focusRef={(fn) => (focusAi = fn)}
+          formRef={(h) => setForm(h)}
         />
       </div>
+      <SaveBar
+        status={count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
+        changedItems={changes()}
+        canSave={count() > 0}
+        canDiscard={count() > 0}
+        onSave={() => form()?.save()}
+        onDiscard={() => form()?.discard()}
+      />
+      </div>
+      <Show when={leave()} keyed>
+        {(l) => (
+          <LeaveDialog
+            title={unsavedTitle("AI", count())}
+            message={`Leaving drops what you changed here: ${changes().map((c) => c.label).join(", ")}.`}
+            onSave={() => {
+              setLeave(null);
+              form()?.save(l.go);
+            }}
+            onDiscard={() => {
+              setLeave(null);
+              form()?.discard();
+              l.go();
+            }}
+            onCancel={() => setLeave(null)}
+          />
+        )}
+      </Show>
     </Frame>
   );
 }
@@ -889,7 +1076,7 @@ function ActivitySection(): JSX.Element {
       <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Activity">
         <ActivityPanel
           username={env.me.username}
-          onFlash={(m, lvl) => env.flash(m, lvl)}
+          onFlash={(m, lvl) => (lvl ? env.flash(m, lvl) : env.flash(m))}
           onFocusIndex={setActIdx}
           onPaneCount={setPaneCount}
           focusRef={(fn) => (focusAct = fn)}

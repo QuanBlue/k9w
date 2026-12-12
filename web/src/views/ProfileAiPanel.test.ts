@@ -122,6 +122,7 @@ describe("ProfileAiPanel", () => {
     });
 
     const root = createNode("root");
+    let aiForm: { changes: () => readonly any[]; save: (after?: () => void) => boolean; discard: () => boolean } | undefined;
     const dispose = render(
       () =>
         createComponent(ProfileAiPanel as any, {
@@ -132,6 +133,7 @@ describe("ProfileAiPanel", () => {
           onFocusIndex,
           onFocusCount,
           focusRef: (fn: (i: number) => void) => (focusAi = fn),
+          formRef: (fh: any) => (aiForm = fh),
         }) as any,
       root,
     );
@@ -139,12 +141,23 @@ describe("ProfileAiPanel", () => {
 
     expect(textOf(root)).toContain("2 saved conversations.");
     expect(onFocusCount).toHaveBeenLastCalledWith(4);
+    expect(aiForm!.changes()).toHaveLength(0);
 
-    // Open model Select and pick Claude, then clear back to Automatic
+    // Open model Select and pick Claude (staged until save), then discard, then re-pick and save
     const selBtn = findAll(root, "button").find((b) => b.props.id === "profile-ai-model-select")!;
     selBtn.props.onClick({ detail: 1 });
     const claudeOpt = findAll(root, "li").find((li) => li.props["data-value"] === "anthropic/claude")!;
     claudeOpt.props.onClick({ preventDefault: vi.fn() });
+    expect(store.has(AI_MODEL_KEY)).toBe(false);
+    expect(aiForm!.changes()).toHaveLength(1);
+    expect(aiForm!.discard()).toBe(true);
+    expect(aiForm!.changes()).toHaveLength(0);
+
+    selBtn.props.onClick({ detail: 1 });
+    findAll(root, "li")
+      .find((li) => li.props["data-value"] === "anthropic/claude")!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(aiForm!.save()).toBe(true);
     expect(store.get(AI_MODEL_KEY)).toBe("anthropic/claude");
     expect(changed).toHaveBeenCalledTimes(1);
 
@@ -152,6 +165,7 @@ describe("ProfileAiPanel", () => {
     findAll(root, "li")
       .find((li) => li.props["data-value"] === "")!
       .props.onClick({ preventDefault: vi.fn() });
+    expect(aiForm!.save()).toBe(true);
     expect(store.has(AI_MODEL_KEY)).toBe(false);
 
     // Answer language defaults to English, saves Vietnamese and Same as the question, and clears back to English
@@ -161,6 +175,8 @@ describe("ProfileAiPanel", () => {
     findAll(root, "li")
       .find((li) => li.props["data-value"] === "vi")!
       .props.onClick({ preventDefault: vi.fn() });
+    expect(store.has(AI_LANGUAGE_KEY)).toBe(false);
+    expect(aiForm!.save()).toBe(true);
     expect(store.get(AI_LANGUAGE_KEY)).toBe("vi");
     expect(langBtn.props["data-value"]).toBe("vi");
     expect(changed).toHaveBeenCalledTimes(3);
@@ -169,6 +185,7 @@ describe("ProfileAiPanel", () => {
     findAll(root, "li")
       .find((li) => li.props["data-value"] === "auto")!
       .props.onClick({ preventDefault: vi.fn() });
+    expect(aiForm!.save()).toBe(true);
     expect(store.get(AI_LANGUAGE_KEY)).toBe("auto");
     expect(langBtn.props["data-value"]).toBe("auto");
 
@@ -176,6 +193,7 @@ describe("ProfileAiPanel", () => {
     findAll(root, "li")
       .find((li) => li.props["data-value"] === "en")!
       .props.onClick({ preventDefault: vi.fn() });
+    expect(aiForm!.save()).toBe(true);
     expect(store.has(AI_LANGUAGE_KEY)).toBe(false);
     expect(langBtn.props["data-value"]).toBe("en");
 
@@ -326,13 +344,15 @@ describe("ProfileAiPanel", () => {
     h.listConversations.mockResolvedValueOnce({ conversations: [] });
     h.getUserKeys.mockResolvedValueOnce([]);
     const throwRoot = createNode("root");
-    const disposeThrow = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, throwRoot);
+    let throwForm: { save: () => boolean } | undefined;
+    const disposeThrow = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn(), formRef: (fh: any) => (throwForm = fh) }) as any, throwRoot);
     await flush();
     const throwSel = findAll(throwRoot, "button").find((b) => b.props.id === "profile-ai-model-select")!;
     throwSel.props.onClick({ detail: 1 });
     findAll(throwRoot, "li")
       .find((li) => li.props["data-value"] === "a/m")!
       .props.onClick({ preventDefault: vi.fn() });
+    throwForm!.save();
     disposeThrow();
 
     const store = setupStorage();

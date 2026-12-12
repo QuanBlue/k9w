@@ -11,6 +11,7 @@ import type { AiInfo, ConversationSummary } from "../ai/wire";
 import { ApiError, errorText } from "../api";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Banner } from "../components/Frame";
+import type { SaveBarChangedItem } from "../components/SaveBar";
 import { Select } from "../components/Select";
 import type { Opt } from "../listbox";
 import { flushPrefs } from "../prefs";
@@ -98,9 +99,15 @@ export async function deleteConversationsSequentially(
   return { deleted, skipped, left: 0 };
 }
 
+export interface ProfileAiFormHandle {
+  changes: () => readonly SaveBarChangedItem[];
+  save: (after?: () => void) => boolean;
+  discard: () => boolean;
+}
+
 export interface ProfileAiPanelProps {
   onApiKeys: () => void;
-  onFlash?: (msg: string) => void;
+  onFlash?: (msg: string, level?: "info" | "warn" | "err") => void;
   /** Called when at least one conversation was deleted, so the open assistant lets go of it. */
   onConversationsDeleted?: () => void;
   /** Incremented when KeysDialog closes after a change so model and key availability refresh. */
@@ -111,13 +118,17 @@ export interface ProfileAiPanelProps {
   onFocusCount?: (n: number) => void;
   /** Exposes focus handle for Tab pane cycling. */
   focusRef?: (fn: (index: number) => void) => void;
+  /** Exposes Save/Discard form handle so AiSection can render SaveBar and LeaveDialog. */
+  formRef?: (handle: ProfileAiFormHandle) => void;
 }
 
 export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element {
   const [info, setInfo] = createSignal<AiInfo | null | undefined>(undefined);
   const [infoErr, setInfoErr] = createSignal("");
-  const [model, setModel] = createSignal(readSavedModel());
-  const [language, setLanguage] = createSignal<AiLanguage>(readSavedLanguage());
+  const [savedModel, setSavedModel] = createSignal(readSavedModel());
+  const [model, setModel] = createSignal(savedModel());
+  const [savedLanguage, setSavedLanguage] = createSignal<AiLanguage>(readSavedLanguage());
+  const [language, setLanguage] = createSignal<AiLanguage>(savedLanguage());
   const [allowUserKeys, setAllowUserKeys] = createSignal(false);
   const [convs, setConvs] = createSignal<ConversationSummary[] | null>(null);
   const [convsErr, setConvsErr] = createSignal("");
@@ -171,7 +182,65 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
     props.onFocusCount?.(allowUserKeys() ? 4 : 3);
   });
 
+  const changes = createMemo<SaveBarChangedItem[]>(() => {
+    const out: SaveBarChangedItem[] = [];
+    if (model() !== savedModel()) {
+      out.push({
+        id: "ai-model",
+        label: "Default model",
+        onJump: () => {
+          modelBtn?.scrollIntoView?.({ block: "center" });
+          modelBtn?.focus?.({ preventScroll: true });
+        },
+      });
+    }
+    if (language() !== savedLanguage()) {
+      out.push({
+        id: "ai-language",
+        label: "Answer language",
+        onJump: () => {
+          langBtn?.scrollIntoView?.({ block: "center" });
+          langBtn?.focus?.({ preventScroll: true });
+        },
+      });
+    }
+    return out;
+  });
+
+  function save(after?: () => void): boolean {
+    if (changes().length === 0) {
+      props.onFlash?.("no changes to save", "warn");
+      return false;
+    }
+    if (model() !== savedModel()) {
+      writeSavedModel(model());
+      setSavedModel(model());
+    }
+    if (language() !== savedLanguage()) {
+      const next = writeSavedLanguage(language());
+      setSavedLanguage(next);
+      setLanguage(next);
+    } else {
+      void flushPrefs();
+    }
+    props.onFlash?.("AI preferences saved");
+    after?.();
+    return true;
+  }
+
+  function discard(): boolean {
+    if (changes().length === 0) {
+      props.onFlash?.("no edits to discard", "warn");
+      return false;
+    }
+    setModel(savedModel());
+    setLanguage(savedLanguage());
+    props.onFlash?.("edits discarded");
+    return true;
+  }
+
   onMount(() => {
+    props.formRef?.({ changes, save, discard });
     props.focusRef?.((i) => {
       if (document.querySelector("[data-modal]")) return;
       const targets = focusTargets();
@@ -181,8 +250,12 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
     });
     onCleanup(
       onPrefsApplied(() => {
-        setModel(readSavedModel());
-        setLanguage(readSavedLanguage());
+        const nextModel = readSavedModel();
+        const nextLang = readSavedLanguage();
+        if (model() === savedModel()) setModel(nextModel);
+        if (language() === savedLanguage()) setLanguage(nextLang);
+        setSavedModel(nextModel);
+        setSavedLanguage(nextLang);
       }),
     );
     void loadInfo();
@@ -221,11 +294,10 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
 
   function pickModel(ref: string) {
     setModel(ref);
-    writeSavedModel(ref);
   }
 
   function pickLanguage(lang: string) {
-    setLanguage(writeSavedLanguage(lang));
+    setLanguage(validLanguage(lang) ? lang : "en");
   }
 
   async function deleteAll() {
@@ -274,7 +346,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
         <ProfileRow
           id="profile-ai-model"
           name="Default model"
-          help="Model selected when you open a new assistant conversation. Changes apply immediately."
+          help="Model selected when you open a new assistant conversation."
           meta={
             <Show when={info() !== undefined && (info()?.models.length ?? 0) === 0 && !infoErr()}>
               <span class="acct-hint">No models are currently available on this cluster.</span>

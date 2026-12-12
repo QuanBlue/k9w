@@ -463,11 +463,12 @@ test("a viewer looks after the own account from the profile page, and the choice
   await expect(activity).not.toContainText(admin.name);
   await shot(page, "profile-activity");
 
-  // A time zone and a start page, then a new password: every session ends.
+  // A time zone and a start page, then Save, then a new password: every session ends.
   await page.locator("#side-preferences").click();
   const saved = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT" && (r.request().postData() ?? "").includes("k9w.start"));
   await choose(page.locator("#profile-timezone"), "Asia/Tokyo");
   await choose(page.locator("#profile-start"), "/ns/_all/pulses");
+  await page.locator(".savebar .btn-save").click();
   expect((await saved).ok()).toBe(true);
   await shot(page, "profile-preferences");
   await page.locator("#side-security").click();

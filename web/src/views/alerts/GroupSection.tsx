@@ -73,8 +73,8 @@ export function GroupSection(props: { store: AlertsPanelStore }): JSX.Element {
             class="tool set-ico"
             tabindex="-1"
             data-act="test"
-            disabled={!v().enabled || !v().linked}
-            title={!v().linked ? "Link a group first" : !v().enabled ? "Alerts are off" : "Send test message (t)"}
+            disabled={!props.store.canSendTest()}
+            title={!v().enabled ? "Alerts are off" : !props.store.canSendTest() ? "Link a group first" : "Send test message (t)"}
             aria-label="Send test message"
             onMouseDown={noMouseFocus}
             onClick={() => {

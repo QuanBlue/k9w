@@ -2,6 +2,7 @@
 // Verifies the Settings-page rule, super-admin vs cluster-admin permissions, write-only bot token
 // applied on Save with step-up, non-setting row actions, keyboard shortcuts, and error paths.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
 import {
   defaultRule,
@@ -136,12 +137,14 @@ vi.mock("./api", async (orig) => {
         ...cur,
         mattermost: {
           configured: true,
-          source: "console",
+          source: cur.mattermost?.source === "file" ? "file" : "web",
+          storable: cur.mattermost?.source === "file" ? false : true,
           apiUrl: body.apiUrl,
           wsUrl: body.wsUrl,
           channelId: body.channelId,
           botName: "bot_k9w",
           state: "ok",
+          lastConnect: "2026-12-12T12:00:00Z",
           lastError: "",
           lastErrorAt: "",
           suspendedUntil: "",
@@ -159,11 +162,13 @@ vi.mock("./api", async (orig) => {
         mattermost: {
           configured: false,
           source: "",
+          storable: true,
           apiUrl: "",
           wsUrl: "",
           channelId: "",
           botName: "",
           state: "off",
+          lastConnect: "",
           lastError: "",
           lastErrorAt: "",
           suspendedUntil: "",
@@ -1442,7 +1447,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(h.mmTests.at(-1)).toEqual([
       "prod",
-      { apiUrl: "https://bot-gateway.example.com", channelId: ch1, token: "mm-write-only-tok" },
+      { apiUrl: "https://bot-gateway.example.com", wsUrl: "wss://chat.example.com/api/v4/websocket", channelId: ch1, token: "mm-write-only-tok" },
     ]);
     expect(textOf(one(d1.root, "data-mm-test-state"))).toBe("ok · @bot_k9w · #ops-alerts");
 
@@ -1482,7 +1487,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     // Test with stored token omits token field; Replace / Cancel / Remove / Keep / Undo flows.
     click(one(d1.root, "class", "btn al-mm-test"));
     await tick();
-    expect(h.mmTests.at(-1)).toEqual(["prod", { apiUrl: "https://bot-gateway.example.com", channelId: ch1 }]);
+    expect(h.mmTests.at(-1)).toEqual(["prod", { apiUrl: "https://bot-gateway.example.com", wsUrl: "wss://chat.example.com/api/v4/websocket", channelId: ch1 }]);
 
     (one(d1.root, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: ch2 } });
     click(saveBtn);
@@ -1589,20 +1594,22 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
   it("renders Mattermost-compatible runtime states (ok, suspended, unauthorized, forbidden, error) and file/read-only views", async () => {
     const baseMm: MattermostView = {
       configured: true,
-      source: "console",
+      source: "web",
+      storable: true,
       apiUrl: "https://chat.example.com",
       wsUrl: "",
       channelId: "chan000000000000000alerts0",
       botName: "bot_k9w",
       state: "ok",
+      lastConnect: "2026-12-12T12:00:00Z",
       lastError: "",
       lastErrorAt: "",
       suspendedUntil: "",
     };
 
-    const cases: { over: Partial<MattermostView>; wantText: string; wantErr?: string }[] = [
-      { over: { state: "ok" }, wantText: "Connected · @bot_k9w" },
-      { over: { state: "suspended", suspendedUntil: "2026-12-12T12:15:00Z", lastError: "3x 429" }, wantText: "Suspended until", wantErr: "3x 429" },
+    const cases: { over: Partial<MattermostView>; wantText: string; wantErr?: string; wantLastConnect?: boolean }[] = [
+      { over: { state: "ok" }, wantText: "Connected · @bot_k9w · last connect" },
+      { over: { state: "suspended", suspendedUntil: "2026-12-12T12:15:00Z", lastError: "3x 429" }, wantText: "Suspended until", wantErr: "3x 429", wantLastConnect: true },
       { over: { state: "unauthorized", lastError: "401 invalid token", lastErrorAt: "2026-12-12T12:00:00Z" }, wantText: "token rejected or bot disabled", wantErr: "401 invalid token" },
       { over: { state: "forbidden", lastError: "endpoint_not_allowed" }, wantText: "missing capability", wantErr: "endpoint_not_allowed" },
       { over: { state: "error", lastError: "ws dial failed", lastErrorAt: "2026-12-12T12:01:00Z" }, wantText: "Error: ws dial failed" },
@@ -1613,34 +1620,82 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       await tick();
       expect(textOf(one(d.root, "data-mm-status-text"))).toContain(tc.wantText);
       if (tc.wantErr) expect(textOf(one(d.root, "data-mm-last-error"))).toContain(tc.wantErr);
+      if (tc.wantLastConnect) expect(textOf(one(d.root, "data-mm-last-connect"))).toContain("Last connect:");
       dispose();
     }
 
-    // File-configured Mattermost (read-only for super-admin, but Test button works!)
-    h.views.prod = makeView("prod", { mattermost: { ...baseMm, source: "file" } });
+    // File-configured Mattermost token: token is "set in deployment" (Replace/Remove disabled),
+    // but super-admin can still edit API URL/Channel ID, Test, and Save with empty token!
+    const chFile = "chan000000000000000alerts2";
+    h.views.prod = makeView("prod", { mattermost: { ...baseMm, configured: false, source: "file", storable: false, apiUrl: "", channelId: "" } });
     const dFile = mountDialog();
     await tick();
-    expect(textOf(one(dFile.root, "data-mm-token-badge"))).toBe("Configured · file");
-    expect(textOf(one(dFile.root, "data-mm-token-readonly"))).toBe("Configured (deployment)");
-    expect(textOf(dFile.root)).toContain("Managed by the deployment.");
+    expect(textOf(one(dFile.root, "data-mm-token-badge"))).toBe("set in deployment");
+    expect(textOf(one(dFile.root, "data-mm-token-readonly"))).toBe("set in deployment");
+    expect(textOf(dFile.root)).toContain("Managed by the deployment (alerts.mattermost.*).");
+    expect(byProp(dFile.root, "class", "btn al-mm-replace")).toHaveLength(0);
+    expect(byProp(dFile.root, "class", "btn al-mm-remove")).toHaveLength(0);
+    expect(one(dFile.root, "data-act", "mm-remove").props.disabled).toBe(true);
+    (one(dFile.root, "id", "al-in-mm-api").props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://chat.example.com" } });
+    (one(dFile.root, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: chFile } });
     click(one(dFile.root, "class", "btn al-mm-test"));
     await tick();
     expect(textOf(one(dFile.root, "data-mm-test-state"))).toBe("ok · @bot_k9w · #alerts");
+    click(findAll(one(dFile.root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.mmPuts.at(-1)).toEqual(["prod", { apiUrl: "https://chat.example.com", wsUrl: "", channelId: chFile, token: "" }]);
+    expect(one(dFile.root, "data-act", "mm-remove").props.disabled).toBe(true);
     dispose();
 
-    // Cluster-admin read-only view & non-storable view
-    h.views.prod = makeView("prod", { canManageBot: false, mattermost: baseMm });
+    // Cluster-admin read-only view: Mattermost AND Delivery are read-only; saving a rule omits delivery!
+    h.views.prod = makeView("prod", { canManageBot: false, settings: makeSettings({ delivery: "mattermost" }), mattermost: baseMm });
     const dCA = mountDialog();
     await tick();
     expect(textOf(one(dCA.root, "data-mm-token-readonly"))).toBe("Configured");
     expect(byProp(dCA.root, "class", "btn al-mm-test")).toHaveLength(0);
+    expect(byProp(dCA.root, "id", "al-in-delivery")).toHaveLength(0);
+    expect(textOf(one(dCA.root, "data-delivery-readonly"))).toBe("Mattermost-compatible");
+    expect(textOf(one(dCA.root, "data-setting", "delivery"))).toContain("k9w:super-admin");
+    expect(one(dCA.root, "aria-label", "Reset deliver alerts to default").props.disabled).toBe(true);
+    // Keyboard R on delivery row is a no-op for cluster-admin
+    click(one(dCA.root, "id", "al-row-delivery"));
+    (one(dCA.root, "class", "set-wrap al-dlg-wrap").props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("R"));
+    expect(textOf(one(dCA.root, "data-delivery-readonly"))).toBe("Mattermost-compatible");
+    // Toggle a rule and Save -> delivery must NOT be sent in AlertSettingsPatch
+    const putsBefore = h.puts.length;
+    click(one(dCA.root, "aria-label", "Crash loop enabled"));
+    click(findAll(one(dCA.root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.puts.length).toBe(putsBefore + 1);
+    expect(h.puts.at(-1)![1].delivery).toBeUndefined();
     dispose();
 
-    h.views.prod = makeView("prod", { tokenStorable: false, mattermost: { ...baseMm, configured: false, source: "", apiUrl: "", channelId: "" } });
+    // storable: false (no TokenKey) view: all Mattermost rows read-only
+    h.views.prod = makeView("prod", { tokenStorable: true, mattermost: { ...baseMm, configured: false, source: "", storable: false, apiUrl: "", channelId: "" } });
     const dNoKey = mountDialog();
     await tick();
     expect(textOf(dNoKey.root)).toContain("no key to store a token");
     expect(textOf(one(dNoKey.root, "data-mm-token-readonly"))).toBe("not set");
+    expect(byProp(dNoKey.root, "id", "al-in-mm-api")).toHaveLength(0);
     dispose();
+
+    // 409 token_from_file and 501 token_unavailable errors on Save clear MM drafts and reload view
+    for (const apiErr of [
+      new ApiError(409, "token_from_file", "the bot token comes from the deployment (alerts.mattermost.*); change it there"),
+      new ApiError(501, "token_unavailable", "this installation has no key to store a bot token with"),
+    ]) {
+      h.views.prod = makeView("prod", { mattermost: { ...baseMm, configured: false, source: "", storable: true, apiUrl: "", channelId: "" } });
+      h.refuseCall = { fn: "putMm", err: apiErr };
+      const dErr = mountDialog();
+      await tick();
+      (one(dErr.root, "id", "al-in-mm-api").props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://chat.example.com" } });
+      (one(dErr.root, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: chFile } });
+      (one(dErr.root, "id", "al-in-mm-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "tok" } });
+      click(findAll(one(dErr.root, "aria-label", "Save actions"), "button")[0]!);
+      await tick();
+      expect(textOf(dErr.root)).toContain(apiErr.message);
+      h.refuseCall = null;
+      dispose();
+    }
   });
 });

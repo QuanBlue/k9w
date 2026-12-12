@@ -59,6 +59,34 @@ describe("cluster rows", () => {
     const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"), map);
     expect(rows[0]!.cells[14]).toBe("on");
     expect(rows[1]!.cells[14]).toBe("off");
+
+    // Mattermost-compatible compact states in ALERTS cell
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: false })).toBe("on (no mm)");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · mm @bot_k9w");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "ok" })).toBe("on · mm");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "off" })).toBe("on (mm off)");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "error" })).toBe("err (mm)");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "suspended" })).toBe("err (mm suspended)");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "unauthorized" })).toBe("err (mm unauthorized)");
+    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "forbidden" })).toBe("err (mm forbidden)");
+    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · tg+mm @bot_k9w");
+    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "ok" })).toBe("on · tg+mm");
+    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "off" })).toBe("on (mm off)");
+    expect(alertCell({ ...base, delivery: "both", tokenSet: false, mmConfigured: false })).toBe("on (no bot)");
+    expect(alertCell({ ...base, delivery: "both", mmConfigured: false })).toBe("on (no mm)");
+    expect(alertCell({ ...base, delivery: "both", tokenSet: false, mmConfigured: true, mmState: "ok" })).toBe("on (no tg bot)");
+    expect(alertCell({ ...base, delivery: "both", linked: false, mmConfigured: true, mmState: "ok" })).toBe("on (tg unlinked)");
+    expect(alertCell({ ...base, delivery: "both", lastError: "tg down", mmConfigured: true, mmState: "ok" })).toBe("err");
+    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "suspended" })).toBe("err (mm suspended)");
+    expect(alertCell({ ...base, delivery: "both", lastError: "tg down", mmConfigured: true, mmState: "error" })).toBe("err");
+    expect(alertCell({ ...base, mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · mm @bot_k9w");
+    expect(alertCell({ ...base, mmConfigured: true, mmState: "suspended" })).toBe("err (mm suspended)");
+    expect([alertClass("on · mm @bot_k9w"), alertClass("on · tg+mm"), alertClass("err (mm suspended)"), alertClass("on (no mm)")]).toEqual([
+      "cl-ok",
+      "cl-ok",
+      "cl-bad",
+      "cl-warnc",
+    ]);
   });
 
   it("says all for a cluster without groups, and colours the status", () => {

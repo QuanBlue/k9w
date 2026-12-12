@@ -318,14 +318,25 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   const canManageBot = () => view()?.canManageBot === true;
   const canEditToken = () => canManageBot() && view()?.tokenStorable === true;
-  const mm = createMemo(() => normalizeMattermost(view()?.mattermost));
-  const canEditMm = () => canManageBot() && view()?.tokenStorable === true && mm().source !== "file";
+  const mm = createMemo(() => normalizeMattermost(view()?.mattermost, view()?.tokenStorable ?? false));
+  const canEditMmToken = () => canManageBot() && mm().storable;
+  const canEditMmConfig = () => canManageBot() && (mm().storable || mm().source === "file");
+  const hasMmToken = () => mm().configured || mm().source === "file";
   const mmApiUrlVal = () => draftMmApiUrl() ?? mm().apiUrl;
   const mmWsUrlVal = () => draftMmWsUrl() ?? mm().wsUrl;
   const mmChannelIdVal = () => draftMmChannelId() ?? mm().channelId;
   const enabledVal = () => draftEnabled() ?? view()?.enabled ?? false;
   const settings = (): AlertSettings | null => draftSettings() ?? view()?.settings ?? null;
   const deliveryVal = (): DeliveryChannel => effectiveDelivery(settings());
+  const canSendTest = () => {
+    const v = view();
+    if (!v || !v.enabled) return false;
+    const del = effectiveDelivery(v.settings);
+    const mmOk = Boolean(v.mattermost?.configured);
+    if (del === "mattermost") return mmOk;
+    if (del === "both") return v.linked || mmOk;
+    return v.linked;
+  };
 
   const editSettings = (fn: (s: AlertSettings) => void) => {
     const next = structuredClone(settings()!);
@@ -354,7 +365,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
         channelId: mmChannelIdVal(),
         token: draftMmToken(),
       },
-      mm().configured,
+      hasMmToken(),
     );
     if (mmShowErrors()) return all;
     return {
@@ -513,7 +524,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   }
 
   function toggleRemoveMm() {
-    if (!canEditMm() || !mm().configured) return;
+    if (!canEditMmToken() || !mm().configured) return;
     setMmRemoving((r) => {
       const next = !r;
       if (next) {
@@ -532,10 +543,11 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   async function runMmTest() {
     const apiUrl = mmApiUrlVal().trim();
+    const wsUrl = mmWsUrlVal().trim();
     const channelId = mmChannelIdVal().trim();
-    const token = draftMmToken().trim();
-    const configured = mm().configured && !mmRemoving();
-    const bad = validateMattermostTest({ apiUrl, channelId, token }, configured);
+    const token = canEditMmToken() ? draftMmToken().trim() : "";
+    const existingToken = hasMmToken() && !mmRemoving();
+    const bad = validateMattermostTest({ apiUrl, wsUrl, channelId, token }, existingToken);
     if (bad) {
       setMmShowErrors(true);
       setMmTest({ state: "err", error: bad });
@@ -546,6 +558,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     try {
       const res = await testClusterMattermost(props.cluster.id, {
         apiUrl,
+        ...(wsUrl ? { wsUrl } : {}),
         channelId,
         ...(token ? { token } : {}),
       });
@@ -586,8 +599,9 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       setEditingRuleNs,
       canManageBot,
       canEditToken,
-      canEditMm,
-      mmConfigured: () => mm().configured,
+      canEditMmConfig,
+      canEditMmToken,
+      hasMmToken,
       mmApiUrlVal,
       mmWsUrlVal,
       mmChannelIdVal,
@@ -655,7 +669,6 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     const v = view();
     if (!v) return;
     if (id === "enabled") return setDraftEnabled(v.deploymentEnabled);
-    if (id === "delivery") return editSettings((s) => void (s.delivery = "telegram"));
     if (id.startsWith("rule:")) {
       const k = id.slice(5) as Kind;
       return editSettings((s) => void (s.rules[k] = defaultRule(k)));
@@ -663,6 +676,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (id === "repeatHours") return editSettings((s) => void (s.repeatHours = DEFAULT_REPEAT_HOURS));
     if (id === "maxPerHour") return editSettings((s) => void (s.maxPerHour = DEFAULT_MAX_PER_HOUR));
     if (!canManageBot()) return;
+    if (id === "delivery") return editSettings((s) => void (s.delivery = "telegram"));
     if (id === "chat") return editSettings((s) => void (s.chat = true));
     if (id === "privateSecrets") return editSettings((s) => void (s.privateSecrets = false));
     if (id === "secretsInChat") return editSettings((s) => void (s.secretsInChat = false));
@@ -735,7 +749,9 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     canManageBot,
     canEditToken,
     mm,
-    canEditMm,
+    canEditMmConfig,
+    canEditMmToken,
+    canSendTest,
     mmApiUrlVal,
     mmWsUrlVal,
     mmChannelIdVal,

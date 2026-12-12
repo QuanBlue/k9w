@@ -34,18 +34,24 @@ describe("Mattermost-compatible helpers", () => {
   it("normalizes partial or missing Mattermost status objects", () => {
     expect(normalizeMattermost(undefined)).toEqual(EMPTY_MATTERMOST);
     expect(normalizeMattermost(null)).toEqual(EMPTY_MATTERMOST);
-    expect(normalizeMattermost({ configured: true, source: "console", apiUrl: "https://chat.example.com" })).toEqual({
+    expect(normalizeMattermost(undefined, true)).toEqual({ ...EMPTY_MATTERMOST, storable: true });
+    expect(normalizeMattermost({ configured: true, source: "web", storable: true, apiUrl: "https://chat.example.com", lastConnect: "2026-12-12T10:00:00Z" })).toEqual({
       ...EMPTY_MATTERMOST,
       configured: true,
-      source: "console",
+      source: "web",
+      storable: true,
       apiUrl: "https://chat.example.com",
+      lastConnect: "2026-12-12T10:00:00Z",
     });
-    expect(normalizeMattermost({ configured: true, source: "file", state: "ok", botName: "bot_k9w" })).toMatchObject({
+    expect(normalizeMattermost({ configured: true, source: "file", storable: true, state: "ok", botName: "bot_k9w" })).toMatchObject({
       configured: true,
       source: "file",
+      storable: false,
       state: "ok",
       botName: "bot_k9w",
     });
+    expect(normalizeMattermost({ configured: false }, true).storable).toBe(true);
+    expect(normalizeMattermost({ configured: false, source: "other" as any }).source).toBe("");
   });
 
   it("validates API URL, WebSocket URL, and 26-char lowercase Channel ID", () => {
@@ -92,14 +98,17 @@ describe("Mattermost-compatible helpers", () => {
     expect(firstMattermostError(allBad)).toBe(allBad.apiUrl);
 
     expect(validateMattermostTest(base, true)).toBeNull();
+    expect(validateMattermostTest({ apiUrl: base.apiUrl, channelId: base.channelId, token: "" }, true)).toBeNull();
     expect(validateMattermostTest(base, false)).toBe("Bot token is required");
     expect(validateMattermostTest({ ...base, apiUrl: "" }, true)).toContain("API URL");
+    expect(validateMattermostTest({ ...base, wsUrl: "https://bad" }, true)).toContain("wss:// or ws://");
     expect(validateMattermostTest({ ...base, channelId: "bad" }, true)).toContain("Channel ID");
   });
 
   it("derives the default WebSocket URL from API URL", () => {
     expect(deriveMattermostWsUrl("https://chat.example.com")).toBe("wss://chat.example.com/api/v4/websocket");
     expect(deriveMattermostWsUrl("https://chat.example.com/")).toBe("wss://chat.example.com/api/v4/websocket");
+    expect(deriveMattermostWsUrl("https://chat.example.com/api/v4")).toBe("wss://chat.example.com/api/v4/websocket");
     expect(deriveMattermostWsUrl("https://chat.example.com/sub/")).toBe("wss://chat.example.com/sub/api/v4/websocket");
     expect(deriveMattermostWsUrl("http://127.0.0.1:8065")).toBe("ws://127.0.0.1:8065/api/v4/websocket");
     expect(deriveMattermostWsUrl("https://chat.example.com/api/v4/websocket")).toBe("wss://chat.example.com/api/v4/websocket");
@@ -108,6 +117,11 @@ describe("Mattermost-compatible helpers", () => {
 
   it("formats every Mattermost-compatible runtime state and test result", () => {
     const fmt = (s?: string) => (s ? `AT(${s})` : "never");
+    expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "ok", botName: "bot_k9w", lastConnect: "2026-12-12T10:00:00Z" }, fmt)).toEqual({
+      badge: "ok",
+      level: "ok",
+      detail: "Connected · @bot_k9w · last connect AT(2026-12-12T10:00:00Z)",
+    });
     expect(formatMattermostState({ ...EMPTY_MATTERMOST, configured: true, state: "ok", botName: "bot_k9w" }, fmt)).toEqual({
       badge: "ok",
       level: "ok",

@@ -1073,11 +1073,24 @@ body.splitting .admin-main {
   display: block;
   margin: 4px 0;
 }
-.banner-jump {
-  margin-left: 1ch;
-  padding: 1px 1ch;
-  font-size: 0.92em;
+/* A button inside a message box stays in the text line: .btn's top margin and padding made the
+   line taller than the icon's, so the icon sat above the text. Selectors beat .btn (declared later). */
+.banner .btn,
+.cl-warn .btn,
+.us-warn .btn,
+p.confirm-warn .btn,
+.auth-err .btn,
+.flash-body .btn,
+.flash-full .btn {
+  margin-top: 0;
+  padding-block: 0;
+  line-height: inherit;
   vertical-align: baseline;
+}
+.btn.banner-jump {
+  margin-left: 1ch;
+  padding-inline: 1ch;
+  font-size: 0.92em;
 }
 
 /* ---- Pulses dashboard (:pulses): a grid of tiles with counts and bar histories ---- */
@@ -2298,13 +2311,13 @@ button.link:hover {
 /* ---- Footer ---- */
 /* One row under the frame: crumbs | status (centred, takes the rest) | key buttons, logout. */
 .footer {
+  position: relative; /* message boxes are placed from its top edge: the frame's bottom border */
   flex: none;
   display: flex;
   flex-direction: column;
   padding: 4px 2px 2px;
 }
 .footer-row {
-  position: relative; /* a warning or an error box sits over the frame's bottom right corner */
   display: flex;
   gap: 1.5ch;
   align-items: center;
@@ -2401,8 +2414,8 @@ button.link:hover {
 .flash {
   cursor: pointer;
 }
-/* A warning or an error is a box over the status line: all of it can be read. The element itself
-   keeps its place in the line. */
+/* A warning or an error is a box inside the frame, clear of its bottom and right borders: all of it
+   can be read. The element itself keeps its place in the line. Offsets are from .footer. */
 .flash-warn,
 .flash-err {
   align-self: stretch;
@@ -2414,7 +2427,7 @@ button.link:hover {
 .flash-warn > .flash-body,
 .flash-err > .flash-body {
   position: absolute;
-  right: 1ch;
+  right: calc(1ch + 2px);
   bottom: calc(100% + 1ch);
   z-index: 29;
   width: max-content;
@@ -2422,12 +2435,12 @@ button.link:hover {
   max-height: 40vh;
   overflow: auto;
 }
-/* A message opened in full: over the status line, wrapped, until Esc or a click. */
+/* A message opened in full: inside the frame above the status line, wrapped, until Esc or a click. */
 .flash-full {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + 4px);
+  left: calc(1ch + 2px);
+  right: calc(1ch + 2px);
+  bottom: calc(100% + 1ch);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -2578,6 +2591,7 @@ p.confirm-warn:not(:empty)::before,
 .auth-err:not(:empty)::before {
   position: absolute;
   left: 1.5ch;
+  top: 6px; /* the box's top padding: level with the first text line, also in flex boxes */
   font-weight: bold;
 }
 .conn {

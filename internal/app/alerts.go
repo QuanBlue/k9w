@@ -24,6 +24,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -312,6 +313,25 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	if a.Auth != nil {
 		o.Auth = alertsAuth{svc: a.Auth}
+	}
+	o.UserTimezone = func(ctx context.Context, user string) string {
+		if a.prefs != nil && user != "" {
+			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			p, _, err := a.prefs.Get(pctx, user)
+			if err != nil {
+				log.Warn("alerts: cannot read user timezone preference", "user", user, "err", err)
+			} else if tz := p[prefs.KeyTimezone]; tz != "" {
+				if tz == "browser" {
+					return ""
+				}
+				return tz
+			}
+		}
+		if a.runtime != nil {
+			return a.runtime.Timezone()
+		}
+		return cfg.Timezone
 	}
 	svc, _ := alerts.New(o)
 	if _, err := svc.Migrate(ctx); err != nil {

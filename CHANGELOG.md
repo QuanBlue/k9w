@@ -9,6 +9,10 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Telegram messages:**
+  - Live assistant progress placeholder now shows a bold header with step count and elapsed time (`Investigating… · N steps · Xs`), distinct running (`▸`) / done (`✓`) / failed (`✗`) markers, shortened object names in `<code>` (long pod hashes stripped, length capped with `…`), grouped consecutive completed steps of the same kind (e.g. `logs ×3`), and counts in italics while keeping the last 8 rows (`… N earlier`).
+  - Unpaired private-chat `/start` and pairing prompts now include a direct link to k9w **Profile > Telegram** (`/ns/_/k9w-profile/telegram`) as an inline keyboard URL button (`Open k9w Telegram settings`), falling back to a plain `<a href>` link in text when Telegram would reject the host (such as `localhost` or bare IPs); other bot prompts pointing into k9w (Security, Admin) link straight to the matching page the same way.
+  - Account security notices now use bold labels, put only copyable identifiers (account, actor, IP) in `<code>`, format timestamps in a friendlier form using the account's timezone preference (falling back to server default or UTC), and link the `Not you?` line straight to **Profile > Security** (and `Profile > Telegram` when notices are turned off).
 - **Profile > AI — Answer language:** about 90 common languages to choose from (English names, so Vietnamese instead of
   Tiếng Việt), with `Same as the question` first and a filter row: type part of a name to find it. The server keeps the same
   allow-list (`internal/langs`), and only the fixed English name of the chosen language reaches the prompt.

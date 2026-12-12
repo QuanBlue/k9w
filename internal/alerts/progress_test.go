@@ -67,12 +67,12 @@ func TestProgressEditsThrottledAndFinalReplace(t *testing.T) {
 	}
 	sawReading := false
 	for _, ed := range edits[:len(edits)-1] {
-		if strings.Contains(ed.Text, "Thinking…") && (strings.Contains(ed.Text, "reading pods in dms4") || strings.Contains(ed.Text, "read pods in dms4")) {
+		if strings.Contains(ed.Text, "Investigating…") && strings.Contains(ed.Text, "<code>pods in dms4</code>") {
 			sawReading = true
 		}
 	}
 	if !sawReading {
-		t.Fatalf("progress edits missing web-assistant step labels: %+v", edits)
+		t.Fatalf("progress edits missing compact step labels: %+v", edits)
 	}
 	if len(e.tg.deletedMessages()) != 0 {
 		t.Fatalf("placeholder should be edited, not deleted, for 1-chunk answer: %+v", e.tg.deletedMessages())
@@ -80,17 +80,23 @@ func TestProgressEditsThrottledAndFinalReplace(t *testing.T) {
 }
 
 func TestProgressFormattingCollapseAnd429RetryAfter(t *testing.T) {
-	// Collapse when more than maxProgressSteps steps run.
+	// Collapse when more than maxProgressSteps distinct rows run (alternating verbs so each is its own row).
 	var steps []ai.ToolEvent
 	for i := range maxProgressSteps + 3 {
-		steps = append(steps, ai.ToolEvent{Call: fmt.Sprintf("c%d", i), Name: ai.ToolList, Target: fmt.Sprintf("pods in ns-%d", i), State: "ok"})
+		name, target := ai.ToolList, fmt.Sprintf("pods in ns-%d", i)
+		if i%2 == 1 {
+			name, target = ai.ToolDescribe, fmt.Sprintf("describe pod ns-%d/api-%d", i, i)
+		}
+		steps = append(steps, ai.ToolEvent{Call: fmt.Sprintf("c%d", i), Name: name, Target: target, State: "ok"})
 	}
-	rendered := formatProgress(steps)
-	if !strings.Contains(rendered, "… 3 earlier steps") || !strings.Contains(rendered, "✓ read pods in ns-10") {
+	rendered := formatProgress(steps, 41*time.Second)
+	if !strings.Contains(rendered, "⏳ <b>Investigating…</b> · 11 steps · 41s") ||
+		!strings.Contains(rendered, "<i>… 3 earlier</i>") ||
+		!strings.Contains(rendered, "✓ list <code>pods in ns-10</code>") {
 		t.Fatalf("collapsed progress: %q", rendered)
 	}
-	if formatProgress(nil) != thinkingHTML {
-		t.Fatalf("empty progress: %q", formatProgress(nil))
+	if formatProgress(nil, 5*time.Second) != thinkingHTML {
+		t.Fatalf("empty progress: %q", formatProgress(nil, 5*time.Second))
 	}
 
 	// Progress tracker handles 429 retry_after, "message is not modified", non-429 edit errors, and stop() idempotency.
@@ -101,7 +107,7 @@ func TestProgressFormattingCollapseAnd429RetryAfter(t *testing.T) {
 	var callN atomic.Int32
 	e.tg.mu.Lock()
 	e.tg.onCall = func(method, text, _ string, _ int64, _ []button) (bool, int, string, int) {
-		if method != "editMessageText" || !strings.Contains(text, "Thinking…") {
+		if method != "editMessageText" || !strings.Contains(text, "Investigating…") {
 			return false, 0, "", 0
 		}
 		switch callN.Add(1) {
@@ -665,4 +671,103 @@ func TestPlainTextAndErrorNoteFallbacks(t *testing.T) {
 			t.Fatalf("concurrent reply: %+v", last(t, e))
 		}
 	})
+}
+
+func TestProgressFormattingCompactGroupingAndShortening(t *testing.T) {
+	// Single running step with <1s elapsed omits elapsed and uses singular "1 step".
+	one := formatProgress([]ai.ToolEvent{
+		{Call: "c1", Name: ai.ToolLogs, Target: "logs integration-service-55bbdcf854-l68gh/integration-backend", State: "start"},
+	}, 200*time.Millisecond)
+	wantOne := "⏳ <b>Investigating…</b> · 1 step\n\n▸ <b>logs</b> <code>integration-service/integration-ba…</code>…"
+	if one != wantOne {
+		t.Fatalf("single running step:\ngot:  %q\nwant: %q", one, wantOne)
+	}
+
+	// Grouping consecutive completed steps of the same kind + summing notes + distinct running/error rows + elapsed minutes.
+	steps := []ai.ToolEvent{
+		{Call: "1", Name: ai.ToolLogs, Target: "logs integration-service-55bbdcf854-l68gh/app", State: "ok", Note: "25 lines"},
+		{Call: "2", Name: ai.ToolLogs, Target: "logs integration-service-55bbdcf854-k9m2p/app", State: "ok", Note: "30 lines"},
+		{Call: "3", Name: ai.ToolLogs, Target: "logs api-service-7dfdd54b98-m8vhf/web", State: "ok", Note: "10 lines"},
+		{Call: "4", Name: ai.ToolGetYAML, Target: "yaml configmap dms4/dms-configmap", State: "ok", Note: "60 lines"},
+		{Call: "5", Name: ai.ToolList, Target: "services in dms4", State: "ok", Note: "22 rows"},
+		{Call: "6", Name: ai.ToolDescribe, Target: "describe pod dms4/dms-service-7dfdd54b98-m8vhf", State: "ok"},
+		{Call: "7", Name: ai.ToolLogs, Target: "logs worker-6a8f9b1c2d-x9y2z/main", State: "error", Note: "forbidden"},
+		{Call: "8", Name: ai.ToolEvents, Target: "events in dms4 for dms-service-7dfdd54b98-m8vhf", State: "start"},
+	}
+	got := formatProgress(steps, 72*time.Second)
+	want := strings.Join([]string{
+		"⏳ <b>Investigating…</b> · 8 steps · 1m 12s",
+		"",
+		"✓ logs ×3 <code>integration-service/app, api-servi…</code> <i>(65 lines)</i>",
+		"✓ yaml <code>dms4/dms-configmap</code> <i>(60 lines)</i>",
+		"✓ list <code>services in dms4</code> <i>(22 rows)</i>",
+		"✓ describe <code>dms4/dms-service</code>",
+		"✗ logs <code>worker/main</code> <i>(forbidden)</i>",
+		"▸ <b>events</b> <code>dms4/dms-service</code>…",
+	}, "\n")
+	if got != want {
+		t.Fatalf("compact progress mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+
+	// Exact minutes format and all remaining tool kinds + edge cases.
+	if el := formatElapsed(2 * time.Minute); el != "2m" {
+		t.Fatalf("formatElapsed(2m) = %q", el)
+	}
+	if el := formatElapsed(0); el != "" {
+		t.Fatalf("formatElapsed(0) = %q", el)
+	}
+	// Normal hyphenated name without digits in the middle segment is NOT stripped.
+	if s := stripPodHash("my-service-longmiddle-alpha"); s != "my-service-longmiddle-alpha" {
+		t.Fatalf("stripPodHash wrongly stripped non-hash: %q", s)
+	}
+	if shortenObject("") != "" {
+		t.Fatalf("shortenObject empty should be empty")
+	}
+
+	// Cover every tool verb/target parser branch.
+	toolCases := []struct {
+		ev       ai.ToolEvent
+		wantVerb string
+		wantObj  string
+	}{
+		{ai.ToolEvent{Name: ai.ToolListKinds, Target: "resource kinds"}, "list", "resource kinds"},
+		{ai.ToolEvent{Name: ai.ToolList, Target: "pods in all namespaces"}, "list", "pods (all ns)"},
+		{ai.ToolEvent{Name: ai.ToolList, Target: "nodes in cluster"}, "list", "nodes"},
+		{ai.ToolEvent{Name: ai.ToolEvents, Target: "events in all namespaces"}, "events", "all ns"},
+		{ai.ToolEvent{Name: ai.ToolEvents, Target: "events in all namespaces for api-55bbdcf854-l68gh"}, "events", "api"},
+		{ai.ToolEvent{Name: ai.ToolEvents, Target: "events in prod"}, "events", "prod"},
+		{ai.ToolEvent{Name: ai.ToolUsage, Target: "node usage"}, "usage", "nodes"},
+		{ai.ToolEvent{Name: ai.ToolUsage, Target: "pod usage in all namespaces"}, "usage", "pods (all ns)"},
+		{ai.ToolEvent{Name: ai.ToolUsage, Target: "pod usage in prod"}, "usage", "prod"},
+		{ai.ToolEvent{Name: ai.ToolHelmList, Target: "helm releases in prod"}, "helm", "releases in prod"},
+		{ai.ToolEvent{Name: ai.ToolHelmValues, Target: "helm values prod/app"}, "helm values", "prod/app"},
+		{ai.ToolEvent{Name: ai.ToolHelmHistory, Target: "helm history"}, "helm", "history"},
+		{ai.ToolEvent{Name: ai.ToolQueryMetrics, Target: "node CPU/mem"}, "metrics", "node CPU/mem"},
+		{ai.ToolEvent{Name: ai.ToolRightSizing, Target: "right-sizing prod/web"}, "sizing", "prod/web"},
+		{ai.ToolEvent{Name: ai.ToolAskUser, Target: "which namespace?"}, "ask", "which namespace?"},
+		{ai.ToolEvent{Name: ai.ToolProposeAction, Target: "scale deployments prod/web"}, "propose", "scale deployments prod/web"},
+		{ai.ToolEvent{Name: "custom", Target: "a/b"}, "custom", "a/b"},
+		{ai.ToolEvent{Name: "", Target: "a/b"}, "read", "a/b"},
+	}
+	for _, tc := range toolCases {
+		v, o := parseToolStep(tc.ev)
+		if v != tc.wantVerb || o != tc.wantObj {
+			t.Errorf("parseToolStep(%+v) = (%q, %q), want (%q, %q)", tc.ev, v, o, tc.wantVerb, tc.wantObj)
+		}
+	}
+
+	// Note summarization edge cases: singular total, non-numeric, mismatched units, empty unit.
+	if s := summarizeNotes([]string{"1 row", "0 rows"}, 2); s != "1 row" {
+		t.Fatalf("summarizeNotes singular = %q", s)
+	}
+	for _, notes := range [][]string{
+		{"bad", "10 rows"},
+		{"x rows", "10 rows"},
+		{"10 ", "5 "},
+		{"10 rows", "5 lines"},
+	} {
+		if s := summarizeNotes(notes, len(notes)); s != "" {
+			t.Errorf("summarizeNotes(%v) = %q, want empty", notes, s)
+		}
+	}
 }

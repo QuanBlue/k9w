@@ -278,10 +278,20 @@ func TestNoticesRightPersonRightBotAndAlertsSwitchIndependent(t *testing.T) {
 	if m.ParseMode != "HTML" || !m.DisablePreview || m.HasButtons {
 		t.Fatalf("unexpected send options: %+v", m)
 	}
-	for _, want := range []string{"Sign-in from a new browser", "alice", "2026-07-01 12:00:00 UTC", "203.0.113.10", "Chrome on Linux", "Not you? Open k9w &gt; Profile &gt; Security"} {
+	for _, want := range []string{
+		"🔐 <b>Sign-in from a new browser</b>",
+		"<b>Account:</b> <code>alice</code>",
+		"<b>When:</b> 1 Jul 2026, 12:00 UTC",
+		"<b>IP:</b> <code>203.0.113.10</code>",
+		"<b>Browser:</b> Chrome on Linux",
+		"Not you? Open k9w &gt; Profile &gt; Security",
+	} {
 		if !strings.Contains(m.Text, want) {
 			t.Fatalf("notice missing %q:\n%s", want, m.Text)
 		}
+	}
+	if strings.Contains(m.Text, "<code>1 Jul") || strings.Contains(m.Text, "<code>Chrome on Linux</code>") {
+		t.Fatalf("time and browser should not be wrapped in <code>:\n%s", m.Text)
 	}
 	if strings.Contains(m.Text, "http://") || strings.Contains(m.Text, "https://") {
 		t.Fatalf("notice must contain no sign-in link:\n%s", m.Text)
@@ -490,7 +500,7 @@ func TestNoticesEscapingAndAdminRedaction(t *testing.T) {
 		At:      at,
 		IP:      `203.0.113.1<script>`,
 		Browser: "<script>alert(1)</script> & <b>Evil</b>\nInjected: line",
-	})
+	}, time.UTC, "", "")
 	for _, forbidden := range []string{"<script>", "<b>Evil</b>", "<b>&", "\nInjected:"} {
 		if strings.Contains(msg, forbidden) {
 			t.Fatalf("unescaped hostile text %q in:\n%s", forbidden, msg)
@@ -510,7 +520,7 @@ func TestNoticesEscapingAndAdminRedaction(t *testing.T) {
 		Actor:   `root<img src=x>`,
 		IP:      "198.51.100.99",
 		Browser: "SecretAdminBrowser",
-	})
+	}, time.UTC, "", "")
 	if !strings.Contains(adminMsg, "root&lt;img src=x&gt;") {
 		t.Fatalf("missing escaped admin actor:\n%s", adminMsg)
 	}
@@ -622,5 +632,86 @@ func TestNoticesOneAccountCannotStarveOthers(t *testing.T) {
 	s.processNotice(ctx, noticeJob{notice: AccountNotice{User: "alice", Kind: NoticePasswordChanged, At: clk.now()}})
 	if got := len(tg.messages()); got != noticeMaxOffPerHour+1 {
 		t.Fatalf("a normal notice was stopped: %d messages", got)
+	}
+}
+
+func TestNoticesTimezoneAndLinks(t *testing.T) {
+	ctx := t.Context()
+	tzByUser := map[string]string{
+		"alice": "Asia/Ho_Chi_Minh",
+		"bob":   "America/New_York",
+	}
+	s, tg, _, clk, _ := newNoticeTestEnv(t, func(o *Options) {
+		o.PublicURL = "https://k9w.example.com/"
+		o.UserTimezone = func(_ context.Context, user string) string {
+			return tzByUser[user]
+		}
+	})
+	clk.t = time.Date(2026, 12, 12, 3, 47, 24, 0, time.UTC)
+	_ = s.SetToken(ctx, clusters.DefaultID, testToken, "root")
+	pAlice := pairAccountOnBot(t, s, "alice", "uid-alice-1", 700, tokenHash(testToken))
+	pairAccountOnBot(t, s, "bob", "uid-bob-1", 800, tokenHash(testToken))
+
+	// 1. Unpair notice in Asia/Ho_Chi_Minh (+07 -> UTC+07), copyable identifiers in <code>, linked "Not you?".
+	s.processNotice(ctx, noticeJob{
+		notice:  AccountNotice{User: "alice", Kind: NoticeTelegramUnpaired, At: clk.now(), IP: "172.22.1.1", Browser: "Chrome on Windows"},
+		pairing: &pAlice,
+	})
+	m := tg.messages()[0]
+	wantUnpair := strings.Join([]string{
+		"🔓 <b>Telegram account unpaired</b>",
+		"",
+		"<b>Account:</b> <code>alice</code>",
+		"<b>When:</b> 12 Dec 2026, 10:47 UTC+07",
+		"<b>IP:</b> <code>172.22.1.1</code>",
+		"<b>Browser:</b> Chrome on Windows",
+		"",
+		`Not you? <a href="https://k9w.example.com/ns/_/k9w-profile/security">Open k9w &gt; Profile &gt; Security</a>`,
+	}, "\n")
+	if m.Text != wantUnpair || m.HasButtons {
+		t.Fatalf("unpair notice mismatch (HasButtons=%v):\n--- got ---\n%s\n--- want ---\n%s", m.HasButtons, m.Text, wantUnpair)
+	}
+
+	// 2. NoticeNoticesOff links both Profile > Telegram and Profile > Security, using bob's America/New_York zone.
+	s.processNotice(ctx, noticeJob{
+		notice:      AccountNotice{User: "bob", Kind: NoticeNoticesOff, At: clk.now(), IP: "198.51.100.7", Browser: "Firefox on Linux"},
+		bypassMute:  true,
+		bypassLimit: true,
+	})
+	mOff := tg.messages()[1]
+	for _, want := range []string{
+		"<b>When:</b> 11 Dec 2026, 22:47 EST",
+		`<a href="https://k9w.example.com/ns/_/k9w-profile/telegram">k9w &gt; Profile &gt; Telegram</a>`,
+		`Not you? <a href="https://k9w.example.com/ns/_/k9w-profile/security">Open k9w &gt; Profile &gt; Security</a>`,
+	} {
+		if !strings.Contains(mOff.Text, want) {
+			t.Fatalf("notices-off missing %q:\n%s", want, mOff.Text)
+		}
+	}
+
+	// 3. Test notice uses account's timezone too.
+	if _, err := s.SendTestNotice(ctx, "alice", "uid-alice-1"); err != nil {
+		t.Fatalf("SendTestNotice: %v", err)
+	}
+	mTest := tg.messages()[2]
+	if !strings.Contains(mTest.Text, "<b>Account:</b> <code>alice</code>") || !strings.Contains(mTest.Text, "<b>When:</b> 12 Dec 2026, 10:47 UTC+07") {
+		t.Fatalf("test notice: %s", mTest.Text)
+	}
+
+	// 4. Fallback to UTC for "browser", "local", empty, invalid timezone, and nil location.
+	for _, badTZ := range []string{"", "browser", "Local", "Not/A_Zone"} {
+		tzByUser["alice"] = badTZ
+		if loc := s.noticeLocation(ctx, "alice"); loc != time.UTC {
+			t.Errorf("noticeLocation(%q) = %v, want UTC", badTZ, loc)
+		}
+	}
+	if got := formatNoticeTime(clk.now(), nil); got != "12 Dec 2026, 03:47 UTC" {
+		t.Fatalf("formatNoticeTime(nil) = %q", got)
+	}
+
+	// 5. Summary notice links to Profile > Security when PublicURL is set (including localhost/IP hosts).
+	sum := formatSummaryNotice("alice", clk.now(), time.UTC, "http://127.0.0.1:8080/ns/_/k9w-profile/security")
+	if !strings.Contains(sum, `Not you? <a href="http://127.0.0.1:8080/ns/_/k9w-profile/security">Open k9w &gt; Profile &gt; Security</a>`) {
+		t.Fatalf("summary notice missing link:\n%s", sum)
 	}
 }

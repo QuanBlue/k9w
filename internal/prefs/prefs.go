@@ -43,6 +43,9 @@ const keyPrefix = "u-"
 // KeyAILanguage is the synced preference for the AI assistant's answer language.
 const KeyAILanguage = "k9w.ai.language"
 
+// KeyTimezone is the synced preference for the account's display timezone.
+const KeyTimezone = "k9w.timezone"
+
 // ErrInvalid: an unknown key, a value that does not check, or more than
 // MaxBytes. The concrete error says which.
 var ErrInvalid = errors.New("prefs: invalid preferences")

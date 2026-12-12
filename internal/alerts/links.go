@@ -66,6 +66,13 @@ func alertPath(kind string, items []alertItem) string {
 	return p
 }
 
+// Canonical cluster-independent k9w web routes (web/src/profile.ts, admin.ts).
+const (
+	pathProfileTelegram = "ns/_/k9w-profile/telegram"
+	pathProfileSecurity = "ns/_/k9w-profile/security"
+	pathAdminClusters   = "ns/_/admin/clusters"
+)
+
 // pageFor is the address of a page of cluster; the start page when path is "".
 func (s *Service) pageFor(cluster, path string) string {
 	u := s.linkFor(cluster)
@@ -73,4 +80,21 @@ func (s *Service) pageFor(cluster, path string) string {
 		return u
 	}
 	return strings.TrimRight(u, "/") + "/" + path
+}
+
+// appPageURL builds an absolute k9w URL for a cluster-independent page (such as
+// Profile > Telegram or Profile > Security). buttonOK reports whether Telegram
+// accepts the host in an inline keyboard URL button; when false, the returned
+// href is still valid for an <a href> link inside the message text.
+func (s *Service) appPageURL(path string) (href string, buttonOK bool) {
+	base := s.baseURL()
+	if base == "" {
+		return "", false
+	}
+	if p := strings.TrimLeft(path, "/"); p != "" {
+		href = base + "/" + p
+	} else {
+		href = base
+	}
+	return href, s.link() != ""
 }

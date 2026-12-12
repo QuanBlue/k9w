@@ -1117,3 +1117,112 @@ func TestPairingOfAnotherAccountOfTheSameName(t *testing.T) {
 		t.Fatal("a pairing must belong to exactly the account that made it")
 	}
 }
+
+func TestGroupQuestionLanguageUserForPairedAndUnpaired(t *testing.T) {
+	e, _ := newBotPrivateEnv(t, nil)
+	e.linkGroup(t)
+	pairAccount(t, e, "alice", "uid-alice", 700)
+
+	// 1. Paired Telegram user asking in a group sets Question.LanguageUser to their k9w account.
+	e.deliver(t, update(groupID, 700, "/ask why is api crashing?"))
+	if len(e.ai.questions) != 1 || e.ai.questions[0].LanguageUser != "alice" || e.ai.questions[0].PrivateUser != nil {
+		t.Fatalf("paired group question: got=%+v, want LanguageUser=alice and PrivateUser=nil", e.ai.questions)
+	}
+
+	// 2. Unpaired Telegram user asking in a group leaves Question.LanguageUser empty.
+	e.deliver(t, update(groupID, 701, "/ask why is api crashing?"))
+	if len(e.ai.questions) != 2 || e.ai.questions[1].LanguageUser != "" || e.ai.questions[1].PrivateUser != nil {
+		t.Fatalf("unpaired group question: got=%+v, want empty LanguageUser", e.ai.questions[1])
+	}
+
+	// 3. "Ask AI" alert button clicked by paired vs unpaired user sets LanguageUser the same way.
+	_ = mutate(t.Context(), e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		rt.Deliveries = append(rt.Deliveries, Delivery{ID: "d-lang", Kind: KindCrashLoop, Items: []string{"default/api"}})
+		return nil
+	})
+	e.deliver(t, tgUpdate{UpdateID: 910, Callback: &tgCallback{
+		ID: "cb-paired", From: tgUser{ID: 700, FirstName: "Alice"},
+		Message: &tgMessage{MessageID: 50, Chat: tgChat{ID: groupID, Type: "supergroup"}},
+		Data:    "ask:d-lang",
+	}})
+	e.deliver(t, tgUpdate{UpdateID: 911, Callback: &tgCallback{
+		ID: "cb-unpaired", From: tgUser{ID: 701, FirstName: "Bob"},
+		Message: &tgMessage{MessageID: 50, Chat: tgChat{ID: groupID, Type: "supergroup"}},
+		Data:    "ask:d-lang",
+	}})
+	if len(e.ai.questions) != 4 || e.ai.questions[2].LanguageUser != "alice" || e.ai.questions[3].LanguageUser != "" {
+		t.Fatalf("callback LanguageUser: paired=%q unpaired=%q", e.ai.questions[2].LanguageUser, e.ai.questions[3].LanguageUser)
+	}
+}
+
+func TestPairStepsAndK9wLinksAndFallback(t *testing.T) {
+	// 1. FQDN PublicURL -> inline URL button "Open k9w Telegram settings" to Profile > Telegram, clean text steps.
+	e, fa := newBotPrivateEnv(t, func(o *Options) { o.PublicURL = "https://k9w.example.com/" })
+	e.deliver(t, privateUpdate(700, "/start"))
+	m := last(t, e)
+	if !strings.Contains(m.Text, "Pair your Telegram account with k9w") || strings.Contains(m.Text, "<a href=") {
+		t.Fatalf("FQDN /start text should stay clean without duplicate inline href:\n%s", m.Text)
+	}
+	if len(m.Buttons) != 1 || m.Buttons[0].Text != "Open k9w Telegram settings" || m.Buttons[0].URL != "https://k9w.example.com/ns/_/k9w-profile/telegram" {
+		t.Fatalf("FQDN /start button: %+v", m.Buttons)
+	}
+
+	// Claimed pair code and invalid pair code also get the Telegram settings button.
+	code, _, err := e.s.StartPairing(t.Context(), "alice", "uid-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.deliver(t, privateUpdate(700, "/pair "+code))
+	mClaim := last(t, e)
+	if !strings.Contains(mClaim.Text, "Code accepted") || len(mClaim.Buttons) != 1 || mClaim.Buttons[0].URL != "https://k9w.example.com/ns/_/k9w-profile/telegram" {
+		t.Fatalf("claimed /pair button: %+v", mClaim)
+	}
+	e.deliver(t, privateUpdate(701, "/pair WRON-GCOD-E123"))
+	mBad := last(t, e)
+	if !strings.Contains(mBad.Text, "Invalid pairing code") || len(mBad.Buttons) != 1 || mBad.Buttons[0].URL != "https://k9w.example.com/ns/_/k9w-profile/telegram" {
+		t.Fatalf("invalid /pair button: %+v", mBad)
+	}
+
+	// Paired account without TOTP gets Security settings button.
+	if _, err := e.s.ConfirmPairing(t.Context(), "alice", "uid-alice", 700); err != nil {
+		t.Fatal(err)
+	}
+	fa.mu.Lock()
+	a := fa.accounts["alice"]
+	a.TOTPEnabled = false
+	fa.accounts["alice"] = a
+	fa.mu.Unlock()
+	e.deliver(t, privateUpdate(700, "check pods"))
+	mNoTOTP := last(t, e)
+	if mNoTOTP.Text != noTOTPHTML || len(mNoTOTP.Buttons) != 1 || mNoTOTP.Buttons[0].Text != "Open k9w Security settings" || mNoTOTP.Buttons[0].URL != "https://k9w.example.com/ns/_/k9w-profile/security" {
+		t.Fatalf("no-TOTP security button: %+v", mNoTOTP)
+	}
+
+	// 2. Localhost and bare IP hosts -> Telegram rejects URL buttons, so fall back to plain <a href> in text.
+	for _, hostURL := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://192.168.1.5:8080", "http://[::1]:8080"} {
+		eLocal, _ := newBotPrivateEnv(t, func(o *Options) { o.PublicURL = hostURL })
+		if eLocal.s.link() != "" {
+			t.Errorf("link() should reject button URL for %q, got %q", hostURL, eLocal.s.link())
+		}
+		eLocal.deliver(t, privateUpdate(700, "/start"))
+		ml := last(t, eLocal)
+		wantHref := `<a href="` + hostURL + `/ns/_/k9w-profile/telegram"><b>Telegram</b> in k9w</a>`
+		if len(ml.Buttons) != 0 || !strings.Contains(ml.Text, wantHref) {
+			t.Errorf("%s /start fallback: buttons=%+v text=%s", hostURL, ml.Buttons, ml.Text)
+		}
+		// replyWithLink also falls back to <a href> when button would be rejected.
+		eLocal.deliver(t, privateUpdate(700, "/pair WRON-GCOD-E123"))
+		mlBad := last(t, eLocal)
+		if len(mlBad.Buttons) != 0 || !strings.Contains(mlBad.Text, `<a href="`+hostURL+`/ns/_/k9w-profile/telegram">Open k9w Telegram settings</a>`) {
+			t.Errorf("%s replyWithLink fallback: buttons=%+v text=%s", hostURL, mlBad.Buttons, mlBad.Text)
+		}
+	}
+
+	// 3. Empty PublicURL -> no button, no <a href>.
+	eEmpty, _ := newBotPrivateEnv(t, func(o *Options) { o.PublicURL = "" })
+	eEmpty.deliver(t, privateUpdate(700, "/start"))
+	me := last(t, eEmpty)
+	if len(me.Buttons) != 0 || strings.Contains(me.Text, "<a href=") {
+		t.Fatalf("empty PublicURL /start should have no links/buttons: %+v", me)
+	}
+}

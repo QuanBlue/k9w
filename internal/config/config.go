@@ -45,6 +45,9 @@ type Features struct {
 	// off by default; this is the default of the switch in Admin > Clusters, which
 	// overrides it at runtime (--rightsizing, rightsizing.enabled).
 	RightSizing bool `json:"rightsizing"`
+	// Debug allows ephemeral and copy-pod debug containers (--feature-debug);
+	// also needs Exec. Serialized in /api/me via the structured debug object.
+	Debug bool `json:"-"`
 }
 
 // DefaultFeatures returns the safe defaults from spec section 10.
@@ -184,6 +187,8 @@ type Config struct {
 	VolumeStats VolumeStats
 	// RightSizing is the sampling of the right-sizing view.
 	RightSizing RightSizing
+	// Debug configures debug containers (ephemeral, copy pod, node).
+	Debug Debug
 
 	// Alerts sends alerts to a Telegram group (--alerts).
 	Alerts Alerts
@@ -387,6 +392,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	dbg, dbgImagesRaw, err := debugFlags(fs, getenv, &f.Debug)
+	if err != nil {
+		return nil, err
+	}
 	al, err := alertsFlags(fs, getenv)
 	if err != nil {
 		return nil, err
@@ -518,6 +527,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		HistoryMaxVersions:    historyVersions,
 		VolumeStats:           *vs,
 		RightSizing:           *rs,
+		Debug:                 *dbg,
 		Alerts:                *al,
 		ObjectBackup:          *ob,
 		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
@@ -568,6 +578,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if c.Groups, err = ParseGroups(*groups); err != nil {
 		return nil, fmt.Errorf("--groups: %w", err)
+	}
+	if c.Debug.Images, err = ParseDebugImages(*dbgImagesRaw); err != nil {
+		return nil, fmt.Errorf("--debug-images: %w", err)
 	}
 	if *pfOrigin != "" {
 		if c.PortForwardOrigin, err = ParsePortForwardOrigin(*pfOrigin); err != nil {
@@ -735,6 +748,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.RightSizing.validate(c.Features.RightSizing); err != nil {
+		return err
+	}
+	if err := c.Debug.validate(); err != nil {
 		return err
 	}
 	if err := c.Alerts.validate(c.Mode); err != nil {
@@ -906,6 +922,9 @@ func (f Features) Risky() []string {
 	}
 	if f.AI {
 		on = append(on, "AI assistant (--feature-ai): sends cluster data to a model provider")
+	}
+	if f.Debug {
+		on = append(on, "debug containers (--feature-debug)")
 	}
 	return on
 }

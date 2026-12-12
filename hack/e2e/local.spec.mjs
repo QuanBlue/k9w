@@ -2944,6 +2944,8 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([
       "SWITCH & BOT",
       "TELEGRAM GROUP",
+      "MATTERMOST-COMPATIBLE",
+      "DELIVERY",
       "RULES (0 OPEN)",
       "LIMITS",
       "ASSISTANT IN THE GROUP",

@@ -944,3 +944,33 @@ into a JSON array of {"image":...,"description":...} for K9W_DEBUG_IMAGES.
 {{- end -}}
 {{- toJson $out -}}
 {{- end -}}
+
+{{/*
+Normalises debug.clusters (map keyed by cluster id -> {enabled, node: {enabled, namespace}})
+into a compact JSON object for K9W_DEBUG_CLUSTERS. Empty when debug.clusters is empty.
+*/}}
+{{- define "k9w.debugClusters" -}}
+{{- $raw := . | default dict -}}
+{{- $out := dict -}}
+{{- range $id := (keys $raw | sortAlpha) -}}
+{{- $entry := index $raw $id | default dict -}}
+{{- $c := dict -}}
+{{- if hasKey $entry "enabled" -}}
+{{- $_ := set $c "enabled" (eq (toString $entry.enabled) "true") -}}
+{{- end -}}
+{{- if and (hasKey $entry "node") (kindIs "map" $entry.node) -}}
+{{- $n := dict -}}
+{{- if hasKey $entry.node "enabled" -}}
+{{- $_ := set $n "enabled" (eq (toString $entry.node.enabled) "true") -}}
+{{- end -}}
+{{- if and (hasKey $entry.node "namespace") (ne (trim (toString $entry.node.namespace)) "") -}}
+{{- $_ := set $n "namespace" (trim (toString $entry.node.namespace)) -}}
+{{- end -}}
+{{- if gt (len $n) 0 -}}
+{{- $_ := set $c "node" $n -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $out (toString $id) $c -}}
+{{- end -}}
+{{- if gt (len $out) 0 -}}{{- toJson $out -}}{{- end -}}
+{{- end -}}

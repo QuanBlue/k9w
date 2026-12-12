@@ -201,11 +201,32 @@
         },
         "sysadminProfile": {"type": "boolean"},
         "node": {
+          "description": "Deployment defaults for node debug on the primary cluster (default). Per-cluster console overrides in Admin > Clusters > Edit > Debug win at runtime.",
           "type": ["object", "null"],
           "additionalProperties": false,
           "properties": {
             "enabled": {"type": "boolean"},
             "namespace": {"$ref": "#/definitions/namespace"}
+          }
+        },
+        "clusters": {
+          "description": "Per-cluster debug container defaults by cluster id (default for primary, or remote cluster id). Console overrides in Admin > Clusters > Edit > Debug win per cluster.",
+          "type": ["object", "null"],
+          "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {"type": "boolean"},
+              "node": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {"type": "boolean"},
+                  "namespace": {"$ref": "#/definitions/namespace"}
+                }
+              }
+            }
           }
         },
         "podTTL": {"$ref": "#/definitions/duration"},

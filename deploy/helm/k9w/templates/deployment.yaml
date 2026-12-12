@@ -272,6 +272,11 @@ spec:
             - name: K9W_DEBUG_NODE_NAMESPACE
               value: {{ . | quote }}
             {{- end }}
+            {{- $dbgClusters := include "k9w.debugClusters" ($dbg.clusters | default dict) }}
+            {{- if $dbgClusters }}
+            - name: K9W_DEBUG_CLUSTERS
+              value: {{ $dbgClusters | quote }}
+            {{- end }}
             {{- with $dbg.podTTL }}
             - name: K9W_DEBUG_POD_TTL
               value: {{ . | quote }}

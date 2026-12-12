@@ -50,9 +50,25 @@ debug:
     - image: alpine:3.21
       description: apk package manager
   sysadminProfile: false
+  # Deployment defaults for node debug on the primary cluster ("default").
+  # Per-cluster switches (for primary and remote clusters) are edited in
+  # Admin > Clusters > Edit > Debug (console values win over deployment defaults).
   node:
-    enabled: false      # admin / cluster-admin only; also needs features.debug and features.exec
-    namespace: default
+    enabled: false      # primary cluster default; admin / cluster-admin only; needs features.exec, features.debug, and cluster debug on
+    namespace: default  # primary cluster default namespace for node debug pods
+  # Optional per-cluster debug defaults by cluster id (`default` for primary, or remote cluster id).
+  # Console overrides in Admin > Clusters > Edit > Debug win per cluster.
+  clusters: {}
+  #   default:
+  #     enabled: true
+  #     node:
+  #       enabled: true
+  #       namespace: ops-debug
+  #   prod:
+  #     enabled: true
+  #     node:
+  #       enabled: false
+  #       namespace: default
   podTTL: 1h
   # Optional sweeper: every 10 min k9w's own ServiceAccount deletes finished or
   # expired (> 2x podTTL) pods carrying both k9w.io/debug and

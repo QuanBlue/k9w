@@ -1068,6 +1068,7 @@ good clusters-older-values "${url[@]}" --set clusters=null
 ! grep -q 'pods/ephemeralcontainers' "$out/defaults.yaml" || { echo "FAIL  defaults: pods/ephemeralcontainers granted when features.debug is off"; fail=1; }
 ! grep -q 'debug-sweeper' "$out/defaults.yaml" || { echo "FAIL  defaults: debug-sweeper ClusterRole rendered when off"; fail=1; }
 ! grep -q 'K9W_FEATURE_DEBUG' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_FEATURE_DEBUG set when off"; fail=1; }
+! grep -q 'K9W_DEBUG_CLUSTERS' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_DEBUG_CLUSTERS set when empty"; fail=1; }
 ! grep -q 'K9W_DEBUG_SWEEPER' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_DEBUG_SWEEPER set when off"; fail=1; }
 grep -A1 'name: K9W_DEBUG_IMAGES$' "$out/defaults.yaml" | grep -q 'basic shell tools' || { echo "FAIL  defaults: K9W_DEBUG_IMAGES missing default description"; fail=1; }
 grep -A1 'name: K9W_DEBUG_IMAGES$' "$out/defaults.yaml" | grep -q 'network troubleshooting' || { echo "FAIL  defaults: K9W_DEBUG_IMAGES missing netshoot description"; fail=1; }
@@ -1097,6 +1098,14 @@ f="$out/debug-structured-images.yaml"
 grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'value: "\[{\\"description\\":\\"network tools\\",\\"image\\":\\"registry.internal/net:v1\\"},{\\"description\\":\\"\\",\\"image\\":\\"busybox:1.36\\"}\]"' || { echo "FAIL  debug-structured-images: K9W_DEBUG_IMAGES mismatch"; fail=1; }
 good debug-empty-images "${url[@]}" --set features.exec=true --set features.debug=true --set-json 'debug.images=[]'
 grep -A1 'name: K9W_DEBUG_IMAGES$' "$out/debug-empty-images.yaml" | grep -q 'value: "\[\]"' || { echo "FAIL  debug-empty-images: K9W_DEBUG_IMAGES not []"; fail=1; }
+good debug-clusters "${url[@]}" --set features.exec=true --set features.debug=true \
+  --set debug.clusters.default.enabled=true \
+  --set debug.clusters.default.node.enabled=true \
+  --set debug.clusters.default.node.namespace=ops-debug \
+  --set debug.clusters.prod.enabled=true \
+  --set debug.clusters.prod.node.enabled=false
+f="$out/debug-clusters.yaml"
+grep -A1 'name: K9W_DEBUG_CLUSTERS$' "$f" | grep -q 'value: "{\\"default\\":{\\"enabled\\":true,\\"node\\":{\\"enabled\\":true,\\"namespace\\":\\"ops-debug\\"}},\\"prod\\":{\\"enabled\\":true,\\"node\\":{\\"enabled\\":false}}}"' || { echo "FAIL  debug-clusters: K9W_DEBUG_CLUSTERS mismatch"; fail=1; }
 good debug-older-values "${url[@]}" --set debug=null
 
 echo "== refuse"
@@ -1154,6 +1163,9 @@ bad debug-image-pull-secret "additional properties" "${url[@]}" --set 'debug.ima
 bad debug-image-missing-ref "images" "${url[@]}" --set 'debug.images[0].description=tools'
 bad debug-image-long-desc "images" "${url[@]}" --set 'debug.images[0].image=busybox:1.36' --set "debug.images[0].description=$(printf 'a%.0s' {1..81})"
 bad debug-image-dup "duplicate image" "${url[@]}" --set 'debug.images={busybox:1.36,busybox:1.36}'
+bad debug-clusters-bad-id "invalid propertyName" "${url[@]}" --set 'debug.clusters.Bad_ID.enabled=true'
+bad debug-clusters-bad-ns "namespace" "${url[@]}" --set 'debug.clusters.prod.node.namespace=Bad_NS'
+bad debug-clusters-unknown-key "additional properties" "${url[@]}" --set 'debug.clusters.prod.extra=true'
 bad clusters-remote-default-id "/clusters/remote/0/id" "${url[@]}" --set 'clusters.remote[0].id=default' --set 'clusters.remote[0].existingSecret=s'
 bad clusters-remote-bad-id "/clusters/remote/0/id" "${url[@]}" --set 'clusters.remote[0].id=Prod' --set 'clusters.remote[0].existingSecret=s'
 bad clusters-remote-dup-id "duplicate cluster id" "${url[@]}" --set 'clusters.remote[0].id=prod' --set 'clusters.remote[0].existingSecret=s1' --set 'clusters.remote[1].id=prod' --set 'clusters.remote[1].existingSecret=s2'

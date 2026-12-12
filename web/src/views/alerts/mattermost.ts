@@ -1,0 +1,219 @@
+// Pure validation, URL derivation, and status formatting helpers for the
+// Mattermost-compatible alert channel (ADR 0026).
+
+import type {
+  AlertSettings,
+  DeliveryChannel,
+  MattermostConfigInput,
+  MattermostTestResult,
+  MattermostView,
+} from "./api";
+
+/** 26 lowercase letters or digits (Mattermost API v4 channel ID format). */
+export const CHANNEL_ID_RE = /^[a-z0-9]{26}$/;
+
+export const DELIVERY_OPTIONS: readonly { value: DeliveryChannel; label: string }[] = [
+  { value: "telegram", label: "Telegram" },
+  { value: "mattermost", label: "Mattermost-compatible" },
+  { value: "both", label: "Both" },
+];
+
+export const EMPTY_MATTERMOST: MattermostView = {
+  configured: false,
+  source: "",
+  apiUrl: "",
+  wsUrl: "",
+  channelId: "",
+  botName: "",
+  state: "off",
+  lastError: "",
+  lastErrorAt: "",
+  suspendedUntil: "",
+};
+
+export interface MattermostFieldErrors {
+  apiUrl?: string;
+  wsUrl?: string;
+  channelId?: string;
+  token?: string;
+}
+
+export interface MattermostStateDisplay {
+  badge: string;
+  level: "ok" | "off" | "err";
+  detail: string;
+}
+
+export type MattermostTestState =
+  | { state: "running" }
+  | { state: "ok"; text: string }
+  | { state: "err"; error: string };
+
+/** Effective alert delivery channel; absent defaults to "telegram". */
+export function effectiveDelivery(s?: Pick<AlertSettings, "delivery"> | null): DeliveryChannel {
+  const d = s?.delivery;
+  return d === "mattermost" || d === "both" ? d : "telegram";
+}
+
+export function deliveryLabel(d: DeliveryChannel): string {
+  if (d === "mattermost") return "Mattermost-compatible";
+  if (d === "both") return "Both";
+  return "Telegram";
+}
+
+/** Normalise an optional MattermostView from the API so every string field is safe to read. */
+export function normalizeMattermost(mm?: Partial<MattermostView> | null): MattermostView {
+  if (!mm) return EMPTY_MATTERMOST;
+  return {
+    configured: Boolean(mm.configured),
+    source: mm.source === "console" || mm.source === "file" ? mm.source : "",
+    apiUrl: mm.apiUrl ?? "",
+    wsUrl: mm.wsUrl ?? "",
+    channelId: mm.channelId ?? "",
+    botName: mm.botName ?? "",
+    state: mm.state ?? "off",
+    lastError: mm.lastError ?? "",
+    lastErrorAt: mm.lastErrorAt ?? "",
+    suspendedUntil: mm.suspendedUntil ?? "",
+  };
+}
+
+/** Validate REST base URL (http:// or https:// with a host and no whitespace). */
+export function validateApiUrl(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return "API URL is required";
+  if (/\s/.test(s)) return "API URL must not contain spaces";
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return "API URL must be a valid http:// or https:// URL";
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || !u.hostname) {
+    return "API URL must start with https:// or http://";
+  }
+  return null;
+}
+
+/** Validate optional WebSocket URL (empty or ws:// / wss:// with a host and no whitespace). */
+export function validateWsUrl(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (/\s/.test(s)) return "WebSocket URL must not contain spaces";
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return "WebSocket URL must be a valid ws:// or wss:// URL";
+  }
+  if ((u.protocol !== "wss:" && u.protocol !== "ws:") || !u.hostname) {
+    return "WebSocket URL must start with wss:// or ws://";
+  }
+  return null;
+}
+
+/** Validate 26-char lowercase alphanumeric Channel ID. */
+export function validateChannelId(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return "Channel ID is required";
+  if (!CHANNEL_ID_RE.test(s)) return "Channel ID must be 26 lowercase letters or digits";
+  return null;
+}
+
+/** Validate Mattermost-compatible configuration fields before PUT .../mattermost. */
+export function validateMattermostDraft(draft: MattermostConfigInput, configured: boolean): MattermostFieldErrors {
+  const errs: MattermostFieldErrors = {};
+  const apiErr = validateApiUrl(draft.apiUrl);
+  if (apiErr) errs.apiUrl = apiErr;
+  const wsErr = validateWsUrl(draft.wsUrl);
+  if (wsErr) errs.wsUrl = wsErr;
+  const chErr = validateChannelId(draft.channelId);
+  if (chErr) errs.channelId = chErr;
+  if (!configured && !draft.token.trim()) {
+    errs.token = "Bot token is required";
+  }
+  return errs;
+}
+
+/** Return the first validation error message, or null when all fields are valid. */
+export function firstMattermostError(errs: MattermostFieldErrors): string | null {
+  return errs.apiUrl ?? errs.wsUrl ?? errs.channelId ?? errs.token ?? null;
+}
+
+/** Validate inputs before POST .../mattermost/test. */
+export function validateMattermostTest(
+  draft: Pick<MattermostConfigInput, "apiUrl" | "channelId" | "token">,
+  configured: boolean,
+): string | null {
+  return (
+    validateApiUrl(draft.apiUrl) ??
+    validateChannelId(draft.channelId) ??
+    (!configured && !draft.token.trim() ? "Bot token is required" : null)
+  );
+}
+
+/** Derive default WebSocket URL from REST API URL: http(s) -> ws(s) + /api/v4/websocket. */
+export function deriveMattermostWsUrl(apiUrl: string): string {
+  if (validateApiUrl(apiUrl) !== null) return "";
+  const u = new URL(apiUrl.trim());
+  u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+  u.search = "";
+  u.hash = "";
+  const cleanPath = u.pathname.replace(/\/+$/, "");
+  u.pathname = cleanPath.endsWith("/api/v4/websocket") ? cleanPath : `${cleanPath}/api/v4/websocket`;
+  return u.toString();
+}
+
+/** Format runtime Mattermost-compatible state into a badge, severity level, and status line. */
+export function formatMattermostState(mm: MattermostView, formatTime: (s?: string) => string): MattermostStateDisplay {
+  switch (mm.state) {
+    case "ok":
+      return {
+        badge: "ok",
+        level: "ok",
+        detail: mm.botName ? `Connected · @${mm.botName}` : "Connected",
+      };
+    case "suspended":
+      return {
+        badge: "suspended",
+        level: "err",
+        detail: mm.suspendedUntil ? `Suspended until ${formatTime(mm.suspendedUntil)}` : "Suspended",
+      };
+    case "unauthorized":
+      return {
+        badge: "unauthorized",
+        level: "err",
+        detail: "Unauthorized: token rejected or bot disabled",
+      };
+    case "forbidden":
+      return {
+        badge: "forbidden",
+        level: "err",
+        detail: "Forbidden: missing capability",
+      };
+    case "error":
+      return {
+        badge: "error",
+        level: "err",
+        detail: mm.lastError ? `Error: ${mm.lastError}` : "Connection error",
+      };
+    case "off":
+    default:
+      return {
+        badge: "off",
+        level: "off",
+        detail: mm.configured ? "Off" : "Not configured",
+      };
+  }
+}
+
+/** Format the response of POST .../alerts/mattermost/test for display. */
+export function formatMattermostTestResult(res: MattermostTestResult): { state: "ok"; text: string } | { state: "err"; error: string } {
+  if (!res.ok) {
+    return { state: "err", error: res.error || "Mattermost-compatible test failed" };
+  }
+  const parts = ["ok"];
+  if (res.botName) parts.push(`@${res.botName.replace(/^@/, "")}`);
+  if (res.channelName) parts.push(`#${res.channelName.replace(/^#/, "")}`);
+  return { state: "ok", text: parts.join(" · ") };
+}

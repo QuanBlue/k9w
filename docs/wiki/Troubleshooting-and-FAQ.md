@@ -2,7 +2,7 @@
 
 > Common errors by area, and short answers to common questions.
 
-**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [AI assistant](#ai-assistant) · [FAQ](#faq)
+**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [AI assistant](#ai-assistant) · [Mattermost-compatible alerts](#mattermost-compatible-alerts) · [FAQ](#faq)
 
 > [!TIP]
 > Start with the pod log and the header diagnostic (<kbd>!</kbd>).
@@ -84,6 +84,17 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 - Not visible: it is off, or your group is not in `allowedGroups`.
 - Provider errors: run `kubectl -n k9w exec deploy/k9w -- k9w ai check` (file configuration), or use the check button in Admin > AI.
 - Cannot connect: check `networkPolicy.ai`, `ai.denyCidrs` and your proxy settings.
+
+## Mattermost-compatible alerts
+
+| Symptom / Status | Cause and fix |
+|---|---|
+| HTTP `401` / status `unauthorized` | The bot token is invalid, expired, or revoked. k9w stops retrying until a `k9w:super-admin` saves a new token in Admin > Clusters (`n`) or updates `alerts.mattermost.*` |
+| HTTP `403` | The bot is not a member of the configured Channel ID, lacks permission to post, or on a platform with bot capabilities/recipient lists is not allowed to message that channel or DM user |
+| HTTP `429` | Rate limit reached on the chat server or bot gateway. k9w backs off using `Retry-After`; lower traffic or adjust `alerts.mattermost.requestsPerMinute` / `postsPerMinute` / `editInterval` |
+| Status `suspended` | Three HTTP `429` responses within 5 minutes (or a gateway suspension response) paused this bot token for `alerts.mattermost.suspendDuration` (default `15m`) to avoid a hard gateway ban |
+| Test succeeds, but channel mentions or DMs do nothing | On platforms with a separate bot gateway (for REST) and chat server (for WebSocket), set **WebSocket URL** explicitly to `wss://chat.example.com/api/v4/websocket` instead of leaving it empty. Also check `networkPolicy.mattermost` egress and ensure you `@mention` the bot or reply to its post inside a configured channel (the bot is intentionally silent in unconfigured channels) |
+| Other users cannot DM the bot | Check whether the platform bot is **private** (owner-only DMs) or **public** with a recipient allowlist |
 
 ## FAQ
 

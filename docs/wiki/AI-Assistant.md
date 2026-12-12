@@ -2,7 +2,7 @@
 
 > Off by default. It investigates the cluster **with your own permissions**, **cannot write**, and proposes fixes that you confirm or reject.
 
-**On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Telegram group assistant](#telegram-group-assistant) · [Using it](#using-it)
+**On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Telegram group assistant](#telegram-group-assistant) · [Mattermost-compatible channel assistant](#mattermost-compatible-channel-assistant) · [Using it](#using-it)
 
 > [!WARNING]
 > **When it is on, cluster data you can read is sent to the model provider.** It has been tested only against scripted model servers.
@@ -113,6 +113,15 @@ When per-cluster Telegram alerts are enabled and a Telegram group is linked in A
 
 > [!WARNING]
 > Everyone in a linked Telegram group can ask questions and read answers, with or without a k9w account, and answers leave your network to Telegram. Restrict who can join the group and scope the group identity's namespaces accordingly.
+
+## Mattermost-compatible channel assistant
+
+When a cluster's **Mattermost-compatible** channel is configured in Admin > Clusters (`n`) (for Mattermost or a chat platform built on the Mattermost API v4), the same read-only assistant and private DM workflows are available there:
+
+- **How to ask in a configured channel:** `@mention` the bot (`@botname <question>`, `@botname ask [cluster] <question>`, `@botname help`, `@botname new [cluster]`) or reply directly in a bot thread (`root_id`). Plain channel chatter is ignored, and in any unconfigured channel the bot is completely silent (no replies, no deletes, even when `@mentioned`).
+- **Reply threads & Markdown, no buttons:** alerts and answers use Markdown and Mattermost reply threads; instead of interactive buttons, k9w includes links (`Open in k9w`, `Review in k9w`) and plain reply commands. Progress edits are throttled conservatively (`alerts.mattermost.editInterval`, default `10s`) to avoid bot-gateway rate-limit suspensions.
+- **Private DM, pairing & Secrets:** users pair in **Profile > Chat apps** (`:telegram`) by sending `pair <CODE>` in a DM to the bot and confirming in k9w (note: on platforms with private vs public bots, only the bot's owner can DM a private bot, and public bots may have a platform recipient list). Sending a 6-digit TOTP code in a DM unlocks a 30-minute private window for questions with your own permissions, change proposals reviewed in k9w, and `secret [cluster] <ns>/<name>`. **Secret values are never sent in a Mattermost-compatible channel or DM** — `secret` always returns a one-time 60-second `#tgsecret=` browser link only. Use `lock` or `unpair` in DM.
+- **Same scoping and audit:** channel questions run under the cluster's read-only group identity with the same namespace limits, redaction, security policy, and `telegram_question` (`channel=mattermost`) audit logging.
 
 ## Using it
 

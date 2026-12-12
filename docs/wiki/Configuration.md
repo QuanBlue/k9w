@@ -27,7 +27,7 @@ This page lists the settings people change most. The full lists are the [chart R
 | `features.portForward` | `false` | `--feature-port-forward` | Port forwarding; set `portForwardOrigin` to a separate host |
 | `ai.enabled` | `false` | `--feature-ai` | The AI assistant |
 | `rightsizing.enabled` | `false` | `--rightsizing` | Right-sizing and sizing report (default of the runtime switch in Admin > Clusters) |
-| `alerts.enabled` | `false` | `--alerts` | Primary cluster's default Telegram alerts switch, primary alert RBAC and Telegram egress |
+| `alerts.enabled` | `false` | `--alerts` | Primary cluster's default alerts switch (Telegram / Mattermost-compatible), primary alert RBAC and Telegram egress |
 | `timezone` | `""` | `--timezone` | Display IANA timezone across Statistics, Audit log, Alerts, History, Backup and Logs |
 
 A disabled feature is refused by the server, not only hidden.
@@ -119,6 +119,9 @@ Configured independently per cluster in Admin > Clusters (`n`).
 | `alerts.telegram.token`, `tokens`, `existingTokensSecret` | `""` / `{}` | `--alerts-telegram-tokens-dir` | Per-cluster Telegram bot tokens mounted at `/etc/k9w/alerts/tokens/<cluster id>` (stored in `<fullname>-alerts-tokens` or `existingTokensSecret`) |
 | `alerts.telegram.existingSecret` | `""` | `--alerts-telegram-token-file` | Legacy Secret in the release namespace for the primary cluster's bot token (wins over the tokens dir and console token; key `alerts.telegram.tokenKey`, default `token`) |
 | `alerts.telegram.pollTimeout` | `30s` | `--alerts-telegram-poll-timeout` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
+| `alerts.mattermost.tokens`, `existingTokensSecret` | `{}` / `""` | `--alerts-mattermost-tokens-dir` | Per-cluster Mattermost-compatible bot tokens mounted at `/etc/k9w/alerts/mm-tokens/<cluster id>` (stored in `<fullname>-alerts-mm-tokens` or `existingTokensSecret`) |
+| `alerts.mattermost.requestsPerMinute`, `burst`, `postsPerMinute` | `60` / `10` / `20` | `--alerts-mattermost-requests-per-minute`, `--alerts-mattermost-burst`, `--alerts-mattermost-posts-per-minute` | Conservative per-bot-token REST and post rate limits for Mattermost-compatible servers and gateways |
+| `alerts.mattermost.editInterval`, `suspendDuration` | `10s` / `15m` | `--alerts-mattermost-edit-interval`, `--alerts-mattermost-suspend-duration` | Minimum interval between progress edits (`1s`–`5m`) and pause after 3× HTTP 429 in 5m or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` | `20` | `--alerts-questions-per-hour` | Group assistant limit per hour (`1` to `1000`) |
 | `alerts.rateLimit.questionsPerUserPerMinute` | `5` | `--alerts-questions-per-user-minute` | Group assistant limit per Telegram user per minute (`1` to `100`) |
 | `alerts.publicURL` | `""` | `--alerts-public-url` | Base URL for links in Telegram messages (empty: `externalURL`) |
@@ -141,6 +144,7 @@ By default (`networkPolicy.enabled: true`), the chart restricts egress ports onl
 |---|---|---|
 | `networkPolicy.metrics` | `enabled: false`, `ports: [9090, 8428]` | Egress to metrics sources set in the console. The ports of `metrics.clusters` URLs are open by themselves, except with `strict`, which requires this rule and its `to` |
 | `networkPolicy.telegram` | `enabled: true`, `ports: [443]` | Egress to `api.telegram.org` (with `alerts.enabled`; `strict` requires `to`) |
+| `networkPolicy.mattermost` | `enabled: false`, `ports: [443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is set, or `alerts.mattermost` tokens are set; `strict` requires `to`) |
 | `networkPolicy.egressToClusters` | `[]` | Egress CIDRs and ports for remote Kubernetes API servers |
 | `networkPolicy.ai`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers (the ports in `ai.config` are open by themselves, except with `strict`) and audit webhooks (per-cluster metrics sources use `networkPolicy.metrics`) |
 
@@ -197,7 +201,7 @@ Most flags have a `K9W_*` environment variable; flags win.
 - `K9W_AI_CONFIG`
 - `K9W_HISTORY`, `K9W_HISTORY_RETENTION_DAYS`, `K9W_HISTORY_MAX_VERSIONS`
 - `K9W_RIGHTSIZING`, `K9W_RIGHTSIZING_SAMPLE_INTERVAL`, `K9W_RIGHTSIZING_RETENTION_DAYS`
-- `K9W_ALERTS`, `K9W_ALERTS_TELEGRAM_TOKEN_FILE`, `K9W_ALERTS_TELEGRAM_POLL_TIMEOUT`, `K9W_ALERTS_PUBLIC_URL`, `K9W_ALERTS_QUESTIONS_PER_HOUR`, `K9W_ALERTS_QUESTIONS_PER_USER_MINUTE`
+- `K9W_ALERTS`, `K9W_ALERTS_TELEGRAM_TOKEN_FILE`, `K9W_ALERTS_TELEGRAM_POLL_TIMEOUT`, `K9W_ALERTS_MATTERMOST_TOKENS_DIR`, `K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE`, `K9W_ALERTS_MATTERMOST_BURST`, `K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE`, `K9W_ALERTS_MATTERMOST_EDIT_INTERVAL`, `K9W_ALERTS_MATTERMOST_SUSPEND_DURATION`, `K9W_ALERTS_PUBLIC_URL`, `K9W_ALERTS_QUESTIONS_PER_HOUR`, `K9W_ALERTS_QUESTIONS_PER_USER_MINUTE`
 - `K9W_TRUSTED_PROXIES`
 
 </details>

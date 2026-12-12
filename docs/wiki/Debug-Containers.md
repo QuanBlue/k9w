@@ -90,7 +90,7 @@ Effective rules for cluster **X**:
 | Ephemeral + Copy pod on **X** | `feature-exec` ∧ `feature-debug` ∧ cluster **X** Debug containers on (plus Kubernetes RBAC) |
 | Node debug on **X** | Pod debug on **X** ∧ cluster **X** Node debug on ∧ `k9w:admin` or `cluster-admin` of **X** |
 
-Newly added clusters default to both switches off and namespace `default`. Turning off global `feature-debug` or a cluster's switch immediately tears down active debug sessions on the affected cluster(s).
+On the primary cluster (`default`) Debug containers is on by default, so turning on `feature-debug` (Helm `features.debug: true`) is enough there; Node debug stays off until you enable it. Newly added clusters default to both switches off and namespace `default`. Turning off global `feature-debug` or a cluster's switch immediately tears down active debug sessions on the affected cluster(s).
 
 ### Readiness test checks
 
@@ -112,11 +112,11 @@ Four global settings live under **Admin > Server** (section **Debug**, group `de
 | Global | `debug-sysadmin-profile` | `--debug-sysadmin-profile` / `K9W_DEBUG_SYSADMIN_PROFILE` | `debug.sysadminProfile` | `false` |
 | Global | `debug-pod-ttl` | `--debug-pod-ttl` / `K9W_DEBUG_POD_TTL` | `debug.podTTL` | `1h` (`5m`–`24h`) |
 | Global (read-only) | Sweeper block in Admin > Server > Debug | `--debug-sweeper` / `K9W_DEBUG_SWEEPER` | `debug.sweeper.enabled` | `false` |
-| Per cluster | Admin > Clusters > Edit > Debug | `--debug-clusters` / `K9W_DEBUG_CLUSTERS` | `debug.clusters.<id>` | `{enabled: false, node: {enabled: false, namespace: "default"}}` |
-| Primary default | *(migrated to per-cluster)* | `--debug-node-enabled` / `K9W_DEBUG_NODE_ENABLED` | `debug.node.enabled` | `false` (primary cluster `default`) |
-| Primary default | *(migrated to per-cluster)* | `--debug-node-namespace` / `K9W_DEBUG_NODE_NAMESPACE` | `debug.node.namespace` | `default` (primary cluster `default`) |
+| Per cluster | Admin > Clusters > Edit > Debug | `--debug-clusters` / `K9W_DEBUG_CLUSTERS` | `debug.clusters.<id>` | `{enabled: true, node: {enabled: false, namespace: "default"}}` for the primary cluster, `{enabled: false, node: {enabled: false, namespace: "default"}}` for added clusters |
+| Primary default | Admin > Clusters > Edit > Debug (cluster `default`) | `--debug-node-enabled` / `K9W_DEBUG_NODE_ENABLED` | `debug.node.enabled` | `false` (primary cluster `default`) |
+| Primary default | Admin > Clusters > Edit > Debug (cluster `default`) | `--debug-node-namespace` / `K9W_DEBUG_NODE_NAMESPACE` | `debug.node.namespace` | `default` (primary cluster `default`) |
 
-Upgrading from an earlier release that stored global `debug-node-enabled` or `debug-node-namespace` automatically migrates those values once onto existing clusters and retires the old global keys.
+A switch saved in **Admin > Clusters > Edit > Debug** wins over the deployment value for that cluster. Deployment values are never copied into the console, so changing `debug.clusters` or `debug.node.*` in Helm takes effect on the next rollout for every cluster that has no saved console value.
 
 In **Admin > Server**, `debug-images` is edited as an ordered list of `{image, description}` rows (add, remove, reorder; at most 32 entries, no duplicates after `docker.io/library/` normalisation, optional description up to 80 printable characters). The first row is the default image in the debug dialog. `--debug-images` and `K9W_DEBUG_IMAGES` accept either the JSON list or a legacy comma-separated list of image references (empty descriptions); Helm `debug.images` accepts `{image, description}` objects or plain strings.
 

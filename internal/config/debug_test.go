@@ -288,7 +288,7 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		t.Fatalf("--debug-clusters: %v", err)
 	}
 	defPrimary, fromDep := cfg.Debug.ClusterDefaults("default", false)
-	if !fromDep || defPrimary.Enabled || !defPrimary.NodeEnabled || defPrimary.NodeNamespace != "ops" {
+	if !fromDep || !defPrimary.Enabled || !defPrimary.NodeEnabled || defPrimary.NodeNamespace != "ops" {
 		t.Fatalf("primary non-dev defaults = %+v fromDep=%v", defPrimary, fromDep)
 	}
 	defPrimaryDev, _ := cfg.Debug.ClusterDefaults("default", true)

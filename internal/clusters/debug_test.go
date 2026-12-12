@@ -57,8 +57,9 @@ func TestClusterDebugStoreAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Before migration: default & staging are off with "default" ns.
-	if d := reg.DebugOf(DefaultID); d.Enabled || d.NodeEnabled || d.NodeNamespace != "default" {
+	// Before migration: the primary cluster's pod debug follows the global
+	// switch (on), staging (an added cluster) is off; node debug off, "default" ns.
+	if d := reg.DebugOf(DefaultID); !d.Enabled || d.NodeEnabled || d.NodeNamespace != "default" {
 		t.Fatalf("before migration primary = %+v", d)
 	}
 	if d := reg.DebugOf("staging"); d.Enabled || d.NodeEnabled || d.NodeNamespace != "default" {

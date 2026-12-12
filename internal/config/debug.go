@@ -86,20 +86,21 @@ type Debug struct {
 // ClusterDefaults returns the deployment default debug settings for cluster id
 // ("" or "default" is the primary cluster) and whether any deployment-level
 // override (Clusters[id], or legacy primary NodeEnabled/NodeNamespace) applied.
-// In dev mode (dev=true), the primary cluster defaults to Enabled=true when
-// Clusters["default"].Enabled is unset (global --feature-debug still gates it).
-func (d Debug) ClusterDefaults(id string, dev bool) (cfg ClusterDebugSettings, fromDeployment bool) {
+// Pod debug on the primary cluster defaults to Enabled=true when
+// Clusters["default"].Enabled is unset, so it follows the global
+// --feature-debug switch and a deployment that only sets features.debug works.
+// Added clusters stay off until an admin turns them on. dev is kept for
+// callers and no longer changes the result.
+func (d Debug) ClusterDefaults(id string, _ bool) (cfg ClusterDebugSettings, fromDeployment bool) {
 	if id == "" {
 		id = "default"
 	}
 	cfg = ClusterDebugSettings{NodeNamespace: DefaultDebugNodeNamespace}
 	if id == "default" {
+		cfg.Enabled = true
 		cfg.NodeEnabled = d.NodeEnabled
 		if d.NodeNamespace != "" {
 			cfg.NodeNamespace = d.NodeNamespace
-		}
-		if dev {
-			cfg.Enabled = true
 		}
 		if d.NodeEnabled || (d.NodeNamespace != "" && d.NodeNamespace != DefaultDebugNodeNamespace) {
 			fromDeployment = true

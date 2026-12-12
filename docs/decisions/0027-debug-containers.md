@@ -137,15 +137,18 @@ clusters; turning off `cluster[X].enabled` tears down active debug sessions on X
 - Resolution order for cluster X: web override in `clusters.Store` (`source: "web"`) → deployment
   defaults from `--debug-clusters` / `K9W_DEBUG_CLUSTERS` / Helm `debug.clusters.<id>` (and for
   `"default"`, legacy `--debug-node-enabled` / `--debug-node-namespace` / Helm `debug.node.*`;
-  `source: "deployment"`) → built-in defaults (`enabled: false`, `nodeEnabled: false`,
-  `nodeNamespace: "default"`, `source: "default"`). New clusters default to both switches off and
-  namespace `default`.
+  `source: "deployment"`) → built-in defaults (`nodeEnabled: false`, `nodeNamespace: "default"`,
+  `source: "default"`; `enabled` is `true` for the primary cluster `default`, so pod debug there
+  follows the global `feature-debug` switch, and `false` for added clusters). Added clusters
+  default to both switches off and namespace `default`.
 - The old global `debug-node-enabled` and `debug-node-namespace` settings keys are retired in
   `settings.Retired` and removed from Admin > Server. On first start (guarded once by
-  `meta.debug_migrated` in `clusters.Store`), any existing clusters without an explicit web
-  override or explicit `debug.clusters.<id>` entry are seeded from legacy global values when
-  upgrading (`cluster.enabled = old feature-debug`, `cluster.nodeEnabled = old debug-node-enabled`,
-  `cluster.nodeNamespace = old debug-node-namespace`).
+  `meta.debug_migrated` in `clusters.Store`), when a pre-release build had saved those keys,
+  existing clusters without an explicit web override or explicit `debug.clusters.<id>` entry are
+  seeded from them (`cluster.enabled = old feature-debug`, `cluster.nodeEnabled = old
+  debug-node-enabled`, `cluster.nodeNamespace = old debug-node-namespace`). Deployment flags
+  (`--feature-debug`, `--debug-node-*`, Helm `features.debug` / `debug.node.*`) are never seeded
+  into web records, so later changes to them keep taking effect.
 
 ### Read-only readiness test
 

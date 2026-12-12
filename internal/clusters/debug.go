@@ -306,9 +306,10 @@ func (r *Registry) MigrateDebug(ctx context.Context, seed DebugSeed) (int, error
 		}
 	}
 
-	seedFromLegacy := seed.HasLegacyKeys
-	seedFromGlobalFlag := len(r.debugDefaults.Clusters) == 0 && seed.FeatureDebug
-	shouldSeed := seedFromLegacy || seedFromGlobalFlag
+	// Only settings saved by an older build (retired keys) are seeded. Seeding
+	// from deployment flags would write web records that silently override
+	// later changes to --debug-node-* / Helm debug.node.*.
+	shouldSeed := seed.HasLegacyKeys
 
 	ns := strings.TrimSpace(seed.NodeNamespace)
 	if validNS, err := config.ValidateDebugNamespace(ns); err == nil {

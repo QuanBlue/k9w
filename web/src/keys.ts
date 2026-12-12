@@ -272,6 +272,7 @@ export type KeyCtx =
   | "adminSide"
   | "profile"
   | "profileSide"
+  | "profilePrefs"
   | "audit"
   | "settings"
   | "secretHistory"
@@ -548,6 +549,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Tab"], action: "profileFocus", help: "Next pane (Shift-Tab: back)", ctx: "profile", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "profile", group: "general", hint: true },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "profileSide", group: "navigation", hint: true },
+  { keys: ["s"], action: "settingSave", help: "Save", ctx: "profilePrefs", group: "resource", hint: true },
+  { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "profilePrefs", group: "resource", hint: true },
   { keys: ["u"], action: "auditUser", help: "Filter by user (cycle)", ctx: "audit", group: "resource", hint: true },
   { keys: ["c"], action: "auditAction", help: "Filter by action (cycle)", ctx: "audit", group: "resource", hint: true },
   { keys: ["o"], action: "auditOutcome", help: "Filter by outcome (cycle)", ctx: "audit", group: "resource", hint: true },

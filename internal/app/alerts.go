@@ -179,6 +179,7 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 	var kid kube.Identity
 	var r, cards ai.Reader
 	var err error
+	lang := ""
 	if q.PrivateUser != nil {
 		kid, cards, r, err = g.privateReader(q.Cluster, *q.PrivateUser, q.PrivateSecrets, onRefused)
 		if err != nil {
@@ -192,6 +193,9 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 			return alerts.Answer{End: ai.EndError, Code: "forbidden", Note: msg, Text: msg}
 		}
 	} else {
+		// Group chats serve everyone in the group rather than a single account,
+		// so keep answering in the language of the question.
+		lang = ai.LangAuto
 		kid = q.Identity.KubeFor(q.Cluster)
 		r, err = g.reader(q.Cluster, q.Identity, q.PrivateSecrets, onRefused)
 		if err != nil {
@@ -202,7 +206,7 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 	a := g.ai.AskService(ctx, ai.ServiceQuestion{
 		Identity: kid, Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
 		Cards: cards, NodeMetrics: q.PrivateUser == nil && len(q.Identity.Namespaces) == 0,
-		OnTool: q.OnTool,
+		OnTool: q.OnTool, Language: lang,
 	})
 	mu.Lock()
 	ref := refused

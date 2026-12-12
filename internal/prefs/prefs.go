@@ -39,6 +39,9 @@ const MaxBytes = 8 << 10
 
 const keyPrefix = "u-"
 
+// KeyAILanguage is the synced preference for the AI assistant's answer language.
+const KeyAILanguage = "k9w.ai.language"
+
 // ErrInvalid: an unknown key, a value that does not check, or more than
 // MaxBytes. The concrete error says which.
 var ErrInvalid = errors.New("prefs: invalid preferences")
@@ -72,6 +75,8 @@ var keys = map[string]func(string) bool{
 	"k9w.overview.sizes": overviewSizes,
 	// The assistant model last chosen.
 	"k9w.ai.model": modelRef,
+	// Answer language of the AI assistant: "en" (default), "vi", or "auto" (same as question).
+	"k9w.ai.language": aiLanguage,
 	// Display timezone override: "browser" or an IANA timezone name (absent: server default).
 	"k9w.timezone": timezone,
 	// Start page route: an internal /ns/... or /c/... route (absent: overview).
@@ -136,6 +141,10 @@ func modelRef(v string) bool {
 		}
 	}
 	return true
+}
+
+func aiLanguage(v string) bool {
+	return v == "en" || v == "vi" || v == "auto"
 }
 
 func timezone(v string) bool {

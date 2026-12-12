@@ -28,6 +28,10 @@ func (t *turn) messagesLocked() []Message {
 	return elideOld(h, t.st.cfg.keepResults())
 }
 
+func (t *turn) systemPrompt() string {
+	return SystemPromptFor(t.lang)
+}
+
 // buildRequest is the next model call of the turn.
 func (t *turn) buildRequest() Request {
 	t.s.mu.Lock()
@@ -36,7 +40,7 @@ func (t *turn) buildRequest() Request {
 	return Request{
 		Model:     t.mc.ID,
 		Effort:    t.mc.Effort,
-		System:    SystemPrompt,
+		System:    t.systemPrompt(),
 		Tools:     t.tools,
 		Messages:  msgs,
 		MaxTokens: t.mc.MaxTokens,
@@ -48,7 +52,7 @@ func (t *turn) ctxInfoLocked() *CtxInfo {
 	if t.c == nil || t.mc == nil {
 		return nil
 	}
-	return &CtxInfo{Used: estimateTokens(SystemPrompt, t.tools, t.messagesLocked()), Max: t.mc.contextLimit()}
+	return &CtxInfo{Used: estimateTokens(t.systemPrompt(), t.tools, t.messagesLocked()), Max: t.mc.contextLimit()}
 }
 
 // wantCompact reports whether req is big enough to compact first: past the
@@ -91,7 +95,7 @@ func (t *turn) compact(manual bool) (res compactResult, before, after int) {
 	if cut == 0 && manual {
 		cut = compactCut(h, 1)
 	}
-	before = estimateTokens(SystemPrompt, t.tools, t.messagesLocked())
+	before = estimateTokens(t.systemPrompt(), t.tools, t.messagesLocked())
 	s.mu.Unlock()
 	if cut == 0 {
 		return compactNone, before, before
@@ -134,7 +138,7 @@ func (t *turn) compact(manual bool) (res compactResult, before, after int) {
 	c.history = slices.Clone(c.history[cut:])
 	c.size += len(sum) - len(c.memo) - dropped
 	c.memo = sum
-	after = estimateTokens(SystemPrompt, t.tools, t.messagesLocked())
+	after = estimateTokens(t.systemPrompt(), t.tools, t.messagesLocked())
 	return compactDone, before, after
 }
 

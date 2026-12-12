@@ -86,6 +86,9 @@ type Options struct {
 	Usage     store.Backend
 	UsageKind string
 	Replicas  int
+	// UserLanguage returns the answer language preference (k9w.ai.language) of
+	// user ("en", "vi", "auto", or "" when unset). nil defaults to English.
+	UserLanguage func(ctx context.Context, user string) string
 }
 
 // Service is the assistant: conversations in memory, the agent loop, the
@@ -112,6 +115,8 @@ type Service struct {
 	rightSizingFor atomic.Pointer[func(cluster string) RightSizingFunc]
 	// clusterPolicy returns per-cluster AI model availability ("all", "selected", "off").
 	clusterPolicy atomic.Pointer[func(cluster string) (mode string, models []string)]
+	// userLanguage overrides Options.UserLanguage once the prefs store is wired.
+	userLanguage atomic.Pointer[func(ctx context.Context, user string) string]
 
 	mu      sync.Mutex
 	closed  bool
@@ -186,6 +191,33 @@ func (s *Service) setState(st *state) {
 }
 
 func (s *Service) state() *state { return s.st.Load() }
+
+// SetUserLanguage sets the lookup for a user's answer language preference
+// (k9w.ai.language). Pass nil to clear it.
+func (s *Service) SetUserLanguage(fn func(ctx context.Context, user string) string) {
+	if fn == nil {
+		s.userLanguage.Store(nil)
+		return
+	}
+	s.userLanguage.Store(&fn)
+}
+
+func (s *Service) resolveLanguage(ctx context.Context, id kube.Identity, explicit string) string {
+	if explicit != "" {
+		return NormalizeLanguage(explicit)
+	}
+	if id.Dev || id.Username == "" {
+		return LangEnglish
+	}
+	fn := s.opt.UserLanguage
+	if fp := s.userLanguage.Load(); fp != nil {
+		fn = *fp
+	}
+	if fn == nil {
+		return LangEnglish
+	}
+	return NormalizeLanguage(fn(ctx, id.Username))
+}
 
 // Usage is the usage of every person today, most tokens first, at most 200
 // rows: the central counts plus what this process has not written yet.
@@ -867,6 +899,11 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 		return false
 	}
 	t.kind = ct.Kind
+	explicitLang := ""
+	if t.svc != nil {
+		explicitLang = t.svc.lang
+	}
+	t.lang = s.resolveLanguage(parent, t.id, explicitLang)
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
 	t.ask, t.t0 = ct.Kind == TurnAsk, now

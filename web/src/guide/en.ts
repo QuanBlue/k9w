@@ -149,14 +149,16 @@ export const en: Section[] = [
               "Changes apply immediately (no Save button) and sync with your account across browsers when signed in.",
               "Display timezone: personal choice wins over the server default, which wins over the browser. Picking Browser local follows this device even when the server sets a timezone.",
               "Start page: choose Overview, Pulses, a bookmark or the last page you viewed. Applied only at `/`; deep links and bookmarks are never overridden.",
-              "Reset to defaults clears your synced preferences (theme, timezone, start page, line wrap, panel widths and default AI model) after confirmation.",
+              "Reset to defaults clears your synced preferences (theme, timezone, start page, line wrap, panel widths, default AI model and answer language) after confirmation.",
             ],
           },
           { h: "AI preferences", need: ["login", "ai"] },
           {
             need: ["login", "ai"],
             list: [
-              "Choose your default model (`k9w.ai.model`), see how many saved conversations you have and delete all of them with confirmation.",
+              "Choose your default model (`k9w.ai.model`) and answer language (`k9w.ai.language`: English by default, Tiếng Việt, or same as the question — Kubernetes terms stay in English; applies to the web assistant and your private Telegram chat while Telegram group chats follow the question's language).",
+              "When at least one provider accepts personal API keys (`allowUserKeys`), `<Manage API keys>` opens `:aikeys`.",
+              "See how many saved conversations you have and delete all of them with confirmation.",
             ],
           },
           { h: "Activity", need: "login" },

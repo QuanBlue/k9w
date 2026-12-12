@@ -565,6 +565,19 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			a.runtime.SetAuth(svc)
 		}
 		if a.ai != nil {
+			if a.prefs != nil {
+				ps := a.prefs
+				a.ai.SetUserLanguage(func(ctx context.Context, user string) string {
+					pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					defer cancel()
+					p, _, err := ps.Get(pctx, user)
+					if err != nil {
+						log.Warn("ai: cannot read user language preference", "user", user, "err", err)
+						return ""
+					}
+					return p[prefs.KeyAILanguage]
+				})
+			}
 			if err := a.storeConversations(cfg, d, central.conv, log, now); err != nil {
 				return fail(err)
 			}

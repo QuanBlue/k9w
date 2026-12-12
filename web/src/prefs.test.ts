@@ -61,6 +61,7 @@ describe("collect and applyAll", () => {
   it("resetSyncedPrefs clears all SYNCED_KEYS, leaves other storage alone, notifies listeners and syncs", async () => {
     const store = memStore({
       "k9w.theme": "dracula",
+      "k9w.ai.language": "vi",
       "k9w.timezone": "Asia/Tokyo",
       "k9w.start": "/ns/_all/pulses",
       "k9w.text.wrap": "1",

@@ -3,18 +3,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
 import { notifyPrefsApplied, setPrefChangedHandler } from "../prefsBus";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
-import ProfileAiPanel, { AI_MODEL_KEY, deleteConversationsSequentially } from "./ProfileAiPanel";
+import ProfileAiPanel, { AI_LANGUAGE_KEY, AI_MODEL_KEY, deleteConversationsSequentially, readSavedLanguage, writeSavedLanguage } from "./ProfileAiPanel";
 
 const h = vi.hoisted(() => ({
   getAiInfo: vi.fn(),
   listConversations: vi.fn(),
   deleteConversation: vi.fn(),
+  getUserKeys: vi.fn(),
 }));
 
 vi.mock("../ai/api", () => ({
   getAiInfo: (...a: unknown[]) => h.getAiInfo(...a),
   listConversations: (...a: unknown[]) => h.listConversations(...a),
   deleteConversation: (...a: unknown[]) => h.deleteConversation(...a),
+}));
+
+vi.mock("../ai/adminApi", () => ({
+  getUserKeys: (...a: unknown[]) => h.getUserKeys(...a),
 }));
 
 vi.mock("../components/Frame", () => ({
@@ -37,6 +42,8 @@ beforeEach(() => {
   h.getAiInfo.mockReset();
   h.listConversations.mockReset();
   h.deleteConversation.mockReset();
+  h.getUserKeys.mockReset();
+  h.getUserKeys.mockResolvedValue([]);
   vi.stubGlobal("document", {
     activeElement: null,
     getElementById: () => null,
@@ -76,12 +83,15 @@ describe("deleteConversationsSequentially", () => {
 });
 
 describe("ProfileAiPanel", () => {
-  it("selects default model, omits personal API keys, and deletes all saved conversations with confirmation", async () => {
+  it("selects default model and answer language, shows personal API keys when allowed, and deletes all saved conversations", async () => {
     const store = setupStorage();
     const changed = vi.fn();
     setPrefChangedHandler(changed);
+    const onApiKeys = vi.fn();
     const onFlash = vi.fn();
     const onFocusIndex = vi.fn();
+    const onFocusCount = vi.fn();
+    const onConversationsDeleted = vi.fn();
     let focusAi: ((i: number) => void) | undefined;
     const [keysVersion, setKeysVersion] = createSignal(0);
 
@@ -94,6 +104,10 @@ describe("ProfileAiPanel", () => {
       toolCallsPerTurn: 5,
       userKeys: true,
     });
+    h.getUserKeys.mockResolvedValue([
+      { id: "shared", label: "Shared", type: "openai", allowUserKeys: false, hasOwnKey: false, hasSharedKey: true },
+      { id: "anthropic", label: "Anthropic", type: "anthropic", allowUserKeys: true, hasOwnKey: false, hasSharedKey: true },
+    ]);
     h.listConversations
       .mockResolvedValueOnce({
         conversations: [
@@ -111,9 +125,12 @@ describe("ProfileAiPanel", () => {
     const dispose = render(
       () =>
         createComponent(ProfileAiPanel as any, {
+          onApiKeys,
           onFlash,
+          onConversationsDeleted,
           keysVersion,
           onFocusIndex,
+          onFocusCount,
           focusRef: (fn: (i: number) => void) => (focusAi = fn),
         }) as any,
       root,
@@ -121,8 +138,9 @@ describe("ProfileAiPanel", () => {
     await flush();
 
     expect(textOf(root)).toContain("2 saved conversations.");
+    expect(onFocusCount).toHaveBeenLastCalledWith(4);
 
-    // Open Select and pick Claude
+    // Open model Select and pick Claude, then clear back to Automatic
     const selBtn = findAll(root, "button").find((b) => b.props.id === "profile-ai-model-select")!;
     selBtn.props.onClick({ detail: 1 });
     const claudeOpt = findAll(root, "li").find((li) => li.props["data-value"] === "anthropic/claude")!;
@@ -130,30 +148,88 @@ describe("ProfileAiPanel", () => {
     expect(store.get(AI_MODEL_KEY)).toBe("anthropic/claude");
     expect(changed).toHaveBeenCalledTimes(1);
 
-    // Synced prefs update refreshes selected model
+    selBtn.props.onClick({ detail: 1 });
+    findAll(root, "li")
+      .find((li) => li.props["data-value"] === "")!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(store.has(AI_MODEL_KEY)).toBe(false);
+
+    // Answer language defaults to English, saves Tiếng Việt and Same as the question, and clears back to English
+    const langBtn = findAll(root, "button").find((b) => b.props.id === "profile-ai-language-select")!;
+    expect(langBtn.props["data-value"]).toBe("en");
+    langBtn.props.onClick({ detail: 1 });
+    findAll(root, "li")
+      .find((li) => li.props["data-value"] === "vi")!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(store.get(AI_LANGUAGE_KEY)).toBe("vi");
+    expect(langBtn.props["data-value"]).toBe("vi");
+    expect(changed).toHaveBeenCalledTimes(3);
+
+    langBtn.props.onClick({ detail: 1 });
+    findAll(root, "li")
+      .find((li) => li.props["data-value"] === "auto")!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(store.get(AI_LANGUAGE_KEY)).toBe("auto");
+    expect(langBtn.props["data-value"]).toBe("auto");
+
+    langBtn.props.onClick({ detail: 1 });
+    findAll(root, "li")
+      .find((li) => li.props["data-value"] === "en")!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(store.has(AI_LANGUAGE_KEY)).toBe(false);
+    expect(langBtn.props["data-value"]).toBe("en");
+
+    // Synced prefs update refreshes both model and language
     store.delete(AI_MODEL_KEY);
+    store.set(AI_LANGUAGE_KEY, "vi");
     notifyPrefsApplied();
     expect(selBtn.props["data-value"]).toBe("");
+    expect(langBtn.props["data-value"]).toBe("vi");
 
-    // KeysDialog change refreshes model info
+    // KeysDialog change refreshes model info and key availability
     setKeysVersion(1);
     await flush();
     expect(h.getAiInfo).toHaveBeenCalledTimes(2);
+    expect(h.getUserKeys).toHaveBeenCalledTimes(2);
 
-    // Personal API keys block is removed from Profile > AI
-    expect(textOf(root)).not.toContain("Personal API keys");
-    expect(textOf(root)).not.toContain("Manage API keys");
+    // Personal API keys block is shown and launches KeysDialog
+    expect(textOf(root)).toContain("Personal API keys");
+    const keysBtn = findAll(root, "button").find((b) => textOf(b).includes("Manage API keys"))!;
+    keysBtn.props.onClick();
+    expect(onApiKeys).toHaveBeenCalledTimes(1);
 
-    // Focus cycling targets model (0) and delete button (1)
+    // Focus cycling targets model (0), language (1), keys (2), and delete button (3)
     const delBtn = findAll(root, "button").find((b) => textOf(b).includes("Delete all my conversations"))!;
     const focusModel = vi.fn();
+    const focusLang = vi.fn();
+    const focusKeys = vi.fn();
     const focusDel = vi.fn();
     (selBtn as any).focus = focusModel;
+    (langBtn as any).focus = focusLang;
+    (keysBtn as any).focus = focusKeys;
     (delBtn as any).focus = focusDel;
     focusAi?.(0);
     focusAi?.(1);
+    focusAi?.(2);
+    focusAi?.(3);
     expect(focusModel).toHaveBeenCalledTimes(1);
+    expect(focusLang).toHaveBeenCalledTimes(1);
+    expect(focusKeys).toHaveBeenCalledTimes(1);
     expect(focusDel).toHaveBeenCalledTimes(1);
+
+    // Focus cycling is suppressed while a modal is open
+    vi.stubGlobal("document", { ...document, querySelector: (sel: string) => (sel === "[data-modal]" ? {} : null) });
+    focusAi?.(0);
+    expect(focusModel).toHaveBeenCalledTimes(1);
+    vi.stubGlobal("document", { ...document, querySelector: () => null });
+
+    // Row onFocusIn reports 0..3 when keys block is shown
+    const rowById = (id: string) => findAll(root, "div").find((d) => d.props.id === id)!;
+    rowById("profile-ai-model").props.onFocusIn();
+    rowById("profile-ai-language").props.onFocusIn();
+    rowById("profile-ai-keys").props.onFocusIn();
+    rowById("profile-ai-convs").props.onFocusIn();
+    expect(onFocusIndex.mock.calls.map((c) => c[0])).toEqual([0, 1, 2, 3]);
 
     // Click Delete all -> Confirm -> deletes c1, skips 404 c2, refreshes list
     delBtn.props.onClick();
@@ -162,10 +238,159 @@ describe("ProfileAiPanel", () => {
     await flush();
     expect(h.deleteConversation).toHaveBeenCalledWith("c1");
     expect(h.deleteConversation).toHaveBeenCalledWith("c2");
+    expect(onConversationsDeleted).toHaveBeenCalledTimes(1);
     expect(onFlash).toHaveBeenCalledWith("Deleted 1 saved conversation.");
     expect(textOf(root)).toContain("No saved conversations.");
 
     dispose();
+  });
+
+  it("hides personal API keys when no provider allows them or on fetch error, and keeps 3-item focus indices", async () => {
+    setupStorage();
+    const onFocusIndex = vi.fn();
+    const onFocusCount = vi.fn();
+    let focusAi: ((i: number) => void) | undefined;
+    const [keysVersion, setKeysVersion] = createSignal(0);
+
+    h.getAiInfo.mockResolvedValue({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: false });
+    h.listConversations.mockResolvedValue({ conversations: [] });
+    h.getUserKeys
+      .mockResolvedValueOnce([{ id: "shared", label: "Shared", type: "openai", allowUserKeys: false, hasOwnKey: false, hasSharedKey: true }])
+      .mockRejectedValueOnce(new ApiError(501, "ai_unavailable", "no store"));
+
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(ProfileAiPanel as any, {
+          onApiKeys: vi.fn(),
+          keysVersion,
+          onFocusIndex,
+          onFocusCount,
+          focusRef: (fn: (i: number) => void) => (focusAi = fn),
+        }) as any,
+      root,
+    );
+    await flush();
+
+    expect(textOf(root)).not.toContain("Personal API keys");
+    expect(textOf(root)).not.toContain("Manage API keys");
+    expect(onFocusCount).toHaveBeenLastCalledWith(3);
+
+    const selBtn = findAll(root, "button").find((b) => b.props.id === "profile-ai-model-select")!;
+    const langBtn = findAll(root, "button").find((b) => b.props.id === "profile-ai-language-select")!;
+    const delBtn = findAll(root, "button").find((b) => textOf(b).includes("Delete all my conversations"))!;
+    const focusModel = vi.fn();
+    const focusLang = vi.fn();
+    const focusDel = vi.fn();
+    (selBtn as any).focus = focusModel;
+    (langBtn as any).focus = focusLang;
+    (delBtn as any).focus = focusDel;
+    focusAi?.(0);
+    focusAi?.(1);
+    focusAi?.(2);
+    expect(focusModel).toHaveBeenCalledTimes(1);
+    expect(focusLang).toHaveBeenCalledTimes(1);
+    expect(focusDel).toHaveBeenCalledTimes(1);
+
+    const rowById = (id: string) => findAll(root, "div").find((d) => d.props.id === id)!;
+    rowById("profile-ai-convs").props.onFocusIn();
+    expect(onFocusIndex).toHaveBeenLastCalledWith(2);
+
+    // Fetch error keeps block hidden without showing an error banner
+    setKeysVersion(1);
+    await flush();
+    expect(textOf(root)).not.toContain("Personal API keys");
+    expect(textOf(root)).not.toContain("no store");
+
+    dispose();
+  });
+
+  it("handles storage errors, unknown language values, and info/conversations errors gracefully", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+      removeItem: () => {
+        throw new Error("blocked");
+      },
+    });
+    expect(readSavedLanguage()).toBe("en");
+    expect(writeSavedLanguage("vi")).toBe("vi");
+    expect(writeSavedLanguage("bogus")).toBe("en");
+
+    // Rendering with throwing localStorage exercises readSavedModel/writeSavedModel catch paths
+    h.getAiInfo.mockResolvedValueOnce({ models: [{ ref: "a/m", label: "M", provider: "a" }], readOnly: true, toolCallsPerTurn: 1, userKeys: false });
+    h.listConversations.mockResolvedValueOnce({ conversations: [] });
+    h.getUserKeys.mockResolvedValueOnce([]);
+    const throwRoot = createNode("root");
+    const disposeThrow = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, throwRoot);
+    await flush();
+    const throwSel = findAll(throwRoot, "button").find((b) => b.props.id === "profile-ai-model-select")!;
+    throwSel.props.onClick({ detail: 1 });
+    findAll(throwRoot, "li")
+      .find((li) => li.props["data-value"] === "a/m")!
+      .props.onClick({ preventDefault: vi.fn() });
+    disposeThrow();
+
+    const store = setupStorage();
+    store.set(AI_LANGUAGE_KEY, "fr");
+    expect(readSavedLanguage()).toBe("en");
+    store.set(AI_MODEL_KEY, "custom/missing-model");
+
+    h.getAiInfo.mockRejectedValueOnce(new ApiError(500, "err", "models down"));
+    h.listConversations.mockRejectedValueOnce(new ApiError(500, "err", "convs down"));
+    h.getUserKeys.mockResolvedValueOnce([]);
+
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, root);
+    await flush();
+
+    expect(textOf(root)).toContain("Cannot load available models: 500 models down");
+    expect(textOf(root)).toContain("Cannot load saved conversations: 500 convs down");
+    expect(textOf(root)).toContain("custom/missing-model (not currently listed)");
+
+    dispose();
+
+    // Disposing while async loads or bulk delete are in flight exits cleanly without updating state
+    let resolveInfo!: (v: unknown) => void;
+    let resolveKeys!: (v: unknown) => void;
+    let resolveConvs!: (v: unknown) => void;
+    h.getAiInfo.mockReturnValueOnce(new Promise((r) => (resolveInfo = r)));
+    h.getUserKeys.mockReturnValueOnce(new Promise((r) => (resolveKeys = r)));
+    h.listConversations.mockReturnValueOnce(new Promise((r) => (resolveConvs = r)));
+    const pendingRoot = createNode("root");
+    const disposePending = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, pendingRoot);
+    disposePending();
+    resolveInfo({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: false });
+    resolveKeys([{ id: "p", label: "P", type: "openai", allowUserKeys: true, hasOwnKey: false, hasSharedKey: false }]);
+    resolveConvs({ conversations: [] });
+    await flush();
+
+    // Unmount during in-flight bulk delete + double-submit guard
+    let resolveDel!: () => void;
+    h.getAiInfo.mockResolvedValueOnce({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: false });
+    h.getUserKeys.mockResolvedValueOnce([]);
+    h.listConversations.mockResolvedValueOnce({
+      conversations: [{ id: "c1", title: "One", updatedAt: "2026-03-01T10:00:00Z", model: "m", turns: 1 }],
+    });
+    h.deleteConversation.mockReturnValueOnce(new Promise<void>((r) => (resolveDel = r)));
+    const delRoot = createNode("root");
+    const disposeDel = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, delRoot);
+    await flush();
+    findAll(delRoot, "button")
+      .find((b) => textOf(b).includes("Delete all my conversations"))!
+      .props.onClick();
+    const form = findAll(delRoot, "form")[0]!;
+    const p1 = form.props.onSubmit({ preventDefault: vi.fn() });
+    // Second submit while deleting is ignored
+    const p2 = form.props.onSubmit({ preventDefault: vi.fn() });
+    disposeDel();
+    resolveDel();
+    await Promise.all([p1, p2]);
+    await flush();
   });
 
   it("reports partial failure with remaining count when bulk delete stops on an error", async () => {
@@ -191,9 +416,16 @@ describe("ProfileAiPanel", () => {
     });
 
     const root = createNode("root");
-    const dispose = render(() => createComponent(ProfileAiPanel as any, {}) as any, root);
+    const dispose = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, root);
     await flush();
 
+    findAll(root, "button")
+      .find((b) => textOf(b).includes("Delete all my conversations"))!
+      .props.onClick();
+    // Cancel once, then reopen and confirm
+    findAll(root, "button")
+      .find((b) => textOf(b).includes("Cancel"))!
+      .props.onClick();
     findAll(root, "button")
       .find((b) => textOf(b).includes("Delete all my conversations"))!
       .props.onClick();

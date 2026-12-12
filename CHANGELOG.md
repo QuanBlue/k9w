@@ -29,11 +29,12 @@ change flags, chart values or the API.
 ### Added
 
 - **Profile > Statistics** (`:profile stats`, section 7, `GET /api/auth/stats?range=24h|7d|30d`): every signed-in role (including viewers) can view their own activity counts over 24 h (`d`), 7 d (`w`) or 30 d (`m`) — sign-ins (ok/failed), writes/changes by kind, Secret reveals, shells/exec, port forwards and AI questions — alongside per-hour/per-day activity and sign-in charts reusing Admin > Statistics components.
+- **Profile > AI — Answer language (`k9w.ai.language`):** choose **English** (default), **Tiếng Việt**, or **Same as the question**, synced with the account through `/api/me/prefs` and enforced server-side via fixed allow-listed prompt instructions (Kubernetes terms, object names, commands and code stay in English). Applied to the web assistant and paired private Telegram chats; Telegram group chats keep answering in the question's language since they serve the whole group.
 
 ### Changed
 
 - **Personal profile (`:profile`):** sections now span the full width of the content panel like Admin console settings, while keeping a readable line length on long descriptions.
-- **Profile > AI:** removed the "API keys" block from the profile AI preferences section.
+- **Profile > AI:** the **API keys** block (`<Manage API keys>`, opening `:aikeys`) is shown only when at least one configured provider enables `allowUserKeys: true` for the caller (and stays hidden otherwise or if key status cannot be fetched).
 
 ## [0.3.0] - 2026-12-11
 

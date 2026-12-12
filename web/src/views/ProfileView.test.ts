@@ -72,6 +72,7 @@ function mountProfile(opts: {
   });
   const onPassword = vi.fn();
   const onTheme = vi.fn();
+  const onApiKeys = vi.fn();
 
   const env = {
     me: opts.me ?? VIEWER_ME,
@@ -98,12 +99,13 @@ function mountProfile(opts: {
             focusTarget,
             onPassword,
             onTheme,
+            onApiKeys,
           });
         },
       }) as any,
     root,
   );
-  return { root, env, flash, back, navigate, section, setSection, setFocusTarget, onPassword, onTheme, view: () => view!, dispose };
+  return { root, env, flash, back, navigate, section, setSection, setFocusTarget, onPassword, onTheme, onApiKeys, view: () => view!, dispose };
 }
 
 function wirePanelDom(panel: Node) {
@@ -189,6 +191,7 @@ describe("ProfileView", () => {
           return jsonRes({ available: true, paired: false, totpEnabled: true, bots: ["k9w_bot"] });
         }
         if (u.includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: true });
+        if (u.includes("/api/ai/keys")) return jsonRes({ providers: [{ id: "claude", label: "Claude", type: "anthropic", allowUserKeys: true, hasOwnKey: false, hasSharedKey: true }] });
         if (u.includes("/api/ai/conversations")) return jsonRes({ conversations: [] });
         if (u.includes("/api/auth/activity")) return jsonRes({ events: [], more: false, source: "file" });
         if (u.includes("/api/auth/stats")) {
@@ -253,8 +256,17 @@ describe("ProfileView", () => {
     t.view().act({ action: "profileSection" } as Binding, { key: "5" } as KeyboardEvent);
     expect(t.section()).toBe("ai");
     await vi.waitFor(() => expect(textOf(t.root)).toContain("Default model"), { timeout: 5000 });
-    expect(textOf(t.root)).not.toContain("Personal API keys");
-    expect(textOf(t.root)).not.toContain("Manage API keys");
+    expect(textOf(t.root)).toContain("Answer language");
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Manage API keys"), { timeout: 5000 });
+    expect(t.view().panes?.count).toBe(5); // sidebar + 4 AI controls
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Manage API keys"))!
+      .props.onClick();
+    expect(t.onApiKeys).toHaveBeenCalledTimes(1);
+    t.view().panes?.go(2);
+    expect(t.view().panes?.current()).toBe(2);
+    t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    await flush();
 
     t.view().act({ action: "profileSection" } as Binding, { key: "6" } as KeyboardEvent);
     expect(t.section()).toBe("activity");
@@ -361,12 +373,14 @@ describe("ProfileView", () => {
 
     // Reset to defaults opens confirmation, then clears SYNCED_KEYS and notifies listeners
     store.set("k9w.theme", "dracula");
+    store.set("k9w.ai.language", "vi");
     const resetBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Reset to defaults"))!;
     resetBtn.props.onClick();
     expect(textOf(t.root)).toContain("Reset preferences to defaults");
     await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
     expect(store.has("k9w.theme")).toBe(false);
+    expect(store.has("k9w.ai.language")).toBe(false);
     expect(store.has("k9w.timezone")).toBe(false);
     expect(store.has("k9w.start")).toBe(false);
     expect(store.has("k9w.text.wrap")).toBe(false);
@@ -569,6 +583,33 @@ describe("ProfileView", () => {
     expect(t.section()).toBe("overview");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("Profile > AI hides API keys when no provider allows them and reports 3 inner panes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: false });
+        if (u.includes("/api/ai/keys")) return jsonRes({ providers: [{ id: "shared", label: "Shared", type: "openai", allowUserKeys: false, hasOwnKey: false, hasSharedKey: true }] });
+        if (u.includes("/api/ai/conversations/c1") && init?.method === "DELETE") return new Response(null, { status: 204 });
+        if (u.includes("/api/ai/conversations")) return jsonRes({ conversations: [{ id: "c1", title: "One", updatedAt: "2026-03-01T10:00:00Z", model: "m", turns: 1 }] });
+        return jsonRes({});
+      }),
+    );
+    const t = mountProfile({ initialSection: "ai", clusters: () => [] });
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("1 saved conversation."), { timeout: 5000 });
+    expect(textOf(t.root)).toContain("Answer language");
+    expect(textOf(t.root)).not.toContain("Personal API keys");
+    expect(t.view().panes?.count).toBe(4); // sidebar + 3 AI controls
+
+    // Deleting triggers onFlash in AiSection
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Delete all my conversations"))!
+      .props.onClick();
+    await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(t.flash).toHaveBeenCalledWith("Deleted 1 saved conversation."));
     t.dispose();
   });
 });

@@ -24,6 +24,7 @@ export const SYNCED_KEYS = [
   "k9w.adminSideWidth",
   "k9w.overview.sizes",
   "k9w.ai.model",
+  "k9w.ai.language",
   "k9w.timezone",
   "k9w.start",
 ] as const;

@@ -1,8 +1,10 @@
 // AI section of the personal profile page (Profile > AI): default model (k9w.ai.model),
-// saved conversation count, and bulk deletion.
+// answer language (k9w.ai.language), personal API keys launcher (when allowed), saved
+// conversation count, and bulk deletion.
 // Loaded lazily as its own chunk so ProfileView and the initial bundle stay small.
 
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { getUserKeys } from "../ai/adminApi";
 import { deleteConversation, getAiInfo, listConversations } from "../ai/api";
 import { keyNote, UNAVAILABLE } from "../ai/models";
 import type { AiInfo, ConversationSummary } from "../ai/wire";
@@ -11,14 +13,46 @@ import { ConfirmDialog } from "../components/Dialogs";
 import { Banner } from "../components/Frame";
 import { Select } from "../components/Select";
 import type { Opt } from "../listbox";
+import { flushPrefs } from "../prefs";
 import { onPrefsApplied, prefChanged } from "../prefsBus";
 import { ProfileGroup, ProfileRow } from "./ProfileParts";
 
 export const AI_MODEL_KEY = "k9w.ai.model";
+export const AI_LANGUAGE_KEY = "k9w.ai.language";
+
+export type AiLanguage = "en" | "vi" | "auto";
+
+export const AI_LANGUAGE_OPTIONS: readonly Opt[] = [
+  { value: "en", label: "English" },
+  { value: "vi", label: "Tiếng Việt" },
+  { value: "auto", label: "Same as the question" },
+];
+
+export function readSavedLanguage(): AiLanguage {
+  try {
+    const v = localStorage.getItem(AI_LANGUAGE_KEY);
+    return v === "vi" || v === "auto" ? v : "en";
+  } catch {
+    return "en";
+  }
+}
+
+export function writeSavedLanguage(lang: string): AiLanguage {
+  const next: AiLanguage = lang === "vi" || lang === "auto" ? lang : "en";
+  try {
+    if (next === "en") localStorage.removeItem(AI_LANGUAGE_KEY);
+    else localStorage.setItem(AI_LANGUAGE_KEY, next);
+  } catch {
+    // storage disabled or unavailable: keep in component state
+  }
+  prefChanged();
+  void flushPrefs();
+  return next;
+}
 
 function readSavedModel(): string {
   try {
-    return typeof localStorage === "undefined" ? "" : (localStorage.getItem(AI_MODEL_KEY) ?? "");
+    return localStorage.getItem(AI_MODEL_KEY) ?? "";
   } catch {
     return "";
   }
@@ -26,11 +60,10 @@ function readSavedModel(): string {
 
 function writeSavedModel(ref: string): void {
   try {
-    if (typeof localStorage === "undefined") return;
     if (ref) localStorage.setItem(AI_MODEL_KEY, ref);
     else localStorage.removeItem(AI_MODEL_KEY);
   } catch {
-    // storage disabled: keep in component state
+    // storage disabled or unavailable: keep in component state
   }
   prefChanged();
 }
@@ -68,13 +101,16 @@ export async function deleteConversationsSequentially(
 }
 
 export interface ProfileAiPanelProps {
+  onApiKeys: () => void;
   onFlash?: (msg: string) => void;
   /** Called when at least one conversation was deleted, so the open assistant lets go of it. */
   onConversationsDeleted?: () => void;
-  /** Incremented when KeysDialog closes after a change so model availability refreshes. */
+  /** Incremented when KeysDialog closes after a change so model and key availability refresh. */
   keysVersion?: () => number;
-  /** Reports which inner control currently has focus (0 model, 1 delete all). */
+  /** Reports which inner control currently has focus (0 model, 1 language, [2 keys,] last delete all). */
   onFocusIndex?: (i: number) => void;
+  /** Reports the current number of focusable controls (3 without API keys, 4 with API keys). */
+  onFocusCount?: (n: number) => void;
   /** Exposes focus handle for Tab pane cycling. */
   focusRef?: (fn: (index: number) => void) => void;
 }
@@ -83,6 +119,8 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
   const [info, setInfo] = createSignal<AiInfo | null | undefined>(undefined);
   const [infoErr, setInfoErr] = createSignal("");
   const [model, setModel] = createSignal(readSavedModel());
+  const [language, setLanguage] = createSignal<AiLanguage>(readSavedLanguage());
+  const [allowUserKeys, setAllowUserKeys] = createSignal(false);
   const [convs, setConvs] = createSignal<ConversationSummary[] | null>(null);
   const [convsErr, setConvsErr] = createSignal("");
   const [confirmDelete, setConfirmDelete] = createSignal(false);
@@ -91,6 +129,8 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
   const [deleteErr, setDeleteErr] = createSignal("");
 
   let modelBtn: HTMLButtonElement | undefined;
+  let langBtn: HTMLButtonElement | undefined;
+  let keysBtn: HTMLButtonElement | undefined;
   let delBtn!: HTMLButtonElement;
   let alive = true;
   onCleanup(() => (alive = false));
@@ -106,6 +146,16 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
     }
   }
 
+  async function loadUserKeys() {
+    try {
+      const providers = await getUserKeys();
+      if (!alive) return;
+      setAllowUserKeys(providers.some((p) => p.allowUserKeys));
+    } catch {
+      if (alive) setAllowUserKeys(false);
+    }
+  }
+
   async function loadConvs() {
     try {
       const r = await listConversations();
@@ -117,22 +167,38 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
     }
   }
 
+  const focusTargets = () => (allowUserKeys() ? [modelBtn, langBtn, keysBtn, delBtn] : [modelBtn, langBtn, delBtn]);
+
+  createEffect(() => {
+    props.onFocusCount?.(allowUserKeys() ? 4 : 3);
+  });
+
   onMount(() => {
     props.focusRef?.((i) => {
       if (document.querySelector("[data-modal]")) return;
-      const target = i === 0 ? modelBtn : delBtn;
+      const targets = focusTargets();
+      const target = targets[Math.max(0, Math.min(i, targets.length - 1))];
       target?.scrollIntoView?.({ block: "nearest" });
       target?.focus?.({ preventScroll: true });
     });
-    onCleanup(onPrefsApplied(() => setModel(readSavedModel())));
+    onCleanup(
+      onPrefsApplied(() => {
+        setModel(readSavedModel());
+        setLanguage(readSavedLanguage());
+      }),
+    );
     void loadInfo();
+    void loadUserKeys();
     void loadConvs();
   });
 
   createEffect(
     on(
       () => props.keysVersion?.(),
-      () => void loadInfo(),
+      () => {
+        void loadInfo();
+        void loadUserKeys();
+      },
       { defer: true },
     ),
   );
@@ -158,6 +224,10 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
   function pickModel(ref: string) {
     setModel(ref);
     writeSavedModel(ref);
+  }
+
+  function pickLanguage(lang: string) {
+    setLanguage(writeSavedLanguage(lang));
   }
 
   async function deleteAll() {
@@ -199,7 +269,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
 
   return (
     <>
-      <ProfileGroup id="profile-ai-model-group" title="Assistant model">
+      <ProfileGroup id="profile-ai-model-group" title="Assistant defaults">
         <Show when={infoErr()}>
           <Banner level="err">Cannot load available models: {infoErr()}</Banner>
         </Show>
@@ -225,7 +295,39 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
             />
           }
         />
+        <ProfileRow
+          id="profile-ai-language"
+          name="Answer language"
+          help="Language used by the web assistant and your private Telegram chat (Kubernetes terms, object names, commands and code stay in English). Telegram group chats always follow the question's language."
+          onFocusIn={() => props.onFocusIndex?.(1)}
+          control={
+            <Select
+              id="profile-ai-language-select"
+              aria-labelledby="profile-ai-language-name"
+              buttonRef={(el) => (langBtn = el)}
+              value={language()}
+              options={AI_LANGUAGE_OPTIONS}
+              onChange={pickLanguage}
+            />
+          }
+        />
       </ProfileGroup>
+
+      <Show when={allowUserKeys()}>
+        <ProfileGroup id="profile-ai-keys-group" title="API keys">
+          <ProfileRow
+            id="profile-ai-keys"
+            name="Personal API keys"
+            help="Use your own provider API keys for assistant questions instead of the shared key. Keys are stored encrypted on the server and never shown again."
+            onFocusIn={() => props.onFocusIndex?.(2)}
+            control={
+              <button ref={keysBtn} type="button" class="btn" onClick={() => props.onApiKeys()}>
+                &lt;Manage API keys&gt;
+              </button>
+            }
+          />
+        </ProfileGroup>
+      </Show>
 
       <ProfileGroup id="profile-ai-convs-group" title="Saved conversations">
         <Show when={convsErr()}>
@@ -240,7 +342,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
               {convCountText()}
             </span>
           }
-          onFocusIn={() => props.onFocusIndex?.(1)}
+          onFocusIn={() => props.onFocusIndex?.(allowUserKeys() ? 3 : 2)}
           control={
             <button
               ref={delBtn}

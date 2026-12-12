@@ -50,6 +50,9 @@ type ServiceQuestion struct {
 	// OnTool, when set, receives each tool start and completion event (never
 	// the read data itself) while the turn runs.
 	OnTool func(ToolEvent)
+	// Language optionally overrides the answer language ("en", "vi", "auto").
+	// Empty uses the account's synced preference (default English).
+	Language string
 }
 
 // ServiceAnswer is the end of the turn.
@@ -67,9 +70,9 @@ type ServiceAnswer struct {
 }
 
 type serviceTurn struct {
-	reader, cards Reader
-	asker, data   string
-	nodeMetrics   bool
+	reader, cards     Reader
+	asker, data, lang string
+	nodeMetrics       bool
 }
 
 // may reports whether the model may call the tool name in this turn.
@@ -102,7 +105,7 @@ Secret values are never shown in this chat, whoever asks. When someone asks for 
 
 Investigate to the end in this one turn. Follow every lead that the question needs and that your tools can read (owner, ReplicaSets and their images, referenced ConfigMaps, Services, events, current and previous logs, the node, Helm history) before you answer. Never end by asking whether to look further or by offering to check something: if you can read it, read it now and give the result. Ask only for a fact the cluster cannot know and without which you cannot answer, at most one question. Say in one line what you could not check and why. A simple question needs only a few reads.
 
-Write in the person's language, but keep Kubernetes and technical terms in English, as in kubectl and the YAML: path, container, volume, node, rollout, limit, request, replica, image, namespace, label, disk, memory, queue. Do not translate them, also not in headings and labels.
+Follow the answer language instruction in your system prompt, and keep Kubernetes and technical terms in English, as in kubectl and the YAML: path, container, volume, node, rollout, limit, request, replica, image, namespace, label, disk, memory, queue. Do not translate them, also not in headings and labels.
 
 When you show a change of YAML, show only the lines that change, with just the parent keys that locate them, and the old value in a comment. Never repeat unchanged siblings. Skip this when a proposal is sent: the diff shows it.
 
@@ -223,7 +226,7 @@ func (s *Service) serviceTurnOnce(ctx context.Context, q ServiceQuestion, model 
 		return true
 	}
 	em := &emitter{emit: emit}
-	t := &turn{s: s, id: q.Identity, ip: netip.Addr{}, em: em, svc: &serviceTurn{reader: q.Reader, cards: q.Cards, asker: q.Asker, data: q.Data, nodeMetrics: q.NodeMetrics}}
+	t := &turn{s: s, id: q.Identity, ip: netip.Addr{}, em: em, svc: &serviceTurn{reader: q.Reader, cards: q.Cards, asker: q.Asker, data: q.Data, lang: q.Language, nodeMetrics: q.NodeMetrics}}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {

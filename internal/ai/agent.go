@@ -61,6 +61,7 @@ type turn struct {
 	prov   Provider
 
 	kind  string    // the kind of the client turn
+	lang  string    // allow-listed answer language (LangEnglish, LangVietnamese, LangAuto)
 	tools []ToolDef // the tools offered to the model
 	// compactFailed: a compaction failed in this turn; it is not tried again.
 	compactFailed bool

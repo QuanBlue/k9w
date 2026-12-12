@@ -273,3 +273,40 @@ func TestServiceTurnOnToolAndOutcomeCodes(t *testing.T) {
 		t.Fatalf("ProbeError(network, 0) = %q", got)
 	}
 }
+
+func TestServiceTurnAnswerLanguage(t *testing.T) {
+	e := newEnv(t)
+	e.svc.SetUserLanguage(func(_ context.Context, user string) string {
+		if user == "alice" {
+			return LangVietnamese
+		}
+		return ""
+	})
+
+	// Private Telegram chat (Language empty, paired account alice): uses alice's synced pref (vi).
+	e.script(stepText("Đã kiểm tra."))
+	e.svc.AskService(context.Background(), ServiceQuestion{
+		Identity: idAlice, Reader: e.rd, Cards: e.rd, Model: modelRef, Text: "why is web failing?",
+	})
+	if got := e.prov.req(0).System; got != SystemPromptFor(LangVietnamese) {
+		t.Fatalf("private chat system prompt = %q, want vi", got)
+	}
+
+	// Group Telegram chat (explicit LangAuto): uses same-as-question regardless of user prefs.
+	e.script(stepText("Checked."))
+	e.svc.AskService(context.Background(), ServiceQuestion{
+		Identity: idGroup, Reader: e.rd, Model: modelRef, Text: "why is web failing?", Language: LangAuto,
+	})
+	if got := e.prov.req(0).System; got != SystemPromptFor(LangAuto) {
+		t.Fatalf("group chat system prompt = %q, want auto", got)
+	}
+
+	// Unknown explicit Language falls back to default English.
+	e.script(stepText("Checked."))
+	e.svc.AskService(context.Background(), ServiceQuestion{
+		Identity: idGroup, Reader: e.rd, Model: modelRef, Text: "why is web failing?", Language: "klingon",
+	})
+	if got := e.prov.req(0).System; got != SystemPrompt {
+		t.Fatalf("unknown explicit lang system prompt = %q, want default English", got)
+	}
+}

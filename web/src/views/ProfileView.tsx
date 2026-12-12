@@ -83,6 +83,7 @@ export interface ProfileViewProps {
   aiKeysVersion?: () => number;
   onPassword: () => void;
   onTheme: () => void;
+  onApiKeys: () => void;
 }
 
 export default function ProfileView(props: ProfileViewProps): JSX.Element {
@@ -172,7 +173,7 @@ export default function ProfileView(props: ProfileViewProps): JSX.Element {
           <PreferencesSection onTheme={props.onTheme} />
         </Match>
         <Match when={effectiveSection() === "ai"}>
-          <AiSection keysVersion={props.aiKeysVersion} onConversationsDeleted={props.onConversationsDeleted} />
+          <AiSection onApiKeys={props.onApiKeys} keysVersion={props.aiKeysVersion} onConversationsDeleted={props.onConversationsDeleted} />
         </Match>
         <Match when={effectiveSection() === "activity"}>
           <ActivitySection />
@@ -776,7 +777,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           <ProfileRow
             id="profile-pref-reset"
             name="Reset to defaults"
-            help="Clear your theme, timezone, start page, line wrap, panel widths and default AI model back to their defaults."
+            help="Clear your theme, timezone, start page, line wrap, panel widths, default AI model and answer language back to their defaults."
             onFocusIn={() => setPrefIdx(4)}
             control={
               <button ref={resetBtn} type="button" class="btn btn-danger" onClick={() => setConfirmReset(true)}>
@@ -791,7 +792,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           title="Reset preferences to defaults"
           message={
             <p>
-              Reset your theme, display timezone, start page, line wrap, panel widths and default AI model back to their defaults?
+              Reset your theme, display timezone, start page, line wrap, panel widths, default AI model and answer language back to their defaults?
             </p>
           }
           confirmLabel="Reset"
@@ -804,37 +805,41 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
   );
 }
 
-function AiSection(props: { keysVersion?: () => number; onConversationsDeleted?: () => void }): JSX.Element {
+function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number; onConversationsDeleted?: () => void }): JSX.Element {
   const env = useEnv();
   let root!: HTMLDivElement;
   let focusAi: ((i: number) => void) | undefined;
   const [aiIdx, setAiIdx] = createSignal(0);
+  const [paneCount, setPaneCount] = createSignal(3);
 
   onMount(() => focusIfFree(root));
-  createEffect(() =>
+  createEffect(() => {
+    const count = paneCount();
     env.setView({
       ctxs: ["global", "nav"],
       helpTitle: "AI",
       act: makeScrollAct(env, () => root),
       panes: {
-        count: 2,
-        current: aiIdx,
+        count,
+        current: () => Math.min(aiIdx(), count - 1),
         go: (i) => {
           setAiIdx(i);
           queueMicrotask(() => focusAi?.(i));
         },
       },
-    }),
-  );
+    });
+  });
 
   return (
     <Frame title={{ name: "AI" }}>
       <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="AI">
         <ProfileAiPanel
+          onApiKeys={props.onApiKeys}
           onFlash={(m) => env.flash(m)}
           keysVersion={props.keysVersion}
           onConversationsDeleted={props.onConversationsDeleted}
           onFocusIndex={setAiIdx}
+          onFocusCount={setPaneCount}
           focusRef={(fn) => (focusAi = fn)}
         />
       </div>

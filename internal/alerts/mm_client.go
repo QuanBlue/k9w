@@ -570,6 +570,9 @@ type mmChannel struct {
 }
 
 func (ch mmChannel) title() string {
+	if ch.Type == "D" {
+		return "direct message"
+	}
 	if s := strings.TrimSpace(ch.DisplayName); s != "" {
 		return s
 	}

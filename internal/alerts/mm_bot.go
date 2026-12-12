@@ -646,7 +646,11 @@ func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, 
 		s.mmReply(ctx, m, post.ChannelID, "", mmUnavailableText)
 		return
 	}
-	username, wait, err := s.ClaimMMPairCode(ctx, code, post.UserID, resolveSender(), tokHash)
+	mmName := resolveSender()
+	if u, uerr := c.getUser(ctx, post.UserID); uerr == nil && u.Username != "" {
+		mmName = u.Username // sender_name may be a display name on some platforms
+	}
+	username, wait, err := s.ClaimMMPairCode(ctx, code, post.UserID, mmName, tokHash)
 	switch {
 	case err == nil:
 		s.o.Audit.Record(audit.Event{

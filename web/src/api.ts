@@ -32,7 +32,6 @@ export interface DebugFeatures {
   enabled: boolean;
   node: boolean;
   images: DebugImage[];
-  customImages: boolean;
   profiles: DebugProfile[];
 }
 

@@ -49,7 +49,6 @@ debug:
       description: network troubleshooting
     - image: alpine:3.21
       description: apk package manager
-  customImages: false
   sysadminProfile: false
   node:
     enabled: false

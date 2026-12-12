@@ -94,7 +94,6 @@ var Keys = []Key{
 	{"feature-ai", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-debug", GroupDebug, KindBool, "false", false, nil},
 	{"debug-images", GroupDebug, KindJSONList, config.MarshalDebugImages(config.DefaultDebugImages), false, nil},
-	{"debug-custom-images", GroupDebug, KindBool, "false", false, nil},
 	{"debug-sysadmin-profile", GroupDebug, KindBool, "false", false, nil},
 	{"debug-node-enabled", GroupDebug, KindBool, "false", false, nil},
 	{"debug-node-namespace", GroupDebug, KindString, config.DefaultDebugNodeNamespace, false, nil},
@@ -138,7 +137,7 @@ func InGroup(group string) []Key {
 // Retired are keys an older version accepted. A stored file may still hold
 // them: they are ignored, dropped when the file is read, and logged. They
 // never reach the serve arguments.
-var Retired = []string{"require-2fa"}
+var Retired = []string{"require-2fa", "debug-custom-images"}
 
 func isRetired(name string) bool { return slices.Contains(Retired, name) }
 
@@ -178,7 +177,7 @@ func dropRetired(f *File) []string {
 
 func warnRetired(path string, gone []string) {
 	if len(gone) > 0 {
-		slog.Warn("settings: dropped keys that are no longer supported (a second factor is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"); their defaults apply", "file", path, "keys", gone)
+		slog.Warn("settings: dropped keys that are no longer supported (a second factor is always required; a session lasts at most "+config.MaxSessionAbsolute.String()+"; debug images come from debug-images); their defaults apply", "file", path, "keys", gone)
 	}
 }
 
@@ -210,8 +209,6 @@ func Value(cfg *config.Config, key string) string {
 		return strconv.FormatBool(cfg.Features.Debug)
 	case "debug-images":
 		return config.MarshalDebugImages(cfg.Debug.Images)
-	case "debug-custom-images":
-		return strconv.FormatBool(cfg.Debug.CustomImages)
 	case "debug-sysadmin-profile":
 		return strconv.FormatBool(cfg.Debug.SysadminProfile)
 	case "debug-node-enabled":

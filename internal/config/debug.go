@@ -43,7 +43,6 @@ var DefaultDebugImages = []DebugImage{
 // Whether ephemeral and copy modes are enabled is Features.Debug.
 type Debug struct {
 	Images          []DebugImage
-	CustomImages    bool
 	SysadminProfile bool
 	NodeEnabled     bool
 	NodeNamespace   string
@@ -223,16 +222,13 @@ func NormalizeImageRef(ref string) string {
 	return b.String()
 }
 
-// DebugImageAllowed reports whether img is a valid OCI image reference allowed
-// by allowlist or customImages. Comparison normalises Docker Hub references and
-// checks only the image reference of each allowlist entry.
-func DebugImageAllowed(img string, allowlist []DebugImage, customImages bool) bool {
+// DebugImageAllowed reports whether img is a valid OCI image reference present
+// in allowlist. Comparison normalises Docker Hub references and checks only the
+// image reference of each allowlist entry.
+func DebugImageAllowed(img string, allowlist []DebugImage) bool {
 	norm := NormalizeImageRef(img)
 	if norm == "" {
 		return false
-	}
-	if customImages {
-		return true
 	}
 	for _, allowed := range allowlist {
 		if NormalizeImageRef(allowed.Image) == norm {
@@ -415,7 +411,6 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 		k string
 		v *bool
 	}{
-		{"K9W_DEBUG_CUSTOM_IMAGES", &d.CustomImages},
 		{"K9W_DEBUG_SYSADMIN_PROFILE", &d.SysadminProfile},
 		{"K9W_DEBUG_NODE_ENABLED", &d.NodeEnabled},
 		{"K9W_DEBUG_SWEEPER", &d.Sweeper},
@@ -436,7 +431,6 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 	}
 	fs.BoolVar(on, "feature-debug", *on, "allow ephemeral and copy-pod debug containers; also needs --feature-exec and a two-factor step-up outside dev mode (env K9W_FEATURE_DEBUG)")
 	fs.StringVar(&imagesRaw, "debug-images", imagesRaw, "OCI image allowlist offered for debug containers: JSON list of {image,description} or comma-separated refs; first row is the default (env K9W_DEBUG_IMAGES)")
-	fs.BoolVar(&d.CustomImages, "debug-custom-images", d.CustomImages, "allow users to enter any OCI image reference for debug containers instead of only --debug-images (env K9W_DEBUG_CUSTOM_IMAGES)")
 	fs.BoolVar(&d.SysadminProfile, "debug-sysadmin-profile", d.SysadminProfile, "allow the privileged sysadmin profile for debug containers (env K9W_DEBUG_SYSADMIN_PROFILE)")
 	fs.BoolVar(&d.NodeEnabled, "debug-node-enabled", d.NodeEnabled, "allow node debug pods for administrators and cluster admins; also needs --feature-exec (env K9W_DEBUG_NODE_ENABLED)")
 	fs.StringVar(&d.NodeNamespace, "debug-node-namespace", d.NodeNamespace, "namespace where node debug pods are created (env K9W_DEBUG_NODE_NAMESPACE)")

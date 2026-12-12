@@ -1712,7 +1712,7 @@ describe("SettingsSection: the last rows", () => {
     dispose();
   });
 
-  it("renders the Debug section with all 7 settings, structured debug-images row editor (add/remove/reorder/validate), and Save/Discard", async () => {
+  it("renders the Debug section with all 6 settings, structured debug-images row editor (add/remove/reorder/validate), and Save/Discard", async () => {
     const { env, flash, view } = makeEnv(["k9w:super-admin"]);
     const defaultImgs = JSON.stringify([
       { image: "busybox:1.36", description: "basic shell tools" },
@@ -1722,7 +1722,6 @@ describe("SettingsSection: the last rows", () => {
     const debugSettings: SettingInfo[] = [
       setting({ key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", help: "Ephemeral and copy pod debug." }),
       setting({ key: "debug-images", group: "debug", kind: "json-list", value: defaultImgs, default: defaultImgs, help: "Allowed debug images." }),
-      setting({ key: "debug-custom-images", group: "debug", kind: "bool", value: "false", default: "false", help: "Allow typed images." }),
       setting({ key: "debug-sysadmin-profile", group: "debug", kind: "bool", value: "false", default: "false", help: "Offer privileged sysadmin profile." }),
       setting({ key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", help: "Node debug (admin only)." }),
       setting({ key: "debug-node-namespace", group: "debug", kind: "string", value: "default", default: "default", help: "Namespace for node debug pods." }),
@@ -1746,7 +1745,7 @@ describe("SettingsSection: the last rows", () => {
     );
     await vi.advanceTimersByTimeAsync(20);
 
-    // Debug heading and all 7 setting keys render in Server settings
+    // Debug heading and all 6 setting keys render in Server settings
     const headings = findAll(root, "h3").map((x) => textOf(x));
     expect(headings).toContain("Debug");
     for (const s of debugSettings) {
@@ -1803,14 +1802,16 @@ describe("SettingsSection: the last rows", () => {
     ]);
 
     // Bad namespace and below-min TTL also trigger inline validation
-    st.edit(debugSettings[5]!, "Bad_NS");
+    const nsSet = debugSettings.find((s) => s.key === "debug-node-namespace")!;
+    const ttlSet = debugSettings.find((s) => s.key === "debug-pod-ttl")!;
+    st.edit(nsSet, "Bad_NS");
     expect(textOf(root)).toContain("lowercase");
-    st.edit(debugSettings[6]!, "4m0s");
+    st.edit(ttlSet, "4m0s");
     expect(textOf(root)).toContain("between 5 min and 24 h");
 
     // Fix values -> Save opens summary with structured payload, Discard clears all edits
-    st.edit(debugSettings[5]!, "kube-debug");
-    st.edit(debugSettings[6]!, "2h0m0s");
+    st.edit(nsSet, "kube-debug");
+    st.edit(ttlSet, "2h0m0s");
     expect(st.changes()).toHaveLength(3);
     expect(st.changes().find((c) => c.key === "debug-images")?.to).toBe(
       JSON.stringify([

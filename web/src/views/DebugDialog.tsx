@@ -6,7 +6,7 @@ import { getObjectJson, objectPath, type DebugFeatures, type DebugProfile } from
 import { Check } from "../components/Check";
 import { Modal } from "../components/Dialogs";
 import { Hints } from "../components/MenuBox";
-import { Combobox, Select } from "../components/Select";
+import { Select } from "../components/Select";
 import type { PodLike } from "../containers";
 import {
   buildDebugMsg,
@@ -162,32 +162,17 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
 
           <label for="dbg-image">Image:</label>
           <Show
-            when={props.features.customImages}
-            fallback={
-              <Show
-                when={props.features.images.length > 0}
-                fallback={<span class="confirm-warn">No debug images configured</span>}
-              >
-                <Select
-                  id="dbg-image"
-                  buttonRef={(el) => {
-                    if (isNode) firstFocus = el;
-                  }}
-                  value={image()}
-                  options={imageOptions()}
-                  onChange={setImage}
-                />
-              </Show>
-            }
+            when={props.features.images.length > 0}
+            fallback={<span class="confirm-warn">No debug images configured</span>}
           >
-            <Combobox
+            <Select
               id="dbg-image"
-              caret
-              placeholder="e.g. busybox:1.36"
+              buttonRef={(el) => {
+                if (isNode) firstFocus = el;
+              }}
               value={image()}
               options={imageOptions()}
-              onInput={setImage}
-              onPick={setImage}
+              onChange={setImage}
             />
           </Show>
 
@@ -283,30 +268,15 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                     {(c) => (
                       <>
                         <label for={`dbg-img-${c.name}`}>{c.name}:</label>
-                        <Show
-                          when={props.features.customImages}
-                          fallback={
-                            <Select
-                              id={`dbg-img-${c.name}`}
-                              value={setImages()[c.name] ?? ""}
-                              options={[
-                                { value: "", label: `(keep ${c.image || "current"})` },
-                                ...imageOptions(),
-                              ]}
-                              onChange={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
-                            />
-                          }
-                        >
-                          <Combobox
-                            id={`dbg-img-${c.name}`}
-                            caret
-                            placeholder={c.image ? `keep ${c.image}` : "keep current"}
-                            value={setImages()[c.name] ?? ""}
-                            options={imageOptions()}
-                            onInput={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
-                            onPick={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
-                          />
-                        </Show>
+                        <Select
+                          id={`dbg-img-${c.name}`}
+                          value={setImages()[c.name] ?? ""}
+                          options={[
+                            { value: "", label: `(keep ${c.image || "current"})` },
+                            ...imageOptions(),
+                          ]}
+                          onChange={(v) => setSetImages((m) => ({ ...m, [c.name]: v }))}
+                        />
                       </>
                     )}
                   </For>

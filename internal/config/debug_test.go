@@ -73,20 +73,20 @@ func TestNormalizeAndAllowDebugImage(t *testing.T) {
 		{Image: "busybox:1.36", Description: "basic shell tools"},
 		{Image: "nicolaka/netshoot:v0.13", Description: "network troubleshooting"},
 	}
-	if !DebugImageAllowed("docker.io/library/busybox:1.36", allow, false) {
+	if !DebugImageAllowed("docker.io/library/busybox:1.36", allow) {
 		t.Error("normalized busybox should be allowed")
 	}
-	if !DebugImageAllowed("docker.io/nicolaka/netshoot:v0.13", allow, false) {
+	if !DebugImageAllowed("docker.io/nicolaka/netshoot:v0.13", allow) {
 		t.Error("normalized netshoot should be allowed")
 	}
-	if DebugImageAllowed("alpine:3.21", allow, false) {
-		t.Error("alpine should not be allowed when customImages is false")
+	if DebugImageAllowed("alpine:3.21", allow) {
+		t.Error("unlisted alpine should not be allowed")
 	}
-	if !DebugImageAllowed("alpine:3.21", allow, true) {
-		t.Error("alpine should be allowed when customImages is true")
+	if DebugImageAllowed("busybox:1.36", nil) {
+		t.Error("no image should be allowed when allowlist is empty")
 	}
-	if DebugImageAllowed("bad image", allow, true) {
-		t.Error("invalid image ref must be refused even when customImages is true")
+	if DebugImageAllowed("bad image", allow) {
+		t.Error("invalid image ref must be refused")
 	}
 }
 
@@ -196,7 +196,7 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Features.Debug || cfg.Debug.CustomImages || cfg.Debug.SysadminProfile || cfg.Debug.NodeEnabled || cfg.Debug.Sweeper {
+	if cfg.Features.Debug || cfg.Debug.SysadminProfile || cfg.Debug.NodeEnabled || cfg.Debug.Sweeper {
 		t.Fatalf("debug flags should default off: features=%+v debug=%+v", cfg.Features, cfg.Debug)
 	}
 	if !slices.Equal(cfg.Debug.Images, DefaultDebugImages) || cfg.Debug.NodeNamespace != DefaultDebugNodeNamespace || cfg.Debug.PodTTL != DefaultDebugPodTTL {
@@ -207,7 +207,6 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 	cfg, err = Load(append(baseArgs,
 		"--feature-debug=true",
 		"--debug-images=busybox:1.36, alpine:3.21",
-		"--debug-custom-images=true",
 		"--debug-sysadmin-profile=true",
 		"--debug-node-enabled=true",
 		"--debug-node-namespace=ops",
@@ -217,7 +216,7 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Features.Debug || !cfg.Debug.CustomImages || !cfg.Debug.SysadminProfile || !cfg.Debug.NodeEnabled || !cfg.Debug.Sweeper {
+	if !cfg.Features.Debug || !cfg.Debug.SysadminProfile || !cfg.Debug.NodeEnabled || !cfg.Debug.Sweeper {
 		t.Fatalf("flags not applied: %+v %+v", cfg.Features, cfg.Debug)
 	}
 	if !slices.Equal(cfg.Debug.Images, []DebugImage{
@@ -237,7 +236,6 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 	env := map[string]string{
 		"K9W_FEATURE_DEBUG":          "true",
 		"K9W_DEBUG_IMAGES":           `[{"image":"alpine:3.21","description":"apk tools"}]`,
-		"K9W_DEBUG_CUSTOM_IMAGES":    "true",
 		"K9W_DEBUG_SYSADMIN_PROFILE": "true",
 		"K9W_DEBUG_NODE_ENABLED":     "true",
 		"K9W_DEBUG_NODE_NAMESPACE":   "dbg-ns",
@@ -268,6 +266,7 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		"empty namespace": append(slices.Clone(baseArgs), "--debug-node-namespace="),
 		"bad image":       append(slices.Clone(baseArgs), "--debug-images=NOT_VALID"),
 		"duplicate image": append(slices.Clone(baseArgs), "--debug-images=busybox:1.36,docker.io/library/busybox:1.36"),
+		"removed flag":    append(slices.Clone(baseArgs), "--debug-custom-images=true"),
 	} {
 		if _, err := Load(args, noEnv, io.Discard); err == nil {
 			t.Errorf("%s: expected validation error", name)

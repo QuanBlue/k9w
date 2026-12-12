@@ -253,11 +253,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 
 // debugFeatures is the "debug" object inside /api/me features (ADR 0027).
 type debugFeatures struct {
-	Enabled      bool                `json:"enabled"`
-	Node         bool                `json:"node"`
-	Images       []config.DebugImage `json:"images"`
-	CustomImages bool                `json:"customImages"`
-	Profiles     []string            `json:"profiles"`
+	Enabled  bool                `json:"enabled"`
+	Node     bool                `json:"node"`
+	Images   []config.DebugImage `json:"images"`
+	Profiles []string            `json:"profiles"`
 }
 
 type meFeatures struct {
@@ -274,11 +273,10 @@ func (s *Server) meFeatures(f config.Features, id kube.Identity, hasAccess bool)
 	return meFeatures{
 		Features: f,
 		Debug: &debugFeatures{
-			Enabled:      hasAccess && f.Exec && f.Debug,
-			Node:         hasAccess && f.Exec && dbg.NodeEnabled && ws.IsNodeDebugAdmin(id),
-			Images:       imgs,
-			CustomImages: dbg.CustomImages,
-			Profiles:     kube.DebugProfiles(dbg.SysadminProfile),
+			Enabled:  hasAccess && f.Exec && f.Debug,
+			Node:     hasAccess && f.Exec && dbg.NodeEnabled && ws.IsNodeDebugAdmin(id),
+			Images:   imgs,
+			Profiles: kube.DebugProfiles(dbg.SysadminProfile),
 		},
 	}
 }

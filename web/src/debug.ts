@@ -4,11 +4,8 @@
 
 import type { DebugFeatures, DebugImage, DebugProfile } from "./api";
 import type { PodLike } from "./containers";
-import { debugImageProblem } from "./imageRef";
 import type { DebugCopyOpts, DebugMode } from "./ws/protocol";
 import type { DebugLaunch } from "./writes";
-
-export { debugImageProblem };
 
 /** Formats a debug allowlist entry for dropdown labels ("image — description", or just "image"). */
 export function debugImageLabel(entry: DebugImage): string {
@@ -117,13 +114,8 @@ export function debugFormError(f: DebugFormState): string {
 
   const allowed = f.features.images.map((x) => x.image);
   const img = f.image.trim();
-  if (!f.features.customImages) {
-    if (allowed.length === 0) return "no debug images are configured by the administrator";
-    if (!allowed.includes(img)) return "choose an image from the allowlist";
-  } else {
-    const imgErr = debugImageProblem(img);
-    if (imgErr) return `image: ${imgErr}`;
-  }
+  if (allowed.length === 0) return "no debug images are configured by the administrator";
+  if (!allowed.includes(img)) return "choose an image from the allowlist";
 
   const cmd = splitCommand(f.command);
   if (cmd.error) return cmd.error;
@@ -132,12 +124,7 @@ export function debugFormError(f: DebugFormState): string {
     for (const [name, raw] of Object.entries(f.setImages)) {
       const v = raw.trim();
       if (!v) continue;
-      if (!f.features.customImages) {
-        if (!allowed.includes(v)) return `${name}: choose an image from the allowlist`;
-      } else {
-        const err = debugImageProblem(v);
-        if (err) return `${name}: ${err}`;
-      }
+      if (!allowed.includes(v)) return `${name}: choose an image from the allowlist`;
     }
     if (f.replaceContainer) {
       const rep = splitCommand(f.replaceCommand);

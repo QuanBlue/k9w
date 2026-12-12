@@ -150,7 +150,7 @@ func (c *conn) debug(m ClientMsg) {
 		return
 	}
 
-	// Gate 5: image allowlist (or customImages), normalising docker.io/library/.
+	// Gate 5: image allowlist, normalising docker.io/library/.
 	// Both the debug image and every copy.setImage entry are checked.
 	if badImg := disallowedDebugImage(m, dbg); badImg != "" {
 		ev.Outcome = "denied: image_not_allowed"
@@ -322,7 +322,7 @@ func validateDebugMsg(m ClientMsg, cmd []string) (cols, rows int, errMsg string)
 }
 
 func disallowedDebugImage(m ClientMsg, dbg config.Debug) string {
-	if m.Image != "" && !config.DebugImageAllowed(m.Image, dbg.Images, dbg.CustomImages) {
+	if m.Image != "" && !config.DebugImageAllowed(m.Image, dbg.Images) {
 		return m.Image
 	}
 	if kube.DebugMode(m.Mode) == kube.DebugModeCopy && m.Copy != nil && len(m.Copy.SetImage) > 0 {
@@ -333,7 +333,7 @@ func disallowedDebugImage(m ClientMsg, dbg config.Debug) string {
 		sort.Strings(keys)
 		for _, k := range keys {
 			img := m.Copy.SetImage[k]
-			if !config.DebugImageAllowed(img, dbg.Images, dbg.CustomImages) {
+			if !config.DebugImageAllowed(img, dbg.Images) {
 				return img
 			}
 		}

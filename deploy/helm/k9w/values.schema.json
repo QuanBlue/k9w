@@ -199,7 +199,6 @@
             ]
           }
         },
-        "customImages": {"type": "boolean"},
         "sysadminProfile": {"type": "boolean"},
         "node": {
           "type": ["object", "null"],

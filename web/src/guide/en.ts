@@ -809,7 +809,7 @@ export const en: Section[] = [
           { h: "Images, profiles and cleanup" },
           {
             list: [
-              "Images come from the administrator's allowlist; free-text images work only when custom images are enabled.",
+              "Images are chosen from the administrator's allowlist (`debug-images` in Admin > Server > Debug).",
               "Profiles (`general`, `baseline`, `restricted`, `netadmin`, and `sysadmin` when allowed) set the container's security context.",
               "Copy and node debug pods are deleted when the session ends and carry a TTL (`activeDeadlineSeconds`) as a safety net.",
             ],

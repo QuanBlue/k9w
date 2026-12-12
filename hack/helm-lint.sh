@@ -924,7 +924,7 @@ grep -A1 'resources: \[pods/ephemeralcontainers\]$' "$f" | grep -q 'verbs: \[get
 ! grep -q 'debug-sweeper' "$f" || { echo "FAIL  debug-on: debug-sweeper rendered when off"; fail=1; }
 good debug-sweeper "${url[@]}" --set features.exec=true --set features.debug=true \
   --set debug.sweeper.enabled=true --set debug.node.enabled=true --set debug.node.namespace=ops \
-  --set debug.podTTL=30m --set debug.customImages=true --set debug.sysadminProfile=true \
+  --set debug.podTTL=30m --set debug.sysadminProfile=true \
   --set 'debug.images={busybox:1.36,alpine:3.21}'
 f="$out/debug-sweeper.yaml"
 grep -q 'name: k9w-k9w-debug-sweeper$' "$f" || { echo "FAIL  debug-sweeper: ClusterRole missing"; fail=1; }
@@ -933,7 +933,6 @@ grep -A1 'name: K9W_DEBUG_SWEEPER$' "$f" | grep -q 'value: "true"' || { echo "FA
 grep -A1 'name: K9W_DEBUG_NODE_ENABLED$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_NODE_ENABLED missing"; fail=1; }
 grep -A1 'name: K9W_DEBUG_NODE_NAMESPACE$' "$f" | grep -q 'value: "ops"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_NODE_NAMESPACE missing"; fail=1; }
 grep -A1 'name: K9W_DEBUG_POD_TTL$' "$f" | grep -q 'value: "30m"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_POD_TTL missing"; fail=1; }
-grep -A1 'name: K9W_DEBUG_CUSTOM_IMAGES$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_CUSTOM_IMAGES missing"; fail=1; }
 grep -A1 'name: K9W_DEBUG_SYSADMIN_PROFILE$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_SYSADMIN_PROFILE missing"; fail=1; }
 grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'value: "\[{\\"description\\":\\"\\",\\"image\\":\\"busybox:1.36\\"},{\\"description\\":\\"\\",\\"image\\":\\"alpine:3.21\\"}\]"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_IMAGES legacy strings not normalised"; fail=1; }
 good debug-structured-images "${url[@]}" --set features.exec=true --set features.debug=true \
@@ -959,6 +958,7 @@ bad dotdot-path "externalURL" --set externalURL=https://a.example.com/a/../k9w
 bad dot-path "path segments" --set externalURL=https://a.example.com/a/./k9w
 bad query-url "externalURL" --set 'externalURL=https://a.example.com/?x=1'
 bad require2fa-removed "require2FA" "${url[@]}" --set auth.require2FA=false
+bad debug-custom-images-removed "customImages" "${url[@]}" --set debug.customImages=true
 bad issuer-colon "totpIssuer" "${url[@]}" --set auth.totpIssuer=a:b
 bad unknown-feature "features" "${url[@]}" --set features.shell=true
 bad port-forward-origin-path "portForwardOrigin" "${url[@]}" --set portForwardOrigin=https://pf.example.com/x

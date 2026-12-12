@@ -43,7 +43,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		lastOld, lastNew = old, cur
 	})
 
-	// All 7 debug settings are exposed under group "debug" and live-editable.
+	// All 6 debug settings are exposed under group "debug" and live-editable.
 	rows := (&settingsAPI{cfg: &base, runtime: rs}).rows(nil)
 	found := map[string]settingRow{}
 	for _, r := range rows {
@@ -55,12 +55,15 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		}
 	}
 	for _, k := range []string{
-		"feature-debug", "debug-images", "debug-custom-images",
+		"feature-debug", "debug-images",
 		"debug-sysadmin-profile", "debug-node-enabled", "debug-node-namespace", "debug-pod-ttl",
 	} {
 		if _, ok := found[k]; !ok {
 			t.Errorf("missing debug setting %q in admin settings rows", k)
 		}
+	}
+	if _, ok := found["debug-custom-images"]; ok {
+		t.Error("retired debug-custom-images should not be exposed in admin settings rows")
 	}
 	if found["debug-images"].Kind != settings.KindJSONList {
 		t.Fatalf("debug-images kind = %q, want %q", found["debug-images"].Kind, settings.KindJSONList)
@@ -68,7 +71,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 
 	strPtr := func(s string) *string { return &s }
 
-	// Valid live update of all 7 settings using the structured JSON-list format.
+	// Valid live update of all 6 settings using the structured JSON-list format.
 	wantImgs := []config.DebugImage{
 		{Image: "busybox:1.36", Description: "shell tools"},
 		{Image: "alpine:3.21", Description: "apk tools"},
@@ -76,7 +79,6 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 	if _, err := rs.Update(ctx, map[string]*string{
 		"feature-debug":          strPtr("true"),
 		"debug-images":           strPtr(config.MarshalDebugImages(wantImgs)),
-		"debug-custom-images":    strPtr("true"),
 		"debug-sysadmin-profile": strPtr("true"),
 		"debug-node-enabled":     strPtr("true"),
 		"debug-node-namespace":   strPtr("ops"),
@@ -89,7 +91,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 	}
 	got := rs.Debug()
 	if !slices.Equal(got.Images, wantImgs) ||
-		!got.CustomImages || !got.SysadminProfile || !got.NodeEnabled ||
+		!got.SysadminProfile || !got.NodeEnabled ||
 		got.NodeNamespace != "ops" || got.PodTTL != 30*time.Minute {
 		t.Fatalf("Debug() = %+v", got)
 	}
@@ -126,6 +128,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		"bad ttl":            {"debug-pod-ttl": strPtr("soon")},
 		"bad namespace":      {"debug-node-namespace": strPtr("Bad_NS")},
 		"bad bool":           {"debug-node-enabled": strPtr("maybe")},
+		"retired key":        {"debug-custom-images": strPtr("true")},
 	} {
 		if _, err := rs.Update(ctx, patch); err == nil {
 			t.Errorf("%s: expected error", name)
@@ -135,13 +138,13 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		t.Fatalf("failed updates mutated state: %+v", rs.Debug())
 	}
 
-	// Legacy comma-separated stored value in k9w-settings migrates on Reload().
+	// Legacy comma-separated stored value and retired debug-custom-images in k9w-settings do not break startup/Reload().
 	legacyBackend := store.NewMemoryBackend()
 	snap, err := legacyBackend.Load(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyDoc := `{"version":1,"values":{"debug-images":"busybox:1.36,alpine:3.21"}}`
+	legacyDoc := `{"version":1,"values":{"debug-images":"busybox:1.36,alpine:3.21","debug-custom-images":"true"}}`
 	if err := legacyBackend.Save(ctx, snap, map[string][]byte{settingsSecretDataKey: []byte(legacyDoc)}); err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +155,9 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 	}
 	if !slices.Equal(rsLegacy.Debug().Images, wantMigrated) {
 		t.Fatalf("migrated Debug().Images = %+v, want %+v", rsLegacy.Debug().Images, wantMigrated)
+	}
+	if _, ok := rsLegacy.Overrides()["debug-custom-images"]; ok {
+		t.Fatalf("retired debug-custom-images remained in overrides: %+v", rsLegacy.Overrides())
 	}
 	if gotOv := rsLegacy.Overrides()["debug-images"]; gotOv != config.MarshalDebugImages(wantMigrated) {
 		t.Fatalf("migrated override = %q, want canonical JSON %q", gotOv, config.MarshalDebugImages(wantMigrated))
@@ -194,8 +200,8 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 			}
 		}
 	}
-	if dbgCount != 7 {
-		t.Fatalf("HTTP /api/admin/settings returned %d debug rows, want 7", dbgCount)
+	if dbgCount != 6 {
+		t.Fatalf("HTTP /api/admin/settings returned %d debug rows, want 6", dbgCount)
 	}
 	if dbgImgRow.Kind != settings.KindJSONList || dbgImgRow.Value != config.MarshalDebugImages(config.DefaultDebugImages) {
 		t.Fatalf("debug-images row = %+v", dbgImgRow)

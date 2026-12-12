@@ -19,11 +19,10 @@ import (
 
 func TestMeDebugFeature(t *testing.T) {
 	type meDebug struct {
-		Enabled      bool                `json:"enabled"`
-		Node         bool                `json:"node"`
-		Images       []config.DebugImage `json:"images"`
-		CustomImages bool                `json:"customImages"`
-		Profiles     []string            `json:"profiles"`
+		Enabled  bool                `json:"enabled"`
+		Node     bool                `json:"node"`
+		Images   []config.DebugImage `json:"images"`
+		Profiles []string            `json:"profiles"`
 	}
 	type meResp struct {
 		Features struct {
@@ -61,20 +60,19 @@ func TestMeDebugFeature(t *testing.T) {
 		}
 	})
 
-	t.Run("images, customImages, sysadmin profile", func(t *testing.T) {
+	t.Run("images and sysadmin profile", func(t *testing.T) {
 		api := newWriteAPI(t)
 		e := newEnvWith(t, api.srv.URL, false, &writeAuth{id: &kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}},
 			nil,
 			"--feature-exec=true",
 			"--feature-debug=true",
 			`--debug-images=[{"image":"busybox:1.36","description":"shell tools"},{"image":"alpine:3.21","description":"apk"}]`,
-			"--debug-custom-images=true",
 			"--debug-sysadmin-profile=true",
 			"--debug-node-enabled=true",
 		)
 		me := readMe(t, e.s, "")
 		d := me.Features.Debug
-		if !d.Enabled || d.Node || !d.CustomImages {
+		if !d.Enabled || d.Node {
 			t.Fatalf("unexpected debug info for editor: %+v", d)
 		}
 		wantImgs := []config.DebugImage{

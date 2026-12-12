@@ -199,7 +199,7 @@ describe("rows only a k9w:super-admin may change", () => {
 
   it("evaluates cluster-level admin and debug permissions per role and flags", async () => {
     const { canDebugNode, canDebugPod, isClusterLevelAdmin } = await import("./access");
-    const dbg = { enabled: true, node: true, images: [{ image: "busybox:1.36", description: "basic shell tools" }], customImages: false, profiles: ["general" as const] };
+    const dbg = { enabled: true, node: true, images: [{ image: "busybox:1.36", description: "basic shell tools" }], profiles: ["general" as const] };
     const feats = { readOnly: false, secretReveal: false, portForward: false, exec: true, debug: dbg };
 
     expect(isClusterLevelAdmin(null)).toBe(false);

@@ -107,11 +107,18 @@ func TestMissingSettingsFileEndsTheGrace(t *testing.T) {
 	}
 }
 
-// A stored require-2fa (TOTP is mandatory now) is dropped with a warning, in
-// a signed file as well as an unsigned one, and never fails the load.
+// Stored retired keys (require-2fa, debug-custom-images) are dropped with a
+// warning, in a signed file as well as an unsigned one, and never fail the load.
 func TestRetiredKeyIsDropped(t *testing.T) {
-	f := &File{Version: Version, Values: map[string]string{"require-2fa": "false", "groups": "k9w:viewer,ops"},
-		Pending: &Pending{Previous: map[string]string{"require-2fa": "true"}, Deadline: time.Now().Add(time.Minute), Keys: []string{"require-2fa", "groups"}}}
+	f := &File{
+		Version: Version,
+		Values:  map[string]string{"require-2fa": "false", "debug-custom-images": "true", "groups": "k9w:viewer,ops"},
+		Pending: &Pending{
+			Previous: map[string]string{"require-2fa": "true", "debug-custom-images": "false"},
+			Deadline: time.Now().Add(time.Minute),
+			Keys:     []string{"require-2fa", "debug-custom-images", "groups"},
+		},
+	}
 
 	p := filepath.Join(t.TempDir(), "settings.json")
 	if err := save(p, f, testKey); err != nil {
@@ -123,16 +130,22 @@ func TestRetiredKeyIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got.Values["require-2fa"]; ok || got.Values["groups"] != "k9w:viewer,ops" || len(got.Pending.Previous) != 0 || strings.Join(got.Pending.Keys, ",") != "groups" {
-		t.Fatalf("not dropped: %+v %+v", got, got.Pending)
+	if _, ok := got.Values["require-2fa"]; ok {
+		t.Fatalf("require-2fa not dropped: %+v", got.Values)
 	}
-	if raw := mustRead(t, p); strings.Contains(string(raw), "require-2fa") {
-		t.Fatalf("file still has the key: %s", raw)
+	if _, ok := got.Values["debug-custom-images"]; ok {
+		t.Fatalf("debug-custom-images not dropped: %+v", got.Values)
+	}
+	if got.Values["groups"] != "k9w:viewer,ops" || len(got.Pending.Previous) != 0 || strings.Join(got.Pending.Keys, ",") != "groups" {
+		t.Fatalf("unexpected remaining state: %+v %+v", got, got.Pending)
+	}
+	if raw := mustRead(t, p); strings.Contains(string(raw), "require-2fa") || strings.Contains(string(raw), "debug-custom-images") {
+		t.Fatalf("file still has a retired key: %s", raw)
 	}
 	if _, err := st.Load(); err != nil {
 		t.Fatalf("rewritten file: %v", err)
 	}
-	if args := got.Overlay(); strings.Contains(strings.Join(args, " "), "require-2fa") {
+	if args := strings.Join(got.Overlay(), " "); strings.Contains(args, "require-2fa") || strings.Contains(args, "debug-custom-images") {
 		t.Fatalf("overlay %v", args)
 	}
 
@@ -141,11 +154,13 @@ func TestRetiredKeyIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = Load(p2)
-	if err != nil || len(got.Values) != 1 {
-		t.Fatalf("unsigned: %+v %v", got, err)
+	if err != nil || len(got.Values) != 1 || len(got.Unknown()) != 0 {
+		t.Fatalf("unsigned: %+v unknown=%v err=%v", got, got.Unknown(), err)
 	}
-	if _, ok := Lookup("require-2fa"); ok {
-		t.Fatal("require-2fa is still an editable setting")
+	for _, retired := range []string{"require-2fa", "debug-custom-images"} {
+		if _, ok := Lookup(retired); ok {
+			t.Fatalf("%s is still an editable setting", retired)
+		}
 	}
 }
 

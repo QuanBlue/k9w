@@ -149,7 +149,7 @@ func (s *runtimeSettings) Overrides() map[string]string {
 func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	switch key {
 	case "read-only", "feature-exec", "feature-secret-reveal", "feature-debug",
-		"debug-images", "debug-custom-images", "debug-sysadmin-profile",
+		"debug-images", "debug-sysadmin-profile",
 		"debug-node-enabled", "debug-node-namespace", "debug-pod-ttl",
 		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone":
 		return true, ""
@@ -220,7 +220,7 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 		}
 		switch k {
 		case "read-only", "feature-exec", "feature-secret-reveal", "feature-port-forward", "feature-ai",
-			"feature-debug", "debug-custom-images", "debug-sysadmin-profile", "debug-node-enabled":
+			"feature-debug", "debug-sysadmin-profile", "debug-node-enabled":
 			b, err := strconv.ParseBool(strings.TrimSpace(v))
 			if err != nil {
 				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: invalid boolean %q", k, v)); e != nil {
@@ -242,8 +242,6 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 				cfg.Features.AI = b
 			case "feature-debug":
 				cfg.Features.Debug = b
-			case "debug-custom-images":
-				cfg.Debug.CustomImages = b
 			case "debug-sysadmin-profile":
 				cfg.Debug.SysadminProfile = b
 			case "debug-node-enabled":

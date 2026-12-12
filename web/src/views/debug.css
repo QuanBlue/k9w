@@ -14,7 +14,6 @@
   color: var(--info-label);
 }
 .dbg-fields .k-select,
-.dbg-fields .k-cmb,
 .dbg-fields input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;

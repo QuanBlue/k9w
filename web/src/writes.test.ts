@@ -115,7 +115,7 @@ describe("server flags", () => {
     expect(disabledReason("decode", secrets, { ...ro, secretReveal: true })).toBeNull();
   });
   it("gates debug and nodeDebug on exec and debug flags", () => {
-    const dbg = { enabled: true, node: true, images: [{ image: "busybox:1.36", description: "basic shell tools" }], customImages: false, profiles: ["general" as const] };
+    const dbg = { enabled: true, node: true, images: [{ image: "busybox:1.36", description: "basic shell tools" }], profiles: ["general" as const] };
     expect(disabledReason("debug", pods, { ...all, exec: false, debug: dbg })).toContain("features.exec is false");
     expect(disabledReason("debug", pods, { ...all, exec: true, debug: { ...dbg, enabled: false } })).toContain("debug.enabled is false");
     expect(disabledReason("debug", pods, { ...all, exec: true, debug: dbg })).toBeNull();

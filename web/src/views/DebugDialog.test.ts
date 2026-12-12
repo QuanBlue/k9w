@@ -4,11 +4,11 @@ import {
   buildDebugMsg,
   debugFormError,
   debugImageLabel,
-  debugImageProblem,
   defaultTargetContainer,
   podContainers,
   splitCommand,
 } from "../debug";
+import { debugImageProblem } from "../imageRef";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 
 const h = vi.hoisted(() => ({
@@ -30,7 +30,6 @@ const BASE_FEATURES: DebugFeatures = {
     { image: "nicolaka/netshoot:v0.13", description: "network troubleshooting" },
     { image: "alpine:3.21", description: "" },
   ],
-  customImages: false,
   profiles: ["general", "baseline", "restricted", "netadmin"],
 };
 
@@ -168,10 +167,11 @@ describe("debug pure helpers", () => {
       command: ["sh", "-l"],
     });
 
-    // Rejects image outside allowlist when customImages is false
+    // Rejects image outside allowlist and empty allowlist
     expect(debugFormError({ ...base, image: "evil/img:latest" })).toContain("allowlist");
-    // Accepts valid custom image when customImages is true
-    expect(debugFormError({ ...base, features: { ...BASE_FEATURES, customImages: true }, image: "my.reg/tools:1" })).toBe("");
+    expect(debugFormError({ ...base, features: { ...BASE_FEATURES, images: [] } })).toContain("no debug images");
+    // Rejects copy setImage outside allowlist
+    expect(debugFormError({ ...base, mode: "copy", setImages: { app: "evil/img:latest" } })).toContain("allowlist");
     // Rejects disallowed profile
     expect(debugFormError({ ...base, profile: "sysadmin" })).toContain("not allowed");
 
@@ -294,7 +294,7 @@ describe("DebugDialog", () => {
     dispose();
   });
 
-  it("allows free-text image Combobox when customImages is true and shows sysadmin when in profiles", async () => {
+  it("always uses allowlist Select and shows sysadmin when in profiles", async () => {
     h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "app", image: "distroless" }] }, status: {} } });
     const onStart = vi.fn();
     const root = createNode("root");
@@ -302,7 +302,7 @@ describe("DebugDialog", () => {
       () =>
         createComponent(DebugDialog as any, {
           target: { kind: "pod", ns: "default", name: "app-0" },
-          features: { ...BASE_FEATURES, customImages: true, profiles: [...BASE_FEATURES.profiles, "sysadmin"] },
+          features: { ...BASE_FEATURES, profiles: [...BASE_FEATURES.profiles, "sysadmin"] },
           onStart,
           onClose: vi.fn(),
         }) as any,
@@ -310,15 +310,11 @@ describe("DebugDialog", () => {
     );
     await flush();
 
-    // Free text Combobox renders an <input> and its suggestions include "image — description"
-    const imgInput = byId(root, "dbg-image")!;
-    expect(imgInput.tag).toBe("input");
-    imgInput.props.onClick();
-    expect(findAll(root, "li").some((li) => textOf(li).includes("nicolaka/netshoot:v0.13 — network troubleshooting"))).toBe(true);
-    // Picking a suggestion populates only the image ref
-    findAll(root, "li").find((li) => li.props["data-value"] === "nicolaka/netshoot:v0.13")!.props.onClick({ preventDefault() {} });
-    expect(imgInput.props.value).toBe("nicolaka/netshoot:v0.13");
-    imgInput.props.onInput({ currentTarget: { value: "registry.internal/dbg:2" } });
+    // Image picker is always an allowlist Select button (never a free-text input)
+    const imgBtn = byId(root, "dbg-image")!;
+    expect(imgBtn.tag).toBe("button");
+    pickSelect(root, "dbg-image", "nicolaka/netshoot:v0.13");
+    expect(imgBtn.props["data-value"]).toBe("nicolaka/netshoot:v0.13");
 
     // Target defaults to "(none)" when no container is running
     expect(byId(root, "dbg-target")?.props["data-value"]).toBe("");
@@ -333,7 +329,7 @@ describe("DebugDialog", () => {
       mode: "ephemeral",
       ns: "default",
       pod: "app-0",
-      image: "registry.internal/dbg:2",
+      image: "nicolaka/netshoot:v0.13",
       profile: "sysadmin",
       command: ["sh"],
     });

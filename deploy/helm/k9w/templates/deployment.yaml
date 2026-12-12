@@ -238,10 +238,6 @@ spec:
             - name: K9W_DEBUG_IMAGES
               value: {{ include "k9w.debugImages" $dbg.images | quote }}
             {{- end }}
-            {{- if $dbg.customImages }}
-            - name: K9W_DEBUG_CUSTOM_IMAGES
-              value: "true"
-            {{- end }}
             {{- if $dbg.sysadminProfile }}
             - name: K9W_DEBUG_SYSADMIN_PROFILE
               value: "true"

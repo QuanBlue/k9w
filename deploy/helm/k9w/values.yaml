@@ -47,7 +47,7 @@ debug:
       description: basic shell tools
     - image: nicolaka/netshoot:v0.13
       description: network troubleshooting
-    - image: alpine:3.21
+    - image: alpine:3.25
       description: apk package manager
   sysadminProfile: false
   # Deployment defaults for node debug on the primary cluster ("default").

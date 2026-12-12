@@ -37,6 +37,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -174,6 +175,9 @@ type Options struct {
 	// APIBase and HTTPClient replace api.telegram.org (tests).
 	APIBase    string
 	HTTPClient *http.Client
+	// Net is the outbound address policy for admin-configured Mattermost-compatible
+	// REST and WebSocket endpoints. Nil falls back to defaultMMNetPolicy().
+	Net *netguard.Policy
 	// PollTimeout is the long poll of getUpdates.
 	PollTimeout time.Duration
 	// PublicURL is the address of k9w for the links; "" sends none.
@@ -254,6 +258,10 @@ type Service struct {
 	// mmGateMu guards per-token-hash rate limiters and suspension gates.
 	mmGateMu sync.Mutex
 	mmGates  map[string]*mmTokenGate
+	// mmHTTP and mmWSHTTP are shared netguard-protected clients for Mattermost-compatible
+	// REST and WebSocket traffic (or Options.HTTPClient when tests inject one).
+	mmHTTP   *http.Client
+	mmWSHTTP *http.Client
 	// cfgFileMu guards the cached unified deployment alerts config file.
 	cfgFileMu   sync.Mutex
 	cfgFileInit bool
@@ -327,6 +335,14 @@ func New(o Options) (*Service, error) {
 		enabledMap: map[string]bool{clusters.DefaultID: o.Enabled},
 		kick:       make(chan struct{}, 1),
 		leaderKick: make(chan struct{}, 1),
+	}
+	if o.HTTPClient != nil {
+		s.mmHTTP = o.HTTPClient
+		s.mmWSHTTP = o.HTTPClient
+	} else {
+		pol := s.mmNetPolicy()
+		s.mmHTTP = mmGuardedHTTPClient(pol)
+		s.mmWSHTTP = mmGuardedWSClient(pol)
 	}
 	s.alertsFileSnapshot()
 	return s, nil
@@ -431,6 +447,10 @@ func (s *Service) Close() {
 	}
 	s.cancel()
 	s.wg.Wait()
+	if s.o.HTTPClient == nil {
+		s.mmHTTP.CloseIdleConnections()
+		s.mmWSHTTP.CloseIdleConnections()
+	}
 }
 
 // refreshSwitches reads the store once and updates enabledMap for all known clusters.

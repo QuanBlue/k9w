@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -273,9 +275,23 @@ func alertsBackend(cfg *config.Config, d Deps, central store.Backend) (b store.B
 	return nil, "", errors.New("no store for the alerts")
 }
 
+// alertsNetPolicy is the outbound address policy for admin-configured chat
+// endpoints (Mattermost-compatible REST and WebSocket, docs/security.md):
+// link-local, cloud metadata, unspecified and multicast addresses are always
+// refused; private ranges are allowed (chat servers often run on internal
+// networks); loopback is allowed outside a cluster (local mode and tests) and
+// refused in a cluster along with k9w's own cluster addresses.
+func alertsNetPolicy(cfg *config.Config, own []netip.Addr) *netguard.Policy {
+	return &netguard.Policy{
+		AllowLoopback: cfg.Mode != config.ModeInCluster,
+		Own:           slices.Clone(own),
+		AllowFlag:     netguard.NoOption,
+	}
+}
+
 // newAlerts builds, migrates (v1 global -> primary cluster) and starts the
 // per-cluster Telegram alerts. --alerts sets the primary cluster's default.
-func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central store.Backend, reg *clusters.Registry, vs ws.VolumeStats, al audit.Auditor, log *slog.Logger, now func() time.Time) (*alerts.Service, error) {
+func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central store.Backend, reg *clusters.Registry, vs ws.VolumeStats, al audit.Auditor, log *slog.Logger, now func() time.Time, np *netguard.Policy) (*alerts.Service, error) {
 	b, srcFile, err := alertsBackend(cfg, d, central)
 	if err != nil {
 		return nil, fmt.Errorf("alerts: %w", err)
@@ -292,7 +308,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	o := alerts.Options{
 		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, ConfigFile: cfg.Alerts.ConfigFile, TokenKey: a.keys.AI,
 		SourceFile: srcFile, BackupFile: bakFile,
-		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
+		APIBase: d.TelegramAPI, Net: np, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
 		MMReqsPerMin: cfg.Alerts.MMRequestsPerMin, MMBurst: cfg.Alerts.MMBurst, MMPostsPerMin: cfg.Alerts.MMPostsPerMin,
 		MMEditInterval: cfg.Alerts.MMEditInterval, MMSuspendFor: cfg.Alerts.MMSuspendDuration,

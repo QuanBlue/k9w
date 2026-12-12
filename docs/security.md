@@ -712,8 +712,16 @@ these channel-specific security properties:
   win over console tokens (`409 token_from_file`), deployment targets in `--alerts-config`
   (`<fullname>-alerts-config`) win over console config (`409 config_from_file`), and all mounted
   Secrets are hidden in `objects` protection mode. API and WebSocket URLs require `https://` /
-  `wss://` (loopback `http://` / `ws://` allowed for tests) and pass SSRF host/IP checks
-  (`netguard`); redirects are not followed.
+  `wss://` without credentials, query, or fragment (loopback `http://` / `ws://` is accepted only
+  for `127.0.0.1`, `localhost`, or `[::1]` in local mode / tests). Both REST calls and WebSocket
+  dials enforce `internal/netguard` on save/test (`CheckServer`) and at dial time (`DialContext`
+  plus socket `Control`, and `GuardProxy` when `HTTP(S)_PROXY` is set): link-local
+  (`169.254.0.0/16`, `fe80::/10`), cloud metadata (AWS/GCP/Azure/Oracle/Alibaba), unspecified
+  (`0.0.0.0/8`, `::`), multicast, embedded IPv4-in-IPv6, and legacy IPv4 spellings are always
+  refused; private ranges (RFC 1918, `100.64.0.0/10`, `fc00::/7`) are allowed so internal chat
+  servers work; loopback and k9w's own cluster addresses are refused in cluster mode (loopback is
+  allowed in local mode for tests). TLS 1.2+ is enforced and redirects are never followed on
+  either REST or WebSocket requests.
 - **Dual pairing and notices.** A k9w account can pair a Telegram account, a Mattermost-compatible
   account (`pair CODE` in a DM, confirmed in **Profile > Chat apps** with a step-up), or both.
   Account security notices go to whichever paired private chat(s) exist (never to channels);

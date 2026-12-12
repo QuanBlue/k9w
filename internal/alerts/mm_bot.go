@@ -110,7 +110,7 @@ func (s *Service) mmRunToken(ctx context.Context, tok, tokHash, apiURL, wsURL st
 	if bs, err := read[mmBotState](ctx, s.o.Backend, mmBotKey(tokHash)); err == nil {
 		gate.seedSuspension(bs.SuspendedUntil)
 	}
-	c, err := newMMClient(apiURL, wsURL, tok, s.o.HTTPClient, gate)
+	c, err := newMMClientWithPolicy(apiURL, wsURL, tok, s.mmHTTP, s.mmWSHTTP, s.mmNetPolicy(), gate)
 	if err != nil {
 		s.setMMBotStatus(ctx, tokHash, "", "", err)
 		<-ctx.Done()

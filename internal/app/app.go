@@ -774,7 +774,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		var tgAPI *telegramAPI
 		// The alerts are always built: --alerts sets the primary cluster's
 		// default switch; per-cluster switches turn them on and off at runtime.
-		if a.alerts, err = a.newAlerts(ctx, cfg, d, central.alerts, reg, vs, opts.Audit, log, now); err != nil {
+		if a.alerts, err = a.newAlerts(ctx, cfg, d, central.alerts, reg, vs, opts.Audit, log, now, alertsNetPolicy(cfg, cnp.Own)); err != nil {
 			return fail(err)
 		}
 		tee.to.Store(a.alerts)

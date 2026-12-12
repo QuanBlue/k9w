@@ -127,13 +127,23 @@ test("admin console: all 8 sections and their hinted shortcuts", async () => {
   await expectFlash(page, "s", /no edits|nothing/i);
   await expectFlash(page, "u", /no edit to undo/i);
   await page.keyboard.press("h");
+  // h opens the history dialog or flashes why it cannot; wait for one of them before branching
+  // (checking the modal at once raced its mount and then waited on an emptied flash).
+  const historyRe = /Secret history|object history/i;
+  await expect
+    .poll(
+      async () =>
+        (await page.locator("[data-modal]").count()) > 0 ||
+        historyRe.test((await page.locator(".flash").first().textContent()) ?? ""),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
   if ((await page.locator("[data-modal]").count()) > 0) {
     await expect(page.locator("[data-modal]")).toContainText(/Secret history/i);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-modal]")).toHaveCount(0);
-  } else {
-    await expect(page.locator(".flash").first()).toContainText(/Secret history|object history/i);
   }
+  // otherwise the poll above already saw the history flash; it may have timed out since.
 
   // ---- 4. Server ----
   await page.keyboard.press("4");

@@ -46,6 +46,8 @@ const (
 	NoticeLockout                  NoticeKind = "lockout"
 	NoticeTelegramPaired           NoticeKind = "telegram_paired"
 	NoticeTelegramUnpaired         NoticeKind = "telegram_unpaired"
+	NoticeMattermostPaired         NoticeKind = "mattermost_paired"
+	NoticeMattermostUnpaired       NoticeKind = "mattermost_unpaired"
 	NoticeNoticesOff               NoticeKind = "notices_off"
 	NoticeAdminReset2FA            NoticeKind = "admin_reset_2fa"
 	NoticeAdminResetPassword       NoticeKind = "admin_reset_password"
@@ -267,7 +269,7 @@ func (s *Service) NotifyAccount(user string, n AccountNotice) {
 // NotifyUnpaired queues an unpair notice using the Pairing that Unpair just
 // removed from the store. It respects MuteSecurity and checks matchesUserID.
 func (s *Service) NotifyUnpaired(p Pairing, n AccountNotice) {
-	if s == nil || s.notices == nil || p.Username == "" || p.TGUserID <= 0 || p.MuteSecurity {
+	if s == nil || s.notices == nil || p.Username == "" || (p.TGUserID <= 0 && p.MMUserID == "") || p.MuteSecurity {
 		return
 	}
 	n.User = p.Username
@@ -285,7 +287,7 @@ func (s *Service) NotifyUnpaired(p Pairing, n AccountNotice) {
 // off account security notices (D4). It bypasses MuteSecurity and the hourly
 // cap because the user just switched notices off after step-up.
 func (s *Service) NotifyNoticesOff(p Pairing, n AccountNotice) {
-	if s == nil || s.notices == nil || p.Username == "" || p.TGUserID <= 0 {
+	if s == nil || s.notices == nil || p.Username == "" || (p.TGUserID <= 0 && p.MMUserID == "") {
 		return
 	}
 	n.User = p.Username
@@ -340,11 +342,12 @@ func (s *Service) NoticesStatus(ctx context.Context, paired bool, pairing *Pairi
 		return out
 	}
 	bots, err := s.configuredNoticeBots(ctx)
-	if err != nil {
+	mmBots, mmErr := s.configuredMMNoticeBots(ctx)
+	if err != nil && mmErr != nil {
 		out.Reason = "Telegram bot configuration could not be read"
 		return out
 	}
-	if len(bots) == 0 {
+	if len(bots) == 0 && len(mmBots) == 0 {
 		out.Reason = "no Telegram bot is configured on this server"
 		return out
 	}
@@ -353,7 +356,7 @@ func (s *Service) NoticesStatus(ctx context.Context, paired bool, pairing *Pairi
 }
 
 // SendTestNotice sends a fixed test account security notice to username's
-// paired private Telegram chat. No free text is accepted.
+// paired private chat(s). No free text is accepted.
 func (s *Service) SendTestNotice(ctx context.Context, username, userID string) (Pairing, error) {
 	if !s.privateAvailable() {
 		return Pairing{}, ErrNoTokenKey
@@ -363,19 +366,33 @@ func (s *Service) SendTestNotice(ctx context.Context, username, userID string) (
 		return Pairing{}, err
 	}
 	p, ok := st.Pairings[username]
-	if !ok || !matchesUserID(p.UserID, userID) || p.TGUserID <= 0 {
+	if !ok || !matchesUserID(p.UserID, userID) || (p.TGUserID <= 0 && p.MMUserID == "") {
 		return Pairing{}, ErrNotPaired
 	}
 	bots, err := s.configuredNoticeBots(ctx)
 	if err != nil {
 		return Pairing{}, err
 	}
-	if len(bots) == 0 {
+	mmBots, _ := s.configuredMMNoticeBots(ctx)
+	canTG := p.TGUserID > 0 && len(bots) > 0
+	canMM := p.MMUserID != "" && len(mmBots) > 0
+	if !canTG && !canMM {
 		return Pairing{}, ErrNoBotConfigured
 	}
 	html := formatTestNotice(username, s.now())
-	if err := s.deliverNotice(ctx, p, html, bots, true); err != nil {
-		return p, fmt.Errorf("alerts: %w", err)
+	var firstErr error
+	if canTG {
+		if derr := s.deliverNotice(ctx, p, html, bots, true); derr != nil {
+			firstErr = derr
+		}
+	}
+	if canMM {
+		if derr := s.deliverMMNotice(ctx, p, html, mmBots, true); derr != nil && firstErr == nil {
+			firstErr = derr
+		}
+	}
+	if firstErr != nil {
+		return p, fmt.Errorf("alerts: %w", firstErr)
 	}
 	return p, nil
 }
@@ -447,9 +464,10 @@ func (s *Service) processNotice(ctx context.Context, job noticeJob) {
 			return
 		}
 	}
-	// Security invariant: private chat only (TGUserID > 0), exact account match,
-	// and matching account ID so a recreated account never notifies its predecessor.
-	if p.Username != user || p.TGUserID <= 0 || !matchesUserID(p.UserID, currentID) {
+	// Security invariant: private chat only (TGUserID > 0 or MMUserID != ""),
+	// exact account match, and matching account ID so a recreated account never
+	// notifies its predecessor.
+	if p.Username != user || (p.TGUserID <= 0 && p.MMUserID == "") || !matchesUserID(p.UserID, currentID) {
 		return
 	}
 	if p.MuteSecurity && !job.bypassMute {
@@ -457,13 +475,16 @@ func (s *Service) processNotice(ctx context.Context, job noticeJob) {
 	}
 
 	bots, err := s.configuredNoticeBots(ctx)
-	if err != nil {
+	mmBots, mmErr := s.configuredMMNoticeBots(ctx)
+	if err != nil && mmErr != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("alerts: cannot read bot tokens for security notice", "user", user, "kind", string(job.notice.Kind), "err", err)
 		}
 		return
 	}
-	if len(bots) == 0 {
+	wantTG := p.TGUserID > 0 && len(bots) > 0
+	wantMM := p.MMUserID != "" && len(mmBots) > 0
+	if !wantTG && !wantMM {
 		return
 	}
 
@@ -478,9 +499,17 @@ func (s *Service) processNotice(ctx context.Context, job noticeJob) {
 		html = formatAccountNotice(job.notice)
 	}
 
-	persistBot := job.notice.Kind != NoticeTelegramUnpaired
-	if err := s.deliverNotice(ctx, p, html, bots, persistBot); err != nil && ctx.Err() == nil {
-		s.log.Warn("alerts: cannot send account security notice", "user", user, "kind", string(job.notice.Kind), "err", err)
+	persistTG := job.notice.Kind != NoticeTelegramUnpaired
+	persistMM := job.notice.Kind != NoticeMattermostUnpaired
+	if wantTG {
+		if derr := s.deliverNotice(ctx, p, html, bots, persistTG); derr != nil && ctx.Err() == nil {
+			s.log.Warn("alerts: cannot send account security notice", "channel", ChannelTelegram, "user", user, "kind", string(job.notice.Kind), "err", derr)
+		}
+	}
+	if wantMM {
+		if derr := s.deliverMMNotice(ctx, p, html, mmBots, persistMM); derr != nil && ctx.Err() == nil {
+			s.log.Warn("alerts: cannot send account security notice", "channel", ChannelMattermost, "user", user, "kind", string(job.notice.Kind), "err", derr)
+		}
 	}
 }
 
@@ -566,6 +595,111 @@ func (s *Service) deliverNotice(ctx context.Context, p Pairing, html string, bot
 	return ErrNoBotConfigured
 }
 
+type mmNoticeBot struct {
+	hash  string
+	botID string
+	c     *mmClient
+	m     messenger
+}
+
+func (s *Service) configuredMMNoticeBots(ctx context.Context) ([]mmNoticeBot, error) {
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cs := s.clusters()
+	ids := make([]string, 0, len(cs))
+	for _, c := range cs {
+		ids = append(ids, c.ID)
+	}
+	sortClusterIDs(ids)
+
+	seen := map[string]struct{}{}
+	var out []mmNoticeBot
+	for _, cid := range ids {
+		c, _, h, botID, cerr := s.mmClientFromData(snap.Data, cid)
+		if cerr != nil {
+			continue
+		}
+		if _, dup := seen[h]; dup {
+			continue
+		}
+		seen[h] = struct{}{}
+		out = append(out, mmNoticeBot{
+			hash:  h,
+			botID: botID,
+			c:     c,
+			m:     &mmMessenger{c: c, botUserID: botID, editInterval: s.mmEditInterval()},
+		})
+	}
+	return out, nil
+}
+
+func (s *Service) sendMMDirectNotice(ctx context.Context, b mmNoticeBot, mmUserID, html string) error {
+	callCtx, cancel := context.WithTimeout(ctx, noticeSendTimeout)
+	defer cancel()
+	botID := b.botID
+	if botID == "" {
+		me, err := b.c.getMe(callCtx)
+		if err != nil {
+			return err
+		}
+		botID = me.ID
+	}
+	dm, err := b.c.directChannel(callCtx, botID, mmUserID)
+	if err != nil {
+		return err
+	}
+	_, err = b.m.Send(callCtx, dm.ID, b.m.FromHTML(html), "", nil)
+	return err
+}
+
+func (s *Service) deliverMMNotice(ctx context.Context, p Pairing, html string, bots []mmNoticeBot, persistBot bool) error {
+	if p.MMUserID == "" {
+		return errors.New("invalid private Mattermost-compatible user ID")
+	}
+	if p.MMBot != "" {
+		for _, b := range bots {
+			if b.hash == p.MMBot {
+				return s.sendMMDirectNotice(ctx, b, p.MMUserID, html)
+			}
+		}
+	}
+	var lastErr error
+	for _, b := range bots {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := s.sendMMDirectNotice(ctx, b, p.MMUserID, html); err == nil {
+			if persistBot {
+				s.savePairingMMBot(ctx, p.Username, p.UserID, p.MMUserID, b.hash)
+			}
+			return nil
+		} else {
+			lastErr = err
+		}
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+	return ErrNoBotConfigured
+}
+
+func (s *Service) savePairingMMBot(ctx context.Context, username, userID, mmUserID, botHash string) {
+	if botHash == "" {
+		return
+	}
+	_ = s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		p, ok := st.Pairings[username]
+		if !ok || !matchesUserID(p.UserID, userID) || p.MMUserID != mmUserID || p.MMBot == botHash {
+			return errKeep
+		}
+		p.MMBot = botHash
+		st.Pairings[username] = p
+		return nil
+	})
+}
+
 func (s *Service) savePairingBot(ctx context.Context, username, userID string, tgUserID int64, botHash string) {
 	if botHash == "" {
 		return
@@ -620,6 +754,10 @@ func noticeHeading(kind NoticeKind) (emoji, title string) {
 		return "🔗", "Telegram account paired"
 	case NoticeTelegramUnpaired:
 		return "🔓", "Telegram account unpaired"
+	case NoticeMattermostPaired:
+		return "🔗", "Mattermost-compatible account paired"
+	case NoticeMattermostUnpaired:
+		return "🔓", "Mattermost-compatible account unpaired"
 	case NoticeNoticesOff:
 		return "🔕", "Account security notices turned off"
 	case NoticeAdminReset2FA:

@@ -171,7 +171,7 @@ func TestSplitMMMarkdownAndHelpers(t *testing.T) {
 
 type fakeRateLimitErr struct{ d time.Duration }
 
-func (e fakeRateLimitErr) Error() string                            { return "rl" }
+func (e fakeRateLimitErr) Error() string                              { return "rl" }
 func (e fakeRateLimitErr) rateLimitRetryAfter() (time.Duration, bool) { return e.d, true }
 
 func TestMessengerHelpers(t *testing.T) {

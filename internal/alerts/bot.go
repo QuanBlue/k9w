@@ -808,6 +808,13 @@ func (s *Service) deliverChunks(ctx context.Context, m messenger, q ask, placeho
 }
 
 func (s *Service) resolveAskMessenger(ctx context.Context, q ask) (messenger, error) {
+	if q.isMM() {
+		m, _, err := s.mmMessengerCtx(ctx, q.cluster)
+		if err == nil {
+			return m, nil
+		}
+		return q.msg, err
+	}
 	c, err := s.clientCtx(ctx, q.cluster)
 	if err == nil {
 		return s.tgMessenger(c), nil
@@ -870,7 +877,58 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		return
 	}
 	var privAcct AccountInfo
-	if q.private {
+	if q.isMM() {
+		if q.private {
+			snap, serr := s.loadSnap(ctx)
+			var mtok string
+			if serr == nil {
+				_, mtok, _, serr = s.mmConfigFromData(snap.Data, q.cluster)
+			}
+			if serr != nil || tokenHash(mtok) != q.botHash {
+				s.log.Warn("alerts: Mattermost-compatible bot token changed while private question waited", "cluster", q.cluster, "err", serr)
+				s.record(q, audit.Denied, nil, "bot_changed")
+				s.deliverError(ctx, m, q, "", formatAskError("This bot is no longer configured for cluster "+q.cluster+".", footer))
+				return
+			}
+			p, acct, state, perr := s.checkPairedMMAccount(ctx, q.mmUserID)
+			if perr != nil || state != pairOK || p.Username != q.username {
+				if perr != nil {
+					s.log.Warn("alerts: cannot verify paired Mattermost-compatible account for queued question", "cluster", q.cluster, "err", perr)
+				}
+				s.record(q, audit.Denied, nil, "account_unavailable")
+				if state != pairOK {
+					s.replyIfMMNotPaired(ctx, q.botHash, m, q.chat, q.mmUserID, state, false)
+				} else {
+					s.deliverError(ctx, m, q, "", accountInactiveHTML)
+				}
+				return
+			}
+			if _, ok, werr := s.mmWindowValid(ctx, p, acct); werr != nil {
+				s.log.Warn("alerts: cannot verify Mattermost-compatible private window for queued question", "cluster", q.cluster, "err", werr)
+				s.record(q, audit.Failure, nil, "store_error")
+				s.deliverError(ctx, m, q, "", privateUnavailableHTML)
+				return
+			} else if !ok {
+				s.record(q, audit.Denied, nil, "session_locked")
+				s.deliverError(ctx, m, q, "", privateLockedHTML)
+				return
+			}
+			privAcct = acct
+		} else {
+			mcfg, cerr := read[mmConfig](ctx, s.o.Backend, clusterKey(q.cluster, keyMM))
+			if cerr != nil {
+				s.log.Warn("alerts: cannot read Mattermost-compatible channel config for queued question", "cluster", q.cluster, "err", cerr)
+				s.record(q, audit.Failure, nil, "store_error")
+				s.deliverError(ctx, m, q, "", formatAskError("Could not read cluster channel configuration. Try again in a moment.", footer))
+				return
+			}
+			if mcfg.ChannelID != q.chat {
+				s.record(q, audit.Denied, nil, "unlinked")
+				s.deliverError(ctx, m, q, "", "ℹ️ <b>Channel not linked</b>\n"+mmNotLinkedText)
+				return
+			}
+		}
+	} else if q.private {
 		tok, _, terr := s.token(ctx, q.cluster)
 		if terr != nil || tokenHash(tok) != q.botHash {
 			s.log.Warn("alerts: bot token changed while private question waited", "cluster", q.cluster, "err", terr)
@@ -954,7 +1012,10 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	aiQ := Question{
 		Cluster: q.cluster, Identity: st.Identity, PrivateSecrets: st.PrivateSecrets,
 		Model: st.Model, Conv: q.conv, Text: q.text, Data: q.data,
-		Asker: "telegram-" + strconv.FormatInt(q.user.ID, 10),
+		Asker: "telegram-" + strconv.FormatInt(q.user.ID, 10), Channel: q.channel,
+	}
+	if q.isMM() {
+		aiQ.Asker = "mattermost-" + q.mmUserID
 	}
 	if prog != nil {
 		aiQ.OnTool = prog.onTool
@@ -962,7 +1023,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	if q.private {
 		kid := privAcct.Identity()
 		aiQ.PrivateUser = &kid
-		aiQ.Asker = "telegram-user-" + privAcct.Username
+		if q.isMM() {
+			aiQ.Asker = "mattermost-user-" + privAcct.Username
+		} else {
+			aiQ.Asker = "telegram-user-" + privAcct.Username
+		}
 	}
 
 	a := s.o.AI.Ask(actx, aiQ)
@@ -1030,8 +1095,13 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	chunks[len(chunks)-1] = m.AppendTail(chunks[len(chunks)-1], "\n\n"+footer)
 
 	var secretBtn *button
-	if a.RefusedSecret != nil && st.PrivateSecrets && !q.isMM() && q.botName != "" && !q.user.IsBot {
-		secretBtn = s.makeRefusalSecretButton(sendCtx, q, *a.RefusedSecret)
+	if a.RefusedSecret != nil && st.PrivateSecrets {
+		if q.isMM() {
+			hint := "\n\n🔐 To view `" + a.RefusedSecret.Namespace + "/" + a.RefusedSecret.Name + "` privately via a one-time k9w link, send `secret " + q.cluster + " " + a.RefusedSecret.Namespace + "/" + a.RefusedSecret.Name + "` in a direct message to this bot."
+			chunks[len(chunks)-1] = appendMMTail(chunks[len(chunks)-1], hint)
+		} else if q.botName != "" && !q.user.IsBot {
+			secretBtn = s.makeRefusalSecretButton(sendCtx, q, *a.RefusedSecret)
+		}
 	}
 	var buttons []button
 	if secretBtn != nil {
@@ -1063,6 +1133,29 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		}
 	}
 	if a.Conv == "" || len(sent) == 0 {
+		return
+	}
+	if q.isMM() {
+		if q.private {
+			_ = s.SetMMPrivateConv(sendCtx, q.mmUserID, q.botHash, q.cluster, a.Conv)
+			return
+		}
+		if err := mutate(sendCtx, s.o.Backend, clusterKey(q.cluster, keyRuntime), func(rt *runtime) error {
+			if q.replyTo != "" {
+				rt.MMThreads = append(rt.MMThreads, mmThread{Message: q.replyTo, Conv: a.Conv})
+			}
+			for _, id := range sent {
+				rt.MMThreads = append(rt.MMThreads, mmThread{Message: id, Conv: a.Conv})
+			}
+			if n := len(rt.MMThreads) - maxThreads; n > 0 {
+				rt.MMThreads = rt.MMThreads[n:]
+			}
+			rt.MMActiveConv = a.Conv
+			rt.MMActiveAt = s.now()
+			return nil
+		}); err != nil {
+			s.log.Warn("alerts: cannot remember the Mattermost-compatible thread", "cluster", q.cluster, "err", err)
+		}
 		return
 	}
 	if q.private {

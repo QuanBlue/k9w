@@ -970,11 +970,11 @@ type mmMessenger struct {
 func (m *mmMessenger) Kind() string { return ChannelMattermost }
 
 func (m *mmMessenger) Send(ctx context.Context, chatID, body, replyTo string, buttons []button) (string, error) {
-	text := appendMMButtons(body, buttons)
-	chunks := splitMMMarkdown(text, mmMaxPostChars)
+	chunks := splitMMMarkdown(body, mmMaxPostChars)
 	if len(chunks) == 0 {
-		chunks = []string{text}
+		chunks = []string{body}
 	}
+	chunks[len(chunks)-1] = appendMMButtons(chunks[len(chunks)-1], buttons)
 	var lastID string
 	for _, ch := range chunks {
 		p, err := m.c.createPost(ctx, chatID, ch, replyTo, nil)

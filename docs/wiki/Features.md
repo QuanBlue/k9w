@@ -58,7 +58,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 ## <img src="images/icon-server.svg" alt="" width="22"> Operate
 
 - **Shell** in a container (`--feature-exec`).
-- **Debug containers** (`Shift-d`, `--feature-debug`, plus `--debug-node-enabled` for nodes; needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods. See [Debug Containers](Debug-Containers).
+- **Debug containers** (`Shift-d`, `--feature-debug`, then per-cluster Debug and Node debug switches in Admin > Clusters > Edit > Debug; needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods. See [Debug Containers](Debug-Containers).
 - **Writes** (`--read-only=false`): edit YAML in a vim editor, delete, scale, restart, set image, rollout undo, trigger or suspend CronJobs. A concurrent change is never overwritten.
 - **Nodes:** cordon, uncordon and drain through the Eviction API, so PodDisruptionBudgets hold.
 - **Bulk actions:** mark rows with <kbd>Space</kbd>, then act on all of them.

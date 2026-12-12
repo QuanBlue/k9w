@@ -76,7 +76,8 @@ Many production images (distroless, scratch, minimal Go or Rust binaries) ship w
 
 - **Ephemeral containers:** attach `busybox:1.36`, `nicolaka/netshoot:v0.13`, `alpine:3.21`, or an internal registry image directly to a running pod's process and network namespaces without restarting it.
 - **Copy pod:** clone a `CrashLoopBackOff` pod with labels and probes stripped (so Services and ReplicaSets ignore the copy), override an image or replace a failing command with `sleep infinity`, and auto-delete the copy when you exit.
-- **Node debug (`--feature-debug --debug-node-enabled`):** cluster-wide admins and cluster admins can run `kubectl debug node` with `/host` mounted and automatic pod cleanup plus a TTL safety net.
+- **Node debug:** cluster-wide admins and cluster admins can run `kubectl debug node` with `/host` mounted and automatic pod cleanup plus a TTL safety net.
+- **Per-cluster control for multi-cluster setups:** turn debug containers and node debug on or off for each cluster in **Admin > Clusters > Edit > Debug** (or Helm `debug.clusters`), pick the node debug namespace, and run a read-only **Test** that checks the namespace, Pod Security Admission and the editor's `pods/ephemeralcontainers` RBAC.
 
 <table>
   <tr>
@@ -173,7 +174,7 @@ Gateway API, values, backups and uninstalling: [docs/deploy.md](docs/deploy.md).
 | Write actions | **Off** (read-only) | `--read-only=false` |
 | Shell | **Off** | `--feature-exec` |
 | Debug containers (ephemeral & copy pod) | **Off** | `--feature-debug` (also needs `--feature-exec`) |
-| Node debug | **Off** | `--debug-node-enabled` (admin / cluster-admin only; also needs `--feature-debug` and `--feature-exec`) |
+| Node debug | **Off** | Per cluster in Admin > Clusters > Edit > Debug, `--debug-clusters`, or `--debug-node-enabled` for the primary cluster (admin / cluster-admin only; also needs `--feature-debug` and `--feature-exec`) |
 | Secret values | **Masked** on the server | `--feature-secret-reveal` |
 | Port forwarding | **Off** | `--feature-port-forward` |
 | AI assistant | **Off** | `--feature-ai` |

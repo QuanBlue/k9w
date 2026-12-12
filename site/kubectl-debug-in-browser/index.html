@@ -113,7 +113,7 @@
       "name": "Is node debug safe?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Node debugging grants powerful host access—under the general or sysadmin profile it mounts the node's root filesystem at /host with hostPID, hostNetwork, and hostIPC. k9w keeps node debug disabled by default behind feature-debug and debug-node-enabled, restricts it server-side to cluster-wide admins and per-cluster cluster-admins (refusing editors, viewers, and namespace-scoped admins), enforces 2FA step-up and audit logging, and deletes the node debug pod on exit with an activeDeadlineSeconds TTL safety net."
+        "text": "Node debugging grants powerful host access—under the general or sysadmin profile it mounts the node's root filesystem at /host with hostPID, hostNetwork, and hostIPC. k9w keeps node debug off by default behind the global feature-debug switch and a per-cluster Node debug switch, restricts it server-side to cluster-wide admins and per-cluster cluster-admins (refusing editors, viewers, and namespace-scoped admins), enforces 2FA step-up and audit logging, and deletes the node debug pod on exit with an activeDeadlineSeconds TTL safety net."
       }
     },
     {
@@ -122,6 +122,14 @@
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "k9w restricts debug containers server-side strictly to an admin-managed allowlist: busybox:1.36, nicolaka/netshoot:v0.13, and alpine:3.21 by default. Administrators can replace the list with internal registry images in Admin > Server > Debug or Helm values; arbitrary images outside the list are always refused."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I enable kubectl debug on several clusters?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Turn on the global feature-debug switch once, then choose per cluster in Admin > Clusters > Edit > Debug: debug containers on or off, node debug on or off, and the namespace for node debug pods. The primary cluster follows the global switch; added clusters start with both switches off. A read-only Test button checks that the namespace exists, is not protected in k9w, allows privileged pods under Pod Security Admission, and that the editor role can use pods/ephemeralcontainers. The same settings can be declared in Helm under debug.clusters."
       }
     }
   ]
@@ -268,9 +276,23 @@
       <p>Need to inspect <code>/host/etc/os-release</code>, host networking, or node logs without SSH keys or bastion hosts? Press <kbd>Shift-d</kbd> on a node in <code>:nodes</code> when node debugging is enabled.</p>
     </div>
     <div class="points">
-      <article><h3>Admin &amp; cluster-admin only</h3><p>Gated behind <code>feature-debug</code> and <code>debug-node-enabled</code> (both off by default) and restricted server-side to cluster-wide <code>k9w:admin</code> and per-cluster <code>k9w:cluster-admin</code>. Editors, viewers, and namespace-scoped admins are refused.</p></article>
-      <article><h3>Configurable namespace &amp; TTL</h3><p>Creates the node pod in <code>debug-node-namespace</code> (default <code>default</code>, checked against protected namespaces) with <code>toleration: Exists</code> and <code>activeDeadlineSeconds</code>.</p></article>
+      <article><h3>Admin &amp; cluster-admin only</h3><p>Gated behind the global <code>feature-debug</code> switch and the cluster's <strong>Node debug</strong> switch (both off by default) and restricted server-side to cluster-wide <code>k9w:admin</code> and per-cluster <code>k9w:cluster-admin</code>. Editors, viewers, and namespace-scoped admins are refused.</p></article>
+      <article><h3>Configurable namespace &amp; TTL</h3><p>Creates the node pod in the namespace chosen for that cluster (default <code>default</code>, checked against protected namespaces) with <code>toleration: Exists</code> and <code>activeDeadlineSeconds</code>.</p></article>
       <article><h3>Auto-deleted on exit</h3><p>Deleted immediately when the session closes (grace 0, bounded 5 s) under the user's impersonated identity, plus an optional cluster-wide sweeper.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="block line" id="multi-cluster">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Debug settings per cluster for multi-cluster Kubernetes</h2>
+      <p>One k9w can manage many clusters. Turn debug containers on once with <code>feature-debug</code>, then decide cluster by cluster in <strong>Admin &gt; Clusters &gt; Edit &gt; Debug</strong>: keep production locked down while staging allows node debugging.</p>
+    </div>
+    <div class="points">
+      <article><h3>Two switches and a namespace</h3><p><strong>Debug containers</strong> (ephemeral and copy pod), <strong>Node debug</strong>, and the namespace for node debug pods. The primary cluster follows the global switch; added clusters start with both switches off. k9w never creates namespaces.</p></article>
+      <article><h3>Read-only readiness Test</h3><p>Checks that the namespace exists, is not protected in k9w, allows privileged pods under Pod Security Admission, and that the editor role can use <code>pods/ephemeralcontainers</code>, with the exact <code>kubectl</code> or RBAC fix when a check fails.</p></article>
+      <article><h3>Declarative in Helm</h3><p>Set the same values under <code>debug.clusters.&lt;id&gt;</code>. A value saved in the console wins for that cluster; turning a switch off ends running debug sessions on it at once.</p></article>
     </div>
   </div>
 </section>
@@ -324,7 +346,9 @@ helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
   --set features.exec=true \
   --set features.debug=true \
   --set 'debug.images={busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21}' \
-  --set debug.podTTL=1h</code></pre>
+  --set debug.podTTL=1h \
+  --set debug.clusters.staging.enabled=true \
+  --set debug.clusters.staging.node.enabled=true</code></pre>
       </div>
     </div>
   </div>
@@ -336,8 +360,9 @@ helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
     <details><summary>How do I debug a distroless pod?</summary><p>Distroless and scratch images contain no <code>/bin/sh</code>, so a normal container shell fails. In k9w, press <kbd>Shift-d</kbd> on the pod, keep <strong>Ephemeral container</strong> selected, pick an allowlisted image such as <code>busybox:1.36</code> or <code>nicolaka/netshoot:v0.13</code>, select the target container, and press <kbd>Enter</kbd>. k9w attaches an ephemeral container sharing the pod's network and process namespaces without restarting the workload.</p></details>
     <details><summary>What is an ephemeral container?</summary><p>An ephemeral container is a temporary troubleshooting container added to a running Kubernetes pod via the <code>pods/ephemeralcontainers</code> subresource. It shares the pod's IP address and the target container's process namespace without recreating the pod.</p></details>
     <details><summary>Can I remove an ephemeral container?</summary><p>No. The Kubernetes API does not allow removing entries from <code>spec.ephemeralContainers</code> once added. When you exit the debug shell, the ephemeral container stops and remains visible in the pod's Containers view until the pod is replaced. Use <strong>Copy pod</strong> mode whenever you want automatic deletion after debugging.</p></details>
-    <details><summary>Is node debug safe?</summary><p>Node debugging grants host-level access—under the <code>general</code> or <code>sysadmin</code> profile, it mounts the node's root filesystem at <code>/host</code> with <code>hostPID</code>, <code>hostNetwork</code>, and <code>hostIPC</code>. k9w keeps node debug off by default behind <code>feature-debug</code> and <code>debug-node-enabled</code>, limits it server-side to cluster-wide admins and per-cluster cluster-admins, requires a fresh 2FA step-up, audits every session, and deletes the debug pod on exit with an <code>activeDeadlineSeconds</code> TTL safety net.</p></details>
+    <details><summary>Is node debug safe?</summary><p>Node debugging grants host-level access—under the <code>general</code> or <code>sysadmin</code> profile, it mounts the node's root filesystem at <code>/host</code> with <code>hostPID</code>, <code>hostNetwork</code>, and <code>hostIPC</code>. k9w keeps node debug off by default behind the global <code>feature-debug</code> switch and a per-cluster <strong>Node debug</strong> switch, limits it server-side to cluster-wide admins and per-cluster cluster-admins, requires a fresh 2FA step-up, audits every session, and deletes the debug pod on exit with an <code>activeDeadlineSeconds</code> TTL safety net.</p></details>
     <details><summary>Which debug images can users run?</summary><p>k9w restricts debug containers server-side strictly to an admin-managed allowlist (default <code>busybox:1.36</code>, <code>nicolaka/netshoot:v0.13</code>, and <code>alpine:3.21</code>). Administrators can edit the allowlist to point at an internal registry in <strong>Admin &gt; Server &gt; Debug</strong> or Helm values; arbitrary images outside the list are always refused.</p></details>
+    <details><summary>How do I enable kubectl debug on several clusters?</summary><p>Turn on the global <code>feature-debug</code> switch once, then choose per cluster in <strong>Admin &gt; Clusters &gt; Edit &gt; Debug</strong>: debug containers on or off, node debug on or off, and the namespace for node debug pods. The primary cluster follows the global switch; added clusters start with both switches off. The read-only <strong>Test</strong> button checks the namespace, Pod Security Admission, and the editor's <code>pods/ephemeralcontainers</code> RBAC. The same settings can be declared in Helm under <code>debug.clusters</code>.</p></details>
   </div>
 </section>
 

@@ -128,9 +128,9 @@ protect:
   #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
   #          you name in serviceAccount.name, audit.persistence.existingClaim (or legacy persistence.existingClaim),
   #          ai.existingSecret, metrics.existingSecrets, metrics.clusters.<id>.auth.existingSecret,
-  #          alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret,
-  #          alerts.mattermost.existingTokensSecret
-  #          and clusters.remote[].existingSecret.
+  #          alerts.telegram.existingSecrets, alerts.telegram.clusters.<id>.existingSecret (and legacy
+  #          alerts.telegram.existingSecret / existingTokensSecret), alerts.mattermost.existingSecrets,
+  #          alerts.mattermost.clusters.<id>.existingSecret and clusters.remote[].existingSecret.
   #          Do not name other software's objects like these.
   releaseNamespace: auto
 

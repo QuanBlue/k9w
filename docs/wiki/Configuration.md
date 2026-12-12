@@ -116,10 +116,9 @@ Configured independently per cluster in Admin > Clusters (`n`).
 | Value | Default | Flag | Purpose |
 |---|---|---|---|
 | `alerts.enabled` | `false` | `--alerts` | Default of the primary cluster's switch (console switch overrides; remote clusters default off), primary alert RBAC and Telegram egress |
-| `alerts.telegram.token`, `tokens`, `existingTokensSecret` | `""` / `{}` | `--alerts-telegram-tokens-dir` | Per-cluster Telegram bot tokens mounted at `/etc/k9w/alerts/tokens/<cluster id>` (stored in `<fullname>-alerts-tokens` or `existingTokensSecret`) |
-| `alerts.telegram.existingSecret` | `""` | `--alerts-telegram-token-file` | Legacy Secret in the release namespace for the primary cluster's bot token (wins over the tokens dir and console token; key `alerts.telegram.tokenKey`, default `token`) |
+| `alerts.telegram.clusters`, `existingSecrets` | `{}` / `""` | `--alerts-telegram-tokens-dir`, `--alerts-config` | Per-cluster Telegram bot tokens (`token` / per-cluster `existingSecret` / shared `existingSecrets`, mounted at `/etc/k9w/alerts/tokens/<id>`) and optional declarative group `chatId` (negative int64, rendered into `<fullname>-alerts-config`). Legacy `token`, `tokens`, `existingSecret` and `existingTokensSecret` still work for upgrades (`clusters.<id>` wins) |
 | `alerts.telegram.pollTimeout` | `30s` | `--alerts-telegram-poll-timeout` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
-| `alerts.mattermost.tokens`, `existingTokensSecret` | `{}` / `""` | `--alerts-mattermost-tokens-dir` | Per-cluster Mattermost-compatible bot tokens mounted at `/etc/k9w/alerts/mm-tokens/<cluster id>` (stored in `<fullname>-alerts-mm-tokens` or `existingTokensSecret`) |
+| `alerts.mattermost.clusters`, `existingSecrets` | `{}` / `""` | `--alerts-config`, `--alerts-mattermost-tokens-dir` | Per-cluster Mattermost-compatible targets (`apiUrl`, optional `wsUrl`, optional `channelId` for alert channel vs DM-only, optional `delivery` — in `<fullname>-alerts-config`, read-only in Admin) and bot tokens (`token` / per-cluster `existingSecret` / shared `existingSecrets`, mounted at `/etc/k9w/alerts/mm-tokens/<id>`) |
 | `alerts.mattermost.requestsPerMinute`, `burst`, `postsPerMinute` | `60` / `10` / `20` | `--alerts-mattermost-requests-per-minute`, `--alerts-mattermost-burst`, `--alerts-mattermost-posts-per-minute` | Conservative per-bot-token REST and post rate limits for Mattermost-compatible servers and gateways |
 | `alerts.mattermost.editInterval`, `suspendDuration` | `10s` / `15m` | `--alerts-mattermost-edit-interval`, `--alerts-mattermost-suspend-duration` | Minimum interval between progress edits (`1s`–`5m`) and pause after 3× HTTP 429 in 5m or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` | `20` | `--alerts-questions-per-hour` | Group assistant limit per hour (`1` to `1000`) |
@@ -144,7 +143,7 @@ By default (`networkPolicy.enabled: true`), the chart restricts egress ports onl
 |---|---|---|
 | `networkPolicy.metrics` | `enabled: false`, `ports: [9090, 8428]` | Egress to metrics sources set in the console. The ports of `metrics.clusters` URLs are open by themselves, except with `strict`, which requires this rule and its `to` |
 | `networkPolicy.telegram` | `enabled: true`, `ports: [443]` | Egress to `api.telegram.org` (with `alerts.enabled`; `strict` requires `to`) |
-| `networkPolicy.mattermost` | `enabled: false`, `ports: [443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is set, or `alerts.mattermost` tokens are set; `strict` requires `to`) |
+| `networkPolicy.mattermost` | `enabled: false`, `ports: [443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is set, or any `alerts.mattermost.clusters` / `existingSecrets` entry is set; `strict` requires `to`) |
 | `networkPolicy.egressToClusters` | `[]` | Egress CIDRs and ports for remote Kubernetes API servers |
 | `networkPolicy.ai`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers (the ports in `ai.config` are open by themselves, except with `strict`) and audit webhooks (per-cluster metrics sources use `networkPolicy.metrics`) |
 

@@ -66,12 +66,16 @@ A Public bot with the default capabilities (`messaging:read|write|dm`, `channels
    characters in text. Assistant answers, which start as Markdown, are posted as Markdown
    (tables kept) and split under the 16383-character post limit, so they are not converted
    twice.
-3. **Two URLs.** Per cluster: *API URL* (REST base; the bot gateway where the platform has one,
-   otherwise the chat server) and *WebSocket URL* (the chat server; default derived from the
-   API URL: `https`→`wss` + `/api/v4/websocket`). The token is stored encrypted like the
-   Telegram token (`tokenRecord`, own AAD) and never returned to the browser. The alert target
-   is a *channel ID* entered in Admin (no link code: the bot cannot list teams on gateways).
-   Each cluster chooses `telegram`, `mattermost` or `both`.
+3. **Two URLs and automatic delivery.** Per cluster: *API URL* (REST base; the bot gateway where
+   the platform has one, otherwise the chat server) and optional *WebSocket URL* (the chat server;
+   empty derives it from the API URL: `https`→`wss` + `/api/v4/websocket`, so most deployments
+   only need *API URL*). The token is stored encrypted like the Telegram token (`tokenRecord`, own
+   AAD) and never returned to the browser. *Channel ID* is optional: a cluster with API URL +
+   token and no alert channel runs in direct-message-only mode (pairing, private assistant,
+   one-time Secret links and security notices work; cluster alerts are not posted there and channel
+   messages stay silent). Alert `delivery` defaults to empty (automatic: alerts go to every channel
+   configured for the cluster); an explicit `telegram`, `mattermost` or `both` restricts or fixes
+   it (super-admin only).
 4. **Conversations follow replies.** The parent of an incoming post is `root_id`, else
    `reply_to_id`, else `props.reply_post.id`. A reply to a bot message continues that
    conversation, as in Telegram. When k9w answers it sets `root_id` to the asking post, which
@@ -102,6 +106,24 @@ A Public bot with the default capabilities (`messaging:read|write|dm`, `channels
 10. **WebSocket.** Connect with the `Authorization: Bearer` header, ping every 20 s, reconnect
     with jittered exponential backoff (1 s to 2 min). Only the alerts leader replica holds the
     WebSocket, as for Telegram polling.
+11. **Linking and declarative deployment config.** Both Telegram and Mattermost-compatible channels
+    support both console link-code linking and declarative Helm targets:
+    - *Link code (default):* one pending per-cluster code (`POST .../alerts/link-code`) is shared
+      across both channels (same hashing, 10-minute expiry and wrong-try lockout). In a
+      Mattermost-compatible channel the bot is a member of, `@<bot> link <CODE>` (hyphens
+      tolerated) claims the code, stores the channel ID and display name from `GET /channels/{id}`,
+      voids the code without touching Telegram's link, and replies once. This is the only message
+      the bot handles in an unconfigured channel; everything else — including wrong or expired
+      codes — stays completely silent (while counting tries). `link` in a DM replies that it must
+      be sent in a channel. `DELETE .../alerts/link?channel=mattermost` unlinks the channel back to
+      direct-message-only mode; a manual 26-character Channel ID remains an optional advanced field.
+    - *Declarative Helm config:* `alerts.telegram.clusters.<id>.chatId` (negative int64; group
+      title fetched lazily via `getChat`) and `alerts.mattermost.clusters.<id>.{apiUrl, wsUrl,
+      channelId, delivery}` render into one non-secret ConfigMap (`<fullname>-alerts-config`,
+      `--alerts-config` / `K9W_ALERTS_CONFIG`, tokens strictly in Secrets). Deployment values win
+      over console links/configs, appear read-only (`Set in the deployment (Helm)`), and refuse
+      console writes with `409 config_from_file`. If Helm sets `apiUrl` without `channelId`,
+      link-code linking and unlinking remain enabled.
 
 ## Consequences
 

@@ -697,20 +697,23 @@ these channel-specific security properties:
   channel or DM**, even when a cluster enables `secretsInChat` for Telegram. When `feature-secret-reveal`
   and per-cluster `privateSecrets` are on, `secret [cluster] <ns>/<name>` in a TOTP-unlocked DM
   always replies with a one-time 60-second `#tgsecret=` browser link only.
-- **Silent in unconfigured channels.** Each bot token maintains an in-memory set of configured
-  channel IDs. Any `posted` event from an unconfigured channel is dropped before any store read,
-  user lookup, or API call: the bot sends no replies, deletes no posts, and never reveals its
-  presence even when `@mentioned`. In configured channels, the bot responds only when `@mentioned`
-  or replied to.
+- **Silent in unconfigured channels (except one-time `link`).** Each bot token maintains an in-memory
+  set of configured channel IDs. In an unconfigured channel, an explicit `@<bot> link <CODE>`
+  claiming a pending one-time link code from **Admin > Clusters > Alerts** is the only message
+  handled; every other `posted` event — including wrong or expired codes, plain `@mentions`, and
+  channel chatter — produces no reply, deletes no posts, and never reveals the bot's presence
+  (wrong link-code tries still count toward lockout). In configured channels, the bot responds only
+  when `@mentioned` or replied to.
 - **Bot token storage and URL checks.** Console tokens are write-only, sealed with AES-256-GCM
   under `TokenKey` with cluster-bound AAD (`k9w-alerts-mm-token:<cluster>`, separate from
   Telegram's AAD), stored in `k9w-alerts` (or `alerts.json`), and never returned by any API route
-  or written to logs, errors, Helm NOTES, or audit events. Deployment tokens mounted via
-  `alerts.mattermost.tokens` or `alerts.mattermost.existingTokensSecret` win over console tokens
-  (console edits return `409 token_from_file`), and the mounted Secret is hidden in `objects`
-  protection mode. API and WebSocket URLs require `https://` / `wss://` (loopback `http://` /
-  `ws://` allowed for tests) and pass SSRF host/IP checks (`netguard`); redirects are not
-  followed.
+  or written to logs, errors, ConfigMaps, Helm NOTES, or audit events. Deployment tokens mounted via
+  `alerts.mattermost.clusters.<id>.token` / `existingSecret` or `alerts.mattermost.existingSecrets`
+  win over console tokens (`409 token_from_file`), deployment targets in `--alerts-config`
+  (`<fullname>-alerts-config`) win over console config (`409 config_from_file`), and all mounted
+  Secrets are hidden in `objects` protection mode. API and WebSocket URLs require `https://` /
+  `wss://` (loopback `http://` / `ws://` allowed for tests) and pass SSRF host/IP checks
+  (`netguard`); redirects are not followed.
 - **Dual pairing and notices.** A k9w account can pair a Telegram account, a Mattermost-compatible
   account (`pair CODE` in a DM, confirmed in **Profile > Chat apps** with a step-up), or both.
   Account security notices go to whichever paired private chat(s) exist (never to channels);

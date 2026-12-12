@@ -170,21 +170,20 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
 | `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `false` / `1m` / `30` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
 | `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and [Mattermost-compatible alerts](#mattermost-compatible-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`), which overrides it until it is set back to this value; remote clusters default to off |
-| `alerts.telegram.token` | `""` | Primary cluster's Telegram bot token (shorthand for `alerts.telegram.tokens.default`). Stored by the chart in `<fullname>-alerts-tokens` and mounted at `/etc/k9w/alerts/tokens/`. Excludes `tokens.default`, `existingSecret`, and `existingTokensSecret` |
-| `alerts.telegram.tokens` | `{}` | Telegram bot tokens by cluster id (`{prod: 123456:...}`), e.g. for `--set alerts.telegram.tokens.prod=$TOKEN`. Stored in `<fullname>-alerts-tokens` and mounted at `/etc/k9w/alerts/tokens/` (works even when `alerts.enabled: false`). Excludes `existingTokensSecret` (and `tokens.default` excludes `token` and `existingSecret`). Keep values files with tokens out of git |
-| `alerts.telegram.existingSecret` / `tokenKey` | `""` / `token` | Existing Secret in the release namespace holding the primary cluster's bot token (`--alerts-telegram-token-file`). Wins over `existingTokensSecret` and console tokens for `default`; excludes `token` and `tokens.default` |
-| `alerts.telegram.existingTokensSecret` | `""` | Existing Secret in the release namespace whose keys are cluster ids, each a bot token, mounted at `/etc/k9w/alerts/tokens/` (`--alerts-telegram-tokens-dir`). Excludes `token` and `tokens` |
+| `alerts.telegram.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): each entry sets `token` (moved to `<fullname>-alerts-tokens`), per-cluster `existingSecret` (+ optional `secretKey`, default `token`), and/or optional declarative group `chatId` (negative int64; rendered into `<fullname>-alerts-config`, wins over `/link`). Wins over legacy Telegram keys for the same cluster |
+| `alerts.telegram.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Telegram bot tokens, mounted at `/etc/k9w/alerts/tokens/` (`--alerts-telegram-tokens-dir`). Excludes inline `clusters.<id>.token` (and legacy `token`/`tokens`) |
 | `alerts.telegram.pollTimeout` | `30s` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
-| `alerts.mattermost.tokens` | `{}` | Mattermost-compatible bot tokens by cluster id (`{prod: <token>}`), e.g. for `--set alerts.mattermost.tokens.prod=$TOKEN`. Stored in `<fullname>-alerts-mm-tokens` and mounted at `/etc/k9w/alerts/mm-tokens/` (`--alerts-mattermost-tokens-dir`). Excludes `existingTokensSecret`. Keep values files with tokens out of git |
-| `alerts.mattermost.existingTokensSecret` | `""` | Existing Secret in the release namespace whose keys are cluster ids, each a Mattermost-compatible bot token, mounted at `/etc/k9w/alerts/mm-tokens/`. Excludes `tokens` |
+| `alerts.telegram.token` / `tokens` / `existingSecret` / `existingTokensSecret` | `""` / `{}` / `""` / `""` | Legacy Telegram token keys (deprecated; still supported for upgrades; migrate to `alerts.telegram.clusters.<id>` and `alerts.telegram.existingSecrets`) |
+| `alerts.mattermost.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): `apiUrl` (`https://…`), optional `wsUrl` (`wss://…`; empty derives from `apiUrl`), optional `channelId` (26 chars; empty = DM-only mode or link via code), optional `delivery` (`""`, `telegram`, `mattermost`, `both`; empty sends to every configured channel), plus `token` (moved to `<fullname>-alerts-mm-tokens`) or per-cluster `existingSecret` (+ optional `secretKey`). Non-secret fields go into ConfigMap `<fullname>-alerts-config` (`--alerts-config`, read-only in Admin > Clusters) |
+| `alerts.mattermost.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Mattermost-compatible bot tokens, mounted at `/etc/k9w/alerts/mm-tokens/` (`--alerts-mattermost-tokens-dir`). Excludes inline `clusters.<id>.token` |
 | `alerts.mattermost.requestsPerMinute` / `burst` / `postsPerMinute` | `60` / `10` / `20` | Per-bot-token REST request rate (`1`–`600`), burst (`1`–`100`), and new-post rate (`1`–`300`) limits for Mattermost-compatible servers/gateways |
 | `alerts.mattermost.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
 | `pulses.history` | `true` | Pulses history: k9w's own account may `list` pods, events, persistentvolumes, deployments, replicasets, statefulsets, daemonsets and jobs cluster-wide, to keep 24 h of Pulses counts; a person sees only what they may list. `false`: the view samples only while it is open |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
-| `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used with `alerts.enabled` or any `alerts.telegram` token source. `networkPolicy.strict` needs `to` |
-| `networkPolicy.mattermost.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is non-empty, or any `alerts.mattermost` token source is set). `networkPolicy.strict` needs `to` |
+| `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used with `alerts.enabled` or any `alerts.telegram` cluster/token source. `networkPolicy.strict` needs `to` |
+| `networkPolicy.mattermost.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is non-empty, or any `alerts.mattermost.clusters` / `existingSecrets` entry is set). `networkPolicy.strict` needs `to` |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
@@ -478,7 +477,7 @@ over a later `helm upgrade`:
 | `ai.config` (all of it) | Any save in Admin > AI | `<Reset to Helm values>` there (`r`) |
 | `features.*`, session and shell timeouts, `logLevel`, `timezone` | Admin > Server and Security | `↺` on the row, then Save |
 
-A pod reads its Secrets and CA ConfigMaps given by name (`alerts.telegram.existingSecret`, `alerts.telegram.existingTokensSecret`, `alerts.mattermost.existingTokensSecret`, `ai.existingSecret`,
+A pod reads its Secrets and CA ConfigMaps given by name (`alerts.telegram.existingSecrets`, `alerts.mattermost.existingSecrets`, per-cluster `existingSecret`, legacy `alerts.telegram.existingSecret`/`existingTokensSecret`, `ai.existingSecret`,
 `audit.webhook.*`, `clusters.remote[].existingSecret`) at its start. After changing one of them outside Helm, run
 `kubectl -n k9w rollout restart deploy/k9w`. The Secrets of `metrics` and of the scheduled backups are re-read.
 
@@ -535,42 +534,46 @@ network, and everyone in the group reads it.
    dialog only says that a token is set and where it comes from. Changes apply within seconds, on
    every replica.
 
-   **In the Helm values** (per cluster, stored in the chart-managed Secret `<fullname>-alerts-tokens`,
-   mounted read-only at `/etc/k9w/alerts/tokens/`): pass `alerts.telegram.token` for the primary
-   cluster (`default`), `alerts.telegram.tokens.<cluster-id>` for any cluster, or both (as long as
-   `default` is not set twice). The tokens directory is mounted whenever any token source is set —
-   even when `alerts.enabled: false`, since remote clusters' switches are independent. Keep values
-   files with tokens out of git, or pass them on the command line:
+   **In the Helm values** (map keyed by cluster id — `default` for the primary cluster, or remote
+   cluster id — mirroring `metrics.clusters`): inline `token` values are moved into the
+   chart-managed Secret `<fullname>-alerts-tokens` and mounted read-only at
+   `/etc/k9w/alerts/tokens/`. You can also set an optional declarative `chatId` (negative int64
+   Telegram group chat ID; rendered into ConfigMap `<fullname>-alerts-config`, winning over
+   `/link` and shown read-only as `Set in the deployment (Helm)` in the console). Keep values files
+   with tokens out of git, or pass them on the command line:
 
    ```sh
    helm upgrade --install k9w ... \
-     --set alerts.telegram.token="$PRIMARY_BOT_TOKEN" \
-     --set alerts.telegram.tokens.prod="$PROD_BOT_TOKEN"
+     --set alerts.telegram.clusters.default.token="$PRIMARY_BOT_TOKEN" \
+     --set alerts.telegram.clusters.prod.token="$PROD_BOT_TOKEN"
    ```
 
-   **From an existing Secret of k9w's namespace** (GitOps / External Secrets friendly; keep tokens
-   out of shell history and Helm release Secrets):
+   **From existing Secrets of k9w's namespace** (GitOps / External Secrets friendly; keep tokens
+   out of shell history and Helm release Secrets): use top-level `alerts.telegram.existingSecrets`
+   (one Secret whose keys are cluster ids) or per-cluster `alerts.telegram.clusters.<id>.existingSecret`
+   (with optional `secretKey`, default `token`):
 
    ```sh
-   # Multi-cluster: one key per cluster id ("default" for the primary cluster)
+   # One shared Secret: one key per cluster id ("default" for the primary cluster)
    kubectl -n k9w create secret generic k9w-telegram-tokens \
      --from-file=default=./primary-bot-token.txt \
      --from-file=prod=./prod-bot-token.txt
-
-   # Or single-cluster legacy Secret for the primary cluster only (alerts.telegram.existingSecret)
-   kubectl -n k9w create secret generic k9w-telegram --from-file=token=./bot-token.txt
    ```
 
-   **Precedence.** For any cluster, a deployment token **wins** over a console token: its token row
-   in the console says `file`, cannot be edited or cleared from the console (`409 token_from_file`),
-   and drives polling for that cluster. Clusters without a file in the deployment keep using their
-   console token. For the primary cluster (`default`), legacy `alerts.telegram.existingSecret`
-   (`--alerts-telegram-token-file`) wins over `--alerts-telegram-tokens-dir` if both are present
-   (the chart refuses setting `existingSecret` together with `token` or `tokens.default`, and
-   refuses setting `existingTokensSecret` together with `token` or `tokens`). Both chart-created
-   `<fullname>-alerts-tokens` and existing Secrets named in `existingSecret` / `existingTokensSecret`
-   are treated as k9w's own Secrets and hidden from non-super-admins. To go back to a console token
-   for a cluster, remove its token from the deployment values or Secret.
+   **Precedence & migration from legacy keys.** For any cluster, a deployment token or `chatId`
+   **wins** over console values (`409 token_from_file` / `409 config_from_file`). Clusters without
+   a deployment entry keep using their console settings. Legacy keys from v0.4 (`alerts.telegram.token`,
+   `alerts.telegram.tokens`, `alerts.telegram.existingSecret` + `tokenKey`, and
+   `alerts.telegram.existingTokensSecret`) remain supported for upgrades with a deprecation warning
+   in `NOTES.txt`; `alerts.telegram.clusters.<id>` wins over legacy keys for the same cluster:
+
+   - `alerts.telegram.token` → `alerts.telegram.clusters.default.token`
+   - `alerts.telegram.tokens.<id>` → `alerts.telegram.clusters.<id>.token`
+   - `alerts.telegram.existingSecret` + `tokenKey` → `alerts.telegram.clusters.default.existingSecret` + `secretKey`
+   - `alerts.telegram.existingTokensSecret` → `alerts.telegram.existingSecrets`
+
+   All chart-created and referenced alert token Secrets are treated as k9w's own Secrets and hidden
+   from non-super-admins.
 
 3. Turn it on. `alerts.enabled` (`--alerts`) is the default of the primary cluster's switch (remote
    clusters default to off); once an admin uses a cluster's switch in the console, the stored
@@ -580,11 +583,15 @@ network, and everyone in the group reads it.
    alerts:
      enabled: true
      telegram:
-       token: ""                       # optional: primary cluster token (shorthand for tokens.default)
-       tokens: {}                      # optional: {<cluster id>: <bot token>}
-       existingSecret: ""              # optional: existing Secret for primary cluster only (key: tokenKey)
-       tokenKey: token                 # the default
-       existingTokensSecret: ""        # optional: existing Secret with keys named by cluster id
+       existingSecrets: ""               # optional: existing Secret with keys named by cluster id
+       clusters:
+         default:
+           token: ""                     # moved to <fullname>-alerts-tokens
+           # chatId: -1001234567890      # optional declarative group chat ID (wins over /link)
+           # existingSecret: ""          # optional per-cluster Secret (excludes token)
+           # secretKey: token
+         prod:
+           existingSecret: tg-prod-bot
        pollTimeout: 30s
      rateLimit:
        questionsPerHour: 20
@@ -594,8 +601,9 @@ network, and everyone in the group reads it.
    ```
 
 4. Add the bot to the group.
-5. In k9w, open the cluster's Alerts dialog (**Admin > Clusters** `n`), generate a link code (`l` or the `#` row icon) and send `/link <code>` in the group
-   within 10 minutes. k9w stores that group's chat ID for that cluster and ignores unlinked chats.
+5. Link the group: either generate a one-time link code (`l` or `#`) in **Admin > Clusters** (`n`)
+   and send `/link <code>` in the group within 10 minutes (the default way), or set
+   `alerts.telegram.clusters.<id>.chatId` in Helm (its group title is resolved lazily via `getChat`).
    Press `t` (or the `▶` row icon) to send a test message.
 
 **Privacy mode.** With BotFather's privacy mode on (the default), a bot in a group receives
@@ -674,83 +682,124 @@ primary cluster). The state is in `alerts.json` next to the users file.
 
 k9w supports a second per-cluster alert and assistant channel that works with **Mattermost** and
 with **chat platforms built on the Mattermost API v4** ([ADR 0026](decisions/0026-mattermost-channel.md)).
-Each cluster can deliver alerts to Telegram only (`telegram`), Mattermost-compatible only
-(`mattermost`), or both (`both`), chosen by a `k9w:super-admin` in **Admin > Clusters** (`n`).
-k9w makes outbound HTTPS and WebSocket connections only — nothing has to reach k9w from the chat
-server. Read [security.md](security.md#mattermost-compatible-alerts) first.
+By default, **delivery** is automatic (`""`): alerts go to every channel configured for the cluster
+(Telegram group, Mattermost-compatible channel, or both when both are set). A `k9w:super-admin` can
+optionally restrict delivery to `telegram` or `mattermost` (or keep `both`) in **Admin > Clusters**
+(`n`) or per cluster in Helm. k9w makes outbound HTTPS and WebSocket connections only — nothing has
+to reach k9w from the chat server. Read [security.md](security.md#mattermost-compatible-alerts) first.
 
 > [!NOTE]
-> Some chat platforms built on the Mattermost API v4 route REST calls through a separate **bot
-> gateway URL** while the real-time WebSocket stays on the **chat server**, so k9w lets you
-> configure both URLs per cluster. Also, on such platforms the bot's owner can read a log of
-> everything the bot sent, so **k9w never sends Secret values to this channel** — Secrets are only
-> served through one-time browser links (`#tgsecret=`), never inline in chat.
+> Most deployments only need **API URL** (the WebSocket URL is derived automatically). Some chat
+> platforms built on the Mattermost API v4 route REST calls through a separate **bot gateway URL**
+> while the real-time WebSocket stays on the **chat server**, so k9w lets you set both URLs per
+> cluster. Also, on such platforms the bot's owner can read a log of everything the bot sent, so
+> **k9w never sends Secret values to this channel** — Secrets are only served through one-time
+> browser links (`#tgsecret=`), never inline in chat.
 
 ### Setup steps
 
 1. Create a bot account on your Mattermost-compatible chat platform, keep its bearer token, and
-   add the bot to each alert channel it will post in.
-2. In the chat client, open the alert channel's **View Info** menu and copy the 26-character
-   **Channel ID**.
-3. Give k9w the bot token(s) either **in the admin console** or **from the deployment**:
+   add the bot to each alert channel it will post in (for direct-message-only mode, no alert
+   channel is needed).
+2. Configure k9w either **in the admin console** or **declaratively in Helm**:
 
    **In the admin console** (**Admin > Clusters** `n`, *Mattermost-compatible* section,
    `k9w:super-admin` with a second-factor step-up):
 
-   - **API URL:** the bot gateway URL if your platform uses one (for example
-     `https://bot-gateway.example.com`), otherwise the chat server URL (for example
-     `https://chat.example.com`).
-   - **WebSocket URL:** the chat server WebSocket endpoint (for example
-     `wss://chat.example.com/api/v4/websocket`). Leave empty to derive it automatically from the
-     API URL (`https://` → `wss://…/api/v4/websocket`).
-   - **Channel ID:** the 26-character ID from the channel's **View Info**.
+   - **API URL:** the chat server URL (for example `https://chat.example.com`), or the bot gateway
+     URL if your platform uses one (for example `https://bot-gateway.example.com`).
+   - **WebSocket URL (optional):** leave empty to derive it automatically from the API URL
+     (`https://` → `wss://…/api/v4/websocket`); set it only when the WebSocket lives on a separate
+     chat server host (for example `wss://chat.example.com/api/v4/websocket`).
    - **Bot token:** write-only; sealed with AES-256-GCM bound to that cluster in `k9w-alerts` (or
      `alerts.json` in local mode) and never shown again.
+   - **Alert channel (optional):** leave empty for **direct-message-only mode** (pairing, private
+     assistant, Secret one-time links and account security notices work; cluster alerts are not
+     posted to a channel and channel messages stay silent). To link an alert channel after saving,
+     press `#` on the *Alert channel* row to generate a one-time code and send `@<bot> link <code>`
+     in the channel (hyphens like `ABCD-1234` are accepted; `×` unlinks back to DM-only mode). You
+     can also paste a 26-character Channel ID from the channel menu > **View Info** as an optional
+     advanced field.
 
-   Press **Test** to verify the bot identity and channel access, set **Delivery** to
-   `Mattermost-compatible` or `Both`, turn the cluster's alerts switch on, and press `s` (*Save*).
-   Then press `t` (*Send test*) to confirm delivery.
+   Press **Test** (checks `/users/me`, plus `/channels/{id}` when a channel is set), turn the
+   cluster's alerts switch on, and press `s` (*Save*). Press `t` (*Send test*) once a channel is
+   linked.
 
-   **In Helm values or an existing Secret** (deployment tokens win over console tokens for those
-   clusters and appear as `set in deployment` in the console, where Replace/Remove are disabled
-   while API URL, WebSocket URL and Channel ID remain editable):
-
-   ```sh
-   # Inline via --set (keep values files with tokens out of git)
-   helm upgrade --install k9w ... \
-     --set alerts.enabled=true \
-     --set alerts.mattermost.tokens.default="$PRIMARY_MM_TOKEN" \
-     --set alerts.mattermost.tokens.prod="$PROD_MM_TOKEN"
-
-   # Or mount an existing Secret (one key per cluster id)
-   kubectl -n k9w create secret generic k9w-mm-tokens \
-     --from-file=default=./primary-mm-token.txt \
-     --from-file=prod=./prod-mm-token.txt
-   ```
+   **In Helm values (`alerts.mattermost.clusters`)** — follows the same per-cluster map +
+   `existingSecrets` pattern as `metrics:` and `alerts.telegram:`. Non-secret target fields render
+   into ConfigMap `<fullname>-alerts-config` (`--alerts-config` / `K9W_ALERTS_CONFIG`, shown
+   read-only as `Set in the deployment (Helm)` in the console; tokens are **never** placed in the
+   ConfigMap or `NOTES.txt`):
 
    ```yaml
+   # Simplest install (plain Mattermost, derived WS, link channel later via code or DM-only):
    alerts:
      enabled: true
      mattermost:
-       tokens: {}                       # optional: {<cluster id>: <bot token>}
-       existingTokensSecret: ""         # optional: existing Secret with keys named by cluster id
-       requestsPerMinute: 60            # 1 to 600 per bot token
-       burst: 10                        # 1 to 100 per bot token
-       postsPerMinute: 20               # 1 to 300 per bot token
-       editInterval: 10s                # 1s to 5m between progress edits
-       suspendDuration: 15m             # 1m to 24h pause after repeated 429s
+       clusters:
+         default:
+           apiUrl: https://chat.example.com
+           token: ""                       # or pass via --set / existingSecret / existingSecrets
    ```
 
-   In local mode, pass `--alerts-mattermost-tokens-dir=/path/to/dir` (`K9W_ALERTS_MATTERMOST_TOKENS_DIR`)
-   or configure everything directly in **Admin > Clusters** (`n`).
+   ```yaml
+   # Bot gateway + separate WebSocket URL + declarative channelId + remote cluster with per-cluster Secret:
+   alerts:
+     enabled: true
+     mattermost:
+       # existingSecrets: k9w-mm-tokens    # optional shared Secret (keys = cluster ids; excludes inline token)
+       clusters:
+         default:
+           apiUrl: https://bot-gateway.example.com
+           wsUrl: wss://chat.example.com/api/v4/websocket
+           channelId: chan000000000000000alerts0   # optional; empty = DM-only or link via @bot link <code>
+           delivery: ""                            # optional; empty sends alerts to every configured channel
+           existingSecret: mm-primary-bot          # optional per-cluster Secret
+           secretKey: token
+         prod:
+           apiUrl: https://chat.example.com
+           existingSecret: mm-prod-bot
+       requestsPerMinute: 60               # 1 to 600 per bot token
+       burst: 10                           # 1 to 100 per bot token
+       postsPerMinute: 20                  # 1 to 300 per bot token
+       editInterval: 10s                   # 1s to 5m between progress edits
+       suspendDuration: 15m                # 1m to 24h pause after repeated 429s
+   ```
+
+   If Helm sets `apiUrl` without `channelId`, the URLs are read-only while link-code linking
+   (`@<bot> link <code>`) and unlinking in Admin still work. If Helm sets `channelId`, the channel
+   is read-only too (`409 config_from_file`).
+
+   **In local mode**, pass `--alerts-config=/path/to/alerts.json` (`K9W_ALERTS_CONFIG`) and/or
+   `--alerts-mattermost-tokens-dir=/path/to/dir` (`K9W_ALERTS_MATTERMOST_TOKENS_DIR`), or configure
+   everything directly in **Admin > Clusters** (`n`):
+
+   ```json
+   {
+     "telegram": {
+       "clusters": {
+         "default": { "chatId": -1001234567890 }
+       }
+     },
+     "mattermost": {
+       "clusters": {
+         "default": {
+           "apiUrl": "https://bot-gateway.example.com",
+           "wsUrl": "wss://chat.example.com/api/v4/websocket",
+           "channelId": "chan000000000000000alerts0"
+         }
+       }
+     }
+   }
+   ```
 
 ### NetworkPolicy
 
-When `networkPolicy.enabled: true`, setting `alerts.mattermost.tokens`,
-`alerts.mattermost.existingTokensSecret`, `networkPolicy.mattermost.enabled: true`, or
+When `networkPolicy.enabled: true`, setting any entry in `alerts.mattermost.clusters`,
+`alerts.mattermost.existingSecrets`, `networkPolicy.mattermost.enabled: true`, or
 `networkPolicy.mattermost.to` opens egress on `networkPolicy.mattermost.ports` (default `[443]`).
-If you configure Mattermost-compatible only in the admin console (no Helm token values), set
-`networkPolicy.mattermost.enabled: true`. With `networkPolicy.strict: true`, set
+If you configure Mattermost-compatible only in the admin console (no Helm `alerts.mattermost`
+entries), set `networkPolicy.mattermost.enabled: true`. With `networkPolicy.strict: true`, set
 `networkPolicy.mattermost.to` to the address ranges of both your chat server and (if separate)
 your bot gateway:
 
@@ -778,9 +827,11 @@ Platforms built on Mattermost API v4 distinguish between **private** and **publi
 
 ### Channels, reply threads, and commands
 
-- **Configured channels only:** k9w keeps an in-memory set of configured channel IDs per bot token.
-  In any channel that is **not** configured on a cluster, the bot is **completely silent** — no
-  replies, no deletes, no "not linked" message, even if `@mentioned`.
+- **Configured channels only (plus one-time `link`):** k9w keeps an in-memory set of configured
+  channel IDs per bot token. In an unconfigured channel, `@<botname> link <CODE>` is the **only**
+  message the bot handles (claiming a pending one-time code from Admin > Clusters > Alerts);
+  everything else — including wrong or expired codes, plain mentions, and chatter — stays
+  **completely silent** (wrong tries still count toward lockout).
 - **Addressing the bot in a configured channel:** the bot responds only when `@mentioned`
   (`@botname …`) or when you reply directly to one of its posts. Plain channel chatter (including
   messages starting with `help …` or `ask …` without a mention or reply) is ignored.
@@ -789,7 +840,9 @@ Platforms built on Mattermost API v4 distinguish between **private** and **publi
 - **No interactive buttons:** Mattermost-compatible gateways do not require interactive button
   callbacks, so k9w uses Markdown links (such as `Open in k9w` and `Review in k9w`) and plain reply
   commands instead of inline buttons.
-- **Commands** (prefix with `@botname` in a configured channel, or send directly in a DM):
+- **Commands** (prefix with `@botname` in a channel, or send directly in a DM):
+  - `link <CODE>` (in a channel with `@botname`, never in a DM) — claim a one-time link code from
+    **Admin > Clusters > Alerts** to link that channel to the cluster.
   - `help` — list commands and configured clusters.
   - `ask [cluster] <question>` (or `@botname <question>` in a channel, or plain text in an unlocked
     DM) — ask the assistant.

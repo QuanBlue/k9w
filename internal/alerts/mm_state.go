@@ -29,11 +29,14 @@ func mmTokenAAD(cluster string) []byte {
 
 // mmConfig stores one cluster's Mattermost-compatible channel target (never the token).
 type mmConfig struct {
-	APIURL    string    `json:"apiUrl,omitempty"`
-	WSURL     string    `json:"wsUrl,omitempty"`
-	ChannelID string    `json:"channelId,omitempty"`
-	At        time.Time `json:"at,omitzero"`
-	By        string    `json:"by,omitempty"`
+	APIURL      string    `json:"apiUrl,omitempty"`
+	WSURL       string    `json:"wsUrl,omitempty"`
+	ChannelID   string    `json:"channelId,omitempty"`
+	ChannelName string    `json:"channelName,omitempty"`
+	LinkedAt    time.Time `json:"linkedAt,omitzero"`
+	LinkedBy    string    `json:"linkedBy,omitempty"`
+	At          time.Time `json:"at,omitzero"`
+	By          string    `json:"by,omitempty"`
 	// Gen increments on every save so re-saving after a 401 restarts the WS loop.
 	Gen int64 `json:"gen,omitempty"`
 }
@@ -57,7 +60,7 @@ type mmBotState struct {
 type MMConfigInput struct {
 	APIURL    string `json:"apiUrl"`
 	WSURL     string `json:"wsUrl,omitempty"`
-	ChannelID string `json:"channelId"`
+	ChannelID string `json:"channelId,omitempty"`
 	Token     string `json:"token,omitempty"`
 }
 
@@ -77,10 +80,13 @@ type MMView struct {
 	Configured     bool   `json:"configured"`
 	Source         string `json:"source,omitempty"`
 	ConfigSource   string `json:"configSource,omitempty"`
+	ChannelSource  string `json:"channelSource,omitempty"`
 	Storable       bool   `json:"storable"`
 	APIURL         string `json:"apiUrl,omitempty"`
 	WSURL          string `json:"wsUrl,omitempty"`
 	ChannelID      string `json:"channelId,omitempty"`
+	ChannelName    string `json:"channelName,omitempty"`
+	LinkedAt       string `json:"linkedAt,omitempty"`
 	BotName        string `json:"botName,omitempty"`
 	State          string `json:"state"`
 	LastConnect    string `json:"lastConnect,omitempty"`
@@ -206,7 +212,7 @@ func (s *Service) mmTokenFromData(data map[string][]byte, cluster string) (tok, 
 }
 
 func (s *Service) mmConfigFromData(data map[string][]byte, cluster string) (cfg mmConfig, tok, src string, err error) {
-	cfg, _, _, err = s.mmEffectiveConfig(data, cluster)
+	cfg, _, _, _, err = s.mmEffectiveConfig(data, cluster)
 	if err != nil {
 		return mmConfig{}, "", "", err
 	}
@@ -214,7 +220,16 @@ func (s *Service) mmConfigFromData(data map[string][]byte, cluster string) (cfg 
 	return cfg, tok, src, err
 }
 
+// mmReadyFromData reports whether cluster has a usable Mattermost-compatible bot
+// (API URL + token; ChannelID is optional for direct-message-only mode).
 func (s *Service) mmReadyFromData(data map[string][]byte, cluster string) bool {
+	cfg, tok, _, err := s.mmConfigFromData(data, cluster)
+	return err == nil && cfg.APIURL != "" && tok != ""
+}
+
+// mmAlertReadyFromData reports whether cluster has a Mattermost-compatible alert
+// channel ready to receive cluster alerts (API URL + token + non-empty ChannelID).
+func (s *Service) mmAlertReadyFromData(data map[string][]byte, cluster string) bool {
 	cfg, tok, _, err := s.mmConfigFromData(data, cluster)
 	return err == nil && cfg.APIURL != "" && cfg.ChannelID != "" && tok != ""
 }
@@ -242,7 +257,7 @@ func (s *Service) mmClientFromData(data map[string][]byte, cluster string) (c *m
 	if err != nil {
 		return nil, cfg, "", "", err
 	}
-	if cfg.APIURL == "" || cfg.ChannelID == "" {
+	if cfg.APIURL == "" {
 		return nil, cfg, "", "", ErrNotLinked
 	}
 	th := tokenHash(tok)
@@ -327,7 +342,7 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 		}
 	}
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMM), func(cfg *mmConfig) error {
-		*cfg = mmConfig{
+		next := mmConfig{
 			APIURL:    apiURL,
 			WSURL:     wsURL,
 			ChannelID: chanID,
@@ -335,10 +350,55 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 			By:        clipRunes(by, 64),
 			Gen:       cfg.Gen + 1,
 		}
+		if chanID != "" && chanID == cfg.ChannelID {
+			next.ChannelName = cfg.ChannelName
+			next.LinkedAt = cfg.LinkedAt
+			next.LinkedBy = cfg.LinkedBy
+		}
+		*cfg = next
 		return nil
 	}); err != nil {
 		return err
 	}
+	s.Kick()
+	return nil
+}
+
+// forgetMM clears Mattermost-compatible channel alert/thread tracking for cluster.
+func (s *Service) forgetMM(ctx context.Context, cluster string) {
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
+		if len(rt.MMThreads) == 0 && rt.MMActiveConv == "" && len(rt.MMAlerts) == 0 {
+			return errKeep
+		}
+		rt.MMThreads, rt.MMAlerts = nil, nil
+		rt.MMActiveConv, rt.MMActiveAt = "", time.Time{}
+		return nil
+	})
+}
+
+// UnlinkMattermost clears cluster's linked Mattermost-compatible alert channel
+// while keeping API URL, WebSocket URL and bot token intact (direct-message-only mode).
+func (s *Service) UnlinkMattermost(ctx context.Context, cluster string) error {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return err
+	}
+	if s.mmChannelFromFile(cluster) {
+		return ErrConfigFromFile
+	}
+	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMM), func(cfg *mmConfig) error {
+		if cfg.ChannelID == "" && cfg.ChannelName == "" && cfg.LinkedAt.IsZero() && cfg.LinkedBy == "" {
+			return errKeep
+		}
+		cfg.ChannelID = ""
+		cfg.ChannelName = ""
+		cfg.LinkedAt = time.Time{}
+		cfg.LinkedBy = ""
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.forgetMM(ctx, cluster)
 	s.Kick()
 	return nil
 }
@@ -373,14 +433,7 @@ func (s *Service) ClearMattermost(ctx context.Context, cluster string) error {
 			return err
 		}
 	}
-	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
-		if len(rt.MMThreads) == 0 && rt.MMActiveConv == "" && len(rt.MMAlerts) == 0 {
-			return errKeep
-		}
-		rt.MMThreads, rt.MMAlerts = nil, nil
-		rt.MMActiveConv, rt.MMActiveAt = "", time.Time{}
-		return nil
-	})
+	s.forgetMM(ctx, cluster)
 	s.Kick()
 	return nil
 }
@@ -396,6 +449,7 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 	wsIn := strings.TrimSpace(in.WSURL)
 	chanIn := strings.TrimSpace(in.ChannelID)
 	tokIn := strings.TrimSpace(in.Token)
+	useSaved := apiIn == ""
 
 	if fc, _, ok := s.mmFileCluster(cluster); ok {
 		if !fc.valid {
@@ -403,25 +457,30 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 		}
 		apiIn = fc.apiURL
 		wsIn = fc.wsURL
-		chanIn = fc.channelID
+		if fc.channelID != "" {
+			chanIn = fc.channelID
+			useSaved = false
+		}
 		if s.mmTokenFromFile(cluster) {
 			tokIn = ""
 		}
 	}
-	if apiIn == "" || chanIn == "" || tokIn == "" {
+	if useSaved || tokIn == "" {
 		snap, lerr := s.loadSnap(ctx)
 		if lerr != nil {
 			return MMTestResult{}, lerr
 		}
 		saved, savedTok, _, _ := s.mmConfigFromData(snap.Data, cluster)
-		if apiIn == "" {
-			apiIn = saved.APIURL
-		}
-		if wsIn == "" {
-			wsIn = saved.WSURL
-		}
-		if chanIn == "" {
-			chanIn = saved.ChannelID
+		if useSaved {
+			if apiIn == "" {
+				apiIn = saved.APIURL
+			}
+			if wsIn == "" {
+				wsIn = saved.WSURL
+			}
+			if chanIn == "" {
+				chanIn = saved.ChannelID
+			}
 		}
 		if tokIn == "" {
 			tokIn = savedTok
@@ -455,6 +514,13 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 	if err != nil {
 		return MMTestResult{Error: c.scrub(err.Error())}, nil
 	}
+	if chanID == "" {
+		return MMTestResult{
+			OK:      true,
+			BotName: me.Username,
+			Took:    time.Since(start),
+		}, nil
+	}
 	ch, err := c.getChannel(callCtx, chanID)
 	if err != nil {
 		return MMTestResult{BotName: me.Username, Error: c.scrub(err.Error())}, nil
@@ -468,23 +534,28 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 }
 
 func (s *Service) mmViewFromData(data map[string][]byte, cluster string, enabled bool) MMView {
-	cfg, cfgSrc, cfgErr, _ := s.mmEffectiveConfig(data, cluster)
+	cfg, cfgSrc, chanSrc, cfgErr, _ := s.mmEffectiveConfig(data, cluster)
 	tok, src, terr := s.mmTokenFromData(data, cluster)
 	v := MMView{
-		Source:       src,
-		ConfigSource: cfgSrc,
-		Storable:     src != SourceFile && cfgSrc != SourceFile && len(s.o.TokenKey) > 0,
-		APIURL:       cfg.APIURL,
-		WSURL:        cfg.WSURL,
-		ChannelID:    cfg.ChannelID,
-		State:        MMStateOff,
+		Source:        src,
+		ConfigSource:  cfgSrc,
+		ChannelSource: chanSrc,
+		Storable:      src != SourceFile && cfgSrc != SourceFile && len(s.o.TokenKey) > 0,
+		APIURL:        cfg.APIURL,
+		WSURL:         cfg.WSURL,
+		ChannelID:     cfg.ChannelID,
+		ChannelName:   cfg.ChannelName,
+		State:         MMStateOff,
+	}
+	if !cfg.LinkedAt.IsZero() {
+		v.LinkedAt = cfg.LinkedAt.UTC().Format(time.RFC3339)
 	}
 	if cfgErr != "" {
 		v.State = MMStateError
 		v.LastError = cfgErr
 		return v
 	}
-	if cfg.APIURL != "" && cfg.ChannelID != "" && terr == nil && tok != "" {
+	if cfg.APIURL != "" && terr == nil && tok != "" {
 		v.Configured = true
 	}
 	if !v.Configured {

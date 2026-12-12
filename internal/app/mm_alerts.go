@@ -14,11 +14,7 @@ import (
 // Mattermost-compatible admin routes and pairing unpair handler (ADR 0026).
 
 func normDelivery(d string) string {
-	d = strings.TrimSpace(d)
-	if d == "" {
-		return alerts.ChannelTelegram
-	}
-	return d
+	return strings.TrimSpace(d)
 }
 
 // mmError maps Mattermost-compatible configuration errors; none carries the token.
@@ -104,12 +100,15 @@ func (s *alertsAPI) testMattermost(w http.ResponseWriter, r *http.Request, sess 
 		writeSettingsJSON(w, http.StatusOK, out)
 		return nil
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{
-		"ok":          true,
-		"botName":     res.BotName,
-		"channelName": res.ChannelName,
-		"ms":          res.Took.Milliseconds(),
-	})
+	out := map[string]any{
+		"ok":      true,
+		"botName": res.BotName,
+		"ms":      res.Took.Milliseconds(),
+	}
+	if res.ChannelName != "" {
+		out["channelName"] = res.ChannelName
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }
 

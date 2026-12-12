@@ -176,9 +176,9 @@ func TestMattermostAdminAPIAndDelivery(t *testing.T) {
 	} {
 		expect(t, keep(r), http.StatusForbidden, "admin_required")
 	}
-	// Cluster admin cannot change delivery, but submitting unchanged delivery ("telegram" or "") works.
+	// Cluster admin cannot change delivery, but submitting unchanged delivery ("") works.
 	expect(t, keep(cadmin.do("PUT", defaultAlertsPath+"/settings", `{"delivery":"mattermost"}`)), http.StatusForbidden, "cluster_admin_required")
-	expect(t, keep(cadmin.do("PUT", defaultAlertsPath+"/settings", `{"delivery":"telegram"}`)), http.StatusOK, "")
+	expect(t, keep(cadmin.do("PUT", defaultAlertsPath+"/settings", `{"delivery":"telegram"}`)), http.StatusForbidden, "cluster_admin_required")
 	expect(t, keep(cadmin.do("PUT", defaultAlertsPath+"/settings", `{"delivery":""}`)), http.StatusOK, "")
 
 	// Unknown cluster -> 404.
@@ -557,7 +557,7 @@ func TestMattermostPairingNoticesAndSecretRedeem(t *testing.T) {
 func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
 	tg, mm, prov := newTGStub(t), newMMAppStub(t), &groupProvider{}
 	tmp := t.TempDir()
-	cfgPath := filepath.Join(tmp, "mm-config.json")
+	cfgPath := filepath.Join(tmp, "alerts-config.json")
 	mmTokDir := filepath.Join(tmp, "mm-tokens")
 	if err := os.MkdirAll(mmTokDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -565,18 +565,34 @@ func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mmTokDir, clusters.DefaultID), []byte(appMMToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writeCfg := func(delivery string) {
+	const fileTGChatID int64 = -1001234567890
+	writeCfg := func(channelID, delivery string, tgChat bool) {
 		t.Helper()
-		raw, err := json.Marshal(map[string]any{
+		mmCluster := map[string]any{
 			"apiUrl": mm.srv.URL,
 			"wsUrl":  mm.wsURL(),
-			"clusters": map[string]any{
-				clusters.DefaultID: map[string]any{
-					"channelId": appMMChanID,
-					"delivery":  delivery,
+		}
+		if channelID != "" {
+			mmCluster["channelId"] = channelID
+		}
+		if delivery != "" {
+			mmCluster["delivery"] = delivery
+		}
+		doc := map[string]any{
+			"mattermost": map[string]any{
+				"clusters": map[string]any{
+					clusters.DefaultID: mmCluster,
 				},
 			},
-		})
+		}
+		if tgChat {
+			doc["telegram"] = map[string]any{
+				"clusters": map[string]any{
+					clusters.DefaultID: map[string]any{"chatId": fileTGChatID},
+				},
+			}
+		}
+		raw, err := json.Marshal(doc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -584,11 +600,11 @@ func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeCfg("")
+	writeCfg(appMMChanID, "", true)
 
 	e, _, logs := newAlertsEnv(t, tg, prov,
 		"--alerts",
-		"--alerts-mattermost-config="+cfgPath,
+		"--alerts-config="+cfgPath,
 		"--alerts-mattermost-tokens-dir="+mmTokDir,
 	)
 	var bodies []string
@@ -607,22 +623,31 @@ func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
 	cadmin := e.client()
 	cadmin.enroll("cadmin")
 
-	// View reports configSource="file", source="file", configured=true, storable=false.
-	// newAlertsEnv supplies a Telegram token for "default", so empty file delivery auto-defaults to "both".
+	// View reports configSource="file", channelSource="file", source="file", configured=true, storable=false, linkSource="file".
+	// Empty file delivery means automatic ("") — sends alerts to every configured channel (both TG and MM).
 	r := keep(root.do(http.MethodGet, defaultAlertsPath, ""))
 	v := r.json()
 	mmv, _ := v["mattermost"].(map[string]any)
 	stv, _ := v["settings"].(map[string]any)
-	if r.status != http.StatusOK || mmv["configured"] != true || mmv["configSource"] != "file" || mmv["source"] != "file" || mmv["storable"] != false || mmv["channelId"] != appMMChanID {
-		t.Fatalf("GET view: %d %s", r.status, r.body)
+	if r.status != http.StatusOK || mmv["configured"] != true || mmv["configSource"] != "file" || mmv["channelSource"] != "file" || mmv["source"] != "file" || mmv["storable"] != false || mmv["channelId"] != appMMChanID {
+		t.Fatalf("GET view mm: %d %s", r.status, r.body)
 	}
-	if stv["delivery"] != "both" {
-		t.Fatalf("default delivery with TG token = %v, want both", stv["delivery"])
+	if v["linked"] != true || v["linkSource"] != "file" {
+		t.Fatalf("GET view tg file link: %d %s", r.status, r.body)
+	}
+	if del, _ := stv["delivery"].(string); del != "" {
+		t.Fatalf("default delivery = %q, want empty (auto)", del)
 	}
 
-	// PUT and DELETE return 409 config_from_file.
+	// PUT/DELETE mattermost, link-code and unlink return 409 config_from_file when targets are from file.
 	expect(t, keep(root.do(http.MethodPut, defaultAlertsPath+"/mattermost", `{"apiUrl":"`+mm.srv.URL+`","channelId":"`+appMMChanID+`"}`)), http.StatusConflict, "config_from_file")
 	expect(t, keep(root.do(http.MethodDelete, defaultAlertsPath+"/mattermost", "")), http.StatusConflict, "config_from_file")
+	expect(t, keep(root.post(defaultAlertsPath+"/link-code?channel=telegram", `{}`)), http.StatusConflict, "config_from_file")
+	expect(t, keep(root.post(defaultAlertsPath+"/link-code?channel=mattermost", `{}`)), http.StatusConflict, "config_from_file")
+	expect(t, keep(root.post(defaultAlertsPath+"/link-code?channel=bogus", `{}`)), http.StatusBadRequest, "invalid_settings")
+	expect(t, keep(root.do(http.MethodDelete, defaultAlertsPath+"/link?channel=telegram", "")), http.StatusConflict, "config_from_file")
+	expect(t, keep(root.do(http.MethodDelete, defaultAlertsPath+"/link?channel=mattermost", "")), http.StatusConflict, "config_from_file")
+	expect(t, keep(root.do(http.MethodDelete, defaultAlertsPath+"/link?channel=bogus", "")), http.StatusBadRequest, "invalid_settings")
 
 	// Test still works using file values + resolved token.
 	r = keep(root.post(defaultAlertsPath+"/mattermost/test", `{}`))
@@ -631,16 +656,31 @@ func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
 		t.Fatalf("mattermost/test from file: %d %s", r.status, r.body)
 	}
 
-	// POST .../alerts/test sends to the file-configured Mattermost channel.
+	// POST .../alerts/test sends to BOTH the file-configured Telegram group and Mattermost channel (auto delivery).
 	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), http.StatusNoContent, "")
 	mm.waitPost(t, "k9w test message")
 
+	// Switch file to DM-only MM (no channelId) -> link-code?channel=mattermost and DELETE .../link?channel=mattermost succeed,
+	// and mattermost/test checks users/me only (no channelName).
+	writeCfg("", "", true)
+	r = keep(root.post(defaultAlertsPath+"/mattermost/test", `{}`))
+	tj = r.json()
+	if r.status != http.StatusOK || tj["ok"] != true || tj["botName"] != "k9w_mm_bot" || tj["channelName"] != nil {
+		t.Fatalf("DM-only mattermost/test: %d %s", r.status, r.body)
+	}
+	r = keep(root.post(defaultAlertsPath+"/link-code?channel=mattermost", `{}`))
+	if r.status != http.StatusOK || r.json()["code"] == "" {
+		t.Fatalf("link-code?channel=mattermost for DM-only file config: %d %s", r.status, r.body)
+	}
+	expect(t, keep(root.do(http.MethodDelete, defaultAlertsPath+"/link?channel=mattermost", "")), http.StatusNoContent, "")
+
 	// Cluster-admin rule update without delivery preserves unset delivery, so a file delivery change still applies!
+	writeCfg(appMMChanID, "", true)
 	r = keep(cadmin.do(http.MethodPut, defaultAlertsPath+"/settings", `{"repeatHours":6}`))
-	if r.status != http.StatusOK || r.json()["delivery"] != "both" {
+	if r.status != http.StatusOK {
 		t.Fatalf("cluster-admin settings update: %d %s", r.status, r.body)
 	}
-	writeCfg("mattermost")
+	writeCfg(appMMChanID, "mattermost", true)
 	r = keep(root.do(http.MethodGet, defaultAlertsPath, ""))
 	if r.json()["settings"].(map[string]any)["delivery"] != "mattermost" {
 		t.Fatalf("file delivery update should apply when console never set delivery: %s", r.body)
@@ -651,7 +691,7 @@ func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
 	if r.status != http.StatusOK || r.json()["delivery"] != "telegram" {
 		t.Fatalf("super-admin delivery override: %d %s", r.status, r.body)
 	}
-	writeCfg("both")
+	writeCfg(appMMChanID, "both", true)
 	r = keep(root.do(http.MethodGet, defaultAlertsPath, ""))
 	if r.json()["settings"].(map[string]any)["delivery"] != "telegram" {
 		t.Fatalf("saved delivery must win over file: %s", r.body)

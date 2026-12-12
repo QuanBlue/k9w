@@ -300,19 +300,25 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	links := map[string]Link{}
 	var linkedClusters []string
 	for _, cid := range clusterIDs {
-		l, lerr := decode[Link](snap.Data, clusterKey(cid, keyLink))
+		l, linkSrc, lerr := s.tgEffectiveLink(snap.Data, cid)
 		if lerr != nil {
 			s.log.Warn("alerts: cannot read the linked group", "cluster", cid, "err", lerr)
 			continue
 		}
 		links[cid] = l
 		if l.ChatID != 0 && m.Chat.ID == l.ChatID {
+			if linkSrc == SourceFile && m.Chat.Title != "" {
+				s.rememberTGChatTitle(m.Chat.ID, m.Chat.Title)
+			}
 			linkedClusters = append(linkedClusters, cid)
 		}
 	}
 	if m.MigrateToChatID != 0 {
-		// The group became a supergroup: update every cluster linked to it.
+		// The group became a supergroup: update every console-linked cluster.
 		for _, cid := range linkedClusters {
+			if s.tgLinkFromFile(cid) {
+				continue
+			}
 			_ = mutate(ctx, s.o.Backend, clusterKey(cid, keyLink), func(l *Link) error {
 				l.ChatID = m.MigrateToChatID
 				return nil
@@ -351,6 +357,9 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	if isCmd && cmd == "/link" && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") && rest != "" {
 		// First check if the code matches any cluster sharing this bot token.
 		for _, cid := range clusterIDs {
+			if s.tgLinkFromFile(cid) {
+				continue
+			}
 			l := links[cid]
 			if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
 				continue
@@ -376,6 +385,9 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		}
 		// No cluster matched: count a wrong attempt against every active pending code.
 		for _, cid := range clusterIDs {
+			if s.tgLinkFromFile(cid) {
+				continue
+			}
 			l := links[cid]
 			if l.CodeHash != "" && s.now().Before(l.CodeExpires) {
 				_, _ = s.useCode(ctx, cid, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), true)
@@ -527,7 +539,7 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 	}
 	var linkedClusters []string
 	for _, cid := range clusterIDs {
-		if l, lerr := decode[Link](snap.Data, clusterKey(cid, keyLink)); lerr == nil && l.ChatID != 0 && cb.Message.Chat.ID == l.ChatID {
+		if l, _, lerr := s.tgEffectiveLink(snap.Data, cid); lerr == nil && l.ChatID != 0 && cb.Message.Chat.ID == l.ChatID {
 			linkedClusters = append(linkedClusters, cid)
 		}
 	}
@@ -951,7 +963,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 			snap, cerr := s.loadSnap(ctx)
 			var mcfg mmConfig
 			if cerr == nil {
-				mcfg, _, _, cerr = s.mmEffectiveConfig(snap.Data, q.cluster)
+				mcfg, _, _, _, cerr = s.mmEffectiveConfig(snap.Data, q.cluster)
 			}
 			if cerr != nil {
 				s.log.Warn("alerts: cannot read Mattermost-compatible channel config for queued question", "cluster", q.cluster, "err", cerr)
@@ -998,7 +1010,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		}
 		privAcct = acct
 	} else {
-		link, lerr := read[Link](ctx, s.o.Backend, clusterKey(q.cluster, keyLink))
+		snap, lerr := s.loadSnap(ctx)
+		var link Link
+		if lerr == nil {
+			link, _, lerr = s.tgEffectiveLink(snap.Data, q.cluster)
+		}
 		if lerr != nil {
 			s.log.Warn("alerts: cannot read linked group for queued question", "cluster", q.cluster, "err", lerr)
 			s.record(q, audit.Failure, nil, "store_error")

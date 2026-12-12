@@ -2627,20 +2627,23 @@ When `{id}` is a remote cluster with an active `*.svc` metrics source and `direc
 
 ## Appendix O. Alerts
 
-Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edits every cluster. A cluster admin (`k9w:cluster-admin` of cluster `{id}`) may view `{id}`, toggle its switch, edit its rules and limits (`repeatHours`, `maxPerHour`), and send a test message; setting or clearing its bot token, linking or unlinking its Telegram group, and changing its group assistant settings (`chat`, `privateSecrets`, `secretsInChat`, `identity`, `model`) are `k9w:super-admin` only (`403`). Every other account gets `403`. Bot tokens can be set and cleared, never read.
+Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edits every cluster. A cluster admin (`k9w:cluster-admin` of cluster `{id}`) may view `{id}`, toggle its switch, edit its rules and limits (`repeatHours`, `maxPerHour`), and send a test message; setting or clearing its bot token or Mattermost-compatible configuration, linking or unlinking its Telegram group, and changing its delivery channel or group assistant settings (`delivery`, `chat`, `privateSecrets`, `secretsInChat`, `identity`, `model`) are `k9w:super-admin` only (`403`). Every other account gets `403`. Bot tokens can be set and cleared, never read.
 
 | Route | Needs | Answer |
 |---|---|---|
 | `GET /api/admin/alerts` | super-admin or cluster-admin | the overview below: one summary row per cluster the caller administers (`clusters` and `superAdmin`) |
 | `GET /api/admin/clusters/{id}/alerts` | super-admin or cluster-admin of `{id}` | the cluster view below (`404 unknown_cluster` when `{id}` does not exist) |
 | `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
-| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `chat`, `privateSecrets`, `secretsInChat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
+| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `delivery`, `chat`, `privateSecrets`, `secretsInChat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
 | `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
 | `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…"}`; checks the candidate token via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
 | `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | clears the console token of `{id}`; the view. `409 token_from_file` |
 | `POST /api/admin/clusters/{id}/alerts/link-code` | super-admin, CSRF, step-up | `{"code":"…","expires":"…"}`, shown once |
 | `DELETE /api/admin/clusters/{id}/alerts/link` | super-admin, CSRF, step-up | `204` |
-| `POST /api/admin/clusters/{id}/alerts/test` | scoped admin, CSRF | `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
+| `PUT /api/admin/clusters/{id}/alerts/mattermost` | super-admin, CSRF, step-up | body `{"apiUrl":"https://…","wsUrl":"wss://…","channelId":"26-char-id","token":"…"}` (`wsUrl` optional, empty `token` keeps the stored or file token); the view. `400 invalid_mattermost`, `409 token_from_file`, `501 token_unavailable` |
+| `POST /api/admin/clusters/{id}/alerts/mattermost/test` | super-admin, CSRF | body `{"apiUrl":"…","wsUrl":"…","channelId":"…","token":"…"}` (empty fields fall back to saved config); checks `GET /api/v4/users/me` and `GET /api/v4/channels/{id}` without posting. Returns `{"ok":true,"botName":"…","channelName":"…","ms":…}` or `{"ok":false,"botName":"…","error":"…"}`; `400 invalid_mattermost`, `429 rate_limited` |
+| `DELETE /api/admin/clusters/{id}/alerts/mattermost` | super-admin, CSRF, step-up | clears the Mattermost-compatible configuration and console token of `{id}` (leaves Telegram intact); the view |
+| `POST /api/admin/clusters/{id}/alerts/test` | scoped admin, CSRF | sends a test message to every configured channel of `settings.delivery`; `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
 
 While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`); setting it back to the default value drops the stored switch, so the deployment decides again. The right-sizing switch of a cluster and the live settings (`PUT /api/admin/settings`) work the same way. Each cluster's console bot token is sealed with AES-256-GCM bound to that cluster id and is never returned in an answer. Audit lines (`alert_switch`, `alert_token`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and never carry the token.
 
@@ -2650,8 +2653,10 @@ Overview (`GET /api/admin/alerts`):
 {"superAdmin":true,
  "clusters":[{"cluster":"default","displayName":"Primary","primary":true,
               "enabled":true,"enabledSource":"web","deploymentEnabled":false,
+              "delivery":"telegram",
               "tokenSet":true,"tokenSource":"web","linked":true,"chatTitle":"Ops",
-              "botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":"","open":2}]}
+              "botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":"",
+              "mmConfigured":false,"mmState":"off","mmBotName":"","open":2}]}
 ```
 
 Cluster view (`GET /api/admin/clusters/{id}/alerts`):
@@ -2661,6 +2666,11 @@ Cluster view (`GET /api/admin/clusters/{id}/alerts`):
  "enabled":true,"enabledSource":"deployment|default|web","deploymentEnabled":false,
  "tokenSet":true,"tokenSource":"file|web","tokenStorable":true,"canManageBot":true,
  "linked":true,"chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
+ "mattermost":{"configured":true,"source":"file|web","storable":true,
+               "apiUrl":"https://chat.example.com","wsUrl":"wss://chat.example.com/api/v4/websocket",
+               "channelId":"…","botName":"k9w_mm_bot",
+               "state":"ok|error|unauthorized|forbidden|suspended|off",
+               "lastConnect":"…","lastError":"…","lastErrorAt":"…","suspendedUntil":"…"},
  "status":{"replica":"…","botName":"…","lastPoll":"…","lastError":"…","lastErrorAt":"…",
            "ruleErrors":{"certexpiry":"…"}},
  "deliveries":[{"id":"…","at":"…","kind":"crashloop","state":"firing","count":2,
@@ -2680,26 +2690,28 @@ Settings:
           "nodenotready":{"enabled":true,"threshold":5},"pvcusage":{"enabled":false,"threshold":90},
           "certexpiry":{"enabled":false,"threshold":14},"security":{"enabled":true}},
  "repeatHours":4,"maxPerHour":20,"chat":true,"privateSecrets":false,"secretsInChat":false,
+ "delivery":"telegram|mattermost|both",
  "identity":{"role":"viewer","namespaces":[]},"model":""}
 ```
 
-Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed. `secretsInChat` (also super-admin only, default `false`) needs `privateSecrets`: the bot then sends the values in the private chat and deletes the message after a minute.
+Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. `delivery` is `telegram` (default), `mattermost` or `both` and is `k9w:super-admin` only. `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed. `secretsInChat` (also super-admin only, default `false`) needs `privateSecrets`: the Telegram bot then sends the values in the private chat and deletes the message after a minute; the Mattermost-compatible channel ignores `secretsInChat` and always sends a one-time link.
 
-### Telegram pairing and one-time Secret links
+### Chat pairing and one-time Secret links
 
-Local and in-cluster modes only (absent in dev mode). Pairing links one k9w account to one personal Telegram account (1-to-1) so that the person can receive personal account security notices ([ADR 0025](decisions/0025-account-security-notices.md)), verify with their TOTP code in private chat, ask private questions as their own k9w identity, and open one-time 60-second `#tgsecret=<token>` Secret links in a browser without creating a web session.
+Local and in-cluster modes only (absent in dev mode). Pairing links one k9w account independently to one personal Telegram account and/or one Mattermost-compatible account (1-to-1 per channel) so that the person can receive personal account security notices ([ADR 0025](decisions/0025-account-security-notices.md), [ADR 0026](decisions/0026-mattermost-channel.md)), verify with their TOTP code in private chat, ask private questions as their own k9w identity, and open one-time 60-second `#tgsecret=<token>` Secret links in a browser without creating a web session.
 
 | Route | Needs | Answer |
 |---|---|---|
-| `GET /api/auth/telegram` | signed-in session | `{"available":true,"paired":false,"pairing":null,"pending":null,"totpEnabled":true,"bots":["k9w_bot"],"notices":{"security":false,"available":true}}` (`Cache-Control: no-store`; `notices.reason` is present when `notices.available` is `false`, e.g. when no bot token is configured on the server; `notices.security` defaults to `true` once paired and does not depend on any cluster's alerts switch) |
-| `POST /api/auth/telegram/code` | session, Origin, CSRF, step-up | `{"code":"…","expiresAt":"…"}`, valid 10 minutes, shown once; `409 already_paired`, `409 storage_full` |
+| `GET /api/auth/telegram` | signed-in session | `{"available":true,"paired":false,"pairing":null,"mattermost":{"paired":false,"userId":"…","username":"…","pairedAt":"…"},"pending":null,"totpEnabled":true,"bots":["k9w_bot"],"mmBots":["k9w_mm_bot"],"notices":{"security":false,"available":true}}` (`Cache-Control: no-store`; `notices.reason` is present when `notices.available` is `false`, e.g. when no bot token is configured on the server; `notices.security` defaults to `true` once paired on either channel and does not depend on any cluster's alerts switch) |
+| `POST /api/auth/telegram/code` | session, Origin, CSRF, step-up | `{"code":"…","expiresAt":"…"}`, valid 10 minutes, shown once; may be claimed in Telegram (`/pair <code>`) or a Mattermost-compatible DM (`pair <code>`); `409 already_paired`, `409 storage_full` |
 | `DELETE /api/auth/telegram/code` | session, Origin, CSRF | `204`; cancels any pending pairing code or unconfirmed claim |
-| `POST /api/auth/telegram/confirm` | session, Origin, CSRF, step-up | body `{"tgUserId":12345}`; completes a claimed pairing and returns `{"pairing":{…}}`; `404 no_pending_pair`, `409 pair_not_claimed`, `409 pair_mismatch`, `409 already_paired` |
-| `DELETE /api/auth/telegram` | session, Origin, CSRF | `204`; removes pairing, active private-chat window, and pending Secret links (sends an unpaired security notice using the removed pairing when notices were on) |
-| `PUT /api/auth/telegram/notices` | session, Origin, CSRF (plus step-up when turning off) | body `{"security":true\|false}` (no unknown fields); returns `{"security":true\|false,"available":true\|false,"reason"?:…}` (`Cache-Control: no-store`). Turning off requires a recent step-up (`401 stepup_required` otherwise) and sends one last notice to the paired private chat; turning on needs no step-up. Rate limited to 6 per minute per account (`429 rate_limited` with `Retry-After`). Errors: `400 bad_request`, `401 stepup_required`, `409 not_paired`, `415 unsupported_media_type` |
-| `POST /api/auth/telegram/notices/test` | session, Origin, CSRF | empty body or `{}` (no free text); sends one fixed test security notice to the caller's paired private chat and returns `204`. Rate limited to 3 per minute per account (`429 rate_limited` with `Retry-After`). Errors: `400 bad_request`, `409 not_paired`, `409 no_bot`, `415 unsupported_media_type`, `502 telegram_failed` |
-| `GET /api/admin/telegram/pairings` | `k9w:super-admin` | `{"pairings":{"alice":{"username":"alice","tgUserId":12345,"tgUsername":"…","tgName":"…","pairedAt":"…","bot":"…"}}}` (`bot` and `muteSecurity` are omitted when empty/`false`) |
-| `DELETE /api/admin/users/{name}/telegram` | `k9w:super-admin`, CSRF, step-up | `204`; unpairs `{name}` and ends any active window or pending Secret links (sends an unpaired notice naming the administrator, without admin IP or detail, when notices were on) |
-| `POST /api/auth/telegram-secret` | public (Origin, per-IP rate limit) | body `{"token":"…"}`; consumes the one-time token first, re-checks pairing/window, cluster access, namespace/object protection, live `feature-secret-reveal`, live cluster `privateSecrets`, and Kubernetes RBAC, then returns `{"cluster":"…","namespace":"…","name":"…","type":"…","data":{…}}` with `Cache-Control: no-store` and no `Set-Cookie`. Unknown, expired and already-used tokens all return the same `403 invalid_link`. |
+| `POST /api/auth/telegram/confirm` | session, Origin, CSRF, step-up | body `{"tgUserId":12345}` or `{"mmUserId":"…"}`; completes a claimed pairing and returns `{"pairing":{…}}`; `404 no_pending_pair`, `409 pair_not_claimed`, `409 pair_mismatch`, `409 already_paired` |
+| `DELETE /api/auth/telegram` | session, Origin, CSRF | `204`; removes Telegram pairing, active Telegram private-chat window, and Telegram Secret links (preserves any independent Mattermost-compatible pairing; sends an unpaired security notice when notices were on) |
+| `DELETE /api/auth/mattermost` | session, Origin, CSRF | `204`; removes Mattermost-compatible pairing, active Mattermost-compatible private-chat window, and Mattermost-compatible Secret links (preserves any independent Telegram pairing; sends an unpaired security notice when notices were on) |
+| `PUT /api/auth/telegram/notices` | session, Origin, CSRF (plus step-up when turning off) | body `{"security":true\|false}` (no unknown fields); returns `{"security":true\|false,"available":true\|false,"reason"?:…}` (`Cache-Control: no-store`). Turning off requires a recent step-up (`401 stepup_required` otherwise) and sends one last notice to the paired private chat(s); turning on needs no step-up. Rate limited to 6 per minute per account (`429 rate_limited` with `Retry-After`). Errors: `400 bad_request`, `401 stepup_required`, `409 not_paired`, `415 unsupported_media_type` |
+| `POST /api/auth/telegram/notices/test` | session, Origin, CSRF | empty body or `{}` (no free text); sends one fixed test security notice to the caller's paired private chat(s) and returns `204`. Rate limited to 3 per minute per account (`429 rate_limited` with `Retry-After`). Errors: `400 bad_request`, `409 not_paired`, `409 no_bot`, `415 unsupported_media_type`, `502 telegram_failed` |
+| `GET /api/admin/telegram/pairings` | `k9w:super-admin` | `{"pairings":{"alice":{"username":"alice","tgUserId":12345,"tgUsername":"…","tgName":"…","pairedAt":"…","bot":"…","mmUserId":"…","mmUsername":"…","mmBot":"…","mmPairedAt":"…"}}}` (unset channel fields and `muteSecurity:false` are omitted) |
+| `DELETE /api/admin/users/{name}/telegram` | `k9w:super-admin`, CSRF, step-up | `204`; unpairs `{name}` (both Telegram and Mattermost-compatible) and ends any active windows or pending Secret links (sends an unpaired notice naming the administrator, without admin IP or detail, when notices were on) |
+| `POST /api/auth/telegram-secret` | public (Origin, per-IP rate limit) | body `{"token":"…"}`; consumes the one-time token first, re-checks pairing/window (Telegram or Mattermost-compatible), cluster access, namespace/object protection, live `feature-secret-reveal`, live cluster `privateSecrets`, and Kubernetes RBAC, then returns `{"cluster":"…","namespace":"…","name":"…","type":"…","data":{…}}` with `Cache-Control: no-store` and no `Set-Cookie`. Unknown, expired and already-used tokens all return the same `403 invalid_link`. |
 
-Audit actions: `telegram_pair` (`step=code`, `step=claimed`, `step=confirmed`), `telegram_unpair` (`via=web|telegram|admin`), `telegram_notices` (`security=on|off`), `telegram_notice_test`, `telegram_otp` (`success` or `denied`), `telegram_secret_request` (cluster, namespace, Secret name), and `secret_reveal` with `via=telegram tg_user=<id> cluster=<id>`. Pair codes, OTPs, link tokens, bot tokens and Secret values are never logged or audited. CLI commands (`k9w user …`) run in a separate process and do not send Telegram security notices.
+Audit actions: `telegram_pair` (`step=code`, `step=claimed`, `step=confirmed`, plus `channel=mattermost` for Mattermost-compatible), `telegram_unpair` (`via=web|telegram|mattermost|admin`), `telegram_notices` (`security=on|off`), `telegram_notice_test`, `telegram_otp` (`success` or `denied`), `telegram_secret_request` (cluster, namespace, Secret name), and `secret_reveal` with `via=telegram tg_user=<id> cluster=<id>` or `via=mattermost mm_user=<id> cluster=<id>`. Pair codes, OTPs, link tokens, bot tokens and Secret values are never logged or audited. CLI commands (`k9w user …`) run in a separate process and do not send chat security notices.

@@ -182,7 +182,7 @@ func TestProposalMessage(t *testing.T) {
 	// A proposal never reaches a group.
 	e.linkGroup(t)
 	n := len(e.tg.sent)
-	e.s.answerOne(t.Context(), ask{cluster: primaryID, chat: groupID, user: tgUser{ID: 7}, text: "q"})
+	e.s.answerOne(t.Context(), ask{cluster: primaryID, chat: formatTGID(groupID), user: tgUser{ID: 7}, text: "q"})
 	for _, m := range e.tg.sent[n:] {
 		if strings.Contains(m.Text, "Proposed change") {
 			t.Fatal("a proposal in the group")

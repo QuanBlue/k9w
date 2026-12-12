@@ -79,7 +79,7 @@ func TestAIOnSwitchOffRefusesQuestionsAndOmitsAskButton(t *testing.T) {
 
 	// A question already queued when AIOn turns off is dropped in answerOne.
 	e.s.answerOne(t.Context(), ask{
-		cluster: primaryID, chat: groupID, replyTo: 1, text: "queued before off",
+		cluster: primaryID, chat: formatTGID(groupID), replyTo: "1", text: "queued before off",
 		user: tgUser{ID: 7, FirstName: "Ann"},
 	})
 	if len(e.ai.questions) != 0 {

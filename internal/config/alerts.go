@@ -24,35 +24,70 @@ type Alerts struct {
 	// cluster id ("default", "prod", ...). Non-empty files win over tokens set
 	// in Admin > Alerts for those clusters; TokenFile still wins for "default".
 	TokensDir string
+	// MMTokensDir is a directory of per-cluster Mattermost-compatible bot token
+	// files named after each cluster id. Non-empty files win over console tokens.
+	MMTokensDir string
 	// PollTimeout is the long poll of getUpdates.
 	PollTimeout time.Duration
 	// PublicURL is the URL of k9w in the messages; default: the external URL.
 	PublicURL string
 	// QuestionsPerHour limits the group, QuestionsPerUserMinute one person.
 	QuestionsPerHour, QuestionsPerUserMinute int
+	// Mattermost-compatible per-bot-token rate limits and suspension duration.
+	MMRequestsPerMin  int
+	MMBurst           int
+	MMPostsPerMin     int
+	MMEditInterval    time.Duration
+	MMSuspendDuration time.Duration
 }
 
 // Defaults of Alerts.
 const (
-	DefaultAlertsPollTimeout = 30 * time.Second
-	DefaultAlertsPerHour     = 20
-	DefaultAlertsPerMinute   = 5
+	DefaultAlertsPollTimeout       = 30 * time.Second
+	DefaultAlertsPerHour           = 20
+	DefaultAlertsPerMinute         = 5
+	DefaultAlertsMMRequestsPerMin  = 60
+	DefaultAlertsMMBurst           = 10
+	DefaultAlertsMMPostsPerMin     = 20
+	DefaultAlertsMMEditInterval    = 10 * time.Second
+	DefaultAlertsMMSuspendDuration = 15 * time.Minute
 )
 
 func alertsFlags(fs *flag.FlagSet, getenv func(string) string) (*Alerts, error) {
-	a := &Alerts{PollTimeout: DefaultAlertsPollTimeout, QuestionsPerHour: DefaultAlertsPerHour, QuestionsPerUserMinute: DefaultAlertsPerMinute}
+	a := &Alerts{
+		PollTimeout:            DefaultAlertsPollTimeout,
+		QuestionsPerHour:       DefaultAlertsPerHour,
+		QuestionsPerUserMinute: DefaultAlertsPerMinute,
+		MMRequestsPerMin:       DefaultAlertsMMRequestsPerMin,
+		MMBurst:                DefaultAlertsMMBurst,
+		MMPostsPerMin:          DefaultAlertsMMPostsPerMin,
+		MMEditInterval:         DefaultAlertsMMEditInterval,
+		MMSuspendDuration:      DefaultAlertsMMSuspendDuration,
+	}
 	var err error
 	if s := getenv("K9W_ALERTS"); s != "" {
 		if a.Enabled, err = strconv.ParseBool(s); err != nil {
 			return nil, fmt.Errorf("K9W_ALERTS: invalid boolean %q", s)
 		}
 	}
-	if s := getenv("K9W_ALERTS_TELEGRAM_POLL_TIMEOUT"); s != "" {
-		if a.PollTimeout, err = time.ParseDuration(s); err != nil {
-			return nil, fmt.Errorf("K9W_ALERTS_TELEGRAM_POLL_TIMEOUT: invalid duration %q", s)
+	for env, to := range map[string]*time.Duration{
+		"K9W_ALERTS_TELEGRAM_POLL_TIMEOUT":       &a.PollTimeout,
+		"K9W_ALERTS_MATTERMOST_EDIT_INTERVAL":    &a.MMEditInterval,
+		"K9W_ALERTS_MATTERMOST_SUSPEND_DURATION": &a.MMSuspendDuration,
+	} {
+		if s := getenv(env); s != "" {
+			if *to, err = time.ParseDuration(s); err != nil {
+				return nil, fmt.Errorf("%s: invalid duration %q", env, s)
+			}
 		}
 	}
-	for env, to := range map[string]*int{"K9W_ALERTS_QUESTIONS_PER_HOUR": &a.QuestionsPerHour, "K9W_ALERTS_QUESTIONS_PER_USER_MINUTE": &a.QuestionsPerUserMinute} {
+	for env, to := range map[string]*int{
+		"K9W_ALERTS_QUESTIONS_PER_HOUR":             &a.QuestionsPerHour,
+		"K9W_ALERTS_QUESTIONS_PER_USER_MINUTE":      &a.QuestionsPerUserMinute,
+		"K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE": &a.MMRequestsPerMin,
+		"K9W_ALERTS_MATTERMOST_BURST":               &a.MMBurst,
+		"K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE":    &a.MMPostsPerMin,
+	} {
 		if s := getenv(env); s != "" {
 			if *to, err = strconv.Atoi(s); err != nil {
 				return nil, fmt.Errorf("%s: invalid number %q", env, s)
@@ -61,14 +96,21 @@ func alertsFlags(fs *flag.FlagSet, getenv func(string) string) (*Alerts, error) 
 	}
 	a.TokenFile = getenv("K9W_ALERTS_TELEGRAM_TOKEN_FILE")
 	a.TokensDir = getenv("K9W_ALERTS_TELEGRAM_TOKENS_DIR")
+	a.MMTokensDir = getenv("K9W_ALERTS_MATTERMOST_TOKENS_DIR")
 	a.PublicURL = getenv("K9W_ALERTS_PUBLIC_URL")
 	fs.BoolVar(&a.Enabled, "alerts", a.Enabled, "default of the on/off switch of the Telegram alerts (a group that gets alerts and may ask the assistant read-only questions); the switch, the rules and the bot token can be set in Admin > Alerts (env K9W_ALERTS)")
 	fs.StringVar(&a.TokenFile, "alerts-telegram-token-file", a.TokenFile, "file with the primary cluster's Telegram bot token; wins over --alerts-telegram-tokens-dir and Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKEN_FILE)")
 	fs.StringVar(&a.TokensDir, "alerts-telegram-tokens-dir", a.TokensDir, "directory with per-cluster Telegram bot token files named by cluster id; wins over Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKENS_DIR)")
+	fs.StringVar(&a.MMTokensDir, "alerts-mattermost-tokens-dir", a.MMTokensDir, "directory with per-cluster Mattermost-compatible bot token files named by cluster id; wins over Admin > Alerts (env K9W_ALERTS_MATTERMOST_TOKENS_DIR)")
 	fs.DurationVar(&a.PollTimeout, "alerts-telegram-poll-timeout", a.PollTimeout, "long poll of Telegram's getUpdates, 1s to 50s (env K9W_ALERTS_TELEGRAM_POLL_TIMEOUT)")
 	fs.StringVar(&a.PublicURL, "alerts-public-url", a.PublicURL, "URL of k9w in the Telegram messages; default: --external-url (env K9W_ALERTS_PUBLIC_URL)")
 	fs.IntVar(&a.QuestionsPerHour, "alerts-questions-per-hour", a.QuestionsPerHour, "questions the Telegram group may ask in an hour (env K9W_ALERTS_QUESTIONS_PER_HOUR)")
 	fs.IntVar(&a.QuestionsPerUserMinute, "alerts-questions-per-user-minute", a.QuestionsPerUserMinute, "questions one Telegram user may ask in a minute (env K9W_ALERTS_QUESTIONS_PER_USER_MINUTE)")
+	fs.IntVar(&a.MMRequestsPerMin, "alerts-mattermost-requests-per-minute", a.MMRequestsPerMin, "Mattermost-compatible REST requests per minute per bot token (env K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE)")
+	fs.IntVar(&a.MMBurst, "alerts-mattermost-burst", a.MMBurst, "Mattermost-compatible REST burst size per bot token (env K9W_ALERTS_MATTERMOST_BURST)")
+	fs.IntVar(&a.MMPostsPerMin, "alerts-mattermost-posts-per-minute", a.MMPostsPerMin, "Mattermost-compatible new posts per minute per bot token (env K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE)")
+	fs.DurationVar(&a.MMEditInterval, "alerts-mattermost-edit-interval", a.MMEditInterval, "minimum interval between Mattermost-compatible progress edits per message, 1s to 5m (env K9W_ALERTS_MATTERMOST_EDIT_INTERVAL)")
+	fs.DurationVar(&a.MMSuspendDuration, "alerts-mattermost-suspend-duration", a.MMSuspendDuration, "how long to pause calls with a Mattermost-compatible bot token after repeated 429s or suspension, 1m to 24h (env K9W_ALERTS_MATTERMOST_SUSPEND_DURATION)")
 	return a, nil
 }
 
@@ -86,6 +128,21 @@ func (a *Alerts) validate(mode Mode) error {
 	}
 	if a.QuestionsPerUserMinute < 1 || a.QuestionsPerUserMinute > 100 {
 		return errors.New("--alerts-questions-per-user-minute must be between 1 and 100")
+	}
+	if a.MMRequestsPerMin < 1 || a.MMRequestsPerMin > 600 {
+		return errors.New("--alerts-mattermost-requests-per-minute must be between 1 and 600")
+	}
+	if a.MMBurst < 1 || a.MMBurst > 100 {
+		return errors.New("--alerts-mattermost-burst must be between 1 and 100")
+	}
+	if a.MMPostsPerMin < 1 || a.MMPostsPerMin > 300 {
+		return errors.New("--alerts-mattermost-posts-per-minute must be between 1 and 300")
+	}
+	if a.MMEditInterval < time.Second || a.MMEditInterval > 5*time.Minute {
+		return errors.New("--alerts-mattermost-edit-interval must be between 1s and 5m")
+	}
+	if a.MMSuspendDuration < time.Minute || a.MMSuspendDuration > 24*time.Hour {
+		return errors.New("--alerts-mattermost-suspend-duration must be between 1m and 24h")
 	}
 	if a.PublicURL = strings.TrimSpace(a.PublicURL); a.PublicURL != "" {
 		u, err := ParseExternalURL(a.PublicURL)

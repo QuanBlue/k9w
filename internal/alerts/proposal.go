@@ -114,7 +114,7 @@ func formatDiff(c *ai.Card) string {
 	return out
 }
 
-func (s *Service) sendProposal(ctx context.Context, c *client, q ask, conv string, card *ai.Card) (int64, error) {
+func (s *Service) sendProposal(ctx context.Context, m messenger, q ask, conv string, card *ai.Card) (string, error) {
 	link := s.proposalURL(q.cluster, conv)
 	var buttons []button
 	if link != "" {
@@ -124,5 +124,10 @@ func (s *Service) sendProposal(ctx context.Context, c *client, q ask, conv strin
 		}
 		buttons = []button{{Text: text, URL: link}}
 	}
-	return c.send(ctx, q.chat, formatProposal(card, q.cluster, s.clusterInfo(q.cluster).DisplayName, link != "", s.now()), 0, buttons)
+	replyTo := ""
+	if m.Kind() == ChannelMattermost {
+		replyTo = q.replyTo
+	}
+	body := m.FromHTML(formatProposal(card, q.cluster, s.clusterInfo(q.cluster).DisplayName, link != "", s.now()))
+	return m.Send(ctx, q.chat, body, replyTo, buttons)
 }

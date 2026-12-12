@@ -870,10 +870,10 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	fa.mu.Unlock()
 
 	// answerOne drops private ask if token changed, unpaired/wrong username, or locked before dequeuing.
-	e.s.answerOne(ctx, ask{cluster: primaryID, chat: 700, user: tgUser{ID: 700}, botHash: "wrong-hash", private: true, username: "alice", text: "q"})
-	e.s.answerOne(ctx, ask{cluster: primaryID, chat: 700, user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "other", text: "q"})
+	e.s.answerOne(ctx, ask{cluster: primaryID, chat: "700", user: tgUser{ID: 700}, botHash: "wrong-hash", private: true, username: "alice", text: "q"})
+	e.s.answerOne(ctx, ask{cluster: primaryID, chat: "700", user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "other", text: "q"})
 	e.deliver(t, privateUpdate(700, "/lock"))
-	e.s.answerOne(ctx, ask{cluster: primaryID, chat: 700, user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "alice", text: "q"})
+	e.s.answerOne(ctx, ask{cluster: primaryID, chat: "700", user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "alice", text: "q"})
 
 	// sendGroupSecretButton when self.name is empty, and send error warning logs.
 	e.s.sendGroupSecretButton(ctx, c, botSelf{}, groupID, 0, tgUser{ID: 700}, SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"})
@@ -970,7 +970,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	eNth.s.onPrivateQuestion(ctx, cBad, tokenHash(testToken), botSelf{name: "b"}, &tgMessage{From: &tgUser{ID: 700}, Chat: tgChat{ID: 700, Type: "private"}}, "hi", []string{primaryID})
 	// answerOne with Settings load failure returns early cleanly.
 	fl.failOn(1)
-	eNth.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, user: tgUser{ID: 7}})
+	eNth.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), user: tgUser{ID: 7}})
 
 	if _, ok := isSixDigits("12345a"), isSixDigits("123"); ok {
 		t.Fatal("isSixDigits accepted bad input")

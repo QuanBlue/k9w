@@ -124,6 +124,10 @@ type groupAssistant struct {
 // reader is the cluster view of the group: its role's RBAC, the namespace
 // protection, then no Secrets and only the namespaces the admin chose.
 func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity, privateSecrets bool, onSecretRefused func(ns, name string)) (ai.Reader, error) {
+	return g.readerFor(cluster, id, "", privateSecrets, onSecretRefused)
+}
+
+func (g groupAssistant) readerFor(cluster string, id alerts.GroupIdentity, channel string, privateSecrets bool, onSecretRefused func(ns, name string)) (ai.Reader, error) {
 	kid := id.KubeFor(cluster)
 	f, err := g.reg.FactoryByID(cluster)
 	if err != nil {
@@ -136,6 +140,7 @@ func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity, privateS
 	r := protect.ForConfig(g.cfg).WithMaybeHome(g.reg.MaybeHome).GuardReader(kid, c.ReadOnly())
 	return alerts.GuardReaderWith(r, alerts.GuardOptions{
 		Namespaces:      id.Namespaces,
+		Channel:         channel,
 		PrivateSecrets:  privateSecrets,
 		OnSecretRefused: onSecretRefused,
 	}), nil
@@ -146,6 +151,10 @@ func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity, privateS
 // cards is the same view with nothing taken out: it serves what only k9w's web
 // UI shows this person, the card of a proposal.
 func (g groupAssistant) privateReader(cluster string, user kube.Identity, privateSecrets bool, onSecretRefused func(ns, name string)) (id kube.Identity, cards, guarded ai.Reader, err error) {
+	return g.privateReaderFor(cluster, user, "", privateSecrets, onSecretRefused)
+}
+
+func (g groupAssistant) privateReaderFor(cluster string, user kube.Identity, channel string, privateSecrets bool, onSecretRefused func(ns, name string)) (id kube.Identity, cards, guarded ai.Reader, err error) {
 	user.Cluster = cluster
 	if user.Cluster == clusters.DefaultID {
 		user.Cluster = ""
@@ -161,6 +170,7 @@ func (g groupAssistant) privateReader(cluster string, user kube.Identity, privat
 	r := protect.ForConfig(g.cfg).WithMaybeHome(g.reg.MaybeHome).GuardReader(res.Identity, c.ReadOnly())
 	return res.Identity, r, alerts.GuardReaderWith(r, alerts.GuardOptions{
 		PrivateChat:     true,
+		Channel:         channel,
 		PrivateSecrets:  privateSecrets,
 		OnSecretRefused: onSecretRefused,
 	}), nil
@@ -181,7 +191,7 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 	var err error
 	lang := ""
 	if q.PrivateUser != nil {
-		kid, cards, r, err = g.privateReader(q.Cluster, *q.PrivateUser, q.PrivateSecrets, onRefused)
+		kid, cards, r, err = g.privateReaderFor(q.Cluster, *q.PrivateUser, q.Channel, q.PrivateSecrets, onRefused)
 		if err != nil {
 			const msg = "You do not have access to this cluster."
 			return alerts.Answer{End: ai.EndError, Code: "forbidden", Note: msg, Text: msg}
@@ -197,7 +207,7 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 		// so keep answering in the language of the question.
 		lang = ai.LangAuto
 		kid = q.Identity.KubeFor(q.Cluster)
-		r, err = g.reader(q.Cluster, q.Identity, q.PrivateSecrets, onRefused)
+		r, err = g.readerFor(q.Cluster, q.Identity, q.Channel, q.PrivateSecrets, onRefused)
 		if err != nil {
 			const msg = "I cannot reach the cluster."
 			return alerts.Answer{End: ai.EndError, Code: "cluster_unreachable", Note: msg, Text: msg}
@@ -275,10 +285,12 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	prot := protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome)
 	o := alerts.Options{
-		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, TokenKey: a.keys.AI,
+		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, TokenKey: a.keys.AI,
 		SourceFile: srcFile, BackupFile: bakFile,
 		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
+		MMReqsPerMin: cfg.Alerts.MMRequestsPerMin, MMBurst: cfg.Alerts.MMBurst, MMPostsPerMin: cfg.Alerts.MMPostsPerMin,
+		MMEditInterval: cfg.Alerts.MMEditInterval, MMSuspendFor: cfg.Alerts.MMSuspendDuration,
 		Clusters: func() []alerts.ClusterInfo {
 			all := reg.Known()
 			out := make([]alerts.ClusterInfo, 0, len(all))
@@ -350,6 +362,9 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/token", s.svc.AdminOnly(true, s.deleteToken))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/link-code", s.svc.AdminOnly(true, s.linkCode))
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/link", s.svc.AdminOnly(true, s.unlink))
+	adm.Handle("PUT /api/admin/clusters/{id}/alerts/mattermost", s.svc.AdminOnly(true, s.putMattermost))
+	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/mattermost", s.svc.AdminOnly(true, s.deleteMattermost))
+	adm.Handle("POST /api/admin/clusters/{id}/alerts/mattermost/test", s.svc.AdminAction(s.testMattermost))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/test", s.svc.ScopedAction(s.test))
 }
 
@@ -597,6 +612,7 @@ type alertSettingsInput struct {
 	SecretsInChat  *bool                  `json:"secretsInChat"`
 	Identity       *alerts.GroupIdentity  `json:"identity"`
 	Model          *string                `json:"model"`
+	Delivery       *string                `json:"delivery"`
 }
 
 func sameGroupIdentity(a, b alerts.GroupIdentity) bool {
@@ -632,6 +648,7 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 			(in.PrivateSecrets != nil && *in.PrivateSecrets != cur.PrivateSecrets) ||
 			(in.SecretsInChat != nil && *in.SecretsInChat != cur.SecretsInChat) ||
 			(in.Model != nil && *in.Model != cur.Model) ||
+			(in.Delivery != nil && normDelivery(*in.Delivery) != normDelivery(cur.Delivery)) ||
 			(in.Identity != nil && !sameGroupIdentity(*in.Identity, cur.Identity)) {
 			s.record(r, sess, audit.AlertSettings, id, audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code)
 			return errBotSettingsAdminOnly
@@ -666,6 +683,9 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	if in.Model != nil {
 		next.Model = *in.Model
 	}
+	if in.Delivery != nil {
+		next.Delivery = *in.Delivery
+	}
 	out, err := s.alerts.PutSettings(r.Context(), id, next)
 	switch {
 	case errors.Is(err, alerts.ErrInvalid):
@@ -697,8 +717,12 @@ func alertSummary(s alerts.Settings) string {
 			priv = "chat"
 		}
 	}
-	return fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d",
+	out := fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d",
 		strings.Join(on, ","), s.Identity.Role, len(s.Identity.Namespaces), chat, priv, s.RepeatHours, s.MaxPerHour)
+	if s.Delivery != "" && s.Delivery != alerts.ChannelTelegram {
+		out += " delivery=" + s.Delivery
+	}
+	return out
 }
 
 func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
@@ -751,7 +775,11 @@ func (s *alertsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	err = s.alerts.SendTest(r.Context(), id)
 	switch {
 	case errors.Is(err, alerts.ErrNotLinked):
-		return settingsErr(http.StatusConflict, "not_linked", "no Telegram group is linked")
+		msg := "no Telegram group is linked"
+		if st, serr := s.alerts.Settings(r.Context(), id); serr == nil && st.Delivery != "" && st.Delivery != alerts.ChannelTelegram {
+			msg = "no alert channel is linked or configured"
+		}
+		return settingsErr(http.StatusConflict, "not_linked", msg)
 	case err != nil:
 		// The errors of internal/alerts never carry the token.
 		return settingsErr(http.StatusBadGateway, "telegram_failed", err.Error())

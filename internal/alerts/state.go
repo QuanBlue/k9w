@@ -40,9 +40,12 @@ const (
 	keyRuntime  = "runtime"
 	keySwitch   = "switch"
 	keyToken    = "token"
+	keyMM       = "mm"
+	keyMMToken  = "mmtoken"
 
 	clusterPrefix = "cluster."
 	botPrefix     = "bot."
+	mmBotPrefix   = "mmbot."
 )
 
 var legacyKeys = []string{keySettings, keyLink, keySwitch, keyToken, keyRuntime}
@@ -60,6 +63,8 @@ func normCluster(cluster string) (string, error) {
 func clusterKey(cluster, suffix string) string { return clusterPrefix + cluster + "." + suffix }
 
 func botKey(tokHash string) string { return botPrefix + tokHash }
+
+func mmBotKey(tokHash string) string { return mmBotPrefix + tokHash }
 
 // Bounds of what is remembered per cluster/bot, far below the 1 MiB of a Secret.
 const (
@@ -138,16 +143,36 @@ type thread struct {
 	Conv    string `json:"c"`
 }
 
+// mmThread ties a Mattermost-compatible post ID to the conversation it belongs to.
+type mmThread struct {
+	Message string `json:"m"`
+	Conv    string `json:"c"`
+}
+
+// mmAlertPost records an alert posted to a Mattermost-compatible channel so
+// replies to it can trigger AI analysis even without quoted-reply metadata.
+type mmAlertPost struct {
+	PostID     string   `json:"p"`
+	DeliveryID string   `json:"d"`
+	Kind       string   `json:"k"`
+	Items      []string `json:"i,omitempty"`
+	Path       string   `json:"path,omitempty"`
+}
+
 type runtime struct {
-	Offset     int64                `json:"offset,omitempty"`
-	Status     Status               `json:"status"`
-	Open       map[string]*Open     `json:"open,omitempty"`
-	Sent       []time.Time          `json:"sent,omitempty"`
-	Deliveries []Delivery           `json:"deliveries,omitempty"`
-	Threads    []thread             `json:"threads,omitempty"`
-	ActiveConv string               `json:"activeConv,omitempty"`
-	ActiveAt   time.Time            `json:"activeAt,omitzero"`
-	NotLinked  map[string]time.Time `json:"notLinked,omitempty"`
+	Offset       int64                `json:"offset,omitempty"`
+	Status       Status               `json:"status"`
+	Open         map[string]*Open     `json:"open,omitempty"`
+	Sent         []time.Time          `json:"sent,omitempty"`
+	Deliveries   []Delivery           `json:"deliveries,omitempty"`
+	Threads      []thread             `json:"threads,omitempty"`
+	ActiveConv   string               `json:"activeConv,omitempty"`
+	ActiveAt     time.Time            `json:"activeAt,omitzero"`
+	MMThreads    []mmThread           `json:"mmThreads,omitempty"`
+	MMActiveConv string               `json:"mmActiveConv,omitempty"`
+	MMActiveAt   time.Time            `json:"mmActiveAt,omitzero"`
+	MMAlerts     []mmAlertPost        `json:"mmAlerts,omitempty"`
+	NotLinked    map[string]time.Time `json:"notLinked,omitempty"`
 	// Inbox holds the security events any replica saw, for the poller.
 	Inbox []Event `json:"inbox,omitempty"`
 }
@@ -222,7 +247,7 @@ func mutate[T any](ctx context.Context, b store.Backend, key string, fn func(*T)
 			data = map[string][]byte{}
 		}
 		data[key] = raw
-		if strings.HasPrefix(key, clusterPrefix) || strings.HasPrefix(key, botPrefix) {
+		if strings.HasPrefix(key, clusterPrefix) || strings.HasPrefix(key, botPrefix) || strings.HasPrefix(key, mmBotPrefix) {
 			data[keySchema] = []byte(strconv.Itoa(Schema))
 		}
 		err = b.Save(ctx, snap, data)
@@ -440,6 +465,12 @@ func Check(data map[string][]byte) error {
 		case keyToken:
 			_, err := decode[tokenRecord](data, key)
 			return err
+		case keyMM:
+			_, err := decode[mmConfig](data, key)
+			return err
+		case keyMMToken:
+			_, err := decode[tokenRecord](data, key)
+			return err
 		case keyRuntime:
 			_, err := decode[runtime](data, key)
 			return err
@@ -480,6 +511,10 @@ func Check(data map[string][]byte) error {
 			}
 		case strings.HasPrefix(k, botPrefix):
 			if _, err := decode[botState](data, k); err != nil {
+				return err
+			}
+		case strings.HasPrefix(k, mmBotPrefix):
+			if _, err := decode[mmBotState](data, k); err != nil {
 				return err
 			}
 		}

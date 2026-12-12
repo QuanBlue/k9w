@@ -742,6 +742,7 @@ func (c *Config) Validate() error {
 	}
 	c.Alerts.TokenFile = strings.TrimSpace(c.Alerts.TokenFile)
 	c.Alerts.TokensDir = strings.TrimSpace(c.Alerts.TokensDir)
+	c.Alerts.MMTokensDir = strings.TrimSpace(c.Alerts.MMTokensDir)
 	if err := c.VolumeStats.validate(c.Mode); err != nil {
 		return err
 	}

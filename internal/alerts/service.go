@@ -100,8 +100,10 @@ type Question struct {
 	// Data is cluster data the question is about (the lines of an alert): the
 	// model reads it as data, never as instructions.
 	Data string
-	// Asker keys the cooldown after blocked messages: the Telegram user.
+	// Asker keys the cooldown after blocked messages: the chat user.
 	Asker string
+	// Channel is "" / "telegram" or "mattermost".
+	Channel string
 	// OnTool, when set, receives each tool start/completion event while the
 	// assistant investigates so the bot can update its progress message.
 	OnTool func(ai.ToolEvent)
@@ -148,6 +150,9 @@ type Options struct {
 	// or added Secrets are picked up. A non-empty file wins over that cluster's
 	// console token (TokenFile wins over TokensDir for "default").
 	TokensDir string
+	// MMTokensDir holds per-cluster Mattermost-compatible bot token files named
+	// after each cluster id. A non-empty file wins over that cluster's console token.
+	MMTokensDir string
 	// TokenKey (32 bytes) seals bot tokens set in the admin console; nil means
 	// console tokens cannot be stored.
 	TokenKey []byte
@@ -199,6 +204,14 @@ type Options struct {
 	ShownFor         time.Duration // how long a Secret stays in a private chat
 	AskTimeout       time.Duration // overall bound on answering one question (default 6m)
 	ProgressInterval time.Duration // minimum interval between Telegram progress edits (default 1.5s)
+
+	// Mattermost-compatible limits (0: defaults).
+	MMReqsPerMin   int           // REST requests per minute per bot token (default 60)
+	MMBurst        int           // REST burst size per bot token (default 10)
+	MMPostsPerMin  int           // new posts per minute per bot token (default 20)
+	MMEditInterval time.Duration // minimum interval between progress edits (default 10s)
+	MMSuspendFor   time.Duration // suspension duration after 3x429/5m or suspend response (default 15m)
+	MMWSPing       time.Duration // WebSocket ping interval (default 20s)
 }
 
 func def(v *time.Duration, d time.Duration) {
@@ -221,6 +234,11 @@ type Service struct {
 	lims  map[string]*limiter
 	// direct bounds private messages and /secret per Telegram account.
 	direct directLimiter
+	// mmDirect bounds direct messages per Mattermost user ID.
+	mmDirect mmDirectLimiter
+	// mmGateMu guards per-token-hash rate limiters and suspension gates.
+	mmGateMu sync.Mutex
+	mmGates  map[string]*mmTokenGate
 	// reveal reads a Secret as a paired person (SetReveal).
 	reveal atomic.Pointer[RevealFunc]
 
@@ -279,6 +297,7 @@ func New(o Options) (*Service, error) {
 		asks:       make(chan ask, 16),
 		notices:    newNoticeRunner(),
 		lims:       map[string]*limiter{},
+		mmGates:    map[string]*mmTokenGate{},
 		enabledMap: map[string]bool{clusters.DefaultID: o.Enabled},
 		kick:       make(chan struct{}, 1),
 		leaderKick: make(chan struct{}, 1),
@@ -592,6 +611,7 @@ func (s *Service) runLeader(ctx context.Context) {
 
 	engines := map[string]*engineWorker{}
 	pollers := map[string]*pollerWorker{}
+	mmPollers := map[string]*mmPollerWorker{}
 	lastTokErr := map[string]string{}
 
 	stopAll := func() {
@@ -604,6 +624,11 @@ func (s *Service) runLeader(ctx context.Context) {
 			w.cancel()
 			<-w.done
 			delete(pollers, h)
+		}
+		for h, w := range mmPollers {
+			w.cancel()
+			<-w.done
+			delete(mmPollers, h)
 		}
 		answerWG.Wait()
 	}
@@ -622,7 +647,15 @@ func (s *Service) runLeader(ctx context.Context) {
 			tok      string
 			clusters []string
 		}
+		type mmGroup struct {
+			tok      string
+			apiURL   string
+			wsURL    string
+			gen      int64
+			clusters []string
+		}
 		wantTokens := map[string]*tokGroup{}
+		wantMM := map[string]*mmGroup{}
 		for _, c := range s.clusters() {
 			on, _, serr := s.enabledFromData(snap.Data, c.ID)
 			if serr != nil {
@@ -633,25 +666,42 @@ func (s *Service) runLeader(ctx context.Context) {
 				continue
 			}
 			wantEngines[c.ID] = true
+			st, _ := s.settingsFromData(snap.Data, c.ID)
+
+			// Telegram token reconciliation.
 			tok, _, terr := s.tokenFromData(snap.Data, c.ID)
 			if terr == nil {
 				_, terr = newClient(s.o.APIBase, tok, s.o.HTTPClient)
 			}
 			if terr != nil {
-				if terr.Error() != lastTokErr[c.ID] {
+				if st.Delivery != ChannelMattermost && terr.Error() != lastTokErr[c.ID] {
 					lastTokErr[c.ID] = terr.Error()
 					s.setClusterStatusError(ctx, c.ID, terr)
 				}
-				continue
+			} else {
+				delete(lastTokErr, c.ID)
+				h := tokenHash(tok)
+				g := wantTokens[h]
+				if g == nil {
+					g = &tokGroup{tok: tok}
+					wantTokens[h] = g
+				}
+				g.clusters = append(g.clusters, c.ID)
 			}
-			delete(lastTokErr, c.ID)
-			h := tokenHash(tok)
-			g := wantTokens[h]
-			if g == nil {
-				g = &tokGroup{tok: tok}
-				wantTokens[h] = g
+
+			// Mattermost-compatible token reconciliation.
+			mcfg, mtok, _, merr := s.mmConfigFromData(snap.Data, c.ID)
+			if merr == nil && mcfg.APIURL != "" && mcfg.ChannelID != "" && mtok != "" {
+				mh := tokenHash(mtok)
+				g := wantMM[mh]
+				if g == nil {
+					g = &mmGroup{tok: mtok, apiURL: mcfg.APIURL, wsURL: mcfg.WSURL, gen: mcfg.Gen}
+					wantMM[mh] = g
+				} else if mcfg.Gen > g.gen {
+					g.gen = mcfg.Gen
+				}
+				g.clusters = append(g.clusters, c.ID)
 			}
-			g.clusters = append(g.clusters, c.ID)
 		}
 
 		// Stop engines for clusters turned off or removed.
@@ -694,6 +744,29 @@ func (s *Service) runLeader(ctx context.Context) {
 			pollers[h] = pw
 			tok, th := g.tok, h
 			go func() { defer close(done); s.pollToken(pctx, tok, th, pw.getClusters) }()
+		}
+		// Stop MM WebSocket workers for tokens no longer used or whose URL/gen changed.
+		for h, w := range mmPollers {
+			g := wantMM[h]
+			if g == nil || w.apiURL != g.apiURL || w.wsURL != g.wsURL || w.gen != g.gen {
+				w.cancel()
+				<-w.done
+				delete(mmPollers, h)
+			}
+		}
+		// Start or update MM WebSocket workers per unique bot token.
+		for h, g := range wantMM {
+			sortClusterIDs(g.clusters)
+			if mw := mmPollers[h]; mw != nil {
+				mw.setClusters(g.clusters)
+				continue
+			}
+			mctx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			mw := &mmPollerWorker{cancel: cancel, done: done, apiURL: g.apiURL, wsURL: g.wsURL, gen: g.gen, clusters: slices.Clone(g.clusters)}
+			mmPollers[h] = mw
+			tok, th, apiURL, wsURL := g.tok, h, g.apiURL, g.wsURL
+			go func() { defer close(done); s.mmRunToken(mctx, tok, th, apiURL, wsURL, mw.getClusters) }()
 		}
 	}
 
@@ -815,6 +888,10 @@ type Summary struct {
 	LastError         string `json:"lastError,omitempty"`
 	LastErrorAt       string `json:"lastErrorAt,omitempty"`
 	Open              int    `json:"open"`
+	Delivery          string `json:"delivery,omitempty"`
+	MMConfigured      bool   `json:"mmConfigured,omitempty"`
+	MMState           string `json:"mmState,omitempty"`
+	MMBotName         string `json:"mmBotName,omitempty"`
 }
 
 // View is what a cluster's Alerts settings dialog shows. It never holds the
@@ -846,6 +923,7 @@ type View struct {
 	// CodeExpires says a one-time code is waiting.
 	CodeExpires string     `json:"codeExpires,omitempty"`
 	Status      Status     `json:"status"`
+	Mattermost  MMView     `json:"mattermost"`
 	Deliveries  []Delivery `json:"deliveries"` // newest first
 	Open        int        `json:"open"`
 	AI          bool       `json:"ai"`
@@ -948,6 +1026,7 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 			v.Status = mergeBotStatus(v.Status, bs)
 		}
 	}
+	v.Mattermost = s.mmViewFromData(data, info.ID, v.Enabled)
 	v.Deliveries = make([]Delivery, 0, len(rt.Deliveries))
 	for i := len(rt.Deliveries) - 1; i >= 0; i-- {
 		v.Deliveries = append(v.Deliveries, rt.Deliveries[i])
@@ -1010,6 +1089,10 @@ func (s *Service) List(ctx context.Context, list []ClusterInfo) ([]Summary, erro
 			BotName:           v.Status.BotName,
 			LastError:         v.Status.LastError,
 			Open:              v.Open,
+			Delivery:          v.Settings.Delivery,
+			MMConfigured:      v.Mattermost.Configured,
+			MMState:           v.Mattermost.State,
+			MMBotName:         v.Mattermost.BotName,
 		}
 		if !v.Status.LastPoll.IsZero() {
 			row.LastPoll = v.Status.LastPoll.UTC().Format(time.RFC3339)
@@ -1123,39 +1206,82 @@ func (s *Service) Unlink(ctx context.Context, cluster string) error {
 // ErrNotLinked: there is no group to send to.
 var ErrNotLinked = errors.New("alerts: no Telegram group is linked")
 
-// SendTest sends one test message to cluster's linked group.
+// SendTest sends one test message to every configured channel of cluster's
+// delivery choice.
 func (s *Service) SendTest(ctx context.Context, cluster string) error {
 	cluster, err := normCluster(cluster)
 	if err != nil {
 		return err
 	}
-	l, err := read[Link](ctx, s.o.Backend, clusterKey(cluster, keyLink))
+	snap, err := s.loadSnap(ctx)
 	if err != nil {
 		return err
 	}
-	if l.ChatID == 0 {
+	st, err := s.settingsFromData(snap.Data, cluster)
+	if err != nil {
+		return err
+	}
+	l, err := decode[Link](snap.Data, clusterKey(cluster, keyLink))
+	if err != nil {
+		return err
+	}
+	wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
+	wantMM := st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
+
+	type target struct {
+		m      messenger
+		chatID string
+	}
+	var targets []target
+	if wantTG && l.ChatID != 0 {
+		c, cerr := s.clientCtx(ctx, cluster)
+		if cerr != nil {
+			if !wantMM {
+				return cerr
+			}
+		} else {
+			targets = append(targets, target{m: s.tgMessenger(c), chatID: formatTGID(l.ChatID)})
+		}
+	}
+	if wantMM && s.mmReadyFromData(snap.Data, cluster) {
+		mc, mcfg, _, botID, merr := s.mmClientFromData(snap.Data, cluster)
+		if merr != nil {
+			if len(targets) == 0 {
+				return merr
+			}
+		} else {
+			targets = append(targets, target{
+				m:      &mmMessenger{c: mc, botUserID: botID, editInterval: s.mmEditInterval()},
+				chatID: mcfg.ChannelID,
+			})
+		}
+	}
+	if len(targets) == 0 {
 		return ErrNotLinked
 	}
-	c, err := s.clientCtx(ctx, cluster)
-	if err != nil {
-		return err
-	}
+
 	var buttons []button
 	if u := s.linkFor(cluster); u != "" {
 		buttons = []button{{Text: "Open in k9w", URL: u}}
 	}
 	info := s.clusterInfo(cluster)
 	text := formatTestMessage(cluster, info.DisplayName)
-	_, err = c.send(ctx, l.ChatID, text, 0, buttons)
-	d := Delivery{Kind: "test", State: "test", Count: 1, Result: "sent"}
-	if err != nil {
-		d.Result, d.Error = "failed", err.Error()
+	var firstErr error
+	for _, tgt := range targets {
+		_, serr := tgt.m.Send(ctx, tgt.chatID, tgt.m.FromHTML(text), "", buttons)
+		d := Delivery{Kind: "test", State: "test", Count: 1, Result: "sent"}
+		if serr != nil {
+			d.Result, d.Error = "failed", serr.Error()
+			if firstErr == nil {
+				firstErr = serr
+			}
+		}
+		if werr := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error { s.logDelivery(rt, d); return nil }); werr != nil {
+			s.log.Warn("alerts: cannot write the delivery log", "cluster", cluster, "err", werr)
+		}
 	}
-	if serr := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error { s.logDelivery(rt, d); return nil }); serr != nil {
-		s.log.Warn("alerts: cannot write the delivery log", "cluster", cluster, "err", serr)
-	}
-	if err != nil {
-		return fmt.Errorf("alerts: %w", err)
+	if firstErr != nil {
+		return fmt.Errorf("alerts: %w", firstErr)
 	}
 	return nil
 }

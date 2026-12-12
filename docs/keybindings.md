@@ -462,13 +462,14 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 
 ### Personal profile (`:profile`, `:me`)
 
-The personal profile page is available to every role (`viewer` included) at `/ns/_/k9w-profile/<section>`. In local and in-cluster mode the sidebar lists up to six sections: `1 Overview`, `2 Security`, `3 Telegram`, `4 Preferences`, `5 AI` (only when the assistant is enabled for your account) and `6 Activity`. Dev mode shows `Preferences` only.
+The personal profile page is available to every role (`viewer` included) at `/ns/_/k9w-profile/<section>`. In local and in-cluster mode the sidebar lists up to seven sections: `1 Overview`, `2 Security`, `3 Telegram`, `4 Preferences`, `5 AI` (only when the assistant is enabled for your account), `6 Activity` and `7 Statistics`. Dev mode shows `Preferences` only.
 
 | Key | Action |
 |---|---|
-| `1`–`6` | Jump to a section (numbered in the order shown) |
+| `1`–`7` | Jump to a section (numbered in the order shown) |
 | `Tab` `Shift-Tab` | Move focus between the sidebar and the blocks/controls of the section |
 | `j` `k` `↓` `↑` `g` `G` | In the sidebar: switch section; in Passkeys, Sessions and Activity lists: move the cursor (`Enter` in Activity opens event details) |
+| `d` `w` `m` `r` | In Statistics: switch period (`24h`, `7d`, `30d`) and refresh |
 | `Enter` | In the sidebar: open the section (focus moves to content) |
 | `Esc` | Back to where Profile was opened from |
 
@@ -476,8 +477,9 @@ The personal profile page is available to every role (`viewer` included) at `/ns
 - **Security:** change password, self-service Authenticator app (`Set up`, `Move to a new device`, `Remove` while another usable factor remains), Recovery codes (`N of 10 left`, `Make new codes`), Passkeys (`a` add, `r` rename, `d`/`Ctrl-d` delete) and Sessions (`d`/`Ctrl-d` end another session). Moving or removing an authenticator app, or deleting a passkey, rotates your session and ends your other sessions; adding an authenticator or making new recovery codes keeps sessions open.
 - **Telegram:** pair or unpair your personal Telegram account, or set up an authenticator app directly if your account does not have one yet.
 - **Preferences:** theme (`:theme`), personal display timezone (`personal > server > browser`; selecting Browser local overrides a server timezone), start page at `/` (Overview, Pulses, a bookmark, or the last page you viewed; deep links are never overridden), line wrap, and `Reset to defaults` (clears synced preferences after confirmation). Every other change applies immediately and syncs with your account.
-- **AI** (when enabled): default model (`k9w.ai.model`), `Manage API keys` (`:aikeys`), saved conversation count, and `Delete all my conversations` with confirmation.
+- **AI** (when enabled): default model (`k9w.ai.model`), saved conversation count, and `Delete all my conversations` with confirmation.
 - **Activity** (`:activity`): your own recent sign-ins, security events and changes (`TIME`, `WHAT`, `OBJECT`, `FROM WHERE`, `OUTCOME`), client-side filter (`All`, `Sign-in & security`, `Changes`) and `Load more`. Events by another user show their name and never their IP address; for 2FA accounts the password step is never labelled as a completed sign-in.
+- **Statistics** (`:profile stats`): your own activity counts over `24h` (`d`), `7d` (`w`) or `30d` (`m`), with `r` to refresh: sign-ins (ok/failed), writes/changes by kind (`apply`, `delete`, `scale`, `restart`, ...), Secret reveals, shells/exec, port forwards, AI questions, and per-hour/per-day charts.
 
 ### Admin console (`:admin`)
 

@@ -1176,7 +1176,6 @@ export function App(props: AppProps): JSX.Element {
                     }}
                     onPassword={() => setPwOpen(true)}
                     onTheme={() => setThemeOpen(true)}
-                    onApiKeys={() => setKeysOpen(true)}
                   />
                 )}
               </Match>

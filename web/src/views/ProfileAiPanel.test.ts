@@ -76,12 +76,13 @@ describe("deleteConversationsSequentially", () => {
 });
 
 describe("ProfileAiPanel", () => {
-  it("selects default model, opens API keys, and deletes all saved conversations with confirmation", async () => {
+  it("selects default model, omits personal API keys, and deletes all saved conversations with confirmation", async () => {
     const store = setupStorage();
     const changed = vi.fn();
     setPrefChangedHandler(changed);
-    const onApiKeys = vi.fn();
     const onFlash = vi.fn();
+    const onFocusIndex = vi.fn();
+    let focusAi: ((i: number) => void) | undefined;
     const [keysVersion, setKeysVersion] = createSignal(0);
 
     h.getAiInfo.mockResolvedValue({
@@ -110,9 +111,10 @@ describe("ProfileAiPanel", () => {
     const dispose = render(
       () =>
         createComponent(ProfileAiPanel as any, {
-          onApiKeys,
           onFlash,
           keysVersion,
+          onFocusIndex,
+          focusRef: (fn: (i: number) => void) => (focusAi = fn),
         }) as any,
       root,
     );
@@ -138,14 +140,22 @@ describe("ProfileAiPanel", () => {
     await flush();
     expect(h.getAiInfo).toHaveBeenCalledTimes(2);
 
-    // Open Manage API keys
-    findAll(root, "button")
-      .find((b) => textOf(b).includes("Manage API keys"))!
-      .props.onClick();
-    expect(onApiKeys).toHaveBeenCalledTimes(1);
+    // Personal API keys block is removed from Profile > AI
+    expect(textOf(root)).not.toContain("Personal API keys");
+    expect(textOf(root)).not.toContain("Manage API keys");
+
+    // Focus cycling targets model (0) and delete button (1)
+    const delBtn = findAll(root, "button").find((b) => textOf(b).includes("Delete all my conversations"))!;
+    const focusModel = vi.fn();
+    const focusDel = vi.fn();
+    (selBtn as any).focus = focusModel;
+    (delBtn as any).focus = focusDel;
+    focusAi?.(0);
+    focusAi?.(1);
+    expect(focusModel).toHaveBeenCalledTimes(1);
+    expect(focusDel).toHaveBeenCalledTimes(1);
 
     // Click Delete all -> Confirm -> deletes c1, skips 404 c2, refreshes list
-    const delBtn = findAll(root, "button").find((b) => textOf(b).includes("Delete all my conversations"))!;
     delBtn.props.onClick();
     expect(textOf(root)).toContain("Delete all 2 saved conversations?");
     await findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
@@ -181,7 +191,7 @@ describe("ProfileAiPanel", () => {
     });
 
     const root = createNode("root");
-    const dispose = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, root);
+    const dispose = render(() => createComponent(ProfileAiPanel as any, {}) as any, root);
     await flush();
 
     findAll(root, "button")

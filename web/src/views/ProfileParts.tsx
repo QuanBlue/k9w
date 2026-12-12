@@ -14,7 +14,7 @@ export function ProfileGroup(props: ProfileGroupProps): JSX.Element {
   return (
     <section
       id={props.id}
-      class="prof-group"
+      class="set-group prof-group"
       aria-labelledby={props.id ? `${props.id}-title` : undefined}
       onFocusIn={props.onFocusIn}
     >

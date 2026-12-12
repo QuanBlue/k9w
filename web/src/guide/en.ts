@@ -103,14 +103,14 @@ export const en: Section[] = [
       {
         id: "profile",
         title: "Your profile",
-        summary: "Account overview, security factors, Telegram pairing, personal preferences, AI settings and activity.",
+        summary: "Account overview, security factors, Telegram pairing, personal preferences, AI settings, activity and statistics.",
         blocks: [
           {
             text: "Open your profile with `:profile` (`:me`) or by clicking your username in the header. Every role can use it; dev mode shows Preferences only.",
           },
           {
             keys: [
-              ["1-6", "Jump to a section: 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI, 6 Activity", "login"],
+              ["1-7", "Jump to a section: 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI, 6 Activity, 7 Statistics", "login"],
               ["Tab", "Move between the sidebar and the blocks of the section (`shift-Tab` goes back)"],
               ["j k", "In the sidebar: previous or next section; in lists: move selection"],
               ["Esc", "Leave the profile page and go back"],
@@ -156,7 +156,7 @@ export const en: Section[] = [
           {
             need: ["login", "ai"],
             list: [
-              "Choose your default model (`k9w.ai.model`), open your personal API keys (`:aikeys`), see how many saved conversations you have and delete all of them with confirmation.",
+              "Choose your default model (`k9w.ai.model`), see how many saved conversations you have and delete all of them with confirmation.",
             ],
           },
           { h: "Activity", need: "login" },
@@ -166,6 +166,14 @@ export const en: Section[] = [
               "Open with `:activity` or section 6 to review your recent sign-ins, security events and changes, filter them client-side (All, Sign-in & security, Changes) and load older pages.",
               "Events performed on your account by another user (such as an administrator) show their name without their IP address.",
               "For accounts with two-factor sign-in, passing the password step is shown separately from a completed sign-in.",
+            ],
+          },
+          { h: "Statistics", need: "login" },
+          {
+            need: "login",
+            list: [
+              "Open with `:profile stats` or section 7 to see your own counts over 24 hours (`d`), 7 days (`w`) or 30 days (`m`), with `r` to refresh.",
+              "Shows your own sign-ins (ok and failed), writes and changes by kind, Secret reveals, shells/exec, port forwards, AI questions and activity charts. Counts never include other users.",
             ],
           },
         ],

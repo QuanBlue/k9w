@@ -16,7 +16,7 @@ describe("profile routes and sections", () => {
   });
 
   it("maps a route to a section, redirect, error or null", () => {
-    for (const s of ["overview", "security", "telegram", "preferences", "ai", "activity"] as const) {
+    for (const s of ["overview", "security", "telegram", "preferences", "ai", "activity", "stats"] as const) {
       expect(profileSpec(profileRoute(s))).toEqual({ kind: "profile", section: s });
     }
     expect(profileSpec({ ns: "_", resource: PROFILE_RES })).toEqual({ kind: "redirect", route: profileRoute("overview") });
@@ -34,8 +34,8 @@ describe("profile routes and sections", () => {
   });
 
   it("filters sections by local mode and AI feature", () => {
-    expect(sectionsFor({ local: true, ai: true }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai", "activity"]);
-    expect(sectionsFor({ local: true, ai: false }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "activity"]);
+    expect(sectionsFor({ local: true, ai: true }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai", "activity", "stats"]);
+    expect(sectionsFor({ local: true, ai: false }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "activity", "stats"]);
     expect(sectionsFor({ local: false, ai: true }).map((s) => s.id)).toEqual(["preferences"]);
     expect(sectionsFor({ local: false, ai: false }).map((s) => s.id)).toEqual(["preferences"]);
   });
@@ -51,10 +51,13 @@ describe("profile routes and sections", () => {
     expect(parseSection("tg")).toBe("telegram");
     expect(parseSection("prefs")).toBe("preferences");
     expect(parseSection("theme")).toBe("preferences");
-    expect(parseSection("aikeys")).toBe("ai");
+    expect(parseSection("assistant")).toBe("ai");
     expect(parseSection("activity")).toBe("activity");
     expect(parseSection("log")).toBe("activity");
     expect(parseSection("history")).toBe("activity");
+    expect(parseSection("stats")).toBe("stats");
+    expect(parseSection("statistics")).toBe("stats");
+    expect(parseSection("mystats")).toBe("stats");
 
     expect(securityBlockFor("authenticator")).toBe("authenticator");
     expect(securityBlockFor("totp")).toBe("authenticator");
@@ -68,14 +71,15 @@ describe("profile routes and sections", () => {
     expect(securityBlockFor("security")).toBeUndefined();
     expect(securityBlockFor(undefined)).toBeUndefined();
 
-    expect(SECTIONS.map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai", "activity"]);
+    expect(SECTIONS.map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai", "activity", "stats"]);
     expect(stepSection("overview", -1)).toBe("overview");
     expect(stepSection("overview", 1)).toBe("security");
     expect(stepSection("security", 1)).toBe("telegram");
     expect(stepSection("telegram", 1)).toBe("preferences");
     expect(stepSection("preferences", 1)).toBe("ai");
     expect(stepSection("ai", 1)).toBe("activity");
-    expect(stepSection("activity", 1)).toBe("activity");
+    expect(stepSection("activity", 1)).toBe("stats");
+    expect(stepSection("stats", 1)).toBe("stats");
     expect(stepSection("preferences", 1, sectionsFor({ local: true, ai: false }))).toBe("activity");
   });
 
@@ -105,6 +109,8 @@ describe("profile commands", () => {
     ["me sessions", { kind: "profile", section: "security", block: "sessions" }],
     ["profile ai", { kind: "profile", section: "ai" }],
     ["profile activity", { kind: "profile", section: "activity" }],
+    ["profile stats", { kind: "profile", section: "stats" }],
+    ["me statistics", { kind: "profile", section: "stats" }],
     ["activity", { kind: "activity" }],
   ])("%j -> %j", (input, want) => {
     expect(parseCommand(input, reg)).toEqual(want);
@@ -119,9 +125,9 @@ describe("profile commands", () => {
   it("completes :profile, :me, :activity and section names", () => {
     expect(completions("pro", reg, [])).toContain("profile");
     expect(completions("act", reg, [])).toContain("activity");
-    expect(completions("profile ", reg, [])).toEqual(["profile overview", "profile security", "profile telegram", "profile preferences", "profile activity"]);
+    expect(completions("profile ", reg, [])).toEqual(["profile overview", "profile security", "profile telegram", "profile preferences", "profile activity", "profile stats"]);
     expect(completions("profile ", reg, [], { ai: true })).toContain("profile ai");
-    expect(completions("me s", reg, [])).toEqual(["me security"]);
+    expect(completions("me s", reg, [])).toEqual(["me security", "me stats"]);
   });
 });
 
@@ -138,9 +144,9 @@ describe("profile keys", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it("maps 1-6, Tab, Escape, and Enter only in profileSide", () => {
-    for (const k of ["1", "2", "3", "4", "5", "6"]) expect(actionFor(ev(k), content)).toBe("profileSection");
-    expect(actionFor(ev("7"), content)).toBeNull();
+  it("maps 1-7, Tab, Escape, and Enter only in profileSide", () => {
+    for (const k of ["1", "2", "3", "4", "5", "6", "7"]) expect(actionFor(ev(k), content)).toBe("profileSection");
+    expect(actionFor(ev("8"), content)).toBeNull();
     expect(actionFor(ev("Tab"), side)).toBe("profileFocus");
     expect(actionFor(ev("Tab"), content)).toBe("profileFocus");
     expect(actionFor(ev("Escape"), side)).toBe("escape");

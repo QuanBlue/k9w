@@ -15,6 +15,7 @@ export const SECTIONS = [
   { id: "preferences", title: "Preferences" },
   { id: "ai", title: "AI" },
   { id: "activity", title: "Activity" },
+  { id: "stats", title: "Statistics" },
 ] as const;
 
 export type ProfileSection = (typeof SECTIONS)[number]["id"];
@@ -52,9 +53,10 @@ const ALIASES: Record<string, ProfileSection> = {
   pref: "preferences",
   theme: "preferences",
   assistant: "ai",
-  aikeys: "ai",
   log: "activity",
   history: "activity",
+  statistics: "stats",
+  mystats: "stats",
 };
 
 /** A section by id or alias ("prefs" is Preferences, "tg" is Telegram); null for anything else. */

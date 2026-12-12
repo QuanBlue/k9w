@@ -885,6 +885,74 @@ async function handleAuth(req, res, pathname, url) {
         since: MOCK_STARTED_AT,
       });
     }
+    if (pathname === "/api/auth/stats") {
+      for (const k of url.searchParams.keys()) {
+        if (k !== "range") return apiError(req, res, 400, "bad_request", "only range parameter is accepted");
+      }
+      const rng = url.searchParams.get("range") || "7d";
+      const specs = { "24h": [24, 3600, "hour"], "7d": [7, 86400, "day"], "30d": [30, 86400, "day"] };
+      const spec = specs[rng];
+      if (!spec) return apiError(req, res, 400, "bad_request", "range must be 24h, 7d or 30d");
+      const [n, stepSec, step] = spec;
+      const nowSec = Math.floor(now() / 1000);
+      const end = nowSec - (nowSec % stepSec);
+      const first = end - (n - 1) * stepSec;
+      const points = Array.from({ length: n }, (_, i) => ({
+        t: first + i * stepSec,
+        loginsOk: 0,
+        loginsFailed: 0,
+        writes: 0,
+        secretReveals: 0,
+        execs: 0,
+        portForwards: 0,
+        aiQuestions: 0,
+      }));
+      const totals = { loginsOk: 0, loginsFailed: 0, writes: 0, secretReveals: 0, execs: 0, portForwards: 0, aiQuestions: 0, refused: 0 };
+      const writeKinds = new Map();
+      const writeActs = new Set(["apply", "delete", "scale", "restart", "restore", "node_cordon", "node_uncordon", "node_drain", "rollout_undo", "set_image", "set_resources", "cronjob_trigger", "cronjob_suspend", "cronjob_resume", "helm_rollback", "helm_uninstall"]);
+      for (const e of activityLog) {
+        if (e.user !== s.user) continue;
+        const ts = Math.floor(Date.parse(e.time) / 1000);
+        if (Number.isNaN(ts) || ts > nowSec) continue;
+        const pt = ts - (ts % stepSec);
+        if (pt < first || pt > end) continue;
+        const p = points[(pt - first) / stepSec];
+        if (e.action === "login") {
+          if (e.outcome === "success") { p.loginsOk++; totals.loginsOk++; }
+          else { p.loginsFailed++; totals.loginsFailed++; }
+        } else if (["totp_verify", "webauthn_login", "recovery_code"].includes(e.action)) {
+          if (e.outcome !== "success") { p.loginsFailed++; totals.loginsFailed++; }
+        } else if (e.outcome === "denied") {
+          totals.refused++;
+        } else if (writeActs.has(e.action)) {
+          p.writes++; totals.writes++;
+          writeKinds.set(e.action, (writeKinds.get(e.action) ?? 0) + 1);
+        } else if (e.action === "secret_reveal") {
+          p.secretReveals++; totals.secretReveals++;
+        } else if (e.action === "exec_start") {
+          p.execs++; totals.execs++;
+        } else if (e.action === "port_forward" && !String(e.detail ?? "").startsWith("op=stop")) {
+          p.portForwards++; totals.portForwards++;
+        } else if (e.action === "ai_turn") {
+          p.aiQuestions++; totals.aiQuestions++;
+        }
+      }
+      const writes = [...writeKinds.entries()]
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      return json(req, res, 200, {
+        range: rng,
+        step,
+        from: first,
+        to: end + stepSec,
+        now: nowSec,
+        points,
+        totals,
+        writes,
+        source: "memory",
+        since: MOCK_STARTED_AT,
+      });
+    }
     return apiError(req, res, 404, "not_found", "not found");
   }
   const pre = ["/api/auth/login", "/api/auth/totp", "/api/auth/totp/enroll"].includes(pathname);

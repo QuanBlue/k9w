@@ -26,6 +26,14 @@ change flags, chart values or the API.
 
 - Telegram assistant: questions can no longer end in silence after typing — every error path, overall timeout, provider failure, recovered panic, leader handoff/shutdown (including queued questions), and Telegram send failure (HTML → plain text → minimal error note fallback) now replies with a clear error message without leaking secrets or internal details, logs the real error server-side, and records the true outcome in the `telegram_question` audit event.
 - Telegram assistant & redaction: fixed stray trailing backticks caused by redaction eating code-span backticks (such as `imagePullSecrets: /secret …`) and stripped leftover unbalanced backticks in Telegram HTML rendering.
+### Added
+
+- **Profile > Statistics** (`:profile stats`, section 7, `GET /api/auth/stats?range=24h|7d|30d`): every signed-in role (including viewers) can view their own activity counts over 24 h (`d`), 7 d (`w`) or 30 d (`m`) — sign-ins (ok/failed), writes/changes by kind, Secret reveals, shells/exec, port forwards and AI questions — alongside per-hour/per-day activity and sign-in charts reusing Admin > Statistics components.
+
+### Changed
+
+- **Personal profile (`:profile`):** sections now span the full width of the content panel like Admin console settings, while keeping a readable line length on long descriptions.
+- **Profile > AI:** removed the "API keys" block from the profile AI preferences section.
 
 ## [0.3.0] - 2026-12-11
 

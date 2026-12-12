@@ -535,9 +535,6 @@ describe("App shell", () => {
     captured.views.get("Profile").onTheme();
     expect(captured.dialogs.has("the theme picker")).toBe(true);
     captured.dialogs.get("the theme picker").onClose(false);
-    captured.views.get("Profile").onApiKeys();
-    expect(captured.dialogs.has("the API key dialog")).toBe(true);
-    captured.dialogs.get("the API key dialog").onClose(false);
 
     runCmd("theme");
     expect(captured.dialogs.has("the theme picker")).toBe(true);

@@ -22,6 +22,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | POST | `/api/auth/totp/remove` | remove the authenticator app when a passkey that can step up remains (B.2) |
 | POST | `/api/auth/recovery-codes` | replace all 10 recovery codes (B.2) |
 | GET | `/api/auth/activity` | the signed-in account's own audit activity (B.8) |
+| GET | `/api/auth/stats` | the signed-in account's own activity statistics over `24h`, `7d` or `30d` (B.8) |
 | POST | `/api/auth/stepup` | `{code}` → new session with a fresh "recently verified" timestamp |
 | GET | `/api/auth/methods` | which second factors can answer for the account (B.10) |
 | POST | `/api/auth/webauthn/login/begin`, `.../finish` | second step of a sign-in with a passkey (B.10) |
@@ -516,6 +517,7 @@ same in all cases.
 | GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&ip=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?, cluster?, webhook?, replica?, replicas?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` and `ip` (the sourceIP) match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
 | GET | `/api/auth/activity?before=<RFC3339Nano>&limit=200` | `{events, more, source, since?}` for the signed-in account only (no admin group needed, `Cache-Control: no-store`). Selects events performed by the caller (`user == account`) or targeting their account (`resource == "users" && name == account`). Events older than the latest successful `user_add` for that name are hidden across all pages, and so is everything from before the account was made, also when no `user_add` is in the log read. Events performed by another actor drop `sourceIP` and `detail` while keeping the actor's `user` name. Only `before` and `limit` (default and max 200) are accepted; any other query parameter is refused with `400 bad_request`. Never returns `webhook`, `cluster`, `replica` or `replicas`. Answers `501 audit_unavailable` when no audit log is readable on this server, and `429 rate_limited` with `Retry-After` beyond 30 requests a minute per account |
+| GET | `/api/auth/stats?range=24h\|7d\|30d` | `{range, step, from, to, now, points, totals, writes, source, since?, truncated?}` for the signed-in account only (no admin group needed, `Cache-Control: no-store`). Aggregates only events performed by the caller (`user == account`) since `max(rangeStart, accountCreated)` and never past the latest successful `user_add` for that name, capped at 5,000 events (`truncated: true` when hit). `range` defaults to `7d`; only `range` is accepted, and any other query parameter is refused with `400 bad_request`. Never returns `webhook`, `cluster`, `replica` or `replicas`. Shares the 30/min per-account rate limit and concurrent-read bound with `/api/auth/activity`; answers `501 audit_unavailable` when no audit log is readable |
 
 ### B.8a Statistics
 

@@ -1,17 +1,6 @@
-/* Personal profile page (:profile) — matches the Admin console's framed sections and rows. */
+/* Personal profile page (:profile) — reuses Admin console (.set-list, .set-group, .set-group-title) full-width layout. */
 .prof-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
   padding: 6px 12px 16px;
-  outline: none;
-}
-.prof-dev-note {
-  max-width: 960px;
-}
-.prof-group {
-  margin-top: calc(var(--row-h) * 0.9);
-  max-width: 960px;
 }
 .prof-group:first-child {
   margin-top: 4px;
@@ -27,7 +16,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 2ch;
-  padding: 10px 4px;
+  padding: 10px 1ch 10px 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
 }
 .prof-row:last-child {
@@ -36,6 +25,11 @@
 .prof-row-info {
   min-width: 0;
   flex: 1;
+}
+.prof-row-help,
+.prof-check-row .set-help,
+.tgpair .acct-hint {
+  max-width: 80ch;
 }
 .prof-row-ctrl {
   flex: none;
@@ -121,7 +115,7 @@
   color: var(--info-label);
 }
 .prof-activity {
-  max-width: 1120px;
+  width: 100%;
 }
 .prof-act-note {
   margin-bottom: 10px;

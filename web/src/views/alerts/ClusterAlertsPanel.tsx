@@ -23,6 +23,7 @@ import type { Kind } from "./api";
 import { AssistantSection } from "./AssistantSection";
 import { DeliveriesSection } from "./DeliveriesSection";
 import { GroupSection } from "./GroupSection";
+import { DeliverySection, MattermostSection } from "./MattermostSection";
 import { LimitsSection, RulesSection } from "./RulesSection";
 import {
   DIALOG_KEYS,
@@ -65,6 +66,13 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       else if (store.view()?.enabled && store.view()?.linked) void store.doTest();
       return;
     }
+    if (id === "mmToken") {
+      if (store.canEditMm() && !store.mmRemoving()) {
+        if (store.mm().configured && !store.mmEditingToken()) store.startReplaceMmToken();
+        else (document.getElementById("al-in-mm-token") as HTMLInputElement | null)?.focus();
+      }
+      return;
+    }
     if (id.startsWith("rule:")) {
       const k = id.slice(5) as Kind;
       const cur = store.settings()?.rules[k];
@@ -84,6 +92,10 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       return;
     }
     const inputMap: Partial<Record<RowId, string>> = {
+      mmApiUrl: "al-in-mm-api",
+      mmWsUrl: "al-in-mm-ws",
+      mmChannelId: "al-in-mm-channel",
+      delivery: "al-in-delivery",
       repeatHours: "al-in-repeat",
       maxPerHour: "al-in-max",
       role: "al-in-role",
@@ -235,6 +247,8 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
             <Match when={store.view()}>
               <SwitchBotSection store={store} />
               <GroupSection store={store} />
+              <MattermostSection store={store} />
+              <DeliverySection store={store} />
               <RulesSection store={store} />
               <LimitsSection store={store} />
               <AssistantSection store={store} />

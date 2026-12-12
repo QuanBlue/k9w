@@ -299,6 +299,33 @@
   color: var(--error);
 }
 
+.al-mm-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1ch;
+  margin: 4px 0 6px 2ch;
+}
+
+.al-mm-status-text {
+  color: var(--dim);
+}
+
+.al-mm-in {
+  width: 100%;
+  min-width: 0;
+}
+
+.al-token-masked-wrap .btn {
+  margin-top: 0;
+  height: calc(var(--row-h) + 8px);
+  padding: 0 1.2ch;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  flex: none;
+}
+
 @media (max-width: 960px) {
   .al-dlg-wrap .set-row,
   .al-ov-row {

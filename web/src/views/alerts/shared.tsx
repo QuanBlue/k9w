@@ -10,6 +10,11 @@ export type RowId =
   | "enabled"
   | "token"
   | "group"
+  | "mmApiUrl"
+  | "mmWsUrl"
+  | "mmChannelId"
+  | "mmToken"
+  | "delivery"
   | `rule:${Kind}`
   | "repeatHours"
   | "maxPerHour"
@@ -24,6 +29,11 @@ export const ROWS: readonly RowId[] = [
   "enabled",
   "token",
   "group",
+  "mmApiUrl",
+  "mmWsUrl",
+  "mmChannelId",
+  "mmToken",
+  "delivery",
   ...KINDS.map((k): RowId => `rule:${k}`),
   "repeatHours",
   "maxPerHour",
@@ -46,7 +56,7 @@ export const DIALOG_KEYS: readonly (readonly [string, string])[] = [
   ["x", "Toggle clear bot token (applied on Save; super-admin)"],
   ["l", "Generate Telegram group link code (super-admin)"],
   ["u", "Unlink Telegram group (super-admin)"],
-  ["t", "Send test message to linked group"],
+  ["t", "Send test alert to configured delivery channels"],
   ["r", "Refresh status and delivery log"],
   ["?", "Show or hide these keys"],
   ["Esc", "Close dialog (asks if unsaved)"],

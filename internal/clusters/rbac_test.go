@@ -233,3 +233,33 @@ func TestEditRoleMatchesTheManifest(t *testing.T) {
 		t.Errorf("EditRole differs from the manifest:\n%s\n%s", got, want)
 	}
 }
+
+func TestEditRoleAllowsDebugContainers(t *testing.T) {
+	allows := func(verb, res string) bool {
+		for _, r := range EditRole().Rules {
+			if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, res) && slices.Contains(r.Verbs, verb) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, verb := range []string{"get", "patch", "update"} {
+		if !allows(verb, "pods/ephemeralcontainers") {
+			t.Errorf("k9w-edit missing %s on pods/ephemeralcontainers", verb)
+		}
+	}
+	for _, verb := range []string{"create", "delete"} {
+		if !allows(verb, "pods") {
+			t.Errorf("k9w-edit missing %s on pods", verb)
+		}
+	}
+	if !allows("get", "pods/attach") || !allows("create", "pods/attach") {
+		t.Error("k9w-edit missing get/create on pods/attach")
+	}
+
+	// Verify the YAML manifest renders pods/ephemeralcontainers as well.
+	y := RBACManifest("k9w:install:t", []string{"k9w:editor"}, "", wideTable)
+	if !strings.Contains(y, "pods/ephemeralcontainers") {
+		t.Fatalf("RBACManifest missing pods/ephemeralcontainers:\n%s", y)
+	}
+}

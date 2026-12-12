@@ -40,6 +40,10 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 		ev.Action = audit.ExecStart
 	case "exec.end":
 		ev.Action = audit.ExecEnd
+	case "debug.start":
+		ev.Action = audit.DebugStart
+	case "debug.end":
+		ev.Action = audit.DebugEnd
 	case "logs":
 		ev.Action = audit.LogRead
 	}
@@ -63,25 +67,62 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 var wsOutcomes = map[string]bool{
 	"started": true, "exited": true, "closed": true, "disconnected": true, "idle_timeout": true,
 	"max_lifetime": true, "access_removed": true, "access_unverified": true, "session_ended": true,
-	"cluster_removed": true, "input_stalled": true,
+	"cluster_removed": true, "input_stalled": true, "feature_disabled": true,
 }
 
 // maxWSDetail is the longest detail the audit log keeps (internal/audit).
 const maxWSDetail = 160
 
+// sanitizeAuditVal keeps only characters audit.Logger accepts in a detail token
+// (letters, digits, - _ . : /), replacing '@' (image digest) with ':' and
+// bounding length so one long image ref never crowds out the rest of Detail.
+func sanitizeAuditVal(s string, limit int) string {
+	var b strings.Builder
+	for i := 0; i < len(s) && b.Len() < limit; i++ {
+		c := s[i]
+		if c == '@' {
+			b.WriteByte(':')
+			continue
+		}
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == '-' || c == '_' || c == '.' || c == ':' || c == '/' {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 // wsDetail is the "key=value" note of a stream record. What pairs and ends a
 // shell comes first to be kept: when the whole is too long for the audit log,
-// the program and then the container are left out.
+// target fields are trimmed from the end so session, end and cleanup stay.
 func wsDetail(e ws.AuditEvent) string {
 	var head, target, tail []string
 	if e.Cluster != "" {
-		head = append(head, "cluster="+e.Cluster)
+		head = append(head, "cluster="+sanitizeAuditVal(e.Cluster, 63))
+	}
+	if e.Mode != "" {
+		head = append(head, "mode="+sanitizeAuditVal(e.Mode, 16))
+	}
+	if e.Profile != "" {
+		head = append(head, "profile="+sanitizeAuditVal(e.Profile, 16))
+	}
+	if e.Pod != "" && e.Pod != e.Name {
+		target = append(target, "pod="+sanitizeAuditVal(e.Pod, 63))
 	}
 	if e.Container != "" {
-		target = append(target, "container="+e.Container)
+		target = append(target, "container="+sanitizeAuditVal(e.Container, 63))
+	}
+	if e.Target != "" {
+		target = append(target, "target="+sanitizeAuditVal(e.Target, 63))
+	}
+	if e.Node != "" && e.Node != e.Name {
+		target = append(target, "node="+sanitizeAuditVal(e.Node, 63))
+	}
+	if e.Image != "" {
+		target = append(target, "image="+sanitizeAuditVal(e.Image, 64))
 	}
 	if e.Command != "" {
-		target = append(target, "cmd="+e.Command)
+		target = append(target, "cmd="+sanitizeAuditVal(e.Command, 64))
 	}
 	if e.Previous {
 		tail = append(tail, "previous=true")
@@ -89,11 +130,14 @@ func wsDetail(e ws.AuditEvent) string {
 	if e.Follow {
 		tail = append(tail, "follow=true")
 	}
+	if r, ok := strings.CutPrefix(e.Outcome, "denied: "); ok && r != "" && (e.Action == "debug.start" || e.Action == "debug.end") {
+		tail = append(tail, "reason="+sanitizeAuditVal(r, 32))
+	}
 	if e.SessionID != "" {
 		tail = append(tail, "session="+e.SessionID)
 	}
 	if e.Reason != "" {
-		tail = append(tail, "end="+e.Reason)
+		tail = append(tail, "end="+sanitizeAuditVal(e.Reason, 32))
 		if e.SessionID != "" {
 			tail = append(tail, "seconds="+strconv.FormatInt(int64(e.Duration.Round(time.Second)/time.Second), 10))
 		}
@@ -101,9 +145,15 @@ func wsDetail(e ws.AuditEvent) string {
 	if e.ExitCode != nil {
 		tail = append(tail, "exit="+strconv.Itoa(*e.ExitCode))
 	}
+	if e.Cleanup != "" {
+		tail = append(tail, "cleanup="+sanitizeAuditVal(e.Cleanup, 16))
+	}
 	for {
 		d := strings.Join(slices.Concat(head, target, tail), " ")
 		if len(d) <= maxWSDetail || len(target) == 0 {
+			if len(d) > maxWSDetail {
+				d = d[:maxWSDetail]
+			}
 			return d
 		}
 		target = target[:len(target)-1]

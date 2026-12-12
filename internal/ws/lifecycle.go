@@ -6,6 +6,8 @@ package ws
 import (
 	"net/http"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // Why a stream was ended by the server or its connection. They are the "end="
@@ -62,6 +64,14 @@ func (c *conn) expire(st *ioStream, reason string, code int, message string) {
 		return
 	}
 	st.mark(reason)
+	if st.debug {
+		// Debug streams send their final error frame after pod cleanup so the
+		// client receives the cleanup outcome on the final frame.
+		st.expireErr.CompareAndSwap(nil, &streamExpire{code: code, reason: reason, message: message})
+		c.mu.Unlock()
+		st.cancel()
+		return
+	}
 	delete(c.streams, st.id)
 	c.enqueue(errReasonFrame(st.id, code, reason, message))
 	c.mu.Unlock()
@@ -212,6 +222,37 @@ func (c *conn) closeShells() {
 	c.mu.Unlock()
 	for _, st := range shells {
 		c.expire(st, endFeatureOff, http.StatusForbidden, "shell access was disabled on this server")
+	}
+}
+
+// CloseDebug ends open debug sessions when debug containers (nodeOnly false)
+// or node debug (nodeOnly true) is switched off at runtime.
+func (h *Handler) CloseDebug(nodeOnly bool) {
+	for _, c := range h.openConns(func(*conn) bool { return true }) {
+		c.closeDebug(nodeOnly)
+	}
+}
+
+func (c *conn) closeDebug(nodeOnly bool) {
+	c.mu.Lock()
+	var list []*ioStream
+	for _, st := range c.streams {
+		if !st.debug {
+			continue
+		}
+		if nodeOnly && st.debugMode == string(kube.DebugModeNode) {
+			list = append(list, st)
+		} else if !nodeOnly && st.debugMode != string(kube.DebugModeNode) {
+			list = append(list, st)
+		}
+	}
+	c.mu.Unlock()
+	msg := "debug containers were disabled on this server"
+	if nodeOnly {
+		msg = "node debug was disabled on this server"
+	}
+	for _, st := range list {
+		c.expire(st, endFeatureOff, http.StatusForbidden, msg)
 	}
 }
 

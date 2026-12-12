@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
@@ -78,6 +79,14 @@ type Handler struct {
 	// ExecEnabledFn, when set, overrides ExecEnabled dynamically at runtime.
 	ExecEnabled   bool
 	ExecEnabledFn func() bool
+	// DebugEnabled is features.debug (ephemeral and copy-pod debug).
+	// DebugEnabledFn, when set, overrides DebugEnabled dynamically at runtime.
+	DebugEnabled   bool
+	DebugEnabledFn func() bool
+	// DebugConfig holds debug settings (allowlist, profiles, node debug, TTL).
+	// DebugConfigFn, when set, overrides DebugConfig dynamically at runtime.
+	DebugConfig   config.Debug
+	DebugConfigFn func() config.Debug
 	// Dev skips the step-up check: dev mode has no accounts.
 	Dev bool
 	// StepUp is called with the upgrade request at every exec start outside
@@ -767,6 +776,8 @@ func (c *conn) handle(data []byte) {
 		c.logs(m)
 	case OpExec:
 		c.exec(m)
+	case OpDebug:
+		c.debug(m)
 	case OpResize:
 		c.resize(m)
 	case OpAI:

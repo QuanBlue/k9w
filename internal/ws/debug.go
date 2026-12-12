@@ -1,0 +1,636 @@
+package ws
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/roles"
+)
+
+// debugCleanupTimeout bounds deleting a copy or node debug pod on session end,
+// disconnect or server shutdown.
+var debugCleanupTimeout = 5 * time.Second
+
+const maxDebugSetImages = 32
+
+// IsNodeDebugAdmin reports whether id is allowed to run node debug on its
+// cluster: dev mode, cluster-wide admin (k9w:admin), or cluster admin of that
+// cluster (k9w:cluster-admin). On unresolved identities (Member == nil, e.g.
+// unit tests) k9w:super-admin is also accepted.
+func IsNodeDebugAdmin(id kube.Identity) bool {
+	if id.Dev {
+		return true
+	}
+	if slices.Contains(id.Groups, "k9w:admin") || slices.Contains(id.Groups, roles.ClusterAdmin) {
+		return true
+	}
+	return id.Member == nil && roles.IsSuperAdmin(id.Groups)
+}
+
+func (c *conn) debugEnabled() bool {
+	if c.h != nil && c.h.DebugEnabledFn != nil {
+		return c.h.DebugEnabledFn()
+	}
+	return c.h != nil && c.h.DebugEnabled
+}
+
+func (c *conn) debugConfig() config.Debug {
+	var d config.Debug
+	if c.h != nil && c.h.DebugConfigFn != nil {
+		d = c.h.DebugConfigFn()
+	} else if c.h != nil {
+		d = c.h.DebugConfig
+	}
+	if d.NodeNamespace == "" {
+		d.NodeNamespace = config.DefaultDebugNodeNamespace
+	}
+	if d.PodTTL <= 0 {
+		d.PodTTL = config.DefaultDebugPodTTL
+	}
+	return d
+}
+
+func debugResource(mode string) string {
+	switch kube.DebugMode(mode) {
+	case kube.DebugModeEphemeral:
+		return "pods/ephemeralcontainers"
+	case kube.DebugModeCopy:
+		return "pods/debug"
+	case kube.DebugModeNode:
+		return "nodes/debug"
+	default:
+		return "pods/debug"
+	}
+}
+
+func boolOrDefault(p *bool, def bool) bool {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
+// debug starts an interactive debug session (ephemeral container, copy pod, or
+// node pod) following the exact gate order of ADR 0027 / plan §4.3. Every
+// refusal is audited and creates nothing in Kubernetes.
+func (c *conn) debug(m ClientMsg) {
+	dbg := c.debugConfig()
+	cmd := m.Command
+	if len(cmd) == 0 {
+		cmd = []string{"sh"}
+	}
+	targetNS := m.NS
+	targetName := m.Pod
+	if kube.DebugMode(m.Mode) == kube.DebugModeNode {
+		targetNS = dbg.NodeNamespace
+		targetName = m.Node
+	}
+	ev := AuditEvent{
+		Action:    "debug.start",
+		User:      c.id.Username,
+		SourceIP:  c.clientIP(),
+		Resource:  debugResource(m.Mode),
+		Namespace: targetNS,
+		Name:      targetName,
+		Cluster:   c.id.Cluster,
+		Command:   auditCommand(cmd),
+		Mode:      m.Mode,
+		Image:     m.Image,
+		Profile:   m.Profile,
+		Target:    m.Target,
+		Node:      m.Node,
+	}
+
+	// Gate 1: features.exec and debug.enabled (node: debug.node.enabled).
+	if kube.DebugMode(m.Mode) == kube.DebugModeNode {
+		if !c.execEnabled() || !dbg.NodeEnabled {
+			ev.Outcome = "denied: feature_disabled"
+			c.audit(ev)
+			c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "node debug is disabled on this server"))
+			return
+		}
+	} else {
+		if !c.execEnabled() || !c.debugEnabled() {
+			ev.Outcome = "denied: feature_disabled"
+			c.audit(ev)
+			c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "debug containers are disabled on this server"))
+			return
+		}
+	}
+
+	// Gate 2: two-factor step-up (outside dev).
+	if !c.h.Dev && (c.h.StepUp == nil || c.h.StepUp(c.req) != nil) {
+		ev.Outcome = "denied: stepup_required"
+		c.audit(ev)
+		c.enqueue(errReasonFrame(m.ID, http.StatusUnauthorized, "stepup_required", "verify your second factor to start a debug session"))
+		return
+	}
+
+	// Gate 3: session re-check.
+	if !c.sessionValid() {
+		ev.Outcome = "denied: session_invalid"
+		c.audit(ev)
+		return
+	}
+
+	// Gate 4: message validation.
+	cols, rows, msg := validateDebugMsg(m, cmd)
+	if msg != "" {
+		ev.Outcome = "denied: bad_request"
+		c.audit(ev)
+		c.enqueue(errFrame(m.ID, http.StatusBadRequest, msg))
+		return
+	}
+
+	// Gate 5: image allowlist (or customImages), normalising docker.io/library/.
+	// Both the debug image and every copy.setImage entry are checked.
+	if badImg := disallowedDebugImage(m, dbg); badImg != "" {
+		ev.Outcome = "denied: image_not_allowed"
+		c.audit(ev)
+		c.refusedByCluster()
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "image_not_allowed", "image "+badImg+" is not in the allowed debug images list"))
+		return
+	}
+
+	// Gate 6: profile allowed (sysadmin only when debug.sysadminProfile is on).
+	if kube.DebugProfile(m.Profile) == kube.ProfileSysadmin && !dbg.SysadminProfile {
+		ev.Outcome = "denied: profile_not_allowed"
+		c.audit(ev)
+		c.refusedByCluster()
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "profile_not_allowed", "the sysadmin debug profile is disabled on this server"))
+		return
+	}
+
+	// Gate 7: node mode requires admin or cluster-admin of this cluster.
+	if kube.DebugMode(m.Mode) == kube.DebugModeNode && !IsNodeDebugAdmin(c.id) {
+		ev.Outcome = "denied: role_required"
+		c.audit(ev)
+		c.refusedByCluster()
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "role_required", "node debug requires administrator or cluster-admin access on this cluster"))
+		return
+	}
+
+	// Gate 8: protected namespace (for node mode, check debug.node.namespace).
+	if c.protected(ClientMsg{ID: m.ID, NS: targetNS, Pod: m.Pod}, "debug") {
+		ev.Outcome = "denied: namespace_protected"
+		c.audit(ev)
+		return
+	}
+
+	src, ok := c.streamer(m.ID)
+	if !ok {
+		ev.Outcome = "error"
+		c.audit(ev)
+		return
+	}
+	dbgSrc, ok := src.(DebugStreamer)
+	if !ok {
+		ev.Outcome = "error"
+		c.audit(ev)
+		c.enqueue(errFrame(m.ID, http.StatusNotImplemented, "debug sessions are not supported by this stream backend"))
+		return
+	}
+
+	c.release(m.ID)
+	st := c.newStream(m.ID, true)
+	st.debug = true
+	st.debugMode = m.Mode
+	st.ns = targetNS
+	if kube.DebugMode(m.Mode) == kube.DebugModeEphemeral {
+		st.pod = m.Pod
+	}
+	done := func() {}
+	if c.h != nil {
+		free, ok := c.h.takeShell(c.id.Username)
+		if !ok {
+			st.cancel()
+			st.kill()
+			ev.Outcome = "denied: too_many_shells"
+			c.audit(ev)
+			c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "too_many_shells", "you have too many shells open; close one first"))
+			return
+		}
+		done = free
+	}
+	if !c.start(st) {
+		st.cancel()
+		st.kill()
+		done()
+		ev.Outcome = "denied: too_many_shells"
+		c.audit(ev)
+		c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "too_many_shells", "too many shell sessions on this connection"))
+		return
+	}
+	st.sizes <- kube.TerminalSize{Cols: uint16(cols), Rows: uint16(rows)}
+
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		defer done()
+		defer c.endStream(st)
+		c.runDebug(st, dbgSrc, m, cmd, targetNS, dbg, ev)
+	}()
+}
+
+func validateDebugMsg(m ClientMsg, cmd []string) (cols, rows int, errMsg string) {
+	if !validStreamID(m.ID) {
+		return 0, 0, "debug ids must be printable ASCII"
+	}
+	if !kube.ValidDebugMode(m.Mode) {
+		return 0, 0, "mode must be ephemeral, copy, or node"
+	}
+	if !kube.ValidDebugProfile(m.Profile) {
+		return 0, 0, "profile must be general, baseline, restricted, netadmin, or sysadmin"
+	}
+	needImage := true
+	switch kube.DebugMode(m.Mode) {
+	case kube.DebugModeEphemeral:
+		if m.NS == "" || !kube.ValidNamespace(m.NS) {
+			return 0, 0, "invalid namespace"
+		}
+		if !kube.ValidPodName(m.Pod) {
+			return 0, 0, "invalid pod name"
+		}
+		if !kube.ValidContainerName(m.Target) {
+			return 0, 0, "invalid target container name"
+		}
+	case kube.DebugModeCopy:
+		if m.NS == "" || !kube.ValidNamespace(m.NS) {
+			return 0, 0, "invalid namespace"
+		}
+		if !kube.ValidPodName(m.Pod) {
+			return 0, 0, "invalid pod name"
+		}
+		if m.Copy != nil {
+			if m.Copy.AttachTo != "" && m.Copy.AttachTo != "debug" {
+				if !kube.ValidContainerName(m.Copy.AttachTo) {
+					return 0, 0, "invalid attachTo container name"
+				}
+				needImage = false
+			}
+			if len(m.Copy.SetImage) > maxDebugSetImages {
+				return 0, 0, "too many setImage entries"
+			}
+			for cname, img := range m.Copy.SetImage {
+				if cname == "" || !kube.ValidContainerName(cname) {
+					return 0, 0, "invalid container name in setImage"
+				}
+				if !config.ValidImageRef(img) {
+					return 0, 0, "invalid image reference in setImage"
+				}
+			}
+			if rc := m.Copy.ReplaceCommand; rc != nil {
+				if rc.Container == "" || !kube.ValidContainerName(rc.Container) {
+					return 0, 0, "invalid container name in replaceCommand"
+				}
+				if !validCommand(rc.Command) {
+					return 0, 0, "invalid command in replaceCommand"
+				}
+			}
+		}
+	case kube.DebugModeNode:
+		if !kube.ValidPodName(m.Node) {
+			return 0, 0, "invalid node name"
+		}
+	}
+	if needImage {
+		if !config.ValidImageRef(m.Image) {
+			return 0, 0, "invalid image reference"
+		}
+	} else if m.Image != "" && !config.ValidImageRef(m.Image) {
+		return 0, 0, "invalid image reference"
+	}
+	if !validCommand(cmd) {
+		return 0, 0, "invalid command"
+	}
+	cols, rows = m.Cols, m.Rows
+	if cols == 0 && rows == 0 {
+		cols, rows = 80, 24
+	}
+	if !validTermSize(cols, rows) {
+		return 0, 0, "invalid terminal size"
+	}
+	return cols, rows, ""
+}
+
+func disallowedDebugImage(m ClientMsg, dbg config.Debug) string {
+	if m.Image != "" && !config.DebugImageAllowed(m.Image, dbg.Images, dbg.CustomImages) {
+		return m.Image
+	}
+	if kube.DebugMode(m.Mode) == kube.DebugModeCopy && m.Copy != nil && len(m.Copy.SetImage) > 0 {
+		keys := make([]string, 0, len(m.Copy.SetImage))
+		for k := range m.Copy.SetImage {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			img := m.Copy.SetImage[k]
+			if !config.DebugImageAllowed(img, dbg.Images, dbg.CustomImages) {
+				return img
+			}
+		}
+	}
+	return ""
+}
+
+func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []string, targetNS string, dbg config.Debug, ev AuditEvent) {
+	start := time.Now()
+	ev.SessionID = newExecID()
+
+	var (
+		createdPod       string
+		createdContainer string
+		kind             kube.ContainerKind
+		createErr        error
+	)
+
+	switch kube.DebugMode(m.Mode) {
+	case kube.DebugModeEphemeral:
+		c.sendStream(st, outFrame{b: debugStatusFrame(st.id, "adding ephemeral container")})
+		createdPod = m.Pod
+		kind = kube.ContainerEphemeral
+		createdContainer, createErr = src.AddEphemeralContainer(st.ctx, targetNS, m.Pod, kube.EphemeralSpec{
+			Image:   m.Image,
+			Profile: kube.DebugProfile(m.Profile),
+			Target:  m.Target,
+			Command: cmd,
+		})
+	case kube.DebugModeCopy:
+		c.sendStream(st, outFrame{b: debugStatusFrame(st.id, "creating debug copy pod")})
+		kind = kube.ContainerRegular
+		co := kube.CopyOptions{
+			Image:          m.Image,
+			Profile:        kube.DebugProfile(m.Profile),
+			Command:        cmd,
+			Username:       c.id.Username,
+			ShareProcesses: true,
+			StripLabels:    true,
+			StripProbes:    true,
+			PodTTL:         dbg.PodTTL,
+		}
+		if m.Copy != nil {
+			co.ShareProcesses = boolOrDefault(m.Copy.ShareProcesses, true)
+			co.StripLabels = boolOrDefault(m.Copy.StripLabels, true)
+			co.StripProbes = boolOrDefault(m.Copy.StripProbes, true)
+			co.SetImage = m.Copy.SetImage
+			co.AttachTo = m.Copy.AttachTo
+			if m.Copy.ReplaceCommand != nil {
+				co.ReplaceCommand = &kube.ReplaceCommand{
+					Container: m.Copy.ReplaceCommand.Container,
+					Command:   m.Copy.ReplaceCommand.Command,
+				}
+			}
+		}
+		createdPod, createdContainer, createErr = src.CreateDebugCopy(st.ctx, targetNS, m.Pod, co)
+	case kube.DebugModeNode:
+		c.sendStream(st, outFrame{b: debugStatusFrame(st.id, "creating node debug pod")})
+		kind = kube.ContainerRegular
+		createdPod, createdContainer, createErr = src.CreateNodeDebugPod(st.ctx, targetNS, m.Node, kube.NodeOptions{
+			Image:    m.Image,
+			Profile:  kube.DebugProfile(m.Profile),
+			Command:  cmd,
+			Username: c.id.Username,
+			PodTTL:   dbg.PodTTL,
+		})
+	}
+
+	if createErr != nil {
+		if st.ctx.Err() != nil {
+			ev.Outcome = "error"
+			ev.Reason = endClosed
+			if c.ctx.Err() != nil {
+				ev.Reason = endDisconnected
+			}
+			c.audit(ev)
+			return
+		}
+		if forbidden(createErr) {
+			ev.Outcome = "denied: rbac"
+			c.refusedByCluster()
+			c.audit(ev)
+			c.sendDebugFinal(st, errReasonFrame(st.id, http.StatusForbidden, "rbac", kubeErrMsg(createErr)))
+			return
+		}
+		ev.Outcome = "error"
+		c.audit(ev)
+		c.sendDebugFinal(st, streamErrFrame(st.id, createErr))
+		return
+	}
+
+	// Update stream target under lock so accessRechecker reads it race-free.
+	c.mu.Lock()
+	st.pod = createdPod
+	st.container = createdContainer
+	c.mu.Unlock()
+
+	ev.Pod = createdPod
+	ev.Container = createdContainer
+	startedEv := ev
+	startedEv.Outcome = "started"
+	c.audit(startedEv)
+
+	var cleanupOnce sync.Once
+	var cleanupState string
+	var cleanupErr error
+	cleanupPod := func() (string, error) {
+		cleanupOnce.Do(func() {
+			if kube.DebugMode(m.Mode) == kube.DebugModeEphemeral {
+				cleanupState = "ephemeral"
+				return
+			}
+			dctx, dcancel := context.WithTimeout(context.Background(), debugCleanupTimeout)
+			defer dcancel()
+			if err := src.DeleteDebugPod(dctx, targetNS, createdPod); err != nil {
+				c.log.Warn("debug pod cleanup failed", "ns", targetNS, "pod", createdPod, "user", c.id.Username, "err", err)
+				cleanupState = "failed"
+				cleanupErr = err
+				return
+			}
+			cleanupState = "deleted"
+		})
+		return cleanupState, cleanupErr
+	}
+	// Safety net: ensure pod deletion even on unexpected returns.
+	defer cleanupPod()
+
+	// Wait for the container to reach Running state, emitting debugStatus progress.
+	waitErr := src.WaitContainerRunning(st.ctx, targetNS, createdPod, createdContainer, kind, func(text string) {
+		c.sendStream(st, outFrame{b: debugStatusFrame(st.id, text)})
+	})
+	if waitErr != nil {
+		cleanup, cerr := cleanupPod()
+		ex := st.expireErr.Load()
+		reason := st.reason()
+		outcome := endError
+		switch {
+		case ex != nil:
+			if reason == "" {
+				reason = ex.reason
+			}
+			outcome = reason
+			c.sendDebugFinal(st, errCleanupFrame(st.id, ex.code, ex.reason, ex.message, cleanup))
+		case c.ctx.Err() != nil:
+			if reason == "" {
+				reason = endDisconnected
+			}
+			outcome = reason
+		case st.ctx.Err() != nil:
+			if reason == "" {
+				reason = endClosed
+			}
+			outcome = reason
+		case forbidden(waitErr):
+			reason = "rbac"
+			outcome = "denied: rbac"
+			c.refusedByCluster()
+			c.sendDebugFinal(st, errCleanupFrame(st.id, http.StatusForbidden, "rbac", kubeErrMsg(waitErr), cleanup))
+		default:
+			var we *kube.DebugWaitError
+			if errors.As(waitErr, &we) {
+				code := http.StatusBadGateway
+				if we.Reason == "start_timeout" {
+					code = http.StatusGatewayTimeout
+				}
+				reason = we.Reason
+				if reason == "" {
+					reason = endError
+				}
+				c.sendDebugFinal(st, errCleanupFrame(st.id, code, we.Reason, we.Message, cleanup))
+			} else {
+				reason = endError
+				c.sendDebugFinal(st, errCleanupFrame(st.id, http.StatusBadGateway, "", kubeErrMsg(waitErr), cleanup))
+			}
+		}
+		if cerr != nil && outcome != "denied: rbac" {
+			outcome = "error"
+		}
+		ev.Action = "debug.end"
+		ev.Outcome = outcome
+		ev.Reason = reason
+		ev.Duration = time.Since(start)
+		ev.Cleanup = cleanup
+		c.audit(ev)
+		return
+	}
+
+	var readyOnce sync.Once
+	sendReady := func() {
+		readyOnce.Do(func() {
+			c.sendStream(st, outFrame{b: debugReadyFrame(st.id, targetNS, createdPod, createdContainer)})
+		})
+	}
+	st.onUp = sendReady
+
+	go c.watchShell(st)
+	returned := make(chan struct{})
+	go st.hangUp(c.hangupWait(), returned)
+
+	code, err := src.Attach(st.proc, targetNS, createdPod, createdContainer, kube.ExecOptions{
+		Container: createdContainer,
+		Stdin:     &stdinReader{st: st},
+		Stdout:    &termWriter{c: c, st: st},
+		Resize:    st.nextSize,
+	})
+	close(returned)
+	st.kill()
+
+	if err == nil {
+		sendReady()
+	}
+
+	cleanup, cerr := cleanupPod()
+	ex := st.expireErr.Load()
+	reason := st.reason()
+	outcome := ""
+	switch {
+	case ex != nil:
+		if reason == "" {
+			reason = ex.reason
+		}
+		outcome = reason
+		c.sendDebugFinal(st, errCleanupFrame(st.id, ex.code, ex.reason, ex.message, cleanup))
+	case reason != "":
+		outcome = reason
+	case c.ctx.Err() != nil:
+		reason = endDisconnected
+		outcome = reason
+	case st.ctx.Err() != nil:
+		reason = endClosed
+		outcome = reason
+	case err == nil:
+		reason = endExited
+		outcome = reason
+		c.sendDebugFinal(st, exitCleanupFrame(st.id, code, cleanup))
+	case forbidden(err):
+		reason = "rbac"
+		outcome = "denied: rbac"
+		c.refusedByCluster()
+		c.sendDebugFinal(st, errCleanupFrame(st.id, http.StatusForbidden, "rbac", kubeErrMsg(err), cleanup))
+	default:
+		reason = endError
+		outcome = "error"
+		c.log.Debug("debug attach failed", "err", err)
+		c.sendDebugFinal(st, errCleanupFrame(st.id, http.StatusBadGateway, "", debugAttachErrMsg(err), cleanup))
+	}
+	if cerr != nil && outcome != "denied: rbac" {
+		outcome = "error"
+	}
+
+	ev.Action = "debug.end"
+	ev.Outcome = outcome
+	ev.Reason = reason
+	ev.Duration = time.Since(start)
+	ev.Cleanup = cleanup
+	if err == nil {
+		ev.ExitCode = &code
+	}
+	c.audit(ev)
+}
+
+func (c *conn) sendDebugFinal(st *ioStream, f []byte) {
+	if !c.waitSpace(c.ctx) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.streams[st.id] == st {
+		delete(c.streams, st.id)
+		c.enqueue(f)
+	}
+}
+
+func kubeErrMsg(err error) string {
+	if se, ok := kube.AsStatus(err); ok {
+		return se.Message
+	}
+	if kube.IsIdentityError(err) {
+		return "not allowed for this user"
+	}
+	return "cannot reach the Kubernetes API server"
+}
+
+func debugAttachErrMsg(err error) string {
+	if se, ok := kube.AsStatus(err); ok {
+		return se.Message
+	}
+	if kube.IsIdentityError(err) {
+		return "not allowed for this user"
+	}
+	msg := err.Error()
+	if len(msg) > 300 {
+		cut := len(msg) - 300
+		for cut < len(msg) && !utf8.RuneStart(msg[cut]) {
+			cut++
+		}
+		msg = "..." + msg[cut:]
+	}
+	return "debug attach failed: " + msg
+}

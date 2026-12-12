@@ -58,6 +58,13 @@ func execNeed(ns, pod string) need {
 	return need{of: []kube.Access{a, b}, anyOf: true}
 }
 
+func attachNeed(ns, pod string) need {
+	a := kube.Access{Verb: "create", Version: "v1", Resource: "pods", Subresource: "attach", Namespace: ns, Name: pod}
+	b := a
+	b.Verb = "get"
+	return need{of: []kube.Access{a, b}, anyOf: true}
+}
+
 func watchNeed(k watchKey) need {
 	gvr := k.gvr
 	if gvr == kube.HelmGVR {
@@ -158,15 +165,27 @@ func (c *conn) checkAccess(ctx context.Context, unverified map[any]int) {
 	if c.h.ExecEnabledFn != nil && !c.execEnabled() {
 		c.closeShells()
 	}
+	if c.h.DebugEnabledFn != nil && !c.debugEnabled() {
+		c.closeDebug(false)
+	}
+	if c.h.DebugConfigFn != nil && !c.debugConfig().NodeEnabled {
+		c.closeDebug(true)
+	}
+	type streamTarget struct {
+		st        *ioStream
+		ns        string
+		pod       string
+		container string
+	}
 	c.mu.Lock()
 	subs := make([]*Sub, 0, len(c.subs))
 	for _, s := range c.subs {
 		subs = append(subs, s)
 	}
-	var streams []*ioStream
+	var streams []streamTarget
 	for _, st := range c.streams {
 		if !st.ai {
-			streams = append(streams, st)
+			streams = append(streams, streamTarget{st: st, ns: st.ns, pod: st.pod, container: st.container})
 		}
 	}
 	c.mu.Unlock()
@@ -202,22 +221,28 @@ func (c *conn) checkAccess(ctx context.Context, unverified map[any]int) {
 		}
 		return "", "", false
 	}
-	for _, st := range streams {
+	for _, item := range streams {
 		if ctx.Err() != nil {
 			return
 		}
-		n := logNeed(st.ns, st.pod)
-		if st.exec {
-			n = execNeed(st.ns, st.pod)
+		st := item.st
+		if st.debug && item.pod == "" {
+			continue // debug pod not created yet
+		}
+		n := logNeed(item.ns, item.pod)
+		if st.debug {
+			n = attachNeed(item.ns, item.pod)
+		} else if st.exec {
+			n = execNeed(item.ns, item.pod)
 		}
 		reason, message, done := end(st, k.verdict(ctx, n))
 		if !done {
 			continue
 		}
-		c.log.Info("closing a stream: access not confirmed", "user", c.id.Username, "ns", st.ns, "pod", st.pod, "reason", reason)
+		c.log.Info("closing a stream: access not confirmed", "user", c.id.Username, "ns", item.ns, "pod", item.pod, "reason", reason)
 		if !st.exec {
-			c.audit(AuditEvent{Action: "logs", User: c.id.Username, SourceIP: c.clientIP(), Resource: "pods/log", Namespace: st.ns,
-				Name: st.pod, Container: st.container, Cluster: c.id.Cluster, Outcome: "denied: " + reason, Reason: reason})
+			c.audit(AuditEvent{Action: "logs", User: c.id.Username, SourceIP: c.clientIP(), Resource: "pods/log", Namespace: item.ns,
+				Name: item.pod, Container: item.container, Cluster: c.id.Cluster, Outcome: "denied: " + reason, Reason: reason})
 		}
 		c.expire(st, reason, http.StatusForbidden, message)
 	}

@@ -141,7 +141,7 @@ func FromUserEntries(entries []audit.Entry, user, rng string, now time.Time) (Us
 			case e.Action == audit.SecretReveal.String():
 				p.SecretReveals++
 				res.Totals.SecretReveals++
-			case e.Action == audit.ExecStart.String():
+			case e.Action == audit.ExecStart.String(), e.Action == audit.DebugStart.String():
 				p.Execs++
 				res.Totals.Execs++
 			case e.Action == audit.PortForward.String():

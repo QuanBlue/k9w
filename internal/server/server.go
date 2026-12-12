@@ -178,6 +178,8 @@ type Options struct {
 	RightSizingClusterOn func(cluster string) bool
 	// FeaturesFn, when set, supplies Config.Features dynamically at runtime.
 	FeaturesFn func() config.Features
+	// DebugFn, when set, supplies Config.Debug dynamically at runtime.
+	DebugFn func() config.Debug
 	// ExecIdleFn, when set, overrides Config.ExecIdleTimeout dynamically.
 	ExecIdleFn func() time.Duration
 	// TimezoneFn, when set, supplies Config.Timezone dynamically at runtime.
@@ -219,6 +221,7 @@ type Server struct {
 	rightSizingOn        func() bool
 	rightSizingClusterOn func(cluster string) bool
 	featuresFn           func() config.Features
+	debugFn              func() config.Debug
 	timezoneFn           func() string
 	sizing               SizingSources
 	collector            *rightsizing.Collector
@@ -332,6 +335,7 @@ func New(o Options) (*Server, error) {
 		rightSizingOn:        o.RightSizingOn,
 		rightSizingClusterOn: o.RightSizingClusterOn,
 		featuresFn:           o.FeaturesFn,
+		debugFn:              o.DebugFn,
 		timezoneFn:           o.TimezoneFn,
 		sizing:               o.Sizing,
 		collector:            &rightsizing.Collector{},
@@ -390,9 +394,11 @@ func New(o Options) (*Server, error) {
 	wsh := &ws.Handler{
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions, LogHeadroom: ws.DefaultLogHeadroom,
 		Identify: s.identifyScoped, Logger: o.Logger,
-		Streams:     ws.ClusterStreams(s.clusters.FactoryFor),
-		ExecEnabled: o.Config.Features.Exec,
-		Dev:         o.Config.Dev,
+		Streams:      ws.ClusterStreams(s.clusters.FactoryFor),
+		ExecEnabled:  o.Config.Features.Exec,
+		DebugEnabled: o.Config.Features.Debug,
+		DebugConfig:  o.Config.Debug,
+		Dev:          o.Config.Dev,
 		StepUp: func(r *http.Request) error {
 			if _, ok := o.Auth.StepUp(r); !ok {
 				return errors.New("step-up required")
@@ -422,7 +428,11 @@ func New(o Options) (*Server, error) {
 
 	if o.FeaturesFn != nil {
 		wsh.ExecEnabledFn = func() bool { return s.features().Exec }
+		wsh.DebugEnabledFn = func() bool { return s.features().Debug }
 		wsh.AIEnabledFn = func() bool { return s.features().AI }
+	}
+	if o.DebugFn != nil {
+		wsh.DebugConfigFn = o.DebugFn
 	}
 
 	if o.WSRecheckOpen != nil {
@@ -549,8 +559,19 @@ func (s *Server) FeaturesChanged(old, now config.Features) {
 	if old.Exec && !now.Exec {
 		s.ws.CloseShells()
 	}
+	if old.Debug && !now.Debug {
+		s.ws.CloseDebug(false)
+	}
 	if old.PortForward && !now.PortForward && s.pf != nil {
 		s.pf.StopAll(portforward.ReasonDisabled)
+	}
+}
+
+// DebugChanged closes open node debug sessions when node debug is switched off
+// at runtime.
+func (s *Server) DebugChanged(old, now config.Debug) {
+	if old.NodeEnabled && !now.NodeEnabled {
+		s.ws.CloseDebug(true)
 	}
 }
 

@@ -70,6 +70,8 @@ const CHANGE_ACTIONS = new Set([
   "cronjob_resume",
   "exec_start",
   "exec_end",
+  "debug_start",
+  "debug_end",
   "port_forward",
   "helm_rollback",
   "helm_uninstall",

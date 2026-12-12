@@ -162,6 +162,7 @@ func EditRole() *rbacv1.ClusterRole {
 			// shell is refused: its WebSocket upgrade is a GET on pods/exec.
 			{APIGroups: []string{""}, Resources: []string{"pods/attach", "pods/exec", "pods/portforward", "pods/proxy"}, Verbs: []string{"get"}},
 			rule([]string{""}, "pods", "pods/attach", "pods/exec", "pods/portforward", "pods/proxy"),
+			{APIGroups: []string{""}, Resources: []string{"pods/ephemeralcontainers"}, Verbs: []string{"get", "patch", "update"}},
 			rule([]string{""}, "configmaps", "endpoints", "persistentvolumeclaims", "persistentvolumeclaims/status", "replicationcontrollers", "replicationcontrollers/scale", "serviceaccounts", "services", "services/proxy"),
 			rule([]string{"apps"}, "daemonsets", "deployments", "deployments/rollback", "deployments/scale", "replicasets", "replicasets/scale", "statefulsets", "statefulsets/scale"),
 			rule([]string{"autoscaling"}, "horizontalpodautoscalers"),
@@ -281,6 +282,9 @@ rules:
   - apiGroups: [""]
     resources: [pods, pods/attach, pods/exec, pods/portforward, pods/proxy]
     verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [""]
+    resources: [pods/ephemeralcontainers]
+    verbs: [get, patch, update]
   - apiGroups: [""]
     resources: [configmaps, endpoints, persistentvolumeclaims, persistentvolumeclaims/status, replicationcontrollers, replicationcontrollers/scale, serviceaccounts, services, services/proxy]
     verbs: [create, delete, deletecollection, patch, update]

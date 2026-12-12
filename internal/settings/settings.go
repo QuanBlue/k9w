@@ -55,6 +55,7 @@ const (
 // Groups of keys.
 const (
 	GroupFeatures = "features"
+	GroupDebug    = "debug"
 	GroupSessions = "sessions"
 	GroupAccess   = "access"
 	GroupNetwork  = "network"
@@ -90,6 +91,13 @@ var Keys = []Key{
 	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-port-forward", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-ai", GroupFeatures, KindBool, "false", false, nil},
+	{"feature-debug", GroupDebug, KindBool, "false", false, nil},
+	{"debug-images", GroupDebug, KindList, strings.Join(config.DefaultDebugImages, ","), false, nil},
+	{"debug-custom-images", GroupDebug, KindBool, "false", false, nil},
+	{"debug-sysadmin-profile", GroupDebug, KindBool, "false", false, nil},
+	{"debug-node-enabled", GroupDebug, KindBool, "false", false, nil},
+	{"debug-node-namespace", GroupDebug, KindString, config.DefaultDebugNodeNamespace, false, nil},
+	{"debug-pod-ttl", GroupDebug, KindDuration, config.DefaultDebugPodTTL.String(), false, nil},
 	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false, nil},
 	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false, nil},
 	{"exec-idle-timeout", GroupSessions, KindDuration, config.DefaultExecIdle.String(), false, nil},
@@ -197,6 +205,20 @@ func Value(cfg *config.Config, key string) string {
 		return strconv.FormatBool(cfg.Features.PortForward)
 	case "feature-ai":
 		return strconv.FormatBool(cfg.Features.AI)
+	case "feature-debug":
+		return strconv.FormatBool(cfg.Features.Debug)
+	case "debug-images":
+		return strings.Join(cfg.Debug.Images, ",")
+	case "debug-custom-images":
+		return strconv.FormatBool(cfg.Debug.CustomImages)
+	case "debug-sysadmin-profile":
+		return strconv.FormatBool(cfg.Debug.SysadminProfile)
+	case "debug-node-enabled":
+		return strconv.FormatBool(cfg.Debug.NodeEnabled)
+	case "debug-node-namespace":
+		return cfg.Debug.NodeNamespace
+	case "debug-pod-ttl":
+		return cfg.Debug.PodTTL.String()
 	case "session-idle-timeout":
 		return cfg.SessionIdle.String()
 	case "session-absolute-timeout":

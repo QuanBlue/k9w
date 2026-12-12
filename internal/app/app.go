@@ -215,6 +215,8 @@ type App struct {
 	stats     *stats.Collector
 	// history records object changes; nil when off.
 	history *history.Recorder
+	// debugSweeper deletes finished/expired k9w.io/debug pods when enabled.
+	debugSweeper *kube.DebugSweeper
 	// pulses keeps in-memory health count and cluster usage history for :pulses.
 	pulses *pulses.Store
 	// rightSizing samples the usage of containers; nil when off.
@@ -484,6 +486,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			return fail(err)
 		}
 		opts.FeaturesFn = a.runtime.Features
+		opts.DebugFn = a.runtime.Debug
 		opts.ExecIdleFn = a.runtime.ExecIdle
 		opts.TimezoneFn = a.runtime.Timezone
 	}
@@ -850,6 +853,22 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 				a.ai.StopTurns()
 			}
 		})
+		a.runtime.SetOnDebug(func(old, now config.Debug) {
+			srv.DebugChanged(old, now)
+		})
+	}
+	if cfg.Debug.Sweeper {
+		if cs, err := factory.OwnClientset(); err != nil {
+			log.Warn("debug sweeper: cannot build cluster client; sweeper disabled", "err", err)
+		} else {
+			ttlFn := func() time.Duration {
+				if a.runtime != nil {
+					return a.runtime.Debug().PodTTL
+				}
+				return cfg.Debug.PodTTL
+			}
+			a.debugSweeper = &kube.DebugSweeper{Clientset: cs, TTLFn: ttlFn, Now: now, Logger: log}
+		}
 	}
 	a.watchRightSizing(ctx, cfg)
 	a.Audit = opts.Audit
@@ -918,6 +937,7 @@ func (a *App) StartMonitor(ctx context.Context) {
 	a.Clusters.StartMonitor(ctx)
 	a.pulses.Start(ctx, a.pulseTargets, pulses.SamplerOptions{Logger: a.logger()})
 	a.history.Start(ctx)
+	a.debugSweeper.Start(ctx)
 }
 
 func (a *App) pulseTargets() []pulses.ClusterTarget {

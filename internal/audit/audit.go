@@ -80,6 +80,8 @@ var (
 	PasswordChange = Action{"password_change"}
 	ExecStart      = Action{"exec_start"}
 	ExecEnd        = Action{"exec_end"}
+	DebugStart     = Action{"debug_start"}
+	DebugEnd       = Action{"debug_end"}
 	LogRead        = Action{"logs"}
 	SecretReveal   = Action{"secret_reveal"}
 	ObjectApply    = Action{"apply"}
@@ -276,7 +278,7 @@ var (
 func Actions() []string {
 	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, RecoveryCodesRenew, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
-		UserRevoke, PasswordChange, ExecStart, ExecEnd, LogRead, SecretReveal, ObjectApply, ObjectDelete,
+		UserRevoke, PasswordChange, ExecStart, ExecEnd, DebugStart, DebugEnd, LogRead, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, ObjectRestore, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, ObjectResources, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,

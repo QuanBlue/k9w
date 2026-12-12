@@ -60,6 +60,7 @@ Client → server:
 {"op":"unsub", "id":"1"}
 {"op":"logs",  "id":"2", "ns":"default", "pod":"x", "container":"c", "follow":true, "tailLines":200, "previous":false}
 {"op":"exec",  "id":"3", "ns":"default", "pod":"x", "container":"c", "command":["sh"], "cols":120, "rows":40}
+{"op":"debug", "id":"4", "mode":"ephemeral", "ns":"default", "pod":"x", "image":"busybox:1.36", "profile":"general", "target":"c", "command":["sh"], "cols":120, "rows":40}
 {"op":"resize","id":"3", "cols":140, "rows":50}
 {"op":"close", "id":"3"}
 ```
@@ -74,6 +75,8 @@ Server → client:
 {"id":"1","t":"err","code":403,"message":"..."}
 {"id":"2","t":"log","lines":["...", "..."]}
 {"id":"3","t":"exit","code":0}
+{"id":"4","t":"debugStatus","text":"pulling image busybox:1.36"}
+{"id":"4","t":"debugReady","ns":"default","pod":"x","container":"debugger-ab12c"}
 ```
 
 Requirements:
@@ -112,7 +115,7 @@ See `docs/decisions/0001-contract-clarifications.md`.
 
 ```jsonc
 // GET /api/me
-{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true},"csrfToken":"..."}
+{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true,"debug":{"enabled":false,"node":false,"images":["busybox:1.36","nicolaka/netshoot:v0.13","alpine:3.21"],"customImages":false,"profiles":["general","baseline","restricted","netadmin"]}},"csrfToken":"..."}
 
 // GET /api/namespaces
 {"namespaces":["default","kube-system"]}
@@ -2703,3 +2706,80 @@ Local and in-cluster modes only (absent in dev mode). Pairing links one k9w acco
 | `POST /api/auth/telegram-secret` | public (Origin, per-IP rate limit) | body `{"token":"…"}`; consumes the one-time token first, re-checks pairing/window, cluster access, namespace/object protection, live `feature-secret-reveal`, live cluster `privateSecrets`, and Kubernetes RBAC, then returns `{"cluster":"…","namespace":"…","name":"…","type":"…","data":{…}}` with `Cache-Control: no-store` and no `Set-Cookie`. Unknown, expired and already-used tokens all return the same `403 invalid_link`. |
 
 Audit actions: `telegram_pair` (`step=code`, `step=claimed`, `step=confirmed`), `telegram_unpair` (`via=web|telegram|admin`), `telegram_notices` (`security=on|off`), `telegram_notice_test`, `telegram_otp` (`success` or `denied`), `telegram_secret_request` (cluster, namespace, Secret name), and `secret_reveal` with `via=telegram tg_user=<id> cluster=<id>`. Pair codes, OTPs, link tokens, bot tokens and Secret values are never logged or audited. CLI commands (`k9w user …`) run in a separate process and do not send Telegram security notices.
+
+## Appendix P. Debug containers
+
+Interactive debugging via ephemeral containers (`mode: "ephemeral"`), debug pod copies (`mode: "copy"`), and node debug pods (`mode: "node"`), defined in [ADR 0027](decisions/0027-debug-containers.md). Every Kubernetes call uses the user's impersonated identity.
+
+### P.1 Feature info in `GET /api/me`
+
+`features.debug` is computed per user and cluster:
+
+```jsonc
+"debug": {
+  "enabled": true,            // features.exec && debug.enabled (ephemeral + copy; RBAC still applies)
+  "node": false,              // features.exec && debug.node.enabled && admin or cluster-admin of this cluster
+  "images": ["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"],
+  "customImages": false,
+  "profiles": ["general", "baseline", "restricted", "netadmin"] // + "sysadmin" when debug.sysadminProfile is true
+}
+```
+
+### P.2 WebSocket `op: "debug"`
+
+Client → server:
+
+```jsonc
+{
+  "op": "debug",
+  "id": "4",                        // printable ASCII stream id (1–255 bytes), same rules as exec
+  "mode": "ephemeral",              // "ephemeral" | "copy" | "node"
+  "ns": "default",                  // ephemeral, copy
+  "pod": "web-0",                   // ephemeral, copy
+  "node": "worker-1",               // node (pod is created in debug.node.namespace)
+  "image": "busybox:1.36",          // checked against allowlist unless customImages is true
+  "profile": "general",             // "general" | "baseline" | "restricted" | "netadmin" | "sysadmin"
+  "target": "app",                  // ephemeral: optional targetContainerName
+  "command": ["sh"],                // default ["sh"]
+  "cols": 120, "rows": 40,          // default 80x24 when both 0
+  "copy": {                         // copy mode only; all fields optional
+    "shareProcesses": true,         // default true
+    "stripLabels": true,            // default true
+    "stripProbes": true,            // default true
+    "setImage": {"app": "busybox:1.36"},                    // each image checked like `image`
+    "replaceCommand": {"container": "app", "command": ["sleep", "infinity"]},
+    "attachTo": "debug"             // default "debug" (the added debug container) or an existing container name
+  }
+}
+```
+
+Resize (`op: "resize"`), binary stdin/stdout frames and `op: "close"` use the same `id` and layout as `op: "exec"`. Debug sessions share shell limits (`maxShellsPerUser`, per-connection limit), idle timeout, maximum lifetime, step-up requirement, hang-up, and periodic RBAC re-check with `exec`.
+
+Server → client:
+
+- `{"id":"4","t":"debugStatus","text":"pulling image busybox:1.36"}` — progress updates before the container is attached.
+- `{"id":"4","t":"debugReady","ns":"default","pod":"web-0","container":"debugger-ab12c"}` — sent once attached, before any binary terminal data frames.
+- Final `exit` or `err` frame carries `"cleanup": "deleted" | "kept" | "failed" | "ephemeral"` once a container or debug pod has been created. Copy and node debug pods carry `k9w.io/debug` and `activeDeadlineSeconds = debug.podTTL` and are deleted (grace 0, bounded 5 s) on exit, client `close`, disconnect, timeout, or server shutdown using the user's impersonated client.
+
+Refusal `err` reasons (checked in order; every refusal is audited and creates nothing in Kubernetes):
+
+| Reason | HTTP-like code | Meaning |
+|---|---|---|
+| `feature_disabled` | 403 | `exec` or `debug` (for `node`: `exec` or `debug.node.enabled`) is off, or switched off at runtime |
+| `stepup_required` | 401 | no recent two-factor step-up (outside dev mode) |
+| `image_not_allowed` | 403 | `image` or a `copy.setImage` entry is not in `debug.images` (after normalising `docker.io/library/` and implicit `:latest`) and `debug.customImages` is off |
+| `profile_not_allowed` | 403 | `profile: "sysadmin"` while `debug.sysadminProfile` is off |
+| `role_required` | 403 | `mode: "node"` by a user who is neither admin nor cluster-admin of that cluster |
+| `namespace_protected` | 403 | target namespace (or `debug.node.namespace` for `node`) is protected |
+| `too_many_shells` | 429 | per-user or per-connection shell limit reached |
+| `rbac` | 403 | Kubernetes RBAC refused creating, watching or attaching to the debug container/pod |
+| `pull_failed` | 502 | image pull failed (`ErrImagePull` / `ImagePullBackOff`) |
+| `start_timeout` | 504 | container did not reach `Running` within 2 minutes |
+
+Running debug sessions also emit `idle_timeout` / `max_lifetime` (408) and `access_removed` / `access_unverified` (403) with `cleanup` on the final error frame.
+
+### P.3 Settings and audit
+
+Seven settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug`, `debug-images`, `debug-custom-images`, `debug-sysadmin-profile`, `debug-node-enabled`, `debug-node-namespace` (DNS-1123 label), `debug-pod-ttl` (`5m`–`24h`). The optional cluster-wide pod sweeper (`--debug-sweeper` / `debug.sweeper.enabled`) is deployment-only and off by default.
+
+Audit actions: `debug_start` and `debug_end` (counted alongside `exec_start` in activity statistics and change-action filters; `debug_end` is quiet in security feeds like `exec_end`). Detail includes `mode`, `profile`, `image`, `pod`, `container`, `target`, `node`, `cleanup`, `end`, `exit`, `ms`, and `session` (bounded to 160 characters).

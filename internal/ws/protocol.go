@@ -20,6 +20,7 @@ const (
 	OpUnsub  = "unsub"
 	OpLogs   = "logs"
 	OpExec   = "exec"
+	OpDebug  = "debug"
 	OpResize = "resize"
 	OpClose  = "close"
 	OpStats  = "stats"
@@ -63,8 +64,32 @@ type ClientMsg struct {
 	Cols    int      `json:"cols"`
 	Rows    int      `json:"rows"`
 
+	// debug (ADR 0027)
+	Mode    string        `json:"mode"`
+	Node    string        `json:"node"`
+	Image   string        `json:"image"`
+	Profile string        `json:"profile"`
+	Target  string        `json:"target"`
+	Copy    *DebugCopyMsg `json:"copy"`
+
 	// ai: an ai.ClientTurn, checked by the assistant, not here.
 	AI json.RawMessage `json:"ai"`
+}
+
+// DebugCopyMsg holds copy-pod options of an op "debug" message.
+type DebugCopyMsg struct {
+	ShareProcesses *bool                `json:"shareProcesses,omitempty"`
+	StripLabels    *bool                `json:"stripLabels,omitempty"`
+	StripProbes    *bool                `json:"stripProbes,omitempty"`
+	SetImage       map[string]string    `json:"setImage,omitempty"`
+	ReplaceCommand *DebugReplaceCommand `json:"replaceCommand,omitempty"`
+	AttachTo       string               `json:"attachTo,omitempty"`
+}
+
+// DebugReplaceCommand replaces one container's command in a debug copy pod.
+type DebugReplaceCommand struct {
+	Container string   `json:"container"`
+	Command   []string `json:"command"`
 }
 
 // validSelector checks a label or field selector. Its syntax is left to the
@@ -461,4 +486,42 @@ func endFrame(id string) []byte { return withID(id, []byte(`{"t":"end"}`)) }
 
 func exitFrame(id string, code int) []byte {
 	return withID(id, []byte(`{"t":"exit","code":`+strconv.Itoa(code)+`}`))
+}
+
+func debugStatusFrame(id, text string) []byte {
+	b, _ := json.Marshal(struct {
+		T    string `json:"t"`
+		Text string `json:"text"`
+	}{"debugStatus", text})
+	return withID(id, b)
+}
+
+func debugReadyFrame(id, ns, pod, container string) []byte {
+	b, _ := json.Marshal(struct {
+		T         string `json:"t"`
+		Pod       string `json:"pod"`
+		Container string `json:"container"`
+		NS        string `json:"ns"`
+	}{"debugReady", pod, container, ns})
+	return withID(id, b)
+}
+
+func exitCleanupFrame(id string, code int, cleanup string) []byte {
+	b, _ := json.Marshal(struct {
+		T       string `json:"t"`
+		Code    int    `json:"code"`
+		Cleanup string `json:"cleanup,omitempty"`
+	}{"exit", code, cleanup})
+	return withID(id, b)
+}
+
+func errCleanupFrame(id string, code int, reason, message, cleanup string) []byte {
+	b, _ := json.Marshal(struct {
+		T       string `json:"t"`
+		Code    int    `json:"code"`
+		Reason  string `json:"reason,omitempty"`
+		Message string `json:"message"`
+		Cleanup string `json:"cleanup,omitempty"`
+	}{"err", code, reason, message, cleanup})
+	return withID(id, b)
 }

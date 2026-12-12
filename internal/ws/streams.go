@@ -31,18 +31,27 @@ const (
 	truncMarker      = " ...[line truncated]"
 )
 
+type streamExpire struct {
+	code    int
+	reason  string
+	message string
+}
+
 // ioStream is one logs or exec stream of a connection.
 type ioStream struct {
-	id     string
-	exec   bool
-	ai     bool // an assistant turn; counts against neither limit
-	aiDone bool // the closing event of the turn was sent (under conn.mu)
-	ctx    context.Context
-	cancel context.CancelFunc
+	id        string
+	exec      bool
+	debug     bool
+	debugMode string
+	ai        bool // an assistant turn; counts against neither limit
+	aiDone    bool // the closing event of the turn was sent (under conn.mu)
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	// What a logs or exec stream reads, for the access re-check.
 	ns, pod, container string
-	why                atomic.Pointer[string] // why it was ended (lifecycle.go)
+	why                atomic.Pointer[string]       // why it was ended (lifecycle.go)
+	expireErr          atomic.Pointer[streamExpire] // deferred final error frame for debug streams
 
 	// exec only
 	// proc is the connection to the API server. It outlives ctx while the
@@ -700,7 +709,7 @@ func (c *conn) stdin(data []byte) {
 		return
 	}
 	st := c.execStream(id)
-	if st == nil || len(payload) == 0 {
+	if st == nil || st.ctx.Err() != nil || len(payload) == 0 {
 		return
 	}
 	if len(payload) > maxStdinFrame {

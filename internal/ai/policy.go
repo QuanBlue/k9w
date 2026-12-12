@@ -48,11 +48,14 @@ var policyKinds = map[string]bool{
 	"validatingadmissionpolicy": true, "validatingadmissionpolicybinding": true,
 	"mutatingadmissionpolicy": true, "mutatingadmissionpolicybinding": true,
 	"tokenrequest": true, "tokenreview": true, "apiservice": true, "node": true,
+	"ephemeralcontainers": true,
 }
 
 const (
-	reasonNodes   = "nodes are never changed by the assistant"
-	reasonSAToken = "ServiceAccount token Secrets are never created or changed by the assistant"
+	reasonNodes          = "nodes are never changed by the assistant"
+	reasonSAToken        = "ServiceAccount token Secrets are never created or changed by the assistant"
+	reasonDebugEphemeral = "ephemeral debug containers are never created or changed by the assistant"
+	reasonDebugPod       = "debug pods labelled k9w.io/debug are never created or changed by the assistant"
 )
 
 // policyGVR refuses a write whose target resource type is forbidden.
@@ -65,6 +68,9 @@ func policyGVR(gvr kube.GVR) string {
 	}
 	if gvr.Group == "" && strings.Contains(strings.ToLower(gvr.Resource), "serviceaccounts/token") {
 		return "ServiceAccount tokens are never created by the assistant"
+	}
+	if strings.Contains(strings.ToLower(gvr.Resource), "ephemeralcontainers") {
+		return reasonDebugEphemeral
 	}
 	return ""
 }
@@ -82,13 +88,56 @@ func policyKindOf(obj map[string]any) string {
 	}
 	k := strings.ToLower(strings.TrimSpace(kind))
 	if group == "" && policyKinds[k] {
-		if k == "node" {
+		switch k {
+		case "node":
 			return reasonNodes
+		case "ephemeralcontainers":
+			return reasonDebugEphemeral
 		}
 		return "this kind (roles and bindings, certificates, webhooks, tokens, API services) is never changed by the assistant"
 	}
 	if k == "secret" && isSATokenSecret(obj) {
 		return reasonSAToken
+	}
+	if hasDebugLabel(obj) {
+		return reasonDebugPod
+	}
+	return ""
+}
+
+// hasDebugLabel reports whether obj (or a nested pod template) carries the
+// k9w.io/debug label.
+func hasDebugLabel(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			if strings.EqualFold(k, "labels") {
+				if lm, ok := val.(map[string]any); ok {
+					for lk := range lm {
+						if strings.EqualFold(lk, kube.DebugLabel) {
+							return true
+						}
+					}
+				}
+			}
+			if hasDebugLabel(val) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range x {
+			if hasDebugLabel(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// policyLiveObject refuses any assistant proposal targeting a live debug pod.
+func policyLiveObject(live kube.Object) string {
+	if live != nil && hasDebugLabel(map[string]any(live)) {
+		return reasonDebugPod
 	}
 	return ""
 }
@@ -417,6 +466,10 @@ func riskOf(k string, val any, ctr string, out map[string]int) {
 		if truthy(val) {
 			out["shareProcessNamespace: true"]++
 		}
+	case "ephemeralcontainers":
+		if l, ok := val.([]any); ok && len(l) > 0 {
+			out["ephemeralContainers"] += len(l)
+		}
 	case "hostport":
 		if n, ok := numVal(val); ok && n != 0 {
 			out[fmt.Sprintf("hostPort %v", n)]++
@@ -669,6 +722,8 @@ var policyCodes = []struct{ part, code string }{
 	{"token and authentication requests", "authentication"},
 	{"API services", "api_services"},
 	{reasonNodes, "node"},
+	{reasonDebugEphemeral, "debug_ephemeral"},
+	{reasonDebugPod, "debug_pod"},
 	{"ServiceAccount token", "sa_token"},
 	{reasonAWSAuth, "aws_auth"},
 	{reasonLabels, "namespace_admission"},

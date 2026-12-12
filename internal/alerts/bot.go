@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 )
 
@@ -22,10 +23,10 @@ import (
 const (
 	askTimeout      = 6 * time.Minute // an answer investigates to the end, in one turn
 	notLinkedText   = "This chat is not linked to k9w."
-	notLinkedHTML   = "ℹ️ <b>Chat not linked</b>\n\nThis chat is not linked to k9w.\n<i>Link it from k9w Admin using</i> <code>/link &lt;code&gt;</code>."
-	invalidCodeHTML = "⚠️ <b>Invalid link code</b>\n\nThat code is not valid or has expired. Generate a new one in k9w."
-	chatOffHTML     = "ℹ️ <b>Assistant disabled</b>\n\nQuestions are turned off for this group.\n\n<i>Enable group chat in k9w Admin to ask questions here.</i>"
-	busyHTML        = "⏳ <b>Busy</b>\n\nI am still working on earlier questions. Try again in a moment."
+	notLinkedHTML   = "ℹ️ <b>Chat not linked</b>\nThis chat is not linked to k9w.\nLink it from k9w Admin with <code>/link &lt;code&gt;</code>."
+	invalidCodeHTML = "⚠️ <b>Invalid link code</b>\nThat code is invalid or expired.\nGenerate a new one in k9w Admin."
+	chatOffHTML     = "ℹ️ <b>Assistant disabled</b>\nQuestions are turned off for this group.\nEnable group chat in k9w Admin to ask here."
+	busyHTML        = "⏳ <b>Assistant is busy</b>\nStill working on earlier questions.\nTry again in a moment."
 )
 
 // botSelf is the identity of one bot, from getMe.
@@ -47,6 +48,7 @@ type ask struct {
 	botHash  string
 	private  bool
 	username string
+	client   *client
 }
 
 // pollToken reads updates for one bot token until ctx ends. A leader losing
@@ -273,7 +275,13 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		// Accept private messages only when chat.type is "private", chat.id
 		// equals from.id, and the sender is a real person (never a bot or
 		// GroupAnonymousBot).
-		if m.From.IsBot || m.Chat.ID != m.From.ID || !s.direct.allow(m.From.ID, s.now()) {
+		if m.From.IsBot || m.Chat.ID != m.From.ID {
+			return
+		}
+		if ok, first := s.direct.allow(m.From.ID, s.now()); !ok {
+			if first {
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatRateLimited(fmt.Sprintf("You may send %d messages a minute. Try again shortly.", directPerMinute)))
+			}
 			return
 		}
 		s.onPrivateMessage(ctx, c, tokHash, self, m, clusterIDs)
@@ -361,13 +369,16 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			s.log.Warn("alerts: cannot reset the conversation", "cluster", target, "err", err)
 		}
 		if question == "" {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 Started a new conversation for <code>"+escape(target)+"</code>. Next question will start fresh.")
+			s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 <b>Started a new conversation</b>\nCluster: <code>"+escape(target)+"</code>\nYour next question starts fresh.")
 			return
 		}
 		s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, text: question, user: *m.From, botName: self.name, botHash: tokHash})
 		return
 	case isCmd && cmd == "/secret":
-		if !s.direct.allow(m.From.ID, s.now()) {
+		if ok, first := s.direct.allow(m.From.ID, s.now()); !ok {
+			if first {
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatRateLimited(fmt.Sprintf("You may send %d requests a minute. Try again shortly.", directPerMinute)))
+			}
 			return
 		}
 		s.onGroupSecret(ctx, c, tokHash, self, m, linkedClusters, rest)
@@ -435,7 +446,12 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 		}
 	}
 	snap, err := s.loadSnap(ctx)
-	if err != nil || cb.Message == nil {
+	if err != nil {
+		s.log.Warn("alerts: cannot read store for callback", "err", err)
+		answer("Temporary error reading k9w state. Try again.")
+		return
+	}
+	if cb.Message == nil {
 		answer(notLinkedText)
 		return
 	}
@@ -590,9 +606,12 @@ func (s *Service) modelsFor(cluster string) []string {
 }
 
 func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
+	q.client = c
 	st, err := s.Settings(ctx, q.cluster)
 	if err != nil {
 		s.log.Warn("alerts: cannot read the settings", "cluster", q.cluster, "err", err)
+		s.record(q, audit.Failure, nil, "settings_error")
+		s.reply(ctx, c, q.chat, q.replyTo, formatAskError("Could not read settings for this cluster. Try again in a moment.", ""))
 		return
 	}
 	// The chat switch of the cluster also covers private questions: they send the
@@ -621,11 +640,14 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	}
 }
 
-// answer takes the questions one at a time.
+// answer takes the questions one at a time. When ctx ends (leader handoff or
+// shutdown), any questions still waiting in the queue receive an error note so
+// they never vanish silently.
 func (s *Service) answer(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			s.drainAsks()
 			return
 		case q := <-s.asks:
 			s.answerOne(ctx, q)
@@ -633,41 +655,246 @@ func (s *Service) answer(ctx context.Context) {
 	}
 }
 
+func (s *Service) drainAsks() {
+	dctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	for {
+		select {
+		case q := <-s.asks:
+			s.log.Warn("alerts: queued question interrupted by shutdown or leader handoff", "cluster", q.cluster)
+			s.record(q, audit.Failure, nil, "interrupted")
+			c := q.client
+			if c == nil {
+				c, _ = s.clientCtx(dctx, q.cluster)
+			}
+			if c != nil {
+				info := s.clusterInfo(q.cluster)
+				footer := formatFooter("k9w AI", q.cluster, info.DisplayName)
+				s.deliverError(dctx, c, q, 0, formatAskError("This k9w replica restarted or handed over before your question started. Try again.", footer))
+			}
+		default:
+			return
+		}
+	}
+}
+
+// sendChunkWithFallback sends one formatted HTML chunk and, if Telegram still
+// refuses it after sendAs's built-in retries, falls back to plain text.
+func (s *Service) sendChunkWithFallback(ctx context.Context, c *client, chat int64, html string, replyTo int64, buttons []button) (int64, error) {
+	id, err := c.send(ctx, chat, html, replyTo, buttons)
+	if err == nil {
+		return id, nil
+	}
+	s.log.Warn("alerts: formatted Telegram send failed; trying plain text", "err", err)
+	return c.sendPlain(ctx, chat, plain(html), replyTo, nonURLButtons(buttons))
+}
+
+// deliverError replaces placeholderID (if any) or sends a new message with
+// html; if that fails, it falls back to plain text, then to a minimal error note.
+func (s *Service) deliverError(ctx context.Context, c *client, q ask, placeholderID int64, html string) bool {
+	if placeholderID != 0 {
+		if err := c.edit(ctx, q.chat, placeholderID, html, nil); err == nil {
+			return true
+		}
+		if err := c.editRaw(ctx, q.chat, placeholderID, clipUnits(plain(html), maxMessage), false); err == nil {
+			return true
+		}
+		c.deleteMessage(ctx, q.chat, placeholderID)
+	}
+	if _, err := s.sendChunkWithFallback(ctx, c, q.chat, html, q.replyTo, nil); err == nil {
+		return true
+	}
+	if _, err := c.sendPlain(ctx, q.chat, deliveryFailedNote, 0, nil); err != nil {
+		s.log.Warn("alerts: cannot send an answer", "cluster", q.cluster, "err", err)
+		return false
+	}
+	return true
+}
+
+// deliverChunks delivers the final formatted answer: replacing placeholderID in
+// place when it fits in one message, or sending all chunks and deleting the
+// placeholder when multiple messages are needed. On send failure it falls back
+// to plain text, then to a minimal error note so the chat is never left silent.
+func (s *Service) deliverChunks(ctx context.Context, c *client, q ask, placeholderID int64, chunks []string, buttons []button) (sent []int64, delivered bool) {
+	if len(chunks) == 1 && placeholderID != 0 {
+		if err := c.edit(ctx, q.chat, placeholderID, chunks[0], buttons); err == nil {
+			return []int64{placeholderID}, true
+		} else {
+			s.log.Warn("alerts: cannot edit placeholder with answer; sending new message", "cluster", q.cluster, "err", err)
+		}
+		id, err := s.sendChunkWithFallback(ctx, c, q.chat, chunks[0], q.replyTo, buttons)
+		if err == nil {
+			c.deleteMessage(ctx, q.chat, placeholderID)
+			return []int64{id}, true
+		}
+		s.log.Warn("alerts: cannot send an answer", "cluster", q.cluster, "err", err)
+		if err := c.editRaw(ctx, q.chat, placeholderID, deliveryFailedNote, false); err != nil {
+			_, _ = c.sendPlain(ctx, q.chat, deliveryFailedNote, 0, nil)
+		}
+		return nil, false
+	}
+
+	replyTo := q.replyTo
+	for i, chunk := range chunks {
+		var btns []button
+		if i == len(chunks)-1 {
+			btns = buttons
+		}
+		id, err := s.sendChunkWithFallback(ctx, c, q.chat, chunk, replyTo, btns)
+		if err != nil {
+			s.log.Warn("alerts: cannot send an answer", "cluster", q.cluster, "err", err)
+			break
+		}
+		sent = append(sent, id)
+		replyTo = 0
+	}
+	if len(sent) > 0 {
+		if placeholderID != 0 {
+			c.deleteMessage(ctx, q.chat, placeholderID)
+		}
+		return sent, true
+	}
+	if placeholderID != 0 {
+		if err := c.editRaw(ctx, q.chat, placeholderID, deliveryFailedNote, false); err == nil {
+			return nil, false
+		}
+	}
+	_, _ = c.sendPlain(ctx, q.chat, deliveryFailedNote, 0, nil)
+	return nil, false
+}
+
+func (s *Service) resolveAskClient(ctx context.Context, q ask) (*client, error) {
+	c, err := s.clientCtx(ctx, q.cluster)
+	if err == nil {
+		return c, nil
+	}
+	return q.client, err
+}
+
 func (s *Service) answerOne(ctx context.Context, q ask) {
+	var (
+		c             *client
+		placeholderID int64
+		prog          *progressTracker
+		typing        sync.WaitGroup
+		stopTyping    context.CancelFunc
+	)
+	info := s.clusterInfo(q.cluster)
+	footer := formatFooter("k9w AI", q.cluster, info.DisplayName)
+
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("alerts: panic while answering question", "cluster", q.cluster, "panic", fmt.Sprint(r))
+			if prog != nil {
+				prog.stop()
+			}
+			if stopTyping != nil {
+				stopTyping()
+				typing.Wait()
+			}
+			s.record(q, audit.Failure, nil, "panic")
+			if c != nil {
+				sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(ctx), finalSendTimeout)
+				defer sendCancel()
+				s.deliverError(sendCtx, c, q, placeholderID, formatAskError("Something went wrong inside the assistant. Try again.", footer))
+			}
+		}
+	}()
+
+	var clientErr error
+	c, clientErr = s.resolveAskClient(ctx, q)
+	if c == nil {
+		s.log.Warn("alerts: cannot build Telegram client for answer", "cluster", q.cluster, "err", clientErr)
+		s.record(q, audit.Failure, nil, "no_token")
+		return
+	}
+
 	st, err := s.Settings(ctx, q.cluster)
-	if err != nil || !st.Chat || !s.aiOnFor(q.cluster) {
+	if err != nil {
+		s.log.Warn("alerts: cannot read the settings", "cluster", q.cluster, "err", err)
+		s.record(q, audit.Failure, nil, "settings_error")
+		s.deliverError(ctx, c, q, 0, formatAskError("Could not read settings for this cluster. Try again in a moment.", footer))
+		return
+	}
+	if !st.Chat || !s.aiOnFor(q.cluster) {
+		s.record(q, audit.Denied, nil, "chat_off")
+		off := chatOffHTML
+		if q.private {
+			off = privateChatOffHTML
+		}
+		s.deliverError(ctx, c, q, 0, off)
 		return
 	}
 	var privAcct AccountInfo
 	if q.private {
 		tok, _, terr := s.token(ctx, q.cluster)
 		if terr != nil || tokenHash(tok) != q.botHash {
+			s.log.Warn("alerts: bot token changed while private question waited", "cluster", q.cluster, "err", terr)
+			s.record(q, audit.Denied, nil, "bot_changed")
+			s.deliverError(ctx, c, q, 0, formatAskError("This bot is no longer configured for cluster "+q.cluster+".", footer))
 			return
 		}
 		p, acct, state, perr := s.checkPairedAccount(ctx, q.user.ID)
 		if perr != nil || state != pairOK || p.Username != q.username {
+			if perr != nil {
+				s.log.Warn("alerts: cannot verify paired account for queued question", "cluster", q.cluster, "err", perr)
+			}
+			s.record(q, audit.Denied, nil, "account_unavailable")
+			if state != pairOK {
+				s.replyIfNotPaired(ctx, c, q.chat, q.replyTo, state)
+			} else {
+				s.deliverError(ctx, c, q, 0, accountInactiveHTML)
+			}
 			return
 		}
-		if _, ok, werr := s.windowValid(ctx, p, acct); werr != nil || !ok {
+		if _, ok, werr := s.windowValid(ctx, p, acct); werr != nil {
+			s.log.Warn("alerts: cannot verify private window for queued question", "cluster", q.cluster, "err", werr)
+			s.record(q, audit.Failure, nil, "store_error")
+			s.deliverError(ctx, c, q, 0, privateUnavailableHTML)
+			return
+		} else if !ok {
+			s.record(q, audit.Denied, nil, "session_locked")
+			s.deliverError(ctx, c, q, 0, privateLockedHTML)
 			return
 		}
 		privAcct = acct
 	} else {
 		link, lerr := read[Link](ctx, s.o.Backend, clusterKey(q.cluster, keyLink))
+		if lerr != nil {
+			s.log.Warn("alerts: cannot read linked group for queued question", "cluster", q.cluster, "err", lerr)
+			s.record(q, audit.Failure, nil, "store_error")
+			s.deliverError(ctx, c, q, 0, formatAskError("Could not read cluster link state. Try again in a moment.", footer))
+			return
+		}
 		// The group may have been unlinked while the question waited.
-		if lerr != nil || link.ChatID != q.chat {
+		if link.ChatID != q.chat {
+			s.record(q, audit.Denied, nil, "unlinked")
+			s.deliverError(ctx, c, q, 0, notLinkedHTML)
 			return
 		}
 	}
-	c, err := s.clientCtx(ctx, q.cluster)
-	if err != nil {
+	if clientErr != nil {
+		s.log.Warn("alerts: bot token unavailable for answer", "cluster", q.cluster, "err", clientErr)
+		s.record(q, audit.Failure, nil, "no_token")
+		s.deliverError(ctx, c, q, 0, formatAskError("The bot token for cluster "+q.cluster+" is not available.", footer))
 		return
 	}
-	actx, cancel := context.WithTimeout(ctx, askTimeout)
+
+	timeout := s.askTimeout()
+	actx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var typing sync.WaitGroup
+
+	// Send one placeholder right away and edit it in place as tool steps run.
+	if pid, perr := c.send(actx, q.chat, thinkingHTML, q.replyTo, nil); perr == nil {
+		placeholderID = pid
+		prog = newProgressTracker(actx, c, q.chat, placeholderID, s.progressInterval(), s.log)
+	} else if actx.Err() == nil {
+		s.log.Warn("alerts: cannot send thinking placeholder", "cluster", q.cluster, "err", perr)
+	}
+
 	typing.Add(1)
-	tctx, stop := context.WithCancel(actx)
+	var tctx context.Context
+	tctx, stopTyping = context.WithCancel(actx)
 	go func() {
 		defer typing.Done()
 		for tctx.Err() == nil {
@@ -678,61 +905,115 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 			}
 		}
 	}()
+
 	aiQ := Question{
 		Cluster: q.cluster, Identity: st.Identity, PrivateSecrets: st.PrivateSecrets,
 		Model: st.Model, Conv: q.conv, Text: q.text, Data: q.data,
 		Asker: "telegram-" + strconv.FormatInt(q.user.ID, 10),
+	}
+	if prog != nil {
+		aiQ.OnTool = prog.onTool
 	}
 	if q.private {
 		kid := privAcct.Identity()
 		aiQ.PrivateUser = &kid
 		aiQ.Asker = "telegram-user-" + privAcct.Username
 	}
+
 	a := s.o.AI.Ask(actx, aiQ)
-	stop()
+	if prog != nil {
+		prog.stop()
+		prog = nil
+	}
+	stopTyping()
 	typing.Wait()
-	s.record(q, audit.Success, a.Tools, "")
-	info := s.clusterInfo(q.cluster)
-	footer := formatFooter("k9w AI", q.cluster, info.DisplayName)
+	stopTyping = nil
+
+	sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(ctx), finalSendTimeout)
+	defer sendCancel()
+
+	// 1. Leader handoff or replica shutdown cancelled the parent context.
+	if ctx.Err() != nil {
+		s.log.Warn("alerts: question interrupted by shutdown or leader handoff", "cluster", q.cluster, "err", ctx.Err())
+		s.record(q, audit.Failure, a.Tools, "interrupted")
+		s.deliverError(sendCtx, c, q, placeholderID, formatAskError("This k9w replica restarted or handed over while working on your question. Try again.", footer))
+		return
+	}
+
+	// 2. Overall question timeout reached.
+	if errors.Is(actx.Err(), context.DeadlineExceeded) || a.Code == "timeout" {
+		s.log.Warn("alerts: question timed out", "cluster", q.cluster, "timeout", timeout, "tools", len(a.Tools))
+		s.record(q, audit.Failure, a.Tools, "timeout")
+		s.deliverError(sendCtx, c, q, placeholderID, formatAskError(fmt.Sprintf("The assistant timed out after %s. Try again or ask a narrower question.", formatDurationShort(timeout)), footer))
+		return
+	}
+
+	// 3. Explicit assistant error or refusal.
+	if a.End == ai.EndError || a.End == ai.EndRefusal {
+		reason := strings.TrimSpace(a.Note)
+		if reason == "" {
+			reason = strings.TrimSpace(a.Text)
+		}
+		if reason == "" {
+			reason = "The assistant could not complete this request. Try again."
+		}
+		code := a.Code
+		if code == "" {
+			code = a.End
+		}
+		outcome := audit.Failure
+		switch code {
+		case "forbidden", "blocked", "rate_limited":
+			outcome = audit.Denied
+		}
+		s.log.Warn("alerts: assistant could not answer", "cluster", q.cluster, "code", code, "end", a.End)
+		s.record(q, outcome, a.Tools, code)
+		s.deliverError(sendCtx, c, q, placeholderID, formatAskError(ai.Redact(reason), footer))
+		return
+	}
+
 	chunks := Render(a.Text)
+	emptyErr := false
 	if len(chunks) == 0 {
-		chunks = []string{"ℹ️ I have no answer to that."}
 		if a.Proposal != nil {
 			chunks = []string{"Here is the change you asked for."}
+		} else {
+			emptyErr = true
+			chunks = []string{formatAskError("The assistant returned an empty response. Try again.", "")}
 		}
 	}
 	chunks[len(chunks)-1] = appendTail(chunks[len(chunks)-1], "\n\n"+footer)
+
 	var secretBtn *button
 	if a.RefusedSecret != nil && st.PrivateSecrets && q.botName != "" && !q.user.IsBot {
-		secretBtn = s.makeRefusalSecretButton(ctx, q, *a.RefusedSecret)
+		secretBtn = s.makeRefusalSecretButton(sendCtx, q, *a.RefusedSecret)
 	}
-	var sent []int64
-	replyTo := q.replyTo
-	for i, chunk := range chunks {
-		var buttons []button
-		if i == len(chunks)-1 {
-			if secretBtn != nil {
-				buttons = append(buttons, *secretBtn)
-			}
-			if u := s.pageFor(q.cluster, q.path); u != "" {
-				buttons = append(buttons, button{Text: "Open in k9w", URL: u})
-			}
-			if q.private {
-				buttons = append(buttons, button{Text: "New chat", Data: "pnew:" + q.cluster})
-			} else {
-				buttons = append(buttons, button{Text: "New chat", Data: "new:" + q.cluster})
-			}
-		}
-		id, err := c.send(ctx, q.chat, chunk, replyTo, buttons)
-		if err != nil {
-			s.log.Warn("alerts: cannot send an answer", "cluster", q.cluster, "err", err)
-			break
-		}
-		sent = append(sent, id)
-		replyTo = 0
+	var buttons []button
+	if secretBtn != nil {
+		buttons = append(buttons, *secretBtn)
 	}
+	if u := s.pageFor(q.cluster, q.path); u != "" {
+		buttons = append(buttons, button{Text: "Open in k9w", URL: u})
+	}
+	if q.private {
+		buttons = append(buttons, button{Text: "New chat", Data: "pnew:" + q.cluster})
+	} else {
+		buttons = append(buttons, button{Text: "New chat", Data: "new:" + q.cluster})
+	}
+
+	sent, delivered := s.deliverChunks(sendCtx, c, q, placeholderID, chunks, buttons)
+	if !delivered {
+		s.record(q, audit.Failure, a.Tools, "send_failed")
+		return
+	}
+	if emptyErr {
+		s.record(q, audit.Failure, a.Tools, "empty_answer")
+	} else {
+		s.record(q, audit.Success, a.Tools, "")
+	}
+
 	if q.private && a.Proposal != nil && len(sent) > 0 {
-		if _, err := s.sendProposal(ctx, c, q, a.Conv, a.Proposal); err != nil && ctx.Err() == nil {
+		if _, err := s.sendProposal(sendCtx, c, q, a.Conv, a.Proposal); err != nil && sendCtx.Err() == nil {
 			s.log.Warn("alerts: cannot send a proposal", "cluster", q.cluster, "err", err)
 		}
 	}
@@ -740,10 +1021,10 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		return
 	}
 	if q.private {
-		_ = s.SetPrivateConv(ctx, q.user.ID, q.botHash, q.cluster, a.Conv)
+		_ = s.SetPrivateConv(sendCtx, q.user.ID, q.botHash, q.cluster, a.Conv)
 		return
 	}
-	if err := mutate(ctx, s.o.Backend, clusterKey(q.cluster, keyRuntime), func(rt *runtime) error {
+	if err := mutate(sendCtx, s.o.Backend, clusterKey(q.cluster, keyRuntime), func(rt *runtime) error {
 		for _, id := range sent {
 			rt.Threads = append(rt.Threads, thread{Message: id, Conv: a.Conv})
 		}
@@ -761,8 +1042,8 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 // ---- rate limits ----
 
 // directPerMinute bounds the private messages and /secret commands of one
-// Telegram account. Anyone can write to a bot, and each message costs a read of
-// the store and an answer, so what is above it is dropped without a word.
+// Telegram account. The first message past the limit receives one rate-limit
+// notice per minute; further excess messages in the same minute are dropped.
 const directPerMinute = 20
 
 type directLimiter struct {
@@ -771,14 +1052,17 @@ type directLimiter struct {
 	n     map[int64]int
 }
 
-func (l *directLimiter) allow(user int64, now time.Time) bool {
+func (l *directLimiter) allow(user int64, now time.Time) (ok, first bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.n == nil || now.Sub(l.start) >= time.Minute {
 		l.start, l.n = now, map[int64]int{}
 	}
 	l.n[user]++
-	return l.n[user] <= directPerMinute
+	if l.n[user] <= directPerMinute {
+		return true, false
+	}
+	return false, l.n[user] == directPerMinute+1
 }
 
 type limiter struct {

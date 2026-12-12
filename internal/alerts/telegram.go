@@ -211,10 +211,57 @@ func (c *client) getUpdates(ctx context.Context, offset int64, wait time.Duratio
 	return out, err
 }
 
+func isParseError(desc string) bool {
+	low := strings.ToLower(desc)
+	return strings.Contains(low, "parse entities") ||
+		strings.Contains(low, "can't find end of") ||
+		strings.Contains(low, "unsupported start tag") ||
+		strings.Contains(low, "unclosed")
+}
+
+func isNotModifiedError(ae *apiError) bool {
+	return ae != nil && ae.Code == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.Desc), "message is not modified")
+}
+
+func isTooLongError(desc string) bool {
+	return strings.Contains(strings.ToLower(desc), "too long")
+}
+
+func isReplyError(desc string) bool {
+	low := strings.ToLower(desc)
+	return strings.Contains(low, "replied") || strings.Contains(low, "reply message")
+}
+
+func nonURLButtons(buttons []button) []button {
+	var keep []button
+	for _, b := range buttons {
+		if b.URL == "" {
+			keep = append(keep, b)
+		}
+	}
+	return keep
+}
+
 // send posts one message in HTML parse mode and returns its id. When Telegram
-// cannot parse the markup, or refuses a link button, it is sent again without.
+// cannot parse the markup, refuses a link button, rejects a reply target or
+// reports the message is too long, it falls back and retries.
 func (c *client) send(ctx context.Context, chat int64, html string, replyTo int64, buttons []button) (int64, error) {
 	return c.sendAs(ctx, chat, html, replyTo, buttons, false)
+}
+
+// sendPlain posts one message as plain text (no parse_mode), clipped to
+// Telegram's UTF-16 limit.
+func (c *client) sendPlain(ctx context.Context, chat int64, text string, replyTo int64, buttons []button) (int64, error) {
+	text = clipUnits(text, maxMessage)
+	p := map[string]any{"chat_id": chat, "text": text, "disable_web_page_preview": true}
+	if replyTo != 0 {
+		p["reply_to_message_id"] = replyTo
+		p["allow_sending_without_reply"] = true
+	}
+	if len(buttons) > 0 {
+		p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
+	}
+	return c.sendParams(ctx, p, "", buttons)
 }
 
 // sendAs is send; guarded keeps Telegram apps from forwarding or saving it.
@@ -230,9 +277,13 @@ func (c *client) sendAs(ctx context.Context, chat int64, html string, replyTo in
 	if len(buttons) > 0 {
 		p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
 	}
+	return c.sendParams(ctx, p, html, buttons)
+}
+
+func (c *client) sendParams(ctx context.Context, p map[string]any, html string, buttons []button) (int64, error) {
 	var m tgMessage
 	var err error
-	for try := 0; try < 3; try++ {
+	for try := 0; try < 5; try++ {
 		err = c.call(ctx, "sendMessage", p, &m)
 		var ae *apiError
 		if err == nil || !errors.As(err, &ae) {
@@ -245,25 +296,92 @@ func (c *client) sendAs(ctx context.Context, chat int64, html string, replyTo in
 				return 0, ctx.Err()
 			case <-time.After(ae.RetryAfter):
 			}
-		case ae.Code == http.StatusBadRequest && strings.Contains(ae.Desc, "parse entities"):
+		case ae.Code == http.StatusBadRequest && isParseError(ae.Desc) && p["parse_mode"] != nil:
 			delete(p, "parse_mode")
-			p["text"] = plain(html)
-		case ae.Code == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.Desc), "url") && len(buttons) > 0:
-			var keep []button
-			for _, b := range buttons {
-				if b.URL == "" {
-					keep = append(keep, b)
-				}
+			p["text"] = clipUnits(plain(html), maxMessage)
+		case ae.Code == http.StatusBadRequest && isTooLongError(ae.Desc):
+			text := html
+			if p["parse_mode"] != nil {
+				delete(p, "parse_mode")
+				text = plain(html)
+			} else if s, ok := p["text"].(string); ok {
+				text = s
 			}
+			p["text"] = clipUnits(text, maxMessage)
+		case ae.Code == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.Desc), "url") && p["reply_markup"] != nil:
+			keep := nonURLButtons(buttons)
 			delete(p, "reply_markup")
 			if len(keep) > 0 {
 				p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{keep}}
 			}
+		case ae.Code == http.StatusBadRequest && isReplyError(ae.Desc) && p["reply_to_message_id"] != nil:
+			delete(p, "reply_to_message_id")
+			delete(p, "allow_sending_without_reply")
 		default:
 			return 0, err
 		}
 	}
 	return m.MessageID, err
+}
+
+// editRaw makes a single editMessageText call without sleeping on 429, so the
+// progress tracker can honour retry_after cleanly. "message is not modified" is
+// treated as success.
+func (c *client) editRaw(ctx context.Context, chat, msgID int64, text string, htmlMode bool) error {
+	p := map[string]any{"chat_id": chat, "message_id": msgID, "text": text, "disable_web_page_preview": true}
+	if htmlMode {
+		p["parse_mode"] = "HTML"
+	}
+	err := c.call(ctx, "editMessageText", p, nil)
+	var ae *apiError
+	if errors.As(err, &ae) && isNotModifiedError(ae) {
+		return nil
+	}
+	return err
+}
+
+// edit replaces the text (and optional inline keyboard) of an existing message
+// in HTML parse mode, falling back to plain text or non-URL buttons if Telegram
+// refuses the markup. "message is not modified" is treated as success.
+func (c *client) edit(ctx context.Context, chat, msgID int64, html string, buttons []button) error {
+	p := map[string]any{"chat_id": chat, "message_id": msgID, "text": html, "parse_mode": "HTML", "disable_web_page_preview": true}
+	if len(buttons) > 0 {
+		p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
+	}
+	var err error
+	for try := 0; try < 5; try++ {
+		err = c.call(ctx, "editMessageText", p, nil)
+		var ae *apiError
+		if err == nil || !errors.As(err, &ae) {
+			break
+		}
+		if isNotModifiedError(ae) {
+			return nil
+		}
+		switch {
+		case ae.Code == http.StatusTooManyRequests && ae.RetryAfter <= 30*time.Second:
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(ae.RetryAfter):
+			}
+		case ae.Code == http.StatusBadRequest && isParseError(ae.Desc) && p["parse_mode"] != nil:
+			delete(p, "parse_mode")
+			p["text"] = clipUnits(plain(html), maxMessage)
+		case ae.Code == http.StatusBadRequest && isTooLongError(ae.Desc):
+			delete(p, "parse_mode")
+			p["text"] = clipUnits(plain(html), maxMessage)
+		case ae.Code == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.Desc), "url") && p["reply_markup"] != nil:
+			keep := nonURLButtons(buttons)
+			delete(p, "reply_markup")
+			if len(keep) > 0 {
+				p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{keep}}
+			}
+		default:
+			return err
+		}
+	}
+	return err
 }
 
 func (c *client) answerCallback(ctx context.Context, id, text string) error {

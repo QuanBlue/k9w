@@ -63,6 +63,13 @@ func TestRedact(t *testing.T) {
 		{"plain text", "the pod restarted 3 times", "the pod restarted 3 times"},
 		{"basic word", "a basic configuration of the cluster", "a basic configuration of the cluster"},
 		{"empty", "", ""},
+		{"imagePullSecrets secret command", "• imagePullSecrets: `/secret dms4/dms-registry`", "• imagePullSecrets: `/secret dms4/dms-registry`"},
+		{"secret command after Secret label", "• Secret: `/secret dms4/dms-secret`", "• Secret: `/secret dms4/dms-secret`"},
+		{"password in backtick span", "password: `hunter2`", "password: `[REDACTED]`"},
+		{"kv equals inside backtick span", "`DB_PASSWORD=hunter2`", "`DB_PASSWORD=[REDACTED]`"},
+		{"auth header inside backtick span", "`Authorization: Bearer abcdef0123456789xyz`", "`Authorization: Bearer [REDACTED]`"},
+		{"already redacted in backticks", "password: `[REDACTED]`", "password: `[REDACTED]`"},
+		{"unclosed backtick value", "password: `hunter2 next", "password: [REDACTED] next"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

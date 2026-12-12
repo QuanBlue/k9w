@@ -182,28 +182,35 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 	if q.PrivateUser != nil {
 		kid, cards, r, err = g.privateReader(q.Cluster, *q.PrivateUser, q.PrivateSecrets, onRefused)
 		if err != nil {
-			return alerts.Answer{Text: "You do not have access to this cluster."}
+			const msg = "You do not have access to this cluster."
+			return alerts.Answer{End: ai.EndError, Code: "forbidden", Note: msg, Text: msg}
 		}
 		// The group identity is the admin's choice; a person needs the same right
 		// to the assistant here as in the web UI.
 		if !g.ai.Allowed(kid) {
-			return alerts.Answer{Text: "Your k9w account may not use the assistant. Ask an administrator."}
+			const msg = "Your k9w account may not use the assistant. Ask an administrator."
+			return alerts.Answer{End: ai.EndError, Code: "forbidden", Note: msg, Text: msg}
 		}
 	} else {
 		kid = q.Identity.KubeFor(q.Cluster)
 		r, err = g.reader(q.Cluster, q.Identity, q.PrivateSecrets, onRefused)
 		if err != nil {
-			return alerts.Answer{Text: "I cannot reach the cluster."}
+			const msg = "I cannot reach the cluster."
+			return alerts.Answer{End: ai.EndError, Code: "cluster_unreachable", Note: msg, Text: msg}
 		}
 	}
 	a := g.ai.AskService(ctx, ai.ServiceQuestion{
 		Identity: kid, Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
 		Cards: cards, NodeMetrics: q.PrivateUser == nil && len(q.Identity.Namespaces) == 0,
+		OnTool: q.OnTool,
 	})
 	mu.Lock()
 	ref := refused
 	mu.Unlock()
-	return alerts.Answer{Conv: a.Conv, Text: a.Text, Tools: a.Tools, RefusedSecret: ref, Proposal: a.Proposal}
+	return alerts.Answer{
+		Conv: a.Conv, Text: a.Text, Tools: a.Tools, RefusedSecret: ref,
+		End: a.End, Code: a.Code, Note: a.Note, Proposal: a.Proposal,
+	}
 }
 
 func (g groupAssistant) Models() []string { return g.ai.UsableModels(alerts.Username) }

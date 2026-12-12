@@ -102,6 +102,9 @@ type Question struct {
 	Data string
 	// Asker keys the cooldown after blocked messages: the Telegram user.
 	Asker string
+	// OnTool, when set, receives each tool start/completion event while the
+	// assistant investigates so the bot can update its progress message.
+	OnTool func(ai.ToolEvent)
 }
 
 // Answer is what came back.
@@ -110,6 +113,11 @@ type Answer struct {
 	Text          string
 	Tools         []string
 	RefusedSecret *SecretRef
+	// End, Code and Note mirror ai.ServiceAnswer so the bot can distinguish
+	// errors, refusals and timeouts from normal answers.
+	End  string
+	Code string
+	Note string
 	// Proposal is a change the person has to approve in k9w (private chat only).
 	Proposal *ai.Card
 }
@@ -183,12 +191,14 @@ type Options struct {
 	Paused func() bool
 
 	// Timings (0: the defaults).
-	Tick         time.Duration // how often switches and due alerts are checked
-	CheckEvery   time.Duration // how often each enabled cluster is checked
-	Window       time.Duration // alerts of a kind within it share a message
-	ResolveAfter time.Duration // a condition gone this long is resolved
-	LeaseTTL     time.Duration
-	ShownFor     time.Duration // how long a Secret stays in a private chat
+	Tick             time.Duration // how often switches and due alerts are checked
+	CheckEvery       time.Duration // how often each enabled cluster is checked
+	Window           time.Duration // alerts of a kind within it share a message
+	ResolveAfter     time.Duration // a condition gone this long is resolved
+	LeaseTTL         time.Duration
+	ShownFor         time.Duration // how long a Secret stays in a private chat
+	AskTimeout       time.Duration // overall bound on answering one question (default 6m)
+	ProgressInterval time.Duration // minimum interval between Telegram progress edits (default 1.5s)
 }
 
 func def(v *time.Duration, d time.Duration) {

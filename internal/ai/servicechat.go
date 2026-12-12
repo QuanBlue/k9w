@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -46,6 +47,9 @@ type ServiceQuestion struct {
 	// nodes when the identity may not list nodes (its admin allowed every
 	// namespace to the chat).
 	NodeMetrics bool
+	// OnTool, when set, receives each tool start and completion event (never
+	// the read data itself) while the turn runs.
+	OnTool func(ToolEvent)
 }
 
 // ServiceAnswer is the end of the turn.
@@ -53,6 +57,11 @@ type ServiceAnswer struct {
 	Conv  string
 	Text  string
 	Tools []string
+	// End, Code and Note mirror the closing EvDone event so callers can
+	// distinguish answers from errors, refusals, timeouts and cancellations.
+	End  string
+	Code string
+	Note string
 	// Proposal is the change that waits for the person in k9w.
 	Proposal *Card
 }
@@ -99,11 +108,12 @@ When you show a change of YAML, show only the lines that change, with just the p
 
 When node objects are refused and query_metrics is offered, read node_cpu, node_memory and node_disk with it.
 
-Format for a phone; this replaces the formatting rules you have for the web UI:
-- Start with the answer itself in one or two sentences, without a heading.
-- Then, only when there is more to say, short sections: a line with only ---, then a "## " heading, then bullets. Use two to four sections, and none for a short answer.
-- One fact per bullet, as "**Label:** value", under about 100 characters. Put the settings of one component in its own section or in bullets indented under it, never several in one long bullet.
-- Put names, addresses, images and values in backticks. No tables and no links.
+Format for a phone so a reader can scan it at a glance; this replaces the formatting rules you have for the web UI:
+- Start with a **bold one-line conclusion** first (no wall-of-text intro paragraph, no heading before it).
+- Separate blocks with blank lines. Keep any prose outside bullets to one or two short lines — never write long paragraphs.
+- Use short bullet lists with **bold labels** for each item or section (for example "**Cause:**", "**Fix:**", "**Note:**", "**Env:**", "**Volume:**"). One fact per bullet, under about 100 characters. Put the settings of one component in its own section or indented under it, never several in one long bullet.
+- For distinct sections when there is more to say, use a line with only ---, then a "## " heading, then bullets (two to four sections, none for a short answer).
+- Put object names, namespaces, pods, containers, images, paths, values and /secret commands in backticks (for example ` + "`/secret ns/name`" + `). Never leave unbalanced backticks. No tables, no raw HTML and no links.
 - At most one icon at the start of a heading, where it helps to scan (for example 🔍 cause, 📋 details, ⚠️ risk, 🛠 what to do). No icons in bullets or sentences.
 - When something is wrong, the last section is what to do, as concrete steps.]
 
@@ -153,14 +163,16 @@ func (s *Service) UsableModelsFor(user, cluster string) []string {
 // AskService runs one turn of a service identity and returns when it is over.
 func (s *Service) AskService(ctx context.Context, q ServiceQuestion) ServiceAnswer {
 	if !s.Enabled() {
-		return ServiceAnswer{Text: noteOff}
+		return ServiceAnswer{End: EndError, Code: "forbidden", Note: noteOff, Text: noteOff}
 	}
 	if s.clusterOff(q.Identity.Cluster) {
-		return ServiceAnswer{Text: "The assistant is turned off for this cluster."}
+		const msg = "The assistant is turned off for this cluster."
+		return ServiceAnswer{End: EndError, Code: "forbidden", Note: msg, Text: msg}
 	}
 	models := s.UsableModelsFor(q.Identity.Username, q.Identity.Cluster)
 	if len(models) == 0 {
-		return ServiceAnswer{Text: "No model of the assistant is ready for this cluster. An admin can enable or configure one in k9w."}
+		const msg = "No model of the assistant is ready for this cluster. An admin can enable or configure one in k9w."
+		return ServiceAnswer{End: EndError, Code: "no_key", Note: msg, Text: msg}
 	}
 	model := q.Model
 	if !slices.Contains(models, model) {
@@ -190,6 +202,9 @@ func (s *Service) serviceTurnOnce(ctx context.Context, q ServiceQuestion, model 
 		case EvText:
 			cur.WriteString(ev.Text)
 		case EvTool:
+			if ev.Tool != nil && q.OnTool != nil {
+				q.OnTool(*ev.Tool)
+			}
 			if ev.Tool == nil || ev.Tool.State == "start" {
 				// What was said before a tool call is thinking aloud.
 				if strings.TrimSpace(cur.String()) != "" {
@@ -225,6 +240,17 @@ func (s *Service) serviceTurnOnce(ctx context.Context, q ServiceQuestion, model 
 		card := *ans.Proposal
 		card.Reason, card.Risk, card.Undo = Redact(card.Reason), Redact(card.Risk), Redact(card.Undo)
 		ans.Proposal = &card
+	}
+	ans.End = done.End
+	ans.Code = done.Code
+	ans.Note = Redact(done.Note)
+	if done.End == EndStopped && ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			ans.End = EndError
+			ans.Code = "timeout"
+		} else {
+			ans.Code = "cancelled"
+		}
 	}
 	if ans.Text == "" {
 		ans.Text = strings.TrimSpace(prev.String())

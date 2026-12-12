@@ -33,7 +33,10 @@ func ProbeError(err error, timeout time.Duration) string {
 	// One answer for every failure before a server answered (ai-9 of assessment
 	// 1): refused, no answer, a name that does not resolve and a failed TLS
 	// handshake look the same, so a probe does not map open ports.
-	unreachable := fmt.Sprintf("network: cannot reach the provider: refused, no answer within %s, the name does not resolve, or it is not a TLS server", timeout)
+	unreachable := "network: cannot reach the provider: refused, no answer in time, the name does not resolve, or it is not a TLS server"
+	if timeout > 0 {
+		unreachable = fmt.Sprintf("network: cannot reach the provider: refused, no answer within %s, the name does not resolve, or it is not a TLS server", timeout)
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return unreachable
 	}

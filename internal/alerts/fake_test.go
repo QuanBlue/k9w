@@ -26,6 +26,7 @@ const (
 )
 
 type sentMessage struct {
+	ID      int64
 	Token   string
 	Chat    int64
 	Text    string
@@ -33,6 +34,16 @@ type sentMessage struct {
 	ReplyTo int64
 	Buttons []button
 	Guarded bool
+}
+
+type editedMessage struct {
+	Token     string
+	Chat      int64
+	MessageID int64
+	Text      string
+	Mode      string
+	Buttons   []button
+	At        time.Time
 }
 
 type deletedMessage struct {
@@ -53,6 +64,7 @@ type fakeTelegram struct {
 	polls     int
 	pollsBy   map[string]int
 	sent      []sentMessage
+	edits     []editedMessage
 	deleted   []deletedMessage
 	callbacks []string
 	commands  [][]tgCommand
@@ -60,6 +72,9 @@ type fakeTelegram struct {
 	// fail maps a method to the description of an error answer; "parse"
 	// refuses only messages with a parse mode.
 	fail map[string]string
+	// onCall, when set, runs under f.mu before standard handling; returning
+	// handled=true sends status/desc/retryAfter instead of the normal reply.
+	onCall func(method, text, mode string, msgID int64, buttons []button) (handled bool, code int, desc string, retryAfter int)
 }
 
 func newFakeTelegram(t *testing.T) *fakeTelegram {
@@ -106,6 +121,20 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": v}) }
+	var reqButtons []button
+	for _, row := range p.Markup.Rows {
+		reqButtons = append(reqButtons, row...)
+	}
+	if f.onCall != nil {
+		if handled, code, desc, retryAfter := f.onCall(method, p.Text, p.Mode, p.MessageID, reqButtons); handled {
+			resp := map[string]any{"ok": false, "error_code": code, "description": desc}
+			if retryAfter > 0 {
+				resp["parameters"] = map[string]any{"retry_after": retryAfter}
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+			return
+		}
+	}
 	refuse := f.fail[method]
 	if refuse == "parse" {
 		refuse = ""
@@ -137,12 +166,21 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		reply(out)
 	case "sendMessage":
 		f.nextID++
-		m := sentMessage{Token: tok, Chat: p.Chat, Text: p.Text, Mode: p.Mode, ReplyTo: p.ReplyTo, Guarded: p.Guarded}
-		for _, row := range p.Markup.Rows {
-			m.Buttons = append(m.Buttons, row...)
-		}
+		m := sentMessage{ID: f.nextID, Token: tok, Chat: p.Chat, Text: p.Text, Mode: p.Mode, ReplyTo: p.ReplyTo, Buttons: reqButtons, Guarded: p.Guarded}
 		f.sent = append(f.sent, m)
 		reply(map[string]any{"message_id": f.nextID, "chat": map[string]any{"id": p.Chat}})
+	case "editMessageText":
+		em := editedMessage{Token: tok, Chat: p.Chat, MessageID: p.MessageID, Text: p.Text, Mode: p.Mode, Buttons: reqButtons, At: time.Now()}
+		f.edits = append(f.edits, em)
+		for i := range f.sent {
+			if f.sent[i].ID == p.MessageID && f.sent[i].Chat == p.Chat {
+				f.sent[i].Text = p.Text
+				f.sent[i].Mode = p.Mode
+				f.sent[i].Buttons = reqButtons
+				break
+			}
+		}
+		reply(map[string]any{"message_id": p.MessageID, "chat": map[string]any{"id": p.Chat}})
 	case "answerCallbackQuery":
 		f.callbacks = append(f.callbacks, p.Text)
 		reply(true)
@@ -173,6 +211,12 @@ func (f *fakeTelegram) messages() []sentMessage {
 	return append([]sentMessage(nil), f.sent...)
 }
 
+func (f *fakeTelegram) editedMessages() []editedMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]editedMessage(nil), f.edits...)
+}
+
 func (f *fakeTelegram) deletedMessages() []deletedMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -197,13 +241,19 @@ type fakeAI struct {
 	forgotten    int
 	forgottenIDs []string
 	answer       Answer
+	askFn        func(ctx context.Context, q Question) Answer
 }
 
-func (a *fakeAI) Ask(_ context.Context, q Question) Answer {
+func (a *fakeAI) Ask(ctx context.Context, q Question) Answer {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.questions = append(a.questions, q)
-	return a.answer
+	fn := a.askFn
+	ans := a.answer
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, q)
+	}
+	return ans
 }
 func aiQuestions(a *fakeAI) int {
 	a.mu.Lock()

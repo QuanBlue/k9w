@@ -653,7 +653,8 @@ never go to the AI model, and go to Telegram only with the second switch `secret
   through Telegram and are readable with the bot token; deleting is best effort (also after a restart
   of k9w). Leave it off where that is not acceptable: the one-time link shows them in the browser only.
 - **Flood limit.** Anyone can write to a bot, so private messages and `/secret` are limited to 20 a
-  minute per Telegram account; more are dropped without an answer.
+  minute per Telegram account; the first message past the limit receives one rate-limit notice, and
+  further excess messages in the same minute are dropped.
 - **Account security notices ([ADR 0025](decisions/0025-account-security-notices.md)).** Enabled by
   default for every paired account, independent of any cluster's alerts switch and independent of
   whether the account keeps TOTP (removing TOTP while keeping a passkey does not stop notices).

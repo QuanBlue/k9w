@@ -292,7 +292,7 @@ func TestGroupSecretRefusalButtonAndMultiClusterPicker(t *testing.T) {
 	// Bad /secret syntax -> usage.
 	for _, bad := range []string{"/secret", "/secret badref", "/secret default/a/b", "/secret unknown default/s", "/secret default badref", "/secret a b c"} {
 		e.deliver(t, update(groupID, 700, bad))
-		if !strings.Contains(last(t, e).Text, "Usage:") {
+		if !strings.Contains(last(t, e).Text, "<b>Usage</b>") {
 			t.Fatalf("bad %q: %s", bad, last(t, e).Text)
 		}
 	}
@@ -461,13 +461,13 @@ func TestPrivateOTPWindowSecretsAndAssistant(t *testing.T) {
 
 	// Different person (bob) using alice's /start v_<id> is refused.
 	e.deliver(t, privateUpdate(800, "/start "+payload))
-	if !strings.Contains(last(t, e).Text, "invalid, expired, or belongs to a different person or bot") {
+	if !strings.Contains(last(t, e).Text, "Secret request invalid or expired") {
 		t.Fatalf("bob using alice payload: %s", last(t, e).Text)
 	}
 
 	// Same person (alice) using payload on a DIFFERENT bot (testToken2) is refused.
 	e.deliverClusters(t, "other", []string{"other"}, privateUpdate(700, "/start "+payload))
-	if !strings.Contains(last(t, e).Text, "invalid, expired, or belongs to a different person or bot") {
+	if !strings.Contains(last(t, e).Text, "Secret request invalid or expired") {
 		t.Fatalf("wrong bot payload: %s", last(t, e).Text)
 	}
 
@@ -487,20 +487,20 @@ func TestPrivateOTPWindowSecretsAndAssistant(t *testing.T) {
 
 	// Alice sends /start v_<id> -> asks for 6-digit OTP and stores pending request.
 	e.deliver(t, privateUpdate(700, "/start "+payload))
-	if !strings.Contains(last(t, e).Text, "6-digit") {
+	if !strings.Contains(last(t, e).Text, "Send your k9w authenticator code") || !strings.Contains(last(t, e).Text, "6 digits (TOTP)") || !strings.Contains(last(t, e).Text, "Secret: <code>app/db-pass</code> · cluster <code>default</code>") {
 		t.Fatalf("expected OTP prompt: %s", last(t, e).Text)
 	}
 
 	// Free text before OTP -> locked prompt.
 	e.deliver(t, privateUpdate(700, "list pods"))
-	if !strings.Contains(last(t, e).Text, "private session is locked") {
+	if !strings.Contains(last(t, e).Text, "Private session locked") {
 		t.Fatalf("locked free text: %s", last(t, e).Text)
 	}
 
 	// 5 wrong OTPs lock for 15 minutes; OTP message is deleted; OTP never logged.
 	for i := range 5 {
 		e.deliver(t, privateUpdate(700, "999999"))
-		if i < 4 && !strings.Contains(last(t, e).Text, "Wrong or already-used") {
+		if i < 4 && !strings.Contains(last(t, e).Text, "Wrong authenticator code") {
 			t.Fatalf("wrong otp %d: %s", i, last(t, e).Text)
 		}
 	}
@@ -546,7 +546,7 @@ func TestPrivateOTPWindowSecretsAndAssistant(t *testing.T) {
 	// Inside window: /help shows unlocked; /secret immediately sends link; window expiry does NOT slide!
 	e.clock.add(10 * time.Minute)
 	e.deliver(t, privateUpdate(700, "/help"))
-	if !strings.Contains(last(t, e).Text, "Unlocked for") {
+	if !strings.Contains(last(t, e).Text, "Unlocked ·") {
 		t.Fatalf("unlocked /help: %s", last(t, e).Text)
 	}
 	e.deliver(t, privateUpdate(700, "/secret app/other-secret"))
@@ -570,7 +570,7 @@ func TestPrivateOTPWindowSecretsAndAssistant(t *testing.T) {
 	e.ai.questions = nil
 	e.ai.answer = Answer{Conv: "priv-conv-1", Text: "Your pods look healthy.", Tools: []string{"list"}, RefusedSecret: &SecretRef{Namespace: "app", Name: "db"}}
 	e.deliverClusters(t, primaryID, []string{primaryID, "prod"}, privateUpdate(700, "why is api slow?"))
-	if !strings.Contains(last(t, e).Text, "multiple clusters") {
+	if !strings.Contains(last(t, e).Text, "Name the cluster first") {
 		t.Fatalf("expected multi-cluster disambiguation: %s", last(t, e).Text)
 	}
 	e.deliverClusters(t, primaryID, []string{primaryID, "prod"}, privateUpdate(700, "prod why is api slow?"))
@@ -614,7 +614,7 @@ func TestPrivateOTPWindowSecretsAndAssistant(t *testing.T) {
 
 	// Replayed OTP fails.
 	e.deliver(t, privateUpdate(700, "123456"))
-	if !strings.Contains(last(t, e).Text, "Wrong or already-used") {
+	if !strings.Contains(last(t, e).Text, "Wrong authenticator code") {
 		t.Fatalf("replayed OTP: %s", last(t, e).Text)
 	}
 
@@ -655,7 +655,7 @@ func TestPrivateOTPWindowSecretsAndAssistant(t *testing.T) {
 	fa.validOTP["alice"] = "234567"
 	fa.mu.Unlock()
 	e.deliver(t, privateUpdate(700, "234567"))
-	if !strings.Contains(last(t, e).Text, "Your private window is open for 30 minutes") {
+	if !strings.Contains(last(t, e).Text, "Private window open for 30 min") {
 		t.Fatalf("plain unlock: %s", last(t, e).Text)
 	}
 	// /unpair removes pairing and ends window.
@@ -743,7 +743,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 
 	// Private /secret bad syntax, PrivateSecrets turned off between request and link.
 	e.deliver(t, privateUpdate(700, "/secret bad"))
-	if !strings.Contains(last(t, e).Text, "Usage:") {
+	if !strings.Contains(last(t, e).Text, "<b>Usage</b>") {
 		t.Fatalf("private bad /secret: %s", last(t, e).Text)
 	}
 	enablePrivateSecrets(t, e, primaryID, false)
@@ -1071,14 +1071,17 @@ func TestDirectLimiter(t *testing.T) {
 	e.linkGroup(t)
 	now := e.s.now()
 	for range directPerMinute {
-		if !e.s.direct.allow(900, now) {
+		if ok, _ := e.s.direct.allow(900, now); !ok {
 			t.Fatal("refused below the limit")
 		}
 	}
-	if e.s.direct.allow(900, now) || !e.s.direct.allow(901, now) {
-		t.Fatal("the limit must hold per account")
+	ok900, first900 := e.s.direct.allow(900, now)
+	ok900Again, first900Again := e.s.direct.allow(900, now)
+	ok901, _ := e.s.direct.allow(901, now)
+	if ok900 || !first900 || ok900Again || first900Again || !ok901 {
+		t.Fatalf("the limit must hold per account and warn once: ok900=%v first=%v again=%v/%v ok901=%v", ok900, first900, ok900Again, first900Again, ok901)
 	}
-	if !e.s.direct.allow(900, now.Add(time.Minute)) {
+	if ok, _ := e.s.direct.allow(900, now.Add(time.Minute)); !ok {
 		t.Fatal("the limit must end after a minute")
 	}
 }
@@ -1087,13 +1090,25 @@ func TestFloodIsDropped(t *testing.T) {
 	e, _ := newBotPrivateEnv(t, nil)
 	e.linkGroup(t)
 	for range directPerMinute {
-		e.s.direct.allow(900, e.s.now())
+		_, _ = e.s.direct.allow(900, e.s.now())
 	}
 	before := len(e.tg.messages())
+	// First excess message receives one rate-limit notice; further flood messages in the same minute are dropped.
 	e.deliver(t, privateUpdate(900, "hello"))
+	e.deliver(t, privateUpdate(900, "hello again"))
 	e.deliver(t, update(groupID, 900, "/secret dms4/dms-secret"))
-	if n := len(e.tg.messages()); n != before {
-		t.Fatalf("a flood was answered: %d messages", n-before)
+	if n := len(e.tg.messages()); n != before+1 || !strings.Contains(last(t, e).Text, "Rate limit reached") {
+		t.Fatalf("expected exactly one rate-limit notice, got %d messages: %+v", n-before, e.tg.messages()[before:])
+	}
+	// Group /secret also sends one rate-limit notice on first excess.
+	for range directPerMinute {
+		_, _ = e.s.direct.allow(901, e.s.now())
+	}
+	before2 := len(e.tg.messages())
+	e.deliver(t, update(groupID, 901, "/secret dms4/dms-secret"))
+	e.deliver(t, update(groupID, 901, "/secret dms4/dms-secret"))
+	if n := len(e.tg.messages()); n != before2+1 || !strings.Contains(last(t, e).Text, "Rate limit reached") {
+		t.Fatalf("expected one group /secret rate-limit notice, got %d", n-before2)
 	}
 }
 

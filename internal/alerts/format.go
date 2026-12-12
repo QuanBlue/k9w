@@ -43,9 +43,11 @@ const (
 var (
 	boldRE       = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
 	strikeRE     = regexp.MustCompile(`~~([^~\n<>]+)~~`)
+	code2RE      = regexp.MustCompile("``([^`\n]+)``")
 	codeRE       = regexp.MustCompile("`([^`\n]+)`")
 	headingRE    = regexp.MustCompile(`^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$`)
 	bulletRE     = regexp.MustCompile(`^([ \t]*)(?:[-*+]|•)[ \t]+(.+)$`)
+	orderedRE    = regexp.MustCompile(`^([ \t]*)(\d+\.)[ \t]+(.+)$`)
 	quoteRE      = regexp.MustCompile(`^[ \t]*>[ \t]?(.*)$`)
 	ruleRE       = regexp.MustCompile(`^[ \t]*(?:[-*_][ \t]*){3,}$`)
 	detailCodeRE = regexp.MustCompile(`(\s*\()?(\b\d+(?:%| restarts?\b)|count=\d+\b)(\))?`)
@@ -70,6 +72,28 @@ func clipRunes(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n]) + "…"
+}
+
+// clipUnits cuts s to at most budget UTF-16 code units (Telegram's limit unit).
+func clipUnits(s string, budget int) string {
+	if budget <= 0 {
+		return ""
+	}
+	if units(s) <= budget {
+		return s
+	}
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		rl := utf16.RuneLen(r)
+		if n+rl+1 > budget {
+			break
+		}
+		b.WriteRune(r)
+		n += rl
+	}
+	b.WriteRune('…')
+	return b.String()
 }
 
 type lineKind uint8
@@ -138,6 +162,13 @@ func lines(md string) []mdLine {
 				pfx = "  • "
 			}
 			raw = append(raw, mdLine{kind: lineBullet, text: m[2], prefix: pfx})
+		case orderedRE.MatchString(l):
+			m := orderedRE.FindStringSubmatch(l)
+			pfx := m[2] + " "
+			if len(m[1]) >= 2 || strings.Contains(m[1], "\t") {
+				pfx = "  " + pfx
+			}
+			raw = append(raw, mdLine{kind: lineBullet, text: m[3], prefix: pfx})
 		default:
 			raw = append(raw, mdLine{kind: lineText, text: l})
 		}
@@ -248,14 +279,30 @@ func replaceItalic(s string) string {
 	return b.String()
 }
 
+// extractCodeSpans turns balanced double- and single-backtick inline code spans
+// into placeholders and strips any leftover unbalanced backticks so broken
+// formatting never shows stray raw backtick characters in Telegram.
+func extractCodeSpans(s string) (string, []string) {
+	var spans []string
+	take := func(inner string) string {
+		spans = append(spans, "<code>"+inner+"</code>")
+		return fmt.Sprintf("\x00%d\x00", len(spans)-1)
+	}
+	s = code2RE.ReplaceAllStringFunc(s, func(m string) string {
+		return take(m[2 : len(m)-2])
+	})
+	s = codeRE.ReplaceAllStringFunc(s, func(m string) string {
+		return take(m[1 : len(m)-1])
+	})
+	s = strings.ReplaceAll(s, "`", "")
+	return s, spans
+}
+
 func inline(s string) string {
 	s = escape(s)
 	// Code spans first, so that ** and * inside one stay as written.
 	var spans []string
-	s = codeRE.ReplaceAllStringFunc(s, func(m string) string {
-		spans = append(spans, "<code>"+m[1:len(m)-1]+"</code>")
-		return fmt.Sprintf("\x00%d\x00", len(spans)-1)
-	})
+	s, spans = extractCodeSpans(s)
 	s = boldRE.ReplaceAllString(s, "<b>$1</b>")
 	s = strikeRE.ReplaceAllString(s, "<s>$1</s>")
 	s = replaceItalic(s)
@@ -268,12 +315,7 @@ func inline(s string) string {
 // renderHeading renders a Markdown heading as bold, keeping inline code spans
 // outside <b> so tags never nest inside <code>.
 func renderHeading(text string) string {
-	s := escape(strings.TrimSpace(text))
-	var spans []string
-	s = codeRE.ReplaceAllStringFunc(s, func(m string) string {
-		spans = append(spans, "<code>"+m[1:len(m)-1]+"</code>")
-		return fmt.Sprintf("\x00%d\x00", len(spans)-1)
-	})
+	s, spans := extractCodeSpans(escape(strings.TrimSpace(text)))
 	s = boldRE.ReplaceAllString(s, "$1")
 	var b strings.Builder
 	wrapBold := func(part string) {
@@ -589,8 +631,8 @@ func formatUsage(linkedClusters []string) string {
 }
 
 func formatLinked(cluster, displayName string) string {
-	return "✅ <b>Group linked to k9w</b>\n\n" +
-		"This group is now linked to cluster <code>" + escape(cluster) + "</code>. Its alerts arrive here.\n\n" +
+	return "✅ <b>Group linked to k9w</b>\n" +
+		"Cluster: <code>" + escape(cluster) + "</code> · alerts arrive here.\n\n" +
 		formatUsage([]string{cluster}) +
 		formatFooter("Read-only", cluster, displayName)
 }
@@ -606,26 +648,26 @@ func formatHelp(linkedClusters []string) string {
 }
 
 func formatRateLimited(why string) string {
-	return "⏳ <b>Rate limit reached</b>\n\n" + escape(why)
+	return "⏳ <b>Rate limit reached</b>\n" + escape(why)
 }
 
 func formatPairSteps() string {
-	return "🔐 <b>Pair your Telegram account with k9w</b>\n\n" +
-		"This Telegram account is not paired with k9w yet.\n\n" +
-		"1. Sign in to k9w and open <b>Telegram</b> from the top bar (or run <code>:telegram</code>).\n" +
+	return "🔐 <b>Pair your Telegram account with k9w</b>\n" +
+		"This Telegram account is not paired yet.\n\n" +
+		"1. Open <b>Telegram</b> in k9w (<code>:telegram</code>).\n" +
 		"2. Generate a one-time pairing code.\n" +
-		"3. Send <code>/pair &lt;code&gt;</code> here in this private chat.\n" +
-		"4. Return to k9w, verify your Telegram name and ID, and confirm."
+		"3. Send <code>/pair &lt;code&gt;</code> here.\n" +
+		"4. Return to k9w, check your Telegram name and ID, and confirm."
 }
 
 func formatPrivateHelp(username string, clusters []string, unlocked bool, minsLeft int) string {
 	var b strings.Builder
-	b.WriteString("🤖 <b>k9w private chat</b>\n\n")
+	b.WriteString("🤖 <b>k9w private chat</b>\n")
 	b.WriteString("👤 Account: <code>" + escape(username) + "</code>\n")
 	if unlocked {
-		fmt.Fprintf(&b, "🔓 Unlocked for %d more minutes\n\n", max(minsLeft, 1))
+		fmt.Fprintf(&b, "🔓 Unlocked · %d min left\n\n", max(minsLeft, 1))
 	} else {
-		b.WriteString("🔒 Locked. Send the 6-digit code of your authenticator app to unlock it for 30 minutes.\n\n")
+		b.WriteString("🔒 Locked · send your 6-digit authenticator code (30 min window).\n\n")
 	}
 	cluster := ""
 	if n := len(clusters); n > 1 {
@@ -635,7 +677,7 @@ func formatPrivateHelp(username string, clusters []string, unlocked bool, minsLe
 		"<code>" + escape(cluster) + "why does pod api-1 keep restarting?</code>\n\n" +
 		"🛠 <b>Change something</b>\n" +
 		"<code>" + escape(cluster) + "scale deployment api to 3 replicas</code>\n" +
-		"You get the diff; nothing changes until you approve it in k9w.\n\n" +
+		"You get the diff; approve it in k9w.\n\n" +
 		"🔑 <b>See a Secret</b>\n" +
 		"<code>/secret " + escape(cluster) + "my-namespace/my-secret</code>\n\n" +
 		"⌨️ <b>Commands</b>\n" +

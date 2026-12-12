@@ -73,7 +73,7 @@ func TestAppFullCoverage(t *testing.T) {
 		t.Fatal("no link code")
 	}
 	tg.say("/link " + code)
-	tg.waitFor(t, "now linked")
+	tg.waitFor(t, "Group linked to k9w")
 	select {
 	case <-vols.acquired:
 	case <-time.After(3 * time.Second):

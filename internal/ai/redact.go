@@ -19,7 +19,7 @@ var (
 	rePEMFull  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	rePEMStart = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[A-Za-z0-9+/=\s:,.\-]*`)
 	reJWT      = regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]*`)
-	reAuthzHdr = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+)[^\s"']+`)
+	reAuthzHdr = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+)[^\s"'` + "`" + `]+`)
 	reBearer   = regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=\-]{16,}`)
 	reAWSKeyID = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
 	reTokens   = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{16,}|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[A-Za-z0-9_\-]{35}|sk-[A-Za-z0-9_\-]{20,})`)
@@ -84,7 +84,7 @@ func redactKeyValues(s string) string {
 			continue
 		}
 		b.WriteString(s[last:m[1]])
-		if q := val[0]; (q == '"' || q == '\'') && len(val) >= 2 && val[len(val)-1] == q {
+		if q := val[0]; (q == '"' || q == '\'' || q == '`') && len(val) >= 2 && val[len(val)-1] == q {
 			b.WriteByte(q)
 			b.WriteString(Redacted)
 			b.WriteByte(q)
@@ -109,7 +109,7 @@ func valueAt(s string, i int) int {
 		return i
 	}
 	lim := min(len(s), i+maxValueScan)
-	if q := s[i]; q == '"' || q == '\'' {
+	if q := s[i]; q == '"' || q == '\'' || q == '`' {
 		for j := i + 1; j < lim && s[j] != '\n'; j++ {
 			if s[j] == q {
 				return j + 1
@@ -119,7 +119,7 @@ func valueAt(s string, i int) int {
 		i++
 	}
 	j := i
-	for j < lim && strings.IndexByte(" \t\r\n,;\"'}][&", s[j]) < 0 {
+	for j < lim && strings.IndexByte(" \t\r\n,;\"'}][&`", s[j]) < 0 {
 		j++
 	}
 	return j
@@ -194,7 +194,7 @@ func looksSecretKey(name string) bool {
 			return false
 		}
 	}
-	if strings.Contains(k, "tokenreview") {
+	if strings.Contains(k, "tokenreview") || k == "imagepullsecrets" || k == "imagepullsecret" {
 		return false
 	}
 	// "author", "authors" are not "auth"; "authorization" still is.
@@ -236,9 +236,9 @@ func dropAuthor(k string) string {
 // reference or an auth scheme word.
 func isSecretValue(val string) bool {
 	v := strings.TrimSpace(val)
-	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'' || v[0] == '`') && v[len(v)-1] == v[0] {
 		v = strings.TrimSpace(v[1 : len(v)-1])
-	} else if v != "" && (v[0] == '"' || v[0] == '\'') {
+	} else if v != "" && (v[0] == '"' || v[0] == '\'' || v[0] == '`') {
 		v = v[1:]
 	}
 	switch strings.ToLower(v) {
@@ -247,7 +247,7 @@ func isSecretValue(val string) bool {
 		return false
 	}
 	lv := strings.ToLower(v)
-	for _, p := range []string{"<", "{{", "$(", "${", "secretkeyref", "valuefrom", "configmapkeyref", "[redacted]"} {
+	for _, p := range []string{"<", "{{", "$(", "${", "secretkeyref", "valuefrom", "configmapkeyref", "[redacted]", "/secret "} {
 		if strings.HasPrefix(lv, p) {
 			return false
 		}

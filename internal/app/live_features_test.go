@@ -248,9 +248,10 @@ func newTGButtonStub(t *testing.T) *tgButtonStub {
 			return
 		}
 		var p struct {
-			Offset int64  `json:"offset"`
-			Text   string `json:"text"`
-			Markup struct {
+			Offset    int64  `json:"offset"`
+			MessageID int    `json:"message_id"`
+			Text      string `json:"text"`
+			Markup    struct {
 				Rows [][]tgButton `json:"inline_keyboard"`
 			} `json:"reply_markup"`
 		}
@@ -279,6 +280,15 @@ func newTGButtonStub(t *testing.T) *tgButtonStub {
 			}
 			s.sent = append(s.sent, msg)
 			result = map[string]any{"message_id": len(s.sent)}
+		case "editMessageText":
+			msg := tgSentMsg{Text: p.Text}
+			for _, row := range p.Markup.Rows {
+				msg.Buttons = append(msg.Buttons, row...)
+			}
+			if p.MessageID >= 1 && p.MessageID <= len(s.sent) {
+				s.sent[p.MessageID-1] = msg
+			}
+			result = map[string]any{"message_id": p.MessageID}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
 	}))
@@ -368,7 +378,7 @@ func TestLiveFeatureAIOffTelegramGroupAndAlerts(t *testing.T) {
 		t.Fatal("missing link code")
 	}
 	tg.say("/link " + code)
-	tg.waitMsg(t, "now linked")
+	tg.waitMsg(t, "Group linked to k9w")
 
 	if v := root.do(http.MethodGet, defaultAlertsPath, "").json(); v["ai"] != true {
 		t.Fatalf("alerts view ai before off = %v, want true", v["ai"])

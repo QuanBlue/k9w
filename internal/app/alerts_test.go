@@ -62,8 +62,9 @@ func newTGStub(t *testing.T) *tgStub {
 			return
 		}
 		var p struct {
-			Offset int64  `json:"offset"`
-			Text   string `json:"text"`
+			Offset    int64  `json:"offset"`
+			MessageID int    `json:"message_id"`
+			Text      string `json:"text"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&p)
 		if method == "getUpdates" {
@@ -86,6 +87,11 @@ func newTGStub(t *testing.T) *tgStub {
 		case "sendMessage":
 			s.sent = append(s.sent, p.Text)
 			result = map[string]any{"message_id": len(s.sent)}
+		case "editMessageText":
+			if p.MessageID >= 1 && p.MessageID <= len(s.sent) {
+				s.sent[p.MessageID-1] = p.Text
+			}
+			result = map[string]any{"message_id": p.MessageID}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
 	}))
@@ -221,7 +227,7 @@ func TestAlertsConsoleAndGroupChat(t *testing.T) {
 		t.Fatalf("code %d %s", r.status, r.body)
 	}
 	tg.say("/link " + code)
-	tg.waitFor(t, "now linked")
+	tg.waitFor(t, "Group linked to k9w")
 	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), 204, "")
 	tg.waitFor(t, "test message")
 
@@ -331,7 +337,7 @@ func TestAlertsPerClusterPermissions(t *testing.T) {
 		t.Fatal("missing prod link code")
 	}
 	tg.sayOn(botToken2, -200, "/link "+code)
-	tg.waitFor(t, "cluster <code>prod</code>")
+	tg.waitFor(t, "Cluster: <code>prod</code>")
 
 	// Pat (cluster-admin of prod ONLY):
 	// 1) Overview shows ONLY prod, with superAdmin=false.
@@ -432,7 +438,7 @@ func TestSuspectedAttackReachesTheGroup(t *testing.T) {
 	eve.enroll("eve")
 	code, _ := root.post(defaultAlertsPath+"/link-code", `{}`).json()["code"].(string)
 	tg.say("/link " + code)
-	tg.waitFor(t, "now linked")
+	tg.waitFor(t, "Group linked to k9w")
 
 	overreach := func() {
 		t.Helper()
@@ -537,7 +543,7 @@ func TestAlertsSwitchAndTokenFromTheConsole(t *testing.T) {
 		t.Fatal("no code")
 	}
 	tg.say("/link " + code)
-	tg.waitFor(t, "now linked")
+	tg.waitFor(t, "Group linked to k9w")
 	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), 204, "")
 
 	// Changes need a recent step-up.
@@ -638,7 +644,7 @@ func TestAlertsTokensDirLocksRemoteClusterAndDrivesPolling(t *testing.T) {
 		t.Fatal("missing prod link code")
 	}
 	tg.sayOn(botToken2, -201, "/link "+code)
-	tg.waitFor(t, "cluster <code>prod</code>")
+	tg.waitFor(t, "Cluster: <code>prod</code>")
 }
 
 // Regression test: when protection is off (local mode, where protect.HiddenIn
@@ -680,7 +686,7 @@ func TestAlertsWatchWithProtectionOffDeliversPodFinding(t *testing.T) {
 		t.Fatal("no link code")
 	}
 	tg.say("/link " + code)
-	tg.waitFor(t, "now linked")
+	tg.waitFor(t, "Group linked to k9w")
 	// Wait until the first check records the open CrashLoopBackOff finding (running
 	// the Hidden callback when protection is off), then advance the fake clock past
 	// the grouping window so the alert is delivered.
@@ -746,7 +752,7 @@ func TestAlertsTestTokenRoute(t *testing.T) {
 		t.Fatal("missing prod link code")
 	}
 	tg.sayOn(botToken, -202, "/link "+code)
-	tg.waitFor(t, "cluster <code>prod</code>")
+	tg.waitFor(t, "Cluster: <code>prod</code>")
 
 	// Valid candidate token succeeds on a cluster whose alerts are off, and does not need fresh step-up.
 	e.clock.Advance(3 * time.Minute)

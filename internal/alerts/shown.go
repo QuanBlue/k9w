@@ -100,7 +100,7 @@ func (s *Service) sendSecretValues(ctx context.Context, c *client, tokHash strin
 	if err != nil {
 		var rr *RevealRefused
 		if errors.As(err, &rr) {
-			s.reply(ctx, c, chatID, replyTo, prefix+"⚠️ k9w did not show this Secret: "+escape(rr.Reason))
+			s.reply(ctx, c, chatID, replyTo, prefix+"⚠️ <b>Could not show Secret</b>\n"+escape(rr.Reason))
 			return true
 		}
 		s.log.Warn("alerts: cannot read a Secret for a private chat", "cluster", t.Cluster, "err", err)
@@ -188,7 +188,7 @@ func (s *Service) deleteShown(ctx context.Context, c *client, m shownMessage) {
 			// The person deleted it already, or Telegram refuses for good.
 			if !strings.Contains(ae.Desc, "not found") {
 				s.log.Warn("alerts: Telegram refused to delete a message with Secret values", "err", err)
-				s.reply(ctx, c, m.Chat, m.Message, "⚠️ I could not delete this message: please delete it yourself.")
+				s.reply(ctx, c, m.Chat, m.Message, "⚠️ <b>Delete this message</b>\nI could not delete it automatically. Please delete it yourself.")
 			}
 			break
 		}

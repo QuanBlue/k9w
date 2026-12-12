@@ -1407,7 +1407,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 
 	// Wrong /link code from already-linked group.
 	e.deliver(t, update(groupID, 1, "/link BADCODE"))
-	if m := last(t, e); !strings.Contains(m.Text, "not valid") {
+	if m := last(t, e); !strings.Contains(m.Text, "Invalid link code") {
 		t.Fatalf("wrong code in linked group: %+v", m)
 	}
 
@@ -1558,12 +1558,12 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		t.Fatal("answered without bot token")
 	}
 
-	// 3) Empty answer -> fallback text with footer, empty Conv -> skips thread save.
+	// 3) Empty answer -> explicit error note with footer, empty Conv -> skips thread save.
 	eA3 := newEnv(t, nil)
 	eA3.linkGroup(t)
 	eA3.ai.answer = Answer{Conv: "", Text: "   "}
 	eA3.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
-	wantEmpty := "ℹ️ I have no answer to that.\n\n<i>k9w AI · default</i>"
+	wantEmpty := "⚠️ <b>Could not answer</b>\n\nThe assistant returned an empty response. Try again.\n\n<i>k9w AI · default</i>"
 	if m := last(t, eA3); m.Text != wantEmpty {
 		t.Fatalf("empty answer fallback: %+v", m)
 	}

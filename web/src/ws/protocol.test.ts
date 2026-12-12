@@ -67,6 +67,43 @@ describe("parseFrame", () => {
       ],
     });
     expect(parseFrame('{"id":"5","t":"ai","ev":"done"}')).toEqual({ id: "5", t: "ai", ev: "done" });
+    expect(parseFrame('{"id":"6","t":"debugStatus","text":"pulling image busybox:1.36"}')).toEqual({
+      id: "6",
+      t: "debugStatus",
+      text: "pulling image busybox:1.36",
+    });
+    expect(parseFrame('{"id":"6","t":"debugReady","pod":"web-0","container":"debugger-ab12c","ns":"default"}')).toEqual({
+      id: "6",
+      t: "debugReady",
+      pod: "web-0",
+      container: "debugger-ab12c",
+      ns: "default",
+    });
+    for (const cleanup of ["deleted", "kept", "failed", "ephemeral"] as const) {
+      expect(parseFrame(`{"id":"6","t":"exit","code":0,"cleanup":"${cleanup}"}`)).toEqual({
+        id: "6",
+        t: "exit",
+        code: 0,
+        cleanup,
+      });
+      expect(parseFrame(`{"id":"6","t":"err","code":500,"reason":"pull_failed","message":"ErrImagePull","cleanup":"${cleanup}"}`)).toEqual({
+        id: "6",
+        t: "err",
+        code: 500,
+        reason: "pull_failed",
+        message: "ErrImagePull",
+        cleanup,
+      });
+    }
+    // Unknown cleanup value is ignored rather than failing the frame.
+    expect(parseFrame('{"id":"6","t":"exit","code":0,"cleanup":"bogus"}')).toEqual({ id: "6", t: "exit", code: 0 });
+    expect(parseFrame('{"id":"6","t":"err","code":403,"reason":"rbac","message":"no","cleanup":"bogus"}')).toEqual({
+      id: "6",
+      t: "err",
+      code: 403,
+      reason: "rbac",
+      message: "no",
+    });
   });
   it("ignores junk", () => {
     expect(parseFrame("nope")).toBeNull();
@@ -76,6 +113,10 @@ describe("parseFrame", () => {
     expect(parseFrame('{"id":"1","t":"rows"}')).toBeNull();
     expect(parseFrame('{"id":"1","t":"log"}')).toBeNull();
     expect(parseFrame('{"id":"1","t":"ai"}')).toBeNull();
+    expect(parseFrame('{"id":"1","t":"debugStatus"}')).toBeNull();
+    expect(parseFrame('{"id":"1","t":"debugStatus","text":123}')).toBeNull();
+    expect(parseFrame('{"id":"1","t":"debugReady","pod":"p"}')).toBeNull();
+    expect(parseFrame('{"id":"1","t":"debugReady","pod":"p","container":"c"}')).toBeNull();
     expect(parseFrame('{"id":"1","t":"other"}')).toBeNull();
   });
 });

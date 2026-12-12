@@ -21,6 +21,16 @@ export const featuresFor = (id: string): Features | undefined => latestFeatures(
  * The command bar, the help and the guide all read them here, so they never disagree. */
 export const featuresOf = (me: Me): Features => featuresFor(me.clusterId ?? DEFAULT_CLUSTER) ?? me.features;
 
+export type DebugProfile = "general" | "baseline" | "restricted" | "netadmin" | "sysadmin";
+
+export interface DebugFeatures {
+  enabled: boolean;
+  node: boolean;
+  images: string[];
+  customImages: boolean;
+  profiles: DebugProfile[];
+}
+
 export interface Features {
   readOnly: boolean;
   exec: boolean;
@@ -32,6 +42,8 @@ export interface Features {
   ai?: boolean;
   /** Object changes are recorded (the Change history view). Absent: off. */
   history?: boolean;
+  /** Debug containers (ephemeral, copy pod, node; ADR 0027). Absent on older servers: all off. */
+  debug?: DebugFeatures;
 }
 
 export interface Me {

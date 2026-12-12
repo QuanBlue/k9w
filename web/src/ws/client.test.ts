@@ -638,4 +638,63 @@ describe("WsClient: less common turns", () => {
     expect(subGot).toEqual([]);
     expect(streamGot).toEqual([]);
   });
+
+  it("opens a debug stream, delivers debugStatus/debugReady/binary/exit frames, and resizes", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const frames: unknown[] = [];
+    const out: string[] = [];
+    const h = c.openStream(
+      {
+        op: "debug",
+        mode: "ephemeral",
+        ns: "default",
+        pod: "web-0",
+        image: "busybox:1.36",
+        profile: "general",
+        target: "app",
+        command: ["sh"],
+        cols: 80,
+        rows: 24,
+      },
+      {
+        onFrame: (f) => frames.push(f),
+        onData: (b) => out.push(new TextDecoder().decode(b)),
+        onReconnect: () => null,
+      },
+    );
+    expect(ws.sent[0]).toEqual({
+      op: "debug",
+      id: h.id,
+      mode: "ephemeral",
+      ns: "default",
+      pod: "web-0",
+      image: "busybox:1.36",
+      profile: "general",
+      target: "app",
+      command: ["sh"],
+      cols: 80,
+      rows: 24,
+    });
+    ws.recv({ id: h.id, t: "debugStatus", text: "pulling image busybox:1.36" });
+    ws.recv({ id: h.id, t: "debugReady", pod: "web-0", container: "debugger-ab12c", ns: "default" });
+    ws.recvBinary(encodeBinary(h.id, "# "));
+    h.sendData("id\r");
+    h.resize(120, 40);
+    expect(ws.sent.at(-1)).toEqual({ op: "resize", id: h.id, cols: 120, rows: 40 });
+    ws.recv({ id: h.id, t: "exit", code: 0, cleanup: "ephemeral" });
+    expect(frames).toEqual([
+      { id: h.id, t: "debugStatus", text: "pulling image busybox:1.36" },
+      { id: h.id, t: "debugReady", pod: "web-0", container: "debugger-ab12c", ns: "default" },
+      { id: h.id, t: "exit", code: 0, cleanup: "ephemeral" },
+    ]);
+    expect(out).toEqual(["# "]);
+    expect(decodeBinary(ws.bin[0]!)).toMatchObject({ id: h.id });
+    // After exit the stream is removed; closing sends nothing further.
+    const sentBeforeClose = ws.sent.length;
+    h.close();
+    expect(ws.sent.length).toBe(sentBeforeClose);
+  });
 });

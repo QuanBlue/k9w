@@ -16,6 +16,7 @@
 - [Keybindings](Keybindings)
 - [Debug Containers](Debug-Containers)
 - [AI Assistant](AI-Assistant)
+- [Chat Alerts Setup](Chat-Alerts-Setup)
 
 **Operate**
 

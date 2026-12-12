@@ -1,0 +1,395 @@
+package alerts
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/clusters"
+)
+
+// ErrConfigFromFile: the deployment gives this cluster's alert target
+// configuration, so the console cannot change or remove it.
+var ErrConfigFromFile = errors.New("alerts: the alert target configuration comes from a file of the deployment")
+
+const (
+	maxAlertsConfigFileBytes = 256 << 10
+	tgTitleRetryInterval     = 5 * time.Minute
+)
+
+type alertsFileDoc struct {
+	Telegram   *tgFileSection `json:"telegram,omitempty"`
+	Mattermost *mmFileSection `json:"mattermost,omitempty"`
+}
+
+type tgFileSection struct {
+	Clusters map[string]tgFileClusterDoc `json:"clusters,omitempty"`
+}
+
+type tgFileClusterDoc struct {
+	ChatID *int64 `json:"chatId,omitempty"`
+}
+
+type mmFileSection struct {
+	Clusters map[string]mmFileClusterDoc `json:"clusters,omitempty"`
+}
+
+type mmFileClusterDoc struct {
+	APIURL    string `json:"apiUrl,omitempty"`
+	WSURL     string `json:"wsUrl,omitempty"`
+	ChannelID string `json:"channelId,omitempty"`
+	Delivery  string `json:"delivery,omitempty"`
+}
+
+type tgFileCluster struct {
+	valid  bool
+	chatID int64
+	err    string
+}
+
+type mmFileCluster struct {
+	valid     bool
+	apiURL    string
+	wsURL     string
+	channelID string
+	delivery  string
+	err       string
+}
+
+type tgTitleEntry struct {
+	title   string
+	triedAt time.Time
+}
+
+func readAlertsConfigBytes(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxAlertsConfigFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxAlertsConfigFileBytes {
+		return nil, errors.New("config file exceeds 256 KiB")
+	}
+	return b, nil
+}
+
+func validateMMFileDelivery(raw string) (string, error) {
+	d := strings.TrimSpace(raw)
+	switch d {
+	case "", ChannelTelegram, ChannelMattermost, ChannelBoth:
+		return d, nil
+	default:
+		return "", invalidf("delivery must be empty, telegram, mattermost or both")
+	}
+}
+
+func trimMMInvalid(err error) string {
+	return strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
+}
+
+// alertsFileSnapshot loads and caches the unified deployment alerts config file
+// (Options.ConfigFile). It re-reads whenever the file content changes on disk,
+// mirroring how TokensDir / MMTokensDir pick up rotated files without a restart.
+// Errors and invalid entries are logged once per content change (never tokens),
+// and k9w always continues running.
+func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmFileCluster, int64) {
+	if s.o.ConfigFile == "" {
+		return nil, nil, 0
+	}
+	s.cfgFileMu.Lock()
+	defer s.cfgFileMu.Unlock()
+
+	raw, err := readAlertsConfigBytes(s.o.ConfigFile)
+	if err != nil {
+		errKey := err.Error()
+		if !s.cfgFileInit || s.cfgFileErr != errKey {
+			s.log.Warn("alerts: cannot read alerts config file", "path", s.o.ConfigFile, "err", err)
+			s.cfgFileInit = true
+			s.cfgFileErr = errKey
+			s.cfgFileHash = [32]byte{}
+			if len(s.tgFileData) > 0 || len(s.mmFileData) > 0 {
+				s.tgFileData, s.mmFileData = nil, nil
+				s.cfgFileGen++
+			}
+		}
+		return nil, nil, s.cfgFileGen
+	}
+	sum := sha256.Sum256(raw)
+	if s.cfgFileInit && s.cfgFileErr == "" && sum == s.cfgFileHash {
+		return s.tgFileData, s.mmFileData, s.cfgFileGen
+	}
+
+	var doc alertsFileDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		s.log.Warn("alerts: cannot parse alerts config file", "path", s.o.ConfigFile)
+		s.cfgFileInit = true
+		s.cfgFileErr = ""
+		s.cfgFileHash = sum
+		if len(s.tgFileData) > 0 || len(s.mmFileData) > 0 {
+			s.tgFileData, s.mmFileData = nil, nil
+			s.cfgFileGen++
+		}
+		return nil, nil, s.cfgFileGen
+	}
+
+	var parsedTG map[string]tgFileCluster
+	if doc.Telegram != nil && len(doc.Telegram.Clusters) > 0 {
+		ids := make([]string, 0, len(doc.Telegram.Clusters))
+		for id := range doc.Telegram.Clusters {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		parsedTG = make(map[string]tgFileCluster, len(ids))
+		for _, id := range ids {
+			if id != clusters.DefaultID && clusters.ValidID(id) != nil {
+				s.log.Warn("alerts: ignoring invalid cluster id in Telegram alerts config file", "cluster", clipRunes(id, 40))
+				continue
+			}
+			c := doc.Telegram.Clusters[id]
+			if c.ChatID == nil {
+				continue
+			}
+			if *c.ChatID >= 0 {
+				const msg = "Telegram chatId must be a negative group chat ID"
+				s.log.Warn("alerts: invalid Telegram alerts config entry; cluster treated as not linked", "cluster", id, "err", msg)
+				parsedTG[id] = tgFileCluster{valid: false, err: msg}
+				continue
+			}
+			parsedTG[id] = tgFileCluster{valid: true, chatID: *c.ChatID}
+		}
+	}
+
+	var parsedMM map[string]mmFileCluster
+	if doc.Mattermost != nil && len(doc.Mattermost.Clusters) > 0 {
+		ids := make([]string, 0, len(doc.Mattermost.Clusters))
+		for id := range doc.Mattermost.Clusters {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		parsedMM = make(map[string]mmFileCluster, len(ids))
+		for _, id := range ids {
+			if id != clusters.DefaultID && clusters.ValidID(id) != nil {
+				s.log.Warn("alerts: ignoring invalid cluster id in Mattermost-compatible alerts config file", "cluster", clipRunes(id, 40))
+				continue
+			}
+			c := doc.Mattermost.Clusters[id]
+			apiURL, verr := validateMMAPIURL(c.APIURL)
+			var wsURL, chanID, delivery string
+			if verr == nil {
+				wsURL, verr = validateMMWSURL(c.WSURL)
+			}
+			if verr == nil {
+				chanID, verr = validateMMChannelID(c.ChannelID)
+			}
+			if verr == nil {
+				delivery, verr = validateMMFileDelivery(c.Delivery)
+			}
+			if verr != nil {
+				msg := trimMMInvalid(verr)
+				s.log.Warn("alerts: invalid Mattermost-compatible config entry; cluster treated as not configured", "cluster", id, "err", msg)
+				parsedMM[id] = mmFileCluster{valid: false, err: msg}
+				continue
+			}
+			parsedMM[id] = mmFileCluster{
+				valid:     true,
+				apiURL:    apiURL,
+				wsURL:     wsURL,
+				channelID: chanID,
+				delivery:  delivery,
+			}
+		}
+	}
+
+	s.cfgFileInit = true
+	s.cfgFileErr = ""
+	s.cfgFileHash = sum
+	s.tgFileData = parsedTG
+	s.mmFileData = parsedMM
+	s.cfgFileGen++
+	return s.tgFileData, s.mmFileData, s.cfgFileGen
+}
+
+func (s *Service) tgFileCluster(cluster string) (tgFileCluster, bool) {
+	m, _, _ := s.alertsFileSnapshot()
+	if len(m) == 0 {
+		return tgFileCluster{}, false
+	}
+	fc, ok := m[cluster]
+	return fc, ok
+}
+
+func (s *Service) tgLinkFromFile(cluster string) bool {
+	_, ok := s.tgFileCluster(cluster)
+	return ok
+}
+
+func (s *Service) rememberTGChatTitle(chatID int64, title string) {
+	title = strings.TrimSpace(title)
+	if chatID == 0 || title == "" {
+		return
+	}
+	s.tgTitleMu.Lock()
+	if s.tgTitles == nil {
+		s.tgTitles = map[int64]tgTitleEntry{}
+	}
+	s.tgTitles[chatID] = tgTitleEntry{title: clipRunes(title, 128), triedAt: s.now()}
+	s.tgTitleMu.Unlock()
+}
+
+func (s *Service) cachedTGChatTitle(chatID int64) (string, bool) {
+	s.tgTitleMu.Lock()
+	defer s.tgTitleMu.Unlock()
+	ent, ok := s.tgTitles[chatID]
+	if !ok {
+		return "", false
+	}
+	if ent.title != "" {
+		return ent.title, true
+	}
+	// Recently tried and failed: avoid repeating getChat on every poll/view.
+	return "", s.now().Sub(ent.triedAt) < tgTitleRetryInterval
+}
+
+// resolveTGChatTitle lazily fetches a deployment-configured Telegram group's
+// title via getChat when available, falling back to the numeric chat ID.
+func (s *Service) resolveTGChatTitle(ctx context.Context, cluster string, chatID int64) string {
+	if title, done := s.cachedTGChatTitle(chatID); done {
+		if title != "" {
+			return title
+		}
+		return strconv.FormatInt(chatID, 10)
+	}
+	c, err := s.clientCtx(ctx, cluster)
+	if err != nil {
+		return strconv.FormatInt(chatID, 10)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ch, err := c.getChat(callCtx, chatID)
+	s.tgTitleMu.Lock()
+	if s.tgTitles == nil {
+		s.tgTitles = map[int64]tgTitleEntry{}
+	}
+	if err == nil && strings.TrimSpace(ch.Title) != "" {
+		title := clipRunes(strings.TrimSpace(ch.Title), 128)
+		s.tgTitles[chatID] = tgTitleEntry{title: title, triedAt: s.now()}
+		s.tgTitleMu.Unlock()
+		return title
+	}
+	s.tgTitles[chatID] = tgTitleEntry{triedAt: s.now()}
+	s.tgTitleMu.Unlock()
+	return strconv.FormatInt(chatID, 10)
+}
+
+// tgEffectiveLink returns cluster's active Telegram group Link and its source
+// ("file", "web", or ""). A chatId in ConfigFile wins over a console link while
+// preserving any pending LinkCode on the stored Link for Mattermost linking.
+func (s *Service) tgEffectiveLink(data map[string][]byte, cluster string) (l Link, linkSrc string, err error) {
+	stored, err := decode[Link](data, clusterKey(cluster, keyLink))
+	if err != nil {
+		return Link{}, "", err
+	}
+	if fc, ok := s.tgFileCluster(cluster); ok {
+		if !fc.valid {
+			return Link{CodeHash: stored.CodeHash, CodeExpires: stored.CodeExpires, Tries: stored.Tries}, SourceFile, nil
+		}
+		title, _ := s.cachedTGChatTitle(fc.chatID)
+		if title == "" {
+			title = strconv.FormatInt(fc.chatID, 10)
+		}
+		return Link{
+			ChatID:      fc.chatID,
+			Title:       title,
+			CodeHash:    stored.CodeHash,
+			CodeExpires: stored.CodeExpires,
+			Tries:       stored.Tries,
+		}, SourceFile, nil
+	}
+	if stored.ChatID != 0 {
+		linkSrc = SourceWeb
+	}
+	return stored, linkSrc, nil
+}
+
+func (s *Service) mmFileCluster(cluster string) (mmFileCluster, int64, bool) {
+	_, m, gen := s.alertsFileSnapshot()
+	if len(m) == 0 {
+		return mmFileCluster{}, 0, false
+	}
+	fc, ok := m[cluster]
+	return fc, gen, ok
+}
+
+func (s *Service) mmConfigFromFile(cluster string) bool {
+	_, _, ok := s.mmFileCluster(cluster)
+	return ok
+}
+
+func (s *Service) mmChannelFromFile(cluster string) bool {
+	fc, _, ok := s.mmFileCluster(cluster)
+	return ok && (!fc.valid || fc.channelID != "")
+}
+
+// mmEffectiveConfig returns cluster's active Mattermost-compatible target config,
+// its configSource (URL origin: "file", "web", or ""), and its channelSource
+// (channelId origin: "file", "web", or ""). When ConfigFile lists cluster with
+// an empty channelId, API/WS URLs come from the file while a channel linked via
+// link-code in the store is still used.
+func (s *Service) mmEffectiveConfig(data map[string][]byte, cluster string) (cfg mmConfig, cfgSrc, chanSrc, configErr string, err error) {
+	if fc, gen, ok := s.mmFileCluster(cluster); ok {
+		if !fc.valid {
+			return mmConfig{}, SourceFile, SourceFile, fc.err, nil
+		}
+		out := mmConfig{
+			APIURL:    fc.apiURL,
+			WSURL:     fc.wsURL,
+			ChannelID: fc.channelID,
+			Gen:       gen,
+		}
+		if fc.channelID != "" {
+			return out, SourceFile, SourceFile, "", nil
+		}
+		// File set apiUrl without channelId: allow a console/link-code linked channel.
+		if stored, serr := decode[mmConfig](data, clusterKey(cluster, keyMM)); serr == nil && stored.ChannelID != "" {
+			out.ChannelID = stored.ChannelID
+			out.ChannelName = stored.ChannelName
+			out.LinkedAt = stored.LinkedAt
+			out.LinkedBy = stored.LinkedBy
+			out.Gen = gen + stored.Gen
+			return out, SourceFile, SourceWeb, "", nil
+		}
+		return out, SourceFile, "", "", nil
+	}
+	cfg, err = decode[mmConfig](data, clusterKey(cluster, keyMM))
+	if err != nil {
+		return mmConfig{}, "", "", "", err
+	}
+	if cfg.APIURL != "" || cfg.ChannelID != "" {
+		cfgSrc = SourceWeb
+	}
+	if cfg.ChannelID != "" {
+		chanSrc = SourceWeb
+	}
+	return cfg, cfgSrc, chanSrc, "", nil
+}
+
+// defaultDeliveryFromData returns the deployment's default delivery restriction
+// when a cluster's saved settings never set delivery. Empty means automatic:
+// alerts go to every configured channel (Telegram group and/or Mattermost channel).
+func (s *Service) defaultDeliveryFromData(cluster string) string {
+	if fc, _, ok := s.mmFileCluster(cluster); ok && fc.valid && fc.delivery != "" {
+		return fc.delivery
+	}
+	return ""
+}

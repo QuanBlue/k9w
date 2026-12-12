@@ -493,11 +493,12 @@ grep -q 'port: 443' "$f" || { echo "FAIL  alerts-tokens-remote: Telegram egress 
 good alerts-token-and-map "${url[@]}" --set alerts.telegram.token=123456:TEST-DEF --set alerts.telegram.tokens.prod=654321:TEST-PROD
 f="$out/alerts-token-and-map.yaml"
 grep -q "\"default\": \"$(printf '123456:TEST-DEF' | base64)\"" "$f" && grep -q "\"prod\": \"$(printf '654321:TEST-PROD' | base64)\"" "$f" || { echo "FAIL  alerts-token-and-map: merged keys missing"; fail=1; }
-# existingTokensSecret mounts the existing Secret at /etc/k9w/alerts/tokens without creating a Secret.
+# existingTokensSecret mounts the existing Secret at /etc/k9w/alerts/tokens without creating a Secret, and renders primary RBAC (the Secret may hold a "default" key).
 good alerts-existing-tokens "${url[@]}" --set alerts.telegram.existingTokensSecret=tg-all-clusters
 f="$out/alerts-existing-tokens.yaml"
 grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/tokens' || { echo "FAIL  alerts-existing-tokens: tokens dir env missing"; fail=1; }
 grep -q 'secretName: tg-all-clusters$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/tokens$' "$f" || { echo "FAIL  alerts-existing-tokens: existingTokensSecret not mounted"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-existing-tokens: primary alerts ClusterRole missing"; fail=1; }
 ! grep -qE 'name: k9w-alerts-tokens$|checksum/alerts-tokens' "$f" || { echo "FAIL  alerts-existing-tokens: chart Secret rendered"; fail=1; }
 # Legacy existingSecret (default) + values tokens for remote clusters (no default): both mount on disjoint paths.
 good alerts-mixed-existing-and-remote "${url[@]}" --set alerts.telegram.existingSecret=tg-primary --set alerts.telegram.tokens.prod=123456:TEST-PROD
@@ -526,6 +527,160 @@ bad alerts-empty-map-token 'alerts.telegram.tokens.prod is empty' "${url[@]}" --
 bad alerts-bad-cluster-id 'Prod' "${url[@]}" --set alerts.telegram.tokens.Prod=123456:TEST-A
 bad alerts-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.telegram.tokens.bad/id=123456:TEST-A'
 bad alerts-bad-existing-tokens-name 'existingTokensSecret' "${url[@]}" --set alerts.telegram.existingTokensSecret=Bad_Name
+
+# Canonical new Telegram shape (alerts.telegram.clusters + alerts.telegram.existingSecrets):
+good alerts-tg-clusters "${url[@]}" --set 'alerts.telegram.clusters.default.token= 123456:TEST-DEF ' --set alerts.telegram.clusters.prod.token=654321:TEST-PROD
+f="$out/alerts-tg-clusters.yaml"
+grep -q '^  name: k9w-alerts-tokens$' "$f" || { echo "FAIL  alerts-tg-clusters: Secret missing"; fail=1; }
+grep -q "\"default\": \"$(printf '123456:TEST-DEF' | base64)\"" "$f" && grep -q "\"prod\": \"$(printf '654321:TEST-PROD' | base64)\"" "$f" || { echo "FAIL  alerts-tg-clusters: tokens not encoded"; fail=1; }
+grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-tg-clusters: primary ClusterRole missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/tokens' || { echo "FAIL  alerts-tg-clusters: tokens dir env missing"; fail=1; }
+good alerts-tg-existing-secrets "${url[@]}" --set alerts.telegram.existingSecrets=tg-all-new
+f="$out/alerts-tg-existing-secrets.yaml"
+grep -q 'secretName: tg-all-new$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/tokens$' "$f" || { echo "FAIL  alerts-tg-existing-secrets: Secret not mounted"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-tg-existing-secrets: primary alerts ClusterRole missing"; fail=1; }
+! grep -qE 'name: k9w-alerts-tokens$|checksum/alerts-tokens' "$f" || { echo "FAIL  alerts-tg-existing-secrets: chart Secret rendered"; fail=1; }
+good alerts-tg-per-cluster-secret "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-DEF --set alerts.telegram.clusters.prod.existingSecret=tg-prod-sec --set alerts.telegram.clusters.prod.secretKey=bot
+f="$out/alerts-tg-per-cluster-secret.yaml"
+grep -q 'projected:' "$f" && grep -q 'name: tg-prod-sec$' "$f" && grep -q 'key: bot$' "$f" && grep -q 'path: prod$' "$f" || { echo "FAIL  alerts-tg-per-cluster-secret: projected per-cluster Secret missing"; fail=1; }
+# Precedence: alerts.telegram.clusters.<id> wins over legacy token/tokens/existingSecret for the same cluster.
+good alerts-tg-clusters-win-legacy "${url[@]}" --set alerts.telegram.token=123456:OLD-DEF --set alerts.telegram.tokens.staging=123456:OLD-STG --set alerts.telegram.clusters.default.token=123456:NEW-DEF
+f="$out/alerts-tg-clusters-win-legacy.yaml"
+grep -q "\"default\": \"$(printf '123456:NEW-DEF' | base64)\"" "$f" && grep -q "\"staging\": \"$(printf '123456:OLD-STG' | base64)\"" "$f" || { echo "FAIL  alerts-tg-clusters-win-legacy: clusters.default did not win over legacy"; fail=1; }
+good alerts-tg-clusters-win-legacy-secret "${url[@]}" --set alerts.telegram.existingSecret=old-tg-sec --set alerts.telegram.clusters.default.existingSecret=new-tg-sec
+f="$out/alerts-tg-clusters-win-legacy-secret.yaml"
+! grep -q 'K9W_ALERTS_TELEGRAM_TOKEN_FILE' "$f" && grep -q 'name: new-tg-sec$' "$f" && grep -q 'path: default$' "$f" || { echo "FAIL  alerts-tg-clusters-win-legacy-secret: clusters.default did not win over legacy existingSecret"; fail=1; }
+bad alerts-tg-clusters-both-token-and-secret 'exclude each other' "${url[@]}" --set alerts.telegram.clusters.prod.token=123456:A --set alerts.telegram.clusters.prod.existingSecret=tg-prod
+bad alerts-tg-clusters-secretkey-no-secret 'secretKey requires existingSecret' "${url[@]}" --set alerts.telegram.clusters.prod.token=123456:A --set alerts.telegram.clusters.prod.secretKey=k
+bad alerts-tg-clusters-empty 'set token, existingSecret or chatId' "${url[@]}" --set-json 'alerts.telegram.clusters.prod={}'
+bad alerts-tg-clusters-blank-token 'alerts.telegram.clusters.prod.token is empty' "${url[@]}" --set 'alerts.telegram.clusters.prod.token=   '
+bad alerts-tg-existing-both-new-and-legacy 'exclude each other' "${url[@]}" --set alerts.telegram.existingSecrets=tg-new --set alerts.telegram.existingTokensSecret=tg-old
+bad alerts-tg-clusters-and-existing-secrets 'exclude each other' "${url[@]}" --set alerts.telegram.clusters.prod.token=123456:A --set alerts.telegram.existingSecrets=tg-all
+# Declarative Telegram chatId (negative group chat ID) goes into ConfigMap k9w-alerts-config (never tokens).
+good alerts-tg-chatid "${url[@]}" --set alerts.telegram.clusters.default.chatId=-1001234567890 --set alerts.telegram.clusters.default.token=123456:TEST-TG-CHAT
+f="$out/alerts-tg-chatid.yaml"
+grep -q '^  name: k9w-alerts-config$' "$f" && grep -q 'checksum/alerts-config:' "$f" || { echo "FAIL  alerts-tg-chatid: ConfigMap missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_CONFIG$' "$f" | grep -q 'value: /etc/k9w/alerts/config/config.json' || { echo "FAIL  alerts-tg-chatid: K9W_ALERTS_CONFIG missing"; fail=1; }
+cm_tg="$(helm template k9w "$chart" -n k9w "${url[@]}" --set alerts.telegram.clusters.default.chatId=-1001234567890 --set alerts.telegram.clusters.default.token=123456:TEST-TG-CHAT --show-only templates/alerts-configmap.yaml)"
+grep -q -- '-1001234567890' <<<"$cm_tg" && ! grep -qE 'TEST-TG-CHAT|"token"' <<<"$cm_tg" || { echo "FAIL  alerts-tg-chatid: ConfigMap content/secret leak"; fail=1; }
+# ChatId-only entry (token via console or existingSecrets) is allowed and opens Telegram egress + primary RBAC.
+good alerts-tg-chatid-only "${url[@]}" --set alerts.telegram.clusters.default.chatId=-1001234567890
+f="$out/alerts-tg-chatid-only.yaml"
+grep -q 'resources: \[pods, nodes\]' "$f" && grep -q 'api.telegram.org' "$f" || { echo "FAIL  alerts-tg-chatid-only: RBAC or Telegram egress missing"; fail=1; }
+bad alerts-tg-chatid-positive 'chatId' "${url[@]}" --set alerts.telegram.clusters.default.chatId=12345
+bad alerts-tg-chatid-zero 'chatId' "${url[@]}" --set alerts.telegram.clusters.default.chatId=0
+
+# Mattermost-compatible alerts: off by default; canonical per-cluster `clusters:` map + `existingSecrets`,
+# ConfigMap (never tokens), Secret/projected mounts, per-bot-token rate limits, egress policy, and NOTES (never tokens).
+! grep -qE 'K9W_ALERTS_MATTERMOST|K9W_ALERTS_CONFIG|alerts-mm-tokens|alerts-config|Mattermost-compatible' "$out/defaults.yaml" || { echo "FAIL  defaults: Mattermost-compatible alerts rendered when off"; fail=1; }
+notes_chart="$out/notes-chart"
+cp -r "$chart" "$notes_chart"
+{ echo '{{- define "k9w.testNotes" -}}'; cat "$notes_chart/templates/NOTES.txt"; echo '{{- end -}}'; } > "$notes_chart/templates/_notes_test.tpl"
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes\ndata:\n  notes: |\n{{- include "k9w.testNotes" . | nindent 4 }}\n' > "$notes_chart/templates/notes-render.yaml"
+! helm template k9w "$notes_chart" -n k9w "${url[@]}" --show-only templates/notes-render.yaml | grep -q 'MATTERMOST-COMPATIBLE ALERTS' || { echo "FAIL  defaults: Mattermost NOTES shown when off"; fail=1; }
+
+# 1) Default (gateway + separate WS URL + delivery) and remote cluster (plain Mattermost, derived WS, DM-only without channelId).
+good alerts-mm-clusters "${url[@]}" \
+  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermost.clusters.default.delivery=mattermost \
+  --set 'alerts.mattermost.clusters.default.token= mm-tok-def ' \
+  --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com \
+  --set alerts.mattermost.clusters.prod.token=mm-tok-prod
+f="$out/alerts-mm-clusters.yaml"
+grep -q '^  name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-clusters: ConfigMap missing"; fail=1; }
+grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-mm-clusters: Secret missing"; fail=1; }
+grep -q "\"default\": \"$(printf 'mm-tok-def' | base64)\"" "$f" && grep -q "\"prod\": \"$(printf 'mm-tok-prod' | base64)\"" "$f" || { echo "FAIL  alerts-mm-clusters: tokens not base64-encoded and trimmed"; fail=1; }
+grep -q 'checksum/alerts-config:' "$f" && grep -q 'checksum/alerts-mm-tokens:' "$f" || { echo "FAIL  alerts-mm-clusters: checksum annotations missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_CONFIG$' "$f" | grep -q 'value: /etc/k9w/alerts/config/config.json' || { echo "FAIL  alerts-mm-clusters: K9W_ALERTS_CONFIG missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-mm-clusters: K9W_ALERTS_MATTERMOST_TOKENS_DIR missing"; fail=1; }
+grep -q 'mountPath: /etc/k9w/alerts/config$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" || { echo "FAIL  alerts-mm-clusters: mounts missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE$' "$f" | grep -q '"60"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_SUSPEND_DURATION$' "$f" | grep -q '"15m"' || { echo "FAIL  alerts-mm-clusters: default rate-limit env vars missing"; fail=1; }
+grep -q 'Mattermost-compatible chat server / bot gateway' "$f" && grep -q 'port: 443' "$f" || { echo "FAIL  alerts-mm-clusters: Mattermost egress missing"; fail=1; }
+grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-clusters: primary ClusterRole missing"; fail=1; }
+# Tokens must NEVER appear in the ConfigMap!
+cm_mm="$(helm template k9w "$chart" -n k9w "${url[@]}" \
+  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermost.clusters.default.token=mm-tok-def \
+  --show-only templates/alerts-configmap.yaml)"
+grep -q 'https://bot-gateway.example.com' <<<"$cm_mm" && grep -q 'wss://chat.example.com/api/v4/websocket' <<<"$cm_mm" && grep -q 'chan000000000000000alerts0' <<<"$cm_mm" || { echo "FAIL  alerts-mm-clusters: ConfigMap missing expected fields"; fail=1; }
+! grep -qE 'mm-tok-def|"token"' <<<"$cm_mm" || { echo "FAIL  alerts-mm-clusters: bot token leaked into ConfigMap"; fail=1; }
+# NOTES lists configured clusters (with derived WS and DM-only label for prod) and NEVER leaks tokens.
+notes_mm="$(helm template k9w "$notes_chart" -n k9w "${url[@]}" \
+  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermost.clusters.default.delivery=mattermost \
+  --set alerts.mattermost.clusters.default.token=mm-tok-def \
+  --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com \
+  --set alerts.mattermost.clusters.prod.token=mm-tok-prod \
+  --show-only templates/notes-render.yaml)"
+grep -q 'MATTERMOST-COMPATIBLE ALERTS' <<<"$notes_mm" && grep -q 'default: API https://bot-gateway.example.com | WS wss://chat.example.com/api/v4/websocket | channel chan000000000000000alerts0 | delivery mattermost' <<<"$notes_mm" && grep -q 'prod: API https://chat.example.com | WS wss://chat.example.com/api/v4/websocket (derived) | channel direct messages only' <<<"$notes_mm" || { echo "FAIL  alerts-mm-clusters: Mattermost NOTES missing cluster listing"; fail=1; }
+! grep -qE 'mm-tok-def|mm-tok-prod' <<<"$notes_mm" || { echo "FAIL  alerts-mm-clusters: bot token leaked in NOTES"; fail=1; }
+
+# 2) Remote-only cluster does not render primary ClusterRole; token-only entry skips ConfigMap.
+good alerts-mm-remote-token-only "${url[@]}" --set alerts.mattermost.clusters.prod.token=mm-tok-prod
+f="$out/alerts-mm-remote-token-only.yaml"
+grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-mm-remote-token-only: Secret missing"; fail=1; }
+! grep -qE 'name: k9w-alerts-config$|K9W_ALERTS_CONFIG' "$f" || { echo "FAIL  alerts-mm-remote-token-only: ConfigMap rendered for token-only entry"; fail=1; }
+! grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-remote-token-only: primary ClusterRole rendered for remote-only cluster"; fail=1; }
+
+# 3) Per-cluster existingSecret (+ custom secretKey) projects into /etc/k9w/alerts/mm-tokens/<id> without chart Secret.
+good alerts-mm-per-cluster-secret "${url[@]}" \
+  --set alerts.mattermost.clusters.default.apiUrl=https://chat.example.com \
+  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermost.clusters.default.existingSecret=mm-primary-sec \
+  --set alerts.mattermost.clusters.default.secretKey=bot-token \
+  --set alerts.mattermost.clusters.prod.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermost.clusters.prod.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermost.clusters.prod.existingSecret=mm-prod-sec
+f="$out/alerts-mm-per-cluster-secret.yaml"
+! grep -qE 'name: k9w-alerts-mm-tokens$|checksum/alerts-mm-tokens' "$f" || { echo "FAIL  alerts-mm-per-cluster-secret: chart Secret rendered"; fail=1; }
+grep -q 'projected:' "$f" && grep -q 'name: mm-primary-sec$' "$f" && grep -q 'key: bot-token$' "$f" && grep -q 'path: default$' "$f" && grep -q 'name: mm-prod-sec$' "$f" && grep -q 'path: prod$' "$f" || { echo "FAIL  alerts-mm-per-cluster-secret: projected secrets missing"; fail=1; }
+
+# 4) Top-level existingSecrets mounts directly at /etc/k9w/alerts/mm-tokens (with or without clusters config) and renders primary RBAC.
+good alerts-mm-existing-secrets "${url[@]}" --set alerts.mattermost.existingSecrets=mm-all-clusters --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
+f="$out/alerts-mm-existing-secrets.yaml"
+grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-mm-existing-secrets: tokens dir env missing"; fail=1; }
+grep -q 'secretName: mm-all-clusters$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" && grep -q '^  name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-existing-secrets: mount or ConfigMap missing"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-existing-secrets: primary alerts ClusterRole missing"; fail=1; }
+! grep -qE 'name: k9w-alerts-mm-tokens$|checksum/alerts-mm-tokens' "$f" || { echo "FAIL  alerts-mm-existing-secrets: chart Secret rendered"; fail=1; }
+good alerts-mm-existing-secrets-only "${url[@]}" --set alerts.mattermost.existingSecrets=mm-only-sec
+f="$out/alerts-mm-existing-secrets-only.yaml"
+grep -q 'secretName: mm-only-sec$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: Secret not mounted"; fail=1; }
+grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: primary alerts ClusterRole missing"; fail=1; }
+! grep -qE 'name: k9w-alerts-mm-tokens$|name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: unexpected Secret or ConfigMap rendered"; fail=1; }
+
+# 5) Rate-limit tuning, NetworkPolicy, strict NetworkPolicy, and refuse/schema rules.
+good alerts-mm-tuned "${url[@]}" --set alerts.mattermost.requestsPerMinute=120 --set alerts.mattermost.burst=20 --set alerts.mattermost.postsPerMinute=40 --set alerts.mattermost.editInterval=15s --set alerts.mattermost.suspendDuration=30m
+f="$out/alerts-mm-tuned.yaml"
+grep -A1 'name: K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE$' "$f" | grep -q '"120"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_BURST$' "$f" | grep -q '"20"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE$' "$f" | grep -q '"40"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_EDIT_INTERVAL$' "$f" | grep -q '"15s"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_SUSPEND_DURATION$' "$f" | grep -q '"30m"' || { echo "FAIL  alerts-mm-tuned: tuned rate-limit env vars missing"; fail=1; }
+good alerts-mm-netpol "${url[@]}" --set networkPolicy.mattermost.enabled=true --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24' --set 'networkPolicy.mattermost.ports={443,8065}'
+f="$out/alerts-mm-netpol.yaml"
+grep -q 'cidr: 198.51.100.0/24' "$f" && grep -q 'port: 8065' "$f" || { echo "FAIL  alerts-mm-netpol: Mattermost egress rule missing"; fail=1; }
+good alerts-mm-strict "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24'
+bad alerts-mm-strict-open 'networkPolicy.mattermost.to' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+bad alerts-mm-strict-enabled-open 'networkPolicy.mattermost.to' "${url[@]}" --set networkPolicy.mattermost.enabled=true --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+bad alerts-mm-existing-and-inline 'exclude each other' "${url[@]}" --set alerts.mattermost.existingSecrets=mm-all --set alerts.mattermost.clusters.prod.token=mm-tok
+bad alerts-mm-token-and-secret 'exclude each other' "${url[@]}" --set alerts.mattermost.clusters.prod.token=mm-tok --set alerts.mattermost.clusters.prod.existingSecret=mm-prod
+bad alerts-mm-secretkey-no-secret 'secretKey requires existingSecret' "${url[@]}" --set alerts.mattermost.clusters.prod.token=mm-tok --set alerts.mattermost.clusters.prod.secretKey=k
+bad alerts-mm-blank-token 'alerts.mattermost.clusters.prod.token is empty' "${url[@]}" --set 'alerts.mattermost.clusters.prod.token=   '
+bad alerts-mm-empty-cluster 'set apiUrl, or token' "${url[@]}" --set-json 'alerts.mattermost.clusters.prod={}'
+bad alerts-mm-missing-api 'apiUrl' "${url[@]}" --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
+bad alerts-mm-bad-api-http 'apiUrl' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=http://chat.example.com --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
+bad alerts-mm-bad-ws-scheme 'wsUrl' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.wsUrl=ws://chat.example.com/api/v4/websocket --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
+bad alerts-mm-bad-channel 'channelId' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.channelId=NOT_VALID_26
+bad alerts-mm-bad-delivery 'delivery' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2 --set alerts.mattermost.clusters.prod.delivery=invalid
+bad alerts-mm-bad-cluster-id 'Prod' "${url[@]}" --set alerts.mattermost.clusters.Prod.token=mm-tok
+bad alerts-mm-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.mattermost.clusters.bad/id.token=mm-tok'
+bad alerts-mm-bad-existing-secrets-name 'existingSecrets' "${url[@]}" --set alerts.mattermost.existingSecrets=Bad_Name
+bad alerts-mm-bad-rpm 'requestsPerMinute' "${url[@]}" --set alerts.mattermost.requestsPerMinute=0
+bad alerts-mm-bad-burst 'burst' "${url[@]}" --set alerts.mattermost.burst=101
+bad alerts-mm-bad-ppm 'postsPerMinute' "${url[@]}" --set alerts.mattermost.postsPerMinute=301
+bad alerts-mm-unknown-key 'additional properties' "${url[@]}" --set alerts.mattermost.tokens.prod=mm-tok
 bad metrics-vm-select-url 'without /select/...' "${url[@]}" --set 'metrics.clusters.default.kind=victoriametrics-cluster' --set 'metrics.clusters.default.url=http://vm:8481/select/0/prometheus'
 bad metrics-tenant-on-prom 'victoriametrics-cluster' "${url[@]}" --set 'metrics.clusters.default.kind=prometheus' --set 'metrics.clusters.default.url=http://prom:9090' --set-string 'metrics.clusters.default.tenant=1'
 bad metrics-ca-and-insecure 'exclude each other' "${url[@]}" --set 'metrics.clusters.default.url=https://prom:9090' --set 'metrics.clusters.default.caConfigMap=ca' --set 'metrics.clusters.default.insecureSkipTLSVerify=true'
@@ -771,8 +926,8 @@ expect editor-secrets-all-shared K9W_PROTECT_RELEASE_NAMESPACE objects
 expect editor-secrets-all-shared-forced-namespace K9W_PROTECT_RELEASE_NAMESPACE namespace
 # In objects mode the Secrets the pod mounts are k9w's own objects too.
 expect editor-secrets-all-shared K9W_RELEASE_OBJECT_NAMES prom-k9w,my-ai,my-tls
-tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all
-expect editor-secrets-all-shared-alerts K9W_RELEASE_OBJECT_NAMES prom-k9w,my-tg,my-tg-all
+tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all --set alerts.telegram.clusters.prod.existingSecret=my-tg-prod --set alerts.mattermost.existingSecrets=my-mm-all --set alerts.mattermost.clusters.prod.existingSecret=my-mm-prod
+expect editor-secrets-all-shared-alerts K9W_RELEASE_OBJECT_NAMES prom-k9w,my-tg,my-tg-all,my-tg-prod,my-mm-all,my-mm-prod
 tpl editor-secrets-all-shared-metrics prom monitoring --set rbac.editorSecrets=all --set metrics.existingSecrets=my-metrics-dir --set 'metrics.clusters.prod.url=http://prom:9090' --set 'metrics.clusters.prod.auth.type=bearer' --set 'metrics.clusters.prod.auth.existingSecret=my-prod-metric'
 expect editor-secrets-all-shared-metrics K9W_RELEASE_OBJECT_NAMES prom-k9w,my-metrics-dir,my-prod-metric
 grep -q 'name: monitoring-prom-k9w-secrets-read$' "$out/editor-secrets-all-shared.yaml" || { echo "FAIL  editor-secrets-all-shared: no Secrets role"; fail=1; }

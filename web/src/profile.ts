@@ -11,7 +11,7 @@ export const PROFILE_RES = "k9w-profile";
 export const SECTIONS = [
   { id: "overview", title: "Overview" },
   { id: "security", title: "Security" },
-  { id: "telegram", title: "Telegram" },
+  { id: "telegram", title: "Chat apps" },
   { id: "preferences", title: "Preferences" },
   { id: "ai", title: "AI" },
   { id: "activity", title: "Activity" },
@@ -49,6 +49,7 @@ const ALIASES: Record<string, ProfileSection> = {
   sessions: "security",
   session: "security",
   tg: "telegram",
+  chat: "telegram",
   prefs: "preferences",
   pref: "preferences",
   theme: "preferences",

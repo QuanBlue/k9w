@@ -155,6 +155,9 @@ func accountNoticeFromAudit(e audit.Event) (string, alerts.AccountNotice, bool) 
 		}
 	case audit.TelegramPair:
 		if e.Outcome == audit.Success && hasDetailToken(e.Detail, "step=confirmed") {
+			if hasDetailToken(e.Detail, "channel=mattermost") {
+				return self(alerts.NoticeMattermostPaired)
+			}
 			return self(alerts.NoticeTelegramPaired)
 		}
 	case audit.UserReset2FA:
@@ -185,9 +188,13 @@ func (s *telegramAPI) noticeErr(err error) *auth.Error {
 // notifyUnpaired queues an unpair notice using the Pairing that Unpair just
 // removed from the store. actor is non-empty when an admin unpaired the account.
 func (s *telegramAPI) notifyUnpaired(r *http.Request, removed alerts.Pairing, actor string) {
+	s.notifyUnpairedKind(r, removed, actor, alerts.NoticeTelegramUnpaired)
+}
+
+func (s *telegramAPI) notifyUnpairedKind(r *http.Request, removed alerts.Pairing, actor string, kind alerts.NoticeKind) {
 	n := alerts.AccountNotice{
 		User: removed.Username,
-		Kind: alerts.NoticeTelegramUnpaired,
+		Kind: kind,
 		At:   s.now(),
 	}
 	if actor != "" && actor != removed.Username {
@@ -265,7 +272,7 @@ func (s *telegramAPI) handleNotices(w http.ResponseWriter, r *http.Request) {
 	s.audit.Record(audit.Event{
 		Time: s.now(), User: acct.Username, SourceIP: ip,
 		Action: audit.TelegramNotices, Resource: "telegram", Outcome: audit.Success,
-		Detail: fmt.Sprintf("tg_user=%d security=%s", p.TGUserID, state),
+		Detail: fmt.Sprintf("%s security=%s", pairingAuditTarget(p), state),
 	})
 	if changed && !*in.Security {
 		ipStr := ""
@@ -352,11 +359,11 @@ func (s *telegramAPI) handleNoticesTest(w http.ResponseWriter, r *http.Request) 
 			auth.WriteError(w, s.noticeErr(err))
 			return
 		}
-		if p.TGUserID > 0 {
+		if p.TGUserID > 0 || p.MMUserID != "" {
 			s.audit.Record(audit.Event{
 				Time: s.now(), User: acct.Username, SourceIP: s.svc.ClientIP(r),
 				Action: audit.TelegramNoticeTest, Resource: "telegram", Outcome: audit.Failure,
-				Detail: fmt.Sprintf("tg_user=%d", p.TGUserID),
+				Detail: pairingAuditTarget(p),
 			})
 			auth.WriteError(w, settingsErr(http.StatusBadGateway, "telegram_failed", strings.TrimPrefix(err.Error(), "alerts: ")))
 			return
@@ -367,7 +374,7 @@ func (s *telegramAPI) handleNoticesTest(w http.ResponseWriter, r *http.Request) 
 	s.audit.Record(audit.Event{
 		Time: s.now(), User: acct.Username, SourceIP: s.svc.ClientIP(r),
 		Action: audit.TelegramNoticeTest, Resource: "telegram", Outcome: audit.Success,
-		Detail: fmt.Sprintf("tg_user=%d", p.TGUserID),
+		Detail: pairingAuditTarget(p),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }

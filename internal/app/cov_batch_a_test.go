@@ -370,13 +370,13 @@ func TestAlertsAndAlertsAPIBranches(t *testing.T) {
 
 	// newAlerts: backend error, migration error, and non-nil VolumeStats.
 	a := &App{restore: &restoreWatch{}, keys: &store.Keys{}}
-	if _, err := a.newAlerts(ctx, &config.Config{}, Deps{}, nil, reg, nil, audit.New(io.Discard), log, time.Now); err == nil {
+	if _, err := a.newAlerts(ctx, &config.Config{}, Deps{}, nil, reg, nil, audit.New(io.Discard), log, time.Now, nil); err == nil {
 		t.Fatal("expected newAlerts backend error")
 	}
-	if _, err := a.newAlerts(ctx, &config.Config{}, Deps{AlertsBackend: failingBackend{loadErr: errors.New("mig down")}}, nil, reg, nil, audit.New(io.Discard), log, time.Now); err == nil {
+	if _, err := a.newAlerts(ctx, &config.Config{}, Deps{AlertsBackend: failingBackend{loadErr: errors.New("mig down")}}, nil, reg, nil, audit.New(io.Discard), log, time.Now, nil); err == nil {
 		t.Fatal("expected newAlerts migration error")
 	}
-	svcWithVol, err := a.newAlerts(ctx, &config.Config{}, Deps{AlertsBackend: mem}, nil, reg, stubVolumeStats{}, audit.New(io.Discard), log, time.Now)
+	svcWithVol, err := a.newAlerts(ctx, &config.Config{}, Deps{AlertsBackend: mem}, nil, reg, stubVolumeStats{}, audit.New(io.Discard), log, time.Now, nil)
 	if err != nil {
 		t.Fatalf("newAlerts with VolumeStats: %v", err)
 	}

@@ -4,8 +4,8 @@
 
 # k9w
 
-**k9s web UI: a self-hosted, keyboard-first Kubernetes web UI in a browser tab.**<br>
-A lightweight Kubernetes Dashboard, Lens, and Headlamp alternative packaged as a single static binary (Go backend + embedded SolidJS frontend) with multi-cluster RBAC, a built-in Helm release manager, and an optional AI assistant.<br>
+**k9s web UI: a self-hosted Kubernetes web UI with keyboard-first navigation in a browser tab.**<br>
+A lightweight Kubernetes Dashboard, Lens, and Headlamp alternative packaged as a single static binary (Go backend + embedded SolidJS frontend) with multi-cluster RBAC, a built-in Helm release manager, an optional read-only AI assistant, and Kubernetes alerts to Telegram and Mattermost.<br>
 Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry.
 
 [![Stars](https://img.shields.io/github/stars/QuanBlue/k9w?color=f6cf8f)](https://github.com/QuanBlue/k9w/stargazers)
@@ -22,13 +22,13 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 **[Website](https://k9w.dev/)** · **[Wiki](https://github.com/QuanBlue/k9w/wiki)** · **[▶ Intro video](https://www.youtube.com/watch?v=oOZ9MWAU1zQ)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
 
 <p align="center">
-  <img src="docs/demo/assets/demo.gif" alt="k9w demo: browsing a Kubernetes cluster from the keyboard" width="800">
+  <img src="docs/demo/assets/demo.gif" alt="k9w self-hosted Kubernetes web UI demo showing keyboard-first pod browsing and resource inspection" width="800">
 </p>
 
 </div>
 
 > [!WARNING]
-> **Early development (v0.4.x, pre-1.0).** k9w can read Secrets and open shells, and it has had no independent security review. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
+> **Early development (v0.5.x, pre-1.0).** k9w can read Secrets and open shells, and it has had no independent security review. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
 
 ## Why k9w
 
@@ -43,23 +43,28 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - **Operate & Helm release manager** (opt-in): shell, edit, delete, scale, restart, cordon and drain, set image, rollout undo, trigger CronJobs, port forwarding, Helm release history and rollback.
 - **Debug containers — `kubectl debug` in the browser** (opt-in): attach **ephemeral containers** to debug distroless pods without a shell, create a debug copy of a crashing pod, or run `kubectl debug node` (admin / cluster-admin only) using an admin-managed image allowlist (`busybox`, `netshoot`, `alpine`) and kubectl security profiles. See [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/) and the [Debug Containers wiki](https://github.com/QuanBlue/k9w/wiki/Debug-Containers).
 - **Accounts & multi-cluster RBAC:** local users with TOTP or passkeys, per-cluster roles (viewer, editor, cluster admin), an admin console, an audit log, several clusters, encrypted backups.
-- **Optional AI assistant** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject. Anthropic, OpenAI and OpenAI-compatible endpoints (Ollama, vLLM, ...).
+- **Optional AI assistant** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject. Works with Anthropic, OpenAI, and OpenAI-compatible endpoints (Ollama, vLLM, ...).
+- **Kubernetes chat alerts & ChatOps** (opt-in): sends per-cluster Kubernetes alerts to Telegram and Mattermost (or any Mattermost API v4–compatible platform) and runs the read-only AI assistant in chat channels or TOTP-unlocked direct messages.
 
-The full list: [docs/features.md](docs/features.md).
+The full list: [complete k9w feature reference](docs/features.md).
+
+### Chat alerts and assistant (Telegram, Mattermost)
+
+k9w delivers per-cluster **Kubernetes alerts to Telegram and Mattermost** (and any Mattermost API v4–compatible chat platform) and runs a read-only **AI assistant for Kubernetes in chat** for lightweight **ChatOps**. Connections are outbound only (Telegram long polling and Mattermost WebSocket), configured live in **Admin > Clusters** or declaratively in Helm (`alerts.telegram.clusters` and `alerts.mattermost.clusters`) with one-time link codes, direct-message-only mode, and automatic multi-channel delivery. Channel questions stay strictly read-only without Secrets; paired users with TOTP can unlock a 30-minute private DM window to ask under their own Kubernetes RBAC, prepare change proposals confirmed in k9w, and open one-time Secret links (Secret values are never posted to Mattermost-compatible channels). See the [Telegram and Mattermost chat alerts setup guide](https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup) for step-by-step setup, verified Helm examples, rate limits, and troubleshooting.
 
 ## Screenshots
 
 <table>
   <tr>
-    <td colspan="2"><img src="site/img/overview.webp" alt="Cluster overview with summary cards and charts"><br><sub>Cluster overview</sub></td>
+    <td colspan="2"><img src="site/img/overview.webp" alt="k9w Kubernetes web UI cluster overview with health summary cards, namespace usage, and warning charts"><br><sub>Cluster overview</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="site/img/pods.webp" alt="Pod list with live status and resource usage"><br><sub>Pods</sub></td>
-    <td width="50%"><img src="site/img/ai.webp" alt="AI assistant investigating a workload"><br><sub>AI assistant (captured with a scripted model server)</sub></td>
+    <td width="50%"><img src="site/img/pods.webp" alt="k9w Kubernetes pod list with live status, restart counts, and CPU and memory usage"><br><sub>Pods</sub></td>
+    <td width="50%"><img src="site/img/ai.webp" alt="k9w read-only Kubernetes AI assistant investigating a crashing workload and proposing a YAML diff"><br><sub>AI assistant (captured with a scripted model server)</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="site/img/helm.webp" alt="Revision history of a Helm release"><br><sub>Helm release history</sub></td>
-    <td width="50%"><img src="site/img/admin-users.webp" alt="Admin console, users and groups"><br><sub>Admin console: users and groups</sub></td>
+    <td width="50%"><img src="site/img/helm.webp" alt="k9w Helm release manager showing revision history and rollback controls"><br><sub>Helm release history</sub></td>
+    <td width="50%"><img src="site/img/admin-users.webp" alt="k9w Admin console managing local users, two-factor authentication, and Kubernetes RBAC groups"><br><sub>Admin console: users and groups</sub></td>
   </tr>
 </table>
 
@@ -172,6 +177,7 @@ Gateway API, values, backups and uninstalling: [docs/deploy.md](docs/deploy.md).
 | Secret values | **Masked** on the server | `--feature-secret-reveal` |
 | Port forwarding | **Off** | `--feature-port-forward` |
 | AI assistant | **Off** | `--feature-ai` |
+| Chat alerts (Telegram, Mattermost) | **Off** | `--alerts` (or Admin > Clusters) |
 | Two-factor (TOTP or passkey) | **Required** (not used in dev mode) | Not changeable |
 
 With login on, a write, a shell, a Secret reveal or a new port forward also asks for a fresh second factor, Kubernetes RBAC has the last word, and every action is audited. The AI assistant sends the cluster data you can read to the model provider you configure.
@@ -202,7 +208,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 
 ## Project status
 
-- **Latest release: v0.4.2** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
+- **Latest release: v0.5.0** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
 - **In-cluster mode** has been tested on kind only, not on a production or managed cluster. Several replicas are new and not tested under load.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers.
@@ -242,6 +248,7 @@ More, including CI/CD and how to release: [docs/development.md](docs/development
 | Document | Contents |
 |---|---|
 | [GitHub Wiki](https://github.com/QuanBlue/k9w/wiki) | Guides, FAQ, and tool comparisons |
+| [Chat alerts & assistant setup (Wiki)](https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup) | Step-by-step Telegram and Mattermost-compatible alerts, verified Helm examples, ChatOps commands, and troubleshooting |
 | [docs/demo](docs/demo) | Walkthrough with screenshots |
 | [docs/features.md](docs/features.md) | Every feature |
 | [docs/deploy.md](docs/deploy.md) | Helm install, values, the AI assistant in a cluster |

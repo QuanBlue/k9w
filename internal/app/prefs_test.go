@@ -162,6 +162,19 @@ func TestAppWiresAILanguagePrefForPrivateAndGroupTelegram(t *testing.T) {
 	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangAuto) {
 		t.Fatalf("paired group asker without pref prompt = %q, want auto", got)
 	}
+	// 3d. Mattermost-compatible channel and private DM follow the exact same language rules.
+	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Channel: alerts.ChannelMattermost, PrivateUser: &alice, Text: "status?"})
+	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangVietnamese) {
+		t.Fatalf("MM private chat prompt = %q, want Vietnamese", got)
+	}
+	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Channel: alerts.ChannelMattermost, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?", LanguageUser: "alice"})
+	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangVietnamese) {
+		t.Fatalf("MM paired channel asker prompt = %q, want Vietnamese", got)
+	}
+	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Channel: alerts.ChannelMattermost, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?"})
+	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangAuto) {
+		t.Fatalf("MM unpaired channel asker prompt = %q, want auto", got)
+	}
 
 	// 4. Prefs store read error -> logs warning and falls back cleanly to default English.
 	pb.mu.Lock()

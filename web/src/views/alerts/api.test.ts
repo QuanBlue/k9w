@@ -12,6 +12,7 @@ vi.mock("../../api", () => ({
 import {
   defaultRule,
   deleteClusterAlertToken,
+  deleteClusterMattermost,
   getClusterAlerts,
   KINDS,
   listAlertsOverview,
@@ -19,9 +20,11 @@ import {
   parseList,
   putClusterAlertSettings,
   putClusterAlertToken,
+  putClusterMattermost,
   sendClusterAlertTest,
   setClusterAlertsEnabled,
   testClusterAlertToken,
+  testClusterMattermost,
   unlinkClusterGroup,
   type AlertSettingsPatch,
 } from "./api";
@@ -41,8 +44,23 @@ describe("alerts api", () => {
     await deleteClusterAlertToken("prod");
     await putClusterAlertSettings("prod", s);
     await newClusterLinkCode("prod");
+    await newClusterLinkCode("prod", "mattermost");
     await unlinkClusterGroup("prod");
+    await unlinkClusterGroup("prod", "mattermost");
     await sendClusterAlertTest("prod");
+    await putClusterMattermost("prod", {
+      apiUrl: "https://bot-gateway.example.com",
+      wsUrl: "wss://chat.example.com/api/v4/websocket",
+      channelId: "chan000000000000000alerts0",
+      token: "mm-secret",
+    });
+    await deleteClusterMattermost("prod");
+    await testClusterMattermost("prod");
+    await testClusterMattermost("prod", {
+      apiUrl: "https://chat.example.com",
+      channelId: "chan000000000000000alerts0",
+      token: "mm-secret",
+    });
     expect(h.calls).toEqual([
       ["/api/admin/alerts", {}],
       ["/api/admin/alerts", { background: true }],
@@ -54,8 +72,35 @@ describe("alerts api", () => {
       ["/api/admin/clusters/prod/alerts/token", { method: "DELETE" }],
       ["/api/admin/clusters/prod/alerts/settings", { method: "PUT", body: s }],
       ["/api/admin/clusters/prod/alerts/link-code", { method: "POST", body: {} }],
+      ["/api/admin/clusters/prod/alerts/link-code?channel=mattermost", { method: "POST", body: {} }],
       ["/api/admin/clusters/prod/alerts/link", { method: "DELETE" }],
+      ["/api/admin/clusters/prod/alerts/link?channel=mattermost", { method: "DELETE" }],
       ["/api/admin/clusters/prod/alerts/test", { method: "POST", body: {} }],
+      [
+        "/api/admin/clusters/prod/alerts/mattermost",
+        {
+          method: "PUT",
+          body: {
+            apiUrl: "https://bot-gateway.example.com",
+            wsUrl: "wss://chat.example.com/api/v4/websocket",
+            channelId: "chan000000000000000alerts0",
+            token: "mm-secret",
+          },
+        },
+      ],
+      ["/api/admin/clusters/prod/alerts/mattermost", { method: "DELETE" }],
+      ["/api/admin/clusters/prod/alerts/mattermost/test", { method: "POST", body: {} }],
+      [
+        "/api/admin/clusters/prod/alerts/mattermost/test",
+        {
+          method: "POST",
+          body: {
+            apiUrl: "https://chat.example.com",
+            channelId: "chan000000000000000alerts0",
+            token: "mm-secret",
+          },
+        },
+      ],
     ]);
   });
 

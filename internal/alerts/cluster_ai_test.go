@@ -87,7 +87,7 @@ func TestTelegramHonoursPerClusterAIPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.enqueue(ctx, c, ask{cluster: "prod", chat: -1001, replyTo: 7, user: tgUser{ID: 99, Username: "bob"}, text: "status?"})
+	svc.enqueue(ctx, svc.tgMessenger(c), ask{cluster: "prod", chat: "-1001", replyTo: "7", user: tgUser{ID: 99, Username: "bob"}, text: "status?"})
 	if len(svc.asks) != 0 {
 		t.Fatalf("off cluster question was enqueued")
 	}
@@ -105,7 +105,7 @@ func TestTelegramHonoursPerClusterAIPolicy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc.answerOne(ctx, ask{cluster: "prod", chat: -1001, user: tgUser{ID: 99}, text: "queued?"})
+	svc.answerOne(ctx, ask{cluster: "prod", chat: "-1001", user: tgUser{ID: 99}, text: "queued?"})
 	ai.mu.Lock()
 	asked := len(ai.asked)
 	ai.mu.Unlock()
@@ -114,8 +114,8 @@ func TestTelegramHonoursPerClusterAIPolicy(t *testing.T) {
 	}
 
 	// A paired person in private chat is held to the same policy.
-	private := ask{cluster: "prod", chat: 99, user: tgUser{ID: 99}, text: "status?", private: true, username: "bob"}
-	svc.enqueue(ctx, c, private)
+	private := ask{cluster: "prod", chat: "99", user: tgUser{ID: 99}, text: "status?", private: true, username: "bob"}
+	svc.enqueue(ctx, svc.tgMessenger(c), private)
 	if len(svc.asks) != 0 {
 		t.Fatal("a private question of an off cluster was enqueued")
 	}

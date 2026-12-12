@@ -55,9 +55,12 @@ func (s *Service) collectEvents(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case ce := <-s.events:
-			l, err := read[Link](ctx, s.o.Backend, clusterKey(ce.cluster, keyLink))
-			if err == nil && l.ChatID == 0 {
-				continue // nobody to tell
+			snap, err := s.loadSnap(ctx)
+			if err == nil {
+				l, _, _ := s.tgEffectiveLink(snap.Data, ce.cluster)
+				if l.ChatID == 0 && !s.mmAlertReadyFromData(snap.Data, ce.cluster) {
+					continue // nobody to tell
+				}
 			}
 			err = mutate(ctx, s.o.Backend, clusterKey(ce.cluster, keyRuntime), func(rt *runtime) error {
 				rt.Inbox = append(rt.Inbox, ce.event)
@@ -86,26 +89,34 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 	t := time.NewTicker(s.o.Tick)
 	defer t.Stop()
 	for {
-		st, err := s.Settings(ctx, cluster)
-		link, lerr := read[Link](ctx, s.o.Backend, clusterKey(cluster, keyLink))
-		if err == nil && lerr == nil && link.ChatID != 0 {
-			vols := s.volumesFor(cluster)
-			// The kubelets are polled only while the volume rule needs it.
-			want := st.Rules[KindPVCUsage].Enabled && vols != nil
-			switch {
-			case want && release == nil:
-				release = vols.Acquire()
-			case !want && release != nil:
-				release()
-				release = nil
-			}
-			if now := s.now(); checked.IsZero() || now.Sub(checked) >= s.o.CheckEvery {
-				checked = now
-				s.check(ctx, cluster, st)
-			}
-			s.flush(ctx, cluster, st, link.ChatID)
-		} else if err != nil {
+		snap, err := s.loadSnap(ctx)
+		if err != nil {
 			s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", err)
+		} else {
+			st, serr := s.settingsFromData(snap.Data, cluster)
+			link, _, lerr := s.tgEffectiveLink(snap.Data, cluster)
+			wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
+			wantMM := st.Delivery == "" || st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
+			hasTarget := (wantTG && lerr == nil && link.ChatID != 0) || (wantMM && s.mmAlertReadyFromData(snap.Data, cluster))
+			if serr == nil && hasTarget {
+				vols := s.volumesFor(cluster)
+				// The kubelets are polled only while the volume rule needs it.
+				want := st.Rules[KindPVCUsage].Enabled && vols != nil
+				switch {
+				case want && release == nil:
+					release = vols.Acquire()
+				case !want && release != nil:
+					release()
+					release = nil
+				}
+				if now := s.now(); checked.IsZero() || now.Sub(checked) >= s.o.CheckEvery {
+					checked = now
+					s.check(ctx, cluster, st)
+				}
+				s.flush(ctx, cluster, st, link.ChatID)
+			} else if serr != nil {
+				s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", serr)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -393,8 +404,25 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 	if len(due) == 0 {
 		return
 	}
-	c, err := s.clientCtx(ctx, cluster)
-	if err != nil {
+	wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
+	wantMM := st.Delivery == "" || st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
+
+	type deliveryTarget struct {
+		m      messenger
+		chatID string
+	}
+	var targets []deliveryTarget
+	if wantTG && chat != 0 {
+		if c, cerr := s.clientCtx(ctx, cluster); cerr == nil {
+			targets = append(targets, deliveryTarget{m: s.tgMessenger(c), chatID: formatTGID(chat)})
+		}
+	}
+	if wantMM {
+		if mm, mcfg, merr := s.mmMessengerCtx(ctx, cluster); merr == nil && mcfg.ChannelID != "" {
+			targets = append(targets, deliveryTarget{m: mm, chatID: mcfg.ChannelID})
+		}
+	}
+	if len(targets) == 0 {
 		return
 	}
 	for _, m := range due {
@@ -405,22 +433,60 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		if u := s.pageFor(cluster, alertPath(m.kind, m.items)); u != "" {
 			buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 		}
-		_, err := c.send(ctx, chat, m.html(), 0, buttons)
-		if ctx.Err() != nil {
-			return
+		var (
+			anySent   bool
+			firstErr  error
+			mmPostIDs []string
+		)
+		htmlBody := m.html()
+		for _, tgt := range targets {
+			pid, sendErr := tgt.m.Send(ctx, tgt.chatID, tgt.m.FromHTML(htmlBody), "", buttons)
+			if ctx.Err() != nil {
+				return
+			}
+			if sendErr != nil {
+				if firstErr == nil {
+					firstErr = sendErr
+				}
+				if tgt.m.Kind() == ChannelTelegram {
+					s.log.Warn("alerts: cannot send to Telegram", "cluster", cluster, "err", sendErr)
+				} else {
+					s.log.Warn("alerts: cannot send to Mattermost", "cluster", cluster, "err", sendErr)
+				}
+				continue
+			}
+			anySent = true
+			if tgt.m.Kind() == ChannelMattermost && pid != "" {
+				mmPostIDs = append(mmPostIDs, pid)
+			}
 		}
 		serr := mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
-			if err != nil {
+			if !anySent {
 				// The same failure at every tick is one line of the log.
-				if n := len(rt.Deliveries); n > 0 && rt.Deliveries[n-1].Result == "failed" && rt.Deliveries[n-1].Error == err.Error() {
+				if n := len(rt.Deliveries); n > 0 && rt.Deliveries[n-1].Result == "failed" && rt.Deliveries[n-1].Error == firstErr.Error() {
 					return errKeep
 				}
-				s.logDelivery(rt, m.delivery("failed", err.Error()))
+				s.logDelivery(rt, m.delivery("failed", firstErr.Error()))
 				return nil
 			}
 			now := s.now()
 			rt.Sent = append(rt.Sent, now)
 			s.logDelivery(rt, m.delivery("sent", ""))
+			if firstErr != nil {
+				s.logDelivery(rt, m.delivery("failed", firstErr.Error()))
+			}
+			for _, pid := range mmPostIDs {
+				items := m.lines
+				if len(items) > 10 {
+					items = items[:10]
+				}
+				rt.MMAlerts = append(rt.MMAlerts, mmAlertPost{
+					PostID: pid, DeliveryID: m.id, Kind: m.kind, Items: slices.Clone(items), Path: alertPath(m.kind, m.items),
+				})
+				if n := len(rt.MMAlerts) - maxDeliveries; n > 0 {
+					rt.MMAlerts = rt.MMAlerts[n:]
+				}
+			}
 			for _, k := range m.keys {
 				o := rt.Open[k]
 				switch {
@@ -436,8 +502,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		if serr != nil {
 			s.log.Warn("alerts: cannot record a sent message", "cluster", cluster, "err", serr)
 		}
-		if err != nil {
-			s.log.Warn("alerts: cannot send to Telegram", "cluster", cluster, "err", err)
+		if !anySent {
 			return
 		}
 	}

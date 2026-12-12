@@ -2,7 +2,7 @@
 
 > Common errors by area, and short answers to common questions.
 
-**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [AI assistant](#ai-assistant) · [FAQ](#faq)
+**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [AI assistant](#ai-assistant) · [Chat alerts (Telegram and Mattermost)](#chat-alerts-telegram-and-mattermost) · [FAQ](#faq)
 
 Use this guide to diagnose common k9w issues across sign-in, TLS certificates, `metrics-server`, Kubernetes RBAC permissions, Helm deployment and the AI assistant. For setup details see [Installation](Installation), [Configuration](Configuration) and [Security](Security).
 
@@ -86,6 +86,14 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 - Not visible: it is off, or your group is not in `allowedGroups`.
 - Provider errors: run `kubectl -n k9w exec deploy/k9w -- k9w ai check` (file configuration), or use the check button in Admin > AI.
 - Cannot connect: check `networkPolicy.ai`, `ai.denyCidrs` and your proxy settings.
+
+<a id="mattermost-compatible-alerts"></a>
+
+## Chat alerts (Telegram and Mattermost)
+
+Most alert and chat-bot issues come from an invalid or revoked token (`401` / `unauthorized`), missing channel membership or bot capability (`403` / `forbidden`), gateway rate limits (`429` / `suspended`), a missing explicit **WebSocket URL** on platforms with a separate bot gateway, fields locked by Helm (`Set in the deployment (Helm)`), or a `NetworkPolicy` blocking egress.
+
+See the full symptom → cause → fix table in [Chat Alerts Setup — Troubleshooting](Chat-Alerts-Setup#troubleshooting).
 
 ## FAQ
 

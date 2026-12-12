@@ -98,6 +98,11 @@ func validDevConfig() *Config {
 			PollTimeout:            DefaultAlertsPollTimeout,
 			QuestionsPerHour:       DefaultAlertsPerHour,
 			QuestionsPerUserMinute: DefaultAlertsPerMinute,
+			MMRequestsPerMin:       DefaultAlertsMMRequestsPerMin,
+			MMBurst:                DefaultAlertsMMBurst,
+			MMPostsPerMin:          DefaultAlertsMMPostsPerMin,
+			MMEditInterval:         DefaultAlertsMMEditInterval,
+			MMSuspendDuration:      DefaultAlertsMMSuspendDuration,
 		},
 	}
 }

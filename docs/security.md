@@ -207,7 +207,7 @@ The session is a cookie named `__Host-k9w`: `HttpOnly`, `Secure`, `SameSite=Stri
 - Every `/api` request, reads included, is refused with `403 invalid_origin` if its `Origin` header differs from the external origin or its `Sec-Fetch-Site` header is neither `same-origin` nor `none`. Both headers are optional here. The Vite dev server also grants no CORS access (`cors: false`).
 - Every non-GET `/api/*` request outside `/api/auth/` needs a valid `X-CSRF-Token`, or the answer is `403 csrf_failed`.
 - `login`, `totp`, `totp/enroll`, `webauthn/login/*` and the enrollment of a first passkey run before a full session can exist, so they cannot carry a token. They need an `Origin` header exactly equal to the external URL, or the answer is `403 invalid_origin`. A missing header is refused on these.
-- `stepup`, `webauthn/stepup/*`, adding another passkey, renaming and deleting one, self-service TOTP and recovery-code changes (`totp/change/*`, `totp/remove`, `recovery-codes`), `logout` and `logout-all` need the CSRF token. If an `Origin` header is present it must also match. Telegram pairing and notice writes (`telegram`, `telegram/code`, `telegram/confirm`, `telegram/notices`, `telegram/notices/test`) require both the CSRF token and a matching `Origin` header.
+- `stepup`, `webauthn/stepup/*`, adding another passkey, renaming and deleting one, self-service TOTP and recovery-code changes (`totp/change/*`, `totp/remove`, `recovery-codes`), `logout` and `logout-all` need the CSRF token. If an `Origin` header is present it must also match. Chat app pairing and notice writes (`telegram`, `mattermost`, `telegram/code`, `telegram/confirm`, `telegram/notices`, `telegram/notices/test`) require both the CSRF token and a matching `Origin` header.
 - Auth POSTs must be `application/json`, at most 4 KiB (16 KiB for the three routes that carry a passkey answer), with no unknown fields.
 - The `/ws` upgrade is rejected unless `Origin` exactly matches the external URL. This is not optional. Under `make dev` the server is started with `--external-url http://localhost:5173`, so the socket opened through the Vite proxy passes the same check.
 - The `Host` header must be the listen address or the external URL's host.
@@ -694,6 +694,60 @@ never go to the AI model, and go to Telegram only with the second switch `secret
 **Conversations** (one per reply thread) are sealed and kept like those of the web: 7 days, the
 10 newest per cluster.
 
+## Mattermost-compatible alerts
+
+k9w supports a second per-cluster alert and assistant channel for Mattermost and chat platforms
+built on the Mattermost API v4 ([ADR 0026](decisions/0026-mattermost-channel.md)). It follows the
+same per-cluster identity, RBAC, redaction, TOTP window, and audit model as Telegram alerts, with
+these channel-specific security properties:
+
+- **Permissions.** Setting or clearing a cluster's Mattermost-compatible channel (`apiUrl`,
+  `wsUrl`, `channelId`, `token`) and changing a cluster's `delivery` target (`telegram`,
+  `mattermost`, `both`) require `k9w:super-admin` with CSRF and a second-factor step-up. A
+  cluster's own `k9w:cluster-admin` may view status, toggle the alert switch, edit rules and
+  limits, and send test messages, but cannot change channel endpoints, tokens, or `delivery`.
+- **Bot owner message log — Secrets by one-time link only.** On chat platforms built on the
+  Mattermost API v4, the account that owns the bot can read a log of every message the bot sends.
+  Therefore **k9w never sends Secret values, OTP seeds, or bot tokens to a Mattermost-compatible
+  channel or DM**, even when a cluster enables `secretsInChat` for Telegram. When `feature-secret-reveal`
+  and per-cluster `privateSecrets` are on, `secret [cluster] <ns>/<name>` in a TOTP-unlocked DM
+  always replies with a one-time 60-second `#tgsecret=` browser link only.
+- **Silent in unconfigured channels (except one-time `link`).** Each bot token maintains an in-memory
+  set of configured channel IDs. In an unconfigured channel, an explicit `@<bot> link <CODE>`
+  claiming a pending one-time link code from **Admin > Clusters > Alerts** is the only message
+  handled; every other `posted` event — including wrong or expired codes, plain `@mentions`, and
+  channel chatter — produces no reply, deletes no posts, and never reveals the bot's presence
+  (wrong link-code tries still count toward lockout). In configured channels, the bot responds only
+  when `@mentioned` or replied to.
+- **Bot token storage and URL checks.** Console tokens are write-only, sealed with AES-256-GCM
+  under `TokenKey` with cluster-bound AAD (`k9w-alerts-mm-token:<cluster>`, separate from
+  Telegram's AAD), stored in `k9w-alerts` (or `alerts.json`), and never returned by any API route
+  or written to logs, errors, ConfigMaps, Helm NOTES, or audit events. Deployment tokens mounted via
+  `alerts.mattermost.clusters.<id>.token` / `existingSecret` or `alerts.mattermost.existingSecrets`
+  win over console tokens (`409 token_from_file`), deployment targets in `--alerts-config`
+  (`<fullname>-alerts-config`) win over console config (`409 config_from_file`), and all mounted
+  Secrets are hidden in `objects` protection mode. API and WebSocket URLs require `https://` /
+  `wss://` without credentials, query, or fragment (loopback `http://` / `ws://` is accepted only
+  for `127.0.0.1`, `localhost`, or `[::1]` in local mode / tests). Both REST calls and WebSocket
+  dials enforce `internal/netguard` on save/test (`CheckServer`) and at dial time (`DialContext`
+  plus socket `Control`, and `GuardProxy` when `HTTP(S)_PROXY` is set): link-local
+  (`169.254.0.0/16`, `fe80::/10`), cloud metadata (AWS/GCP/Azure/Oracle/Alibaba), unspecified
+  (`0.0.0.0/8`, `::`), multicast, embedded IPv4-in-IPv6, and legacy IPv4 spellings are always
+  refused; private ranges (RFC 1918, `100.64.0.0/10`, `fc00::/7`) are allowed so internal chat
+  servers work; loopback and k9w's own cluster addresses are refused in cluster mode (loopback is
+  allowed in local mode for tests). TLS 1.2+ is enforced and redirects are never followed on
+  either REST or WebSocket requests.
+- **Dual pairing and notices.** A k9w account can pair a Telegram account, a Mattermost-compatible
+  account (`pair CODE` in a DM, confirmed in **Profile > Chat apps** with a step-up), or both.
+  Account security notices go to whichever paired private chat(s) exist (never to channels);
+  `DELETE /api/auth/mattermost` unpairs only the Mattermost-compatible side while super-admin
+  unpair removes both.
+- **Audit.** Configuration and tests write `alert_token` with `channel=mattermost`; channel and DM
+  activity writes `telegram_question`, `telegram_pair`, `telegram_unpair`, `telegram_otp`, and
+  `telegram_secret_request` with `channel=mattermost mm_user=<id>`, and Secret reveals record
+  `secret_reveal` with `via=mattermost mm_user=<id> cluster=<id>`. Pair codes, OTPs, link tokens,
+  bot tokens and Secret values never appear in logs, errors, or audit records.
+
 ## Remote clusters
 
 An admin can make k9w connect to another cluster by giving it an API server URL. That makes k9w an HTTP client for an address an admin typed, so the usual server-side request forgery rules apply.
@@ -1053,8 +1107,8 @@ Every image that [image.yml](../.github/workflows/image.yml) pushes (`:edge`, `:
 
 ```sh
 # A release: the identity names the tag.
-cosign verify ghcr.io/quanblue/k9w:0.4.2 \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.4.2 \
+cosign verify ghcr.io/quanblue/k9w:0.5.0 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.5.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # edge: built from the default branch. The identity ends in the branch's name:
@@ -1069,10 +1123,10 @@ The output names the digest that was verified (`docker-manifest-digest`). Deploy
 Each platform image also has its SPDX SBOM as a signed attestation, attached to the digest of the platform (not of the multi-arch index):
 
 ```sh
-digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.4.2 |
+digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.5.0 |
   jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest')
 cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.4.2 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.5.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >attestation.json
 ```
 

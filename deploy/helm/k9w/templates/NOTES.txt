@@ -13,6 +13,11 @@
 {{- if $mc.insecureSkipTLSVerify }}{{- $insecureTLS = true -}}{{- end -}}
 {{- end -}}
 {{- $guard := and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) -}}
+{{- $tgPlan := include "k9w.alertsTGPlan" . | fromJson -}}
+{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
+{{- $mmPlan := include "k9w.alertsMMPlan" . | fromJson -}}
+{{- $mmClusters := ($mmPlan.config | default dict).clusters | default dict -}}
+{{- $mmConfigured := or (not (empty $mmClusters)) (not (empty $mmPlan.valueTokens)) (not (empty $mmPlan.clusterSecrets)) (ne ($mmPlan.existingSecrets | default "") "") (eq (toString (($np.mattermost | default dict).enabled)) "true") (not (empty (($np.mattermost | default dict).to))) (ne (toString ($mm.requestsPerMinute | default 60)) "60") (ne (toString ($mm.burst | default 10)) "10") (ne (toString ($mm.postsPerMinute | default 20)) "20") (ne (toString ($mm.editInterval | default "10s")) "10s") (ne (toString ($mm.suspendDuration | default "15m")) "15m") -}}
 k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 
 ╭─ NEXT STEPS ────────────────────────────────────────────────────
@@ -95,8 +100,51 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- if $insecureTLS }}
 {{- $w = append $w "TLS certificates are not verified (insecureSkipTLSVerify): prefer a caConfigMap." }}
 {{- end }}
+{{- if $tgPlan.legacyUsed }}
+{{- $w = append $w "Legacy alerts.telegram.* token keys (token, tokens, existingSecret, existingTokensSecret) are deprecated; migrate to alerts.telegram.clusters.<id> and alerts.telegram.existingSecrets." }}
+{{- end }}
 {{- if not $guard }}
 {{- $w = append $w (printf "k9w's Secrets are not protected from deletion (%s)." (ternary "needs Kubernetes 1.30" "stateGuard.enabled=false" (semverCompare "<1.30.0-0" .Capabilities.KubeVersion.Version))) }}
+{{- end }}
+{{- if $mmConfigured }}
+
+╭─ MATTERMOST-COMPATIBLE ALERTS ──────────────────────────────────
+│  Works with Mattermost and chat platforms built on the
+│  Mattermost API v4. Some such platforms route REST calls through
+│  a separate bot gateway URL while the WebSocket stays on the chat
+│  server, so both URLs are configurable per cluster.
+{{- if $mmClusters }}
+│
+│  Configured from deployment (read-only in Admin > Clusters):
+{{- range $id := (keys $mmClusters | sortAlpha) }}
+{{- $c := index $mmClusters $id }}
+{{- $ws := $c.wsUrl }}
+{{- if not $ws }}
+{{- $ws = printf "wss://%s/api/v4/websocket (derived)" ($c.apiUrl | trimPrefix "https://" | trimSuffix "/" | trimSuffix "/api/v4") }}
+{{- end }}
+│    • {{ $id }}: API {{ $c.apiUrl }} | WS {{ $ws }} | channel {{ $c.channelId | default "direct messages only" }}{{ if $c.delivery }} | delivery {{ $c.delivery }}{{ end }}
+{{- end }}
+{{- end }}
+│
+│  Configure each cluster in Admin > Clusters > Alerts:
+│    • API URL:       bot gateway if there is one (e.g.
+│                     https://bot-gateway.example.com), else the
+│                     chat server (e.g. https://chat.example.com).
+│    • WebSocket URL: optional chat server wss://chat.example.com/api/v4/websocket
+│                     (empty derives it from the API URL; most deployments only need API URL).
+│    • Channel:       link via one-time code (@<bot> link <code>) in Admin > Clusters > Alerts,
+│                     or set a 26-char Channel ID (empty: direct messages only).
+│    • Bot token:     stored encrypted in k9w-alerts and never
+│                     shown again (or mounted from deployment).
+│
+│  Security & limits:
+│    • On platforms where the bot owner can read everything the
+│      bot sent, k9w never sends Secret values to this channel
+│      (Secrets use one-time k9w links only).
+│    • Default limits are intentionally low ({{ $mm.requestsPerMinute | default 60 }} req/min, burst {{ $mm.burst | default 10 }},
+│      {{ $mm.postsPerMinute | default 20 }} posts/min, {{ $mm.editInterval | default "10s" }} progress edits, {{ $mm.suspendDuration | default "15m" }} suspend)
+│      because gateways suspend bots after repeated limit hits.
+╰────────────────────────────────────────────────────────────────
 {{- end }}
 {{- if $w }}
 

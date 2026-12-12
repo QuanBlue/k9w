@@ -92,21 +92,52 @@ export const idText = (c: ClusterInfo & { managed?: boolean }): string =>
 /** The MARK cell: the label an administrator gave the cluster, else its colour; "" without a mark. */
 export const markText = (c: Pick<ClusterInfo, "label" | "color">): string => c.label || c.color || "";
 
-/** ALERTS cell: short Telegram alert status for the cluster, "-" when unavailable (e.g. dev mode). */
+function mmErrLabel(state: string | undefined): string {
+  if (!state || state === "ok" || state === "off") return "";
+  return state === "error" ? "err (mm)" : `err (mm ${state})`;
+}
+
+/** ALERTS cell: short alert status for the cluster (Telegram and/or Mattermost-compatible), "-" when unavailable. */
 export function alertCell(a: ClusterAlertSummary | undefined): string {
   if (!a) return "-";
   if (!a.enabled) return "off";
+  const del = a.delivery === "telegram" || a.delivery === "mattermost" || a.delivery === "both" ? a.delivery : "";
+  const mmTag = a.mmBotName ? `mm @${a.mmBotName}` : "mm";
+  const mmErr = a.mmConfigured ? mmErrLabel(a.mmState) : "";
+
+  if (del === "mattermost" || (del === "" && !a.tokenSet && a.mmConfigured)) {
+    if (!a.mmConfigured) return "on (no mm)";
+    if (mmErr) return mmErr;
+    if (a.mmState === "off") return "on (mm off)";
+    return `on · ${mmTag}`;
+  }
+  if (del === "both") {
+    const tgErr = a.tokenSet && Boolean(a.lastError);
+    if (tgErr && mmErr) return "err";
+    if (mmErr) return mmErr;
+    if (tgErr) return "err";
+    if (!a.tokenSet && !a.mmConfigured) return "on (no bot)";
+    if (!a.mmConfigured) return "on (no mm)";
+    if (!a.tokenSet) return "on (no tg bot)";
+    if (!a.linked) return "on (tg unlinked)";
+    if (a.mmState === "off") return "on (mm off)";
+    return `on · tg+${mmTag}`;
+  }
   if (!a.tokenSet) return "on (no bot)";
   if (a.lastError) return "err";
   if (!a.linked) return "on (unlinked)";
+  if (a.mmConfigured) {
+    if (mmErr) return mmErr;
+    return `on · ${mmTag}`;
+  }
   return "on";
 }
 
 /** CSS class of an ALERTS cell: green when ok, red when off/err, warn when incomplete, dim when "-". */
 export function alertClass(text: string): string | undefined {
-  if (text === "on") return "cl-ok";
-  if (text === "off" || text === "err") return "cl-bad";
-  if (text.startsWith("on ")) return "cl-warnc";
+  if (text === "on" || text.startsWith("on · ")) return "cl-ok";
+  if (text === "off" || text === "err" || text.startsWith("err ")) return "cl-bad";
+  if (text.startsWith("on (")) return "cl-warnc";
   if (text === "-") return "cl-dim";
   return undefined;
 }

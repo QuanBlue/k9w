@@ -222,7 +222,7 @@ describe("ProfileView", () => {
     expect(sideItems).toHaveLength(7);
     expect(sideItems.join(" ")).toContain("Overview");
     expect(sideItems.join(" ")).toContain("Security");
-    expect(sideItems.join(" ")).toContain("Telegram");
+    expect(sideItems.join(" ")).toContain("Chat apps");
     expect(sideItems.join(" ")).toContain("Preferences");
     expect(sideItems.join(" ")).toContain("AI");
     expect(sideItems.join(" ")).toContain("Activity");

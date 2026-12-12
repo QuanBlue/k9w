@@ -438,31 +438,39 @@ func (s *Service) onSecretPickCallback(ctx context.Context, c *client, tokHash s
 // ---- private chat ----
 
 func (s *Service) replyPairSteps(ctx context.Context, c *client, chatID, replyTo int64) {
+	s.replyPairStepsMsg(ctx, s.tgMessenger(c), formatTGID(chatID), formatTGID(replyTo))
+}
+
+func (s *Service) replyPairStepsMsg(ctx context.Context, m messenger, chatID, replyTo string) {
 	href, buttonOK := s.appPageURL(pathProfileTelegram)
 	var buttons []button
 	fallback := ""
 	if href != "" {
-		if buttonOK {
+		if m.Kind() != ChannelMattermost && buttonOK {
 			buttons = []button{{Text: "Open k9w Telegram settings", URL: href}}
 		} else {
 			fallback = href
 		}
 	}
-	if _, err := c.send(ctx, chatID, formatPairSteps(fallback), replyTo, buttons); err != nil && ctx.Err() == nil {
-		s.log.Warn("alerts: cannot reply in Telegram", "err", err)
+	if _, err := m.Send(ctx, chatID, m.FromHTML(formatPairSteps(fallback)), replyTo, buttons); err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot reply in chat", "channel", m.Kind(), "err", err)
 	}
 }
 
 func (s *Service) replyIfNotPaired(ctx context.Context, c *client, chatID, replyTo int64, state pairCheck) bool {
+	return s.replyIfNotPairedMsg(ctx, s.tgMessenger(c), formatTGID(chatID), formatTGID(replyTo), state)
+}
+
+func (s *Service) replyIfNotPairedMsg(ctx context.Context, m messenger, chatID, replyTo string, state pairCheck) bool {
 	switch state {
 	case pairOK:
 		return true
 	case pairNone:
-		s.replyPairSteps(ctx, c, chatID, replyTo)
+		s.replyPairStepsMsg(ctx, m, chatID, replyTo)
 	case pairInactive:
-		s.replyWithLink(ctx, c, chatID, replyTo, accountInactiveHTML, "", "Open k9w")
+		s.replyWithLinkMsg(ctx, m, chatID, replyTo, accountInactiveHTML, "", "Open k9w")
 	default:
-		s.reply(ctx, c, chatID, replyTo, privateUnavailableHTML)
+		s.replyMsg(ctx, m, chatID, replyTo, privateUnavailableHTML)
 	}
 	return false
 }
@@ -856,8 +864,8 @@ func (s *Service) onPrivateQuestion(ctx context.Context, c *client, tokHash stri
 	if hasConv && pc.Cluster == target {
 		conv = pc.Conv
 	}
-	s.enqueue(ctx, c, ask{
-		cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, conv: conv, text: question,
+	s.enqueue(ctx, s.tgMessenger(c), ask{
+		cluster: target, chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID), conv: conv, text: question,
 		user: *m.From, botName: self.name, botHash: tokHash, private: true, username: acct.Username,
 	})
 }

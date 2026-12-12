@@ -2,7 +2,7 @@
 
 > Off by default. It investigates the cluster **with your own permissions**, **cannot write**, and proposes fixes that you confirm or reject.
 
-**On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Telegram group assistant](#telegram-group-assistant) · [Using it](#using-it)
+**On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Chat assistant (Telegram and Mattermost)](#chat-assistant-telegram-and-mattermost) · [Using it](#using-it)
 
 k9w includes an optional, read-only Kubernetes AI assistant (`:ai`) that connects to Anthropic, OpenAI or OpenAI-compatible local model servers (Ollama, vLLM, LM Studio, LiteLLM). It inspects clusters strictly under the signed-in user's own Kubernetes RBAC permissions and can only propose changes for explicit human confirmation. Manage providers and per-cluster policies in [Admin Console](Admin-Console), and review [Security](Security) and [Users, Roles and Access](Users-Roles-and-Access) before enabling it.
 
@@ -102,19 +102,19 @@ You see `blocked by policy`. Diagnostic and defensive questions are allowed. The
 
 A card expires after 10 minutes. On a read-only server (the default) a proposal is advice only.
 
-## Telegram group assistant
+<a id="telegram-group-assistant"></a>
+<a id="mattermost-compatible-channel-assistant"></a>
 
-When per-cluster Telegram alerts are enabled and a Telegram group is linked in Admin > Clusters (`n`), group members can ask the assistant about that cluster directly in Telegram:
+## Chat assistant (Telegram and Mattermost)
 
-- **How to ask:** send `/ask <question>` (or `/ask <cluster> <question>` when one group is linked to several clusters), reply to an alert or a bot answer to continue the conversation, `@mention` the bot (requires BotFather privacy mode off or making the bot a group admin), or tap **Ask AI** under an alert. While the assistant investigates, the bot posts a placeholder (`Thinking…`) and edits it in place (throttled to respect Telegram rate limits) with the same read steps shown in the web UI (such as listing pods, describing objects, or reading logs). When finished, the placeholder is replaced in place with a scannable formatted answer (or replaced by multi-message chunks and deleted if long), keeping the cluster footer (`k9w AI · <cluster>`) and action buttons. Every question has an overall bounded timeout (6 minutes by default) and always ends with either the answer or a concise error message (falling back to plain text and then an error note if Telegram rejects formatting) — never silent.
-- **Read-only and scoped:** each cluster uses its own group identity (`_telegram` on the primary cluster, `_telegram-<cluster>` on remote clusters) with a role set by a `k9w:super-admin` (`viewer` by default, `editor` or `admin` — never `cluster-admin` or `super-admin`) and an optional namespace allowlist. Whatever the role, k9w blocks Secrets and Helm values/manifests, restricts reads to listed namespaces (and blocks cluster-scoped objects when namespaces are listed), disables all writes and proposals, enforces the assistant's security policy, and forces secret redaction. With a metrics source on the cluster, it also answers CPU, memory and disk questions from Prometheus or VictoriaMetrics; node figures too, when the identity is not limited to namespaces.
-- **Rate limited:** capped per group per hour (`alerts.rateLimit.questionsPerHour`, default `20`) and per Telegram user per minute (`alerts.rateLimit.questionsPerUserPerMinute`, default `5`).
-- **Audited:** every question writes a `telegram_question` audit event recording the cluster id, Telegram user id and display name, group id, question length, tools used and outcome (including timeouts, refusals, interruptions or delivery failures) — never the question or answer text.
-- **Private chat, security notices & Secrets:** group chat never reads Secrets, whoever asks. Users who pair their personal Telegram account in k9w (`:telegram`) receive account security notices in private chat by default (independent of cluster alert switches and TOTP; turning them off requires a step-up and sends one last notice; CLI `k9w user …` commands run in another process and send no notice). Paired users with TOTP can also send a 6-digit code in private chat with the bot to open a 30-minute window: free-text questions inside that window run as their own k9w identity (still never reading Secrets; the account must be allowed to use the assistant, and the chat switch of the cluster must be on), follow their **Profile > AI** answer language preference (default English), and when both `feature-secret-reveal` and per-cluster **Private Secret links** (`privateSecrets`) are enabled, `/secret [cluster] <ns>/<name>` or the button added after a named Secret refusal sends a one-time 60-second `#tgsecret=` browser link that reveals values only in the browser after pressing **Show Secret**. With **Secrets in private chat** (`secretsInChat`, off by default) the bot sends the values instead and deletes the message after one minute; they then pass through Telegram. Asked for a change, the assistant sends what would change and a **Review in k9w** button: it is applied only after you approve it in k9w. Use `/lock` to end the window early or `/unpair` to disconnect.
-- **Answer language:** group chats serve the whole team rather than a single user, so group answers always follow the language of the question (keeping Kubernetes terms, object names, commands and code in English). Private chat answers follow the paired account's synced **Answer language** setting in **Profile > AI**.
+When per-cluster chat alerts are configured in Admin > Clusters (`n`) or Helm, teams can also talk to the assistant directly in **Telegram** groups, **Mattermost-compatible** (API v4) channels, or paired private direct messages:
+
+- **Group and channel chat:** Strictly read-only under the cluster's group identity (`_telegram` on primary, `_telegram-<cluster>` on remote; role `viewer` by default, optional namespace allowlist, never Secrets or Helm values/manifests, no proposals). Posts live progress edits while investigating, continues conversations by reply, and answers in the language of the question.
+- **Private direct messages:** Users pair independently in **Profile > Chat apps** (`:telegram`) and unlock a 30-minute window with a 6-digit TOTP code to ask questions under their own Kubernetes RBAC (following their **Profile > AI** answer language), prepare change proposals approved in k9w, and request one-time 60-second `#tgsecret=` Secret links. Secret values are **never** posted to Mattermost-compatible channels or DMs.
+- **Setup, commands, Helm examples and rate limits:** See [Chat Alerts Setup](Chat-Alerts-Setup).
 
 > [!WARNING]
-> Everyone in a linked Telegram group can ask questions and read answers, with or without a k9w account, and answers leave your network to Telegram. Restrict who can join the group and scope the group identity's namespaces accordingly.
+> Everyone in a linked group or channel can ask questions and read answers, with or without a k9w account, and answers leave your network to the chat server. Restrict channel membership and scope the group identity's namespaces accordingly.
 
 ## Using it
 
@@ -135,6 +135,6 @@ In **Profile > AI** (`:profile ai`), you can choose your default model (`k9w.ai.
 
 <div align="center">
 
-[← Keybindings](Keybindings) &nbsp;|&nbsp; [Admin Console →](Admin-Console)
+[← Keybindings](Keybindings) &nbsp;|&nbsp; [Chat Alerts Setup →](Chat-Alerts-Setup)
 
 </div>

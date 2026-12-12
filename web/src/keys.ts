@@ -494,7 +494,7 @@ export const BINDINGS: readonly Binding[] = [
     keys: ["n"],
     action: "clusterAlerts",
     help: "Alerts (Edit > Alerts tab)",
-    info: "Configure Telegram alerts, rules, limits, and group link for this cluster. Super-admins set the bot token and group link; cluster admins may edit switch, rules, and limits.",
+    info: "Configure Telegram and Mattermost-compatible alerts, rules, limits, and channels for this cluster. Super-admins set bot tokens, delivery, and channel links; cluster admins may edit switch, rules, and limits.",
     ctx: "clusters",
     group: "resource",
   },
@@ -549,7 +549,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "adminSide", group: "general", hint: true },
   // personal profile (:profile)
-  { keys: digits(1, 7), action: "profileSection", help: "Section 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI, 6 Activity, 7 Statistics", ctx: "profile", group: "navigation" },
+  { keys: digits(1, 7), action: "profileSection", help: "Section 1 Overview, 2 Security, 3 Chat apps, 4 Preferences, 5 AI, 6 Activity, 7 Statistics", ctx: "profile", group: "navigation" },
   { keys: ["Tab"], action: "profileFocus", help: "Next pane (Shift-Tab: back)", ctx: "profile", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "profile", group: "general", hint: true },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "profileSide", group: "navigation", hint: true },

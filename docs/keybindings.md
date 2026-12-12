@@ -463,14 +463,14 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:theme` | Theme picker (see below) |
 | `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `k9w-light` and `k9s` |
 | `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
-| `:profile [section]` `:me` | Your [personal profile page](#personal-profile-profile): `overview`, `security`, `telegram`, `preferences`, `ai`, `activity` (also click your username in the header) |
+| `:profile [section]` `:me` | Your [personal profile page](#personal-profile-profile): `overview`, `security`, `telegram` (Chat apps), `preferences`, `ai`, `activity`, `stats` (also click your username in the header) |
 | `:activity` | Your recent sign-ins, security events and changes (Profile › Activity; with login) |
 | `:logout` | Sign out of this session (with login: local or in-cluster mode) |
 | `:sessions` `:session` | Profile › Security, focused on Sessions (with login): `j`/`k` select, `d` or `ctrl-d` ends the selected one (not the current one) |
 | `:logout-all` | Sign out of every session of this account (with login) |
 | `:passwd` `:password` | Change your password (with login); every session of the account ends |
 | `:passkeys` `:passkey` | Profile › Security, focused on Passkeys (with login): `a` add, `r` rename, `d`/`ctrl-d` delete |
-| `:telegram` `:tg` | Profile › Telegram (with login): generate a pairing code, confirm a claim, set up an authenticator app if needed, switch the security messages or send a test one, or unpair your personal Telegram account |
+| `:telegram` `:tg` | Profile › Chat apps (with login): generate a pairing code, confirm a Telegram or Mattermost-compatible claim, set up an authenticator app if needed, switch security messages or send a test one, or unpair a personal chat account |
 | `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:super-admin`, and k9w cluster admins for `users`, `audit`, `clusters` and `stats` of their clusters); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats`, `backup` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
@@ -487,7 +487,7 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 
 ### Personal profile (`:profile`, `:me`)
 
-The personal profile page is available to every role (`viewer` included) at `/ns/_/k9w-profile/<section>`. In local and in-cluster mode the sidebar lists up to seven sections: `1 Overview`, `2 Security`, `3 Telegram`, `4 Preferences`, `5 AI` (only when the assistant is enabled for your account), `6 Activity` and `7 Statistics`. Dev mode shows `Preferences` only.
+The personal profile page is available to every role (`viewer` included) at `/ns/_/k9w-profile/<section>`. In local and in-cluster mode the sidebar lists up to seven sections: `1 Overview`, `2 Security`, `3 Chat apps`, `4 Preferences`, `5 AI` (only when the assistant is enabled for your account), `6 Activity` and `7 Statistics`. Dev mode shows `Preferences` only.
 
 | Key | Action |
 |---|---|
@@ -500,7 +500,7 @@ The personal profile page is available to every role (`viewer` included) at `/ns
 
 - **Overview:** username, groups, active session count, your role on each cluster, and a security checklist (at least two usable factors, at least 3 recovery codes left, passkey health at this address, Telegram pairing suggestion when available, and multiple-session info) where every item jumps straight to its section.
 - **Security:** change password, self-service Authenticator app (`Set up`, `Move to a new device`, `Remove` while another usable factor remains), Recovery codes (`N of 10 left`, `Make new codes`), Passkeys (`a` add, `r` rename, `d`/`Ctrl-d` delete) and Sessions (`d`/`Ctrl-d` end another session). Moving or removing an authenticator app, or deleting a passkey, rotates your session and ends your other sessions; adding an authenticator or making new recovery codes keeps sessions open.
-- **Telegram:** pair or unpair your personal Telegram account, or set up an authenticator app directly if your account does not have one yet.
+- **Chat apps:** pair or unpair your personal Telegram and/or Mattermost-compatible account, switch account security messages or send a test notice, or set up an authenticator app directly if your account does not have one yet.
 - **Preferences:** theme (`:theme`), personal display timezone (`personal > server > browser`; selecting Browser local overrides a server timezone), start page at `/` (Overview, Pulses, a bookmark, or the last page you viewed; deep links are never overridden), line wrap, and `Reset to defaults` (clears synced preferences after confirmation). Every other change applies immediately and syncs with your account.
 - **AI** (when enabled): default model (`k9w.ai.model`), answer language (`k9w.ai.language`: Same as the question (first), English by default, Vietnamese or about 90 other common languages; type to filter the list — synced and applied server-side for web chat and private Telegram chats while Telegram group chats follow the question's language), personal API keys (`:aikeys`, shown only when at least one provider sets `allowUserKeys: true`), saved conversation count, and `Delete all my conversations` with confirmation.
 - **Activity** (`:activity`): your own recent sign-ins, security events and changes (`TIME`, `WHAT`, `OBJECT`, `FROM WHERE`, `OUTCOME`), client-side filter (`All`, `Sign-in & security`, `Changes`) and `Load more`. Events by another user show their name and never their IP address; for 2FA accounts the password step is never labelled as a completed sign-in.
@@ -561,7 +561,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `x` | **Access** (shortcut, not in the row menu): open Edit cluster on the **Access** tab — who may use the cluster, with which role and in which namespaces. The primary cluster has one too |
 | `m` | **Label & colour** (shortcut, not in the row menu): open Edit cluster on the **General** tab — short label (at most 16 of `A-Z a-z 0-9 . _ -` and space) and colour (red, orange, yellow, green, blue, magenta) shown in the header, `:ctx`, `:about`, overview and MARK column. A step-up; audit `cluster_update` |
 | `p` | **Metrics source** (shortcut, not in the row menu): open Edit cluster on the **Metrics source** tab — Prometheus or VictoriaMetrics URL used for right-sizing and AI metrics (`k9w:super-admin` edits, tests or removes it; a cluster admin sees only its kind) |
-| `n` | **Alerts** (shortcut, not in the row menu): open Edit cluster on the **Alerts** tab — per-cluster Telegram alerts, rules, limits, bot token and linked group (`k9w:super-admin` configures all fields; a cluster admin edits switch, rules, limits and sends test messages) |
+| `n` | **Alerts** (shortcut, not in the row menu): open Edit cluster on the **Alerts** tab — per-cluster Telegram and Mattermost-compatible alerts, rules, limits, delivery target, bot tokens and linked channels (`k9w:super-admin` configures all fields; a cluster admin edits switch, rules, limits and sends test messages) |
 | `Shift-r` | **Right-sizing** (shortcut, not in the row menu): open Edit cluster on the **General** tab — the switch that turns right-sizing on or off for this cluster without a restart (`k9w:super-admin` only) |
 | `t` | **Test connection**: probe the cluster (the primary included) for version, whether the credentials can impersonate, and warnings (also available on the General tab). A cluster whose credentials cannot impersonate shows `shared identity` and what the kubeconfig can back (its ceiling) |
 | `y` | **RBAC YAML** (shortcut, not in the row menu): open Edit cluster on the **Access** tab, at the read-only RBAC YAML — highlighted, wrapping manifest built from the cluster's access table, with `Copy`, `Download`, and `Applied` when out of date (`k9w:super-admin` only; `Add` also has an `RBAC YAML` button for the generic manifest) |
@@ -578,7 +578,7 @@ The **Access** tab (`x`) is a table of entries: a subject (user or group), its n
 
 ### Alerts (`n` in Admin › Clusters)
 
-Per-cluster Telegram alerts live on the **Alerts** tab of the Edit cluster modal (`n` in Admin › Clusters). Inside the **Alerts** tab (`SWITCH & BOT`, `TELEGRAM GROUP`, `RULES`, `LIMITS`, `ASSISTANT IN THE GROUP`, `DELIVERY LOG`): `j`/`k`/`g`/`G` move between rows, `Enter`/`Space` edits or toggles the selected row, `U` undoes the row, `R` resets the row to default, `s` saves (with step-up; write-only bot token changes are applied on Save), `d` discards all edits, `l` makes a link code (`k9w:super-admin`), `u` unlinks the group (`k9w:super-admin`), `x` clears the bot token (`k9w:super-admin`), `t` sends a test message, `r` refreshes, `?` toggles the shortcuts panel, and `Esc` closes (asking first with unsaved changes).
+Per-cluster Telegram and Mattermost-compatible alerts live on the **Alerts** tab of the Edit cluster modal (`n` in Admin › Clusters). Inside the **Alerts** tab (`SWITCH & BOT`, `TELEGRAM GROUP`, `MATTERMOST-COMPATIBLE`, `DELIVERY`, `RULES`, `LIMITS`, `ASSISTANT IN THE GROUP`, `DELIVERY LOG`): `j`/`k`/`g`/`G` move between rows, `Enter`/`Space` edits or toggles the selected row, `U` undoes the row, `R` resets the row to default, `s` saves (with step-up; write-only bot token changes are applied on Save), `d` discards all edits, `l` makes a Telegram group link code (`k9w:super-admin`), `u` unlinks the Telegram group (`k9w:super-admin`) — Mattermost-compatible channel link (`#`) and unlink (`×`) use the row buttons on the **Alert channel** row — `x` clears the Telegram bot token (`k9w:super-admin`), `t` sends a test message, `r` refreshes, `?` toggles the shortcuts panel, and `Esc` closes (asking first with unsaved changes).
 
 ### AI admin section (`:aiadmin`, section 5)
 

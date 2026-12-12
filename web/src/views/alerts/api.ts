@@ -1,5 +1,5 @@
-// Per-cluster Telegram alerts API calls (docs/api.md, "Alerts").
-// The bot token can be set and cleared (super-admin only) but never read back:
+// Per-cluster alerts API calls (docs/api.md, "Alerts"; ADR 0026).
+// Bot tokens can be set and cleared (super-admin only) but never read back:
 // a view only reports whether a usable token is set and where it comes from.
 
 import { request } from "../../api";
@@ -40,10 +40,57 @@ export interface Rule {
 
 export type Role = "viewer" | "editor" | "admin";
 
+export const DELIVERY_CHANNELS = ["", "telegram", "mattermost", "both"] as const;
+export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
+
+export type MattermostState = "ok" | "error" | "unauthorized" | "forbidden" | "suspended" | "off";
+export type MattermostSource = "web" | "file" | "";
+
+export interface MattermostView {
+  configured: boolean;
+  source: MattermostSource;
+  configSource?: MattermostSource;
+  channelSource?: MattermostSource;
+  storable: boolean;
+  apiUrl: string;
+  wsUrl: string;
+  channelId: string;
+  channelName?: string;
+  linkedAt?: string;
+  botName: string;
+  state: MattermostState;
+  lastConnect: string;
+  lastError: string;
+  lastErrorAt: string;
+  suspendedUntil: string;
+}
+
+export interface MattermostConfigInput {
+  apiUrl: string;
+  wsUrl: string;
+  channelId: string;
+  token: string;
+}
+
+export interface MattermostTestInput {
+  apiUrl?: string;
+  wsUrl?: string;
+  token?: string;
+  channelId?: string;
+}
+
+export interface MattermostTestResult {
+  ok: boolean;
+  botName?: string;
+  channelName?: string;
+  error?: string;
+}
+
 export interface AlertSettings {
   rules: Record<Kind, Rule>;
   repeatHours: number;
   maxPerHour: number;
+  delivery?: DeliveryChannel;
   chat: boolean;
   privateSecrets?: boolean;
   /** Values in the private chat, deleted after a minute, instead of links. */
@@ -56,6 +103,7 @@ export interface AlertSettingsPatch {
   rules?: Partial<Record<Kind, Rule>>;
   repeatHours?: number;
   maxPerHour?: number;
+  delivery?: DeliveryChannel;
   chat?: boolean;
   privateSecrets?: boolean;
   /** Values in the private chat, deleted after a minute, instead of links. */
@@ -93,6 +141,10 @@ export interface ClusterAlertSummary {
   lastError?: string;
   lastErrorAt?: string;
   open: number;
+  delivery?: DeliveryChannel;
+  mmConfigured?: boolean;
+  mmState?: MattermostState;
+  mmBotName?: string;
 }
 
 export interface AlertsOverview {
@@ -121,6 +173,7 @@ export interface AlertsView {
   /** True for super-admins: may set/clear bot token, link/unlink group, and change assistant settings. */
   canManageBot: boolean;
   linked: boolean;
+  linkSource?: "file" | "web" | "";
   chatTitle?: string;
   linkedAt?: string;
   codeExpires?: string;
@@ -131,6 +184,7 @@ export interface AlertsView {
   models: string[];
   publicURL: string;
   limits: { questionsPerHour: number; questionsPerUserPerMinute: number };
+  mattermost?: MattermostView;
 }
 
 export type TokenTestResult =
@@ -146,9 +200,17 @@ export const putClusterAlertToken = (cluster: string, token: string) => request<
 export const testClusterAlertToken = (cluster: string, token: string) => request<TokenTestResult>(`${clusterBase(cluster)}/token/test`, { method: "POST", body: { token } });
 export const deleteClusterAlertToken = (cluster: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "DELETE" });
 export const putClusterAlertSettings = (cluster: string, s: AlertSettingsPatch) => request<AlertSettings>(`${clusterBase(cluster)}/settings`, { method: "PUT", body: s });
-export const newClusterLinkCode = (cluster: string) => request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code`, { method: "POST", body: {} });
-export const unlinkClusterGroup = (cluster: string) => request<void>(`${clusterBase(cluster)}/link`, { method: "DELETE" });
+export const newClusterLinkCode = (cluster: string, channel?: "telegram" | "mattermost") =>
+  request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code${channel ? `?channel=${channel}` : ""}`, { method: "POST", body: {} });
+export const unlinkClusterGroup = (cluster: string, channel?: "telegram" | "mattermost") =>
+  request<void>(`${clusterBase(cluster)}/link${channel ? `?channel=${channel}` : ""}`, { method: "DELETE" });
 export const sendClusterAlertTest = (cluster: string) => request<void>(`${clusterBase(cluster)}/test`, { method: "POST", body: {} });
+export const putClusterMattermost = (cluster: string, body: MattermostConfigInput) =>
+  request<AlertsView>(`${clusterBase(cluster)}/mattermost`, { method: "PUT", body });
+export const deleteClusterMattermost = (cluster: string) =>
+  request<AlertsView>(`${clusterBase(cluster)}/mattermost`, { method: "DELETE" });
+export const testClusterMattermost = (cluster: string, body: MattermostTestInput = {}) =>
+  request<MattermostTestResult>(`${clusterBase(cluster)}/mattermost/test`, { method: "POST", body });
 
 /** "a, b c" as ["a","b","c"]. */
 export const parseList = (s: string): string[] => [...new Set(s.split(/[\s,]+/).filter(Boolean))];

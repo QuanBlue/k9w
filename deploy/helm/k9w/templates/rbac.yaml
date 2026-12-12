@@ -118,8 +118,12 @@ subjects:
   - kind: ServiceAccount
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
-{{- /* Also when only the primary cluster's bot token or the certificate rule is set: the switch can be in the console. */}}
-{{- if or (.Values.alerts).enabled (.Values.alerts).certificateExpiry ((.Values.alerts).telegram).existingSecret (hasKey (include "k9w.alertsValueTokens" . | fromJson) "default") }}
+{{- /* Also when only the primary cluster's alert config/token, a shared existingSecrets (which may hold a "default" key), or the certificate rule is set: the switch can be in the console. */}}
+{{- $tgPlan := include "k9w.alertsTGPlan" . | fromJson }}
+{{- $tgCfgClusters := $tgPlan.configClusters | default dict }}
+{{- $mmPlan := include "k9w.alertsMMPlan" . | fromJson }}
+{{- $mmCfgClusters := ($mmPlan.config | default dict).clusters | default dict }}
+{{- if or (.Values.alerts).enabled (.Values.alerts).certificateExpiry $tgPlan.legacyPrimarySecret (ne ($tgPlan.existingSecrets | default "") "") (hasKey $tgPlan.valueTokens "default") (hasKey $tgPlan.clusterSecrets "default") (hasKey $tgCfgClusters "default") (ne ($mmPlan.existingSecrets | default "") "") (hasKey $mmPlan.valueTokens "default") (hasKey $mmPlan.clusterSecrets "default") (hasKey $mmCfgClusters "default") }}
 ---
 # The alert rules (alerts.enabled, or the primary cluster's bot token): k9w watches pods and nodes with its own account,
 # not as a user. Read-only. With alerts.certificateExpiry it also lists Secrets in

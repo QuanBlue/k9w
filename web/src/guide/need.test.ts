@@ -165,6 +165,8 @@ describe("the guide for a reader", () => {
     expect(rowKeys(sec(v.secs, "clusters"))).toContain("m");
     expect(rowKeys(sec(v.secs, "clusters"))).toContain("n");
     expect(JSON.stringify(sec(v.secs, "admin")?.blocks)).not.toContain("k9w:app-admin");
+    expect(allText(v.secs)).toContain("Mattermost-compatible");
+    expect(allText(v.secs)).not.toContain("bot-gateway.example.com");
     expect(hiddenNote(v, clusterAdmin)).toContain("(k9w cluster admin)");
   });
 
@@ -173,6 +175,7 @@ describe("the guide for a reader", () => {
     expect(ids(v.secs)).toEqual(ids(GUIDE));
     expect(rowsOf(sec(v.secs, "admin")).filter((r) => /^\d /.test(r))).toHaveLength(8);
     expect(allText(v.secs)).not.toContain("A k9w cluster admin sees the events of its clusters only");
+    expect(allText(v.secs)).toContain("bot-gateway.example.com");
     expect(v.hidden).toEqual({ role: false, feature: false });
     expect(hiddenNote(v, superAdmin)).toBe("");
   });
@@ -196,6 +199,13 @@ describe("the guide for a reader", () => {
     expect(JSON.stringify(sec(admView.secs, "debug"))).toContain("Node debug");
     // Help shortcut from Debug view opens the debug section
     expect(sectionFor({ title: "Debug", ctxs: [] })).toBe("debug");
+  });
+
+  it("shows viewers chat app pairing but hides admin Mattermost-compatible setup", () => {
+    const v = guideFor(GUIDE, viewer);
+    expect(allText(v.secs)).toContain("pair `<code>`".replace("`<code>`", "<code>"));
+    expect(allText(v.secs)).not.toContain("bot-gateway.example.com");
+    expect(allText(v.secs)).not.toContain("Channel ID");
   });
 
   it("keeps no heading without its blocks, and merges lists split to tag a part", () => {

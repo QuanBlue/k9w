@@ -19,6 +19,7 @@ kind cluster. `run.sh` runs thirteen server modes by default; two more run on re
 | `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs`, `dev-ai-diag.spec.mjs` |
 | `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
+| `local-mm` | `serve --kubeconfig --users-file <tmp> --feature-ai --ai-config <tmp> --alerts-mattermost-edit-interval=1s` (with `fake-mm.mjs` and `fake-llm.mjs`) | `local-mm.spec.mjs` |
 | `local-webkit` | `serve --kubeconfig --users-file <tmp>`, in **WebKit** | `local-webkit.spec.mjs` |
 | `local-authz` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-exec --feature-port-forward --feature-ai --protected-namespaces authz-locked --install-name e2e-authz`; needs `E2E_SECOND_KUBECONFIG` | `local-authz.spec.mjs` |
 
@@ -35,6 +36,7 @@ The two `pf` modes apply `fixtures-pf.yaml` (namespace `k9w-e2e-pf`: a busybox p
 The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#the-fake-model-server)). `dev-ai` runs the whole assistant in a browser, from the key that opens it to a confirmed write. `dev-ai-readonly` checks that on a read-only server a proposal is advice only and nothing reaches the cluster. `local-ai` checks the group rule (the viewer gets no assistant), the step-up on a confirmed proposal, that a conversation is stored encrypted and continues after a restart of the server and a plain logout, and that sign out everywhere deletes it.
 
 The `local-debug` mode applies `fixtures-debug.yaml` (namespace `k9w-e2e-debug`: a no-shell `registry.k8s.io/pause` pod and namespace-scoped editor RBAC) and ensures `busybox:1.36` is loaded into kind. It checks flag-off hiding `D`, allowlist enforcement, `sysadmin` gating, admin node debug reading `/host/etc/os-release` with pod cleanup, editor ephemeral debug and copy-pod creation/deletion, editor node-debug refusal, and viewer refusals.
+`local-mm` starts `fake-mm.mjs` (a scripted Mattermost-compatible API v4 REST + WebSocket server on a free loopback port) and `fake-llm.mjs`. It configures a cluster's Mattermost-compatible channel in Admin > Clusters > Alerts, tests the connection, enables delivery and alerts, sends a Markdown test message (no HTML tags), verifies channel `@bot_k9w help` and an AI answer via `@bot_k9w`, verifies complete silence in an unconfigured channel, pairs an account via Profile > Chat apps (`pair CODE` in a DM + Confirm), verifies DM `help`, and asserts the bot token never appears in any API/page response, fake-server post, or server log.
 
 ## Run
 

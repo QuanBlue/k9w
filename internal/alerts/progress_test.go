@@ -143,7 +143,7 @@ func TestProgressFormattingCollapseAnd429RetryAfter(t *testing.T) {
 
 	// Direct progressTracker coverage: stop() idempotency, onTool after stop, and duplicate render skipped.
 	c, _ := e.s.clientCtx(t.Context(), primaryID)
-	pt := newProgressTracker(t.Context(), c, groupID, 999, 5*time.Millisecond, e.s.log)
+	pt := newProgressTracker(t.Context(), e.s.tgMessenger(c), formatTGID(groupID), "999", 5*time.Millisecond, e.s.log)
 	// Same rendered text as thinkingHTML -> takeDue skips no-op.
 	pt.mu.Lock()
 	pt.dirty = true
@@ -160,7 +160,7 @@ func TestProgressFormattingCollapseAnd429RetryAfter(t *testing.T) {
 
 	// Context cancellation exits progressTracker.run() cleanly.
 	pctx, pcancel := context.WithCancel(t.Context())
-	pt2 := newProgressTracker(pctx, c, groupID, 999, 5*time.Millisecond, e.s.log)
+	pt2 := newProgressTracker(pctx, e.s.tgMessenger(c), formatTGID(groupID), "999", 5*time.Millisecond, e.s.log)
 	pcancel()
 	<-pt2.done
 }
@@ -281,7 +281,7 @@ func TestNeverSilentOnErrorsPanicsHandoffAndDrain(t *testing.T) {
 			<-actx.Done()
 			return Answer{End: ai.EndStopped, Code: "cancelled"}
 		}
-		e.s.answerOne(lctx, ask{cluster: primaryID, chat: groupID, replyTo: 10, text: "hi", user: tgUser{ID: 7}})
+		e.s.answerOne(lctx, ask{cluster: primaryID, chat: formatTGID(groupID), replyTo: "10", text: "hi", user: tgUser{ID: 7}})
 		m := last(t, e)
 		if !strings.Contains(m.Text, "Could not answer") || !strings.Contains(m.Text, "restarted or handed over") {
 			t.Fatalf("handoff reply: %q", m.Text)
@@ -297,8 +297,8 @@ func TestNeverSilentOnErrorsPanicsHandoffAndDrain(t *testing.T) {
 		e := newEnv(t, nil)
 		e.linkGroup(t)
 		c, _ := e.s.clientCtx(ctx, primaryID)
-		e.s.asks <- ask{cluster: primaryID, chat: groupID, replyTo: 21, text: "queued 1", user: tgUser{ID: 7}, client: c}
-		e.s.asks <- ask{cluster: primaryID, chat: groupID, replyTo: 22, text: "queued 2", user: tgUser{ID: 8}}
+		e.s.asks <- ask{cluster: primaryID, chat: formatTGID(groupID), replyTo: "21", text: "queued 1", user: tgUser{ID: 7}, msg: e.s.tgMessenger(c)}
+		e.s.asks <- ask{cluster: primaryID, chat: formatTGID(groupID), replyTo: "22", text: "queued 2", user: tgUser{ID: 8}}
 		lctx, lcancel := context.WithCancel(ctx)
 		lcancel()
 		e.s.answer(lctx)
@@ -318,7 +318,7 @@ func TestNeverSilentOnErrorsPanicsHandoffAndDrain(t *testing.T) {
 		ss := &scriptedStore{loadErr: errors.New("store down")}
 		e1 := newEnv(t, func(o *Options) { o.Backend = ss })
 		c1, _ := e1.s.clientCtx(ctx, primaryID)
-		e1.s.enqueue(ctx, c1, ask{cluster: primaryID, chat: groupID, replyTo: 5, text: "hi", user: tgUser{ID: 7}})
+		e1.s.enqueue(ctx, e1.s.tgMessenger(c1), ask{cluster: primaryID, chat: formatTGID(groupID), replyTo: "5", text: "hi", user: tgUser{ID: 7}})
 		if !strings.Contains(last(t, e1).Text, "Could not read settings") {
 			t.Fatalf("enqueue settings err reply: %q", last(t, e1).Text)
 		}
@@ -331,8 +331,8 @@ func TestNeverSilentOnErrorsPanicsHandoffAndDrain(t *testing.T) {
 			t.Fatalf("callback store err: %q", cbText)
 		}
 
-		// answerOne: Settings error with q.client fallback
-		e1.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 7}, client: c1})
+		// answerOne: Settings error with q.msg fallback
+		e1.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 7}, msg: e1.s.tgMessenger(c1)})
 		if !strings.Contains(last(t, e1).Text, "Could not read settings") {
 			t.Fatalf("answerOne settings err: %q", last(t, e1).Text)
 		}
@@ -342,15 +342,15 @@ func TestNeverSilentOnErrorsPanicsHandoffAndDrain(t *testing.T) {
 		eLinkErr := newEnv(t, func(o *Options) { o.Backend = fl })
 		cLink, _ := eLinkErr.s.clientCtx(ctx, primaryID)
 		fl.failOn(2)
-		eLinkErr.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 7}, client: cLink})
+		eLinkErr.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 7}, msg: eLinkErr.s.tgMessenger(cLink)})
 		if !strings.Contains(last(t, eLinkErr).Text, "Could not read cluster link state") {
 			t.Fatalf("answerOne link read err: %q", last(t, eLinkErr).Text)
 		}
 
-		// answerOne: clientCtx fails (token removed), but q.client fallback delivers error
+		// answerOne: clientCtx fails (token removed), but q.msg fallback delivers error
 		eNoTok := newEnv(t, func(o *Options) { o.TokenFile = "" })
 		eNoTok.linkGroup(t)
-		eNoTok.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 7}, client: cLink})
+		eNoTok.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 7}, msg: eLinkErr.s.tgMessenger(cLink)})
 		if !strings.Contains(last(t, eLinkErr).Text, "bot token") {
 			t.Fatalf("answerOne missing token with fallback client: %q", last(t, eLinkErr).Text)
 		}
@@ -360,7 +360,7 @@ func TestNeverSilentOnErrorsPanicsHandoffAndDrain(t *testing.T) {
 		stOff := DefaultSettings()
 		stOff.Chat = false
 		_, _ = eOff.s.PutSettings(ctx, primaryID, stOff)
-		eOff.s.answerOne(ctx, ask{cluster: primaryID, chat: 700, text: "hi", user: tgUser{ID: 700}, private: true, username: "alice"})
+		eOff.s.answerOne(ctx, ask{cluster: primaryID, chat: "700", text: "hi", user: tgUser{ID: 700}, private: true, username: "alice"})
 		if last(t, eOff).Text != privateChatOffHTML {
 			t.Fatalf("private chat off reply: %q", last(t, eOff).Text)
 		}
@@ -371,13 +371,13 @@ func TestNeverSilentOnErrorsPanicsHandoffAndDrain(t *testing.T) {
 		pairAccount(t, ePriv, "alice", "uid-alice", 700)
 		// checkPairedAccount load error (clientCtx->token=1? no, TokenFile doesn't load store; Settings=1, PairingByTG=2)
 		flPriv.failOn(2)
-		ePriv.s.answerOne(ctx, ask{cluster: primaryID, chat: 700, user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "alice", text: "q"})
+		ePriv.s.answerOne(ctx, ask{cluster: primaryID, chat: "700", user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "alice", text: "q"})
 		if last(t, ePriv).Text != privateUnavailableHTML {
 			t.Fatalf("private pair err reply: %q", last(t, ePriv).Text)
 		}
 		// windowValid load error (Settings=1, PairingByTG=2, GetAuthWindow=3)
 		flPriv.failOn(3)
-		ePriv.s.answerOne(ctx, ask{cluster: primaryID, chat: 700, user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "alice", text: "q"})
+		ePriv.s.answerOne(ctx, ask{cluster: primaryID, chat: "700", user: tgUser{ID: 700}, botHash: tokenHash(testToken), private: true, username: "alice", text: "q"})
 		if last(t, ePriv).Text != privateUnavailableHTML {
 			t.Fatalf("private window err reply: %q", last(t, ePriv).Text)
 		}
@@ -553,7 +553,7 @@ func TestPlainTextAndErrorNoteFallbacks(t *testing.T) {
 			return false, 0, "", 0
 		}
 		e.tg.mu.Unlock()
-		if !e.s.deliverError(ctx, c, ask{cluster: primaryID, chat: groupID}, 1001, "<b>err</b>") {
+		if !e.s.deliverError(ctx, e.s.tgMessenger(c), ask{cluster: primaryID, chat: formatTGID(groupID)}, "1001", "<b>err</b>") {
 			t.Fatal("deliverError plain edit fallback should succeed")
 		}
 
@@ -569,7 +569,7 @@ func TestPlainTextAndErrorNoteFallbacks(t *testing.T) {
 			return false, 0, "", 0
 		}
 		e.tg.mu.Unlock()
-		if !e.s.deliverError(ctx, c, ask{cluster: primaryID, chat: groupID}, 1001, "<b>err</b>") {
+		if !e.s.deliverError(ctx, e.s.tgMessenger(c), ask{cluster: primaryID, chat: formatTGID(groupID)}, "1001", "<b>err</b>") {
 			t.Fatal("deliverError minimal note fallback should succeed")
 		}
 
@@ -582,7 +582,7 @@ func TestPlainTextAndErrorNoteFallbacks(t *testing.T) {
 			return false, 0, "", 0
 		}
 		e.tg.mu.Unlock()
-		if e.s.deliverError(ctx, c, ask{cluster: primaryID, chat: groupID}, 0, "<b>err</b>") {
+		if e.s.deliverError(ctx, e.s.tgMessenger(c), ask{cluster: primaryID, chat: formatTGID(groupID)}, "", "<b>err</b>") {
 			t.Fatal("deliverError should return false when Telegram refuses all sends")
 		}
 
@@ -644,7 +644,7 @@ func TestPlainTextAndErrorNoteFallbacks(t *testing.T) {
 			return false, 0, "", 0
 		}
 		e.tg.mu.Unlock()
-		if _, ok := e.s.deliverChunks(ctx, c, ask{cluster: primaryID, chat: groupID}, 1001, []string{"<b>x</b>"}, nil); ok {
+		if _, ok := e.s.deliverChunks(ctx, e.s.tgMessenger(c), ask{cluster: primaryID, chat: formatTGID(groupID)}, "1001", []string{"<b>x</b>"}, nil); ok {
 			t.Fatal("expected delivered=false when only error note succeeds")
 		}
 	})

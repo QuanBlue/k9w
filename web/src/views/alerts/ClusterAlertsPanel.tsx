@@ -23,6 +23,7 @@ import type { Kind } from "./api";
 import { AssistantSection } from "./AssistantSection";
 import { DeliveriesSection } from "./DeliveriesSection";
 import { GroupSection } from "./GroupSection";
+import { DeliverySection, MattermostSection } from "./MattermostSection";
 import { LimitsSection, RulesSection } from "./RulesSection";
 import {
   DIALOG_KEYS,
@@ -61,8 +62,15 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       return;
     }
     if (id === "group") {
-      if (store.canManageBot() && store.view()?.enabled) void store.doLinkCode();
-      else if (store.view()?.enabled && store.view()?.linked) void store.doTest();
+      if (store.canManageBot() && store.view()?.enabled && !store.tgLinkFromFile()) void store.doLinkCode("telegram");
+      else if (store.canSendTest()) void store.doTest();
+      return;
+    }
+    if (id === "mmToken") {
+      if (store.canEditMmToken() && !store.mmRemoving()) {
+        if (store.mm().configured && !store.mmEditingToken()) store.startReplaceMmToken();
+        else (document.getElementById("al-in-mm-token") as HTMLInputElement | null)?.focus();
+      }
       return;
     }
     if (id.startsWith("rule:")) {
@@ -84,6 +92,10 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       return;
     }
     const inputMap: Partial<Record<RowId, string>> = {
+      mmApiUrl: "al-in-mm-api",
+      mmWsUrl: "al-in-mm-ws",
+      mmChannelId: "al-in-mm-channel",
+      delivery: "al-in-delivery",
       repeatHours: "al-in-repeat",
       maxPerHour: "al-in-max",
       role: "al-in-role",
@@ -235,6 +247,8 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
             <Match when={store.view()}>
               <SwitchBotSection store={store} />
               <GroupSection store={store} />
+              <MattermostSection store={store} />
+              <DeliverySection store={store} />
               <RulesSection store={store} />
               <LimitsSection store={store} />
               <AssistantSection store={store} />
@@ -263,18 +277,27 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         />
       </Show>
       <Show when={store.unlinking()}>
-        <ConfirmDialog
-          title="Unlink the Telegram group"
-          confirmLabel="Unlink"
-          danger
-          message={
-            <p>
-              k9w stops sending alerts for <b>{props.cluster.id}</b> to <b>{store.view()?.chatTitle || "the group"}</b> and deletes its group conversations.
-            </p>
-          }
-          onCancel={() => store.setUnlinking(false)}
-          onConfirm={() => void store.doUnlink()}
-        />
+        {(ch) => (
+          <ConfirmDialog
+            title={ch() === "mattermost" ? "Unlink the Mattermost-compatible channel" : "Unlink the Telegram group"}
+            confirmLabel="Unlink"
+            danger
+            message={
+              ch() === "mattermost" ? (
+                <p>
+                  k9w stops sending cluster alerts for <b>{props.cluster.id}</b> to{" "}
+                  <b>{store.mm().channelName || store.mm().channelId || "the channel"}</b> and switches it to direct-message-only mode.
+                </p>
+              ) : (
+                <p>
+                  k9w stops sending alerts for <b>{props.cluster.id}</b> to <b>{store.view()?.chatTitle || "the group"}</b> and deletes its group conversations.
+                </p>
+              )
+            }
+            onCancel={() => store.setUnlinking(null)}
+            onConfirm={() => void store.doUnlink()}
+          />
+        )}
       </Show>
     </>
   );

@@ -2,8 +2,21 @@
 // Verifies the Settings-page rule, super-admin vs cluster-admin permissions, write-only bot token
 // applied on Save with step-up, non-setting row actions, keyboard shortcuts, and error paths.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
-import { defaultRule, KINDS, type AlertSettings, type AlertSettingsPatch, type AlertsView, type TokenTestResult } from "./api";
+import {
+  defaultRule,
+  KINDS,
+  type AlertSettings,
+  type AlertSettingsPatch,
+  type AlertsView,
+  type MattermostConfigInput,
+  type MattermostTestInput,
+  type MattermostTestResult,
+  type MattermostView,
+  type TokenTestResult,
+} from "./api";
+import { ROWS } from "./shared";
 
 const h = vi.hoisted(() => ({
   views: {} as Record<string, AlertsView | Error>,
@@ -18,8 +31,15 @@ const h = vi.hoisted(() => ({
   tokenTestResult: { ok: true, botName: "k9w_bot", ms: 25 } as TokenTestResult,
   tokenTestGate: null as Promise<void> | null,
   tokenClears: [] as string[],
+  mmPuts: [] as [string, MattermostConfigInput][],
+  mmDeletes: [] as string[],
+  mmTests: [] as [string, MattermostTestInput][],
+  mmTestResult: { ok: true, botName: "bot_k9w", channelName: "alerts" } as MattermostTestResult,
+  mmTestGate: null as Promise<void> | null,
   codes: [] as string[],
+  codeChannels: [] as (string | undefined)[],
   unlinks: [] as string[],
+  unlinkChannels: [] as (string | undefined)[],
   tests: [] as string[],
   stepUps: 0,
   refuseStepUp: null as Error | null,
@@ -88,6 +108,7 @@ vi.mock("./api", async (orig) => {
         ...(patch.rules ? { rules: { ...cur.settings.rules, ...patch.rules } as AlertSettings["rules"] } : {}),
         ...(patch.repeatHours !== undefined ? { repeatHours: patch.repeatHours } : {}),
         ...(patch.maxPerHour !== undefined ? { maxPerHour: patch.maxPerHour } : {}),
+        ...(patch.delivery !== undefined ? { delivery: patch.delivery } : {}),
         ...(patch.chat !== undefined ? { chat: patch.chat } : {}),
         ...(patch.identity !== undefined ? { identity: patch.identity } : {}),
         ...(patch.model !== undefined ? { model: patch.model } : {}),
@@ -95,20 +116,83 @@ vi.mock("./api", async (orig) => {
       h.views[cluster] = { ...cur, settings: merged };
       return structuredClone(merged);
     },
-    newClusterLinkCode: async (cluster: string) => {
+    newClusterLinkCode: async (cluster: string, channel?: "telegram" | "mattermost") => {
       if (h.refuseCall?.fn === "link") throw h.refuseCall.err;
       h.codes.push(cluster);
+      h.codeChannels.push(channel);
       return { code: "ABCD2345", expires: "2026-12-07T10:10:00Z" };
     },
-    unlinkClusterGroup: async (cluster: string) => {
+    unlinkClusterGroup: async (cluster: string, channel?: "telegram" | "mattermost") => {
       if (h.refuseCall?.fn === "unlink") throw h.refuseCall.err;
       h.unlinks.push(cluster);
+      h.unlinkChannels.push(channel);
       const cur = h.views[cluster] as AlertsView;
-      h.views[cluster] = { ...cur, linked: false, chatTitle: undefined };
+      if (channel === "mattermost") {
+        h.views[cluster] = {
+          ...cur,
+          mattermost: cur.mattermost ? { ...cur.mattermost, channelId: "", channelName: "", channelSource: "", linkedAt: "" } : undefined,
+        };
+      } else {
+        h.views[cluster] = { ...cur, linked: false, chatTitle: undefined };
+      }
     },
     sendClusterAlertTest: async (cluster: string) => {
       if (h.refuseCall?.fn === "test") throw h.refuseCall.err;
       h.tests.push(cluster);
+    },
+    putClusterMattermost: async (cluster: string, body: MattermostConfigInput) => {
+      if (h.refuseCall?.fn === "putMm") throw h.refuseCall.err;
+      h.mmPuts.push([cluster, structuredClone(body)]);
+      const cur = h.views[cluster] as AlertsView;
+      const next: AlertsView = {
+        ...cur,
+        mattermost: {
+          configured: true,
+          source: cur.mattermost?.source === "file" ? "file" : "web",
+          storable: cur.mattermost?.source === "file" ? false : true,
+          apiUrl: body.apiUrl,
+          wsUrl: body.wsUrl,
+          channelId: body.channelId,
+          botName: "bot_k9w",
+          state: "ok",
+          lastConnect: "2026-12-12T12:00:00Z",
+          lastError: "",
+          lastErrorAt: "",
+          suspendedUntil: "",
+        },
+      };
+      h.views[cluster] = next;
+      return structuredClone(next);
+    },
+    deleteClusterMattermost: async (cluster: string) => {
+      if (h.refuseCall?.fn === "deleteMm") throw h.refuseCall.err;
+      h.mmDeletes.push(cluster);
+      const cur = h.views[cluster] as AlertsView;
+      const next: AlertsView = {
+        ...cur,
+        mattermost: {
+          configured: false,
+          source: "",
+          storable: true,
+          apiUrl: "",
+          wsUrl: "",
+          channelId: "",
+          botName: "",
+          state: "off",
+          lastConnect: "",
+          lastError: "",
+          lastErrorAt: "",
+          suspendedUntil: "",
+        },
+      };
+      h.views[cluster] = next;
+      return structuredClone(next);
+    },
+    testClusterMattermost: async (cluster: string, body: MattermostTestInput = {}) => {
+      h.mmTests.push([cluster, structuredClone(body)]);
+      if (h.mmTestGate) await h.mmTestGate;
+      if (h.refuseCall?.fn === "testMm") throw h.refuseCall.err;
+      return structuredClone(h.mmTestResult);
     },
   };
 });
@@ -223,6 +307,11 @@ beforeEach(() => {
   h.tokenTestResult = { ok: true, botName: "k9w_bot", ms: 25 };
   h.tokenTestGate = null;
   h.tokenClears.length = 0;
+  h.mmPuts.length = 0;
+  h.mmDeletes.length = 0;
+  h.mmTests.length = 0;
+  h.mmTestResult = { ok: true, botName: "bot_k9w", channelName: "alerts" };
+  h.mmTestGate = null;
   h.codes.length = 0;
   h.unlinks.length = 0;
   h.tests.length = 0;
@@ -467,6 +556,11 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("no changes");
     fire("j"); // token row
     fire("j"); // group row
+    fire("j"); // mmApiUrl row
+    fire("j"); // mmWsUrl row
+    fire("j"); // mmChannelId row
+    fire("j"); // mmToken row
+    fire("j"); // delivery row
     fire("j"); // crashloop rule
     fire(" "); // toggles crashloop off
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("1 change");
@@ -609,7 +703,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
 
     // Exercise keyboard activateRow (Enter) on every single row from top to bottom + U/R.
     fire("g");
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < ROWS.length; i++) {
       fire("Enter");
       fire("R");
       fire("U");
@@ -641,10 +735,18 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(textOf(root)).toContain("unlink boom");
 
-    // Exercise refresh icon + toggle keys button open & closed.
+    // Exercise refresh icon + toggle keys button open & closed (click, Esc, and Close button).
     click(one(root, "data-act", "keys"));
     expect(byProp(root, "data-keys-panel")).toHaveLength(1);
     click(one(root, "data-act", "keys"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
+    click(one(root, "data-act", "keys"));
+    fire("a"); // ignored while shortcuts open
+    expect(byProp(root, "data-keys-panel")).toHaveLength(1);
+    fire("?");
+    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
+    click(one(root, "data-act", "keys"));
+    fire("Escape");
     expect(byProp(root, "data-keys-panel")).toHaveLength(0);
     click(one(root, "data-act", "keys"));
     click(one(root, "aria-label", "Close keyboard shortcuts"));
@@ -664,8 +766,8 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(textOf(dOff.root)).toContain("no key to store a token");
     dispose();
 
-    // Cluster-admin activateRow on group (triggers test) and chat (read-only no-op), plus resetRowToDefault no-op.
-    h.views.prod = makeView("prod", { canManageBot: false, enabled: true, linked: true });
+    // Cluster-admin activateRow on group (triggers test, empty chatTitle/publicURL) and chat (read-only no-op), plus resetRowToDefault no-op.
+    h.views.prod = makeView("prod", { canManageBot: false, enabled: true, linked: true, chatTitle: "", publicURL: "" });
     const dCA = mountDialog();
     await tick();
     const wrapCA = one(dCA.root, "class", "set-wrap al-dlg-wrap");
@@ -1282,5 +1384,478 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     gate();
     expect(await pStoredUnm).toBeNull();
     h.tokenTestGate = null;
+  });
+
+  it("configures, validates, tests, updates, replaces token, removes Mattermost-compatible channel and switches delivery", async () => {
+    const ch1 = "chan000000000000000alerts0";
+    const ch2 = "chan000000000000000alerts1";
+    const focused = vi.fn();
+    vi.stubGlobal("document", {
+      activeElement: null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => ({ focus: focused, scrollIntoView: vi.fn() }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    // 1) Unconfigured cluster: client-side validation blocks Test and Save; valid draft tests and saves.
+    h.views.prod = makeView("prod", { tokenSet: false, tokenSource: undefined, linked: false });
+    const d1 = mountDialog();
+    await tick();
+    const txt1 = plain(d1.root);
+    expect(txt1).toContain("MATTERMOST-COMPATIBLE");
+    expect(txt1).toContain("DELIVERY");
+    expect(txt1).toContain("REST base URL. Some platforms built on the Mattermost API route bots through a separate gateway URL; use it here.");
+    expect(txt1).toContain("Chat server WebSocket, e.g. wss://chat.example.com/api/v4/websocket. Empty: derived from the API URL (most deployments only need API URL).");
+    expect(txt1).toContain("channel menu > View Info");
+    expect(textOf(one(d1.root, "data-mm-token-badge"))).toBe("not set");
+
+    // Clicking Test with empty fields fails client-side validation without calling backend (channelId is optional).
+    click(one(d1.root, "data-act", "mm-remove")); // unconfigured guard no-op
+    click(one(d1.root, "class", "btn al-mm-test"));
+    expect(h.mmTests).toHaveLength(0);
+    expect(textOf(one(d1.root, "data-mm-test-state"))).toContain("API URL is required");
+    expect(textOf(one(d1.root, "data-mm-err", "apiUrl"))).toContain("API URL is required");
+    expect(byProp(d1.root, "data-mm-err", "channelId")).toHaveLength(0);
+    expect(textOf(one(d1.root, "data-mm-err", "token"))).toContain("Bot token is required");
+
+    // Enter invalid values and verify Save blocks cleanly.
+    const apiIn = one(d1.root, "id", "al-in-mm-api");
+    const wsIn = one(d1.root, "id", "al-in-mm-ws");
+    const chIn = one(d1.root, "id", "al-in-mm-channel");
+    const mmTokIn = one(d1.root, "id", "al-in-mm-token");
+    (apiIn.props.onFocus as () => void)();
+    (wsIn.props.onFocus as () => void)();
+    (chIn.props.onFocus as () => void)();
+    (mmTokIn.props.onFocus as () => void)();
+    (apiIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "ftp://bad.example.com" } });
+    (wsIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://wrong-scheme.example.com" } });
+    (chIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "BAD_ID" } });
+    const saveBtn = findAll(one(d1.root, "aria-label", "Save actions"), "button")[0]!;
+    click(saveBtn);
+    await tick();
+    expect(h.mmPuts).toHaveLength(0);
+    expect(textOf(one(d1.root, "data-mm-err", "wsUrl"))).toContain("wss://");
+
+    // Undo icons on API URL, WS URL, Channel ID
+    click(one(d1.root, "aria-label", "Undo API URL change"));
+    click(one(d1.root, "aria-label", "Undo WebSocket URL change"));
+    click(one(d1.root, "aria-label", "Undo Channel ID change"));
+
+    // Fill valid config: empty WS URL shows derived preview; Test returns botName + channelName; Test error handled.
+    (apiIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://bot-gateway.example.com" } });
+    expect(textOf(d1.root)).toContain("Derived: wss://bot-gateway.example.com/api/v4/websocket");
+    (wsIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "wss://chat.example.com/api/v4/websocket" } });
+    (chIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: ch1 } });
+    (mmTokIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "mm-write-only-tok" } });
+
+    h.mmTestResult = { ok: false, error: "403 missing capability" };
+    click(one(d1.root, "class", "btn al-mm-test"));
+    await tick();
+    expect(textOf(one(d1.root, "data-mm-test-state"))).toBe("403 missing capability");
+
+    h.refuseCall = { fn: "testMm", err: new Error("502 gateway down") };
+    click(one(d1.root, "class", "btn al-mm-test"));
+    await tick();
+    expect(textOf(one(d1.root, "data-mm-test-state"))).toContain("gateway down");
+    h.refuseCall = null;
+
+    h.mmTestResult = { ok: true, botName: "bot_k9w", channelName: "ops-alerts" };
+    click(one(d1.root, "class", "btn al-mm-test"));
+    await tick();
+    expect(h.mmTests.at(-1)).toEqual([
+      "prod",
+      { apiUrl: "https://bot-gateway.example.com", wsUrl: "wss://chat.example.com/api/v4/websocket", channelId: ch1, token: "mm-write-only-tok" },
+    ]);
+    expect(textOf(one(d1.root, "data-mm-test-state"))).toBe("ok · @bot_k9w · #ops-alerts");
+
+    // Switch delivery to Mattermost-compatible, save both config and delivery in one step-up.
+    const delBtn = one(d1.root, "id", "al-in-delivery");
+    click(delBtn);
+    const delOpts = walk(d1.root, (n) => n.props.role === "option");
+    click(delOpts.find((o) => textOf(o).includes("Mattermost-compatible"))!);
+    expect(textOf(one(d1.root, "data-setting", "delivery"))).toContain("was All configured (auto)");
+
+    click(saveBtn);
+    await tick();
+    expect(h.mmPuts).toEqual([
+      [
+        "prod",
+        {
+          apiUrl: "https://bot-gateway.example.com",
+          wsUrl: "wss://chat.example.com/api/v4/websocket",
+          channelId: ch1,
+          token: "mm-write-only-tok",
+        },
+      ],
+    ]);
+    expect(h.puts.at(-1)![1].delivery).toBe("mattermost");
+    // Token is write-only: cleared after Save and never shown in DOM.
+    expect(textOf(d1.root)).not.toContain("mm-write-only-tok");
+    expect(textOf(one(d1.root, "data-mm-token-badge"))).toBe("Configured");
+    expect(byProp(d1.root, "id", "al-in-mm-token")).toHaveLength(0);
+
+    // Test delivery (`t` key) works when delivery === "mattermost" even if Telegram is unlinked!
+    const wrap1 = one(d1.root, "class", "set-wrap al-dlg-wrap");
+    (wrap1.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
+    await tick();
+    expect(h.tests).toContain("prod");
+
+    // 2) Already configured: update Channel ID without typing token -> sends empty token (keeps stored one);
+    // Test with stored token omits token field; Replace / Cancel / Remove / Keep / Undo flows.
+    click(one(d1.root, "class", "btn al-mm-test"));
+    await tick();
+    expect(h.mmTests.at(-1)).toEqual(["prod", { apiUrl: "https://bot-gateway.example.com", wsUrl: "wss://chat.example.com/api/v4/websocket", channelId: ch1 }]);
+
+    (one(d1.root, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: ch2 } });
+    click(saveBtn);
+    await tick();
+    expect(h.mmPuts.at(-1)).toEqual([
+      "prod",
+      {
+        apiUrl: "https://bot-gateway.example.com",
+        wsUrl: "wss://chat.example.com/api/v4/websocket",
+        channelId: ch2,
+        token: "",
+      },
+    ]);
+
+    // Direct <Remove> from masked view -> <Keep>, then keyboard Enter on mmToken opens Replace,
+    // then Replace -> type -> Undo -> Replace -> Cancel -> Replace -> Remove -> Keep -> × icon -> Save (DELETE)
+    click(one(d1.root, "class", "btn al-mm-remove"));
+    expect(textOf(one(d1.root, "data-setting", "mmToken"))).toContain("will remove on save");
+    click(one(d1.root, "class", "btn al-mm-keep"));
+    click(one(d1.root, "id", "al-row-mmToken"));
+    (wrap1.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    expect(byProp(d1.root, "id", "al-in-mm-token")).toHaveLength(1);
+    (one(d1.root, "id", "al-in-mm-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "new-tok" } });
+    click(one(d1.root, "aria-label", "Undo Mattermost-compatible token change"));
+    expect(byProp(d1.root, "id", "al-in-mm-token")).toHaveLength(0);
+
+    click(one(d1.root, "class", "btn al-mm-replace"));
+    click(one(d1.root, "class", "btn al-mm-cancel"));
+    expect(byProp(d1.root, "id", "al-in-mm-token")).toHaveLength(0);
+
+    click(one(d1.root, "class", "btn al-mm-replace"));
+    click(one(d1.root, "class", "btn al-mm-remove"));
+    expect(textOf(one(d1.root, "data-setting", "mmToken"))).toContain("will remove on save");
+    click(one(d1.root, "class", "btn al-mm-keep"));
+    expect(textOf(one(d1.root, "data-setting", "mmToken"))).not.toContain("will remove on save");
+
+    click(one(d1.root, "data-act", "mm-remove"));
+    expect(textOf(one(d1.root, "data-setting", "mmToken"))).toContain("removing");
+    click(saveBtn);
+    await tick();
+    expect(h.mmDeletes).toEqual(["prod"]);
+    expect(textOf(one(d1.root, "data-mm-token-badge"))).toBe("not set");
+
+    // Delivery undo / reset icons and unconfigured mattermost/both test warnings
+    click(one(d1.root, "aria-label", "Reset deliver alerts to default"));
+    click(one(d1.root, "aria-label", "Undo deliver alerts change"));
+    flash.mockClear();
+    (wrap1.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
+    expect(flash).toHaveBeenCalledWith("Mattermost-compatible channel is not configured", "warn");
+    dispose();
+
+    // 3) Embedded mode validation failure returns error string; stale/unmounted mmTest ignored; "both" unconfigured warning.
+    h.views.prod = makeView("prod", {
+      tokenSet: true,
+      linked: false,
+      settings: makeSettings({ delivery: "both" }),
+    });
+    let emb: ClusterAlertsPanelHandle | undefined;
+    const embRoot = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod" },
+          embedded: true,
+          onFlash: flash,
+          ref: (a: ClusterAlertsPanelHandle) => (emb = a),
+        }),
+      embRoot,
+    );
+    await tick();
+    flash.mockClear();
+    (one(embRoot, "class", "set-wrap al-dlg-wrap").props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
+    expect(flash).toHaveBeenCalledWith("no alert channel is configured", "warn");
+    (one(embRoot, "id", "al-in-mm-api").props.onInput as (e: unknown) => void)({ currentTarget: { value: "bad-url" } });
+    expect(await emb!.save()).toContain("Mattermost-compatible:");
+
+    // Unmount during in-flight Mattermost test (both resolve & reject)
+    let releaseMm!: () => void;
+    h.mmTestGate = new Promise<void>((r) => (releaseMm = r));
+    (one(embRoot, "id", "al-in-mm-api").props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://chat.example.com" } });
+    (one(embRoot, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: ch1 } });
+    (one(embRoot, "id", "al-in-mm-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "tok" } });
+    click(one(embRoot, "class", "btn al-mm-test"));
+    expect(textOf(one(embRoot, "data-mm-test-state"))).toBe("testing connection…");
+    dispose();
+    releaseMm();
+    await tick();
+
+    h.mmTestGate = new Promise<void>((r) => (releaseMm = r));
+    h.refuseCall = { fn: "testMm", err: new Error("late fail") };
+    const dRace = mountDialog();
+    await tick();
+    (one(dRace.root, "id", "al-in-mm-api").props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://chat.example.com" } });
+    (one(dRace.root, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: ch1 } });
+    (one(dRace.root, "id", "al-in-mm-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "tok" } });
+    click(one(dRace.root, "class", "btn al-mm-test"));
+    dispose();
+    releaseMm();
+    await tick();
+    h.mmTestGate = null;
+    h.refuseCall = null;
+  });
+
+  it("renders Mattermost-compatible runtime states (ok, suspended, unauthorized, forbidden, error) and file/read-only views", async () => {
+    const baseMm: MattermostView = {
+      configured: true,
+      source: "web",
+      storable: true,
+      apiUrl: "https://chat.example.com",
+      wsUrl: "",
+      channelId: "chan000000000000000alerts0",
+      botName: "bot_k9w",
+      state: "ok",
+      lastConnect: "2026-12-12T12:00:00Z",
+      lastError: "",
+      lastErrorAt: "",
+      suspendedUntil: "",
+    };
+
+    const cases: { over: Partial<MattermostView>; wantText: string; wantErr?: string; wantLastConnect?: boolean }[] = [
+      { over: { state: "ok" }, wantText: "Connected · @bot_k9w · last connect" },
+      { over: { state: "suspended", suspendedUntil: "2026-12-12T12:15:00Z", lastError: "3x 429" }, wantText: "Suspended until", wantErr: "3x 429", wantLastConnect: true },
+      { over: { state: "unauthorized", lastError: "401 invalid token", lastErrorAt: "2026-12-12T12:00:00Z" }, wantText: "token rejected or bot disabled", wantErr: "401 invalid token" },
+      { over: { state: "forbidden", lastError: "endpoint_not_allowed" }, wantText: "missing capability", wantErr: "endpoint_not_allowed" },
+      { over: { state: "error", lastError: "ws dial failed", lastErrorAt: "2026-12-12T12:01:00Z" }, wantText: "Error: ws dial failed" },
+    ];
+    for (const tc of cases) {
+      h.views.prod = makeView("prod", { mattermost: { ...baseMm, ...tc.over } });
+      const d = mountDialog();
+      await tick();
+      expect(textOf(one(d.root, "data-mm-status-text"))).toContain(tc.wantText);
+      if (tc.wantErr) expect(textOf(one(d.root, "data-mm-last-error"))).toContain(tc.wantErr);
+      if (tc.wantLastConnect) expect(textOf(one(d.root, "data-mm-last-connect"))).toContain("Last connect:");
+      dispose();
+    }
+
+    // File-configured Mattermost token: token is "set in deployment" (Replace/Remove disabled),
+    // but super-admin can still edit API URL/Channel ID, Test, and Save with empty token!
+    const chFile = "chan000000000000000alerts2";
+    h.views.prod = makeView("prod", { mattermost: { ...baseMm, configured: false, source: "file", storable: false, apiUrl: "", channelId: "" } });
+    const dFile = mountDialog();
+    await tick();
+    expect(textOf(one(dFile.root, "data-mm-token-badge"))).toBe("set in deployment");
+    expect(textOf(one(dFile.root, "data-mm-token-readonly"))).toBe("set in deployment");
+    expect(textOf(dFile.root)).toContain("Managed by the deployment (alerts.mattermost.*).");
+    expect(byProp(dFile.root, "class", "btn al-mm-replace")).toHaveLength(0);
+    expect(byProp(dFile.root, "class", "btn al-mm-remove")).toHaveLength(0);
+    expect(one(dFile.root, "data-act", "mm-remove").props.disabled).toBe(true);
+    (one(dFile.root, "id", "al-in-mm-api").props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://chat.example.com" } });
+    (one(dFile.root, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: chFile } });
+    click(one(dFile.root, "class", "btn al-mm-test"));
+    await tick();
+    expect(textOf(one(dFile.root, "data-mm-test-state"))).toBe("ok · @bot_k9w · #alerts");
+    click(findAll(one(dFile.root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.mmPuts.at(-1)).toEqual(["prod", { apiUrl: "https://chat.example.com", wsUrl: "", channelId: chFile, token: "" }]);
+    expect(one(dFile.root, "data-act", "mm-remove").props.disabled).toBe(true);
+    dispose();
+
+    // Cluster-admin read-only view: Mattermost AND Delivery are read-only; saving a rule omits delivery!
+    h.views.prod = makeView("prod", { canManageBot: false, settings: makeSettings({ delivery: "mattermost" }), mattermost: baseMm });
+    const dCA = mountDialog();
+    await tick();
+    expect(textOf(one(dCA.root, "data-mm-token-readonly"))).toBe("Configured");
+    expect(byProp(dCA.root, "class", "btn al-mm-test")).toHaveLength(0);
+    expect(byProp(dCA.root, "id", "al-in-delivery")).toHaveLength(0);
+    expect(textOf(one(dCA.root, "data-delivery-readonly"))).toBe("Mattermost-compatible");
+    expect(textOf(one(dCA.root, "data-setting", "delivery"))).toContain("k9w:super-admin");
+    expect(one(dCA.root, "aria-label", "Reset deliver alerts to default").props.disabled).toBe(true);
+    // Keyboard R on delivery row is a no-op for cluster-admin
+    click(one(dCA.root, "id", "al-row-delivery"));
+    (one(dCA.root, "class", "set-wrap al-dlg-wrap").props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("R"));
+    expect(textOf(one(dCA.root, "data-delivery-readonly"))).toBe("Mattermost-compatible");
+    // Toggle a rule and Save -> delivery must NOT be sent in AlertSettingsPatch
+    const putsBefore = h.puts.length;
+    click(one(dCA.root, "aria-label", "Crash loop enabled"));
+    click(findAll(one(dCA.root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.puts.length).toBe(putsBefore + 1);
+    expect(h.puts.at(-1)![1].delivery).toBeUndefined();
+    dispose();
+
+    // storable: false (no TokenKey) view: all Mattermost rows read-only
+    h.views.prod = makeView("prod", { tokenStorable: true, mattermost: { ...baseMm, configured: false, source: "", storable: false, apiUrl: "", channelId: "" } });
+    const dNoKey = mountDialog();
+    await tick();
+    expect(textOf(dNoKey.root)).toContain("no key to store a token");
+    expect(textOf(one(dNoKey.root, "data-mm-token-readonly"))).toBe("not set");
+    expect(byProp(dNoKey.root, "id", "al-in-mm-api")).toHaveLength(0);
+    dispose();
+
+    // 409 token_from_file, config_from_file and 501 token_unavailable errors on Save clear MM drafts and reload view
+    for (const apiErr of [
+      new ApiError(409, "token_from_file", "the bot token comes from the deployment (alerts.mattermost.*); change it there"),
+      new ApiError(409, "config_from_file", "the Mattermost-compatible configuration comes from the deployment (alerts.mattermost.*); change it there"),
+      new ApiError(501, "token_unavailable", "this installation has no key to store a bot token with"),
+    ]) {
+      h.views.prod = makeView("prod", { mattermost: { ...baseMm, configured: false, source: "", storable: true, apiUrl: "", channelId: "" } });
+      h.refuseCall = { fn: "putMm", err: apiErr };
+      const dErr = mountDialog();
+      await tick();
+      (one(dErr.root, "id", "al-in-mm-api").props.onInput as (e: unknown) => void)({ currentTarget: { value: "https://chat.example.com" } });
+      (one(dErr.root, "id", "al-in-mm-channel").props.onInput as (e: unknown) => void)({ currentTarget: { value: chFile } });
+      (one(dErr.root, "id", "al-in-mm-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "tok" } });
+      click(findAll(one(dErr.root, "aria-label", "Save actions"), "button")[0]!);
+      await tick();
+      expect(textOf(dErr.root)).toContain(apiErr.message);
+      h.refuseCall = null;
+      dispose();
+    }
+  });
+
+  it("supports DM-only Mattermost mode, channel link-code & unlink, and deployment read-only targets for both channels", async () => {
+    const ch1 = "chan000000000000000alerts0";
+    const baseMm: MattermostView = {
+      configured: true,
+      source: "web",
+      configSource: "web",
+      channelSource: "",
+      storable: true,
+      apiUrl: "https://chat.example.com",
+      wsUrl: "",
+      channelId: "",
+      channelName: "",
+      linkedAt: "",
+      botName: "bot_k9w",
+      state: "ok",
+      lastConnect: "2026-12-12T12:00:00Z",
+      lastError: "",
+      lastErrorAt: "",
+      suspendedUntil: "",
+    };
+
+    // 1) DM-only mode (configured without channelId): shows "No alert channel: direct messages only",
+    //    Test omits channelId, link-code generates @bot_k9w link CODE, unlink works after linking!
+    h.views.prod = makeView("prod", { linked: false, mattermost: baseMm });
+    const dDM = mountDialog();
+    await tick();
+    expect(textOf(one(dDM.root, "data-mm-dm-only"))).toBe("No alert channel: direct messages only");
+    expect(textOf(one(dDM.root, "data-mm-channel-badge"))).toBe("direct messages only");
+    expect(one(dDM.root, "data-act", "test").props.disabled).toBe(true);
+    expect(one(dDM.root, "data-act", "mm-unlink").props.disabled).toBe(true);
+
+    h.mmTestResult = { ok: true, botName: "bot_k9w" };
+    click(one(dDM.root, "class", "btn al-mm-test"));
+    await tick();
+    expect(h.mmTests.at(-1)).toEqual(["prod", { apiUrl: "https://chat.example.com" }]);
+    expect(textOf(one(dDM.root, "data-mm-test-state"))).toBe("ok · @bot_k9w");
+
+    // Generate Mattermost link code via `#` button on Alert channel row.
+    h.codeChannels.length = 0;
+    click(one(dDM.root, "data-act", "mm-link"));
+    await tick();
+    expect(h.codeChannels).toEqual(["mattermost"]);
+    expect(textOf(one(dDM.root, "data-mm-link-code"))).toContain("@bot_k9w link ABCD2345");
+    expect(byProp(dDM.root, "data-link-code")).toHaveLength(0);
+    dispose();
+
+    // 2) Linked Mattermost channel (via code): shows #Ops Alerts (id), Unlink opens confirm dialog and calls DELETE .../link?channel=mattermost!
+    h.views.prod = makeView("prod", {
+      linked: false,
+      mattermost: {
+        ...baseMm,
+        channelId: ch1,
+        channelName: "Ops Alerts",
+        channelSource: "web",
+        linkedAt: "2026-12-12T12:05:00Z",
+      },
+    });
+    const dLinked = mountDialog();
+    await tick();
+    expect(byProp(dLinked.root, "data-mm-dm-only")).toHaveLength(0);
+    expect(textOf(one(dLinked.root, "data-mm-channel-badge"))).toBe("linked");
+    expect(textOf(one(dLinked.root, "data-mm-channel-help"))).toContain(`#Ops Alerts (${ch1})`);
+    expect(one(dLinked.root, "data-act", "test").props.disabled).toBe(false);
+
+    h.unlinkChannels.length = 0;
+    click(one(dLinked.root, "data-act", "mm-unlink"));
+    expect(textOf(dLinked.root)).toContain("Unlink the Mattermost-compatible channel");
+    const form = findAll(dLinked.root, "form")[0]!;
+    (form.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    await tick();
+    expect(h.unlinkChannels).toEqual(["mattermost"]);
+    expect(textOf(one(dLinked.root, "data-mm-dm-only"))).toBe("No alert channel: direct messages only");
+    dispose();
+
+    // 3) Full deployment (Helm) config for BOTH Telegram chatId (linkSource="file") AND Mattermost (configSource="file", channelSource="file"):
+    //    read-only "Set in the deployment (Helm)", link/unlink/remove disabled, Test still works with empty body {}!
+    h.views.prod = makeView("prod", {
+      linked: true,
+      linkSource: "file",
+      chatTitle: "Helm Prod Group",
+      mattermost: {
+        ...baseMm,
+        source: "file",
+        configSource: "file",
+        channelSource: "file",
+        storable: false,
+        channelId: ch1,
+      },
+    });
+    const dHelm = mountDialog();
+    await tick();
+    expect(textOf(one(dHelm.root, "data-group-badge"))).toBe("Set in the deployment (Helm)");
+    expect(one(dHelm.root, "data-act", "link").props.disabled).toBe(true);
+    expect(one(dHelm.root, "data-act", "unlink").props.disabled).toBe(true);
+    expect(textOf(one(dHelm.root, "data-mm-configured-badge"))).toBe("Set in the deployment (Helm)");
+    expect(textOf(one(dHelm.root, "data-mm-channel-badge"))).toBe("Set in the deployment (Helm)");
+    expect(byProp(dHelm.root, "id", "al-in-mm-api")).toHaveLength(0);
+    expect(byProp(dHelm.root, "id", "al-in-mm-ws")).toHaveLength(0);
+    expect(byProp(dHelm.root, "id", "al-in-mm-channel")).toHaveLength(0);
+    expect(one(dHelm.root, "data-act", "mm-link").props.disabled).toBe(true);
+    expect(one(dHelm.root, "data-act", "mm-unlink").props.disabled).toBe(true);
+    expect(one(dHelm.root, "data-act", "mm-remove").props.disabled).toBe(true);
+
+    // Keyboard l / u on deployment-locked Telegram group warn cleanly without calling API.
+    flash.mockClear();
+    const wrapHelm = one(dHelm.root, "class", "set-wrap al-dlg-wrap");
+    (wrapHelm.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("l"));
+    expect(flash).toHaveBeenCalledWith("Telegram group is set in the deployment (Helm)", "warn");
+    flash.mockClear();
+    (wrapHelm.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("u"));
+    expect(flash).toHaveBeenCalledWith("Telegram group is set in the deployment (Helm)", "warn");
+
+    // Test button calls testClusterMattermost(id, {}) using file values + token.
+    h.mmTestResult = { ok: true, botName: "bot_k9w", channelName: "Ops" };
+    click(one(dHelm.root, "class", "btn al-mm-test"));
+    await tick();
+    expect(h.mmTests.at(-1)).toEqual(["prod", {}]);
+    expect(textOf(one(dHelm.root, "data-mm-test-state"))).toBe("ok · @bot_k9w · #Ops");
+    dispose();
+
+    // 4) Deployment Mattermost URL without channelId: URLs are read-only, while link-code (`#`) still works!
+    h.views.prod = makeView("prod", {
+      linked: false,
+      mattermost: {
+        ...baseMm,
+        source: "file",
+        configSource: "file",
+        channelSource: "",
+        storable: false,
+        channelId: "",
+      },
+    });
+    const dHelmDM = mountDialog();
+    await tick();
+    expect(byProp(dHelmDM.root, "id", "al-in-mm-api")).toHaveLength(0);
+    expect(textOf(one(dHelmDM.root, "data-mm-channel-readonly"))).toBe("direct messages only");
+    expect(one(dHelmDM.root, "data-act", "mm-link").props.disabled).toBe(false);
+    dispose();
   });
 });

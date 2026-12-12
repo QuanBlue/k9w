@@ -6,19 +6,23 @@ import { ApiError, errorText } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import {
   deleteClusterAlertToken,
+  deleteClusterMattermost,
   putClusterAlertSettings,
   putClusterAlertToken,
+  putClusterMattermost,
   setClusterAlertsEnabled,
   testClusterAlertToken,
   type AlertSettings,
   type AlertSettingsPatch,
   type AlertsView,
 } from "./api";
+import { effectiveDelivery, firstMattermostError, validateMattermostDraft } from "./mattermost";
 import type { ClusterAlertsPanelProps, TokenTestState } from "./shared";
 
 export interface AlertsPanelFlags {
   alive: boolean;
   tokenTestSeq: number;
+  mmTestSeq: number;
   storedTokenTested: boolean;
 }
 
@@ -44,10 +48,22 @@ export interface AlertsSaveCtx {
   setEditingRuleNs: Setter<Record<string, boolean>>;
   canManageBot: () => boolean;
   canEditToken: () => boolean;
+  canEditMmConfig: () => boolean;
+  canEditMmToken: () => boolean;
+  hasMmToken: () => boolean;
+  mmApiUrlVal: () => string;
+  mmWsUrlVal: () => string;
+  mmChannelIdVal: () => string;
+  draftMmToken: Accessor<string>;
+  mmRemoving: Accessor<boolean>;
+  setMmShowErrors: Setter<boolean>;
+  clearMmDrafts: () => void;
   enabledVal: () => boolean;
   settings: () => AlertSettings | null;
   enabledDirty: () => boolean;
   tokenDirty: () => boolean;
+  mmDirty: () => boolean;
+  deliveryDirty: () => boolean;
   settingsDirty: () => boolean;
   flash: (msg: string, level?: "info" | "warn" | "err") => void;
   load: (background?: boolean, keepErr?: boolean) => Promise<void>;
@@ -61,9 +77,35 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     if (!ctx.props.embedded) ctx.flash("nothing to save", "warn");
     return null;
   }
+  const mmReady = ctx.mmDirty() && (ctx.mmRemoving() ? ctx.canEditMmToken() : ctx.canEditMmConfig());
+  if (mmReady && !ctx.mmRemoving()) {
+    const mmErr = firstMattermostError(
+      validateMattermostDraft(
+        {
+          apiUrl: ctx.mmApiUrlVal(),
+          wsUrl: ctx.mmWsUrlVal(),
+          channelId: ctx.mmChannelIdVal(),
+          token: ctx.canEditMmToken() ? ctx.draftMmToken() : "",
+        },
+        ctx.hasMmToken(),
+      ),
+    );
+    if (mmErr) {
+      ctx.setMmShowErrors(true);
+      const msg = `Mattermost-compatible: ${mmErr}`;
+      if (!ctx.props.embedded) {
+        ctx.setErr(msg);
+        ctx.flash(msg, "err");
+      }
+      return msg;
+    }
+  }
+
   const tok = ctx.draftToken().trim();
   const hasDraftToken = ctx.canEditToken() && !ctx.clearToken() && tok !== "";
+  const needsTelegram = effectiveDelivery(ctx.settings()) !== "mattermost";
   const checkStoredToken =
+    needsTelegram &&
     ctx.canManageBot() &&
     !ctx.clearToken() &&
     tok === "" &&
@@ -148,6 +190,20 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
         }
         changedAnything = true;
       }
+      if (mmReady) {
+        if (ctx.mmRemoving()) {
+          await deleteClusterMattermost(ctx.props.cluster.id);
+        } else {
+          await putClusterMattermost(ctx.props.cluster.id, {
+            apiUrl: ctx.mmApiUrlVal().trim(),
+            wsUrl: ctx.mmWsUrlVal().trim(),
+            channelId: ctx.mmChannelIdVal().trim(),
+            token: ctx.canEditMmToken() ? ctx.draftMmToken().trim() : "",
+          });
+        }
+        ctx.clearMmDrafts();
+        changedAnything = true;
+      }
       if (ctx.enabledDirty()) {
         await setClusterAlertsEnabled(ctx.props.cluster.id, ctx.draftEnabled()!);
         ctx.setDraftEnabled(null);
@@ -161,6 +217,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
           maxPerHour: s.maxPerHour,
         };
         if (v.canManageBot) {
+          if (ctx.deliveryDirty()) patch.delivery = effectiveDelivery(s);
           patch.chat = s.chat;
           patch.privateSecrets = Boolean(s.privateSecrets);
           patch.secretsInChat = Boolean(s.secretsInChat);
@@ -178,6 +235,9 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     if (!ctx.props.embedded) ctx.flash(`alert settings saved for ${ctx.props.cluster.id}`);
     return null;
   } catch (e) {
+    const mmTokenRejected =
+      e instanceof ApiError &&
+      (e.code === "token_from_file" || e.code === "config_from_file" || e.code === "token_unavailable" || e.status === 409 || e.status === 501);
     const msg =
       ctx.props.embedded && e instanceof ApiError && e.code === "stepup_required"
         ? "cancelled: saving needs a two-factor verification"
@@ -186,7 +246,8 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
       ctx.setErr(msg);
       ctx.flash(msg, "err");
     }
-    if (changedAnything) {
+    if (changedAnything || mmTokenRejected) {
+      if (mmTokenRejected) ctx.clearMmDrafts();
       await ctx.load(false, true);
       ctx.props.onChanged?.();
     }

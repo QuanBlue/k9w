@@ -128,6 +128,9 @@ type Settings struct {
 	Identity      GroupIdentity `json:"identity"`
 	// Model is "<provider>/<model>"; empty uses the first usable one.
 	Model string `json:"model"`
+	// Delivery optionally restricts where cluster alerts are sent: "" (default:
+	// every configured channel), "telegram", "mattermost", or "both".
+	Delivery string `json:"delivery,omitempty"`
 }
 
 // DefaultSettings is what applies until the admin saves. The two rules that
@@ -172,6 +175,7 @@ func (s Settings) normalise() Settings {
 	if s.Identity.Namespaces == nil {
 		s.Identity.Namespaces = []string{}
 	}
+	s.Delivery = strings.TrimSpace(s.Delivery)
 	return s
 }
 
@@ -238,6 +242,11 @@ func (s Settings) Validate() (Settings, error) {
 	}
 	if len(s.Model) > 256 {
 		return s, invalidf("unknown model")
+	}
+	switch s.Delivery {
+	case "", ChannelTelegram, ChannelMattermost, ChannelBoth:
+	default:
+		return s, invalidf("delivery must be empty, telegram, mattermost or both")
 	}
 	return s, nil
 }

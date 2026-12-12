@@ -281,7 +281,18 @@ Secret, and Telegram alert token Secrets).
 {{- if ((.Values.ingress | default dict).tls | default dict).secretName -}}{{- $names = append $names .Values.ingress.tls.secretName -}}{{- end -}}
 {{- $tg := ((.Values.alerts | default dict).telegram) | default dict -}}
 {{- if $tg.existingSecret -}}{{- $names = append $names $tg.existingSecret -}}{{- end -}}
+{{- if $tg.existingSecrets -}}{{- $names = append $names $tg.existingSecrets -}}{{- end -}}
 {{- if $tg.existingTokensSecret -}}{{- $names = append $names $tg.existingTokensSecret -}}{{- end -}}
+{{- range $id := (keys ($tg.clusters | default dict) | sortAlpha) -}}
+{{- $tc := index $tg.clusters $id | default dict -}}
+{{- if $tc.existingSecret -}}{{- $names = append $names $tc.existingSecret -}}{{- end -}}
+{{- end -}}
+{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
+{{- if $mm.existingSecrets -}}{{- $names = append $names $mm.existingSecrets -}}{{- end -}}
+{{- range $id := (keys ($mm.clusters | default dict) | sortAlpha) -}}
+{{- $mc := index $mm.clusters $id | default dict -}}
+{{- if $mc.existingSecret -}}{{- $names = append $names $mc.existingSecret -}}{{- end -}}
+{{- end -}}
 {{- $ai := .Values.ai | default dict -}}
 {{- $prom := (($ai.metrics | default dict).prometheus) | default dict -}}
 {{- if (($prom.auth) | default dict).existingSecret -}}{{- $names = append $names $prom.auth.existingSecret -}}{{- end -}}
@@ -423,14 +434,72 @@ the <fullname>-ai-apikeys Secret, never into the ConfigMap. Empty when the assis
 {{- end }}
 
 {{/*
-The Telegram bot tokens written in the values, by cluster id, as JSON:
-alerts.telegram.token (shorthand for "default") and alerts.telegram.tokens.
-They go into the <fullname>-alerts-tokens Secret. Does not require alerts.enabled,
-because remote clusters' switches are independent. Nil-safe for `--reuse-values`.
+Telegram alerts plan: supports the canonical `alerts.telegram.clusters` +
+`alerts.telegram.existingSecrets` shape (with optional declarative `chatId`) as well as
+legacy `token`, `tokens`, `existingSecret`/`tokenKey`, and `existingTokensSecret` keys for
+upgrades. `clusters.<id>` token/existingSecret wins over legacy keys for the same cluster.
+Nil-safe for `--reuse-values`.
+JSON: valueTokens, clusterSecrets, existingSecrets, legacyPrimarySecret, legacyUsed, configClusters.
 */}}
-{{- define "k9w.alertsValueTokens" -}}
+{{- define "k9w.alertsTGPlan" -}}
 {{- $tg := ((.Values.alerts | default dict).telegram) | default dict -}}
-{{- $tokens := dict -}}
+{{- $exSecs := ternary "" (toString $tg.existingSecrets | trim) (kindIs "invalid" $tg.existingSecrets) -}}
+{{- $legacyExToks := ternary "" (toString $tg.existingTokensSecret | trim) (kindIs "invalid" $tg.existingTokensSecret) -}}
+{{- if and $exSecs $legacyExToks -}}
+{{- fail "alerts.telegram.existingSecrets and legacy alerts.telegram.existingTokensSecret exclude each other; use existingSecrets" -}}
+{{- end -}}
+{{- $effectiveExSecs := default $legacyExToks $exSecs -}}
+{{- $valueTokens := dict -}}
+{{- $clusterSecrets := dict -}}
+{{- $configClusters := dict -}}
+{{- $newKeys := dict -}}
+{{- $rawClusters := $tg.clusters | default dict -}}
+{{- range $id := (keys $rawClusters | sortAlpha) -}}
+{{- $k := toString $id -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "alerts.telegram.clusters: %q is not a valid cluster id / Secret key (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- $c := index $rawClusters $id -}}
+{{- if not (kindIs "map" $c) -}}
+{{- fail (printf "alerts.telegram.clusters.%s must be a map" $k) -}}
+{{- end -}}
+{{- $rawTok := ternary "" (toString $c.token) (kindIs "invalid" $c.token) -}}
+{{- $tok := trim $rawTok -}}
+{{- $exSec := ternary "" (toString $c.existingSecret | trim) (kindIs "invalid" $c.existingSecret) -}}
+{{- $secKey := ternary "" (toString $c.secretKey | trim) (kindIs "invalid" $c.secretKey) -}}
+{{- $hasChatId := and (hasKey $c "chatId") (not (kindIs "invalid" $c.chatId)) -}}
+{{- if and (ne $rawTok "") (not $tok) -}}
+{{- fail (printf "alerts.telegram.clusters.%s.token is empty" $k) -}}
+{{- end -}}
+{{- if and $tok $exSec -}}
+{{- fail (printf "alerts.telegram.clusters.%s: token and existingSecret exclude each other; use one" $k) -}}
+{{- end -}}
+{{- if and $secKey (not $exSec) -}}
+{{- fail (printf "alerts.telegram.clusters.%s.secretKey requires existingSecret" $k) -}}
+{{- end -}}
+{{- if $hasChatId -}}
+{{- if not (or (kindIs "int" $c.chatId) (kindIs "int64" $c.chatId) (kindIs "float64" $c.chatId)) -}}
+{{- fail (printf "alerts.telegram.clusters.%s.chatId must be a negative integer" $k) -}}
+{{- end -}}
+{{- $chatId := int64 $c.chatId -}}
+{{- if or (ne (float64 $chatId) (float64 $c.chatId)) (ge $chatId (int64 0)) -}}
+{{- fail (printf "alerts.telegram.clusters.%s.chatId must be a negative group chat ID (e.g. -1001234567890)" $k) -}}
+{{- end -}}
+{{- $_ := set $configClusters $k (dict "chatId" $chatId) -}}
+{{- end -}}
+{{- if and (not $tok) (not $exSec) (not $hasChatId) -}}
+{{- fail (printf "alerts.telegram.clusters.%s: set token, existingSecret or chatId" $k) -}}
+{{- end -}}
+{{- if or $tok $exSec -}}
+{{- $_ := set $newKeys $k true -}}
+{{- if $tok -}}
+{{- $_ := set $valueTokens $k $tok -}}
+{{- else -}}
+{{- $_ := set $clusterSecrets $k (dict "secretName" $exSec "secretKey" (default "token" $secKey)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $legacyTokens := dict -}}
 {{- range $id, $tok := ($tg.tokens | default dict) -}}
 {{- $k := toString $id -}}
 {{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
@@ -440,7 +509,7 @@ because remote clusters' switches are independent. Nil-safe for `--reuse-values`
 {{- if not $v -}}
 {{- fail (printf "alerts.telegram.tokens.%s is empty" $k) -}}
 {{- end -}}
-{{- $_ := set $tokens $k $v -}}
+{{- $_ := set $legacyTokens $k $v -}}
 {{- end -}}
 {{- $rawPrimary := ternary "" (toString $tg.token) (kindIs "invalid" $tg.token) -}}
 {{- if ne $rawPrimary "" -}}
@@ -448,18 +517,126 @@ because remote clusters' switches are independent. Nil-safe for `--reuse-values`
 {{- if not $v -}}
 {{- fail "alerts.telegram.token is empty" -}}
 {{- end -}}
-{{- if hasKey $tokens "default" -}}
+{{- if hasKey $legacyTokens "default" -}}
 {{- fail "alerts.telegram.token and alerts.telegram.tokens.default both set the primary cluster's token; use one" -}}
 {{- end -}}
-{{- $_ := set $tokens "default" $v -}}
+{{- $_ := set $legacyTokens "default" $v -}}
 {{- end -}}
-{{- if and (hasKey $tokens "default") $tg.existingSecret -}}
+{{- $legacyExPrimary := ternary "" (toString $tg.existingSecret | trim) (kindIs "invalid" $tg.existingSecret) -}}
+{{- if and (not (hasKey $newKeys "default")) (hasKey $legacyTokens "default") $legacyExPrimary -}}
 {{- fail "alerts.telegram.existingSecret and a values token for \"default\" (alerts.telegram.token or alerts.telegram.tokens.default) exclude each other; use one" -}}
 {{- end -}}
-{{- if and (not (empty $tokens)) $tg.existingTokensSecret -}}
-{{- fail "tokens in the values (alerts.telegram.token or alerts.telegram.tokens) and alerts.telegram.existingTokensSecret exclude each other: both are mounted at /etc/k9w/alerts/tokens/; use one" -}}
+{{- range $k, $v := $legacyTokens -}}
+{{- if not (hasKey $newKeys $k) -}}
+{{- $_ := set $valueTokens $k $v -}}
 {{- end -}}
-{{- toJson $tokens -}}
+{{- end -}}
+{{- if and (not (empty $valueTokens)) (ne $effectiveExSecs "") -}}
+{{- fail "tokens in the values (alerts.telegram.clusters, alerts.telegram.token or alerts.telegram.tokens) and alerts.telegram.existingSecrets / existingTokensSecret exclude each other: both are mounted at /etc/k9w/alerts/tokens/; use one" -}}
+{{- end -}}
+{{- $mountLegacyPrimary := and (ne $legacyExPrimary "") (not (hasKey $newKeys "default")) -}}
+{{- $legacyUsed := or (not (empty ($tg.tokens | default dict))) (ne $rawPrimary "") (ne $legacyExPrimary "") (ne $legacyExToks "") -}}
+{{- toJson (dict "valueTokens" $valueTokens "clusterSecrets" $clusterSecrets "existingSecrets" $effectiveExSecs "legacyPrimarySecret" $mountLegacyPrimary "legacyUsed" $legacyUsed "configClusters" $configClusters) -}}
+{{- end -}}
+
+{{/*
+Mattermost-compatible alerts plan: separates inline bot tokens (into Secret
+<fullname>-alerts-mm-tokens), per-cluster existingSecret mounts, top-level
+existingSecrets, and non-secret channel config (into ConfigMap
+<fullname>-alerts-config; never holds tokens). channelId is optional (empty runs in
+direct-message-only mode, or lets an admin link a channel via code). Nil-safe for `--reuse-values`.
+JSON: valueTokens, clusterSecrets, existingSecrets, config.
+*/}}
+{{- define "k9w.alertsMMPlan" -}}
+{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
+{{- $httpsRE := "^https://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?$" -}}
+{{- $wssRE := "^wss://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?$" -}}
+{{- $exSecs := ternary "" (toString $mm.existingSecrets | trim) (kindIs "invalid" $mm.existingSecrets) -}}
+{{- $valueTokens := dict -}}
+{{- $clusterSecrets := dict -}}
+{{- $configClusters := dict -}}
+{{- $rawClusters := $mm.clusters | default dict -}}
+{{- range $id := (keys $rawClusters | sortAlpha) -}}
+{{- $k := toString $id -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "alerts.mattermost.clusters: %q is not a valid cluster id / Secret key (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- $c := index $rawClusters $id -}}
+{{- if not (kindIs "map" $c) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s must be a map" $k) -}}
+{{- end -}}
+{{- $api := ternary "" (toString $c.apiUrl | trim) (kindIs "invalid" $c.apiUrl) -}}
+{{- $ws := ternary "" (toString $c.wsUrl | trim) (kindIs "invalid" $c.wsUrl) -}}
+{{- $chan := ternary "" (toString $c.channelId | trim) (kindIs "invalid" $c.channelId) -}}
+{{- $del := ternary "" (toString $c.delivery | trim) (kindIs "invalid" $c.delivery) -}}
+{{- $rawTok := ternary "" (toString $c.token) (kindIs "invalid" $c.token) -}}
+{{- $tok := trim $rawTok -}}
+{{- $exSec := ternary "" (toString $c.existingSecret | trim) (kindIs "invalid" $c.existingSecret) -}}
+{{- $secKey := ternary "" (toString $c.secretKey | trim) (kindIs "invalid" $c.secretKey) -}}
+{{- if and (ne $rawTok "") (not $tok) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s.token is empty" $k) -}}
+{{- end -}}
+{{- if and $tok $exSec -}}
+{{- fail (printf "alerts.mattermost.clusters.%s: token and existingSecret exclude each other; use one" $k) -}}
+{{- end -}}
+{{- if and $secKey (not $exSec) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s.secretKey requires existingSecret" $k) -}}
+{{- end -}}
+{{- $hasTarget := or (ne $api "") (ne $ws "") (ne $chan "") (ne $del "") -}}
+{{- if and (not $hasTarget) (not $tok) (not $exSec) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s: set apiUrl, or token / existingSecret" $k) -}}
+{{- end -}}
+{{- if $tok -}}
+{{- $_ := set $valueTokens $k $tok -}}
+{{- end -}}
+{{- if $exSec -}}
+{{- $_ := set $clusterSecrets $k (dict "secretName" $exSec "secretKey" (default "token" $secKey)) -}}
+{{- end -}}
+{{- if $hasTarget -}}
+{{- if not $api -}}
+{{- fail (printf "alerts.mattermost.clusters.%s.apiUrl: valid https:// URL is required" $k) -}}
+{{- end -}}
+{{- if not (regexMatch $httpsRE $api) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s.apiUrl: must be a valid https:// URL without credentials, query or fragment" $k) -}}
+{{- end -}}
+{{- if and $ws (not (regexMatch $wssRE $ws)) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s.wsUrl: must be a valid wss:// URL without credentials, query or fragment" $k) -}}
+{{- end -}}
+{{- if and $chan (not (regexMatch "^[a-z0-9]{26}$" $chan)) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s.channelId: must be 26 lowercase letters and digits" $k) -}}
+{{- end -}}
+{{- if and $del (not (has $del (list "telegram" "mattermost" "both"))) -}}
+{{- fail (printf "alerts.mattermost.clusters.%s.delivery: %q must be telegram, mattermost or both" $k $del) -}}
+{{- end -}}
+{{- $entry := dict "apiUrl" $api -}}
+{{- if $ws -}}{{- $_ := set $entry "wsUrl" $ws -}}{{- end -}}
+{{- if $chan -}}{{- $_ := set $entry "channelId" $chan -}}{{- end -}}
+{{- if $del -}}{{- $_ := set $entry "delivery" $del -}}{{- end -}}
+{{- $_ := set $configClusters $k $entry -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not (empty $valueTokens)) (ne $exSecs "") -}}
+{{- fail "tokens in alerts.mattermost.clusters and alerts.mattermost.existingSecrets exclude each other: both are mounted at /etc/k9w/alerts/mm-tokens/; use one" -}}
+{{- end -}}
+{{- $config := dict -}}
+{{- if $configClusters -}}{{- $_ := set $config "clusters" $configClusters -}}{{- end -}}
+{{- toJson (dict "valueTokens" $valueTokens "clusterSecrets" $clusterSecrets "existingSecrets" $exSecs "config" $config) -}}
+{{- end -}}
+
+{{/*
+Unified non-secret deployment alerts config rendered into ConfigMap <fullname>-alerts-config
+(--alerts-config / K9W_ALERTS_CONFIG). Holds only Telegram group chatIds and Mattermost-compatible
+URLs / optional channelId / optional delivery — never bot tokens.
+*/}}
+{{- define "k9w.alertsConfig" -}}
+{{- $tgPlan := include "k9w.alertsTGPlan" . | fromJson -}}
+{{- $mmPlan := include "k9w.alertsMMPlan" . | fromJson -}}
+{{- $cfg := dict -}}
+{{- $tgCfg := $tgPlan.configClusters | default dict -}}
+{{- $mmCfg := ($mmPlan.config | default dict).clusters | default dict -}}
+{{- if not (empty $tgCfg) -}}{{- $_ := set $cfg "telegram" (dict "clusters" $tgCfg) -}}{{- end -}}
+{{- if not (empty $mmCfg) -}}{{- $_ := set $cfg "mattermost" (dict "clusters" $mmCfg) -}}{{- end -}}
+{{- toJson $cfg -}}
 {{- end -}}
 
 {{/*

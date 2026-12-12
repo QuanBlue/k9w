@@ -46,7 +46,17 @@ async function expectModal(p, key, text) {
 async function expectNav(p, key, titleRe) {
   await p.keyboard.press(key);
   await expect(title(p)).toContainText(titleRe);
+  // An Escape pressed while the view is still mounting can be lost (CI saw the
+  // Logs view stay open): wait until the view is gone, pressing it again if not.
   await p.keyboard.press("Escape");
+  await expect(async () => {
+    try {
+      await expect(title(p)).not.toContainText(titleRe, { timeout: 2_000 });
+    } catch (e) {
+      await p.keyboard.press("Escape");
+      throw e;
+    }
+  }).toPass({ timeout: 15_000 });
 }
 
 /** Asserts that pressing key displays a flash matching re. */

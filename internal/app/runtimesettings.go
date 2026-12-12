@@ -258,7 +258,7 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 				continue
 			}
 			cfg.Debug.Images = imgs
-			clean[k] = strings.Join(imgs, ",")
+			clean[k] = config.MarshalDebugImages(imgs)
 		case "debug-node-namespace":
 			ns, err := config.ValidateDebugNamespace(v)
 			if err != nil {
@@ -423,7 +423,7 @@ func (s *runtimeSettings) Update(ctx context.Context, diff map[string]*string) (
 		if ok, reason := s.canEditLive(k); !ok {
 			return nil, settingsErr(http.StatusConflict, "settings_managed", fmt.Sprintf("--%s: %s", k, reason))
 		}
-		if v := diff[k]; v != nil && !settings.ValidValue(*v) {
+		if v := diff[k]; v != nil && !settings.ValidValueFor(k, *v) {
 			return nil, settingsErr(http.StatusBadRequest, "invalid_setting", fmt.Sprintf("--%s: the value is too long or has control characters", k))
 		}
 	}

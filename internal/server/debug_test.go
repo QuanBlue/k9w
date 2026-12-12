@@ -19,11 +19,11 @@ import (
 
 func TestMeDebugFeature(t *testing.T) {
 	type meDebug struct {
-		Enabled      bool     `json:"enabled"`
-		Node         bool     `json:"node"`
-		Images       []string `json:"images"`
-		CustomImages bool     `json:"customImages"`
-		Profiles     []string `json:"profiles"`
+		Enabled      bool                `json:"enabled"`
+		Node         bool                `json:"node"`
+		Images       []config.DebugImage `json:"images"`
+		CustomImages bool                `json:"customImages"`
+		Profiles     []string            `json:"profiles"`
 	}
 	type meResp struct {
 		Features struct {
@@ -67,7 +67,7 @@ func TestMeDebugFeature(t *testing.T) {
 			nil,
 			"--feature-exec=true",
 			"--feature-debug=true",
-			"--debug-images=busybox:1.36,alpine:3.21",
+			`--debug-images=[{"image":"busybox:1.36","description":"shell tools"},{"image":"alpine:3.21","description":"apk"}]`,
 			"--debug-custom-images=true",
 			"--debug-sysadmin-profile=true",
 			"--debug-node-enabled=true",
@@ -77,8 +77,12 @@ func TestMeDebugFeature(t *testing.T) {
 		if !d.Enabled || d.Node || !d.CustomImages {
 			t.Fatalf("unexpected debug info for editor: %+v", d)
 		}
-		if !slices.Equal(d.Images, []string{"busybox:1.36", "alpine:3.21"}) {
-			t.Fatalf("images = %v", d.Images)
+		wantImgs := []config.DebugImage{
+			{Image: "busybox:1.36", Description: "shell tools"},
+			{Image: "alpine:3.21", Description: "apk"},
+		}
+		if !slices.Equal(d.Images, wantImgs) {
+			t.Fatalf("images = %+v, want %+v", d.Images, wantImgs)
 		}
 		if !slices.Equal(d.Profiles, []string{"general", "baseline", "restricted", "netadmin", "sysadmin"}) {
 			t.Fatalf("profiles = %v", d.Profiles)

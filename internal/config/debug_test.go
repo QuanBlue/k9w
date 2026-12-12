@@ -69,7 +69,10 @@ func TestNormalizeAndAllowDebugImage(t *testing.T) {
 		}
 	}
 
-	allow := []string{"busybox:1.36", "nicolaka/netshoot:v0.13"}
+	allow := []DebugImage{
+		{Image: "busybox:1.36", Description: "basic shell tools"},
+		{Image: "nicolaka/netshoot:v0.13", Description: "network troubleshooting"},
+	}
 	if !DebugImageAllowed("docker.io/library/busybox:1.36", allow, false) {
 		t.Error("normalized busybox should be allowed")
 	}
@@ -84,6 +87,103 @@ func TestNormalizeAndAllowDebugImage(t *testing.T) {
 	}
 	if DebugImageAllowed("bad image", allow, true) {
 		t.Error("invalid image ref must be refused even when customImages is true")
+	}
+}
+
+func TestParseDebugImagesStructuredAndLegacy(t *testing.T) {
+	// Empty inputs yield empty non-nil slices.
+	for _, raw := range []string{"", "   ", "[]", " [ ] "} {
+		got, err := ParseDebugImages(raw)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("ParseDebugImages(%q) = (%#v, %v), want empty non-nil slice", raw, got, err)
+		}
+	}
+
+	// Structured JSON list round-trips through MarshalDebugImages.
+	in := []DebugImage{
+		{Image: "busybox:1.36", Description: "basic shell & utils"},
+		{Image: "nicolaka/netshoot:v0.13", Description: "network troubleshooting"},
+		{Image: "ghcr.io/org/dbg:1", Description: ""},
+	}
+	marshaled := MarshalDebugImages(in)
+	if strings.Contains(marshaled, `\u0026`) {
+		t.Fatalf("MarshalDebugImages unexpectedly HTML-escaped &: %s", marshaled)
+	}
+	got, err := ParseDebugImages(marshaled)
+	if err != nil || !slices.Equal(got, in) {
+		t.Fatalf("round trip = (%+v, %v), want %+v", got, err, in)
+	}
+
+	// Mixed JSON array (objects + plain strings) and trimmed whitespace.
+	got, err = ParseDebugImages(`["busybox:1.36", {"image":" alpine:3.21 ","description":"  apk tools  "}]`)
+	if err != nil || !slices.Equal(got, []DebugImage{
+		{Image: "busybox:1.36", Description: ""},
+		{Image: "alpine:3.21", Description: "apk tools"},
+	}) {
+		t.Fatalf("mixed JSON = (%+v, %v)", got, err)
+	}
+
+	// Legacy comma-separated list (including IPv6 registry host starting with '[').
+	got, err = ParseDebugImages("[::1]:5000/tools:1, busybox:1.36, ")
+	if err != nil || !slices.Equal(got, []DebugImage{
+		{Image: "[::1]:5000/tools:1", Description: ""},
+		{Image: "busybox:1.36", Description: ""},
+	}) {
+		t.Fatalf("legacy CSV with IPv6 = (%+v, %v)", got, err)
+	}
+
+	// Exact limits: 32 rows and 80-rune UTF-8 description are accepted.
+	var max32 []DebugImage
+	desc80 := strings.Repeat("é", MaxDebugImageDescLen)
+	for i := range MaxDebugImages {
+		max32 = append(max32, DebugImage{
+			Image:       "registry.internal/tools:v" + string(rune('a'+i/26)) + string(rune('a'+i%26)),
+			Description: desc80,
+		})
+	}
+	if got, err := ParseDebugImages(MarshalDebugImages(max32)); err != nil || len(got) != MaxDebugImages {
+		t.Fatalf("32 images with 80-rune desc failed: len=%d err=%v", len(got), err)
+	}
+
+	// 33 rows refused (JSON and CSV).
+	over33 := append(slices.Clone(max32), DebugImage{Image: "registry.internal/extra:v1"})
+	if _, err := ParseDebugImages(MarshalDebugImages(over33)); err == nil || !strings.Contains(err.Error(), "at most 32") {
+		t.Fatalf("33 JSON images: err = %v", err)
+	}
+	if _, err := ParseDebugImages(strings.Join(DebugImageNames(over33), ",")); err == nil || !strings.Contains(err.Error(), "at most 32") {
+		t.Fatalf("33 CSV images: err = %v", err)
+	}
+
+	// Refusal cases: duplicates (normalised), bad descriptions, unknown fields, malformed JSON.
+	for name, raw := range map[string]string{
+		"csv duplicate normalised":  "busybox:1.36, docker.io/library/busybox:1.36",
+		"json duplicate normalised": `[{"image":"busybox:1.36","description":"a"},{"image":"index.docker.io/library/busybox:1.36","description":"b"}]`,
+		"json duplicate latest":     `[{"image":"busybox"},{"image":"docker.io/library/busybox:latest"}]`,
+		"json missing image":        `[{"image":"","description":"tools"}]`,
+		"json unknown field":        `[{"image":"busybox:1.36","imagePullSecret":"regcred"}]`,
+		"json bad type":             `[123]`,
+		"json malformed":            `[{"image":"busybox:1.36"`,
+		"json trailing data":        `[{"image":"busybox:1.36"}] {}`,
+		"description too long":      `[{"image":"busybox:1.36","description":"` + strings.Repeat("a", MaxDebugImageDescLen+1) + `"}]`,
+		"description newline":       `[{"image":"busybox:1.36","description":"line1\nline2"}]`,
+		"description tab":           `[{"image":"busybox:1.36","description":"col1\tcol2"}]`,
+		"description bidi control":  `[{"image":"busybox:1.36","description":"ok\u202eevil"}]`,
+	} {
+		if _, err := ParseDebugImages(raw); err == nil {
+			t.Errorf("%s: expected error for %q", name, raw)
+		}
+	}
+
+	// Direct Debug.validate() enforces limits, duplicates, and descriptions.
+	d := DefaultDebug()
+	d.loaded = true
+	d.Images = []DebugImage{{Image: "busybox:1.36"}, {Image: "docker.io/library/busybox:1.36"}}
+	if err := d.validate(); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("validate duplicate: %v", err)
+	}
+	d.Images = []DebugImage{{Image: "busybox:1.36", Description: strings.Repeat("x", MaxDebugImageDescLen+1)}}
+	if err := d.validate(); err == nil || !strings.Contains(err.Error(), "at most 80") {
+		t.Fatalf("validate long description: %v", err)
 	}
 }
 
@@ -103,10 +203,10 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		t.Fatalf("unexpected defaults: %+v", cfg.Debug)
 	}
 
-	// Flags + Risky().
+	// Flags (legacy CSV) + Risky().
 	cfg, err = Load(append(baseArgs,
 		"--feature-debug=true",
-		"--debug-images=busybox:1.36, docker.io/library/busybox:1.36, alpine:3.21",
+		"--debug-images=busybox:1.36, alpine:3.21",
 		"--debug-custom-images=true",
 		"--debug-sysadmin-profile=true",
 		"--debug-node-enabled=true",
@@ -120,8 +220,11 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 	if !cfg.Features.Debug || !cfg.Debug.CustomImages || !cfg.Debug.SysadminProfile || !cfg.Debug.NodeEnabled || !cfg.Debug.Sweeper {
 		t.Fatalf("flags not applied: %+v %+v", cfg.Features, cfg.Debug)
 	}
-	if !slices.Equal(cfg.Debug.Images, []string{"busybox:1.36", "alpine:3.21"}) {
-		t.Fatalf("deduplicated images = %v", cfg.Debug.Images)
+	if !slices.Equal(cfg.Debug.Images, []DebugImage{
+		{Image: "busybox:1.36", Description: ""},
+		{Image: "alpine:3.21", Description: ""},
+	}) {
+		t.Fatalf("csv images = %+v", cfg.Debug.Images)
 	}
 	if cfg.Debug.NodeNamespace != "ops" || cfg.Debug.PodTTL != 30*time.Minute {
 		t.Fatalf("ns=%q ttl=%s", cfg.Debug.NodeNamespace, cfg.Debug.PodTTL)
@@ -130,10 +233,10 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		t.Fatalf("Risky() = %v, want debug containers", cfg.Features.Risky())
 	}
 
-	// Env vars.
+	// Env vars (JSON list with descriptions).
 	env := map[string]string{
 		"K9W_FEATURE_DEBUG":          "true",
-		"K9W_DEBUG_IMAGES":           "alpine:3.21",
+		"K9W_DEBUG_IMAGES":           `[{"image":"alpine:3.21","description":"apk tools"}]`,
 		"K9W_DEBUG_CUSTOM_IMAGES":    "true",
 		"K9W_DEBUG_SYSADMIN_PROFILE": "true",
 		"K9W_DEBUG_NODE_ENABLED":     "true",
@@ -148,6 +251,9 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 	if !cfg.Features.Debug || !cfg.Debug.NodeEnabled || cfg.Debug.NodeNamespace != "dbg-ns" || cfg.Debug.PodTTL != 2*time.Hour || !cfg.Debug.Sweeper {
 		t.Fatalf("env not applied: %+v %+v", cfg.Features, cfg.Debug)
 	}
+	if !slices.Equal(cfg.Debug.Images, []DebugImage{{Image: "alpine:3.21", Description: "apk tools"}}) {
+		t.Fatalf("env images = %+v", cfg.Debug.Images)
+	}
 
 	// Validation bounds: 5m and 24h are accepted; 4m59s and 24h1s are refused.
 	for _, okTTL := range []string{"5m", "1h", "24h"} {
@@ -161,6 +267,7 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		"bad namespace":   append(slices.Clone(baseArgs), "--debug-node-namespace=Bad_NS"),
 		"empty namespace": append(slices.Clone(baseArgs), "--debug-node-namespace="),
 		"bad image":       append(slices.Clone(baseArgs), "--debug-images=NOT_VALID"),
+		"duplicate image": append(slices.Clone(baseArgs), "--debug-images=busybox:1.36,docker.io/library/busybox:1.36"),
 	} {
 		if _, err := Load(args, noEnv, io.Discard); err == nil {
 			t.Errorf("%s: expected validation error", name)

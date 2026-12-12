@@ -50,6 +50,7 @@ const (
 	KindDuration = "duration"
 	KindString   = "string"
 	KindList     = "list"
+	KindJSONList = "json-list"
 )
 
 // Groups of keys.
@@ -92,7 +93,7 @@ var Keys = []Key{
 	{"feature-port-forward", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-ai", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-debug", GroupDebug, KindBool, "false", false, nil},
-	{"debug-images", GroupDebug, KindList, strings.Join(config.DefaultDebugImages, ","), false, nil},
+	{"debug-images", GroupDebug, KindJSONList, config.MarshalDebugImages(config.DefaultDebugImages), false, nil},
 	{"debug-custom-images", GroupDebug, KindBool, "false", false, nil},
 	{"debug-sysadmin-profile", GroupDebug, KindBool, "false", false, nil},
 	{"debug-node-enabled", GroupDebug, KindBool, "false", false, nil},
@@ -208,7 +209,7 @@ func Value(cfg *config.Config, key string) string {
 	case "feature-debug":
 		return strconv.FormatBool(cfg.Features.Debug)
 	case "debug-images":
-		return strings.Join(cfg.Debug.Images, ",")
+		return config.MarshalDebugImages(cfg.Debug.Images)
 	case "debug-custom-images":
 		return strconv.FormatBool(cfg.Debug.CustomImages)
 	case "debug-sysadmin-profile":
@@ -407,7 +408,7 @@ func (f *File) Validate() error {
 			if !keyName.MatchString(k) {
 				return fmt.Errorf("%s: %q is not a setting name", where, k)
 			}
-			if !ValidValue(v) {
+			if !ValidValueFor(k, v) {
 				return fmt.Errorf("%s: invalid value for %q", where, k)
 			}
 		}
@@ -427,13 +428,32 @@ func (f *File) Validate() error {
 	return nil
 }
 
-// MaxValueLen is the longest accepted value.
+// MaxValueLen is the longest accepted scalar value.
 const MaxValueLen = 1024
 
-// ValidValue reports whether v is a plausible value: short, no control
+// MaxJSONListLen is the longest accepted structured JSON-list setting value
+// (e.g. up to 32 debug image entries with 255-char refs and 80-char UTF-8
+// descriptions).
+const MaxJSONListLen = 32 * 1024
+
+// ValidValue reports whether v is a plausible scalar value: short, no control
 // characters.
-func ValidValue(v string) bool {
-	if len(v) > MaxValueLen {
+func ValidValue(v string) bool { return validValueLen(v, MaxValueLen) }
+
+// ValidValueFor reports whether v is a plausible value for setting key.
+// Structured list settings (KindJSONList) and unknown keys written by a newer
+// version accept up to MaxJSONListLen bytes; scalar keys stay capped at
+// MaxValueLen.
+func ValidValueFor(key, v string) bool {
+	limit := MaxValueLen
+	if k, ok := Lookup(key); !ok || k.Kind == KindJSONList {
+		limit = MaxJSONListLen
+	}
+	return validValueLen(v, limit)
+}
+
+func validValueLen(v string, maxLen int) bool {
+	if len(v) > maxLen {
 		return false
 	}
 	for _, r := range v {
@@ -442,6 +462,31 @@ func ValidValue(v string) bool {
 		}
 	}
 	return true
+}
+
+// migrateDebugImages upgrades a legacy comma-separated debug-images value in f
+// (and any pending rollback snapshot) to the canonical JSON-list encoding on
+// read. Unparseable values are left untouched so config.Load reports them.
+func migrateDebugImages(f *File) {
+	migrate := func(m map[string]string) {
+		v, ok := m["debug-images"]
+		if !ok {
+			return
+		}
+		trimmed := strings.TrimSpace(v)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			return
+		}
+		imgs, err := config.ParseDebugImages(v)
+		if err != nil {
+			return
+		}
+		m["debug-images"] = config.MarshalDebugImages(imgs)
+	}
+	migrate(f.Values)
+	if f.Pending != nil {
+		migrate(f.Pending.Previous)
+	}
 }
 
 // Overlay returns the values as serve arguments (--key=value), in key order.
@@ -464,6 +509,7 @@ func Load(path string) (*File, error) {
 	if f != nil {
 		f.MAC = ""
 		warnRetired(path, dropRetired(f))
+		migrateDebugImages(f)
 		warnUnknown(path, f)
 	}
 	return f, err
@@ -623,6 +669,7 @@ func (s *Store) load() (*File, error) {
 		if f != nil {
 			f.MAC = ""
 			s.dropRetired(f)
+			migrateDebugImages(f)
 		}
 		return f, err
 	}
@@ -637,8 +684,10 @@ func (s *Store) load() (*File, error) {
 	switch {
 	case err == nil:
 		s.dropRetired(f)
+		migrateDebugImages(f)
 		return f, nil
 	case errors.Is(err, integrity.ErrMissing) && migrating:
+		migrateDebugImages(f)
 		if err := save(s.path, f, s.key); err != nil {
 			return nil, err
 		}

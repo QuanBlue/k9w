@@ -300,3 +300,45 @@ func TestUnknownKeysAreKeptAndNotApplied(t *testing.T) {
 		t.Fatalf("a backup with an unknown key is refused: %v", err)
 	}
 }
+
+func TestDebugImagesMigrationAndLimits(t *testing.T) {
+	// Legacy comma-separated debug-images migrates to canonical JSON on read,
+	// both in Load and in a signed Store.Load (without breaking HMAC verification).
+	key := []byte("0123456789abcdef0123456789abcdef")
+	path := filepath.Join(t.TempDir(), FileName)
+	st := NewStore(path)
+	st.SetIntegrity(key, false)
+	if _, err := st.Update(func(f *File) error {
+		f.Values["debug-images"] = "busybox:1.36, alpine:3.21"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON := `[{"image":"busybox:1.36","description":""},{"image":"alpine:3.21","description":""}]`
+	f, err := st.Load()
+	if err != nil {
+		t.Fatalf("signed Store.Load failed on legacy comma value: %v", err)
+	}
+	if f.Values["debug-images"] != wantJSON {
+		t.Fatalf("migrated Store.Load = %q, want %q", f.Values["debug-images"], wantJSON)
+	}
+	f2, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if f2.Values["debug-images"] != wantJSON {
+		t.Fatalf("migrated Load = %q, want %q", f2.Values["debug-images"], wantJSON)
+	}
+
+	// ValidValueFor allows up to MaxJSONListLen for KindJSONList while keeping scalar keys at MaxValueLen.
+	longJSON := strings.Repeat("a", MaxValueLen+100)
+	if ValidValueFor("listen", longJSON) {
+		t.Fatal("scalar key accepted > MaxValueLen")
+	}
+	if !ValidValueFor("debug-images", longJSON) {
+		t.Fatal("debug-images rejected value between MaxValueLen and MaxJSONListLen")
+	}
+	if ValidValueFor("debug-images", strings.Repeat("a", MaxJSONListLen+1)) {
+		t.Fatal("debug-images accepted > MaxJSONListLen")
+	}
+}

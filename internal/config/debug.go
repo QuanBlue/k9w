@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"regexp"
@@ -8,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Defaults and bounds for debug containers (ADR 0027).
@@ -17,20 +21,28 @@ const (
 	MinDebugPodTTL            = 5 * time.Minute
 	MaxDebugPodTTL            = 24 * time.Hour
 	MaxDebugImageLen          = 255
+	MaxDebugImageDescLen      = 80
 	MaxDebugImages            = 32
 )
 
+// DebugImage is one entry in the admin-managed debug container allowlist.
+// The first entry in Debug.Images is the default image in the debug dialog.
+type DebugImage struct {
+	Image       string `json:"image"`
+	Description string `json:"description"`
+}
+
 // DefaultDebugImages are the images offered in the debug dialog by default.
-var DefaultDebugImages = []string{
-	"busybox:1.36",
-	"nicolaka/netshoot:v0.13",
-	"alpine:3.21",
+var DefaultDebugImages = []DebugImage{
+	{Image: "busybox:1.36", Description: "basic shell tools"},
+	{Image: "nicolaka/netshoot:v0.13", Description: "network troubleshooting"},
+	{Image: "alpine:3.21", Description: "apk package manager"},
 }
 
 // Debug configures debug containers (ephemeral, copy pod, node).
 // Whether ephemeral and copy modes are enabled is Features.Debug.
 type Debug struct {
-	Images          []string
+	Images          []DebugImage
 	CustomImages    bool
 	SysadminProfile bool
 	NodeEnabled     bool
@@ -212,8 +224,9 @@ func NormalizeImageRef(ref string) string {
 }
 
 // DebugImageAllowed reports whether img is a valid OCI image reference allowed
-// by allowlist or customImages. Comparison normalises Docker Hub references.
-func DebugImageAllowed(img string, allowlist []string, customImages bool) bool {
+// by allowlist or customImages. Comparison normalises Docker Hub references and
+// checks only the image reference of each allowlist entry.
+func DebugImageAllowed(img string, allowlist []DebugImage, customImages bool) bool {
 	norm := NormalizeImageRef(img)
 	if norm == "" {
 		return false
@@ -222,16 +235,130 @@ func DebugImageAllowed(img string, allowlist []string, customImages bool) bool {
 		return true
 	}
 	for _, allowed := range allowlist {
-		if NormalizeImageRef(allowed) == norm {
+		if NormalizeImageRef(allowed.Image) == norm {
 			return true
 		}
 	}
 	return false
 }
 
-// ParseDebugImages parses a comma-separated list of OCI image references.
-func ParseDebugImages(s string) ([]string, error) {
-	out := []string{}
+// ValidateDebugImageDescription trims and validates a debug image description:
+// optional, at most MaxDebugImageDescLen printable characters.
+func ValidateDebugImageDescription(desc string) (string, error) {
+	desc = strings.TrimSpace(desc)
+	if !utf8.ValidString(desc) {
+		return "", fmt.Errorf("description must be valid UTF-8")
+	}
+	if utf8.RuneCountInString(desc) > MaxDebugImageDescLen {
+		return "", fmt.Errorf("description must be at most %d characters", MaxDebugImageDescLen)
+	}
+	for _, r := range desc {
+		if !unicode.IsPrint(r) {
+			return "", fmt.Errorf("description must contain only printable characters")
+		}
+	}
+	return desc, nil
+}
+
+// MarshalDebugImages encodes imgs as a canonical compact JSON array.
+func MarshalDebugImages(imgs []DebugImage) string {
+	if len(imgs) == 0 {
+		return "[]"
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(imgs)
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// DebugImageNames returns only the image references of imgs in order.
+func DebugImageNames(imgs []DebugImage) []string {
+	out := make([]string, len(imgs))
+	for i, img := range imgs {
+		out[i] = img.Image
+	}
+	return out
+}
+
+// ParseDebugImages parses either a JSON array of {"image","description"}
+// objects (or plain image strings) or a legacy comma-separated list of OCI
+// image references (which get empty descriptions). Enforces at most
+// MaxDebugImages entries, valid OCI references, printable descriptions of at
+// most MaxDebugImageDescLen characters, and no duplicates after Docker Hub
+// normalisation.
+func ParseDebugImages(s string) ([]DebugImage, error) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return []DebugImage{}, nil
+	}
+	// Distinguish a JSON array from an IPv6 registry host like [::1]:5000/tools:1.
+	if strings.HasPrefix(trimmed, "[") && (strings.HasSuffix(trimmed, "]") || strings.ContainsAny(trimmed, "{}\"")) {
+		return parseDebugImagesJSON(trimmed)
+	}
+	return parseDebugImagesCSV(trimmed)
+}
+
+func parseDebugImagesJSON(s string) ([]DebugImage, error) {
+	dec := json.NewDecoder(strings.NewReader(s))
+	var rawItems []json.RawMessage
+	if err := dec.Decode(&rawItems); err != nil {
+		return nil, fmt.Errorf("invalid debug images JSON list: %w", err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("invalid debug images JSON list: trailing data")
+	}
+	if len(rawItems) > MaxDebugImages {
+		return nil, fmt.Errorf("at most %d debug images are allowed", MaxDebugImages)
+	}
+	out := make([]DebugImage, 0, len(rawItems))
+	seen := make(map[string]bool, len(rawItems))
+	for i, raw := range rawItems {
+		item := bytes.TrimSpace(raw)
+		if len(item) == 0 {
+			return nil, fmt.Errorf("row %d: empty entry", i+1)
+		}
+		var entry DebugImage
+		switch item[0] {
+		case '"':
+			if err := json.Unmarshal(item, &entry.Image); err != nil {
+				return nil, fmt.Errorf("row %d: %w", i+1, err)
+			}
+		case '{':
+			idec := json.NewDecoder(bytes.NewReader(item))
+			idec.DisallowUnknownFields()
+			if err := idec.Decode(&entry); err != nil {
+				return nil, fmt.Errorf("row %d: %w", i+1, err)
+			}
+			if idec.More() {
+				return nil, fmt.Errorf("row %d: trailing data", i+1)
+			}
+		default:
+			return nil, fmt.Errorf("row %d: expected {\"image\",\"description\"} object or image string", i+1)
+		}
+		img := strings.TrimSpace(entry.Image)
+		if img == "" {
+			return nil, fmt.Errorf("row %d: image reference is required", i+1)
+		}
+		norm := NormalizeImageRef(img)
+		if norm == "" {
+			return nil, fmt.Errorf("row %d: invalid image reference %q", i+1, img)
+		}
+		if seen[norm] {
+			return nil, fmt.Errorf("row %d: duplicate image %q", i+1, img)
+		}
+		desc, err := ValidateDebugImageDescription(entry.Description)
+		if err != nil {
+			return nil, fmt.Errorf("row %d: %w", i+1, err)
+		}
+		seen[norm] = true
+		out = append(out, DebugImage{Image: img, Description: desc})
+	}
+	return out, nil
+}
+
+func parseDebugImagesCSV(s string) ([]DebugImage, error) {
+	out := []DebugImage{}
 	seen := map[string]bool{}
 	for part := range strings.SplitSeq(s, ",") {
 		img := strings.TrimSpace(part)
@@ -243,10 +370,10 @@ func ParseDebugImages(s string) ([]string, error) {
 			return nil, fmt.Errorf("invalid image reference %q", img)
 		}
 		if seen[norm] {
-			continue
+			return nil, fmt.Errorf("duplicate image %q", img)
 		}
 		seen[norm] = true
-		out = append(out, img)
+		out = append(out, DebugImage{Image: img})
 		if len(out) > MaxDebugImages {
 			return nil, fmt.Errorf("at most %d debug images are allowed", MaxDebugImages)
 		}
@@ -280,7 +407,7 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 			return nil, nil, fmt.Errorf("K9W_FEATURE_DEBUG: invalid boolean %q", s)
 		}
 	}
-	imagesRaw := strings.Join(DefaultDebugImages, ",")
+	imagesRaw := MarshalDebugImages(DefaultDebugImages)
 	if s := getenv("K9W_DEBUG_IMAGES"); s != "" {
 		imagesRaw = s
 	}
@@ -308,7 +435,7 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 		}
 	}
 	fs.BoolVar(on, "feature-debug", *on, "allow ephemeral and copy-pod debug containers; also needs --feature-exec and a two-factor step-up outside dev mode (env K9W_FEATURE_DEBUG)")
-	fs.StringVar(&imagesRaw, "debug-images", imagesRaw, "comma-separated OCI image allowlist offered for debug containers (env K9W_DEBUG_IMAGES)")
+	fs.StringVar(&imagesRaw, "debug-images", imagesRaw, "OCI image allowlist offered for debug containers: JSON list of {image,description} or comma-separated refs; first row is the default (env K9W_DEBUG_IMAGES)")
 	fs.BoolVar(&d.CustomImages, "debug-custom-images", d.CustomImages, "allow users to enter any OCI image reference for debug containers instead of only --debug-images (env K9W_DEBUG_CUSTOM_IMAGES)")
 	fs.BoolVar(&d.SysadminProfile, "debug-sysadmin-profile", d.SysadminProfile, "allow the privileged sysadmin profile for debug containers (env K9W_DEBUG_SYSADMIN_PROFILE)")
 	fs.BoolVar(&d.NodeEnabled, "debug-node-enabled", d.NodeEnabled, "allow node debug pods for administrators and cluster admins; also needs --feature-exec (env K9W_DEBUG_NODE_ENABLED)")
@@ -327,10 +454,22 @@ func (d *Debug) validate() error {
 	if len(d.Images) > MaxDebugImages {
 		return fmt.Errorf("--debug-images: at most %d images are allowed", MaxDebugImages)
 	}
-	for _, img := range d.Images {
-		if !ValidImageRef(img) {
-			return fmt.Errorf("--debug-images: invalid image reference %q", img)
+	seen := make(map[string]bool, len(d.Images))
+	for i := range d.Images {
+		img := strings.TrimSpace(d.Images[i].Image)
+		norm := NormalizeImageRef(img)
+		if norm == "" {
+			return fmt.Errorf("--debug-images: invalid image reference %q", d.Images[i].Image)
 		}
+		if seen[norm] {
+			return fmt.Errorf("--debug-images: duplicate image %q", img)
+		}
+		desc, err := ValidateDebugImageDescription(d.Images[i].Description)
+		if err != nil {
+			return fmt.Errorf("--debug-images: %s: %w", img, err)
+		}
+		seen[norm] = true
+		d.Images[i] = DebugImage{Image: img, Description: desc}
 	}
 	ns, err := ValidateDebugNamespace(d.NodeNamespace)
 	if err != nil {

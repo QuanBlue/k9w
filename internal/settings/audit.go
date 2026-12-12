@@ -2,6 +2,8 @@ package settings
 
 import (
 	"strings"
+
+	"github.com/QuanBlue/k9w/internal/config"
 )
 
 // Change is one setting and its value before and after. None of the settings
@@ -13,6 +15,18 @@ const (
 	maxAuditDetail = 160
 	maxAuditValue  = 48
 )
+
+// auditValueFor formats v for key in an audit detail note. Structured debug
+// image JSON lists are summarised as comma-joined image names so the log stays
+// human-readable within maxAuditValue.
+func auditValueFor(key, v string) string {
+	if key == "debug-images" && v != "" {
+		if imgs, err := config.ParseDebugImages(v); err == nil {
+			return auditValue(strings.Join(config.DebugImageNames(imgs), ","))
+		}
+	}
+	return auditValue(v)
+}
 
 // auditValue makes v fit a detail note: the log refuses a detail with any
 // other character as a whole. An empty value is "-".
@@ -38,7 +52,7 @@ func AuditDetails(changes []Change) []string {
 	var out []string
 	cur := ""
 	for _, c := range changes {
-		note := c.Key + "=" + auditValue(c.New) + " was=" + auditValue(c.Old)
+		note := c.Key + "=" + auditValueFor(c.Key, c.New) + " was=" + auditValueFor(c.Key, c.Old)
 		switch {
 		case cur == "":
 			cur = note

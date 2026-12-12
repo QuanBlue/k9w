@@ -45,10 +45,10 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 
 	// All 7 debug settings are exposed under group "debug" and live-editable.
 	rows := (&settingsAPI{cfg: &base, runtime: rs}).rows(nil)
-	found := map[string]bool{}
+	found := map[string]settingRow{}
 	for _, r := range rows {
 		if r.Group == settings.GroupDebug {
-			found[r.Key] = true
+			found[r.Key] = r
 			if r.ReadOnly {
 				t.Errorf("debug setting %q should be live-editable (ReadOnly=false), got reason=%q", r.Key, r.ReadOnlyReason)
 			}
@@ -58,17 +58,24 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		"feature-debug", "debug-images", "debug-custom-images",
 		"debug-sysadmin-profile", "debug-node-enabled", "debug-node-namespace", "debug-pod-ttl",
 	} {
-		if !found[k] {
+		if _, ok := found[k]; !ok {
 			t.Errorf("missing debug setting %q in admin settings rows", k)
 		}
+	}
+	if found["debug-images"].Kind != settings.KindJSONList {
+		t.Fatalf("debug-images kind = %q, want %q", found["debug-images"].Kind, settings.KindJSONList)
 	}
 
 	strPtr := func(s string) *string { return &s }
 
-	// Valid live update of all 7 settings.
+	// Valid live update of all 7 settings using the structured JSON-list format.
+	wantImgs := []config.DebugImage{
+		{Image: "busybox:1.36", Description: "shell tools"},
+		{Image: "alpine:3.21", Description: "apk tools"},
+	}
 	if _, err := rs.Update(ctx, map[string]*string{
 		"feature-debug":          strPtr("true"),
-		"debug-images":           strPtr("busybox:1.36,alpine:3.21"),
+		"debug-images":           strPtr(config.MarshalDebugImages(wantImgs)),
 		"debug-custom-images":    strPtr("true"),
 		"debug-sysadmin-profile": strPtr("true"),
 		"debug-node-enabled":     strPtr("true"),
@@ -81,13 +88,24 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		t.Fatal("feature-debug did not flip to true")
 	}
 	got := rs.Debug()
-	if !slices.Equal(got.Images, []string{"busybox:1.36", "alpine:3.21"}) ||
+	if !slices.Equal(got.Images, wantImgs) ||
 		!got.CustomImages || !got.SysadminProfile || !got.NodeEnabled ||
 		got.NodeNamespace != "ops" || got.PodTTL != 30*time.Minute {
 		t.Fatalf("Debug() = %+v", got)
 	}
 	if onDebugCalls != 1 || lastOld.NodeEnabled || !lastNew.NodeEnabled {
 		t.Fatalf("onDebugCalls=%d old=%+v new=%+v", onDebugCalls, lastOld, lastNew)
+	}
+
+	// Reordering debug-images counts as a change and persists the new order (first row is default).
+	reordered := []config.DebugImage{wantImgs[1], wantImgs[0]}
+	if _, err := rs.Update(ctx, map[string]*string{
+		"debug-images": strPtr(config.MarshalDebugImages(reordered)),
+	}); err != nil {
+		t.Fatalf("reorder update failed: %v", err)
+	}
+	if !slices.Equal(rs.Debug().Images, reordered) {
+		t.Fatalf("reordered Debug().Images = %+v, want %+v", rs.Debug().Images, reordered)
 	}
 
 	// Exact TTL bounds: 5m and 24h succeed; 4m59s and 24h1s fail.
@@ -99,35 +117,61 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 
 	// Validation refusals leave live settings unchanged.
 	for name, patch := range map[string]map[string]*string{
-		"bad image":     {"debug-images": strPtr("NOT A VALID IMAGE")},
-		"ttl too small": {"debug-pod-ttl": strPtr("4m59s")},
-		"ttl too large": {"debug-pod-ttl": strPtr("24h1s")},
-		"bad ttl":       {"debug-pod-ttl": strPtr("soon")},
-		"bad namespace": {"debug-node-namespace": strPtr("Bad_NS")},
-		"bad bool":      {"debug-node-enabled": strPtr("maybe")},
+		"bad image":          {"debug-images": strPtr("NOT A VALID IMAGE")},
+		"duplicate image":    {"debug-images": strPtr(`[{"image":"busybox:1.36","description":"a"},{"image":"docker.io/library/busybox:1.36","description":"b"}]`)},
+		"long description":   {"debug-images": strPtr(`[{"image":"busybox:1.36","description":"` + strings.Repeat("x", config.MaxDebugImageDescLen+1) + `"}]`)},
+		"unknown json field": {"debug-images": strPtr(`[{"image":"busybox:1.36","imagePullSecret":"regcred"}]`)},
+		"ttl too small":      {"debug-pod-ttl": strPtr("4m59s")},
+		"ttl too large":      {"debug-pod-ttl": strPtr("24h1s")},
+		"bad ttl":            {"debug-pod-ttl": strPtr("soon")},
+		"bad namespace":      {"debug-node-namespace": strPtr("Bad_NS")},
+		"bad bool":           {"debug-node-enabled": strPtr("maybe")},
 	} {
 		if _, err := rs.Update(ctx, patch); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
 	}
-	if rs.Debug().NodeNamespace != "ops" || rs.Debug().PodTTL != 30*time.Minute {
+	if rs.Debug().NodeNamespace != "ops" || rs.Debug().PodTTL != 30*time.Minute || !slices.Equal(rs.Debug().Images, reordered) {
 		t.Fatalf("failed updates mutated state: %+v", rs.Debug())
+	}
+
+	// Legacy comma-separated stored value in k9w-settings migrates on Reload().
+	legacyBackend := store.NewMemoryBackend()
+	snap, err := legacyBackend.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyDoc := `{"version":1,"values":{"debug-images":"busybox:1.36,alpine:3.21"}}`
+	if err := legacyBackend.Save(ctx, snap, map[string][]byte{settingsSecretDataKey: []byte(legacyDoc)}); err != nil {
+		t.Fatal(err)
+	}
+	rsLegacy := mustRuntimeSettings(t, legacyBackend, &base, new(slog.LevelVar), false, false, slog.New(slog.DiscardHandler))
+	wantMigrated := []config.DebugImage{
+		{Image: "busybox:1.36", Description: ""},
+		{Image: "alpine:3.21", Description: ""},
+	}
+	if !slices.Equal(rsLegacy.Debug().Images, wantMigrated) {
+		t.Fatalf("migrated Debug().Images = %+v, want %+v", rsLegacy.Debug().Images, wantMigrated)
+	}
+	if gotOv := rsLegacy.Overrides()["debug-images"]; gotOv != config.MarshalDebugImages(wantMigrated) {
+		t.Fatalf("migrated override = %q, want canonical JSON %q", gotOv, config.MarshalDebugImages(wantMigrated))
 	}
 
 	// Resetting to nil reverts to deployment defaults.
 	if _, err := rs.Update(ctx, map[string]*string{
 		"feature-debug":        nil,
+		"debug-images":         nil,
 		"debug-node-enabled":   nil,
 		"debug-node-namespace": nil,
 		"debug-pod-ttl":        nil,
 	}); err != nil {
 		t.Fatalf("reset failed: %v", err)
 	}
-	if rs.Features().Debug || rs.Debug().NodeEnabled || rs.Debug().NodeNamespace != "default" || rs.Debug().PodTTL != time.Hour {
+	if rs.Features().Debug || !slices.Equal(rs.Debug().Images, config.DefaultDebugImages) || rs.Debug().NodeEnabled || rs.Debug().NodeNamespace != "default" || rs.Debug().PodTTL != time.Hour {
 		t.Fatalf("reset did not restore defaults: feat=%+v dbg=%+v", rs.Features(), rs.Debug())
 	}
 
-	// GET /api/admin/settings returns the debug group over HTTP.
+	// GET /api/admin/settings returns the debug group over HTTP with structured default value.
 	api := &settingsAPI{cfg: &base, runtime: rs}
 	rec := httptest.NewRecorder()
 	api.get(rec, httptest.NewRequest(http.MethodGet, "/api/admin/settings", nil), auth.Session{Username: "root"})
@@ -141,14 +185,73 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		t.Fatal(err)
 	}
 	var dbgCount int
+	var dbgImgRow settingRow
 	for _, r := range payload.Settings {
 		if r.Group == settings.GroupDebug {
 			dbgCount++
+			if r.Key == "debug-images" {
+				dbgImgRow = r
+			}
 		}
 	}
 	if dbgCount != 7 {
 		t.Fatalf("HTTP /api/admin/settings returned %d debug rows, want 7", dbgCount)
 	}
+	if dbgImgRow.Kind != settings.KindJSONList || dbgImgRow.Value != config.MarshalDebugImages(config.DefaultDebugImages) {
+		t.Fatalf("debug-images row = %+v", dbgImgRow)
+	}
+}
+
+func TestSettingsAPIDebugImagesRoundTrip(t *testing.T) {
+	e, sup := newSettingsEnv(t, true, nil)
+	c := adminClient(t, e)
+
+	// 1) Round-trip 32 structured images (> 4 KiB JSON body, exercises AdminOnlyBody cap).
+	var imgs32 []config.DebugImage
+	for i := range config.MaxDebugImages {
+		imgs32 = append(imgs32, config.DebugImage{
+			Image:       "registry.internal.example/platform/debug-tools:v1.0." + string(rune('a'+i/26)) + string(rune('a'+i%26)),
+			Description: "internal debugging image with common network and shell utilities",
+		})
+	}
+	body, err := json.Marshal(map[string]any{
+		"values": map[string]string{
+			"debug-images": config.MarshalDebugImages(imgs32),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) <= 4<<10 {
+		t.Fatalf("expected > 4 KiB payload to exercise maxSettingsBody, got %d bytes", len(body))
+	}
+	if r := c.do(http.MethodPut, "/api/admin/settings", string(body)); r.status != http.StatusAccepted {
+		t.Fatalf("PUT 32 debug-images = %d: %s", r.status, r.body)
+	}
+	stored, err := sup.st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Values["debug-images"] != config.MarshalDebugImages(imgs32) {
+		t.Fatalf("stored debug-images mismatch: len=%d", len(stored.Values["debug-images"]))
+	}
+
+	// 2) Legacy comma payload via PUT is accepted and stored in canonical JSON format.
+	if r := c.do(http.MethodPut, "/api/admin/settings", `{"values":{"debug-images":"busybox:1.36,alpine:3.21"}}`); r.status != http.StatusAccepted {
+		t.Fatalf("PUT legacy CSV debug-images = %d: %s", r.status, r.body)
+	}
+	stored, err = sup.st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCSVCanonical := `[{"image":"busybox:1.36","description":""},{"image":"alpine:3.21","description":""}]`
+	if stored.Values["debug-images"] != wantCSVCanonical {
+		t.Fatalf("stored legacy CSV = %q, want %q", stored.Values["debug-images"], wantCSVCanonical)
+	}
+
+	// 3) Duplicate after docker.io/library/ normalisation is refused with 400 invalid_setting.
+	r := c.do(http.MethodPut, "/api/admin/settings", `{"values":{"debug-images":"[{\"image\":\"busybox:1.36\",\"description\":\"a\"},{\"image\":\"docker.io/library/busybox:1.36\",\"description\":\"b\"}]"}}`)
+	expect(t, r, http.StatusBadRequest, "invalid_setting")
 }
 
 func TestWSAuditorDebugAndStats(t *testing.T) {

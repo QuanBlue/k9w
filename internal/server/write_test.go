@@ -610,7 +610,7 @@ func TestWriteNeedsAuditor(t *testing.T) {
 func TestMeShowsWriteFeatures(t *testing.T) {
 	e := newWriteEnv(t, false, &writeAuth{stepUp: true}, "--read-only=false", "--feature-secret-reveal")
 	w := e.do("GET", "/api/me", "", false)
-	if !strings.Contains(w.Body.String(), `"features":{"readOnly":false,"exec":false,"secretReveal":true,"portForward":false,"ai":false,"history":true,"rightsizing":false,"debug":{"enabled":false,"node":false,"images":["busybox:1.36","nicolaka/netshoot:v0.13","alpine:3.21"],"customImages":false,"profiles":["general","baseline","restricted","netadmin"]}}`) {
+	if !strings.Contains(w.Body.String(), `"features":{"readOnly":false,"exec":false,"secretReveal":true,"portForward":false,"ai":false,"history":true,"rightsizing":false,"debug":{"enabled":false,"node":false,"images":[{"image":"busybox:1.36","description":"basic shell tools"},{"image":"nicolaka/netshoot:v0.13","description":"network troubleshooting"},{"image":"alpine:3.21","description":"apk package manager"}],"customImages":false,"profiles":["general","baseline","restricted","netadmin"]}}`) {
 		t.Fatalf("me %s", w.Body)
 	}
 }

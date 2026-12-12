@@ -166,6 +166,10 @@ func TestBuildDebugCopy(t *testing.T) {
 		Spec: corev1.PodSpec{
 			NodeName:      "node-1",
 			RestartPolicy: corev1.RestartPolicyAlways,
+			ImagePullSecrets: []corev1.LocalObjectReference{
+				{Name: "regcred"},
+				{Name: "internal-registry"},
+			},
 			InitContainers: []corev1.Container{
 				{
 					Name:          "init",
@@ -252,6 +256,15 @@ func TestBuildDebugCopy(t *testing.T) {
 		dbgC.SecurityContext == nil || dbgC.SecurityContext.Capabilities == nil || len(dbgC.SecurityContext.Capabilities.Add) != 2 {
 		t.Fatalf("debug container = %+v", dbgC)
 	}
+	// Source pod's imagePullSecrets are preserved (and deep-copied, not aliased).
+	wantPullSecrets := []corev1.LocalObjectReference{{Name: "regcred"}, {Name: "internal-registry"}}
+	if !slices.Equal(dst.Spec.ImagePullSecrets, wantPullSecrets) {
+		t.Fatalf("ImagePullSecrets = %+v, want %+v", dst.Spec.ImagePullSecrets, wantPullSecrets)
+	}
+	dst.Spec.ImagePullSecrets[0].Name = "mutated"
+	if src.Spec.ImagePullSecrets[0].Name != "regcred" {
+		t.Fatal("mutating copy ImagePullSecrets mutated source pod")
+	}
 	// Source pod was not mutated.
 	if src.Spec.Containers[0].Image != "app:1" || src.Spec.Containers[0].LivenessProbe == nil || len(src.Spec.Containers) != 1 || src.Spec.NodeName != "node-1" {
 		t.Fatal("source pod was mutated")
@@ -324,6 +337,9 @@ func TestBuildNodeDebugPod(t *testing.T) {
 	}
 	if len(pod.Spec.Tolerations) != 1 || pod.Spec.Tolerations[0].Operator != corev1.TolerationOpExists {
 		t.Fatalf("tolerations = %+v", pod.Spec.Tolerations)
+	}
+	if len(pod.Spec.ImagePullSecrets) != 0 {
+		t.Fatalf("node debug pod must have no imagePullSecrets, got %+v", pod.Spec.ImagePullSecrets)
 	}
 	if !pod.Spec.HostNetwork || !pod.Spec.HostPID || !pod.Spec.HostIPC || len(pod.Spec.Volumes) != 1 ||
 		pod.Spec.Containers[0].Name != ctr || pod.Spec.Containers[0].SecurityContext == nil || !*pod.Spec.Containers[0].SecurityContext.Privileged {

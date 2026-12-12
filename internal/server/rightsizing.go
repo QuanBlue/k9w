@@ -69,7 +69,7 @@ func (s *Server) debugConfig() config.Debug {
 		d = s.cfg.Debug
 	}
 	if d.Images == nil {
-		d.Images = append([]string(nil), config.DefaultDebugImages...)
+		d.Images = append([]config.DebugImage(nil), config.DefaultDebugImages...)
 	}
 	if d.NodeNamespace == "" {
 		d.NodeNamespace = config.DefaultDebugNodeNamespace

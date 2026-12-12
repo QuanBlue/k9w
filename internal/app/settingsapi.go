@@ -86,10 +86,14 @@ var (
 	errChangePending       = settingsErr(http.StatusConflict, "change_pending", "a previous change is waiting for confirmation; confirm it or wait for the rollback first")
 )
 
+// maxSettingsBody bounds PUT /api/admin/settings (structured list settings like
+// debug-images can hold up to 32 entries with 255-char refs and descriptions).
+const maxSettingsBody = 64 << 10
+
 // mount adds the settings routes to the admin mux.
 func (s *settingsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/settings", s.svc.AdminOnly(false, s.get))
-	adm.Handle("PUT /api/admin/settings", s.svc.AdminOnly(true, s.put))
+	adm.Handle("PUT /api/admin/settings", s.svc.AdminOnlyBody(maxSettingsBody, s.put))
 	adm.Handle("POST /api/admin/settings/confirm", s.svc.AdminOnly(true, s.confirm))
 }
 
@@ -252,6 +256,10 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || dec.More() {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return settingsErr(http.StatusRequestEntityTooLarge, "body_too_large", "request body is too large")
+		}
 		return settingsErr(http.StatusBadRequest, "bad_request", `body must be {"values":{"key":"value"|null}}`)
 	}
 	if len(req.Values) == 0 {
@@ -320,7 +328,7 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		case v == nil:
 			delete(next, name)
 			diff[name] = nil
-		case !settings.ValidValue(*v):
+		case !settings.ValidValueFor(name, *v):
 			return settingsErr(http.StatusBadRequest, "invalid_setting", fmt.Sprintf("--%s: the value is too long or has control characters", name))
 		default:
 			tv := strings.TrimSpace(*v)
@@ -383,6 +391,8 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		for name, v := range diff {
 			if v == nil {
 				delete(cur.Values, name)
+			} else if k, ok := settings.Lookup(name); ok && k.Kind == settings.KindJSONList {
+				cur.Values[name] = settings.Value(ncfg, name)
 			} else {
 				cur.Values[name] = *v
 			}

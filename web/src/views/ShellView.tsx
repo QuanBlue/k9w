@@ -166,7 +166,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
               start();
               return;
             }
-            setItems(refs.map((r) => ({ value: r.name, label: r.name })));
+            setItems(refs.map((r) => ({ value: r.name, label: r.name, note: r.ephemeral ? "(ephemeral)" : undefined })));
             setPhase("pick");
           })
           .catch((e) => alive && ended(errorText(e)));

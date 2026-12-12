@@ -1151,7 +1151,7 @@ export const en: Section[] = [
               ["p", "Metrics source: open Edit cluster on the Metrics source tab (Prometheus or VictoriaMetrics URL for right-sizing and AI metrics)", "super-admin"],
               ["p", "Metrics source: open Edit cluster on the Metrics source tab (see whether a source is set and its kind)", "!super-admin"],
               ["n", "Alerts: open Edit cluster on the Alerts tab (Telegram and Mattermost-compatible channels, bot tokens, delivery choice, rules and limits)", "super-admin"],
-              ["n", "Alerts: open Edit cluster on the Alerts tab (switch, delivery choice, rules, limits and test message)", "!super-admin"],
+              ["n", "Alerts: open Edit cluster on the Alerts tab (switch, rules, limits and test message)", "!super-admin"],
               ["Shift-r", "Right-sizing: open Edit cluster on the General tab (the switch of this cluster, without a restart)", "super-admin"],
               ["t", "Test connection: probe the cluster for version, impersonation and warnings (also on the General tab)"],
               ["y", "RBAC YAML: open Edit cluster on the Access tab's RBAC YAML section (manifest to apply on the cluster)", "super-admin"],

@@ -88,6 +88,10 @@ func redactKeyValues(s string) string {
 			b.WriteByte(q)
 			b.WriteString(Redacted)
 			b.WriteByte(q)
+		} else if len(val) > 1 && val[len(val)-1] == '`' {
+			// The closing backtick of a code span (`KEY=value`): keep it, so the span stays whole.
+			b.WriteString(Redacted)
+			b.WriteByte('`')
 		} else {
 			b.WriteString(Redacted)
 		}
@@ -119,7 +123,10 @@ func valueAt(s string, i int) int {
 		i++
 	}
 	j := i
-	for j < lim && strings.IndexByte(" \t\r\n,;\"'}][&`", s[j]) < 0 {
+	// A backtick does not end an unquoted value: a password may hold one, and
+	// a code span's closing backtick swallowed here is dropped by the Telegram
+	// formatter as unbalanced.
+	for j < lim && strings.IndexByte(" \t\r\n,;\"'}][&", s[j]) < 0 {
 		j++
 	}
 	return j

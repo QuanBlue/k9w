@@ -66,6 +66,7 @@ func TestRedact(t *testing.T) {
 		{"imagePullSecrets secret command", "• imagePullSecrets: `/secret dms4/dms-registry`", "• imagePullSecrets: `/secret dms4/dms-registry`"},
 		{"secret command after Secret label", "• Secret: `/secret dms4/dms-secret`", "• Secret: `/secret dms4/dms-secret`"},
 		{"password in backtick span", "password: `hunter2`", "password: `[REDACTED]`"},
+		{"a backtick inside an unquoted password is hidden too", "DB_PASSWORD=ab`cd and more", "DB_PASSWORD=[REDACTED] and more"},
 		{"kv equals inside backtick span", "`DB_PASSWORD=hunter2`", "`DB_PASSWORD=[REDACTED]`"},
 		{"auth header inside backtick span", "`Authorization: Bearer abcdef0123456789xyz`", "`Authorization: Bearer [REDACTED]`"},
 		{"already redacted in backticks", "password: `[REDACTED]`", "password: `[REDACTED]`"},

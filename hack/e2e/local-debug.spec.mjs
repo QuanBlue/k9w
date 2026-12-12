@@ -248,7 +248,7 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   await page.locator(".savebar").getByRole("button", { name: /Discard/i }).click();
   await expect(page.locator("#set-row-debug-images")).toHaveCount(0);
 
-  // Enable global feature-debug and update debug-images; cluster "default" stays off until enabled per cluster.
+  // Enable global feature-debug and update debug-images; pod debug on the primary cluster follows it, node debug stays off.
   const structuredImages = JSON.stringify([{ image: "busybox:1.36", description: "basic shell tools" }]);
   await putSettings(
     page,
@@ -256,11 +256,17 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
     (m) => m?.features?.debug?.images?.[0]?.description === "basic shell tools",
   );
   const meGlobalOnly = (await api(page, "GET", "/api/me")).body;
-  expect(meGlobalOnly.features.debug.enabled).toBe(false);
+  expect(meGlobalOnly.features.debug.enabled).toBe(true);
   expect(meGlobalOnly.features.debug.node).toBe(false);
   expect("customImages" in meGlobalOnly.features.debug).toBe(false);
+  const primaryDefault = (await api(page, "GET", "/api/admin/clusters/default/debug")).body;
+  expect(primaryDefault).toMatchObject({ enabled: true, nodeEnabled: false, nodeNamespace: "default", source: "default" });
 
-  // Cluster switch off still refuses pod debug even when global feature-debug is on.
+  // Turning the primary cluster's switch off refuses pod debug even when global feature-debug is on.
+  const offRes = await api(page, "PUT", "/api/admin/clusters/default/debug", { enabled: false, nodeEnabled: false, nodeNamespace: "default" });
+  expect(offRes.status).toBe(200);
+  const meClusterOff = (await api(page, "GET", "/api/me")).body;
+  expect(meClusterOff.features.debug.enabled).toBe(false);
   const fClusterOff = await sendRawDebug(page, {
     op: "debug",
     id: "cloff1",

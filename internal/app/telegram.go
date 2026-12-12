@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/alerts"
@@ -52,6 +53,7 @@ func (s *telegramAPI) mountAuth(base http.Handler) http.Handler {
 	mux.HandleFunc("/api/auth/telegram/notices", s.handleNotices)
 	mux.HandleFunc("/api/auth/telegram/notices/test", s.handleNoticesTest)
 	mux.HandleFunc("/api/auth/telegram-secret", s.handleRedeemSecret)
+	mux.HandleFunc("/api/auth/mattermost", s.handleMattermostUnpair)
 	mux.Handle("/api/auth/", base)
 	return mux
 }
@@ -145,21 +147,24 @@ func (s *telegramAPI) handlePairing(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		bots := append([]string{}, s.alerts.BotNames(r.Context())...)
+		mmBots := append([]string{}, s.alerts.MMBotNames(r.Context())...)
 		writeSettingsJSON(w, http.StatusOK, map[string]any{
 			"available":   st.Available,
 			"paired":      st.Paired,
 			"pairing":     st.Pairing,
+			"mattermost":  st.Mattermost,
 			"pending":     st.Pending,
 			"totpEnabled": acct.TOTPEnabled,
 			"bots":        bots,
-			"notices":     s.alerts.NoticesStatus(r.Context(), st.Paired, st.Pairing),
+			"mmBots":      mmBots,
+			"notices":     s.alerts.NoticesStatus(r.Context(), st.Paired || st.Mattermost.Paired, st.AnyPairing()),
 		})
 	case http.MethodDelete:
 		acct, ok := s.authedWrite(w, r, false)
 		if !ok {
 			return
 		}
-		removed, existed, err := s.alerts.Unpair(r.Context(), acct.Username)
+		removed, existed, err := s.alerts.UnpairTelegram(r.Context(), acct.Username)
 		if err != nil {
 			auth.WriteError(w, s.pairErr(err))
 			return
@@ -229,9 +234,30 @@ func (s *telegramAPI) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		TGUserID int64 `json:"tgUserId"`
+		TGUserID int64  `json:"tgUserId"`
+		MMUserID string `json:"mmUserId"`
 	}
 	if !s.decodeJSON(w, r, &in) {
+		return
+	}
+	in.MMUserID = strings.TrimSpace(in.MMUserID)
+	if in.TGUserID > 0 && in.MMUserID != "" {
+		auth.WriteError(w, settingsErr(http.StatusBadRequest, "bad_request", "provide either tgUserId or mmUserId, not both"))
+		return
+	}
+	if in.MMUserID != "" {
+		p, err := s.alerts.ConfirmMMPairing(r.Context(), acct.Username, acct.ID, in.MMUserID)
+		if err != nil {
+			auth.WriteError(w, s.pairErr(err))
+			return
+		}
+		s.audit.Record(audit.Event{
+			Time: s.now(), User: acct.Username, SourceIP: s.svc.ClientIP(r),
+			Action: audit.TelegramPair, Resource: "mattermost", Outcome: audit.Success,
+			Detail: fmt.Sprintf("channel=mattermost mm_user=%s step=confirmed", p.MMUserID),
+			Agent:  auth.AgentName(r.UserAgent()),
+		})
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"pairing": p})
 		return
 	}
 	if in.TGUserID <= 0 {
@@ -268,12 +294,20 @@ func (s *telegramAPI) adminUnpair(w http.ResponseWriter, r *http.Request, sess a
 		return s.pairErr(err)
 	}
 	if existed {
+		detail := fmt.Sprintf("tg_user=%d via=admin", removed.TGUserID)
+		kind := alerts.NoticeTelegramUnpaired
+		if removed.TGUserID == 0 && removed.MMUserID != "" {
+			detail = fmt.Sprintf("channel=mattermost mm_user=%s via=admin", removed.MMUserID)
+			kind = alerts.NoticeMattermostUnpaired
+		} else if removed.MMUserID != "" {
+			detail = fmt.Sprintf("tg_user=%d mm_user=%s via=admin", removed.TGUserID, removed.MMUserID)
+		}
 		s.audit.Record(audit.Event{
 			Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r),
 			Action: audit.TelegramUnpair, Resource: "users", Name: name, Outcome: audit.Success,
-			Detail: fmt.Sprintf("tg_user=%d via=admin", removed.TGUserID),
+			Detail: detail,
 		})
-		s.notifyUnpaired(r, removed, sess.Username)
+		s.notifyUnpairedKind(r, removed, sess.Username, kind)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -321,12 +355,26 @@ func (s *telegramAPI) handleRedeemSecret(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Gate 1: account, pairing and 30-minute window still valid.
-	acct, valid, err := s.alerts.ValidateWindow(r.Context(), ticket.Username, ticket.TGUserID, ticket.UserID, ticket.Epoch, ticket.TOTPHash)
+	var (
+		acct   alerts.AccountInfo
+		valid  bool
+		via    string
+		winMsg string
+	)
+	if ticket.MMUserID != "" {
+		via = fmt.Sprintf("via=mattermost mm_user=%s", ticket.MMUserID)
+		winMsg = "your private session is no longer valid; verify in chat and request a new link"
+		acct, valid, err = s.alerts.ValidateMMWindow(r.Context(), ticket.Username, ticket.MMUserID, ticket.UserID, ticket.Epoch, ticket.TOTPHash)
+	} else {
+		via = fmt.Sprintf("via=telegram tg_user=%d", ticket.TGUserID)
+		winMsg = "your private Telegram session is no longer valid; verify in Telegram and request a new link"
+		acct, valid, err = s.alerts.ValidateWindow(r.Context(), ticket.Username, ticket.TGUserID, ticket.UserID, ticket.Epoch, ticket.TOTPHash)
+	}
 	if err != nil {
 		s.audit.Record(audit.Event{
 			Time: s.now(), User: ticket.Username, SourceIP: ip, Action: audit.SecretReveal,
 			Resource: "v1/secrets", Namespace: ticket.Namespace, Name: ticket.Name, Outcome: audit.Failure,
-			Detail: fmt.Sprintf("via=telegram tg_user=%d cluster=%s", ticket.TGUserID, ticket.Cluster),
+			Detail: fmt.Sprintf("%s cluster=%s", via, ticket.Cluster),
 		})
 		auth.WriteError(w, s.pairErr(err))
 		return
@@ -335,9 +383,9 @@ func (s *telegramAPI) handleRedeemSecret(w http.ResponseWriter, r *http.Request)
 		s.audit.Record(audit.Event{
 			Time: s.now(), User: ticket.Username, SourceIP: ip, Action: audit.SecretReveal,
 			Resource: "v1/secrets", Namespace: ticket.Namespace, Name: ticket.Name, Outcome: audit.Denied,
-			Detail: fmt.Sprintf("via=telegram tg_user=%d cluster=%s reason=window_invalid", ticket.TGUserID, ticket.Cluster),
+			Detail: fmt.Sprintf("%s cluster=%s reason=window_invalid", via, ticket.Cluster),
 		})
-		auth.WriteError(w, settingsErr(http.StatusForbidden, "window_invalid", "your private Telegram session is no longer valid; verify in Telegram and request a new link"))
+		auth.WriteError(w, settingsErr(http.StatusForbidden, "window_invalid", winMsg))
 		return
 	}
 	// Gates 2-6 run through server.Server's gate() in exact order:
@@ -347,7 +395,7 @@ func (s *telegramAPI) handleRedeemSecret(w http.ResponseWriter, r *http.Request)
 		Cluster:   ticket.Cluster,
 		Namespace: ticket.Namespace,
 		Name:      ticket.Name,
-		Detail:    fmt.Sprintf("via=telegram tg_user=%d", ticket.TGUserID),
+		Detail:    via,
 		ExtraGate: func(ctx context.Context) error {
 			st, serr := s.alerts.Settings(ctx, ticket.Cluster)
 			if serr != nil || !st.PrivateSecrets {

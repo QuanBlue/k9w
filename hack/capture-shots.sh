@@ -127,7 +127,7 @@ providers:
       - {id: local-model, label: "Local model"}
 EOF
   start model "$work" env SHOTS_MODEL_PORT=$model_port SHOTS_MODEL_LOG="$work/model-requests.jsonl" "$(command -v node)" "$work/model.mjs"
-  start dev "$work/local" "$work/k9w" serve --listen "127.0.0.1:$dev_port" --dev-kubeconfig="$work/local/kubeconfig" --read-only=false --feature-exec
+  start dev "$work/local" "$work/k9w" serve --listen "127.0.0.1:$dev_port" --dev-kubeconfig="$work/local/kubeconfig" --read-only=false --feature-exec --feature-debug --debug-node-enabled
   start ai "$work/local" "$work/k9w" serve --listen "127.0.0.1:$ai_port" --dev-kubeconfig="$work/local/kubeconfig" --read-only=false --feature-ai --ai-config "$work/ai.yaml"
   # Local accounts. Relative paths, so the admin console shows no directory of this machine.
   : >"$work/passwords"
@@ -144,7 +144,7 @@ EOF
   (cd "$work/local" && printf '%s' '[{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]},{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]' |
     "$work/k9w" cluster access default --set - --users-file users.json >/dev/null)
   start local "$work/local" "$work/k9w" serve --listen "127.0.0.1:$local_port" --external-url "http://127.0.0.1:$local_port" \
-    --kubeconfig kubeconfig --users-file users.json --read-only=false --feature-exec --feature-ai
+    --kubeconfig kubeconfig --users-file users.json --read-only=false --feature-exec --feature-debug --debug-node-enabled --feature-ai
   wait_url "http://127.0.0.1:$model_port/v1/models" model
   wait_url "http://127.0.0.1:$dev_port/healthz" dev
   wait_url "http://127.0.0.1:$ai_port/healthz" ai

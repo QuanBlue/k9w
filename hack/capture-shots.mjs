@@ -155,12 +155,19 @@ function webp(png, out, quality, resize) {
   console.log(`  ${out}.webp`);
 }
 
+function wikiPng(png, out) {
+  mkdirSync(join(root, "docs/wiki/images"), { recursive: true });
+  execFileSync("convert", [png, "-resize", "1400x820!", "+dither", "-colors", "256", "-strip", `PNG8:${join(root, "docs/wiki/images", `${out}.png`)}`]);
+  console.log(`  wiki/${out}.png`);
+}
+
 /** Saves the page (or the clip, in CSS pixels, resized to resize) as site/img/<name>.webp. */
-async function picture(p, name, { clip, resize, quality = 80, keep = false } = {}) {
+async function picture(p, name, { clip, resize, quality = 80, keep = false, wiki = false } = {}) {
   await check(p, name);
   const f = join(tmp, `${name}.png`);
   await p.screenshot({ path: f, ...(clip ? { clip } : {}) });
   webp(f, name, quality, resize);
+  if (wiki) wikiPng(f, name);
   if (!keep) await close(p);
 }
 const card = (p, name, x, y, w, o = {}) => picture(p, name, { clip: { x, y, width: w, height: w / 1.6 }, resize: "960x600!", ...o });
@@ -248,6 +255,41 @@ const views = {
     }
     await sleep(800);
     await picture(p, "shell");
+  },
+  async "debug-dialog"() {
+    const p = await list(DEV, "pods");
+    await select(p, "api-");
+    await key(p, "Shift+D");
+    await p.locator(".dbg-dialog").waitFor();
+    await p.locator("#dbg-target").waitFor();
+    await sleep(800);
+    await picture(p, "debug-dialog", { wiki: true });
+  },
+  async "card-debug"() {
+    const p = await list(DEV, "pods", { vw: 900, vh: 700, dpr: 2 });
+    await select(p, "api-");
+    await key(p, "Shift+D");
+    await p.locator(".dbg-dialog").waitFor();
+    await p.locator("#dbg-target").waitFor();
+    await sleep(800);
+    await cardAround(p, "card-debug", ".overlay .dialog", 24);
+  },
+  async "debug-session"() {
+    const p = await list(DEV, "pods");
+    await select(p, "api-");
+    await key(p, "Shift+D");
+    await p.locator(".dbg-dialog").waitFor();
+    await p.locator("#dbg-target").waitFor();
+    await p.locator(".dbg-dialog").getByRole("button", { name: "<OK>" }).click();
+    await p.locator("[data-shell-banner]").waitFor({ timeout: 60_000 });
+    await p.waitForFunction(() => /[#$]\s*$/m.test(document.querySelector(".xterm-rows")?.innerText ?? ""), null, { timeout: 30_000 });
+    await p.locator(".term-host").click();
+    for (const c of ["id", "ps", "nslookup ledger", "wget -qO- http://127.0.0.1:8080/healthz"]) {
+      await p.keyboard.type(`${c}\n`, { delay: 25 });
+      await sleep(900);
+    }
+    await sleep(800);
+    await picture(p, "debug-session", { wiki: true });
   },
   async editor() {
     const p = await list(DEV, "deployments");

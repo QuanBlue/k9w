@@ -516,7 +516,7 @@ test("admin node debug sees /host/etc/os-release and deletes pod on exit", async
 
   await page.keyboard.type("exit\r");
   await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
-  await expect(page.locator(".banner")).toContainText("Debug pod deleted.");
+  await expect(page.locator("[data-shell-end]")).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods("default", "node"), { timeout: 30_000 }).toEqual([]);
 
   await page.keyboard.press("Escape");
@@ -551,7 +551,7 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await waitTerm(page, /ok-ephemeral-e2e/, 20_000);
   await page.keyboard.type("exit\r");
   await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
-  await expect(page.locator(".banner")).toContainText("The ephemeral container stays in the pod until the pod is replaced.");
+  await expect(page.locator("[data-shell-end]")).toContainText("The ephemeral container stays in the pod until the pod is replaced.");
   await page.keyboard.press("Escape");
 
   // Ephemeral container is visible in Containers view.
@@ -589,7 +589,7 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await waitTerm(page, /ok-copy-e2e/, 20_000);
   await page.keyboard.type("exit\r");
   await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
-  await expect(page.locator(".banner")).toContainText("Debug pod deleted.");
+  await expect(page.locator("[data-shell-end]")).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods(DBG_NS, "copy"), { timeout: 30_000 }).toEqual([]);
   await page.keyboard.press("Escape");
 
@@ -665,7 +665,7 @@ test("viewer: D is hidden and ephemeral, copy, and node debug are refused", asyn
   await page.keyboard.press("Shift+D");
   await expect(dialog()).toBeVisible();
   await dialog().getByRole("button", { name: "<OK>" }).click();
-  await expect(page.locator(".banner.err")).toContainText(/refused by Kubernetes RBAC/i, { timeout: 20_000 });
+  await expect(page.locator('[data-shell-end][data-level="err"]')).toContainText(/refused by Kubernetes RBAC/i, { timeout: 20_000 });
   await page.keyboard.press("Escape");
 
   // Audit log recorded allowed, denied, and per-cluster debug admin events.

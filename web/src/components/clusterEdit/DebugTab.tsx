@@ -3,6 +3,7 @@
 
 import { For, Show, type JSX } from "solid-js";
 import { Check } from "../Check";
+import { Combobox } from "../Select";
 import type { ClusterEditStore } from "./store";
 
 function checkIcon(status: "ok" | "fail" | "warn"): string {
@@ -102,14 +103,18 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
 
             <label for="cdbg-node-ns">Node debug namespace</label>
             <div class="cl-ctl">
-              <input
+              <Combobox
                 id="cdbg-node-ns"
+                caret
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck={false}
                 placeholder="default"
+                disabled={!props.store.debugCanEdit()}
+                options={props.store.debugSpaces()}
                 value={props.store.debugNodeNS()}
-                onInput={(e) => props.store.onDebugNodeNSInput(e.currentTarget.value)}
+                onInput={(v) => props.store.onDebugNodeNSInput(v)}
+                onPick={(v) => props.store.onDebugNodeNSInput(v)}
               />
               <div class="cl-hint">Namespace where node debug pods are created (default: default). Must exist, not be protected in k9w, and allow privileged pods.</div>
             </div>

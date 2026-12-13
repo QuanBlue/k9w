@@ -384,6 +384,13 @@ export function ShellView(props: { route: Route }): JSX.Element {
             )}
           </Show>
         </div>
+        {/* The debug image has its own tools only; the node's live under /host. */}
+        <Show when={isDebug() && readyTarget() && debugSpec()?.mode === "node"}>
+          <div class="shell-tip" data-shell-tip="node">
+            The node's filesystem is at /host. Run <code>chroot /host</code> to use the node's own tools
+            (systemctl, journalctl, crictl; kubectl only if the node has it). <code>exit</code> leaves the chroot.
+          </div>
+        </Show>
       </Show>
       <div
         ref={host}

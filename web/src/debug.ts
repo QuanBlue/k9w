@@ -18,7 +18,7 @@ export const DEBUG_MODE_HELP: Readonly<Record<DebugMode, string>> = {
   ephemeral:
     "Adds a temporary container to the running pod, shares its network (and target container's processes), no restart; cannot be removed — stays in the pod until the pod is replaced.",
   copy: "Creates a separate copy of the pod with a debug container; the original keeps running; good for CrashLoopBackOff or changing the command/image; deleted when you exit.",
-  node: "Creates a pod on the node with the host's namespaces and / at /host (admin only); deleted when you exit.",
+  node: "Creates a pod on the node with the host's namespaces and / at /host (admin only); run chroot /host for the node's own tools (systemctl, journalctl, crictl); deleted when you exit.",
 };
 
 /** Short dim help text for each kubectl debug security profile. */

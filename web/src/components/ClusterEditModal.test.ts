@@ -1408,10 +1408,13 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     m.btn("Open Admin")!.props.onClick();
     expect(onOpenSetting).toHaveBeenCalledWith("feature-debug");
 
+    // The node debug namespace is a picker over the cluster's namespaces.
+    expect(combos.findLast((c) => c.id === "cdbg-node-ns")!.options).toEqual(["default", "dev", "prod"]);
+
     // Edit switches and test invalid namespace blocking Save and Test
     m.byId("cdbg-enabled")!.props.onChange({ currentTarget: { checked: true } });
     m.byId("cdbg-node-enabled")!.props.onChange({ currentTarget: { checked: true } });
-    m.byId("cdbg-node-ns")!.props.onInput({ currentTarget: { value: "Bad_NS" } });
+    combos.findLast((c) => c.id === "cdbg-node-ns")!.onInput("Bad_NS");
     expect(textOf(m.tabs()[3]!)).toContain("*");
 
     // Test with invalid namespace shows validation error and does not call API
@@ -1425,7 +1428,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(onSaveDebug).not.toHaveBeenCalled();
 
     // Fix namespace and run Test
-    m.byId("cdbg-node-ns")!.props.onInput({ currentTarget: { value: "ops-debug" } });
+    combos.findLast((c) => c.id === "cdbg-node-ns")!.onInput("ops-debug");
     await testBtn.props.onClick();
     expect(onTestDebug).toHaveBeenCalledWith("ops-debug");
 
@@ -1449,11 +1452,11 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     m.tabs()[3]!.props.onClick();
     m.btn("Discard")!.props.onClick();
     expect(m.byId("cdbg-enabled")!.props.checked).toBe(false);
-    expect(m.byId("cdbg-node-ns")!.props.value).toBe("default");
+    expect(combos.findLast((c) => c.id === "cdbg-node-ns")!.value).toBe("default");
 
     m.byId("cdbg-enabled")!.props.onChange({ currentTarget: { checked: true } });
     m.byId("cdbg-node-enabled")!.props.onChange({ currentTarget: { checked: true } });
-    m.byId("cdbg-node-ns")!.props.onInput({ currentTarget: { value: "ops-debug" } });
+    combos.findLast((c) => c.id === "cdbg-node-ns")!.onInput("ops-debug");
     await m.btn("Save")!.props.onClick();
     expect(onSaveDebug).toHaveBeenCalledWith({ enabled: true, nodeEnabled: true, nodeNamespace: "ops-debug" });
     expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ saved: ["debug"], allDone: true }));

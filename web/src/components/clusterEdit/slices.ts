@@ -654,6 +654,8 @@ export function createDebugSlice(
   const [debugErr, setDebugErr] = createSignal("");
   const [debugTesting, setDebugTesting] = createSignal(false);
   const [debugTest, setDebugTest] = createSignal<ClusterDebugTestResult | null>(null);
+  // The cluster's namespaces, for the node debug namespace picker (free text stays allowed).
+  const [debugSpaces, setDebugSpaces] = createSignal<string[]>([]);
   let debugStarted = false;
 
   function applyDebugView(v: ClusterDebugView) {
@@ -669,6 +671,7 @@ export function createDebugSlice(
   function ensureDebug() {
     if (debugStarted || !props.onLoadDebug) return;
     debugStarted = true;
+    getNamespaces({ cluster: props.cluster.id, background: true }).then(setDebugSpaces, () => {});
     props.onLoadDebug().then(
       (v) => applyDebugView(v),
       (e) => {
@@ -716,6 +719,7 @@ export function createDebugSlice(
     debugEnabled,
     debugNodeEnabled,
     debugNodeNS,
+    debugSpaces,
     debugErr,
     setDebugErr,
     debugTesting,

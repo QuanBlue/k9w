@@ -14,12 +14,31 @@ import type {
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { ClusterEditModal, type ClusterEditModalProps } from "./ClusterEditModal";
 import type { ClusterEditExtraTab } from "./clusterEdit";
+import { ClusterAlertsPanel, type ClusterAlertsPanelHandle } from "../views/alerts/ClusterAlertsPanel";
+import { defaultRule, KINDS, type AlertsView } from "../views/alerts/api";
 
 const apiMocks = vi.hoisted(() => ({
   listUsers: vi.fn(async () => ({ users: [{ username: "alice" }, { username: "bob" }] })),
   listGroups: vi.fn(async () => ({ groups: [{ name: "k9w:super-admin" }, { name: "team-a" }] })),
   getNamespaces: vi.fn(async () => ["default", "dev", "prod"]),
   getClusterRbacYaml: vi.fn(async (_c?: string) => "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\n"),
+  alertsView: null as AlertsView | null,
+  setAlertsEnabled: vi.fn(async (_c: string, _on: boolean) => ({}) as AlertsView),
+  putAlertSettings: vi.fn(async (_c: string, _p: unknown) => ({}) as AlertsView["settings"]),
+}));
+
+vi.mock("../views/alerts/api", async (orig) => {
+  const real = await orig<typeof import("../views/alerts/api")>();
+  return {
+    ...real,
+    getClusterAlerts: async () => structuredClone(apiMocks.alertsView),
+    setClusterAlertsEnabled: async (c: string, on: boolean) => apiMocks.setAlertsEnabled(c, on),
+    putClusterAlertSettings: async (c: string, p: unknown) => apiMocks.putAlertSettings(c, p),
+  };
+});
+
+vi.mock("../auth/stepup", () => ({
+  withStepUp: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
 }));
 
 vi.mock("../api", async (orig) => ({
@@ -55,6 +74,7 @@ vi.mock("./MenuBox", () => ({
 const selects = vi.hoisted(() => [] as Array<any>);
 const combos = vi.hoisted(() => [] as Array<any>);
 vi.mock("./Select", () => ({
+  usePopup: () => () => {},
   Select: (p: any) => {
     void p.value;
     void p.options;
@@ -1497,5 +1517,98 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     await caTestBtn.props.onClick();
     expect(caTest).toHaveBeenCalledWith("default");
     ca.dispose();
+  });
+
+  it("mounts ClusterAlertsPanel in tab 5 (Alerts): off hides fields, type switch filters channels, deployment read-only, Save/Discard via modal", async () => {
+    const baseRules = Object.fromEntries(KINDS.map((k) => [k, defaultRule(k)])) as AlertsView["settings"]["rules"];
+    apiMocks.alertsView = {
+      cluster: "prod",
+      displayName: "Production",
+      primary: false,
+      enabled: false,
+      enabledSource: "default",
+      deploymentEnabled: false,
+      tokenSet: false,
+      tokenProblem: "no bot token: set it in Admin > Clusters (Alerts), or in alerts.telegram.*",
+      tokenStorable: true,
+      canManageBot: true,
+      linked: false,
+      status: {},
+      deliveries: [],
+      open: 0,
+      ai: true,
+      models: ["claude/claude-sonnet"],
+      publicURL: "",
+      limits: { questionsPerHour: 20, questionsPerUserPerMinute: 5 },
+      settings: { rules: baseRules, repeatHours: 4, maxPerHour: 20, chat: true, identity: { role: "viewer", namespaces: [] }, model: "" },
+    };
+    apiMocks.setAlertsEnabled.mockImplementation(async (_c, on) => {
+      apiMocks.alertsView = { ...apiMocks.alertsView!, enabled: on, enabledSource: "web" };
+      return structuredClone(apiMocks.alertsView);
+    });
+
+    const [alertsDirty, setAlertsDirty] = createSignal(false);
+    let handle: ClusterAlertsPanelHandle | undefined;
+    const alertsTab: ClusterEditExtraTab = {
+      id: "alerts",
+      label: "Alerts",
+      shortcut: "n",
+      dirty: alertsDirty,
+      save: () => handle?.save() ?? Promise.resolve(null),
+      discard: () => {
+        handle?.discard();
+        setAlertsDirty(false);
+      },
+      render: () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod", displayName: "Production", primary: false },
+          embedded: true,
+          onDirtyChange: setAlertsDirty,
+          ref: (a: ClusterAlertsPanelHandle) => (handle = a),
+        }) as unknown as JSX.Element,
+    };
+
+    const m = mount({ extraTabs: [alertsTab], initialTab: "alerts" });
+    await flush();
+    expect(m.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
+      "1 General",
+      "2 Access",
+      "3 Metrics source",
+      "4 Debug",
+      "5 Alerts",
+    ]);
+    // Off state: only switch + one-line explanation, no channel fields, no ? keys, no ⓘ, no Admin > Clusters hint.
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-enabled")).toBe(true);
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-delivery")).toBe(false);
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(false);
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(false);
+    expect(textOf(m.root)).not.toContain("? keys");
+    expect(textOf(m.root)).not.toContain("ⓘ");
+    expect(textOf(m.root)).not.toContain("Admin > Clusters");
+
+    // Turn Alerts on -> Telegram shown, Mattermost hidden; switch channel type to mattermost -> Mattermost shown, Telegram hidden; both -> both shown.
+    m.byId("al-in-enabled") ?? findAll(m.root, "button").find((b) => b.props.id === "al-in-enabled")!.props.onClick();
+    expect(textOf(m.tabs()[4]!)).toContain("*");
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(true);
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(false);
+
+    selects.findLast((s) => s.id === "al-in-delivery")!.onChange("mattermost");
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(false);
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(true);
+
+    selects.findLast((s) => s.id === "al-in-delivery")!.onChange("both");
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(true);
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(true);
+
+    // Discard resets back to off, then enable and Save via modal's Save button.
+    m.btn("Discard")!.props.onClick();
+    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-delivery")).toBe(false);
+    expect(textOf(m.tabs()[4]!)).not.toContain("*");
+
+    findAll(m.root, "button").find((b) => b.props.id === "al-in-enabled")!.props.onClick();
+    await m.btn("Save")!.props.onClick();
+    expect(apiMocks.setAlertsEnabled).toHaveBeenCalledWith("prod", true);
+    expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ saved: ["alerts"], allDone: true }));
+    m.dispose();
   });
 });

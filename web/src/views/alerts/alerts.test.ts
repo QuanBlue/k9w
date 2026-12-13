@@ -16,7 +16,7 @@ import {
   type MattermostView,
   type TokenTestResult,
 } from "./api";
-import { ROWS } from "./shared";
+import { visibleRows } from "./shared";
 
 const h = vi.hoisted(() => ({
   views: {} as Record<string, AlertsView | Error>,
@@ -343,27 +343,30 @@ afterEach(() => {
 });
 
 describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
-  it("strictly follows the Settings-page rule: uppercase sections, ? keys, single SaveBar with only Save and Discard, no top bar", async () => {
+  it("strictly follows the Settings-page rule: uppercase sections, no ? keys or info icons, single SaveBar with only Save and Discard, no top bar", async () => {
     const { root } = mountDialog();
     await tick();
     const txt = plain(root);
-    for (const hTitle of ["SWITCH & BOT", "TELEGRAM GROUP", "RULES (2 OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
+    for (const hTitle of ["ALERTS", "TELEGRAM", "RULES (2 OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
       expect(txt).toContain(hTitle);
     }
+    expect(txt).not.toContain("MATTERMOST-COMPATIBLE");
+    expect(txt).not.toContain("? keys");
+    expect(txt).not.toContain("ⓘ");
+    expect(byProp(root, "data-act", "keys")).toHaveLength(0);
     expect(byProp(root, "class", "al-bar")).toHaveLength(0);
     expect(byProp(root, "class", "al-keys")).toHaveLength(0);
     const saveBar = one(root, "aria-label", "Save actions");
     const btns = findAll(saveBar, "button");
     expect(btns.map((b) => plain(b))).toEqual(["<s> Save", "<d> Discard"]);
-    expect(txt).toContain("? keys");
     expect(txt).toContain("may not list these objects");
     expect(txt).toContain("chat gone");
 
-    // Toggle ? keys panel via button click and close via × and ? / Esc.
-    click(one(root, "data-act", "keys"));
+    // Toggle shortcuts modal via ? key in standalone dialog and close via ? / Esc.
+    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("?"));
     expect(byProp(root, "data-keys-panel")).toHaveLength(1);
     expect(textOf(one(root, "data-keys-panel"))).toContain("Generate Telegram group link code");
-    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
     expect(byProp(root, "data-keys-panel")).toHaveLength(0);
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("?"));
@@ -376,10 +379,9 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const { root, onChanged } = mountDialog();
     await tick();
 
-    // Existing token starts masked; click <Edit>, type replacement token, click <Test>, then toggle switch & rules.
+    // Existing token starts masked; click <Edit>, type replacement token, click <Test>, edit rules, then toggle switch off.
     expect(textOf(one(root, "class", "al-token-masked"))).toBe("••••••••••••");
     expect(byProp(root, "id", "al-in-token")).toHaveLength(0);
-    click(one(root, "id", "al-in-enabled"));
     click(one(root, "class", "btn al-token-edit"));
     const tokIn = one(root, "id", "al-in-token");
     (tokIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:NEW-SECRET-TOKEN" } });
@@ -448,6 +450,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const nsOpts = walk(nsPop, (n) => n.props.role === "option");
     click(nsOpts.find((o) => textOf(o).includes("web"))!);
     click(nsBtn);
+    click(one(root, "id", "al-in-enabled"));
 
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("changes");
 
@@ -473,7 +476,8 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     // Token input cleared and never shown in DOM.
     expect(textOf(root)).not.toContain("NEW-SECRET-TOKEN");
 
-    // Mark bot token for clear with × icon, then Save.
+    // Turn alerts back on, mark bot token for clear with × icon, then Save.
+    click(one(root, "id", "al-in-enabled"));
     click(one(root, "data-act", "token-clear"));
     expect(textOf(one(root, "data-setting", "token"))).toContain("clearing");
     click(saveBtn);
@@ -508,9 +512,9 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.stepUps).toBe(0);
 
     // Cluster-admin edits rules + repeatHours + switch and presses s to save -> patch omits chat/identity/model!
-    click(one(root, "id", "al-in-enabled"));
     click(one(root, "id", "al-on-crashloop"));
     (one(root, "id", "al-in-repeat").props.onInput as (e: unknown) => void)({ currentTarget: { value: "6" } });
+    click(one(root, "id", "al-in-enabled"));
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("s"));
     await tick();
     expect(h.switches).toEqual([["prod", false]]);
@@ -554,13 +558,9 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("1 change");
     fire("U"); // undo row
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("no changes");
+    fire("j"); // delivery row
     fire("j"); // token row
     fire("j"); // group row
-    fire("j"); // mmApiUrl row
-    fire("j"); // mmWsUrl row
-    fire("j"); // mmChannelId row
-    fire("j"); // mmToken row
-    fire("j"); // delivery row
     fire("j"); // crashloop rule
     fire(" "); // toggles crashloop off
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("1 change");
@@ -589,8 +589,8 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
 
     // Error on save keeps dialog open and flashes error; partial save reloads.
     h.refuseCall = { fn: "settings", err: new Error("400 bad rule") };
-    click(one(root, "id", "al-in-enabled"));
     click(one(root, "id", "al-on-crashloop"));
+    click(one(root, "id", "al-in-enabled"));
     fire("s");
     await tick();
     expect(textOf(root)).toContain("bad rule");
@@ -701,12 +701,15 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     for (const b of undos) click(b);
     click(one(root, "aria-label", "Undo bot token change"));
 
-    // Exercise keyboard activateRow (Enter) on every single row from top to bottom + U/R.
+    // Exercise keyboard activateRow (Enter) on every single visible row from top to bottom + U/R.
     fire("g");
-    for (let i = 0; i < ROWS.length; i++) {
+    const vis = visibleRows(true, "telegram");
+    for (let i = 0; i < vis.length; i++) {
       fire("Enter");
-      fire("R");
-      fire("U");
+      if (vis[i] !== "enabled") {
+        fire("R");
+        fire("U");
+      }
       fire("j");
     }
 
@@ -735,26 +738,23 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(textOf(root)).toContain("unlink boom");
 
-    // Exercise refresh icon + toggle keys button open & closed (click, Esc, and Close button).
-    click(one(root, "data-act", "keys"));
+    // Exercise refresh icon + toggle shortcuts modal open & closed (?, Esc, and Close button).
+    fire("?");
     expect(byProp(root, "data-keys-panel")).toHaveLength(1);
-    click(one(root, "data-act", "keys"));
-    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
-    click(one(root, "data-act", "keys"));
     fire("a"); // ignored while shortcuts open
     expect(byProp(root, "data-keys-panel")).toHaveLength(1);
     fire("?");
     expect(byProp(root, "data-keys-panel")).toHaveLength(0);
-    click(one(root, "data-act", "keys"));
+    fire("?");
     fire("Escape");
     expect(byProp(root, "data-keys-panel")).toHaveLength(0);
-    click(one(root, "data-act", "keys"));
+    fire("?");
     click(one(root, "aria-label", "Close keyboard shortcuts"));
     click(one(root, "data-act", "refresh"));
     await tick();
     dispose();
 
-    // Alerts off + unlinked guards on link/unlink/test + non-storable no-key note.
+    // Alerts off hides channel fields & shows only switch + one-line explanation; toggling on reveals non-storable note.
     h.refuseCall = null;
     h.views.prod = makeView("prod", { enabled: false, linked: false, tokenSet: false, tokenStorable: false, tokenSource: undefined, tokenProblem: "missing key" });
     const dOff = mountDialog();
@@ -763,7 +763,12 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     (wrapOff.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("l"));
     (wrapOff.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("u"));
     (wrapOff.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
-    expect(textOf(dOff.root)).toContain("no key to store a token");
+    expect(byProp(dOff.root, "id", "al-row-token")).toHaveLength(0);
+    expect(byProp(dOff.root, "id", "al-row-delivery")).toHaveLength(0);
+    expect(textOf(one(dOff.root, "data-alerts-summary"))).toContain("Alerts are off for this cluster");
+    click(one(dOff.root, "id", "al-in-enabled"));
+    expect(textOf(dOff.root)).toContain("No sealing key");
+    expect(textOf(one(dOff.root, "data-token-problem"))).toBe("missing key");
     dispose();
 
     // Cluster-admin activateRow on group (triggers test, empty chatTitle/publicURL) and chat (read-only no-op), plus resetRowToDefault no-op.
@@ -773,6 +778,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const wrapCA = one(dCA.root, "class", "set-wrap al-dlg-wrap");
     const fireCA = (k: string) => (wrapCA.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent(k));
     fireCA("g");
+    fireCA("j"); // delivery
     fireCA("j"); // token (no-op)
     fireCA("Enter");
     fireCA("j"); // group -> triggers test!
@@ -849,12 +855,11 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(evD);
     expect(evS.preventDefault).not.toHaveBeenCalled();
     expect(evD.preventDefault).not.toHaveBeenCalled();
-    // Clicking ? keys focuses the list so pressing ? or Esc closes the keys panel inside ClusterEditModal.
-    click(one(embRoot, "data-act", "keys"));
-    expect(byProp(embRoot, "data-keys-panel")).toHaveLength(1);
+    // Embedded mode renders no ? keys link and lets ? bubble up to ClusterEditModal.
+    expect(byProp(embRoot, "data-act", "keys")).toHaveLength(0);
     const evQ = keyEvent("?");
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(evQ);
-    expect(evQ.preventDefault).toHaveBeenCalled();
+    expect(evQ.preventDefault).not.toHaveBeenCalled();
     expect(byProp(embRoot, "data-keys-panel")).toHaveLength(0);
     // Embedded save success returns null without flashing.
     click(one(embRoot, "id", "al-in-enabled"));
@@ -1001,9 +1006,10 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(textOf(one(root, "class", "al-token-masked"))).toBe("••••••••••••");
     expect(h.tokens).toHaveLength(0);
 
-    // Keyboard g -> j -> Enter on token row opens edit; Enter inside input tests candidate token.
+    // Keyboard g -> j -> j -> Enter on token row opens edit; Enter inside input tests candidate token.
     const wrap = one(root, "class", "set-wrap al-dlg-wrap");
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("g"));
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("j"));
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("j"));
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
     expect(byProp(root, "id", "al-in-token")).toHaveLength(1);
@@ -1098,16 +1104,11 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       embRoot,
     );
     await tick();
+    click(one(embRoot, "id", "al-in-enabled"));
     click(one(embRoot, "class", "btn al-token-edit"));
     (one(embRoot, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:BAD-TOK" } });
     h.tokenTestResult = { ok: false, error: "telegram 401 unauthorized" };
     expect(await emb!.save()).toContain("telegram 401 unauthorized");
-    expect(h.tokens).toHaveLength(0);
-
-    // Toggle switch as well: failed token test aborts the entire Save so switch is NOT saved either.
-    click(one(embRoot, "id", "al-in-enabled"));
-    expect(await emb!.save()).toContain("telegram 401 unauthorized");
-    expect(h.switches).toHaveLength(0);
     expect(h.tokens).toHaveLength(0);
 
     // Passing token test on Save saves both token and switch.
@@ -1303,6 +1304,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const wrapTok = one(dTok.root, "class", "set-wrap al-dlg-wrap");
     (wrapTok.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("g"));
     (wrapTok.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("j"));
+    (wrapTok.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("j"));
     focused.mockClear();
     (wrapTok.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
     expect(focused).toHaveBeenCalled();
@@ -1399,13 +1401,19 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       removeEventListener: vi.fn(),
     });
 
-    // 1) Unconfigured cluster: client-side validation blocks Test and Save; valid draft tests and saves.
+    // 1) Unconfigured cluster: switch channel type to Mattermost-compatible; client-side validation blocks Test and Save; valid draft tests and saves.
     h.views.prod = makeView("prod", { tokenSet: false, tokenSource: undefined, linked: false });
     const d1 = mountDialog();
     await tick();
+    expect(plain(d1.root)).not.toContain("MATTERMOST-COMPATIBLE");
+    const delBtn = one(d1.root, "id", "al-in-delivery");
+    click(delBtn);
+    const delOpts = walk(d1.root, (n) => n.props.role === "option");
+    click(delOpts.find((o) => textOf(o).includes("Mattermost-compatible"))!);
+    expect(textOf(one(d1.root, "data-setting", "delivery"))).toContain("was Telegram");
     const txt1 = plain(d1.root);
     expect(txt1).toContain("MATTERMOST-COMPATIBLE");
-    expect(txt1).toContain("DELIVERY");
+    expect(txt1).not.toContain("TELEGRAM");
     expect(txt1).toContain("REST base URL. Some platforms built on the Mattermost API route bots through a separate gateway URL; use it here.");
     expect(txt1).toContain("Chat server WebSocket, e.g. wss://chat.example.com/api/v4/websocket. Empty: derived from the API URL (most deployments only need API URL).");
     expect(txt1).toContain("channel menu > View Info");
@@ -1470,13 +1478,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     ]);
     expect(textOf(one(d1.root, "data-mm-test-state"))).toBe("ok · @bot_k9w · #ops-alerts");
 
-    // Switch delivery to Mattermost-compatible, save both config and delivery in one step-up.
-    const delBtn = one(d1.root, "id", "al-in-delivery");
-    click(delBtn);
-    const delOpts = walk(d1.root, (n) => n.props.role === "option");
-    click(delOpts.find((o) => textOf(o).includes("Mattermost-compatible"))!);
-    expect(textOf(one(d1.root, "data-setting", "delivery"))).toContain("was All configured (auto)");
-
+    // Save both Mattermost-compatible config and delivery in one step-up.
     click(saveBtn);
     await tick();
     expect(h.mmPuts).toEqual([
@@ -1690,7 +1692,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     dispose();
 
     // storable: false (no TokenKey) view: all Mattermost rows read-only
-    h.views.prod = makeView("prod", { tokenStorable: true, mattermost: { ...baseMm, configured: false, source: "", storable: false, apiUrl: "", channelId: "" } });
+    h.views.prod = makeView("prod", { tokenStorable: true, settings: makeSettings({ delivery: "mattermost" }), mattermost: { ...baseMm, configured: false, source: "", storable: false, apiUrl: "", channelId: "" } });
     const dNoKey = mountDialog();
     await tick();
     expect(textOf(dNoKey.root)).toContain("no key to store a token");
@@ -1704,7 +1706,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       new ApiError(409, "config_from_file", "the Mattermost-compatible configuration comes from the deployment (alerts.mattermost.*); change it there"),
       new ApiError(501, "token_unavailable", "this installation has no key to store a bot token with"),
     ]) {
-      h.views.prod = makeView("prod", { mattermost: { ...baseMm, configured: false, source: "", storable: true, apiUrl: "", channelId: "" } });
+      h.views.prod = makeView("prod", { settings: makeSettings({ delivery: "mattermost" }), mattermost: { ...baseMm, configured: false, source: "", storable: true, apiUrl: "", channelId: "" } });
       h.refuseCall = { fn: "putMm", err: apiErr };
       const dErr = mountDialog();
       await tick();
@@ -1856,6 +1858,131 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(byProp(dHelmDM.root, "id", "al-in-mm-api")).toHaveLength(0);
     expect(textOf(one(dHelmDM.root, "data-mm-channel-readonly"))).toBe("direct messages only");
     expect(one(dHelmDM.root, "data-act", "mm-link").props.disabled).toBe(false);
+    dispose();
+  });
+
+  it("re-layouts by switch & channel type: off hides all channel fields, each type shows only its fields, suppresses premature errNoToken, and preserves save payloads", async () => {
+    const baseMm: MattermostView = {
+      configured: true,
+      source: "file",
+      configSource: "file",
+      channelSource: "file",
+      storable: false,
+      apiUrl: "https://chat.example.com",
+      wsUrl: "",
+      channelId: "chan000000000000000alerts0",
+      botName: "bot_k9w",
+      state: "ok",
+      lastConnect: "",
+      lastError: "",
+      lastErrorAt: "",
+      suspendedUntil: "",
+    };
+
+    // 1) Switch off: shows ONLY the switch and a one-line explanation; no channel type, bot, rules, assistant, or deliveries.
+    h.views.prod = makeView("prod", {
+      enabled: false,
+      tokenSet: false,
+      tokenProblem: "no bot token: set it in Admin > Clusters (Alerts), or in alerts.telegram.*",
+      linked: false,
+    });
+    const dOff = mountDialog();
+    await tick();
+    expect(byProp(dOff.root, "id", "al-row-enabled")).toHaveLength(1);
+    expect(byProp(dOff.root, "id", "al-row-delivery")).toHaveLength(0);
+    expect(byProp(dOff.root, "id", "al-row-token")).toHaveLength(0);
+    expect(byProp(dOff.root, "id", "al-row-mmApiUrl")).toHaveLength(0);
+    expect(byProp(dOff.root, "id", "al-row-repeatHours")).toHaveLength(0);
+    expect(byProp(dOff.root, "id", "al-row-chat")).toHaveLength(0);
+    expect(textOf(dOff.root)).not.toContain("DELIVERY LOG");
+    expect(textOf(one(dOff.root, "data-alerts-summary"))).toContain("Alerts are off for this cluster");
+    expect(textOf(dOff.root)).not.toContain("Admin > Clusters");
+    expect(byProp(dOff.root, "data-token-problem")).toHaveLength(0);
+
+    // 2) Turn switch on: Telegram selected by default, no premature tokenProblem error shown; Mattermost hidden.
+    click(one(dOff.root, "id", "al-in-enabled"));
+    expect(byProp(dOff.root, "id", "al-row-delivery")).toHaveLength(1);
+    expect(byProp(dOff.root, "id", "al-row-token")).toHaveLength(1);
+    expect(byProp(dOff.root, "id", "al-row-group")).toHaveLength(1);
+    expect(byProp(dOff.root, "id", "al-row-mmApiUrl")).toHaveLength(0);
+    expect(byProp(dOff.root, "id", "al-row-mmToken")).toHaveLength(0);
+    expect(byProp(dOff.root, "data-token-problem")).toHaveLength(0);
+    expect(textOf(dOff.root)).not.toContain("Admin > Clusters");
+    expect(textOf(dOff.root)).not.toContain("ⓘ");
+    expect(textOf(dOff.root)).not.toContain("? keys");
+
+    // Switch type -> Mattermost-compatible: Telegram hides, Mattermost appears in natural order (API URL -> Bot token -> Alert channel -> WebSocket URL).
+    const pickType = (label: string) => {
+      click(one(dOff.root, "id", "al-in-delivery"));
+      const opts = walk(dOff.root, (n) => n.props.role === "option");
+      click(opts.find((o) => textOf(o).includes(label))!);
+    };
+    pickType("Mattermost-compatible");
+    expect(byProp(dOff.root, "id", "al-row-token")).toHaveLength(0);
+    expect(byProp(dOff.root, "id", "al-row-group")).toHaveLength(0);
+    const mmIds = walk(dOff.root, (n) => typeof n.props.id === "string" && n.props.id.startsWith("al-row-mm")).map((n) => n.props.id);
+    expect(mmIds).toEqual(["al-row-mmApiUrl", "al-row-mmToken", "al-row-mmChannelId", "al-row-mmWsUrl"]);
+    // No premature Mattermost validation errors before the user touches anything or tests/saves.
+    expect(byProp(dOff.root, "data-mm-err")).toHaveLength(0);
+
+    // Switch type -> Both: both Telegram and Mattermost-compatible sections appear.
+    pickType("Both");
+    expect(byProp(dOff.root, "id", "al-row-token")).toHaveLength(1);
+    expect(byProp(dOff.root, "id", "al-row-group")).toHaveLength(1);
+    expect(byProp(dOff.root, "id", "al-row-mmApiUrl")).toHaveLength(1);
+    expect(byProp(dOff.root, "id", "al-row-mmToken")).toHaveLength(1);
+    dispose();
+
+    // 3) Deployment-sourced state (Helm): values read-only with source badges; stored Telegram token <Test> works.
+    h.views.default = makeView("default", {
+      enabled: true,
+      enabledSource: "deployment",
+      deploymentEnabled: true,
+      tokenSet: true,
+      tokenSource: "file",
+      tokenStorable: false,
+      linked: true,
+      linkSource: "file",
+      mattermost: baseMm,
+    });
+    const dDep = mountDialog({ id: "default", displayName: "Primary", primary: true });
+    await tick();
+    expect(textOf(one(dDep.root, "data-switch-source"))).toBe("deployment");
+    expect(textOf(one(dDep.root, "data-token-badge"))).toBe("set · file");
+    expect(textOf(one(dDep.root, "data-token-readonly"))).toBe("set (deployment Secret)");
+    expect(textOf(one(dDep.root, "data-group-badge"))).toBe("Set in the deployment (Helm)");
+    expect(textOf(one(dDep.root, "data-mm-configured-badge"))).toBe("Set in the deployment (Helm)");
+    expect(byProp(dDep.root, "id", "al-in-token")).toHaveLength(0);
+    expect(byProp(dDep.root, "id", "al-in-mm-api")).toHaveLength(0);
+    // Stored Telegram token can be tested directly via <Test> button.
+    h.tokenTests.length = 0;
+    h.tokenTestResult = { ok: true, botName: "helm_bot", ms: 12 };
+    click(one(dDep.root, "class", "btn al-token-test"));
+    await tick();
+    expect(h.tokenTests).toEqual([["default", ""]]);
+    expect(textOf(one(dDep.root, "class", "al-token-test-state"))).toBe("ok · @helm_bot (12 ms)");
+    dispose();
+
+    // 4) Save payloads unchanged for the same inputs (e.g. rule + repeatHours edit without touching channel type omits delivery).
+    h.puts.length = 0;
+    h.views.prod = makeView("prod", { enabled: true, tokenSet: true, settings: makeSettings({ delivery: "" }) });
+    const dSave = mountDialog();
+    await tick();
+    (one(dSave.root, "id", "al-in-repeat").props.onInput as (e: unknown) => void)({ currentTarget: { value: "9" } });
+    click(findAll(one(dSave.root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.puts).toHaveLength(1);
+    expect(h.puts[0]![1]).toEqual({
+      rules: h.views.prod.settings.rules,
+      repeatHours: 9,
+      maxPerHour: 20,
+      chat: true,
+      privateSecrets: false,
+      secretsInChat: false,
+      identity: { role: "viewer", namespaces: [] },
+      model: "",
+    });
+    expect(h.puts[0]![1].delivery).toBeUndefined();
     dispose();
   });
 });

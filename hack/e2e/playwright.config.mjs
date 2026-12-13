@@ -13,6 +13,8 @@ export default defineConfig({
   reporter: [["list"]],
   outputDir: process.env.E2E_OUT ?? "test-results",
   use: {
+    // E2E_BROWSER=firefox|webkit runs any mode in another engine (npx playwright install <name>).
+    ...(process.env.E2E_BROWSER ? { browserName: process.env.E2E_BROWSER } : {}),
     viewport: { width: 1400, height: 820 },
     trace: "retain-on-failure",
     screenshot: "only-on-failure",

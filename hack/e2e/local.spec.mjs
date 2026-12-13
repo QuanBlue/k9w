@@ -1467,7 +1467,7 @@ test("admin console: a setting that needs no confirmation (session-idle-timeout)
   await command(page, "settings");
 
   // r removes the web value; saving puts the old source back.
-  await settingRow("session-idle-timeout").locator(".set-key").click();
+  await settingRow("session-idle-timeout").locator(".set-meta").click();
   await page.keyboard.press("r");
   await expect(input).toBeDisabled();
   await saveSettings();
@@ -1494,7 +1494,7 @@ test("admin console: log-level is a dropdown (the pop-up menu look); a pick is s
   const rowEl = settingRow("log-level");
   const menu = rowEl.locator(".k-pop");
   const options = menu.locator('[role="option"]');
-  await rowEl.locator(".set-key").click(); // selects the row
+  await rowEl.locator(".set-meta").click(); // selects the row
   // Enter opens the dropdown; j/k move, Esc/outside click close.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
@@ -1531,7 +1531,7 @@ test("admin console: log-level is a dropdown (the pop-up menu look); a pick is s
   const bad = await api(page, "PUT", "api/admin/settings", { values: { "log-level": "loud" } });
   expect(bad.status).toBe(400);
   // Reset: r removes the web value; saving puts the old source and value back.
-  await settingRow("log-level").locator(".set-key").click();
+  await settingRow("log-level").locator(".set-meta").click();
   await page.keyboard.press("r");
   await saveSettings();
   await restartGone();
@@ -1590,7 +1590,7 @@ test("admin console: a network setting (trusted-proxies) needs the confirmation,
   await expect(page.locator(".flash").first()).toContainText("not confirmed in time");
 
   // Removing the override is a network change too: confirm it, and the state is as before.
-  await settingRow("trusted-proxies").locator(".set-key").click();
+  await settingRow("trusted-proxies").locator(".set-meta").click();
   await page.keyboard.press("r");
   await saveSettings();
   await restartGone();
@@ -1617,12 +1617,12 @@ test("admin console: the Save and Discard buttons do what the keys do, and the s
   await expect(settingRow("require-2fa")).toHaveCount(0);
   // A click on a row selects it; the key u drops that row's edit.
   const row = settingRow("session-idle-timeout");
-  await row.locator(".set-key").click();
+  await row.locator(".set-meta").click();
   await expect(row).toHaveClass(/set-sel/);
   await setDuration("session-idle-timeout", { h: 5, m: 41 });
   await expect(row).toHaveClass(/set-dirty/);
   await expect(page.locator(".set-count")).toContainText("1 change");
-  await row.locator(".set-key").click();
+  await row.locator(".set-meta").click();
   await page.keyboard.press("u");
   await expect(page.locator(".set-count")).toHaveText("no changes");
   // The absolute timeout is capped at 12 h: the form says so before the server does.
@@ -1658,7 +1658,7 @@ test("admin console: turning read-only off applies at once, without a reload: th
   await command(page, "settings");
   await page.keyboard.press("4");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
-  await settingRow("read-only").locator(".set-key").click();
+  await settingRow("read-only").locator(".set-meta").click();
   await page.keyboard.press("Enter");
   await expect(page.locator(".set-count")).toContainText("1 change");
   await saveSettings();
@@ -1678,7 +1678,7 @@ test("admin console: turning read-only off applies at once, without a reload: th
   // Back to the default (read-only) for the tests after this one.
   await command(page, "settings");
   await page.keyboard.press("4");
-  await settingRow("read-only").locator(".set-key").click();
+  await settingRow("read-only").locator(".set-meta").click();
   await page.keyboard.press("r");
   await saveSettings();
   await restartGone();
@@ -1694,7 +1694,7 @@ test("admin console: refused settings show their message inline", async () => {
   const err = page.locator(".set-error");
 
   // groups: k9w:super-admin cannot be unchecked (the dropdown shows it checked and disabled), so the allowlist always keeps it.
-  await settingRow("groups").locator(".set-key").click();
+  await settingRow("groups").locator(".set-meta").click();
   await page.keyboard.press("Enter");
   const adminOpt = page.getByRole("option", { name: /k9w:super-admin/ });
   await expect(adminOpt).toHaveAttribute("aria-selected", "true");

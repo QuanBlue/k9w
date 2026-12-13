@@ -7,6 +7,7 @@ import { cssColor } from "../theme";
 import {
   bufferReadyForLine,
   builtinsForContext,
+  nextSegment,
   historyForTarget,
   LineTracker,
   matchSuggestion,
@@ -91,7 +92,8 @@ export function createTerm(el: HTMLElement, suggest?: SuggestOptions): Term {
     if (!typed) return "";
     const buf = term.buffer?.active;
     if (buf && !bufferReadyForLine(buf, term.cols, typed)) return "";
-    return matchSuggestion(typed, historyForTarget(suggest.targetKey), builtinsForContext(suggest.context));
+    // One step at a time (next word or path part); Tab takes it and the next step shows.
+    return nextSegment(matchSuggestion(typed, historyForTarget(suggest.targetKey), builtinsForContext(suggest.context)));
   }
 
   function updateGhost(): void {

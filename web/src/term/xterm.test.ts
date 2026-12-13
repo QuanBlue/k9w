@@ -290,7 +290,7 @@ describe("createTerm", () => {
     inst.writeParsedCb!();
 
     expect(ghostEl.style.display).toBe("block");
-    expect(ghostEl.textContent).toBe("c/os-release");
+    expect(ghostEl.textContent).toBe("c"); // one step: up to the next "/"
     expect(ghostEl.style.left).toBe("210px"); // 21 * (800/80)
     expect(ghostEl.style.top).toBe("0px");
 
@@ -298,7 +298,7 @@ describe("createTerm", () => {
     const pd = vi.fn();
     expect(handle.handleKey({ key: "Tab", type: "keydown", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault: pd } as any)).toBe(false);
     expect(pd).toHaveBeenCalledTimes(1);
-    expect(sendData).toHaveBeenCalledWith("c/os-release");
+    expect(sendData).toHaveBeenCalledWith("c");
     expect(ghostEl.style.display).toBe("none");
     // Keyup for consumed Tab is also suppressed
     expect(handle.handleKey({ key: "Tab", type: "keyup", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault: pd } as any)).toBe(false);
@@ -335,7 +335,7 @@ describe("createTerm", () => {
     inst.buffer.active.cursorX = inst.lineText.length;
     inst.dataCb!("ca");
     inst.writeParsedCb!();
-    expect(ghostEl.textContent).toBe("t /etc/os-release"); // from history!
+    expect(ghostEl.textContent).toBe("t"); // from history, one word at a time
 
     const pdEsc = vi.fn();
     expect(handle.handleKey({ key: "Escape", type: "keydown", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault: pdEsc } as any)).toBe(false);

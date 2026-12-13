@@ -115,6 +115,15 @@ export function clearShellHistory(): void {
   historyByTarget.clear();
 }
 
+/**
+ * Cuts a suggestion down to its next step: leading spaces and slashes, then up to the next space
+ * or slash. "c/os-release" -> "c", " /etc/os-release" -> " /etc", "/kubernetes/x" -> "/kubernetes".
+ */
+export function nextSegment(rest: string): string {
+  const m = /^[ /]*[^ /]*/.exec(rest);
+  return m ? m[0] : rest;
+}
+
 /** Returns the remaining characters to suggest for typed, or "" if none match. */
 export function matchSuggestion(typed: string, history: readonly string[], builtins: readonly string[]): string {
   if (!typed || /^\s+$/.test(typed)) return "";

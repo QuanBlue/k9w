@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bufferReadyForLine,
   builtinsForContext,
+  nextSegment,
   clearShellHistory,
   CONTAINER_SUGGESTIONS,
   historyForTarget,
@@ -169,6 +170,15 @@ describe("session history and matchSuggestion", () => {
     expect(matchSuggestion("jour", [], NODE_SUGGESTIONS)).toBe("nalctl -u kubelet -f");
     expect(matchSuggestion("cri", [], NODE_SUGGESTIONS)).toBe("ctl ps");
     expect(CONTAINER_SUGGESTIONS).toContain("nslookup");
+    // The ghost shows one step at a time
+    expect(nextSegment("at /host/etc/os-release")).toBe("at");
+    expect(nextSegment("c/kubernetes/manifests/kube-apiserver.yaml")).toBe("c");
+    expect(nextSegment("/kubernetes/manifests/kube-apiserver.yaml")).toBe("/kubernetes");
+    expect(nextSegment("ernetes/manifests")).toBe("ernetes");
+    expect(nextSegment(" /etc/os-release")).toBe(" /etc");
+    expect(nextSegment(" --kubeconfig /etc/kubernetes/admin.conf get nodes")).toBe(" --kubeconfig");
+    expect(nextSegment("la")).toBe("la");
+    expect(nextSegment("")).toBe("");
     // kubectl on a node needs the admin kubeconfig; the suggestion carries it
     expect(matchSuggestion("kube", [], NODE_SUGGESTIONS)).toBe("ctl --kubeconfig /etc/kubernetes/admin.conf get nodes");
     expect(matchSuggestion("kubectl --kubeconfig /etc/kubernetes/admin.conf get p", [], NODE_SUGGESTIONS)).toBe("ods -A");

@@ -906,3 +906,112 @@ func TestDebugFlowsAndCleanup(t *testing.T) {
 		}
 	})
 }
+
+func TestWrapDebugShellCommand(t *testing.T) {
+	wrapCases := []struct {
+		cmd        []string
+		wantRunner string
+	}{
+		{[]string{"sh"}, "sh"},
+		{[]string{"bash"}, "bash"},
+		{[]string{"ash"}, "ash"},
+		{[]string{"zsh"}, "/bin/sh"},
+		{[]string{"dash"}, "dash"},
+		{[]string{"/bin/sh"}, "/bin/sh"},
+		{[]string{"/usr/bin/bash"}, "/usr/bin/bash"},
+		{[]string{"/bin/ash"}, "/bin/ash"},
+		{[]string{"/usr/bin/zsh"}, "/bin/sh"},
+	}
+	for _, tc := range wrapCases {
+		got := wrapDebugShellCommand(tc.cmd, "web-0")
+		if len(got) != 6 || got[0] != tc.wantRunner || got[1] != "-c" || got[2] != debugShellScript || got[3] != "k9w" || got[4] != "web-0" || got[5] != tc.cmd[0] {
+			t.Fatalf("wrapDebugShellCommand(%v) = %#v", tc.cmd, got)
+		}
+	}
+
+	noWrapCases := [][]string{
+		nil,
+		{""},
+		{"sh", "-l"},
+		{"sh", "-c", "echo hi"},
+		{"bash", "--norc"},
+		{"sleep", "infinity"},
+		{"/bin/sleep", "10"},
+		{"cat", "/etc/os-release"},
+		{"./sh"},
+		{"../bin/sh"},
+		{"sh;id"},
+	}
+	for _, cmd := range noWrapCases {
+		got := wrapDebugShellCommand(cmd, "web-0")
+		if !slices.Equal(got, cmd) {
+			t.Fatalf("wrapDebugShellCommand(%v) = %v, want unchanged", cmd, got)
+		}
+	}
+
+	hostile := `web$(touch /tmp/pwn)` + "`id`" + `;rm -rf /`
+	got := wrapDebugShellCommand([]string{"sh"}, hostile)
+	if strings.Contains(got[2], hostile) || strings.Contains(got[2], "touch /tmp/pwn") {
+		t.Fatalf("hostile pod name was interpolated into wrapper script: %q", got[2])
+	}
+	if got[4] != hostile {
+		t.Fatalf("host positional arg = %q, want %q", got[4], hostile)
+	}
+
+	t.Run("server wraps plain shell per mode and keeps audit Command as real program", func(t *testing.T) {
+		ds := newFakeDebugStreamer()
+		c, _, aud := debugServer(t, ds, func(h *Handler) {
+			h.DebugConfig.NodeEnabled = true
+		})
+
+		// Ephemeral with bash wraps command with m.Pod and audits "bash".
+		write(t, c, `{"op":"debug","id":"w1","mode":"ephemeral","ns":"default","pod":"web-0","image":"busybox:1.36","profile":"general","command":["bash"],"cols":80,"rows":24}`)
+		for readDebugFrame(t, c).T != "debugReady" {
+		}
+		sendBin(t, c, "w1", []byte("exit 0\n"))
+		_ = readDebugFrame(t, c)
+		ds.mu.Lock()
+		ephCmd := ds.lastEphemeral.Command
+		ds.mu.Unlock()
+		if !slices.Equal(ephCmd, wrapDebugShellCommand([]string{"bash"}, "web-0")) {
+			t.Fatalf("ephemeral cmd = %#v", ephCmd)
+		}
+
+		// Node debug with omitted command defaults to sh, wraps with m.Node, and audits "sh".
+		write(t, c, `{"op":"debug","id":"w2","mode":"node","node":"worker-7","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		for readDebugFrame(t, c).T != "debugReady" {
+		}
+		sendBin(t, c, "w2", []byte("exit 0\n"))
+		_ = readDebugFrame(t, c)
+		ds.mu.Lock()
+		nodeCmd := ds.lastNode.Command
+		ds.mu.Unlock()
+		if !slices.Equal(nodeCmd, wrapDebugShellCommand([]string{"sh"}, "worker-7")) {
+			t.Fatalf("node cmd = %#v", nodeCmd)
+		}
+
+		// Non-shell command in copy pod runs unchanged and audits "sleep".
+		write(t, c, `{"op":"debug","id":"w3","mode":"copy","ns":"default","pod":"api-1","image":"busybox:1.36","profile":"general","command":["sleep","infinity"],"cols":80,"rows":24}`)
+		for readDebugFrame(t, c).T != "debugReady" {
+		}
+		sendBin(t, c, "w3", []byte("exit 0\n"))
+		_ = readDebugFrame(t, c)
+		ds.mu.Lock()
+		copyCmd := ds.lastCopy.Command
+		ds.mu.Unlock()
+		if !slices.Equal(copyCmd, []string{"sleep", "infinity"}) {
+			t.Fatalf("copy non-shell cmd = %#v", copyCmd)
+		}
+
+		evs := waitAuditCount(t, aud, 6)
+		var starts []string
+		for _, ev := range evs {
+			if ev.Action == "debug.start" && ev.Outcome == "started" {
+				starts = append(starts, ev.Command)
+			}
+		}
+		if !slices.Equal(starts, []string{"bash", "sh", "sleep"}) {
+			t.Fatalf("audit start commands = %v, want [bash sh sleep]", starts)
+		}
+	})
+}

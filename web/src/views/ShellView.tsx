@@ -18,8 +18,7 @@ import type { StreamHandle } from "../ws/client";
 import { armShell, disabledReason, takeDebug, takeShell, type DebugLaunch } from "../writes";
 import { useEnv, wireNs } from "./env";
 
-/** Same as k9s: bash when the image has it, sh otherwise. */
-export const SHELL_COMMAND = ["/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"];
+import { buildShellCommand } from "../term/shellCommand";
 
 type Phase = "disabled" | "resolving" | "pick" | "confirm" | "loading" | "starting" | "running" | "stepup" | "ended";
 
@@ -168,7 +167,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
     setPhase("running");
     t.term.options.disableStdin = false;
     handle = env.ws.openStream(
-      { op: "exec", ns: ns(), pod: pod(), container: container(), command: SHELL_COMMAND, cols: t.term.cols, rows: t.term.rows },
+      { op: "exec", ns: ns(), pod: pod(), container: container(), command: buildShellCommand(pod()), cols: t.term.cols, rows: t.term.rows },
       { onFrame, onData: (b) => term?.term.write(b), onReconnect: () => null },
     );
     t.term.focus();

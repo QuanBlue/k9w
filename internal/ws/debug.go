@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -386,6 +387,84 @@ func disallowedDebugImage(m ClientMsg, dbg config.Debug) string {
 	return ""
 }
 
+const debugShellScript = `h=${1:-}
+sh_bin=${2:-sh}
+case $h in *[!A-Za-z0-9._-]*) h=$(printf '%s' "$h" | tr -cd 'A-Za-z0-9._-' 2>/dev/null) || h='' ;; esac
+hb=$h; [ -n "$hb" ] || hb='\h'
+p='\[\033[01;32m\]\u@'"${hb}"'\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
+case ${sh_bin##*/} in
+  bash)
+    export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='PS1="$K9W_PS1"; unset PROMPT_COMMAND K9W_PS1'
+    exec "$sh_bin" -i
+    ;;
+  zsh)
+    hz=$h; [ -n "$hz" ] || hz='%m'
+    export PS1="%B%F{green}%n@${hz}%f%b:%B%F{blue}%~%f%b%# "
+    exec "$sh_bin" -f -i
+    ;;
+  *)
+    unset ENV
+    if [ -n "${BASH_VERSION:-}" ] && [ "${sh_bin##*/}" = "sh" ]; then
+      export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='PS1="$K9W_PS1"; unset PROMPT_COMMAND K9W_PS1'
+      exec "$sh_bin" -i
+    fi
+    case $("$sh_bin" --help 2>&1 || true) in
+      *BusyBox*) export PS1="$p" ;;
+      *)
+        u=$(id -un 2>/dev/null || printf '%s' "${USER:-user}")
+        case $u in *[!A-Za-z0-9._-]*) u=user ;; esac
+        s='$'; [ "$(id -u 2>/dev/null)" = 0 ] && s='#'
+        hn=${h:-$(hostname 2>/dev/null || printf k9w)}
+        case $hn in *[!A-Za-z0-9._-]*) hn=k9w ;; esac
+        export PS1="${u}@${hn}:\${PWD}${s} "
+        ;;
+    esac
+    exec "$sh_bin" -i
+    ;;
+esac`
+
+// isPlainShellCommand reports whether cmd is a single-token plain shell name
+// (e.g. "sh", "bash", "ash", "zsh", "dash", or "/bin/sh").
+func isPlainShellCommand(cmd []string) bool {
+	if len(cmd) != 1 || cmd[0] == "" {
+		return false
+	}
+	s := cmd[0]
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '/'
+		if !ok {
+			return false
+		}
+	}
+	base := path.Base(s)
+	switch base {
+	case "sh", "bash", "ash", "zsh", "dash":
+	default:
+		return false
+	}
+	if s == base {
+		return true
+	}
+	return strings.HasPrefix(s, "/") && path.Clean(s) == s
+}
+
+// wrapDebugShellCommand wraps plain shell commands so interactive debug sessions
+// start with an Ubuntu-style colored prompt naming host (pod or node) without
+// interpolating host into the shell script. Non-shell commands run unchanged.
+func wrapDebugShellCommand(cmd []string, host string) []string {
+	if !isPlainShellCommand(cmd) {
+		return cmd
+	}
+	shArg := cmd[0]
+	runner := shArg
+	if path.Base(shArg) == "zsh" {
+		// zsh without `emulate sh` uses different glob negation in `case`; run the wrapper with /bin/sh.
+		runner = "/bin/sh"
+	}
+	return []string{runner, "-c", debugShellScript, "k9w", host, shArg}
+}
+
 func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []string, targetNS string, dbg config.Debug, ev AuditEvent) {
 	start := time.Now()
 	ev.SessionID = newExecID()
@@ -406,15 +485,19 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 			Image:   m.Image,
 			Profile: kube.DebugProfile(m.Profile),
 			Target:  m.Target,
-			Command: cmd,
+			Command: wrapDebugShellCommand(cmd, m.Pod),
 		})
 	case kube.DebugModeCopy:
 		c.sendStream(st, outFrame{b: debugStatusFrame(st.id, "creating debug copy pod")})
 		kind = kube.ContainerRegular
+		launchCmd := cmd
+		if m.Copy == nil || m.Copy.AttachTo == "" || m.Copy.AttachTo == "debug" {
+			launchCmd = wrapDebugShellCommand(cmd, m.Pod)
+		}
 		co := kube.CopyOptions{
 			Image:          m.Image,
 			Profile:        kube.DebugProfile(m.Profile),
-			Command:        cmd,
+			Command:        launchCmd,
 			Username:       c.id.Username,
 			ShareProcesses: true,
 			StripLabels:    true,
@@ -441,7 +524,7 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 		createdPod, createdContainer, createErr = src.CreateNodeDebugPod(st.ctx, targetNS, m.Node, kube.NodeOptions{
 			Image:    m.Image,
 			Profile:  kube.DebugProfile(m.Profile),
-			Command:  cmd,
+			Command:  wrapDebugShellCommand(cmd, m.Node),
 			Username: c.id.Username,
 			PodTTL:   dbg.PodTTL,
 		})

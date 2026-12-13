@@ -198,6 +198,13 @@ describe("ShellView full coverage", () => {
     const t = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
     await vi.advanceTimersByTimeAsync(20);
     expect(t.openStream).toHaveBeenCalledTimes(1);
+    expect(t.openStream.mock.calls[0]?.[0]).toMatchObject({
+      op: "exec",
+      ns: "default",
+      pod: "web-0",
+      container: "app",
+      command: ["/bin/sh", "-c", expect.any(String), "k9w", "web-0"],
+    });
 
     // Data in and out
     t.cbs().onData(new Uint8Array([65]));

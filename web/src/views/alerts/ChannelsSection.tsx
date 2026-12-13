@@ -1,0 +1,928 @@
+// Multi-channel delivery list (Telegram / Mattermost-compatible) inside ClusterAlertsPanel,
+// mirroring Admin > AI providers card layout with Save/Discard integration.
+
+import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js";
+import { InfoTip } from "../../components/InfoTip";
+import { Select } from "../../components/Select";
+import {
+  CHANNEL_TYPE_OPTIONS,
+  channelViewAsMattermost,
+  deriveMattermostWsUrl,
+  formatMattermostState,
+  type ChannelDraft,
+  type ChannelType,
+  type MattermostTestState,
+} from "./mattermost";
+
+function mmTestText(s: MattermostTestState): string {
+  if (s.state === "running") return "testing Mattermost-compatible connection…";
+  return s.state === "ok" ? s.text : s.error;
+}
+import {
+  formatTokenProblem,
+  noMouseFocus,
+  SUPER_ADMIN_ONLY,
+  tokenTestText,
+  when,
+} from "./shared";
+import type { AlertsPanelStore } from "./store";
+
+export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element {
+  const v = () => props.store.view()!;
+  const canManage = () => props.store.canManageBot();
+  const channelKeys = createMemo(
+    () => props.store.channels().map((c) => c.key),
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) },
+  );
+
+  return (
+    <section class="set-group" aria-label="Channels">
+      <div class="al-chans-head">
+        <h3 class="set-group-title">CHANNELS ({props.store.channels().length})</h3>
+        <div class="al-chans-actions">
+          <button
+            type="button"
+            class="btn"
+            data-act="test"
+            disabled={!props.store.canSendTest()}
+            title={!v().enabled ? "Save with Alerts on first" : !props.store.canSendTest() ? "Enable and link at least one channel first" : "Send test alert to all enabled channels"}
+            onMouseDown={noMouseFocus}
+            onClick={() => void props.store.doTest()}
+          >
+            Test all
+          </button>
+          <button
+            type="button"
+            class="btn"
+            data-act="refresh"
+            title="Refresh channel status and delivery log"
+            onMouseDown={noMouseFocus}
+            onClick={() => void props.store.load(false).then(() => props.store.flash("alerts refreshed"))}
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <Show when={!canManage()}>
+        <p class="set-note">{SUPER_ADMIN_ONLY}</p>
+      </Show>
+
+      <Show
+        when={channelKeys().length > 0}
+        fallback={<p class="set-note">No alert channels configured. Add a Telegram or Mattermost-compatible channel below.</p>}
+      >
+        <For each={channelKeys()}>
+          {(key) => {
+            const ch = () => props.store.channels().find((c) => c.key === key);
+            const saved = () => {
+              const cur = ch();
+              return cur ? props.store.savedChannelFor(cur) : undefined;
+            };
+            const rowId = `channel:${key}` as const;
+            const isFileManaged = () => {
+              const s = saved();
+              return Boolean(s && (s.source === "file" || s.tokenSource === "file" || s.configSource === "file" || s.channelSource === "file"));
+            };
+            const tgTokEditable = () => {
+              const s = saved();
+              return canManage() && (s ? s.storable && s.tokenSource !== "file" : v().tokenStorable);
+            };
+            const mmTokEditable = () => {
+              const s = saved();
+              return canManage() && (s ? s.storable && s.tokenSource !== "file" : v().tokenStorable);
+            };
+            const mmCfgFromFile = () => Boolean(saved()?.configSource === "file");
+            const mmChanFromFile = () => Boolean(saved()?.channelSource === "file");
+            const tgLinkFromFile = () => Boolean(saved()?.linkSource === "file");
+            const st = () => formatMattermostState(channelViewAsMattermost(saved(), v().tokenStorable), when);
+            const errs = () => {
+              const cur = ch();
+              return cur ? props.store.channelErrors(cur) : {};
+            };
+            const tokTest = () => props.store.chTokenTest()[key];
+            const mmTest = () => props.store.chMmTest()[key];
+            const editingTok = () => Boolean(props.store.chEditingToken()[key]);
+            const channelReady = () => {
+              const cur = ch();
+              return Boolean(cur?.id && props.store.canSendTest(cur.id));
+            };
+            const dirty = () => {
+              const cur = ch();
+              return cur ? props.store.isChannelDirty(cur) : false;
+            };
+
+            return (
+              <Show when={ch()}>
+                {(curCh) => (
+                  <div
+                    id={`al-row-${rowId}`}
+                    class="al-chan"
+                    classList={{
+                      "set-sel": props.store.isSel(rowId),
+                      "set-dirty": dirty(),
+                      "al-chan-off": !curCh().enabled,
+                    }}
+                    data-channel={key}
+                    data-channel-type={curCh().type}
+                    data-channel-id={curCh().id || undefined}
+                    onClick={props.store.rowClick(rowId)}
+                  >
+                    <div class="al-chan-head">
+                      <span class="set-mark" aria-hidden="true">
+                        {props.store.isSel(rowId) ? "▶" : ""}
+                      </span>
+
+                      <div class="al-ch-fld">
+                        <div class="al-ch-fld-label">
+                          <label for={`al-ch-name-${key}`}>Name</label>
+                          <InfoTip
+                            id={`al-help-name-${key}`}
+                            for={`al-ch-name-${key}`}
+                            label="Info for channel name"
+                            text="Optional short label to identify this channel in the admin console and delivery log."
+                          />
+                        </div>
+                        <input
+                          id={`al-ch-name-${key}`}
+                          type="text"
+                          class="set-input al-ch-name"
+                          aria-label="Channel name"
+                          placeholder={curCh().type === "mattermost" ? "Ops channel" : "Ops group"}
+                          maxLength={64}
+                          autocomplete="off"
+                          disabled={!canManage()}
+                          value={curCh().name}
+                          onFocus={() => props.store.setSelRow(rowId)}
+                          onInput={(e) => props.store.updateChannel(key, { name: e.currentTarget.value })}
+                          onKeyDown={props.store.inputBlurKeys}
+                        />
+                      </div>
+
+                      <div class="al-ch-fld">
+                        <div class="al-ch-fld-label">
+                          <label for={`al-ch-type-${key}`}>Type</label>
+                          <InfoTip
+                            id={`al-help-type-${key}`}
+                            for={`al-ch-type-${key}`}
+                            label="Info for channel type"
+                            text="Choose Telegram or Mattermost-compatible for this channel."
+                          />
+                        </div>
+                        <Select
+                          id={`al-ch-type-${key}`}
+                          class="set-input al-ch-type"
+                          aria-label="Channel type"
+                          disabled={!canManage() || isFileManaged()}
+                          value={curCh().type}
+                          options={CHANNEL_TYPE_OPTIONS}
+                          onChange={(next) => {
+                            props.store.setSelRow(rowId);
+                            props.store.setChannelTypeForRow(key, next as ChannelType);
+                            props.store.focusList();
+                          }}
+                        />
+                      </div>
+
+                      <div class="al-chan-end">
+                        <Show when={!curCh().id}>
+                          <span class="set-edited">● new</span>
+                        </Show>
+                        <Show when={curCh().id && dirty()}>
+                          <span class="set-edited">● edited</span>
+                        </Show>
+                        <Show when={saved()?.source === "file"}>
+                          <span class="set-src set-src-flag">deployment</span>
+                        </Show>
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={curCh().enabled}
+                          aria-label={`Enable ${curCh().name || curCh().type} channel`}
+                          data-act="toggle-channel"
+                          disabled={!canManage()}
+                          class={`set-bool ${curCh().enabled ? "set-bool-on" : "set-bool-off"}`}
+                          tabindex="-1"
+                          onMouseDown={noMouseFocus}
+                          onClick={() => {
+                            props.store.setSelRow(rowId);
+                            props.store.toggleChannelEnabled(key);
+                            props.store.focusList();
+                          }}
+                        >
+                          {curCh().enabled ? "[x] on" : "[ ] off"}
+                        </button>
+                        <button
+                          type="button"
+                          class="tool set-ico"
+                          tabindex="-1"
+                          data-act="test-channel"
+                          disabled={!channelReady()}
+                          title={
+                            !v().enabled
+                              ? "Save with Alerts on first"
+                              : !curCh().id
+                                ? "Save channel first"
+                                : !channelReady()
+                                  ? "Enable and link this channel first"
+                                  : "Send test alert to this channel"
+                          }
+                          aria-label={`Send test alert to ${curCh().name || curCh().type}`}
+                          onMouseDown={noMouseFocus}
+                          onClick={() => {
+                            props.store.setSelRow(rowId);
+                            const id = curCh().id;
+                            if (id) void props.store.doTest(id);
+                          }}
+                        >
+                          ▶
+                        </button>
+                        <button
+                          type="button"
+                          class="tool set-ico set-ico-danger"
+                          tabindex="-1"
+                          data-act="remove-channel"
+                          disabled={!canManage() || isFileManaged()}
+                          title={isFileManaged() ? "Deployment file channels cannot be removed here" : "Remove channel (applied on Save)"}
+                          aria-label={`Remove ${curCh().name || curCh().type} channel`}
+                          onMouseDown={noMouseFocus}
+                          onClick={() => {
+                            props.store.setSelRow(rowId);
+                            props.store.removeChannel(key);
+                            props.store.focusList();
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Type-specific channel fields */}
+                    <div class="al-chan-detail">
+                      <Show when={curCh().type === "telegram"}>
+                        <TelegramChannelFields
+                          ch={curCh()}
+                          saved={saved()}
+                          store={props.store}
+                          rowId={rowId}
+                          tokenStorable={v().tokenStorable}
+                          alertsEnabled={v().enabled}
+                          canManage={canManage()}
+                          tgTokEditable={tgTokEditable()}
+                          tgLinkFromFile={tgLinkFromFile()}
+                          editingTok={editingTok()}
+                          tokTest={tokTest()}
+                        />
+                      </Show>
+
+                      <Show when={curCh().type === "mattermost"}>
+                        <MattermostChannelFields
+                          ch={curCh()}
+                          saved={saved()}
+                          store={props.store}
+                          rowId={rowId}
+                          alertsEnabled={v().enabled}
+                          canManage={canManage()}
+                          mmTokEditable={mmTokEditable()}
+                          mmCfgFromFile={mmCfgFromFile()}
+                          mmChanFromFile={mmChanFromFile()}
+                          editingTok={editingTok()}
+                          mmTest={mmTest()}
+                          errs={errs()}
+                          stateDisplay={st()}
+                        />
+                      </Show>
+                    </div>
+                  </div>
+                )}
+              </Show>
+            );
+          }}
+        </For>
+      </Show>
+
+      <div class="al-addchan">
+        <button
+          type="button"
+          class="btn"
+          data-act="add-channel"
+          disabled={!canManage()}
+          title={!canManage() ? SUPER_ADMIN_ONLY : "Add another alert channel"}
+          onMouseDown={noMouseFocus}
+          onClick={() => props.store.addChannel("telegram")}
+        >
+          &lt;Add channel&gt;
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function TelegramChannelFields(props: {
+  ch: ChannelDraft;
+  saved: ReturnType<AlertsPanelStore["savedChannelFor"]>;
+  store: AlertsPanelStore;
+  rowId: `channel:${string}`;
+  tokenStorable: boolean;
+  alertsEnabled: boolean;
+  canManage: boolean;
+  tgTokEditable: boolean;
+  tgLinkFromFile: boolean;
+  editingTok: boolean;
+  tokTest: ReturnType<AlertsPanelStore["chTokenTest"]>[string];
+}): JSX.Element {
+  const key = () => props.ch.key;
+  const s = () => props.saved;
+  const tokSrcLabel = () => (s()?.tokenSource === "file" ? "deployment" : s()?.tokenSet ? "web" : "not set");
+  const tokSrcCls = () => (s()?.tokenSource === "web" ? "set-src-web" : s()?.tokenSource === "file" ? "set-src-flag" : "");
+  const prob = () => formatTokenProblem(s()?.tokenProblem);
+
+  const linkSrcLabel = () => (s()?.linkSource === "file" ? "deployment" : s()?.linked ? "web" : "not linked");
+  const linkSrcCls = () => (s()?.linkSource === "web" ? "set-src-web" : s()?.linkSource === "file" ? "set-src-flag" : "");
+  const activeCode = () => {
+    const c = props.store.code();
+    return c && c.channel === "telegram" && c.channelId === props.ch.id ? c : null;
+  };
+
+  return (
+    <div class="al-ch-grid">
+      {/* Telegram Bot Token */}
+      <div class="al-ch-row">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <label class="set-key" for={`al-ch-tok-${key()}`}>
+              Bot token
+            </label>
+            <InfoTip
+              id={`al-help-tgtok-${key()}`}
+              for={`al-ch-tok-${key()}`}
+              label="Info for Telegram bot token"
+              text="Bot API token from @BotFather. Sealed with AES-256-GCM per channel and never sent back after saving."
+            />
+            <span class={`set-src ${tokSrcCls()}`}>{tokSrcLabel()}</span>
+          </div>
+          <div class="set-sub">
+            <span class="set-meta">
+              {s()?.botName ? `bot @${s()!.botName}` : s()?.tokenSource === "file" ? "set in deployment Secret" : s()?.tokenSet ? "saved in k9w" : "paste a token from @BotFather"}
+              {s()?.lastPoll ? ` · poll ${when(s()!.lastPoll)}` : ""}
+              <Show when={s()?.lastError}>
+                <span class="al-bad"> · error: {s()!.lastError}</span>
+              </Show>
+            </span>
+          </div>
+          <Show when={prob()}>
+            <div class="set-sub">
+              <span class="set-meta al-bad">{prob()}</span>
+            </div>
+          </Show>
+        </div>
+
+        <div class="al-ch-ctrl">
+          <Switch>
+            <Match when={s()?.tokenSource === "file"}>
+              <div class="al-token-row">
+                <span class="al-token-masked" title="Configured in the deployment">
+                  ••••••
+                </span>
+                <Show when={props.canManage}>
+                  <button
+                    type="button"
+                    class="btn"
+                    tabindex="-1"
+                    data-act="test-token"
+                    disabled={props.tokTest?.state === "running"}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => void props.store.runChannelTokenTest(key())}
+                  >
+                    {props.tokTest?.state === "running" ? "Testing…" : "Test"}
+                  </button>
+                </Show>
+              </div>
+            </Match>
+            <Match when={!props.tgTokEditable && s()?.tokenSet}>
+              <span class="set-meta">saved (cannot edit)</span>
+            </Match>
+            <Match when={!props.tokenStorable && !s()?.tokenSet}>
+              <span class="set-meta">Unavailable without encryption key</span>
+            </Match>
+            <Match when={props.ch.clearToken}>
+              <div class="al-token-masked-wrap">
+                <span class="set-meta al-bad">cleared on Save</span>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="token-keep"
+                  onMouseDown={noMouseFocus}
+                  onClick={() => props.store.toggleClearChannelToken(key())}
+                >
+                  Keep
+                </button>
+              </div>
+            </Match>
+            <Match when={s()?.tokenSet && !props.editingTok && props.ch.token === ""}>
+              <div class="al-token-masked-wrap">
+                <span class="al-token-masked">••••••</span>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="token-replace"
+                  disabled={!props.tgTokEditable}
+                  onMouseDown={noMouseFocus}
+                  onClick={() => props.store.startEditChannelToken(key())}
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="token-clear"
+                  disabled={!props.tgTokEditable}
+                  onMouseDown={noMouseFocus}
+                  onClick={() => props.store.toggleClearChannelToken(key())}
+                >
+                  Clear
+                </button>
+                <Show when={props.canManage}>
+                  <button
+                    type="button"
+                    class="btn"
+                    tabindex="-1"
+                    data-act="test-token"
+                    disabled={props.tokTest?.state === "running"}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => void props.store.runChannelTokenTest(key())}
+                  >
+                    {props.tokTest?.state === "running" ? "Testing…" : "Test"}
+                  </button>
+                </Show>
+              </div>
+            </Match>
+            <Match when={true}>
+              <div class="al-token-editor">
+                <div class="al-token-line">
+                  <input
+                    id={`al-ch-tok-${key()}`}
+                    type="password"
+                    class="set-input al-token-in"
+                    aria-label="Telegram bot token"
+                    placeholder="123456:ABC-..."
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    disabled={!props.tgTokEditable}
+                    value={props.ch.token}
+                    onFocus={() => props.store.setSelRow(props.rowId)}
+                    onInput={(e) => props.store.onChannelTokenInput(key(), e.currentTarget.value)}
+                    onKeyDown={props.store.inputBlurKeys}
+                  />
+                  <button
+                    type="button"
+                    class="btn"
+                    tabindex="-1"
+                    data-act="test-token"
+                    disabled={!props.tgTokEditable || props.ch.token.trim() === "" || props.tokTest?.state === "running"}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => void props.store.runChannelTokenTest(key())}
+                  >
+                    {props.tokTest?.state === "running" ? "Testing…" : "Test"}
+                  </button>
+                  <Show when={props.editingTok}>
+                    <button
+                      type="button"
+                      class="btn"
+                      tabindex="-1"
+                      data-act="token-cancel"
+                      onMouseDown={noMouseFocus}
+                      onClick={() => props.store.cancelEditChannelToken(key())}
+                    >
+                      Cancel
+                    </button>
+                  </Show>
+                </div>
+              </div>
+            </Match>
+          </Switch>
+          <Show when={props.tokTest}>
+            {(ts) => (
+              <div
+                class="al-token-test-state"
+                classList={{ "al-token-ok": ts().state === "ok", "al-token-err": ts().state === "err" }}
+                data-token-test-state={ts().state}
+              >
+                {tokenTestText(ts(), props.editingTok)}
+              </div>
+            )}
+          </Show>
+        </div>
+      </div>
+
+      {/* Telegram Group Link */}
+      <div class="al-ch-row">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <span class="set-key">Group / chat</span>
+            <InfoTip
+              id={`al-help-tggroup-${key()}`}
+              label="Info for Telegram group"
+              text="Generate a one-time link code and send /link <code> inside the target Telegram group."
+            />
+            <span class={`set-src ${linkSrcCls()}`}>{linkSrcLabel()}</span>
+          </div>
+          <div class="set-sub">
+            <span class="set-meta">
+              {s()?.linked
+                ? `linked to ${s()!.chatTitle || "group"}${s()!.linkedAt ? ` · ${when(s()!.linkedAt)}` : ""}`
+                : !props.ch.id
+                  ? "save channel first, then generate a link code"
+                  : !props.alertsEnabled
+                    ? "enable and save cluster Alerts first"
+                    : "not linked to a group"}
+            </span>
+          </div>
+        </div>
+
+        <div class="al-ch-ctrl">
+          <div class="al-token-btns">
+            <Show when={props.canManage && !props.tgLinkFromFile}>
+              <button
+                type="button"
+                class="btn"
+                tabindex="-1"
+                data-act="link-code"
+                disabled={!props.ch.id || !props.alertsEnabled || !s()?.tokenSet}
+                title={
+                  !props.ch.id
+                    ? "Save channel first"
+                    : !props.alertsEnabled
+                      ? "Turn Alerts on and save first"
+                      : !s()?.tokenSet
+                        ? "Save bot token first"
+                        : "Generate one-time /link code"
+                }
+                onMouseDown={noMouseFocus}
+                onClick={() => void props.store.doLinkCode("telegram", props.ch.id)}
+              >
+                {s()?.linked ? "Relink group" : "Link code"}
+              </button>
+              <Show when={s()?.linked}>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="unlink"
+                  onMouseDown={noMouseFocus}
+                  onClick={() => props.store.askUnlink("telegram", props.ch.id, s()?.name || s()?.chatTitle)}
+                >
+                  Unlink
+                </button>
+              </Show>
+            </Show>
+          </div>
+          <Show when={activeCode()}>
+            {(c) => (
+              <div class="al-code-box" data-link-code-box={props.ch.id}>
+                Send <code>/link {c().code}</code> in Telegram group (expires {when(c().expires)})
+              </div>
+            )}
+          </Show>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MattermostChannelFields(props: {
+  ch: ChannelDraft;
+  saved: ReturnType<AlertsPanelStore["savedChannelFor"]>;
+  store: AlertsPanelStore;
+  rowId: `channel:${string}`;
+  alertsEnabled: boolean;
+  canManage: boolean;
+  mmTokEditable: boolean;
+  mmCfgFromFile: boolean;
+  mmChanFromFile: boolean;
+  editingTok: boolean;
+  mmTest: ReturnType<AlertsPanelStore["chMmTest"]>[string];
+  errs: ReturnType<AlertsPanelStore["channelErrors"]>;
+  stateDisplay: ReturnType<typeof formatMattermostState>;
+}): JSX.Element {
+  const key = () => props.ch.key;
+  const s = () => props.saved;
+  const activeCode = () => {
+    const c = props.store.code();
+    return c && c.channel === "mattermost" && c.channelId === props.ch.id ? c : null;
+  };
+  const wsPlaceholder = () => deriveMattermostWsUrl(props.ch.apiUrl) || "wss://chat.example.com/api/v4/websocket";
+
+  return (
+    <div class="al-ch-grid">
+      <Show when={s()?.configured || s()?.state}>
+        <div class="al-mm-status">
+          <span
+            class="set-src"
+            classList={{
+              "set-src-web": props.stateDisplay.level === "ok",
+              "al-bad": props.stateDisplay.level === "err",
+            }}
+            data-mm-state={s()?.state ?? "off"}
+          >
+            {props.stateDisplay.badge}
+          </span>
+          <span class="al-mm-status-text">{props.stateDisplay.detail}</span>
+          <Show when={s()?.channelName || s()?.channelId}>
+            <span class="al-mm-status-text">· channel #{s()?.channelName || s()?.channelId}</span>
+          </Show>
+        </div>
+      </Show>
+
+      {/* API URL */}
+      <div class="al-ch-row">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <label class="set-key" for={`al-ch-mm-api-${key()}`}>
+              API URL
+            </label>
+            <InfoTip
+              id={`al-help-mmapi-${key()}`}
+              for={`al-ch-mm-api-${key()}`}
+              label="Info for Mattermost-compatible API URL"
+              text="Base HTTPS URL of the Mattermost-compatible server (HTTP allowed only for loopback addresses)."
+            />
+          </div>
+          <Show when={props.errs.apiUrl}>
+            <div class="set-sub">
+              <span class="set-meta al-bad">{props.errs.apiUrl}</span>
+            </div>
+          </Show>
+        </div>
+        <div class="al-ch-ctrl">
+          <input
+            id={`al-ch-mm-api-${key()}`}
+            type="url"
+            class="set-input al-mm-in"
+            aria-label="Mattermost-compatible API URL"
+            placeholder="https://chat.example.com"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            disabled={!props.canManage || props.mmCfgFromFile}
+            value={props.ch.apiUrl}
+            aria-invalid={Boolean(props.errs.apiUrl)}
+            onFocus={() => props.store.setSelRow(props.rowId)}
+            onInput={(e) => props.store.updateChannel(key(), { apiUrl: e.currentTarget.value })}
+            onKeyDown={props.store.inputBlurKeys}
+          />
+        </div>
+      </div>
+
+      {/* Bot token */}
+      <div class="al-ch-row">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <label class="set-key" for={`al-ch-mm-tok-${key()}`}>
+              Bot token
+            </label>
+            <InfoTip
+              id={`al-help-mmtok-${key()}`}
+              for={`al-ch-mm-tok-${key()}`}
+              label="Info for Mattermost-compatible bot token"
+              text="Bot personal access token. Sealed at rest per channel and never sent back after saving."
+            />
+          </div>
+          <Show when={props.errs.token}>
+            <div class="set-sub">
+              <span class="set-meta al-bad">{props.errs.token}</span>
+            </div>
+          </Show>
+        </div>
+        <div class="al-ch-ctrl">
+          <Switch>
+            <Match when={s()?.tokenSource === "file"}>
+              <div class="al-token-row">
+                <span class="al-token-masked">••••••</span>
+                <Show when={props.canManage}>
+                  <button
+                    type="button"
+                    class="btn"
+                    tabindex="-1"
+                    data-act="mm-test"
+                    disabled={props.mmTest?.state === "running"}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => void props.store.runChannelMmTest(key())}
+                  >
+                    {props.mmTest?.state === "running" ? "Testing…" : "Test"}
+                  </button>
+                </Show>
+              </div>
+            </Match>
+            <Match when={s()?.tokenSet && !props.editingTok && props.ch.token === ""}>
+              <div class="al-token-masked-wrap">
+                <span class="al-token-masked">••••••</span>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="mm-token-replace"
+                  disabled={!props.mmTokEditable}
+                  onMouseDown={noMouseFocus}
+                  onClick={() => props.store.startEditChannelToken(key())}
+                >
+                  Replace
+                </button>
+                <Show when={props.canManage}>
+                  <button
+                    type="button"
+                    class="btn"
+                    tabindex="-1"
+                    data-act="mm-test"
+                    disabled={props.mmTest?.state === "running"}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => void props.store.runChannelMmTest(key())}
+                  >
+                    {props.mmTest?.state === "running" ? "Testing…" : "Test"}
+                  </button>
+                </Show>
+              </div>
+            </Match>
+            <Match when={true}>
+              <div class="al-token-editor">
+                <div class="al-token-line">
+                  <input
+                    id={`al-ch-tok-${key()}`}
+                    type="password"
+                    class="set-input al-token-in"
+                    aria-label="Mattermost-compatible bot token"
+                    placeholder="Mattermost-compatible bot token"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    disabled={!props.mmTokEditable}
+                    value={props.ch.token}
+                    aria-invalid={Boolean(props.errs.token)}
+                    onFocus={() => props.store.setSelRow(props.rowId)}
+                    onInput={(e) => props.store.onChannelTokenInput(key(), e.currentTarget.value)}
+                    onKeyDown={props.store.inputBlurKeys}
+                  />
+                  <Show when={props.canManage}>
+                    <button
+                      type="button"
+                      class="btn"
+                      tabindex="-1"
+                      data-act="mm-test"
+                      disabled={props.mmTest?.state === "running"}
+                      onMouseDown={noMouseFocus}
+                      onClick={() => void props.store.runChannelMmTest(key())}
+                    >
+                      {props.mmTest?.state === "running" ? "Testing…" : "Test"}
+                    </button>
+                  </Show>
+                  <Show when={props.editingTok}>
+                    <button
+                      type="button"
+                      class="btn"
+                      tabindex="-1"
+                      data-act="mm-token-cancel"
+                      onMouseDown={noMouseFocus}
+                      onClick={() => props.store.cancelEditChannelToken(key())}
+                    >
+                      Cancel
+                    </button>
+                  </Show>
+                </div>
+              </div>
+            </Match>
+          </Switch>
+          <Show when={props.mmTest}>
+            {(mt) => (
+              <div
+                class="al-token-test-state"
+                classList={{ "al-token-ok": mt().state === "ok", "al-token-err": mt().state === "err" }}
+                data-mm-test-state={mt().state}
+              >
+                {mmTestText(mt())}
+              </div>
+            )}
+          </Show>
+        </div>
+      </div>
+
+      {/* Channel ID */}
+      <div class="al-ch-row">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <label class="set-key" for={`al-ch-mm-chan-${key()}`}>
+              Channel ID
+            </label>
+            <InfoTip
+              id={`al-help-mmchan-${key()}`}
+              for={`al-ch-mm-chan-${key()}`}
+              label="Info for Mattermost-compatible channel ID"
+              text="26-character Mattermost-compatible channel ID to post cluster alerts into, or leave empty for direct messages only."
+            />
+          </div>
+          <Show when={props.errs.channelId}>
+            <div class="set-sub">
+              <span class="set-meta al-bad">{props.errs.channelId}</span>
+            </div>
+          </Show>
+        </div>
+        <div class="al-ch-ctrl">
+          <div class="al-token-line">
+            <input
+              id={`al-ch-mm-chan-${key()}`}
+              type="text"
+              class="set-input al-token-in"
+              aria-label="Mattermost-compatible channel ID"
+              placeholder="26-character channel ID (optional)"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              disabled={!props.canManage || props.mmChanFromFile}
+              value={props.ch.channelId}
+              aria-invalid={Boolean(props.errs.channelId)}
+              onFocus={() => props.store.setSelRow(props.rowId)}
+              onInput={(e) => props.store.updateChannel(key(), { channelId: e.currentTarget.value })}
+              onKeyDown={props.store.inputBlurKeys}
+            />
+            <Show when={props.canManage && !props.mmChanFromFile}>
+              <button
+                type="button"
+                class="btn"
+                tabindex="-1"
+                data-act="mm-link-code"
+                disabled={!props.ch.id || !props.alertsEnabled || !s()?.configured}
+                onMouseDown={noMouseFocus}
+                onClick={() => void props.store.doLinkCode("mattermost", props.ch.id)}
+              >
+                Link code
+              </button>
+              <Show when={s()?.channelId}>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="mm-unlink"
+                  onMouseDown={noMouseFocus}
+                  onClick={() => props.store.askUnlink("mattermost", props.ch.id, s()?.name || s()?.channelName)}
+                >
+                  Unlink
+                </button>
+              </Show>
+            </Show>
+          </div>
+          <Show when={activeCode()}>
+            {(c) => (
+              <div class="al-code-box" data-link-code-box={props.ch.id}>
+                Send <code>link {c().code}</code> in Mattermost-compatible channel (expires {when(c().expires)})
+              </div>
+            )}
+          </Show>
+        </div>
+      </div>
+
+      {/* Optional WebSocket URL */}
+      <div class="al-ch-row">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <label class="set-key" for={`al-ch-mm-ws-${key()}`}>
+              WebSocket URL
+            </label>
+            <InfoTip
+              id={`al-help-mmws-${key()}`}
+              for={`al-ch-mm-ws-${key()}`}
+              label="Info for Mattermost-compatible WebSocket URL"
+              text="Optional WebSocket URL override. Leave blank to derive automatically from the API URL."
+            />
+          </div>
+          <Show when={props.errs.wsUrl}>
+            <div class="set-sub">
+              <span class="set-meta al-bad">{props.errs.wsUrl}</span>
+            </div>
+          </Show>
+        </div>
+        <div class="al-ch-ctrl">
+          <input
+            id={`al-ch-mm-ws-${key()}`}
+            type="url"
+            class="set-input al-mm-in"
+            aria-label="Mattermost-compatible WebSocket URL"
+            placeholder={wsPlaceholder()}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            disabled={!props.canManage || props.mmCfgFromFile}
+            value={props.ch.wsUrl}
+            aria-invalid={Boolean(props.errs.wsUrl)}
+            onFocus={() => props.store.setSelRow(props.rowId)}
+            onInput={(e) => props.store.updateChannel(key(), { wsUrl: e.currentTarget.value })}
+            onKeyDown={props.store.inputBlurKeys}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1612,23 +1612,24 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(alertsTip?.props.role).toBe("tooltip");
     expect(textOf(m.root)).not.toContain("Admin > Clusters");
 
-    // Turn Alerts on -> Telegram shown, Mattermost hidden; switch channel type to mattermost -> Mattermost shown, Telegram hidden; both -> both shown.
-    m.byId("al-in-enabled") ?? findAll(m.root, "button").find((b) => b.props.id === "al-in-enabled")!.props.onClick();
+    // Turn Alerts on -> Channels list + <Add channel> shown; add channel row -> Telegram shown by default, switch type -> Mattermost-compatible shown.
+    (findAll(m.root, "button").find((b) => b.props.id === "al-in-enabled")!).props.onClick();
     expect(textOf(m.tabs()[4]!)).toContain("*");
-    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(true);
-    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(false);
+    const addBtn = findAll(m.root, "button").find((b) => b.props["data-act"] === "add-channel");
+    expect(addBtn).toBeDefined();
+    addBtn!.props.onClick();
+    const cards = findAll(m.root, "div").filter((d) => "data-channel-type" in d.props);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.props["data-channel-type"]).toBe("telegram");
+    expect(findAll(m.root, "input").some((i) => i.props["aria-label"] === "Telegram bot token")).toBe(true);
 
-    selects.findLast((s) => s.id === "al-in-delivery")!.onChange("mattermost");
-    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(false);
-    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(true);
-
-    selects.findLast((s) => s.id === "al-in-delivery")!.onChange("both");
-    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(true);
-    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(true);
+    selects.findLast((s) => s.id?.startsWith("al-ch-type-"))!.onChange("mattermost");
+    expect(findAll(m.root, "input").some((i) => i.props["aria-label"] === "Telegram bot token")).toBe(false);
+    expect(findAll(m.root, "input").some((i) => i.props["aria-label"] === "Mattermost-compatible API URL")).toBe(true);
 
     // Discard resets back to off, then enable and Save via modal's Save button.
     m.btn("Discard")!.props.onClick();
-    expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-delivery")).toBe(false);
+    expect(findAll(m.root, "button").some((b) => b.props["data-act"] === "add-channel")).toBe(false);
     expect(textOf(m.tabs()[4]!)).not.toContain("*");
 
     findAll(m.root, "button").find((b) => b.props.id === "al-in-enabled")!.props.onClick();

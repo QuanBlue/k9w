@@ -1,0 +1,165 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/clusters"
+)
+
+func TestClusterAlertChannelsAPIMultiAndPermissions(t *testing.T) {
+	tg, mm, prov := newTGStub(t), newMMAppStub(t), &groupProvider{}
+	logs := &syncBuffer{}
+	e := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+		d.Logger = debugLogger(logs)
+		d.AIConfig = &ai.Config{Providers: []ai.ProviderConfig{{ID: "local", Type: "openai", BaseURL: "http://ollama:11434/v1", AllowInsecure: true, Models: []ai.ModelConfig{{ID: "qwen"}}}}}
+		d.AIProvider = func(*ai.ProviderConfig) (ai.Provider, error) { return prov, nil }
+	}, "--feature-ai", "--alerts", "--alerts-telegram-poll-timeout=1s")
+	var bodies []string
+	keep := func(r resp) resp { bodies = append(bodies, string(r.body)); return r }
+
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("cadmin", "k9w:viewer")
+	if _, err := e.app.Clusters.SetAccess(t.Context(), clusters.DefaultID, []clusters.AccessEntry{
+		{Subject: clusters.SubjectGroup, Name: "k9w:super-admin", Role: clusters.RoleAdmin},
+		{Subject: clusters.SubjectUser, Name: "cadmin", Role: clusters.RoleClusterAdmin},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := e.client()
+	root.enroll("root")
+	cadmin := e.client()
+	cadmin.enroll("cadmin")
+
+	payload := `{
+		"channels": [
+			{"id": "tg-1", "name": "Ops TG", "type": "telegram", "enabled": true, "token": "` + botToken + `"},
+			{"id": "tg-2", "name": "Sec TG", "type": "telegram", "enabled": true, "token": "` + botToken2 + `"},
+			{"id": "mm-1", "name": "Ops MM", "type": "mattermost", "enabled": true, "apiUrl": "` + mm.srv.URL + `", "wsUrl": "` + mm.wsURL() + `", "token": "` + appMMToken + `", "channelId": "` + appMMChanID + `"}
+		]
+	}`
+	// Cluster-admin cannot modify channels (super-admin only).
+	expect(t, keep(cadmin.do(http.MethodPut, defaultAlertsPath+"/channels", payload)), http.StatusForbidden, "admin_required")
+
+	r := keep(root.do(http.MethodPut, defaultAlertsPath+"/channels", payload))
+	if r.status != http.StatusOK {
+		t.Fatalf("PUT channels: %d %s", r.status, r.body)
+	}
+	v := r.json()
+	chans, _ := v["channels"].([]any)
+	if len(chans) != 3 {
+		t.Fatalf("expected 3 channels in View, got %d: %s", len(chans), r.body)
+	}
+
+	// Overview includes per-channel summaries.
+	ov := keep(root.do(http.MethodGet, alertsOverviewPath, ""))
+	if ov.status != http.StatusOK {
+		t.Fatalf("GET overview: %d %s", ov.status, ov.body)
+	}
+	ovClusters, _ := ov.json()["clusters"].([]any)
+	if len(ovClusters) == 0 {
+		t.Fatalf("missing clusters in overview: %s", ov.body)
+	}
+	ovDefault := ovClusters[0].(map[string]any)
+	ovChans, _ := ovDefault["channels"].([]any)
+	if len(ovChans) != 3 {
+		t.Fatalf("expected 3 channel summaries in overview, got %d: %s", len(ovChans), ov.body)
+	}
+
+	// Test saved tokens per channel without resending the secret.
+	r = keep(root.post(defaultAlertsPath+"/token/test", `{"channelId":"tg-2"}`))
+	if r.status != http.StatusOK || r.json()["botName"] != "k9w_bot" {
+		t.Fatalf("token/test tg-2: %d %s", r.status, r.body)
+	}
+	r = keep(root.post(defaultAlertsPath+"/mattermost/test", `{"alertChannelId":"mm-1","apiUrl":"`+mm.srv.URL+`","channelId":"`+appMMChanID+`"}`))
+	if r.status != http.StatusOK || r.json()["ok"] != true || r.json()["botName"] != "k9w_mm_bot" {
+		t.Fatalf("mattermost/test mm-1: %d %s", r.status, r.body)
+	}
+
+	waitLinked := func(idx int) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			r := root.do(http.MethodGet, defaultAlertsPath, "")
+			ch := r.json()["channels"].([]any)[idx].(map[string]any)
+			if ch["linked"] == true {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for channel %d to link", idx)
+	}
+
+	// Link both Telegram channels via ?channelId=...
+	lc1 := keep(root.post(defaultAlertsPath+"/link-code?channelId=tg-1", `{}`))
+	if lc1.status != http.StatusOK || lc1.json()["code"] == "" {
+		t.Fatalf("link-code tg-1: %d %s", lc1.status, lc1.body)
+	}
+	tg.sayOn(botToken, -100111, "/link "+lc1.json()["code"].(string))
+	waitLinked(0)
+
+	lc2 := keep(root.post(defaultAlertsPath+"/link-code?channelId=tg-2", `{}`))
+	if lc2.status != http.StatusOK || lc2.json()["code"] == "" {
+		t.Fatalf("link-code tg-2: %d %s", lc2.status, lc2.body)
+	}
+	tg.sayOn(botToken2, -100222, "/link "+lc2.json()["code"].(string))
+	waitLinked(1)
+
+	// Cluster-admin view omits codeExpires on every channel in channels[].
+	cv := keep(cadmin.do(http.MethodGet, defaultAlertsPath, ""))
+	if cv.status != http.StatusOK {
+		t.Fatalf("cadmin GET view: %d %s", cv.status, cv.body)
+	}
+	for _, rawCh := range cv.json()["channels"].([]any) {
+		ch := rawCh.(map[string]any)
+		if _, has := ch["codeExpires"]; has {
+			t.Fatalf("codeExpires exposed to cluster-admin on channel %v", ch["id"])
+		}
+	}
+
+	tgSentCount := func() int {
+		tg.mu.Lock()
+		defer tg.mu.Unlock()
+		return len(tg.sent)
+	}
+
+	// POST .../test sends to all enabled channels (2 TG + 1 MM).
+	beforeSent := tgSentCount()
+	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), http.StatusNoContent, "")
+	mm.waitPost(t, "k9w test message")
+	afterSent := tgSentCount()
+	if afterSent-beforeSent != 2 {
+		t.Fatalf("expected 2 TG test messages alongside MM, got %d new messages", afterSent-beforeSent)
+	}
+
+	// Targeted POST .../test with {"channelId":"mm-1"} only posts to Mattermost.
+	beforeTG2 := tgSentCount()
+	expect(t, keep(root.post(defaultAlertsPath+"/test", `{"channelId":"mm-1"}`)), http.StatusNoContent, "")
+	mm.waitPost(t, "k9w test message")
+	if tgSentCount() != beforeTG2 {
+		t.Fatalf("expected targeted mm-1 test not to send TG messages")
+	}
+
+	// Unlink tg-2 leaves tg-1 linked.
+	expect(t, keep(root.do(http.MethodDelete, defaultAlertsPath+"/link?channelId=tg-2", "")), http.StatusNoContent, "")
+	afterUnlink := keep(root.do(http.MethodGet, defaultAlertsPath, "")).json()["channels"].([]any)
+	if afterUnlink[0].(map[string]any)["linked"] != true || afterUnlink[1].(map[string]any)["linked"] == true {
+		t.Fatalf("expected tg-1 still linked and tg-2 unlinked: %v", afterUnlink)
+	}
+
+	// Invalid type "both" returns 400.
+	expect(t, keep(root.do(http.MethodPut, defaultAlertsPath+"/channels", `{"channels":[{"type":"both","enabled":true}]}`)), http.StatusBadRequest, "invalid_settings")
+
+	// Secrets must never appear in HTTP responses or server logs.
+	rawLogs, _ := json.Marshal(logs.String())
+	for _, b := range append(bodies, string(rawLogs)) {
+		for _, secret := range []string{botToken, botToken2, appMMToken} {
+			if strings.Contains(b, secret) {
+				t.Fatalf("secret %q leaked in HTTP response or logs: %s", secret, b)
+			}
+		}
+	}
+}

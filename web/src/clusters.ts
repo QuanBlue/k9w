@@ -101,6 +101,37 @@ function mmErrLabel(state: string | undefined): string {
 export function alertCell(a: ClusterAlertSummary | undefined): string {
   if (!a) return "-";
   if (!a.enabled) return "off";
+  if (a.channels) {
+    if (a.channels.length === 0) return "on (no channels)";
+    const enabled = a.channels.filter((c) => c.enabled);
+    if (enabled.length === 0) return "on (channels off)";
+    if (enabled.length === 1) {
+      const ch = enabled[0]!;
+      if (ch.type === "mattermost") {
+        const err = mmErrLabel(ch.state);
+        if (err) return err;
+        if (ch.state === "off") return "on (mm off)";
+        if (!ch.ready) return "on (no mm)";
+        return ch.botName ? `on · mm @${ch.botName}` : "on · mm";
+      }
+      if (ch.lastError) return "err";
+      if (!ch.ready) return a.tokenSet ? "on (unlinked)" : "on (no bot)";
+      return "on";
+    }
+    const tg = enabled.filter((c) => c.type === "telegram");
+    const mm = enabled.filter((c) => c.type === "mattermost");
+    const readyCount = enabled.filter((c) => c.ready).length;
+    const anyBad = enabled.some((c) => Boolean(c.lastError) || (c.type === "mattermost" && Boolean(mmErrLabel(c.state))));
+    if (anyBad && readyCount === 0) return "err";
+    if (readyCount === 0) return "on (unlinked)";
+    if (tg.length === 1 && mm.length === 1) {
+      const mmTag = mm[0]!.botName ? `mm @${mm[0]!.botName}` : "mm";
+      return anyBad ? `err (${enabled.length} ch)` : `on · tg+${mmTag}`;
+    }
+    if (tg.length > 1 && mm.length === 0) return `on · ${tg.length} tg`;
+    if (mm.length > 1 && tg.length === 0) return `on · ${mm.length} mm`;
+    return `on · ${enabled.length} ch`;
+  }
   const del = a.delivery === "telegram" || a.delivery === "mattermost" || a.delivery === "both" ? a.delivery : "";
   const mmTag = a.mmBotName ? `mm @${a.mmBotName}` : "mm";
   const mmErr = a.mmConfigured ? mmErrLabel(a.mmState) : "";

@@ -225,15 +225,16 @@ func (s *Service) mmConfigFromData(data map[string][]byte, cluster string) (cfg 
 // mmReadyFromData reports whether cluster has a usable Mattermost-compatible bot
 // (API URL + token; ChannelID is optional for direct-message-only mode).
 func (s *Service) mmReadyFromData(data map[string][]byte, cluster string) bool {
+	if chs, err := s.channelsFromData(data, cluster); err == nil {
+		for _, ch := range chs {
+			if ch.mmBotReady() {
+				return true
+			}
+		}
+		return false
+	}
 	cfg, tok, _, err := s.mmConfigFromData(data, cluster)
 	return err == nil && cfg.APIURL != "" && tok != ""
-}
-
-// mmAlertReadyFromData reports whether cluster has a Mattermost-compatible alert
-// channel ready to receive cluster alerts (API URL + token + non-empty ChannelID).
-func (s *Service) mmAlertReadyFromData(data map[string][]byte, cluster string) bool {
-	cfg, tok, _, err := s.mmConfigFromData(data, cluster)
-	return err == nil && cfg.APIURL != "" && cfg.ChannelID != "" && tok != ""
 }
 
 func (s *Service) hasMMConfiguredData(data map[string][]byte) bool {
@@ -247,7 +248,13 @@ func (s *Service) hasMMConfiguredData(data map[string][]byte) bool {
 
 func (s *Service) hasTGConfiguredData(data map[string][]byte) bool {
 	for _, c := range s.clusters() {
-		if tok, _, err := s.tokenFromData(data, c.ID); err == nil && tok != "" {
+		if chs, err := s.channelsFromData(data, c.ID); err == nil {
+			for _, ch := range chs {
+				if ch.rec.Type == ChannelTelegram && ch.tokErr == nil && ch.tok != "" {
+					return true
+				}
+			}
+		} else if tok, _, err := s.tokenFromData(data, c.ID); err == nil && tok != "" {
 			return true
 		}
 	}
@@ -340,6 +347,7 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 	if fromFile && tokIn != "" {
 		return ErrTokenFromFile
 	}
+	var newTokRec *tokenRecord
 	if tokIn != "" {
 		if len(s.o.TokenKey) == 0 {
 			return ErrNoTokenKey
@@ -351,8 +359,10 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 		if serr != nil {
 			return errors.New("alerts: cannot seal the Mattermost-compatible bot token")
 		}
+		rec := tokenRecord{V: mmTokenVersion, Sealed: sealed, At: s.now().UTC(), By: clipRunes(by, 64)}
+		newTokRec = &rec
 		if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMMToken), func(r *tokenRecord) error {
-			*r = tokenRecord{V: mmTokenVersion, Sealed: sealed, At: s.now().UTC(), By: clipRunes(by, 64)}
+			*r = rec
 			return nil
 		}); err != nil {
 			return err
@@ -363,9 +373,22 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 			return lerr
 		}
 		if _, _, terr := s.mmTokenFromData(snap.Data, cluster); terr != nil {
-			return invalidf("bot token is required")
+			// Also check if channels list has a Mattermost channel with a token.
+			hasChTok := false
+			if chs, cerr := s.channelsFromData(snap.Data, cluster); cerr == nil {
+				for _, ch := range chs {
+					if ch.rec.Type == ChannelMattermost && ch.tokErr == nil && ch.tok != "" {
+						hasChTok = true
+						break
+					}
+				}
+			}
+			if !hasChTok {
+				return invalidf("bot token is required")
+			}
 		}
 	}
+	var savedCfg mmConfig
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMM), func(cfg *mmConfig) error {
 		next := mmConfig{
 			APIURL:    apiURL,
@@ -381,10 +404,47 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 			next.LinkedBy = cfg.LinkedBy
 		}
 		*cfg = next
+		savedCfg = next
 		return nil
 	}); err != nil {
 		return err
 	}
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+		if !cs.Initialized {
+			return errKeep
+		}
+		for i := range cs.Channels {
+			if cs.Channels[i].ID == ChannelMattermost || cs.Channels[i].Type == ChannelMattermost {
+				cp := savedCfg
+				if cs.Channels[i].MM != nil && chanID != "" && chanID == cs.Channels[i].MM.ChannelID {
+					cp.ChannelName = cs.Channels[i].MM.ChannelName
+					cp.LinkedAt = cs.Channels[i].MM.LinkedAt
+					cp.LinkedBy = cs.Channels[i].MM.LinkedBy
+				}
+				if cs.Channels[i].MM != nil && cp.Gen <= cs.Channels[i].MM.Gen {
+					cp.Gen = cs.Channels[i].MM.Gen + 1
+				}
+				cs.Channels[i].MM = &cp
+				if newTokRec != nil {
+					if sealedCh, serr := store.Seal(s.o.TokenKey, mmTokenAADForChannel(cluster, cs.Channels[i].ID), []byte(tokIn)); serr == nil {
+						cs.Channels[i].MMToken = &tokenRecord{V: mmTokenVersion, Sealed: sealedCh, At: newTokRec.At, By: newTokRec.By}
+					} else {
+						tr := *newTokRec
+						cs.Channels[i].MMToken = &tr
+					}
+				}
+				return nil
+			}
+		}
+		cp := savedCfg
+		var trPtr *tokenRecord
+		if newTokRec != nil {
+			tr := *newTokRec
+			trPtr = &tr
+		}
+		cs.Channels = append(cs.Channels, ChannelRecord{ID: ChannelMattermost, Name: "Mattermost-compatible", Type: ChannelMattermost, Enabled: true, MM: &cp, MMToken: trPtr})
+		return nil
+	})
 	s.Kick()
 	return nil
 }
@@ -423,6 +483,26 @@ func (s *Service) UnlinkMattermost(ctx context.Context, cluster string) error {
 	}); err != nil {
 		return err
 	}
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+		if !cs.Initialized {
+			return errKeep
+		}
+		changed := false
+		for i := range cs.Channels {
+			if cs.Channels[i].Type == ChannelMattermost && cs.Channels[i].MM != nil && cs.Channels[i].MM.ChannelID != "" {
+				cs.Channels[i].MM.ChannelID = ""
+				cs.Channels[i].MM.ChannelName = ""
+				cs.Channels[i].MM.LinkedAt = time.Time{}
+				cs.Channels[i].MM.LinkedBy = ""
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			return errKeep
+		}
+		return nil
+	})
 	s.forgetMM(ctx, cluster)
 	s.Kick()
 	return nil
@@ -458,6 +538,19 @@ func (s *Service) ClearMattermost(ctx context.Context, cluster string) error {
 			return err
 		}
 	}
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+		if !cs.Initialized {
+			return errKeep
+		}
+		before := len(cs.Channels)
+		cs.Channels = slices.DeleteFunc(cs.Channels, func(c ChannelRecord) bool {
+			return c.ID == ChannelMattermost || c.Type == ChannelMattermost
+		})
+		if len(cs.Channels) == before {
+			return errKeep
+		}
+		return nil
+	})
 	s.forgetMM(ctx, cluster)
 	s.Kick()
 	return nil
@@ -648,12 +741,17 @@ func (s *Service) MMBotNames(ctx context.Context) []string {
 	}
 	seen := map[string]struct{}{}
 	for _, c := range s.clusters() {
-		_, tok, _, err := s.mmConfigFromData(snap.Data, c.ID)
-		if err != nil || tok == "" {
+		chs, cerr := s.channelsFromData(snap.Data, c.ID)
+		if cerr != nil {
 			continue
 		}
-		if bs, berr := decode[mmBotState](snap.Data, mmBotKey(tokenHash(tok))); berr == nil && bs.BotName != "" {
-			seen[bs.BotName] = struct{}{}
+		for _, ch := range chs {
+			if ch.rec.Type != ChannelMattermost || ch.tokErr != nil || ch.tok == "" {
+				continue
+			}
+			if bs, berr := decode[mmBotState](snap.Data, mmBotKey(tokenHash(ch.tok))); berr == nil && bs.BotName != "" {
+				seen[bs.BotName] = struct{}{}
+			}
 		}
 	}
 	out := make([]string, 0, len(seen))

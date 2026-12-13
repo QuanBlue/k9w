@@ -320,51 +320,38 @@ func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger,
 	if len(clusterIDs) == 0 {
 		return
 	}
-	snap, err := s.loadSnap(ctx)
-	if err != nil {
-		s.log.Warn("alerts: cannot read link codes for Mattermost-compatible channel", "err", err)
-		return
+	chanName := ""
+	if ch, cerr := c.getChannel(ctx, post.ChannelID); cerr == nil {
+		chanName = clipRunes(ch.title(), 128)
 	}
-	links := map[string]Link{}
+	by := clipRunes(resolveSender(), 64)
+	if by == "" {
+		by = clipRunes(post.UserID, 64)
+	}
 	for _, cid := range clusterIDs {
 		if s.mmChannelFromFile(cid) {
-			continue
+			// Still check non-primary MM channels if any exist on this cluster.
 		}
-		l, lerr := decode[Link](snap.Data, clusterKey(cid, keyLink))
-		if lerr != nil {
-			continue
-		}
-		links[cid] = l
-		if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
-			continue
-		}
-		ok, uerr := s.useMMCode(ctx, cid, code, false)
+		matchedChID, prevChan, ok, uerr := s.claimMMLinkCode(ctx, cid, code, post.ChannelID, chanName, by, false)
 		if uerr != nil {
 			s.log.Warn("alerts: cannot claim link code for Mattermost-compatible channel", "cluster", cid, "err", uerr)
 			return
 		}
 		if ok {
-			chanName := ""
-			if ch, cerr := c.getChannel(ctx, post.ChannelID); cerr == nil {
-				chanName = clipRunes(ch.title(), 128)
-			}
-			by := clipRunes(resolveSender(), 64)
-			if by == "" {
-				by = clipRunes(post.UserID, 64)
-			}
-			var prevChan string
-			if merr := mutate(ctx, s.o.Backend, clusterKey(cid, keyMM), func(cfg *mmConfig) error {
-				prevChan = cfg.ChannelID
-				cfg.ChannelID = post.ChannelID
-				cfg.ChannelName = chanName
-				cfg.LinkedAt = s.now().UTC()
-				cfg.LinkedBy = by
-				cfg.At = s.now().UTC()
-				cfg.By = by
-				return nil
-			}); merr != nil {
-				s.log.Warn("alerts: cannot save linked Mattermost-compatible channel", "cluster", cid, "err", merr)
-				return
+			if matchedChID == ChannelMattermost {
+				// Keep legacy keyMM in sync when present.
+				_ = mutate(ctx, s.o.Backend, clusterKey(cid, keyMM), func(cfg *mmConfig) error {
+					if cfg.APIURL == "" && cfg.ChannelID == "" {
+						return errKeep
+					}
+					cfg.ChannelID = post.ChannelID
+					cfg.ChannelName = chanName
+					cfg.LinkedAt = s.now().UTC()
+					cfg.LinkedBy = by
+					cfg.At = s.now().UTC()
+					cfg.By = by
+					return nil
+				})
 			}
 			if prevChan != "" && prevChan != post.ChannelID {
 				s.forgetMM(ctx, cid)
@@ -372,7 +359,7 @@ func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger,
 			s.o.Audit.Record(audit.Event{
 				Time: s.now(), User: "mattermost", Action: audit.TelegramLink, Resource: "alerts",
 				Name: auditName(chanName), Outcome: audit.Success,
-				Detail: fmt.Sprintf("channel=mattermost cluster=%s mm_channel=%s mm_user=%s", cid, post.ChannelID, post.UserID),
+				Detail: fmt.Sprintf("channel=mattermost channelId=%s cluster=%s mm_channel=%s mm_user=%s", matchedChID, cid, post.ChannelID, post.UserID),
 			})
 			replyRoot := post.ID
 			if post.RootID != "" {
@@ -386,10 +373,7 @@ func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger,
 	}
 	// No cluster matched: count wrong attempt against every active pending code.
 	for _, cid := range clusterIDs {
-		l, ok := links[cid]
-		if ok && l.CodeHash != "" && s.now().Before(l.CodeExpires) {
-			_, _ = s.useMMCode(ctx, cid, code, true)
-		}
+		_, _, _, _ = s.claimMMLinkCode(ctx, cid, code, post.ChannelID, chanName, by, true)
 	}
 	// Wrong/expired code stays completely silent in unconfigured channels;
 	// only an already-configured channel gets the invalid-code hint.
@@ -421,9 +405,13 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	}
 	var activeClusters []string
 	for _, cid := range linkedClusters {
-		cfg, _, _, _, cfgErr := s.mmEffectiveConfig(snap.Data, cid)
-		if cfgErr == nil && cfg.ChannelID != "" && cfg.ChannelID == post.ChannelID {
-			activeClusters = append(activeClusters, cid)
+		if chs, cerr := s.channelsFromData(snap.Data, cid); cerr == nil {
+			for _, ch := range chs {
+				if ch.rec.Type == ChannelMattermost && ch.mmCfgErr == "" && ch.mmCfg.ChannelID != "" && ch.mmCfg.ChannelID == post.ChannelID {
+					activeClusters = append(activeClusters, cid)
+					break
+				}
+			}
 		}
 	}
 	if len(activeClusters) == 0 {

@@ -89,6 +89,37 @@ describe("cluster rows", () => {
       "cl-bad",
       "cl-warnc",
     ]);
+
+    // Multi-channel summaries take precedence when `channels` array is present.
+    expect(alertCell({ ...base, channels: [] })).toBe("on (no channels)");
+    expect(alertCell({ ...base, channels: [{ id: "tg-1", type: "telegram", enabled: false, ready: false }] })).toBe("on (channels off)");
+    expect(
+      alertCell({
+        ...base,
+        channels: [
+          { id: "tg-1", type: "telegram", enabled: true, ready: true },
+          { id: "tg-2", type: "telegram", enabled: true, ready: true },
+        ],
+      }),
+    ).toBe("on · 2 tg");
+    expect(
+      alertCell({
+        ...base,
+        channels: [
+          { id: "tg-1", type: "telegram", enabled: true, ready: true },
+          { id: "mm-1", type: "mattermost", enabled: true, ready: true, botName: "bot_k9w", state: "ok" },
+        ],
+      }),
+    ).toBe("on · tg+mm @bot_k9w");
+    expect(
+      alertCell({
+        ...base,
+        channels: [
+          { id: "tg-1", type: "telegram", enabled: true, ready: false, lastError: "bad tok" },
+          { id: "mm-1", type: "mattermost", enabled: true, ready: false, state: "unauthorized" },
+        ],
+      }),
+    ).toBe("err");
   });
 
   it("says all for a cluster without groups, and colours the status", () => {

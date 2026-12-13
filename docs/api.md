@@ -2638,17 +2638,18 @@ Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edit
 | `GET /api/admin/clusters/{id}/alerts` | super-admin or cluster-admin of `{id}` | the cluster view below (`404 unknown_cluster` when `{id}` does not exist) |
 | `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
 | `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `delivery`, `chat`, `privateSecrets`, `secretsInChat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
-| `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
-| `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…"}`; checks the candidate token via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
-| `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | clears the console token of `{id}`; the view. `409 token_from_file` |
-| `POST /api/admin/clusters/{id}/alerts/link-code` | super-admin, CSRF, step-up | optional `?channel=telegram\|mattermost`; `{"code":"…","expires":"…"}`, shown once (may be claimed via Telegram `/link <code>` or Mattermost-compatible `@<bot> link <code>`). `409 config_from_file` if that channel's target comes from `--alerts-config` |
-| `DELETE /api/admin/clusters/{id}/alerts/link` | super-admin, CSRF, step-up | optional `?channel=telegram\|mattermost` (default `telegram`); `204` (unlinking Mattermost clears only the channel, keeping URLs/token for DM-only mode). `409 config_from_file` |
-| `PUT /api/admin/clusters/{id}/alerts/mattermost` | super-admin, CSRF, step-up | body `{"apiUrl":"https://…","wsUrl":"wss://…","channelId":"26-char-id","token":"…"}` (`wsUrl` and `channelId` optional; empty `channelId` runs in DM-only mode; empty `token` keeps the stored or file token); the view. `400 invalid_mattermost`, `409 config_from_file`, `409 token_from_file`, `501 token_unavailable` |
-| `POST /api/admin/clusters/{id}/alerts/mattermost/test` | super-admin, CSRF | body `{"apiUrl":"…","wsUrl":"…","channelId":"…","token":"…"}` (empty fields fall back to saved/file config); checks `GET /api/v4/users/me` and, when `channelId` is set, `GET /api/v4/channels/{id}` without posting. Returns `{"ok":true,"botName":"…","channelName":"…","ms":…}` (`channelName` omitted in DM-only mode) or `{"ok":false,"botName":"…","error":"…"}`; `400 invalid_mattermost`, `429 rate_limited` |
-| `DELETE /api/admin/clusters/{id}/alerts/mattermost` | super-admin, CSRF, step-up | clears the Mattermost-compatible configuration and console token of `{id}` (leaves Telegram intact); the view. `409 config_from_file` |
-| `POST /api/admin/clusters/{id}/alerts/test` | scoped admin, CSRF | sends a test message to every configured channel allowed by `settings.delivery` (empty `delivery` sends to every configured channel); `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
+| `PUT /api/admin/clusters/{id}/alerts/channels` | super-admin, CSRF, step-up | body `{"channels":[{"id":"…","name":"…","type":"telegram\|mattermost","enabled":true,"token":"…","clearToken":false,"apiUrl":"…","wsUrl":"…","channelId":"…"}]}` (max 16 channels; `id` empty on new rows; `token` empty keeps stored/file token; clears legacy `settings.delivery` restriction); the view. `400 invalid_settings`, `409 config_from_file`, `409 token_from_file`, `501 token_unavailable` |
+| `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | legacy single-channel: body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
+| `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…","channelId":"…"}`; checks the candidate token (or channel `channelId`'s stored/file token when `token` is empty) via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
+| `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | legacy single-channel: clears the console token of `{id}`; the view. `409 token_from_file` |
+| `POST /api/admin/clusters/{id}/alerts/link-code` | super-admin, CSRF, step-up | optional `?channelId=<id>` or `?channel=telegram\|mattermost`; `{"code":"…","expires":"…"}`, shown once (may be claimed via Telegram `/link <code>` or Mattermost-compatible `@<bot> link <code>`). `409 config_from_file` if that channel's target comes from `--alerts-config` |
+| `DELETE /api/admin/clusters/{id}/alerts/link` | super-admin, CSRF, step-up | optional `?channelId=<id>` or `?channel=telegram\|mattermost` (default `telegram`); `204` (unlinking Mattermost clears only the channel, keeping URLs/token for DM-only mode). `409 config_from_file` |
+| `PUT /api/admin/clusters/{id}/alerts/mattermost` | super-admin, CSRF, step-up | legacy single-channel: body `{"apiUrl":"https://…","wsUrl":"wss://…","channelId":"26-char-id","token":"…"}` (`wsUrl` and `channelId` optional; empty `channelId` runs in DM-only mode; empty `token` keeps the stored or file token); the view. `400 invalid_mattermost`, `409 config_from_file`, `409 token_from_file`, `501 token_unavailable` |
+| `POST /api/admin/clusters/{id}/alerts/mattermost/test` | super-admin, CSRF | body `{"apiUrl":"…","wsUrl":"…","channelId":"…","token":"…","alertChannelId":"…"}` (empty fields fall back to saved/file config for `alertChannelId` or the primary Mattermost-compatible channel); checks `GET /api/v4/users/me` and, when `channelId` is set, `GET /api/v4/channels/{id}` without posting. Returns `{"ok":true,"botName":"…","channelName":"…","ms":…}` (`channelName` omitted in DM-only mode) or `{"ok":false,"botName":"…","error":"…"}`; `400 invalid_mattermost`, `429 rate_limited` |
+| `DELETE /api/admin/clusters/{id}/alerts/mattermost` | super-admin, CSRF, step-up | legacy single-channel: clears the Mattermost-compatible configuration and console token of `{id}` (leaves Telegram intact); the view. `409 config_from_file` |
+| `POST /api/admin/clusters/{id}/alerts/test` | scoped admin, CSRF | optional body `{"channelId":"…"}` (empty `{}` sends a test message to every enabled configured channel); `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
 
-While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`); setting it back to the default value drops the stored switch, so the deployment decides again. The right-sizing switch of a cluster and the live settings (`PUT /api/admin/settings`) work the same way. Each cluster's console bot token is sealed with AES-256-GCM bound to that cluster id and is never returned in an answer. Audit lines (`alert_switch`, `alert_token`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and never carry the token.
+While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, `channels`, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`); setting it back to the default value drops the stored switch, so the deployment decides again. Each cluster's console bot tokens and Mattermost-compatible bot tokens are sealed with AES-256-GCM bound to that cluster id and are never returned in an answer. Audit lines (`alert_switch`, `alert_token`, `alert_channels`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and (for channel-scoped actions) `channel=<channelId>`, and never carry tokens.
 
 Overview (`GET /api/admin/alerts`):
 
@@ -2659,7 +2660,9 @@ Overview (`GET /api/admin/alerts`):
               "delivery":"telegram",
               "tokenSet":true,"tokenSource":"web","linked":true,"chatTitle":"Ops",
               "botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":"",
-              "mmConfigured":false,"mmState":"off","mmBotName":"","open":2}]}
+              "mmConfigured":false,"mmState":"off","mmBotName":"","open":2,
+              "channels":[{"id":"ch-1","name":"Ops TG","type":"telegram","enabled":true,
+                           "ready":true,"botName":"k9w_bot","state":"ok","lastError":""}]}]}
 ```
 
 Cluster view (`GET /api/admin/clusters/{id}/alerts`):
@@ -2674,16 +2677,28 @@ Cluster view (`GET /api/admin/clusters/{id}/alerts`):
                "channelId":"…","channelName":"Ops Alerts","linkedAt":"…","botName":"k9w_mm_bot",
                "state":"ok|error|unauthorized|forbidden|suspended|off",
                "lastConnect":"…","lastError":"…","lastErrorAt":"…","suspendedUntil":"…"},
+ "channels":[{"id":"ch-tg-1","name":"Ops TG","type":"telegram","enabled":true,
+              "source":"file|web","storable":true,"tokenSet":true,"tokenSource":"file|web",
+              "linked":true,"linkSource":"file|web","chatTitle":"Ops","linkedAt":"…",
+              "codeExpires":"…","botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":""},
+             {"id":"ch-mm-1","name":"Ops MM","type":"mattermost","enabled":true,
+              "source":"file|web","storable":true,"configured":true,"configSource":"file|web",
+              "channelSource":"file|web","apiUrl":"https://chat.example.com",
+              "wsUrl":"wss://chat.example.com/api/v4/websocket","channelId":"…",
+              "channelName":"Ops Alerts","linkedAt":"…","botName":"k9w_mm_bot",
+              "state":"ok|error|unauthorized|forbidden|suspended|off",
+              "lastConnect":"…","lastError":"…","lastErrorAt":"…","suspendedUntil":"…"}],
  "status":{"replica":"…","botName":"…","lastPoll":"…","lastError":"…","lastErrorAt":"…",
            "ruleErrors":{"certexpiry":"…"}},
  "deliveries":[{"id":"…","at":"…","kind":"crashloop","state":"firing","count":2,
-                "items":["web/api-1: …"],"result":"sent","error":""}],
+                "items":["web/api-1: …"],"result":"sent","error":"",
+                "channelId":"ch-tg-1","channelName":"Ops TG","channelType":"telegram"}],
  "open":2,"ai":true,"models":["provider/model"],"publicURL":"https://…/",
  "limits":{"questionsPerHour":20,"questionsPerUserPerMinute":5},
  "settings":{…}}
 ```
 
-`canManageBot` is `true` for `k9w:super-admin` and `false` for a cluster admin (`codeExpires` is omitted when `canManageBot` is `false`). `state` is `firing`, `repeat`, `resolved` or `test`; `result` is `sent`, `failed` or `held` (the hourly limit). `deliveries` is newest first, at most 50.
+`channels` lists every configured channel for the cluster (multiple channels of the same type are supported; existing single-channel / `"both"` deployments and stored configurations automatically appear as 1 or 2 entries without manual migration). Top-level `tokenSet`, `linked`, `mattermost`, and `delivery` remain populated from the primary Telegram and Mattermost-compatible channels for backward compatibility with older scripts and callers. `canManageBot` is `true` for `k9w:super-admin` and `false` for a cluster admin (`codeExpires` is omitted from both top-level and `channels[]` when `canManageBot` is `false`). `state` is `firing`, `repeat`, `resolved` or `test`; `result` is `sent`, `failed` or `held` (the hourly limit); `channelId`, `channelName`, and `channelType` identify the target channel on multi-channel deliveries. `deliveries` is newest first, at most 50.
 
 Settings:
 
@@ -2697,7 +2712,7 @@ Settings:
  "identity":{"role":"viewer","namespaces":[]},"model":""}
 ```
 
-Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. `delivery` defaults to `""` (empty: send alerts automatically to every channel configured for the cluster); an explicit `telegram`, `mattermost` or `both` restricts or fixes delivery and is `k9w:super-admin` only. `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed. `secretsInChat` (also super-admin only, default `false`) needs `privateSecrets`: the Telegram bot then sends the values in the private chat and deletes the message after a minute; the Mattermost-compatible channel ignores `secretsInChat` and always sends a one-time link.
+Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. Every alert is delivered to every enabled channel in `channels`; legacy `delivery` (superseded by per-channel `enabled` flags in `PUT .../alerts/channels`) remains accepted for backward compatibility (`""` or `"both"` enables configured channels; `"telegram"` or `"mattermost"` maps when no explicit `channels` list has replaced it). `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed. `secretsInChat` (also super-admin only, default `false`) needs `privateSecrets`: the Telegram bot then sends the values in the private chat and deletes the message after a minute; the Mattermost-compatible channel ignores `secretsInChat` and always sends a one-time link.
 
 ### Chat pairing and one-time Secret links
 

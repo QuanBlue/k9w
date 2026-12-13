@@ -47,6 +47,49 @@ func (s *Service) Notify(cluster string, e Event) {
 	}
 }
 
+func (s *Service) hasAnyAlertTarget(data map[string][]byte, cluster string) bool {
+	chs, err := s.channelsFromData(data, cluster)
+	if err != nil {
+		return false
+	}
+	for _, ch := range chs {
+		switch ch.rec.Type {
+		case ChannelTelegram:
+			if ch.link.ChatID != 0 {
+				return true
+			}
+		case ChannelMattermost:
+			if ch.mmAlertReady() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Service) hasEnabledAlertTarget(data map[string][]byte, cluster string, st Settings) bool {
+	chs, err := s.channelsFromData(data, cluster)
+	if err != nil {
+		return false
+	}
+	for _, ch := range chs {
+		if !ch.isEnabledForDelivery(st) {
+			continue
+		}
+		switch ch.rec.Type {
+		case ChannelTelegram:
+			if ch.link.ChatID != 0 {
+				return true
+			}
+		case ChannelMattermost:
+			if ch.mmAlertReady() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // collectEvents writes what Notify took into each cluster's runtime inbox,
 // where the leader replica reads and sends it.
 func (s *Service) collectEvents(ctx context.Context) {
@@ -56,11 +99,8 @@ func (s *Service) collectEvents(ctx context.Context) {
 			return
 		case ce := <-s.events:
 			snap, err := s.loadSnap(ctx)
-			if err == nil {
-				l, _, _ := s.tgEffectiveLink(snap.Data, ce.cluster)
-				if l.ChatID == 0 && !s.mmAlertReadyFromData(snap.Data, ce.cluster) {
-					continue // nobody to tell
-				}
+			if err == nil && !s.hasAnyAlertTarget(snap.Data, ce.cluster) {
+				continue // nobody to tell
 			}
 			err = mutate(ctx, s.o.Backend, clusterKey(ce.cluster, keyRuntime), func(rt *runtime) error {
 				rt.Inbox = append(rt.Inbox, ce.event)
@@ -94,11 +134,7 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 			s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", err)
 		} else {
 			st, serr := s.settingsFromData(snap.Data, cluster)
-			link, _, lerr := s.tgEffectiveLink(snap.Data, cluster)
-			wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
-			wantMM := st.Delivery == "" || st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
-			hasTarget := (wantTG && lerr == nil && link.ChatID != 0) || (wantMM && s.mmAlertReadyFromData(snap.Data, cluster))
-			if serr == nil && hasTarget {
+			if serr == nil && s.hasEnabledAlertTarget(snap.Data, cluster, st) {
 				vols := s.volumesFor(cluster)
 				// The kubelets are polled only while the volume rule needs it.
 				want := st.Rules[KindPVCUsage].Enabled && vols != nil
@@ -113,7 +149,7 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 					checked = now
 					s.check(ctx, cluster, st)
 				}
-				s.flush(ctx, cluster, st, link.ChatID)
+				s.flush(ctx, cluster, st, 0)
 			} else if serr != nil {
 				s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", serr)
 			}
@@ -371,9 +407,18 @@ func (m message) delivery(result, problem string) Delivery {
 	return Delivery{ID: m.id, Kind: m.kind, State: m.state, Count: len(m.lines), Items: slices.Clone(items), Path: alertPath(m.kind, m.items), Result: result, Error: problem}
 }
 
+func (m message) deliveryFor(chID, chName, chType, result, problem string) Delivery {
+	d := m.delivery(result, problem)
+	d.ChannelID = chID
+	d.ChannelName = chName
+	d.ChannelType = chType
+	return d
+}
+
 // flush takes the events other replicas left for cluster, then sends what is
-// due within cluster's hourly limit.
-func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat int64) {
+// due within cluster's hourly limit across every enabled alert channel.
+// fallbackChat is used only by internal unit tests that invoke flush directly without linking.
+func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallbackChat int64) {
 	var due []message
 	rk := clusterKey(cluster, keyRuntime)
 	err := mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
@@ -404,22 +449,65 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 	if len(due) == 0 {
 		return
 	}
-	wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
-	wantMM := st.Delivery == "" || st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		s.log.Warn("alerts: cannot read channels for delivery", "cluster", cluster, "err", err)
+		return
+	}
+	chs, err := s.channelsFromData(snap.Data, cluster)
+	if err != nil {
+		s.log.Warn("alerts: cannot read channels for delivery", "cluster", cluster, "err", err)
+		return
+	}
 
 	type deliveryTarget struct {
+		id     string
+		name   string
 		m      messenger
 		chatID string
 	}
 	var targets []deliveryTarget
-	if wantTG && chat != 0 {
-		if c, cerr := s.clientCtx(ctx, cluster); cerr == nil {
-			targets = append(targets, deliveryTarget{m: s.tgMessenger(c), chatID: formatTGID(chat)})
+	hasTGTarget := false
+	for _, ch := range chs {
+		if !ch.isEnabledForDelivery(st) {
+			continue
+		}
+		switch ch.rec.Type {
+		case ChannelTelegram:
+			if ch.link.ChatID == 0 || ch.tokErr != nil {
+				continue
+			}
+			if c, cerr := newClient(s.o.APIBase, ch.tok, s.o.HTTPClient); cerr == nil {
+				hasTGTarget = true
+				targets = append(targets, deliveryTarget{
+					id:     ch.rec.ID,
+					name:   ch.displayName(),
+					m:      s.tgMessenger(c),
+					chatID: formatTGID(ch.link.ChatID),
+				})
+			}
+		case ChannelMattermost:
+			if !ch.mmAlertReady() {
+				continue
+			}
+			if mc, _, botID, merr := s.mmClientForChannel(snap.Data, ch); merr == nil {
+				targets = append(targets, deliveryTarget{
+					id:     ch.rec.ID,
+					name:   ch.displayName(),
+					m:      &mmMessenger{c: mc, botUserID: botID, editInterval: s.mmEditInterval()},
+					chatID: ch.mmCfg.ChannelID,
+				})
+			}
 		}
 	}
-	if wantMM {
-		if mm, mcfg, merr := s.mmMessengerCtx(ctx, cluster); merr == nil && mcfg.ChannelID != "" {
-			targets = append(targets, deliveryTarget{m: mm, chatID: mcfg.ChannelID})
+	if !hasTGTarget && fallbackChat != 0 && deliveryAllowsChannel(st.Delivery, ChannelTelegram) {
+		if c, cerr := s.clientCtx(ctx, cluster); cerr == nil {
+			targets = append(targets, deliveryTarget{
+				id:     ChannelTelegram,
+				name:   "Telegram",
+				m:      s.tgMessenger(c),
+				chatID: formatTGID(fallbackChat),
+			})
 		}
 	}
 	if len(targets) == 0 {
@@ -433,9 +521,13 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		if u := s.pageFor(cluster, alertPath(m.kind, m.items)); u != "" {
 			buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 		}
+		type chAttempt struct {
+			tgt deliveryTarget
+			err error
+		}
 		var (
 			anySent   bool
-			firstErr  error
+			attempts  []chAttempt
 			mmPostIDs []string
 		)
 		htmlBody := m.html()
@@ -444,14 +536,12 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 			if ctx.Err() != nil {
 				return
 			}
+			attempts = append(attempts, chAttempt{tgt: tgt, err: sendErr})
 			if sendErr != nil {
-				if firstErr == nil {
-					firstErr = sendErr
-				}
 				if tgt.m.Kind() == ChannelTelegram {
-					s.log.Warn("alerts: cannot send to Telegram", "cluster", cluster, "err", sendErr)
+					s.log.Warn("alerts: cannot send to Telegram", "cluster", cluster, "channelId", tgt.id, "channel", tgt.name, "err", sendErr)
 				} else {
-					s.log.Warn("alerts: cannot send to Mattermost", "cluster", cluster, "err", sendErr)
+					s.log.Warn("alerts: cannot send to Mattermost", "cluster", cluster, "channelId", tgt.id, "channel", tgt.name, "err", sendErr)
 				}
 				continue
 			}
@@ -462,18 +552,36 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		}
 		serr := mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
 			if !anySent {
-				// The same failure at every tick is one line of the log.
-				if n := len(rt.Deliveries); n > 0 && rt.Deliveries[n-1].Result == "failed" && rt.Deliveries[n-1].Error == firstErr.Error() {
+				logged := false
+				for _, att := range attempts {
+					errMsg := att.err.Error()
+					// The same failure on the same channel at every tick is one line of the log.
+					dup := false
+					for i := len(rt.Deliveries) - 1; i >= 0; i-- {
+						prev := rt.Deliveries[i]
+						if prev.ChannelID == att.tgt.id {
+							dup = prev.Result == "failed" && prev.Error == errMsg
+							break
+						}
+					}
+					if !dup {
+						s.logDelivery(rt, m.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "failed", errMsg))
+						logged = true
+					}
+				}
+				if !logged {
 					return errKeep
 				}
-				s.logDelivery(rt, m.delivery("failed", firstErr.Error()))
 				return nil
 			}
 			now := s.now()
 			rt.Sent = append(rt.Sent, now)
-			s.logDelivery(rt, m.delivery("sent", ""))
-			if firstErr != nil {
-				s.logDelivery(rt, m.delivery("failed", firstErr.Error()))
+			for _, att := range attempts {
+				if att.err != nil {
+					s.logDelivery(rt, m.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "failed", att.err.Error()))
+				} else {
+					s.logDelivery(rt, m.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "sent", ""))
+				}
 			}
 			for _, pid := range mmPostIDs {
 				items := m.lines

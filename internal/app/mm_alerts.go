@@ -74,7 +74,13 @@ func (s *alertsAPI) testMattermost(w http.ResponseWriter, r *http.Request, sess 
 	if s.alerts == nil {
 		return errAlertsOff
 	}
-	var in alerts.MMConfigInput
+	var in struct {
+		APIURL         string `json:"apiUrl"`
+		WSURL          string `json:"wsUrl,omitempty"`
+		ChannelID      string `json:"channelId,omitempty"`
+		Token          string `json:"token,omitempty"`
+		AlertChannelID string `json:"alertChannelId,omitempty"`
+	}
 	if !decodeAlertBody(r, &in) {
 		return settingsErr(http.StatusBadRequest, "invalid_mattermost", "the request is not a valid Mattermost-compatible configuration")
 	}
@@ -83,7 +89,12 @@ func (s *alertsAPI) testMattermost(w http.ResponseWriter, r *http.Request, sess 
 			return settingsErr(http.StatusTooManyRequests, "rate_limited", "too many connection tests; wait a minute")
 		}
 	}
-	res, err := s.alerts.TestMattermost(r.Context(), id, in)
+	res, err := s.alerts.TestMattermostFor(r.Context(), id, in.AlertChannelID, alerts.MMConfigInput{
+		APIURL:    in.APIURL,
+		WSURL:     in.WSURL,
+		ChannelID: in.ChannelID,
+		Token:     in.Token,
+	})
 	if err != nil {
 		return s.mmError(err)
 	}

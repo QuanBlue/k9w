@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // The incoming side: long polling (one poller per unique bot token), the /link
@@ -297,32 +298,60 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		s.log.Warn("alerts: cannot read the linked groups", "err", err)
 		return
 	}
-	links := map[string]Link{}
 	var linkedClusters []string
+	var migrateTargets []string
 	for _, cid := range clusterIDs {
-		l, linkSrc, lerr := s.tgEffectiveLink(snap.Data, cid)
+		chs, lerr := s.channelsFromData(snap.Data, cid)
 		if lerr != nil {
 			s.log.Warn("alerts: cannot read the linked group", "cluster", cid, "err", lerr)
 			continue
 		}
-		links[cid] = l
-		if l.ChatID != 0 && m.Chat.ID == l.ChatID {
-			if linkSrc == SourceFile && m.Chat.Title != "" {
-				s.rememberTGChatTitle(m.Chat.ID, m.Chat.Title)
+		for _, ch := range chs {
+			if ch.rec.Type != ChannelTelegram {
+				continue
 			}
-			linkedClusters = append(linkedClusters, cid)
+			if ch.link.ChatID != 0 && m.Chat.ID == ch.link.ChatID {
+				if ch.linkSrc == SourceFile {
+					if m.Chat.Title != "" {
+						s.rememberTGChatTitle(m.Chat.ID, m.Chat.Title)
+					}
+				} else {
+					migrateTargets = append(migrateTargets, cid)
+				}
+				if !slices.Contains(linkedClusters, cid) {
+					linkedClusters = append(linkedClusters, cid)
+				}
+			}
 		}
 	}
 	if m.MigrateToChatID != 0 {
-		// The group became a supergroup: update every console-linked cluster.
-		for _, cid := range linkedClusters {
-			if s.tgLinkFromFile(cid) {
-				continue
-			}
-			_ = mutate(ctx, s.o.Backend, clusterKey(cid, keyLink), func(l *Link) error {
-				l.ChatID = m.MigrateToChatID
-				return nil
+		// The group became a supergroup: update every console-linked cluster channel.
+		for _, cid := range migrateTargets {
+			_ = s.mutateChannels(ctx, cid, func(cur []ChannelRecord) ([]ChannelRecord, error) {
+				changed := false
+				for i := range cur {
+					if cur[i].Type == ChannelTelegram && cur[i].Link != nil && cur[i].Link.ChatID == m.Chat.ID {
+						if cur[i].ID == ChannelTelegram && s.tgLinkFromFile(cid) {
+							continue
+						}
+						cur[i].Link.ChatID = m.MigrateToChatID
+						changed = true
+					}
+				}
+				if !changed {
+					return nil, errKeep
+				}
+				return cur, nil
 			})
+			if !s.tgLinkFromFile(cid) {
+				_ = mutate(ctx, s.o.Backend, clusterKey(cid, keyLink), func(l *Link) error {
+					if l.ChatID != m.Chat.ID {
+						return errKeep
+					}
+					l.ChatID = m.MigrateToChatID
+					return nil
+				})
+			}
 		}
 		return
 	}
@@ -355,28 +384,21 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		return
 	}
 	if isCmd && cmd == "/link" && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") && rest != "" {
-		// First check if the code matches any cluster sharing this bot token.
+		// First check if the code matches any cluster channel sharing this bot token.
 		for _, cid := range clusterIDs {
-			if s.tgLinkFromFile(cid) {
-				continue
-			}
-			l := links[cid]
-			if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
-				continue
-			}
-			ok, uerr := s.useCode(ctx, cid, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), false)
+			matchedChID, prevChatID, ok, uerr := s.claimTGLinkCode(ctx, cid, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), false)
 			if uerr != nil {
 				s.log.Warn("alerts: cannot link the group", "cluster", cid, "err", uerr)
 				return
 			}
 			if ok {
-				if l.ChatID != 0 && l.ChatID != m.Chat.ID {
+				if prevChatID != 0 && prevChatID != m.Chat.ID {
 					s.forget(ctx, cid)
 				}
 				s.o.Audit.Record(audit.Event{
 					Time: s.now(), User: "telegram", Action: audit.TelegramLink, Resource: "alerts",
 					Name: auditName(m.Chat.Title), Outcome: audit.Success,
-					Detail: fmt.Sprintf("cluster=%s group=%d tg_user=%d", cid, m.Chat.ID, m.From.ID),
+					Detail: fmt.Sprintf("cluster=%s channelId=%s group=%d tg_user=%d", cid, matchedChID, m.Chat.ID, m.From.ID),
 				})
 				info := s.clusterInfo(cid)
 				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName))
@@ -385,13 +407,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		}
 		// No cluster matched: count a wrong attempt against every active pending code.
 		for _, cid := range clusterIDs {
-			if s.tgLinkFromFile(cid) {
-				continue
-			}
-			l := links[cid]
-			if l.CodeHash != "" && s.now().Before(l.CodeExpires) {
-				_, _ = s.useCode(ctx, cid, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), true)
-			}
+			_, _, _, _ = s.claimTGLinkCode(ctx, cid, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), true)
 		}
 		if len(linkedClusters) > 0 {
 			s.replyWithLink(ctx, c, m.Chat.ID, m.MessageID, invalidCodeHTML, pathAdminClusters, "Open k9w Admin")
@@ -539,8 +555,14 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 	}
 	var linkedClusters []string
 	for _, cid := range clusterIDs {
-		if l, _, lerr := s.tgEffectiveLink(snap.Data, cid); lerr == nil && l.ChatID != 0 && cb.Message.Chat.ID == l.ChatID {
-			linkedClusters = append(linkedClusters, cid)
+		if chs, lerr := s.channelsFromData(snap.Data, cid); lerr == nil {
+			for _, ch := range chs {
+				if ch.rec.Type == ChannelTelegram && ch.link.ChatID != 0 && cb.Message.Chat.ID == ch.link.ChatID {
+					if !slices.Contains(linkedClusters, cid) {
+						linkedClusters = append(linkedClusters, cid)
+					}
+				}
+			}
 		}
 	}
 	if len(linkedClusters) == 0 {
@@ -853,18 +875,77 @@ func (s *Service) deliverChunks(ctx context.Context, m messenger, q ask, placeho
 }
 
 func (s *Service) resolveAskMessenger(ctx context.Context, q ask) (messenger, error) {
-	if q.isMM() {
-		m, _, err := s.mmMessengerCtx(ctx, q.cluster)
-		if err == nil {
-			return m, nil
+	if !q.isMM() {
+		if q.botHash == "" {
+			c, err := s.clientCtx(ctx, q.cluster)
+			if err == nil {
+				return s.tgMessenger(c), nil
+			}
+			return q.msg, err
 		}
+		if tok, ok, err := s.readFileToken(q.cluster); ok && err == nil && tokenHash(tok) == q.botHash {
+			c, cerr := newClient(s.o.APIBase, tok, s.o.HTTPClient)
+			if cerr == nil {
+				return s.tgMessenger(c), nil
+			}
+			return q.msg, cerr
+		}
+	}
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
 		return q.msg, err
 	}
-	c, err := s.clientCtx(ctx, q.cluster)
-	if err == nil {
-		return s.tgMessenger(c), nil
+	chs, err := s.channelsFromData(snap.Data, q.cluster)
+	if err != nil {
+		return q.msg, err
 	}
-	return q.msg, err
+	if q.isMM() {
+		var fallback messenger
+		for _, ch := range chs {
+			if ch.rec.Type != ChannelMattermost || !ch.mmBotReady() {
+				continue
+			}
+			mc, th, botID, merr := s.mmClientForChannel(snap.Data, ch)
+			if merr != nil {
+				continue
+			}
+			m := &mmMessenger{c: mc, botUserID: botID, editInterval: s.mmEditInterval()}
+			if q.botHash == "" || th == q.botHash {
+				return m, nil
+			}
+			if fallback == nil {
+				fallback = m
+			}
+		}
+		if fallback != nil {
+			return fallback, nil
+		}
+		if q.msg != nil {
+			return q.msg, ErrNotLinked
+		}
+		return nil, ErrNotLinked
+	}
+	var fallback messenger
+	for _, ch := range chs {
+		if ch.rec.Type != ChannelTelegram || ch.tokErr != nil || ch.tok == "" {
+			continue
+		}
+		c, cerr := newClient(s.o.APIBase, ch.tok, s.o.HTTPClient)
+		if cerr != nil {
+			continue
+		}
+		m := s.tgMessenger(c)
+		if tokenHash(ch.tok) == q.botHash {
+			return m, nil
+		}
+		if fallback == nil {
+			fallback = m
+		}
+	}
+	if fallback != nil {
+		return fallback, nil
+	}
+	return q.msg, errNoToken
 }
 
 func (s *Service) answerOne(ctx context.Context, q ask) {
@@ -925,11 +1006,20 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	if q.isMM() {
 		if q.private {
 			snap, serr := s.loadSnap(ctx)
-			var mtok string
+			botMatched := false
 			if serr == nil {
-				_, mtok, _, serr = s.mmConfigFromData(snap.Data, q.cluster)
+				if chs, cerr := s.channelsFromData(snap.Data, q.cluster); cerr == nil {
+					for _, ch := range chs {
+						if ch.rec.Type == ChannelMattermost && ch.mmBotReady() && tokenHash(ch.tok) == q.botHash {
+							botMatched = true
+							break
+						}
+					}
+				} else {
+					serr = cerr
+				}
 			}
-			if serr != nil || tokenHash(mtok) != q.botHash {
+			if serr != nil || !botMatched {
 				s.log.Warn("alerts: Mattermost-compatible bot token changed while private question waited", "cluster", q.cluster, "err", serr)
 				s.record(q, audit.Denied, nil, "bot_changed")
 				s.deliverError(ctx, m, q, "", formatAskError("This bot is no longer configured for cluster "+q.cluster+".", footer))
@@ -961,9 +1051,18 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 			privAcct = acct
 		} else {
 			snap, cerr := s.loadSnap(ctx)
-			var mcfg mmConfig
+			matched := false
 			if cerr == nil {
-				mcfg, _, _, _, cerr = s.mmEffectiveConfig(snap.Data, q.cluster)
+				if chs, lerr := s.channelsFromData(snap.Data, q.cluster); lerr == nil {
+					for _, ch := range chs {
+						if ch.rec.Type == ChannelMattermost && ch.mmCfg.ChannelID != "" && ch.mmCfg.ChannelID == q.chat {
+							matched = true
+							break
+						}
+					}
+				} else {
+					cerr = lerr
+				}
 			}
 			if cerr != nil {
 				s.log.Warn("alerts: cannot read Mattermost-compatible channel config for queued question", "cluster", q.cluster, "err", cerr)
@@ -971,15 +1070,34 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 				s.deliverError(ctx, m, q, "", formatAskError("Could not read cluster channel configuration. Try again in a moment.", footer))
 				return
 			}
-			if mcfg.ChannelID != q.chat {
+			if !matched {
 				s.record(q, audit.Denied, nil, "unlinked")
 				s.deliverError(ctx, m, q, "", "ℹ️ <b>Channel not linked</b>\n"+mmNotLinkedText)
 				return
 			}
 		}
 	} else if q.private {
-		tok, _, terr := s.token(ctx, q.cluster)
-		if terr != nil || tokenHash(tok) != q.botHash {
+		botMatched := false
+		var terr error
+		if tok, ok, ferr := s.readFileToken(q.cluster); ok && ferr == nil && tokenHash(tok) == q.botHash {
+			botMatched = true
+		} else {
+			var snap store.Snapshot
+			snap, terr = s.loadSnap(ctx)
+			if terr == nil {
+				if chs, cerr := s.channelsFromData(snap.Data, q.cluster); cerr == nil {
+					for _, ch := range chs {
+						if ch.rec.Type == ChannelTelegram && ch.tokErr == nil && ch.tok != "" && tokenHash(ch.tok) == q.botHash {
+							botMatched = true
+							break
+						}
+					}
+				} else {
+					terr = cerr
+				}
+			}
+		}
+		if terr != nil || !botMatched {
 			s.log.Warn("alerts: bot token changed while private question waited", "cluster", q.cluster, "err", terr)
 			s.record(q, audit.Denied, nil, "bot_changed")
 			s.deliverError(ctx, m, q, "", formatAskError("This bot is no longer configured for cluster "+q.cluster+".", footer))
@@ -1011,9 +1129,18 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		privAcct = acct
 	} else {
 		snap, lerr := s.loadSnap(ctx)
-		var link Link
+		matched := false
 		if lerr == nil {
-			link, _, lerr = s.tgEffectiveLink(snap.Data, q.cluster)
+			if chs, cerr := s.channelsFromData(snap.Data, q.cluster); cerr == nil {
+				for _, ch := range chs {
+					if ch.rec.Type == ChannelTelegram && ch.link.ChatID != 0 && formatTGID(ch.link.ChatID) == q.chat {
+						matched = true
+						break
+					}
+				}
+			} else {
+				lerr = cerr
+			}
 		}
 		if lerr != nil {
 			s.log.Warn("alerts: cannot read linked group for queued question", "cluster", q.cluster, "err", lerr)
@@ -1022,7 +1149,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 			return
 		}
 		// The group may have been unlinked while the question waited.
-		if formatTGID(link.ChatID) != q.chat {
+		if !matched {
 			s.record(q, audit.Denied, nil, "unlinked")
 			s.deliverError(ctx, m, q, "", notLinkedHTML)
 			return

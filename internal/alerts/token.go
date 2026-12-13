@@ -139,10 +139,23 @@ func (s *Service) tokenFromFile(cluster string) bool {
 	return ok
 }
 
-// tokenFromData resolves cluster's bot token from a loaded store snapshot.
+// tokenFromData resolves cluster's primary Telegram bot token from a loaded store snapshot.
 func (s *Service) tokenFromData(data map[string][]byte, cluster string) (tok, source string, err error) {
 	if tok, ok, err := s.readFileToken(cluster); ok {
 		return tok, SourceFile, err
+	}
+	if cs, cerr := decode[channelStore](data, clusterKey(cluster, keyChannels)); cerr == nil && cs.Initialized {
+		for _, ch := range cs.Channels {
+			if ch.Type == ChannelTelegram && ch.ID == ChannelTelegram {
+				return s.openChannelTGToken(cluster, ch.ID, ch.Token)
+			}
+		}
+		for _, ch := range cs.Channels {
+			if ch.Type == ChannelTelegram {
+				return s.openChannelTGToken(cluster, ch.ID, ch.Token)
+			}
+		}
+		return "", "", errNoToken
 	}
 	if len(s.o.TokenKey) == 0 {
 		return "", "", errNoToken
@@ -257,12 +270,34 @@ func (s *Service) SetToken(ctx context.Context, cluster, tok, by string) error {
 	if err != nil {
 		return errors.New("alerts: cannot seal the bot token")
 	}
+	rec := tokenRecord{V: tokenVersion, Sealed: sealed, At: s.now().UTC(), By: clipRunes(by, 64)}
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyToken), func(r *tokenRecord) error {
-		*r = tokenRecord{V: tokenVersion, Sealed: sealed, At: s.now().UTC(), By: clipRunes(by, 64)}
+		*r = rec
 		return nil
 	}); err != nil {
 		return err
 	}
+	// If channels list is already initialized, update/insert the legacy "telegram" channel.
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+		if !cs.Initialized {
+			return errKeep
+		}
+		for i := range cs.Channels {
+			if cs.Channels[i].ID == ChannelTelegram || cs.Channels[i].Type == ChannelTelegram {
+				sealedCh, serr := store.Seal(s.o.TokenKey, tokenAADForChannel(cluster, cs.Channels[i].ID), []byte(tok))
+				if serr == nil {
+					cs.Channels[i].Token = &tokenRecord{V: tokenVersion, Sealed: sealedCh, At: rec.At, By: rec.By}
+				} else {
+					cp := rec
+					cs.Channels[i].Token = &cp
+				}
+				return nil
+			}
+		}
+		cp := rec
+		cs.Channels = append([]ChannelRecord{{ID: ChannelTelegram, Name: "Telegram", Type: ChannelTelegram, Enabled: true, Token: &cp}}, cs.Channels...)
+		return nil
+	})
 	s.Kick()
 	return nil
 }
@@ -281,6 +316,25 @@ func (s *Service) ClearToken(ctx context.Context, cluster string) error {
 			return errKeep
 		}
 		*r = tokenRecord{}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+		if !cs.Initialized {
+			return errKeep
+		}
+		changed := false
+		for i := range cs.Channels {
+			if cs.Channels[i].Type == ChannelTelegram && cs.Channels[i].Token != nil {
+				cs.Channels[i].Token = nil
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			return errKeep
+		}
 		return nil
 	}); err != nil {
 		return err

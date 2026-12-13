@@ -1,17 +1,22 @@
 // Unit tests for Mattermost-compatible validation, URL derivation, and state formatting.
 import { describe, expect, it } from "vitest";
 import {
+  CHANNEL_TYPE_OPTIONS,
+  channelDraftToInput,
+  channelsDirty,
+  channelViewsToDrafts,
   deliveryLabel,
   deriveMattermostWsUrl,
-  effectiveChannelType,
   effectiveDelivery,
+  effectiveSavedChannels,
   EMPTY_MATTERMOST,
   firstMattermostError,
   formatMattermostState,
   formatMattermostTestResult,
-  inferredChannelType,
+  newChannelDraft,
   normalizeMattermost,
   validateApiUrl,
+  validateChannelDraft,
   validateChannelId,
   validateMattermostDraft,
   validateMattermostTest,
@@ -21,7 +26,8 @@ import {
 const VALID_CH = "chan000000000000000alerts0";
 
 describe("Mattermost-compatible helpers", () => {
-  it("resolves effective delivery channel and labels", () => {
+  it("exposes only Telegram and Mattermost-compatible channel types, converts legacy views, and tracks dirty drafts", () => {
+    expect(CHANNEL_TYPE_OPTIONS.map((o) => o.value)).toEqual(["telegram", "mattermost"]);
     expect(effectiveDelivery(undefined)).toBe("");
     expect(effectiveDelivery(null)).toBe("");
     expect(effectiveDelivery({})).toBe("");
@@ -34,16 +40,31 @@ describe("Mattermost-compatible helpers", () => {
     expect(deliveryLabel("mattermost")).toBe("Mattermost-compatible");
     expect(deliveryLabel("both")).toBe("Both");
 
-    expect(inferredChannelType({ tokenSet: false, linked: false })).toBe("telegram");
-    expect(inferredChannelType({ tokenSet: true, linked: false })).toBe("telegram");
-    expect(inferredChannelType({ tokenSet: false, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true } })).toBe("mattermost");
-    expect(inferredChannelType({ tokenSet: false, linked: false, mattermost: { ...EMPTY_MATTERMOST, source: "file" } })).toBe("mattermost");
-    expect(inferredChannelType({ tokenSet: true, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true } })).toBe("both");
+    // Legacy single-channel and both fallback when channels[] is omitted:
+    const legacyBoth = effectiveSavedChannels({
+      tokenSet: true,
+      tokenStorable: true,
+      linked: true,
+      chatTitle: "Ops",
+      status: { botName: "k9w_bot" },
+      mattermost: { ...EMPTY_MATTERMOST, configured: true, apiUrl: "https://chat.example.com", storable: true },
+    });
+    expect(legacyBoth.map((c) => c.type)).toEqual(["telegram", "mattermost"]);
+    const drafts = channelViewsToDrafts({ channels: legacyBoth, tokenSet: true, linked: true, tokenStorable: true });
+    expect(channelsDirty(drafts, legacyBoth)).toBe(false);
+    drafts[0]!.name = "Primary TG";
+    expect(channelsDirty(drafts, legacyBoth)).toBe(true);
 
-    expect(effectiveChannelType({ tokenSet: false, linked: false, settings: { delivery: "" } })).toBe("telegram");
-    expect(effectiveChannelType({ tokenSet: false, linked: false, settings: { delivery: "mattermost" } })).toBe("mattermost");
-    expect(effectiveChannelType({ tokenSet: true, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true }, settings: { delivery: "" } })).toBe("both");
-    expect(effectiveChannelType({ tokenSet: true, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true }, settings: { delivery: "telegram" } })).toBe("telegram");
+    const mmDraft = newChannelDraft("mattermost", "k1");
+    mmDraft.apiUrl = "https://chat.example.com";
+    mmDraft.token = "mm-tok";
+    expect(validateChannelDraft(mmDraft)).toBeNull();
+    expect(channelDraftToInput(mmDraft)).toEqual({
+      type: "mattermost",
+      enabled: true,
+      token: "mm-tok",
+      apiUrl: "https://chat.example.com",
+    });
   });
 
   it("normalizes partial or missing Mattermost status objects", () => {

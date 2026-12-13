@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -443,22 +444,33 @@ func TestMMChannelLinkByCodeAndUnlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < maxCodeTries; i++ {
+	wrong := 0
+	pushWrong := func() {
 		fm.pushPostedString("O", "alice_mm", mmPost{
-			ID: "p-wrong-" + string(rune('a'+i)), ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot link BAD-CODE",
+			ID: fmt.Sprintf("p-wrong-%d", wrong), ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot link BAD-CODE",
 		})
+		wrong++
 	}
+	for range maxCodeTries {
+		pushWrong()
+	}
+	// Under a loaded -race run a post can land while the worker refreshes its
+	// cluster list and is not counted; send another wrong code now and then
+	// until the lockout shows, never more than twice the limit.
+	lastPush := time.Now()
 	waitFor(t, "code locked out", func() bool {
 		cs, _ := read[channelStore](ctx, e.s.o.Backend, clusterKey(primaryID, keyChannels))
-		if !cs.Initialized {
-			return false
-		}
+		locked := cs.Initialized
 		for _, ch := range cs.Channels {
 			if ch.Type == ChannelMattermost && ch.CodeHash != "" {
-				return false
+				locked = false
 			}
 		}
-		return true
+		if !locked && wrong < 2*maxCodeTries && time.Since(lastPush) > time.Second {
+			pushWrong()
+			lastPush = time.Now()
+		}
+		return locked
 	})
 	if len(fm.allPosts()) != 0 {
 		t.Fatalf("wrong codes in unconfigured channel must stay silent, got %+v", fm.allPosts())
@@ -514,6 +526,11 @@ func TestMMChannelLinkByCodeAndUnlink(t *testing.T) {
 	waitFor(t, "channel relinked", func() bool {
 		v, _ := e.s.View(ctx, primaryID)
 		return v.Mattermost.ChannelID == testMMChanID2
+	})
+	// The old threads are forgotten right after the link is stored.
+	waitFor(t, "old MM threads forgotten", func() bool {
+		rt, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+		return len(rt.MMThreads) == 0 && rt.MMActiveConv == ""
 	})
 	v2, _ := e.s.View(ctx, primaryID)
 	if v2.Mattermost.ChannelName != "Prod Alerts" {

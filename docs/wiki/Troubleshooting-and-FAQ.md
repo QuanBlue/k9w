@@ -2,7 +2,7 @@
 
 > Common errors by area, and short answers to common questions.
 
-**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [AI assistant](#ai-assistant) · [Chat alerts (Telegram and Mattermost)](#chat-alerts-telegram-and-mattermost) · [FAQ](#faq)
+**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [Shell and debug](#shell-and-debug) · [AI assistant](#ai-assistant) · [Chat alerts (Telegram and Mattermost)](#chat-alerts-telegram-and-mattermost) · [FAQ](#faq)
 
 Use this guide to diagnose common k9w issues across sign-in, TLS certificates, `metrics-server`, Kubernetes RBAC permissions, Helm deployment and the AI assistant. For setup details see [Installation](Installation), [Configuration](Configuration) and [Security](Security).
 
@@ -81,6 +81,14 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 <em>An invalid setting is refused, with the reason (here: a 5 second idle timeout).</em>
 </p>
 
+## Shell and debug
+
+| Symptom | Cause and fix |
+|---|---|
+| Characters look garbled or duplicated when typing in a shell | An input method that composes characters sends composed keystrokes as backspace plus replacement. Switch off composing input methods while using the browser terminal |
+| Node debug cannot find `systemctl`, `journalctl`, or `crictl` | The debug shell runs inside the debug container image, with the node's filesystem at `/host`. Run `chroot /host` to use the node's own tools (`exit` leaves the chroot) |
+| `kubectl` inside a control-plane node debug session refuses to connect | Pass the admin kubeconfig: `kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes` |
+
 ## AI assistant
 
 - Not visible: it is off, or your group is not in `allowedGroups`.
@@ -91,7 +99,7 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 
 ## Chat alerts (Telegram and Mattermost)
 
-Most alert and chat-bot issues come from an invalid or revoked token (`401` / `unauthorized`), missing channel membership or bot capability (`403` / `forbidden`), gateway rate limits (`429` / `suspended`), a missing explicit **WebSocket URL** on platforms with a separate bot gateway, fields locked by Helm (`Set in the deployment (Helm)`), or a `NetworkPolicy` blocking egress.
+Most alert and chat-bot issues come from an invalid or revoked token (`401` / `unauthorized`), missing channel membership or bot capability (`403` / `forbidden`), gateway rate limits (`429` / `suspended`), a missing explicit **WebSocket URL** on platforms with a separate bot gateway, a disabled per-channel switch in **Channels**, fields locked by Helm (`deployment`), or a `NetworkPolicy` blocking egress.
 
 See the full symptom → cause → fix table in [Chat Alerts Setup — Troubleshooting](Chat-Alerts-Setup#troubleshooting).
 

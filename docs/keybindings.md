@@ -316,12 +316,15 @@ Needs `--feature-exec` on the server. Without it, pressing `s` shows a message a
 
 `s` and the container picker start the shell at once. A shell view reached any other way (a link, a reload, browser back or forward, a breadcrumb) first asks, naming the namespace, pod and container. `<Cancel>` has the focus: `Tab` or `Shift-Tab` to `<Open shell>` and press `Enter`; `Esc` goes back.
 
-While the terminal runs, every key goes to the container, including `Esc` (vim, less and readline need it) and `:`. The shell is `bash` if the image has it, otherwise `sh`.
+While the terminal runs, every key goes to the container, including `Esc` (vim, less and readline need it) and `:`. The shell is `bash` if the image has it, otherwise `sh`. Interactive pod, debug and node shells start with an Ubuntu-style colored `user@host:path$` prompt (`#` for root) that stays active in any `bash` started later (such as after `chroot /host` in node debug), and add `ls` colors and `ll` when missing.
+
+As you type on a normal prompt line, dim ghost command suggestions appear from commands typed earlier in this session plus built-in suggestions (`Tab` or `→` accepts the suggestion; `Esc` dismisses it). When no suggestion is shown, `Tab`, `→` and `Esc` go straight to the shell. Switch off input methods that compose characters while typing in the terminal (composed keystrokes arrive as backspace plus replacement and can garble the line).
 
 | Key | Action |
 |---|---|
+| `Tab` or `→` | Accept the shown ghost command suggestion (otherwise sent to the shell) |
+| `Esc` | Dismiss the shown ghost command suggestion (otherwise sent to the shell; with focus outside the terminal, puts focus back in the terminal) |
 | `Ctrl-Shift-X` | Close the shell and go back. Shown in the frame title and the header. Terminal programs see the same code as `Ctrl-x` (with or without Shift), so k9w takes only the Shift form. Browsers do not reserve it (Firefox uses it to flip text direction in text fields; k9w blocks that in the terminal) |
-| `Esc` with focus outside the terminal (after a mouse click elsewhere) | Puts focus back in the terminal; it does not leave |
 | `:` `?` with focus outside the terminal | Command bar and help |
 
 | Event | Result |
@@ -337,7 +340,7 @@ A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idl
 
 Needs `--feature-exec` (`feature-exec`), global `--feature-debug` (`feature-debug` in **Admin > Server > Debug**), and the cluster's Debug switch in **Admin > Clusters > Edit > Debug** (nodes also require the cluster's Node debug switch and an admin / cluster-admin role). Without them, `Shift-d` is hidden from hints and refused with a reason.
 
-`Shift-d` on a pod, a container in the Containers view, or a node opens the Debug dialog:
+`Shift-d` on a pod, a container in the Containers view, or a node opens the Debug dialog. The **Mode**, **Profile**, **Target container**, **Replace command**, and **Attach to** dropdowns explain each choice inside the open list; other fields and checkboxes carry an `ⓘ` tip (hover, focus, or tap):
 
 - **Mode**: **Ephemeral container** or **Copy pod** on pods and containers; **Node** only on nodes.
 - **Image**: chosen strictly from the administrator's allowlist (`debug-images`).
@@ -345,6 +348,7 @@ Needs `--feature-exec` (`feature-exec`), global `--feature-debug` (`feature-debu
 - **Target container** (ephemeral): defaults to the first running container (or the selected container from Containers), or `(none)`.
 - **Command**: defaults to `sh` (split into arguments, supporting single and double quotes).
 - **Copy options**: share processes (on), strip labels (on), strip probes (on), set image per container, replace the command of one container (default `sleep infinity`), and choose whether to attach to the debug container or that container.
+- **Node debug**: the shell runs in the debug image with the node's `/` mounted at `/host`. Run `chroot /host` to use the node's own tools (`systemctl`, `journalctl`, `crictl`); on a control-plane node `kubectl` needs `--kubeconfig /etc/kubernetes/admin.conf`.
 
 | Key | In the debug dialog / session |
 |---|---|

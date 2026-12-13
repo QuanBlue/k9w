@@ -7,29 +7,33 @@
 ## Overview
 
 k9w sends per-cluster Kubernetes alerts (crash loops, OOM kills, failed pods, NotReady nodes, full volumes, expiring TLS certificates and suspected attacks) and runs an optional read-only Kubernetes AI assistant directly in chat.
-It supports **Telegram**, **Mattermost-compatible** channels (Mattermost and chat platforms built on the Mattermost API v4), or both side by side on the same cluster.
+Each cluster can have **many alert channels** (up to 16 per cluster): **Telegram**, **Mattermost-compatible** (Mattermost and chat platforms built on the Mattermost API v4), or several channels of the same type side by side.
+Every alert goes to every enabled channel on the cluster, and one failing channel does not block delivery to the others.
 All connections are outbound from k9w (HTTPS plus Telegram long polling or a Mattermost WebSocket) — nothing has to reach k9w from the chat server.
-Configure channels live in **Admin > Clusters** (`n`), declaratively in Helm (`alerts.telegram.clusters` / `alerts.mattermost.clusters`), or mix both (URLs and tokens in Helm, channel linked later by code).
+Configure channels live in **Admin > Clusters > Edit > Alerts** (`n`), declaratively in Helm (`alerts.telegram.clusters` / `alerts.mattermost.clusters`), or mix both (for example primary channel URLs and tokens in Helm, extra channels added in Admin).
 Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#mattermost-compatible-alerts) before enabling alerts: alert summaries and assistant answers leave your cluster to the chat server.
 
 ### Which setup do I need?
 
 | Channel | Where to configure | Alert target | Best for |
 |---|---|---|---|
-| **Telegram** | Admin console (`Admin > Clusters`, `n`) | Group linked by one-time `/link` code | Quickest start; token sealed in `k9w-alerts` (or `alerts.json`), no Helm edits after enabling `alerts.enabled: true` |
-| **Telegram** | Helm (`alerts.telegram.clusters`) | Group linked by `/link`, or declarative `chatId` | GitOps / existing Kubernetes Secrets (`existingSecret` or `existingSecrets`); lock group ID in manifests with `chatId` |
-| **Mattermost-compatible** | Admin console (`Admin > Clusters`, `n`) | Channel linked by `@<bot> link <code>`, or manual 26-char Channel ID | Fast setup on Mattermost or a Mattermost API v4 platform without editing Helm values (open `networkPolicy.mattermost.enabled: true` in cluster) |
-| **Mattermost-compatible** | Helm (`alerts.mattermost.clusters`) | Channel linked later by `@<bot> link <code>` (omit `channelId`), or declarative `channelId` | Declarative URLs/tokens in GitOps; omitting `channelId` keeps link-code linking editable in Admin |
+| **Telegram** | Admin console (`Admin > Clusters > Edit > Alerts`, `n`) | Group linked by one-time `/link` code | Quickest start; token sealed in `k9w-alerts` (or `alerts.json`), no Helm edits after enabling `alerts.enabled: true` |
+| **Telegram** | Helm (`alerts.telegram.clusters`) | Group linked by `/link`, or declarative `chatId` | GitOps / existing Kubernetes Secrets (`existingSecret` or `existingSecrets`) for the cluster's primary Telegram channel |
+| **Mattermost-compatible** | Admin console (`Admin > Clusters > Edit > Alerts`, `n`) | Channel linked by `@<bot> link <code>`, or manual 26-char Channel ID | Fast setup on Mattermost or a Mattermost API v4 platform without editing Helm values (open `networkPolicy.mattermost.enabled: true` in cluster) |
+| **Mattermost-compatible** | Helm (`alerts.mattermost.clusters`) | Channel linked later by `@<bot> link <code>` (omit `channelId`), or declarative `channelId` | Declarative URLs/tokens in GitOps for the cluster's primary Mattermost-compatible channel; omitting `channelId` keeps link-code linking editable in Admin |
 | **Telegram or Mattermost-compatible** | Admin console or Helm | **None (DM-only mode)** — omit group / `channelId` | Personal pairing (`Profile > Chat apps`), account security notices, private TOTP-unlocked assistant DMs and one-time Secret links without noisy channel alerts |
-| **Both channels** | Admin console, Helm, or mixed | Both targets linked, with `delivery` empty (auto = all configured) or restricted | Migrating between chat platforms, or alerting in one platform while letting users DM on both |
+| **Multiple channels** | Admin console, Helm, or mixed | Any mix of enabled Telegram and/or Mattermost-compatible channels (including multiple of the same type) | Sending alerts to several teams/rooms, migrating between chat platforms, or keeping a backup channel while one fails |
 
 ## Concepts
 
-- **Per-cluster configuration (`default` = primary cluster):** Every cluster known to k9w — `default` for the cluster k9w runs in, plus each remote cluster's ID (such as `prod` or `staging`) — has its own on/off switch, bot tokens, alert targets, rules, repeat/hourly limits and assistant settings. `alerts.enabled` (`--alerts`) sets only the **default** of the primary cluster's switch (remote clusters default to off); toggling a cluster's switch in Admin overrides it live across all replicas without a restart. Several clusters can share one bot token and/or one group or channel: k9w runs one poller or WebSocket per unique bot token and tags alerts `[<cluster-id>]`.
-- **Bot token:** Authenticates k9w to Telegram or the Mattermost-compatible API. Tokens entered in Admin are write-only, sealed with AES-256-GCM bound to that cluster ID in Secret `k9w-alerts` (or `alerts.json` in local mode), and never returned by any API route or written to logs. Deployment tokens supplied through Helm (`token`, per-cluster `existingSecret`, or top-level `existingSecrets`) **win** over console tokens (`409 token_from_file`).
+- **Per-cluster configuration (`default` = primary cluster):** Every cluster known to k9w — `default` for the cluster k9w runs in, plus each remote cluster's ID (such as `prod` or `staging`) — has its own **Alerts** enable switch, **Channels** list, rules, repeat/hourly limits, assistant settings, and **Delivery log**. `alerts.enabled` (`--alerts`) sets only the **default** of the primary cluster's switch (remote clusters default to off); toggling a cluster's switch in Admin overrides it live across all replicas without a restart. Several clusters or channels can share a bot token and/or group/channel: k9w runs one poller or WebSocket per unique bot token and tags alerts `[<cluster-id>]`.
+- **Channels list (`Admin > Clusters > Edit > Alerts`):** Starts with the cluster's **Alerts** enable switch. When on, the **CHANNELS** list appears with **`<Add channel>`** (up to 16 channels per cluster; several channels of the same type are allowed). Each row has an optional **Name**, a **Type** (`Telegram` | `Mattermost-compatible`) showing only that type's fields, a per-channel on/off switch, a per-channel test button (`▶`), and a remove button (`×`, disabled on deployment-file channels). Option help sits behind `ⓘ` tips (hover, focus, or tap).
+- **Fan-out, failure isolation, and delivery log:** Every alert (and **`Test all`** / <kbd>t</kbd>) is sent to every enabled, linked/ready channel on the cluster. One failing channel does not block delivery to the other channels, and **DELIVERY LOG** shows each attempt (`sent`, `failed`, or `held`) with its target channel.
+- **Automatic migration:** Existing single-channel configurations (Telegram and/or Mattermost-compatible, including the legacy `"both"` delivery setting) migrate automatically on read/write into 1 or 2 channels in the **Channels** list without manual steps.
+- **How Helm / deployment config maps:** Deployment values (`--alerts-config`, `--alerts-telegram-token-file`, `--alerts-telegram-tokens-dir`, `--alerts-mattermost-tokens-dir`, or Helm `alerts.telegram.clusters.<id>`, `alerts.mattermost.clusters.<id>`, and `existingSecrets`) populate the cluster's primary `telegram` and/or `mattermost` channel (marked `deployment`). File-owned fields (tokens, `chatId`, `apiUrl`/`wsUrl`, and `channelId` when set) appear read-only and that deployment channel cannot be removed or have its type changed in the console, while you can still toggle its per-channel switch, edit its name, link `channelId` by code if omitted in Helm, and add extra console-managed channels alongside it. Legacy `delivery` (`alerts.mattermost.clusters.<id>.delivery`) still restricts unmigrated/default settings until channels are saved in the console.
+- **Bot token:** Authenticates k9w to Telegram or the Mattermost-compatible API. Console tokens are write-only, sealed per channel with AES-256-GCM bound to the cluster and channel IDs in Secret `k9w-alerts` (or `alerts.json` in local mode), and never returned by any API route or written to logs. Deployment tokens supplied through Helm (`token`, per-cluster `existingSecret`, or top-level `existingSecrets`) **win** over console tokens on the primary channel (`409 token_from_file`).
 - **Alert target:** The Telegram group/supergroup (negative integer `chatId`) or Mattermost-compatible channel (26-character lowercase alphanumeric `channelId`) that receives cluster alerts and hosts group/channel assistant questions.
-- **`delivery` (optional):** Controls which configured channel(s) receive cluster alerts and test messages. Leave it empty (`""`, shown as **All configured (auto)** in Admin) to send alerts to **every** channel configured with an alert target for that cluster. A `k9w:super-admin` can restrict it to `telegram`, `mattermost`, or `both` in Admin or via `alerts.mattermost.clusters.<id>.delivery` in Helm (used as the default when saved settings have not set `delivery`).
-- **Link code:** A one-time 8-character code displayed without hyphens, generated in **Admin > Clusters > Alerts** (valid 10 minutes, locked out after 10 wrong attempts, shown once). Each cluster has one pending link code accepted as displayed in Telegram (`/link <CODE>`) or a Mattermost-compatible channel (`@<bot> link <CODE>`); optional hyphens are tolerated only on Mattermost-compatible channels. Claiming a code on one channel clears the code without touching the other channel's link.
+- **Link code:** A one-time 8-character code displayed without hyphens, generated per channel via **`Link code`** in **Admin > Clusters > Edit > Alerts** (valid 10 minutes, locked out after 10 wrong attempts, shown once). Send `/link <CODE>` in Telegram or `@<bot> link <CODE>` in a Mattermost-compatible channel (optional hyphens are tolerated only on Mattermost-compatible channels). Claiming a code binds only that matching channel without touching any other channel.
 - **Direct-message-only (DM-only) mode:** Configure a Mattermost-compatible API URL and bot token without a `channelId` (or unlink an existing channel with `×`), or configure a Telegram bot token without linking a group. Cluster alerts are not posted to any channel and the Mattermost bot stays silent in channels (except for `@<bot> link <CODE>`), while personal pairing, account security notices, private TOTP-unlocked assistant DMs, change proposals and one-time Secret links all work.
 - **Personal pairing (`Profile > Chat apps`, `:telegram`):** Each k9w user can independently pair one Telegram account and/or one Mattermost-compatible account. Generate a 10-minute code in **Profile > Chat apps**, send `/pair <CODE>` (Telegram) or `pair <CODE>` (Mattermost-compatible) in a **direct message** to the bot, then confirm the displayed chat identity in k9w (step-up 2FA). Once paired on either channel, **Security messages** (new browser sign-in, password/2FA/passkey/recovery-code changes, lockouts, admin account changes) go to every paired private chat by default — independent of cluster alert switches and TOTP.
 - **What the assistant can and cannot do:**
@@ -57,20 +61,21 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 
 1. Sign in as a `k9w:super-admin` and open **Admin > Clusters** (`:admin clusters`).
 2. Select a cluster and press <kbd>n</kbd> (or click **edit** → **Alerts** tab).
-3. Under **SWITCH & BOT**:
-   - Turn **Alerts** on (`[x] on`).
-   - Paste the token into **Bot token** and click **`<Test>`** to verify it via Telegram `getMe` without saving yet.
-4. Press <kbd>s</kbd> (**Save**) and complete 2FA step-up. (Save also auto-tests the token before storing it sealed in `k9w-alerts`.)
-5. Add your bot to the Telegram group.
-6. Under **TELEGRAM GROUP**, click **`#`** (or press <kbd>l</kbd>) to generate a one-time 10-minute link code.
-7. Inside the Telegram group, send:
+3. Under **ALERTS**, turn **Alerts** on (`[x] on`).
+4. Under **CHANNELS**, click **`<Add channel>`** (or edit an existing Telegram channel row):
+   - Give it an optional **Name** (shown in the console and **DELIVERY LOG**), keep **Type** set to **Telegram**, and keep the channel's on/off switch on (`[x] on`).
+   - Paste the token into **Bot token** and click **`Test`** to verify it via Telegram `getMe` without saving yet.
+5. Press <kbd>s</kbd> (**Save**) and complete 2FA step-up. (Save seals the token per channel in `k9w-alerts`.)
+6. Add your bot to the Telegram group.
+7. Under **Group / chat** on that channel row, click **`Link code`** (or press <kbd>l</kbd> when focused on the row) to generate a one-time 10-minute link code.
+8. Inside the Telegram group, send:
 
    ```text
    /link <CODE>
    ```
 
    The bot replies with a confirmation showing the cluster ID and available commands.
-8. Back in k9w, press <kbd>t</kbd> (or click **`▶`** on the **Linked group** row) to send a test message.
+9. Back in k9w, click **`▶`** on that channel row (or **`Test all`** / press <kbd>t</kbd>) to send a test message. Repeat step 4–9 if you want additional Telegram channels on the same cluster.
 
 > [!TIP]
 > A `k9w:cluster-admin` cannot set or clear bot tokens, link/unlink groups or change assistant settings, but can view alert status, toggle the cluster's switch, edit rules and limits, and press <kbd>t</kbd> to send a test message.
@@ -165,17 +170,17 @@ Platform with a separate bot gateway (set apiUrl + wsUrl):
 > [!NOTE]
 > Inside a Kubernetes cluster, if you configure Mattermost-compatible only in the console (no `alerts.mattermost.*` values in Helm), set `networkPolicy.mattermost.enabled: true` so the pod can reach your chat server (and set `alerts.enabled: true` if you want primary-cluster pod/node RBAC created).
 
-1. Sign in as a `k9w:super-admin`, open **Admin > Clusters** (`:admin clusters`), select a cluster, and press <kbd>n</kbd>.
-2. Under **MATTERMOST-COMPATIBLE**:
+1. Sign in as a `k9w:super-admin`, open **Admin > Clusters** (`:admin clusters`), select a cluster, and press <kbd>n</kbd> (or click **edit** → **Alerts** tab).
+2. Under **ALERTS**, turn **Alerts** on (`[x] on`).
+3. Under **CHANNELS**, click **`<Add channel>`** (or edit an existing Mattermost-compatible channel row), set an optional **Name**, choose **Type: Mattermost-compatible**, and fill only its fields:
    - **API URL:** `https://chat.example.com` (or `https://bot-gateway.example.com`).
-   - **WebSocket URL (optional):** leave empty unless your WebSocket runs on a separate host (for example `wss://chat.example.com/api/v4/websocket`). The UI shows the derived URL when empty.
-   - **Bot token:** paste the bearer token (write-only; sealed in `k9w-alerts` or `alerts.json`).
-   - **Alert channel (optional):** leave empty to link by code after saving (or to run in DM-only mode), or paste the 26-character lowercase alphanumeric **Channel ID** from the channel menu > **View Info**.
-3. Click **`<Test>`** next to **Bot token**. k9w checks `GET /api/v4/users/me` (and `GET /api/v4/channels/{id}` if a Channel ID is filled) without posting anything.
-4. Under **SWITCH & BOT**, turn **Alerts** on (`[x] on`). Under **DELIVERY**, keep **All configured (auto)** or pick a specific channel.
+   - **Bot token:** paste the bearer token (write-only; sealed per channel in `k9w-alerts` or `alerts.json`).
+   - **Channel ID (optional):** leave empty to link by code after saving (or to run in DM-only mode), or paste the 26-character lowercase alphanumeric **Channel ID** from the channel menu > **View Info**.
+   - **WebSocket URL (optional):** leave empty unless your WebSocket runs on a separate host (for example `wss://chat.example.com/api/v4/websocket`). The placeholder shows the derived URL when empty.
+4. Click **`Test`** next to **Bot token**. k9w checks `GET /api/v4/users/me` (and `GET /api/v4/channels/{id}` if a Channel ID is filled) without posting anything.
 5. Press <kbd>s</kbd> (**Save**) and complete 2FA step-up.
 6. **Link the channel by code (default when no Channel ID was pasted):**
-   - Click **`#`** on the **Alert channel** row to generate a one-time 10-minute code. (Keyboard shortcuts <kbd>l</kbd> and <kbd>u</kbd> are Telegram-only; Mattermost-compatible link **`#`** and unlink **`×`** use the row buttons on the **Alert channel** row.)
+   - Click **`Link code`** on that channel's **Channel ID** row to generate a one-time 10-minute code. (Keyboard shortcuts <kbd>l</kbd> and <kbd>u</kbd> act on the focused channel row; **`Link code`** and **`Unlink`** work for both channel types.)
    - Inside the channel, send:
 
      ```text
@@ -183,8 +188,8 @@ Platform with a separate bot gateway (set apiUrl + wsUrl):
      ```
 
      (Send the 8-character code as displayed without hyphens; optional hyphens are also tolerated on Mattermost-compatible channels.) The bot links the channel, stores its display name, and replies once.
-   - To switch back to DM-only mode later, click **`×`** on the **Alert channel** row.
-7. Press <kbd>t</kbd> (or click **`▶`** on the Telegram group row) to send a test alert to all configured delivery channels.
+   - To switch that channel back to DM-only mode later, click **`Unlink`** on its **Channel ID** row.
+7. Click **`▶`** on that channel row to test it, or click **`Test all`** (press <kbd>t</kbd>) to send a test alert to every enabled channel. Repeat step 3–7 to add more Mattermost-compatible channels on the same cluster.
 
 ### 5. Configure in Helm
 
@@ -192,11 +197,11 @@ Use `alerts.mattermost.clusters.<id>` (and optionally `alerts.mattermost.existin
 
 - `apiUrl` (required when setting any target field) — `https://…` REST base URL.
 - `wsUrl` (optional) — `wss://…` WebSocket URL; empty derives from `apiUrl`.
-- `channelId` (optional) — 26 lowercase letters and digits. Omit it for DM-only mode **or** to keep `#` link-code linking (`@<bot> link <code>`) and `×` unlinking editable in Admin while URLs stay locked in Helm.
-- `delivery` (optional) — `""` (default: all configured channels), `telegram`, `mattermost`, or `both`. Applies when saved cluster settings have not set `delivery`.
+- `channelId` (optional) — 26 lowercase letters and digits. Omit it for DM-only mode **or** to keep **`Link code`** (`@<bot> link <code>`) and **`Unlink`** editable in Admin while URLs stay locked in Helm.
+- `delivery` (optional) — `""` (default: all configured channels), `telegram`, `mattermost`, or `both`. Applies only as a deployment default until channels are saved in the console (where per-channel on/off switches control delivery).
 - `token` (moved into Secret `<fullname>-alerts-mm-tokens`, never in the ConfigMap or `NOTES.txt`), OR per-cluster `existingSecret` + optional `secretKey` (default `token`), OR top-level `alerts.mattermost.existingSecrets` (shared Secret keyed by cluster ID; excludes inline `token`).
 
-Non-secret fields render into ConfigMap `<fullname>-alerts-config` (`--alerts-config` / `K9W_ALERTS_CONFIG`) and are shown read-only (`Set in the deployment (Helm)`) in Admin (`409 config_from_file`). Setting any `alerts.mattermost.clusters` or `alerts.mattermost.existingSecrets` entry opens `networkPolicy.mattermost` egress automatically (with `networkPolicy.strict: true`, also set `networkPolicy.mattermost.to`).
+Non-secret fields render into ConfigMap `<fullname>-alerts-config` (`--alerts-config` / `K9W_ALERTS_CONFIG`) and populate the cluster's primary `telegram` and/or `mattermost` channel in the **Channels** list, with deployment-owned fields shown read-only (`deployment`, `409 config_from_file`). Extra console-managed channels can still be added alongside them with **`<Add channel>`**. Setting any `alerts.mattermost.clusters` or `alerts.mattermost.existingSecrets` entry opens `networkPolicy.mattermost` egress automatically (with `networkPolicy.strict: true`, also set `networkPolicy.mattermost.to`).
 
 ## Helm examples
 
@@ -250,7 +255,7 @@ alerts:
 
 ### d) Direct-message-only mode (no `channelId`)
 
-No cluster alerts are posted to any channel; users still pair in **Profile > Chat apps**, receive account security notices, unlock private assistant DMs with TOTP, and request one-time Secret links. Because `channelId` is omitted, a super-admin can still link a channel later with `#` (`@<bot> link <code>`) in Admin.
+No cluster alerts are posted to any channel; users still pair in **Profile > Chat apps**, receive account security notices, unlock private assistant DMs with TOTP, and request one-time Secret links. Because `channelId` is omitted, a super-admin can still link a channel later with **`Link code`** (`@<bot> link <code>`) in Admin.
 
 ```yaml
 externalURL: https://k9w.example.com
@@ -333,9 +338,9 @@ alerts:
         existingSecret: mm-prod-bot              # reads key "token"; DM-only until linked
 ```
 
-### g) `delivery` restriction
+### g) Legacy `delivery` restriction (Helm default)
 
-Both channels are configured on `default` (so users can still DM either bot), while cluster alerts and test messages are sent only to Mattermost-compatible (`delivery: mattermost`). Leave `delivery` empty (`""`) to deliver to every configured channel automatically.
+Both channels are configured on `default` (so users can still DM either bot), while cluster alerts and test messages are sent only to Mattermost-compatible (`delivery: mattermost`). Leave `delivery` empty (`""`) to deliver to every enabled channel automatically; once channels are edited and saved in the console, per-channel on/off switches take over and clear legacy `delivery`.
 
 ```yaml
 externalURL: https://k9w.example.com
@@ -474,7 +479,7 @@ Other built-in limits:
 
 ### What Admin shows for Mattermost-compatible status
 
-The status strip at the top of the **MATTERMOST-COMPATIBLE** section in **Admin > Clusters > Alerts** shows one of six states:
+The status strip at the top of each **Mattermost-compatible** channel card in **Admin > Clusters > Edit > Alerts** shows one of six states:
 
 | Status badge | Meaning |
 |---|---|
@@ -493,11 +498,11 @@ The status strip at the top of the **MATTERMOST-COMPATIBLE** section in **Admin 
 | HTTP `403` / `api.bot.endpoint_not_allowed` / badge `forbidden` | Bot is not a member of the channel, lacks posting/DM capability on a gateway, or (for DMs) the user is not in the public bot's recipient list (or the bot is private). | Add the bot to the channel; check its capability scopes (`messaging:read\|write\|dm`, `channels:read\|write`, `users:read`); for DMs from other users, make the bot public and add users to its recipient list. |
 | HTTP `429` / badge `suspended` | Chat server or bot gateway rate limit hit. On REST `429`, k9w waits for `Retry-After` / `X-Ratelimit-Reset` (default `1s`, capped at `15m`; only WebSocket reconnects use jittered exponential backoff); 3× `429` in 5 minutes (or a suspension error) pauses the token for `suspendDuration` (`15m`). | Wait until `Suspended until` passes; if it recurs, reduce traffic (share fewer noisy clusters on one token, tune rules/hourly cap) or lower `alerts.mattermost.requestsPerMinute` / `postsPerMinute` / raise `editInterval`. |
 | Bot is silent in a group or channel | The group/channel is not linked (Mattermost stays completely silent in unconfigured channels), the post did not `@mention` the bot or reply to its message, or (Telegram) BotFather privacy mode is still on. | Check **Linked group** / **Alert channel** in Admin > Clusters > Alerts; `@mention` the bot or reply to its post; on Telegram use `/ask` or turn off `/setprivacy` (and re-add the bot). |
-| Link code is ignored | Code expired (10 min) or locked out (10 wrong tries), message lacked `@<bot>` on Mattermost (must be `@<bot> link <CODE>`), code was sent in a DM instead of a channel, cluster **Alerts** switch is off, or target is already locked in Helm. | Ensure the cluster's **Alerts** switch is on and saved, check that the field is not `Set in the deployment (Helm)`, generate a fresh code (`#`), and send `/link <CODE>` (Telegram) or `@<bot> link <CODE>` (Mattermost) inside the channel. |
-| Fields show `Set in the deployment (Helm)` and are read-only (`409 config_from_file` / `409 token_from_file`) | A deployment ConfigMap (`<fullname>-alerts-config`) or mounted token Secret (`alerts.telegram.*` / `alerts.mattermost.*`) owns that cluster's target or token. | Edit the values or Secret in Helm and run `helm upgrade` (k9w re-reads mounted files automatically). Note: omitting `channelId` in Helm keeps link-code linking editable in Admin while locking URLs. |
+| Link code is ignored | Code expired (10 min) or locked out (10 wrong tries), message lacked `@<bot>` on Mattermost (must be `@<bot> link <CODE>`), code was sent in a DM instead of a channel, cluster **Alerts** switch is off, or target is already locked in Helm. | Ensure the cluster's **Alerts** switch is on and saved, check that the channel is not `deployment`-locked, generate a fresh code (**`Link code`**), and send `/link <CODE>` (Telegram) or `@<bot> link <CODE>` (Mattermost) inside the channel. |
+| Fields show `deployment` and are read-only (`409 config_from_file` / `409 token_from_file`) | A deployment ConfigMap (`<fullname>-alerts-config`) or mounted token Secret (`alerts.telegram.*` / `alerts.mattermost.*`) owns that cluster's primary channel target or token. | Edit the values or Secret in Helm and run `helm upgrade` (k9w re-reads mounted files automatically), or add extra console-managed channels with **`<Add channel>`**. Note: omitting `channelId` in Helm keeps **`Link code`** editable in Admin while locking URLs. |
 | WebSocket keeps reconnecting (`error` badge) | Missing or wrong `wsUrl` on a bot-gateway platform (derived URL pointed at the REST gateway instead of the chat server), reverse proxy dropping WebSocket upgrades or idle connections, or `networkPolicy.mattermost` blocking the chat server host. | Set **WebSocket URL** explicitly to `wss://chat.example.com/api/v4/websocket`, verify your proxy allows WebSocket upgrades and 20 s pings, and include both gateway and chat server ranges in `networkPolicy.mattermost.to`. |
 | Pairing code not accepted | Code expired (10 min), pasted in a group/channel instead of a DM (cancelled automatically), chat account already paired, 5 wrong attempts triggered a 15-min lockout, private bot rejecting non-owner DMs, or no bot token is configured on k9w. | Generate a new code in **Profile > Chat apps**, send `/pair <CODE>` or `pair <CODE>` in a **DM**, confirm in k9w. If already paired, send `unpair` first. Check private/public bot settings on Mattermost-API platforms. |
-| No alerts arrive (even though bot is `ok`) | Cluster **Alerts** switch is off; DM-only mode (no group/channel linked); **Deliver alerts to** (`delivery`) is set to the other channel; specific rule is off or namespace-excluded; `Max messages per hour` reached (`held` in delivery log); missing primary RBAC (`alerts.enabled: false` with no primary token/config or `existingSecrets` in Helm); or `NetworkPolicy` blocking egress. | Check the cluster's **Alerts** switch, **DELIVERY**, linked target, rules and **Deliveries** log in Admin > Clusters > Alerts (`r` to refresh). Verify `alerts.enabled: true` and `networkPolicy.telegram` / `networkPolicy.mattermost` in Helm. |
+| No alerts arrive (even though bot is `ok`) | Cluster **Alerts** switch is off; per-channel switch is off (`[ ] off`); DM-only mode (no group/channel linked); specific rule is off or namespace-excluded; `Max messages per hour` reached (`held` in delivery log); missing primary RBAC (`alerts.enabled: false` with no primary token/config or `existingSecrets` in Helm); or `NetworkPolicy` blocking egress. | Check the cluster's **Alerts** switch, each channel's on/off switch, linked target, rules and **DELIVERY LOG** (which shows per-channel results) in Admin > Clusters > Edit > Alerts (`r` to refresh). Verify `alerts.enabled: true` and `networkPolicy.telegram` / `networkPolicy.mattermost` in Helm. |
 
 ---
 

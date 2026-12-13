@@ -3,17 +3,17 @@
   width: min(82ch, 100%);
   max-height: 90vh;
 }
-/* One height for every mode: the body scrolls instead of the dialog growing. */
+/* One height for every mode: the body scrolls only if >2 containers or warnings/expanded fields need it. */
 .dbg-body {
-  height: min(28rem, calc(90vh - 12rem));
+  height: min(26rem, calc(90vh - 12rem));
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px 2px 3rem;
+  padding: 2px 2px 4px;
 }
 .dbg-fields {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 1.5ch;
+  gap: 5px 1.5ch;
   align-items: center;
 }
 .dbg-row {
@@ -38,8 +38,9 @@
   width: 100%;
   min-width: 0;
 }
-/* Help is a tooltip under its field, shown on hover or keyboard focus. */
+/* Help is a tooltip under its field, shown on hover; display:none keeps hidden tooltips out of scroll height. */
 .dbg-help {
+  display: none;
   position: absolute;
   z-index: 5;
   top: calc(100% + 3px);
@@ -52,34 +53,21 @@
   font-size: 0.88em;
   line-height: 1.35;
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity 0.12s ease 0.15s;
   pointer-events: none;
 }
-.dbg-row:hover .dbg-help {
-  visibility: visible;
-  opacity: 1;
-}
-/* An open picker list wins over the tooltip. */
-.dbg-row:has([aria-expanded="true"]) .dbg-help {
-  visibility: hidden;
-}
-@media (prefers-reduced-motion: reduce) {
-  .dbg-help {
-    transition: none;
-  }
+.dbg-row:hover:not(:has([aria-expanded="true"])) .dbg-help {
+  display: block;
 }
 .dbg-static {
   color: var(--text);
 }
 .dbg-section {
-  margin-top: 10px;
-  padding-top: 8px;
+  margin-top: 8px;
+  padding-top: 6px;
   border-top: 1px solid var(--sep);
 }
 .dbg-section-title {
-  margin: 0 0 6px;
+  margin: 0 0 5px;
   font-size: 0.92em;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -87,9 +75,10 @@
 }
 .dbg-checks {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 8px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 2.5ch;
+  margin-bottom: 6px;
 }
 .dbg-check-row {
   display: block;
@@ -101,6 +90,10 @@
   right: auto;
   width: min(60ch, 70vw);
 }
+.dbg-checks .dbg-check-row:last-child .dbg-help {
+  left: auto;
+  right: 0;
+}
 .auth-form label.dbg-check {
   display: flex;
   align-items: center;
@@ -110,7 +103,7 @@
   margin: 0;
 }
 .dbg-sub {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 .dbg-note {
   color: var(--dim);

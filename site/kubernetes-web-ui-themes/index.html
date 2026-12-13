@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>45 Dark &amp; Light Kubernetes Web UI Themes | k9w</title>
+<meta name="description" content="Preview 45 built-in dark and light color schemes in k9w (:theme)—k9s, Dracula, Nord, Gruvbox, Catppuccin, Teleport—with OS auto-switching.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/kubernetes-web-ui-themes/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="45 Dark &amp; Light Kubernetes Web UI Themes | k9w">
+<meta property="og:description" content="Preview 45 built-in dark and light color schemes in k9w (:theme)—k9s, Dracula, Nord, Gruvbox, Catppuccin, Teleport—with OS auto-switching.">
+<meta property="og:url" content="https://k9w.dev/kubernetes-web-ui-themes/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w Kubernetes web UI pod list rendered in the k9w Light theme">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="45 Dark &amp; Light Kubernetes Web UI Themes | k9w">
+<meta name="twitter:description" content="Preview 45 built-in dark and light color schemes in k9w (:theme)—k9s, Dracula, Nord, Gruvbox, Catppuccin, Teleport—with OS auto-switching.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w Kubernetes web UI pod list rendered in the k9w Light theme">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Features",
+      "item": "https://k9w.dev/#features"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "45 themes",
+      "item": "https://k9w.dev/kubernetes-web-ui-themes/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/kubernetes-web-ui-themes/",
+  "description": "Self-hosted Kubernetes web UI shipping 45 built-in dark and light themes (k9s, Dracula, Nord, Gruvbox, Catppuccin, Tokyo Night, Teleport) with live preview (:theme), OS auto-switching, and per-account sync.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.6.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "screenshot": [
+    "https://k9w.dev/img/theme-light.webp"
+  ],
+  "featureList": [
+    "45 built-in color schemes: 30 dark and 15 light themes",
+    "Live preview picker (:theme) covering tables, YAML, logs, and open shells",
+    "OS dark/light auto-switching (:theme auto) with customizable dark/light pair",
+    "Instant filtering (/) and command bar autocomplete (:theme dracula)",
+    "Synced to your account preferences across browsers"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How do I preview and switch themes in k9w?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Run :theme from the command bar to open the picker grouped into Dark, Light, and Auto. As you move with j and k (or arrow keys), the entire UI—including an open terminal shell—updates live. Press Enter to keep a theme or Esc to revert. You can also jump directly with :theme dracula or :theme nord."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can k9w follow my operating system's light or dark mode automatically?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Run :theme auto to follow your OS scheme (defaulting to k9s for dark and k9w-light for light). You can customize the pair with :theme auto <dark> <light>, such as :theme auto nord github-light, or press a on any theme inside the picker to assign it to its scheme."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do themes follow me when I sign in from another browser?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Your theme and auto pair are stored in browser localStorage (k9w.theme and k9w.theme.auto) for instant paint and synced to your personal account preferences (/api/me/prefs, editable in :profile preferences), available to every role including viewers."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link active">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/" aria-current="page">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+        </div>
+      </div>
+      <a href="../#security">Security</a>
+      <a href="../#compare">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#features">Features</a></li>
+        <li aria-current="page">45 themes</li>
+      </ol>
+    </nav>
+    <h1>45 dark and light themes with live preview</h1>
+    <p class="lede">Switch between k9s, Dracula, Nord, Gruvbox, Catppuccin, Tokyo Night, Teleport, and 38 more built-in color schemes using <code>:theme</code>. Preview every palette live—even inside an open container shell—or follow your OS automatically.</p>
+    <div class="cta">
+      <a class="btn solid" href="../#install">Install k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Features#look"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Feature guides">
+    <nav class="feature-menu" aria-label="All features">
+      <p class="feature-menu-title">Features</p>
+      <ul>
+        <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+        <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+        <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+        <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+        <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+        <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+        <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+        <li><a href="../kubernetes-web-ui-themes/" aria-current="page">45 themes</a></li>
+        <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+        <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+        <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+        <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+        <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Feature pagination (top)">
+      <a class="pager-btn pager-prev" href="../kubernetes-ai-assistant/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Ask what is wrong</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-deep-links-urls/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">URLs for everything <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+
+    <section class="block">
+      <div class="head2">
+        <h2>30 dark and 15 light skins, zero external files</h2>
+        <p>Every palette is bundled directly inside the static k9w binary—no YAML skin files to copy around and no external stylesheets loaded from a CDN.</p>
+      </div>
+      <figure class="shot"><img src="../img/theme-light.webp" width="1920" height="1140" alt="k9w Kubernetes pod list rendered in the built-in k9w Light theme"></figure>
+      <div class="points">
+        <article><h3>Live picker preview</h3><p>Open <code>:theme</code> and step through palettes with <kbd>j</kbd>/<kbd>k</kbd>. Every pane—including tables, vim YAML, and active shells—updates before you press <kbd>Enter</kbd>.</p></article>
+        <article><h3>Auto OS switching</h3><p><code>:theme auto</code> tracks your operating system scheme, or pin your own pair like <code>:theme auto nord github-light</code>.</p></article>
+        <article><h3>Account preference sync</h3><p>Saved locally for instant load and synced to your account in <strong>Profile &gt; Preferences</strong> across browsers.</p></article>
+      </div>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Included dark and light palettes</h2>
+        <p>Start with the balanced-contrast <code>k9s</code> default dark skin or switch anytime via <code>:theme &lt;name&gt;</code> with command-bar autocomplete.</p>
+      </div>
+      <div class="two-col">
+        <div class="panel-box accent">
+          <h3>30 dark themes</h3>
+          <p style="color:var(--muted);font-size:.92rem;margin:0"><code>k9s</code>, <code>dracula</code>, <code>nord</code>, <code>gruvbox-dark</code>, <code>solarized-dark</code>, <code>catppuccin-mocha</code>, <code>catppuccin-macchiato</code>, <code>catppuccin-frappe</code>, <code>one-dark</code>, <code>tokyo-night</code>, <code>tokyo-night-storm</code>, <code>monokai-pro</code>, <code>monokai-pro-octagon</code>, <code>monokai-pro-machine</code>, <code>monokai-pro-ristretto</code>, <code>monokai-pro-spectrum</code>, <code>rose-pine</code>, <code>rose-pine-moon</code>, <code>everforest-dark</code>, <code>kanagawa</code>, <code>ayu-dark</code>, <code>ayu-mirage</code>, <code>night-owl</code>, <code>material-palenight</code>, <code>github-dark</code>, <code>horizon</code>, <code>oxocarbon</code>, <code>iceberg</code>, <code>cobalt2</code>, <code>teleport</code>.</p>
+        </div>
+        <div class="panel-box">
+          <h3>15 light themes</h3>
+          <p style="color:var(--muted);font-size:.92rem;margin:0"><code>k9w-light</code>, <code>solarized-light</code>, <code>gruvbox-light</code>, <code>catppuccin-latte</code>, <code>github-light</code>, <code>rose-pine-dawn</code>, <code>everforest-light</code>, <code>ayu-light</code>, <code>one-light</code>, <code>tokyo-night-day</code>, <code>monokai-pro-light</code>, <code>papercolor-light</code>, <code>alabaster</code>, <code>kanagawa-lotus</code>, <code>teleport-light</code>.</p>
+        </div>
+      </div>
+      <div class="table-scroll" style="margin-top:1.5rem">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Key / command</th>
+              <th scope="col">Effect</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>:theme</code></th>
+              <td>Open the theme picker grouped by Dark, Light, and Auto with colour strips</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>j</kbd> <kbd>k</kbd> / <kbd>/</kbd></th>
+              <td>Move &amp; preview live across the entire UI / filter themes by name</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>a</kbd> (in picker)</th>
+              <td>Assign the highlighted theme as the dark or light target for <code>:theme auto</code></td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>Enter</kbd> / <kbd>Esc</kbd></th>
+              <td>Keep the previewed theme / cancel and restore the previous theme</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Available to every k9w role (<code>viewer</code> included) with no server feature flag required. See <a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md#themes">docs/keybindings.md</a>.</p>
+    </section>
+
+    <section class="block line" id="faq">
+      <div class="wrap narrow" style="width:100%">
+        <h2 class="center">Frequently asked questions</h2>
+        <details><summary>How do I preview and switch themes in k9w?</summary><p>Run <code>:theme</code> from the command bar to open the picker grouped into Dark, Light, and Auto. As you move with <kbd>j</kbd> and <kbd>k</kbd> (or arrow keys), the entire UI—including an open terminal shell—updates live. Press <kbd>Enter</kbd> to keep a theme or <kbd>Esc</kbd> to revert. You can also jump directly with <code>:theme dracula</code> or <code>:theme nord</code>.</p></details>
+        <details><summary>Can k9w follow my operating system's light or dark mode automatically?</summary><p>Yes. Run <code>:theme auto</code> to follow your OS scheme (defaulting to <code>k9s</code> for dark and <code>k9w-light</code> for light). You can customize the pair with <code>:theme auto &lt;dark&gt; &lt;light&gt;</code>, such as <code>:theme auto nord github-light</code>, or press <kbd>a</kbd> on any theme inside the picker to assign it to its scheme.</p></details>
+        <details><summary>Do themes follow me when I sign in from another browser?</summary><p>Yes. Your theme and auto pair are stored in browser <code>localStorage</code> (<code>k9w.theme</code> and <code>k9w.theme.auto</code>) for instant paint and synced to your personal account preferences (<code>/api/me/prefs</code>, editable in <code>:profile preferences</code>), available to every role including viewers.</p></details>
+      </div>
+    </section>
+
+    <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../kubernetes-ai-assistant/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Ask what is wrong</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-deep-links-urls/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">URLs for everything <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+  </div>
+</div>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h3>Product</h3><a href="../#tour">Tour</a><a href="../#features">All features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../kubernetes-ai-assistant/">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h3>Compare</h3><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

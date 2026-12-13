@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-Cluster Kubernetes Web UI &amp; RBAC (:ctx) | k9w</title>
+<meta name="description" content="Manage multiple Kubernetes clusters from one k9w instance: switch per browser tab with :ctx, impersonate RBAC, or cap shared-identity roles.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/kubernetes-multi-cluster-web-ui/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Multi-Cluster Kubernetes Web UI &amp; RBAC (:ctx) | k9w">
+<meta property="og:description" content="Manage multiple Kubernetes clusters from one k9w instance: switch per browser tab with :ctx, impersonate RBAC, or cap shared-identity roles.">
+<meta property="og:url" content="https://k9w.dev/kubernetes-multi-cluster-web-ui/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w admin console listing primary and remote Kubernetes clusters with access roles">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Multi-Cluster Kubernetes Web UI &amp; RBAC (:ctx) | k9w">
+<meta name="twitter:description" content="Manage multiple Kubernetes clusters from one k9w instance: switch per browser tab with :ctx, impersonate RBAC, or cap shared-identity roles.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w admin console listing primary and remote Kubernetes clusters with access roles">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Features",
+      "item": "https://k9w.dev/#features"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Several clusters",
+      "item": "https://k9w.dev/kubernetes-multi-cluster-web-ui/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/kubernetes-multi-cluster-web-ui/",
+  "description": "Self-hosted multi-cluster Kubernetes web UI with per-tab cluster routing (/c/<id>/...), per-cluster RBAC access tables, user impersonation, shared-identity fallback, and per-cluster alerts and metrics.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.6.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "screenshot": [
+    "https://k9w.dev/img/clusters.webp",
+    "https://k9w.dev/img/access.webp"
+  ],
+  "featureList": [
+    "Cluster picker (:ctx) with cached health status, version, and per-tab URL state",
+    "Add remote clusters via kubeconfig, bearer token, or client certificate",
+    "Per-cluster access tables (viewer, editor, admin, k9w cluster admin) and generated RBAC YAML",
+    "Shared-identity mode with server-enforced role ceiling when impersonation is unavailable",
+    "Per-cluster metrics sources, debug switches, AI policies, and chat alerts"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Can two browser tabs look at different clusters at the same time?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Each remote cluster lives under /c/<id>/ns/... in the URL (the primary cluster omits the prefix). Switching with :ctx updates that tab's address and opens a dedicated WebSocket for that cluster, so staging and production stay side by side without interfering."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What happens if a remote cluster's credential cannot impersonate users?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "k9w detects this during Test connection and marks the cluster as shared identity. k9w enforces each user's assigned role and namespace scope itself, capped to what the credential can actually do, and displays a notice explaining that the remote cluster's own audit log records only the shared credential name."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Are exec kubeconfig plugins allowed for remote clusters?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. For security reasons, k9w refuses kubeconfig exec and auth-provider plugins when adding remote clusters. Use a static ServiceAccount token, client certificate, or non-exec kubeconfig; credentials are stored encrypted with AES-256-GCM and are write-only."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link active">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/" aria-current="page">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+        </div>
+      </div>
+      <a href="../#security">Security</a>
+      <a href="../#compare">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#features">Features</a></li>
+        <li aria-current="page">Several clusters</li>
+      </ol>
+    </nav>
+    <h1>Manage several Kubernetes clusters from one web UI</h1>
+    <p class="lede">Super-admins register remote clusters in <code>:admin</code> with per-cluster access tables, metrics sources, alerts, and debug rules. Users switch with <code>:ctx</code>—and every browser tab keeps its own cluster in the URL.</p>
+    <div class="cta">
+      <a class="btn solid" href="../#install">Install k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Features#multi-cluster"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Feature guides">
+    <nav class="feature-menu" aria-label="All features">
+      <p class="feature-menu-title">Features</p>
+      <ul>
+        <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+        <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+        <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+        <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+        <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+        <li><a href="../kubernetes-multi-cluster-web-ui/" aria-current="page">Several clusters</a></li>
+        <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+        <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+        <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+        <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+        <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+        <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+        <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Feature pagination (top)">
+      <a class="pager-btn pager-prev" href="../helm-releases-web-ui/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Helm releases</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-ai-assistant/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">Ask what is wrong <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+
+    <section class="block">
+      <div class="head2">
+        <h2>Per-tab cluster switching with :ctx</h2>
+        <p>Type <code>:ctx</code> (or click the <code>⇄</code> button next to the cluster name in the header) to see every cluster you are permitted to use, along with live health status, Kubernetes version, and server URL.</p>
+      </div>
+      <figure class="shot"><img src="../img/clusters.webp" width="1920" height="1140" alt="k9w Admin console Clusters section showing primary, staging, and shared-identity lab clusters"></figure>
+      <div class="points">
+        <article><h3>Per-tab URL state</h3><p>Remote clusters live under <code>/c/&lt;id&gt;/ns/...</code> (primary cluster <code>default</code> uses <code>/ns/...</code>), so two tabs stay on different clusters across reloads.</p></article>
+        <article><h3>Label &amp; colour tags</h3><p>Admins set a short label and colour (<kbd>m</kbd>) for each cluster, displayed in the header, <code>:ctx</code>, <code>:about</code>, overview, and <code>MARK</code> column so you never confuse staging and prod.</p></article>
+        <article><h3>Live health monitor</h3><p>The server probes each cluster every 60 seconds (backing off when unreachable) and surfaces status, nodes, CPU/MEM, latency, and last error in <code>:admin clusters</code>.</p></article>
+      </div>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Per-cluster access tables and RBAC YAML</h2>
+        <p>An account that no row names has no access to that cluster. Super-admins (and k9w cluster admins for their assigned clusters) control exactly who sees what.</p>
+      </div>
+      <figure class="shot"><img src="../img/access.webp" width="1920" height="1140" loading="lazy" alt="k9w staging cluster access table assigning super-admin, editor, viewer, and k9w cluster admin roles"></figure>
+      <div class="two-col" style="margin-top:2rem">
+        <div class="panel-box accent">
+          <h3>Adding &amp; configuring clusters</h3>
+          <ul>
+            <li><strong>Three credential types:</strong> paste a kubeconfig (context picker built in), a bearer token, or a client certificate (<code>exec</code> and <code>auth-provider</code> plugins are refused).</li>
+            <li><strong>Unified Edit modal (<kbd>e</kbd>):</strong> configure connection, label &amp; colour (<kbd>m</kbd>), Access table (<kbd>x</kbd>), RBAC YAML (<kbd>y</kbd>), Metrics source (<kbd>p</kbd>), Right-sizing (<kbd>Shift-r</kbd>), Debug, AI policy, and Alerts (<kbd>n</kbd>).</li>
+            <li><strong>Generated RBAC YAML (<kbd>y</kbd>):</strong> copy or download the exact ClusterRoleBindings and RoleBindings for your access table, then mark <strong>Applied</strong>.</li>
+          </ul>
+        </div>
+        <div class="panel-box">
+          <h3>Impersonation vs. Shared identity</h3>
+          <ul>
+            <li><strong>Impersonation (preferred):</strong> k9w sends <code>k9w:install:&lt;name&gt;</code> and its access-table groups so the remote cluster's Kubernetes RBAC enforces every call.</li>
+            <li><strong>Shared identity fallback:</strong> if the remote credential cannot impersonate, k9w marks <code>MODE: shared identity</code>, enforces roles/namespaces itself capped to the credential's ceiling, and warns that the cluster's audit log sees only the credential name.</li>
+            <li><strong>Network egress:</strong> in-cluster deployments declare remote API access via <code>networkPolicy.egressToClusters</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Security &amp; 5-minute step-up controls</h2>
+        <p>Cluster credentials are sealed with AES-256-GCM, write-only, and never returned by the API. Every cluster mutation requires <code>k9w:super-admin</code> and a 5-minute 2FA step-up.</p>
+      </div>
+      <div class="code code-single">
+        <div>
+<pre><code><span class="c"># Manage or test clusters from the CLI as well</span>
+k9w cluster list
+k9w cluster test &lt;id&gt;</code></pre>
+          <p>Read the full multi-cluster access guide in <a href="https://github.com/QuanBlue/k9w/wiki/Users-Roles-and-Access">Users, Roles and Access</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#remote-clusters">docs/security.md</a>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block line" id="faq">
+      <div class="wrap narrow" style="width:100%">
+        <h2 class="center">Frequently asked questions</h2>
+        <details><summary>Can two browser tabs look at different clusters at the same time?</summary><p>Yes. Each remote cluster lives under <code>/c/&lt;id&gt;/ns/...</code> in the URL (the primary cluster omits the prefix). Switching with <code>:ctx</code> updates that tab's address and opens a dedicated WebSocket for that cluster, so staging and production stay side by side without interfering.</p></details>
+        <details><summary>What happens if a remote cluster's credential cannot impersonate users?</summary><p>k9w detects this during <strong>Test connection</strong> and marks the cluster as <code>shared identity</code>. k9w enforces each user's assigned role and namespace scope itself, capped to what the credential can actually do, and displays a notice explaining that the remote cluster's own audit log records only the shared credential name.</p></details>
+        <details><summary>Are exec kubeconfig plugins allowed for remote clusters?</summary><p>No. For security reasons, k9w refuses kubeconfig <code>exec</code> and <code>auth-provider</code> plugins when adding remote clusters. Use a static ServiceAccount token, client certificate, or non-exec kubeconfig; credentials are stored encrypted with AES-256-GCM and are write-only.</p></details>
+      </div>
+    </section>
+
+    <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../helm-releases-web-ui/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Helm releases</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-ai-assistant/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">Ask what is wrong <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+  </div>
+</div>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h3>Product</h3><a href="../#tour">Tour</a><a href="../#features">All features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../kubernetes-ai-assistant/">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h3>Compare</h3><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

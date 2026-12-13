@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubernetes Command Bar, Aliases &amp; Namespace Keys | k9w</title>
+<meta name="description" content="Jump to any Kubernetes resource or CRD with the k9w command bar: k9s aliases (:po, :deploy, :dp), autocomplete, and 0-9 namespace shortcuts.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/kubernetes-command-bar-aliases/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Kubernetes Command Bar, Aliases &amp; Namespace Keys | k9w">
+<meta property="og:description" content="Jump to any Kubernetes resource or CRD with the k9w command bar: k9s aliases (:po, :deploy, :dp), autocomplete, and 0-9 namespace shortcuts.">
+<meta property="og:url" content="https://k9w.dev/kubernetes-command-bar-aliases/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w command bar completing Kubernetes resource names and aliases">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kubernetes Command Bar, Aliases &amp; Namespace Keys | k9w">
+<meta name="twitter:description" content="Jump to any Kubernetes resource or CRD with the k9w command bar: k9s aliases (:po, :deploy, :dp), autocomplete, and 0-9 namespace shortcuts.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w command bar completing Kubernetes resource names and aliases">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Features",
+      "item": "https://k9w.dev/#features"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Aliases and completion",
+      "item": "https://k9w.dev/kubernetes-command-bar-aliases/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/kubernetes-command-bar-aliases/",
+  "description": "Keyboard-first Kubernetes web UI featuring the k9s command bar (:), API-discovered resource completion, built-in k9s aliases (dp, sec, jo, cr, crb, ro, rb, np), and 0-9 namespace shortcuts.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.6.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "screenshot": [
+    "https://k9w.dev/img/command.webp"
+  ],
+  "featureList": [
+    "Command bar (:) with inline grey completion and alternative cycling",
+    "Dynamic API discovery for all built-in resources and CRDs",
+    "Built-in k9s aliases including dp, sec, jo, cr, crb, ro, rb, and np",
+    "Number keys 0-9 for instant namespace switching per cluster",
+    "View commands for Helm, XRay, RBAC rules, can-i, clusters, themes, and admin"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does the k9w command bar support CustomResourceDefinitions (CRDs)?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. k9w discovers API groups and resources dynamically from the cluster, so custom resources appear in : autocomplete without plugins. If two API groups share a short name, the core group wins or you can qualify the resource with resource.group such as :crontabs.stable.example.com."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do the 0-9 namespace shortcuts work?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "On top-level namespaced lists, 0 shows all namespaces, 1 opens default, and 2 through 9 track your most recently visited namespaces on that cluster, newest first. Only the namespace names are saved in your browser's local storage."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which command bar shortcuts differ from k9s?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "k9w keeps standard k9s commands like :po, :deploy, :ns, :helm, :xray, and :pulses, while omitting the k9s aliases view so Ctrl-a can mark all rows. :ctx switches among clusters configured by an admin rather than local kubeconfig contexts, and :q tells you to close the browser tab or run :logout."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link active">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/" aria-current="page">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+        </div>
+      </div>
+      <a href="../#security">Security</a>
+      <a href="../#compare">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#features">Features</a></li>
+        <li aria-current="page">Aliases and completion</li>
+      </ol>
+    </nav>
+    <h1>Command bar, k9s aliases, and namespace shortcuts</h1>
+    <p class="lede">Press <kbd>:</kbd> from anywhere in k9w to jump straight to any Kubernetes resource, custom resource, namespace, cluster, or view. Type <code>:po</code>, <code>:deploy kube-system</code>, or <code>:helm</code> with inline autocomplete—no sidebar menus required.</p>
+    <div class="cta">
+      <a class="btn solid" href="../#install">Install k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Keybindings#command-bar"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Feature guides">
+    <nav class="feature-menu" aria-label="All features">
+      <p class="feature-menu-title">Features</p>
+      <ul>
+        <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+        <li><a href="../kubernetes-command-bar-aliases/" aria-current="page">Aliases and completion</a></li>
+        <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+        <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+        <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+        <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+        <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+        <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+        <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+        <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+        <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+        <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+        <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Feature pagination (top)">
+      <a class="pager-btn pager-prev" href="../kubernetes-live-resource-usage/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Live usage columns</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-drill-down-navigation/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">Drill down and back <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+
+    <section class="block">
+      <div class="head2">
+        <h2>One command bar for every resource and view</h2>
+        <p>Press <kbd>:</kbd> to open the prompt. As you type, k9w shows a grey inline suggestion from the cluster's live API discovery list and built-in view commands.</p>
+      </div>
+      <figure class="shot"><img src="../img/command.webp" width="1920" height="1140" alt="k9w command bar completing deployments with namespace shortcuts shown in the header"></figure>
+      <div class="points">
+        <article><h3>Inline completion</h3><p>Press <kbd>Tab</kbd> or <kbd>→</kbd> at the end of the text to accept the suggestion, <kbd>↑</kbd>/<kbd>↓</kbd> to cycle alternatives, <kbd>Enter</kbd> to run, and <kbd>Esc</kbd> to cancel.</p></article>
+        <article><h3>Dynamic CRD discovery</h3><p>Matches plurals (<code>pods</code>), singular kinds (<code>pod</code>), short names (<code>po</code>, <code>svc</code>, <code>ing</code>), <code>resource.group</code> (<code>events.events.k8s.io</code>), or <code>v1/pods</code>.</p></article>
+        <article><h3>Namespace shortcuts</h3><p>Number keys <kbd>0</kbd>–<kbd>9</kbd> jump immediately: <kbd>0</kbd> for all namespaces, <kbd>1</kbd> for <code>default</code>, and <kbd>2</kbd>–<kbd>9</kbd> for your most recent namespaces on that cluster.</p></article>
+      </div>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Built-in k9s aliases and app commands</h2>
+        <p>In addition to every short name advertised by the Kubernetes API server, k9w bundles the extra k9s resource aliases plus single-word commands for every built-in view.</p>
+      </div>
+      <div class="two-col">
+        <div class="panel-box accent">
+          <h3>Extra k9s resource aliases</h3>
+          <ul>
+            <li><code>:dp</code> → <code>deployments.apps</code></li>
+            <li><code>:sec</code> → <code>secrets</code></li>
+            <li><code>:jo</code> → <code>jobs.batch</code></li>
+            <li><code>:np</code> → <code>networkpolicies.networking.k8s.io</code></li>
+            <li><code>:cr</code> / <code>:crb</code> → <code>clusterroles</code> / <code>clusterrolebindings</code></li>
+            <li><code>:ro</code> / <code>:rb</code> → <code>roles</code> / <code>rolebindings</code></li>
+          </ul>
+        </div>
+        <div class="panel-box">
+          <h3>Namespace &amp; view commands</h3>
+          <ul>
+            <li><code>:po kube-system</code> or <code>:dp all</code> (<code>_all</code>, <code>-a</code>, <code>--all-namespaces</code>)</li>
+            <li><code>:ns &lt;name&gt;</code> switches namespace while keeping your current resource list</li>
+            <li><code>:overview</code> (<code>:ov</code>, <code>:home</code>) and <code>:pulses</code> (<code>:pu</code>)</li>
+            <li><code>:helm</code>, <code>:xray &lt;res&gt;</code>, <code>:rbac</code>, <code>:can-i</code>, <code>:bm</code></li>
+            <li><code>:ctx</code>, <code>:theme</code>, <code>:guide</code>, <code>:profile</code>, <code>:admin</code></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>How focus, RBAC, and command gating work</h2>
+        <p>Commands never intercept typing inside forms or terminals, and gated features stay hidden until enabled on the server.</p>
+      </div>
+      <div class="two-col">
+        <div class="panel-box">
+          <h3>Safe focus rules</h3>
+          <ul>
+            <li><strong>Inputs stay inputs:</strong> <kbd>:</kbd> and single-letter shortcuts do not fire while focus is inside the filter box, a form field, the vim YAML editor, or a running container shell.</li>
+            <li><strong>Clean navigation stack:</strong> opening a view with <code>:</code> or <kbd>0</kbd>–<kbd>9</kbd> starts a fresh stack (just like k9s), while the browser's Back button still returns to the previous URL.</li>
+          </ul>
+        </div>
+        <div class="panel-box">
+          <h3>Feature flags &amp; RBAC</h3>
+          <ul>
+            <li><strong>Disabled commands stay off:</strong> commands like <code>:ai</code>, <code>:pf</code>, and <code>:rightsizing</code> report unknown command unless enabled by the server and permitted for your role.</li>
+            <li><strong>Server-enforced RBAC:</strong> running <code>:sec</code> or <code>:admin</code> asks the server under your impersonated identity; <code>:can-i &lt;verb&gt; &lt;resource&gt;</code> checks your exact rights in any namespace.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">See the full list of commands and deliberate browser differences in <a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md#command-bar">docs/keybindings.md</a>.</p>
+    </section>
+
+    <section class="block line" id="faq">
+      <div class="wrap narrow" style="width:100%">
+        <h2 class="center">Frequently asked questions</h2>
+        <details><summary>Does the k9w command bar support CustomResourceDefinitions (CRDs)?</summary><p>Yes. k9w discovers API groups and resources dynamically from the cluster, so custom resources appear in <code>:</code> autocomplete without plugins. If two API groups share a short name, the core group wins or you can qualify the resource with <code>resource.group</code> such as <code>:crontabs.stable.example.com</code>.</p></details>
+        <details><summary>How do the 0-9 namespace shortcuts work?</summary><p>On top-level namespaced lists, <kbd>0</kbd> shows all namespaces, <kbd>1</kbd> opens <code>default</code>, and <kbd>2</kbd> through <kbd>9</kbd> track your most recently visited namespaces on that cluster, newest first. Only the namespace names are saved in your browser's local storage.</p></details>
+        <details><summary>Which command bar shortcuts differ from k9s?</summary><p>k9w keeps standard k9s commands like <code>:po</code>, <code>:deploy</code>, <code>:ns</code>, <code>:helm</code>, <code>:xray</code>, and <code>:pulses</code>, while omitting the k9s aliases view so <kbd>Ctrl-a</kbd> can mark all rows. <code>:ctx</code> switches among clusters configured by an admin rather than local kubeconfig contexts, and <code>:q</code> tells you to close the browser tab or run <code>:logout</code>.</p></details>
+      </div>
+    </section>
+
+    <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../kubernetes-live-resource-usage/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Live usage columns</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-drill-down-navigation/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">Drill down and back <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+  </div>
+</div>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h3>Product</h3><a href="../#tour">Tour</a><a href="../#features">All features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../kubernetes-ai-assistant/">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h3>Compare</h3><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

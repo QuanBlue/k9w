@@ -30,7 +30,7 @@ Pods built from distroless, scratch, or minimal images have no `/bin/sh`, so a r
 
 ### 1. Ephemeral container
 
-Press <kbd>Shift-d</kbd> on a pod (or inside the Containers view) and keep **Mode: Ephemeral container**. Pick an allowlisted image (`busybox:1.36 — basic shell tools`, `nicolaka/netshoot:v0.13 — network troubleshooting`, `alpine:3.21 — apk package manager`), a security profile, the target container whose process namespace to share (defaults to the first running container), and a command (default `sh`).
+Press <kbd>Shift-d</kbd> on a pod (or inside the Containers view) and keep **Mode: Ephemeral container**. In the Debug dialog, the **Mode**, **Profile**, **Target container**, **Replace command**, and **Attach to** dropdowns explain each choice inside the open list; other fields and checkboxes carry an `ⓘ` tip (hover, focus, or tap). Pick an allowlisted image (`busybox:1.36 — basic shell tools`, `nicolaka/netshoot:v0.13 — network troubleshooting`, `alpine:3.21 — apk package manager`), a security profile, the target container whose process namespace to share (defaults to the first running container), and a command (default `sh`).
 
 While Kubernetes pulls and starts the container, live progress lines appear above the terminal (`adding ephemeral container`, `pulling image ...`). Once attached, the frame title shows `debug <pod>/<debugger-xxxxx>` and the shell opens inside the pod's namespaces. Ephemeral containers also appear in the pod's Containers view (`EPHEMERAL` column) and in logs/shell container pickers.
 
@@ -57,6 +57,10 @@ When enabled globally (`feature-exec` and `feature-debug`) and on the selected c
 
 Node pods are labelled `k9w.io/debug: node` and `app.kubernetes.io/managed-by: k9w`, carry `activeDeadlineSeconds = debug-pod-ttl`, and are deleted automatically when you exit or disconnect. If Kubernetes refuses the pod due to Pod Security Admission or a missing namespace, k9w names the namespace and the exact `kubectl` fix.
 
+Inside a node debug session, the shell runs in the debug image rather than directly on the host. Run `chroot /host` to use the node's own tools (`systemctl`, `journalctl`, `crictl`); on a control-plane node, `kubectl` needs `--kubeconfig /etc/kubernetes/admin.conf` (for example `kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes`). `exit` leaves the chroot.
+
+Pod, debug, and node shells use an Ubuntu-style colored `user@host:path$` prompt (`#` for root) that stays active in any `bash` started later (including after `chroot /host`), add `ls` colors and `ll` when missing, and show ghost command suggestions from commands typed in the session plus built-ins (`Tab` or `→` accepts, `Esc` dismisses). Switch off input methods that compose characters while typing in the terminal, since composed keystrokes arrive as backspace plus replacement and can garble the line.
+
 ## Security profiles
 
 Profiles mirror `kubectl` v1.32:
@@ -78,9 +82,8 @@ Debug containers use a two-level model so you can keep one global image allowlis
    - `debug-images`, `debug-sysadmin-profile`, and `debug-pod-ttl` apply across all clusters.
    - **Sweeper** is shown read-only (`on`/`off`, set by Helm `debug.sweeper.enabled`, plus last run time, pods removed in the last run, total since start, and last error when on).
 2. **Per cluster (`Admin > Clusters > Edit > Debug`):**
-   - **Debug containers** (ephemeral + copy pod) on/off for that cluster.
-   - **Node debug** on/off for that cluster.
-   - **Node debug namespace** for that cluster (default `default`).
+   - Switch-first layout with `ⓘ` option tips (hover, focus, or tap): **Debug containers** (ephemeral + copy pod) on/off first; turning it on reveals **Node debug** on/off, and turning **Node debug** on reveals **Node debug namespace**.
+   - **Node debug namespace** for that cluster (default `default`) is a dropdown populated with the cluster's namespaces (typing a custom name is still allowed).
    - **Test** button (available to `k9w:super-admin` and `cluster-admin` of that cluster): runs read-only readiness checks using that cluster's identity without creating or modifying anything in Kubernetes.
 
 Effective rules for cluster **X**:

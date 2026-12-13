@@ -16,6 +16,7 @@ k9w includes an optional, read-only Kubernetes AI assistant (`:ai`) that connect
 
 ## Turn it on
 
+- **Admin > AI:** Uses a switch-first layout with option help behind `ⓘ` tips (hover, focus, or tap). If you turn the **AI assistant** switch on without saving yet, clicking **`<Add provider>`** saves the switch (k9w may restart) and then adds a provider row.
 - **Helm:** `--set ai.enabled=true`, then configure it in Admin console > AI. Or put providers in `ai.config`.
 - **Per-cluster policy:** super-admins can allow all models, restrict to selected models, or disable the assistant per cluster in Admin > Clusters > **General** (fails closed if the clusters store cannot be read).
 - **Local mode:** `--feature-ai`, optionally `--ai-config ai.yaml`.

@@ -123,10 +123,12 @@ Available when right-sizing is enabled (`rightsizing.enabled` or toggled in Admi
 
 ## Shell
 
-All keys go to the container.
+All keys go to the container except the shortcuts below when a ghost command suggestion is shown. Pod, debug and node shells start with an Ubuntu-style colored `user@host:path$` prompt (`#` for root) kept in any `bash` started later (such as `chroot /host`), plus `ls` colors and `ll` when missing. Turn off input methods that compose characters while typing in the terminal (composed keystrokes arrive as backspace plus replacement and can garble the line).
 
 | Key | Action |
 |---|---|
+| <kbd>Tab</kbd> or <kbd>→</kbd> | Accept the shown ghost command suggestion (from session history or built-ins) |
+| <kbd>Esc</kbd> | Dismiss the shown ghost command suggestion |
 | <kbd>Ctrl-Shift-X</kbd> | Close the shell |
 
 ## Helm releases (`:helm`)
@@ -142,7 +144,7 @@ All keys go to the container.
 
 | Key | Where | Action |
 |---|---|---|
-| <kbd>1</kbd>-<kbd>9</kbd> | Console | Jump to section: `1` Users, `2` Clusters, `3` Security, `4` Server, `5` AI, `6` Alerts, `7` Backup, `8` Statistics, `9` Audit log (k9w cluster admins: `1`-`5`) |
+| <kbd>1</kbd>-<kbd>8</kbd> | Console | Jump to section: `1` Users, `2` Clusters, `3` Security, `4` Server, `5` AI, `6` Backup, `7` Statistics, `8` Audit log (k9w cluster admins: `1`-`4`) |
 | <kbd>Tab</kbd> | Console | Move focus between sidebar and content |
 | <kbd>a</kbd> / <kbd>e</kbd> / <kbd>Ctrl-d</kbd> | Clusters | Add remote cluster / Edit cluster modal (General) / Delete remote cluster |
 | <kbd>m</kbd> / <kbd>x</kbd> / <kbd>y</kbd> | Clusters | Open Edit cluster on Label & colour / Access / RBAC YAML |
@@ -150,8 +152,7 @@ All keys go to the container.
 | <kbd>t</kbd> / <kbd>r</kbd> / <kbd>i</kbd> | Clusters | Test connection / Refresh / Columns legend |
 | <kbd>1</kbd>-<kbd>7</kbd>, <kbd>[</kbd> <kbd>]</kbd>, <kbd>s</kbd>, <kbd>d</kbd> | Edit cluster modal | Switch tabs / Save all changed tabs / Discard all changes |
 | <kbd>h</kbd> | Security | Toggle Record Secret history (super-admin) |
-| <kbd>Enter</kbd> / <kbd>r</kbd> | Alerts | Open cluster alerts dialog / Refresh overview |
-| <kbd>l</kbd> / <kbd>u</kbd> / <kbd>t</kbd> / <kbd>x</kbd> / <kbd>s</kbd> / <kbd>d</kbd> | Alerts dialog | Link code / Unlink group / Send test / Clear token / Save / Discard |
+| <kbd>l</kbd> / <kbd>u</kbd> / <kbd>t</kbd> / <kbd>x</kbd> / <kbd>s</kbd> / <kbd>d</kbd> | Alerts tab | Link code / Unlink channel / Send test (focused channel) / Clear Telegram token / Save / Discard |
 | <kbd>e</kbd> / <kbd>i</kbd> / <kbd>n</kbd> / <kbd>r</kbd> / <kbd>c</kbd> / <kbd>t</kbd> | Backup | Export / Import & restore / Run backup now / Refresh bucket / Object storage settings / Test storage |
 | <kbd>d</kbd> / <kbd>w</kbd> / <kbd>m</kbd> / <kbd>r</kbd> | Statistics | 24 hours / 7 days / 30 days / Refresh |
 

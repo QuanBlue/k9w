@@ -40,7 +40,7 @@ A disabled feature is refused by the server, not only hidden.
 
 ## Debug containers (`debug`)
 
-All debug modes require `features.exec` (`--feature-exec`), global `features.debug` (`--feature-debug`), and the cluster's own Debug switch in **Admin > Clusters > Edit > Debug** (all off by default). Global settings (`feature-debug`, `debug-images`, `debug-sysadmin-profile`, `debug-pod-ttl`) live under **Admin > Server > Debug** alongside a read-only **Sweeper** status block; per-cluster switches (`enabled`, `node.enabled`, `node.namespace`) live in **Admin > Clusters > Edit > Debug** (or `debug.clusters`). See [Debug Containers](Debug-Containers).
+All debug modes require `features.exec` (`--feature-exec`), global `features.debug` (`--feature-debug`), and the cluster's own Debug switch in **Admin > Clusters > Edit > Debug** (switch-first layout with a dropdown of the cluster's namespaces for **Node debug namespace**; all off by default). Global settings (`feature-debug`, `debug-images`, `debug-sysadmin-profile`, `debug-pod-ttl`) live under **Admin > Server > Debug** alongside a read-only **Sweeper** status block; per-cluster switches (`enabled`, `node.enabled`, `node.namespace`) live in **Admin > Clusters > Edit > Debug** (or `debug.clusters`). See [Debug Containers](Debug-Containers).
 
 | Helm value | Setting / UI | Flag / Env | Default | Purpose |
 |---|---|---|---|---|
@@ -127,7 +127,7 @@ On by default for k9w's own cluster (remote clusters have no history). Sealed in
 
 ## Chat alerts (`alerts`)
 
-Configured independently per cluster in Admin > Clusters (`n`) or declaratively in Helm for **Telegram** and **Mattermost-compatible** (API v4) channels. For step-by-step setup, verified Helm examples, legacy Telegram key migration, DM-only mode and troubleshooting, see [Chat Alerts Setup](Chat-Alerts-Setup).
+Configured per cluster in **Admin > Clusters > Edit > Alerts** (`n`) — with an **Alerts** switch and a **Channels** list supporting many **Telegram** and **Mattermost-compatible** (API v4) channels per cluster (including several of the same type) — or declaratively in Helm for each cluster's primary Telegram and Mattermost-compatible channel. Legacy `delivery` (`alerts.mattermost.clusters.<id>.delivery`) applies to unmigrated/default settings and is superseded by per-channel on/off switches once channels are saved in the console. For step-by-step setup, verified Helm examples, legacy Telegram key migration, DM-only mode and troubleshooting, see [Chat Alerts Setup](Chat-Alerts-Setup).
 
 | Value | Default | Flag | Purpose |
 |---|---|---|---|

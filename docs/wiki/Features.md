@@ -2,12 +2,12 @@
 
 > Everything k9w does: a keyboard-first Kubernetes web UI to browse, operate and secure multiple clusters from a browser tab.
 
-**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Telegram alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
+**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Chat alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 
 k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go backend and an embedded SolidJS frontend. It follows the k9s keyboard workflow while keeping every action clickable, runs read-only by default, and enforces per-cluster permissions through Kubernetes RBAC impersonation. See [Comparison](Comparison) for how k9w compares with k9s, Kubernetes Dashboard, Lens and Headlamp, [Installation](Installation) to deploy with Helm, and [Security](Security) for the threat model.
 
 > [!NOTE]
-> Writes, shell, debug containers, Secret reveal, port forwarding, right-sizing, Telegram alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
+> Writes, shell, debug containers, Secret reveal, port forwarding, right-sizing, chat alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
 
 ## Feature map
 
@@ -20,8 +20,8 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 | [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) · [Multi-cluster guide](https://k9w.dev/kubernetes-multi-cluster-web-ui/) |
 | [Access control](#access) | Users, groups, roles per cluster and namespace | [Users, Roles and Access](Users-Roles-and-Access) |
 | [Sign-in](#sign-in) | TOTP, passkeys, recovery codes, step-up, personal profile & activity | [Security](Security) |
-| [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and Telegram chat | [AI Assistant](AI-Assistant) · [AI guide](https://k9w.dev/kubernetes-ai-assistant/) |
-| [Telegram alerts](#alerts) | Per-cluster alerts and a read-only group assistant | [Admin Console](Admin-Console) |
+| [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and chat assistant | [AI Assistant](AI-Assistant) · [AI guide](https://k9w.dev/kubernetes-ai-assistant/) |
+| [Chat alerts](#alerts) | Many Telegram and Mattermost-compatible channels per cluster plus read-only group/channel assistant | [Chat Alerts Setup](Chat-Alerts-Setup) · [Admin Console](Admin-Console) |
 | [Admin console](#admin) | Eight sections for accounts, clusters, alerts and settings | [Admin Console](Admin-Console) |
 | [Audit and backup](#audit) | Audit log, usage & security statistics, encrypted backups | [Backup and Restore](Backup-and-Restore) |
 | [Look and feel](#look) | k9s keys, command bar, 45 themes, right-click menu | [Keybindings](Keybindings) · [Command bar](https://k9w.dev/kubernetes-command-bar-aliases/) · [Drill down](https://k9w.dev/kubernetes-drill-down-navigation/) · [45 themes](https://k9w.dev/kubernetes-web-ui-themes/) |
@@ -57,8 +57,8 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 
 ## <img src="images/icon-server.svg" alt="" width="22"> Operate
 
-- **Shell** in a container (`--feature-exec`).
-- **Debug containers** (`Shift-d`, `--feature-debug`, then per-cluster Debug and Node debug switches in Admin > Clusters > Edit > Debug; needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods. See [Debug Containers](Debug-Containers) and [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/).
+- **Shell** in a container (`--feature-exec`): Ubuntu-style colored `user@host:path$` (`#` for root) prompt kept in any `bash` started later (such as `chroot /host` in node debug), `ls` colors and `ll` when missing, and ghost command suggestions from commands typed in this session plus built-ins (`Tab` or `→` accepts, `Esc` dismisses). Switch off input methods that compose characters while typing in the terminal.
+- **Debug containers** (`Shift-d`, `--feature-debug`, then per-cluster Debug and Node debug switches in Admin > Clusters > Edit > Debug with a switch-first layout and a cluster-namespace dropdown; needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods (run `chroot /host` for node tools; on a control-plane node `kubectl` needs `--kubeconfig /etc/kubernetes/admin.conf`). Dropdowns in the Debug dialog explain each choice inside the open list (**Mode**, **Profile**, **Target container**, **Replace command**, **Attach to**), while other fields use `ⓘ` tips. See [Debug Containers](Debug-Containers) and [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/).
 - **Writes** (`--read-only=false`): [edit YAML in a vim editor](https://k9w.dev/kubernetes-yaml-server-side-apply/), delete, scale, restart, set image, rollout undo, trigger or suspend CronJobs. A concurrent change is never overwritten.
 - **Nodes:** cordon, uncordon and drain through the Eviction API, so PodDisruptionBudgets hold.
 - **Bulk actions** ([guide](https://k9w.dev/kubernetes-bulk-actions/)): mark rows with <kbd>Space</kbd>, then act on all of them.
@@ -132,7 +132,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 
 - Super-admins **add remote clusters** with a pasted kubeconfig, a token or a client certificate.
 - Users switch with `:ctx`, and **each browser tab keeps its own cluster** in the URL.
-- Each cluster has its **own access table**, **metrics source** (<kbd>p</kbd>) and **Telegram alerts** (<kbd>n</kbd>), managed from the unified tabbed **Edit cluster** modal.
+- Each cluster has its **own access table**, **metrics source** (<kbd>p</kbd>), **debug settings** (Debug containers, Node debug, and node namespace dropdown), and **chat alerts** (<kbd>n</kbd>), managed from the unified tabbed **Edit cluster** modal.
 - A kubeconfig that cannot impersonate works too, in [shared identity](Users-Roles-and-Access#shared-identity) mode with a role ceiling per namespace.
 
 <p align="center">
@@ -187,7 +187,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 - **Keys and limits:** shared or personal keys, with request and token limits per group and user.
 - **Read tools with your permissions:** objects, events, logs, usage, Helm history, right-sizing suggestions (when right-sizing is on), and optionally Prometheus or VictoriaMetrics metrics.
 - **It cannot write.** A fix is a proposal card with the real change, which you confirm or reject.
-- **Telegram group assistant:** linked alert groups can ask read-only questions via `/ask`, replies, mentions or **Ask AI** under an alert (see [AI Assistant](AI-Assistant#telegram-group-assistant)).
+- **Chat group/channel assistant:** linked Telegram groups and Mattermost-compatible channels can ask read-only questions via `/ask`, mentions, replies or **Ask AI** under an alert (see [AI Assistant](AI-Assistant#telegram-group-assistant)).
 - **Refusal policy:** no privilege escalation and no vulnerability hunting, for anyone, enforced on the server.
 
 > [!WARNING]
@@ -200,14 +200,15 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 
 <a name="alerts"></a>
 
-## <img src="images/icon-scroll-text.svg" alt="" width="22"> Per-cluster Telegram alerts (opt-in)
+## <img src="images/icon-scroll-text.svg" alt="" width="22"> Per-cluster chat alerts (opt-in)
 
-- **Configured per cluster** in Admin > Clusters (<kbd>n</kbd>): each cluster has its own switch, bot token, linked Telegram group, rules, thresholds, namespace filters, repeat interval, hourly cap and group assistant settings. Clusters can share a bot token or group explicitly.
+- **Many channels per cluster** in **Admin > Clusters > Edit > Alerts** (<kbd>n</kbd>): after the **Alerts** enable switch, `<Add channel>` adds rows with **Name**, **Type** (`Telegram` | `Mattermost-compatible`), only that type's fields, per-channel on/off, test (`▶`), and remove (`×`). Several channels of the same type are allowed; old single-channel and `"both"` setups migrate automatically to 1 or 2 channels; Helm values populate the primary Telegram and/or Mattermost-compatible channel (`deployment`).
+- **Fan-out and delivery log:** every alert goes to every enabled channel on the cluster, one failing channel does not block others, and **Delivery log** shows which channel received each message (`sent`, `failed`, or `held`).
 - **Rules:** crash loops, OOM kills, pods Failed, nodes NotReady, volumes almost full (primary cluster, needs `volumeStats.enabled`), TLS certificates expiring (needs `alerts.certificateExpiry`) and suspected attacks (routed per cluster). Grouped within 2 minutes, repeated while open, followed by a "resolved" message. Message footers name the cluster only. **Open in k9w** opens the object of the alert, or the list filtered to its objects.
-- **Outbound HTTPS only:** long polling to `api.telegram.org` (one poller per unique bot token; with several replicas, one leader polls).
-- **Group assistant:** members of a linked group can ask `/ask <question>`, reply to a bot message, `@mention` the bot or press **Ask AI** under an alert. While investigating, the bot edits a live `Thinking…` message in place with throttled step updates matching the web assistant, then replaces it with a scannable formatted answer (or a clear error message if timed out, refused or interrupted — never silent). Read-only under the cluster's configured group role (`viewer` by default) and namespace scope, never reads Secrets, cannot propose or make changes, rate limited and audited without message text.
-- **Private Secret links and paired chat (opt-in):** paired users (`:telegram`) can verify with a 6-digit TOTP code in private chat for a 30-minute window to ask questions and ask for changes as their own k9w identity (the assistant never reads Secrets; a change is approved in k9w, never in the chat) and, when a super-admin turns on **Private Secret links** (`privateSecrets`, off by default) alongside `feature-secret-reveal`, request one-time 60-second `#tgsecret=` browser links via `/secret [cluster] <ns>/<name>` or the button under a group Secret refusal. With the second switch **Secrets in private chat** (`secretsInChat`, off by default) the bot sends the values instead and deletes them after a minute. Values never go to the assistant. A link opens only after pressing **Show Secret** without creating a session, and clear from the page after 60 seconds, on **Hide**, or when the tab is hidden.
-- **Account security notices:** paired users (`:telegram`) receive personal security notices in their private Telegram chat by default: new-browser sign-ins, password, authenticator, passkey and recovery-code changes, lockouts, Telegram pairing, and administrator resets, disables, enables or group changes. Turning them off requires a step-up and sends one last notice; removing TOTP does not stop them; CLI `k9w user …` commands run in another process and send none.
+- **Outbound connections only:** Telegram long polling to `api.telegram.org` and Mattermost WebSocket (`wss://…/api/v4/websocket`), one connection per unique bot token.
+- **Group and channel assistant:** members of a linked group or channel can ask `/ask <question>` (Telegram), `@<bot> <question>`, reply to a bot message, or use **Ask AI** under an alert. While investigating, the bot edits a live `Thinking…` message in place with throttled step updates matching the web assistant, then replaces it with a formatted answer (or a clear error message). Read-only under the cluster's configured group role (`viewer` by default) and namespace scope, never reads Secrets, cannot propose or make changes, rate limited and audited without message text.
+- **Private Secret links and paired chat (opt-in):** paired users (`:telegram`, **Profile > Chat apps**) can verify with a 6-digit TOTP code in private chat for a 30-minute window to ask questions and prepare change proposals as their own k9w identity (approved in k9w, never in chat) and, when a super-admin turns on **Private Secret links** (`privateSecrets`, off by default) alongside `feature-secret-reveal`, request one-time 60-second `#tgsecret=` browser links via `/secret [cluster] <ns>/<name>` or `secret [cluster] <ns>/<name>`. With **Secrets in private chat** (`secretsInChat`, off by default) the Telegram bot sends values and deletes them after a minute; Mattermost-compatible channels always send a one-time link instead.
+- **Account security notices:** paired users (`:telegram`) receive personal security notices in every paired private chat by default: new-browser sign-ins, password, authenticator, passkey and recovery-code changes, lockouts, pairing events, and administrator resets, disables, enables or group changes. Turning them off requires a step-up and sends one last notice; CLI `k9w user …` commands run in another process and send none.
 
 <a name="admin"></a>
 
@@ -216,6 +217,8 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 - Open it with `:admin`. Super-admins see **Users, Clusters, Security, Server, AI, Backup, Statistics and Audit log** (`1`–`8`).
 - k9w cluster admins see **Users, Clusters, Statistics and Audit log** (`1`–`4`), for their own clusters.
 - Changes need a second-factor verification from the last 5 minutes.
+- Option help across admin forms and dialogs is behind `ⓘ` tips (hover, focus, or tap).
+- **Admin > AI** uses a switch-first layout: if the **AI assistant** switch is turned on without saving yet, **`<Add provider>`** saves the switch (k9w may restart) and then adds a provider row.
 - In a cluster, runtime-safe **Security** and **Server** settings apply live across replicas via Secret `k9w-settings`; deployment/Helm-only values remain read-only.
 
 <p align="center">

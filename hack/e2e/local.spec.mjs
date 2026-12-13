@@ -958,7 +958,7 @@ test("admin creates a user with a link; session list; a temporary password must 
 });
 
 test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab moves the focus, Esc goes back", async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await totpLogin(admin);
   await loaded(page);
   await command(page, "admin");
@@ -980,15 +980,43 @@ test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab move
   }
   await expect(page.locator("#settings-list")).toBeFocused();
   await shot(page, "admin-server");
-  // The fifth section: without --feature-ai it says so and is read-only.
+  // The fifth section: without --feature-ai only the AI assistant switch and explanation are shown;
+  // toggling it on and saving restarts k9w with the assistant enabled, and removing the web value turns it back off.
   await page.keyboard.press("5");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/ai$/);
   await expect(page.locator("#side-ai")).toHaveClass(/active/);
   await expect(title(page)).toContainText("AI");
-  await expect(page.locator(".aia-enabled")).toHaveText("off");
-  await expect(page.getByText("The assistant is off, so this page is read-only")).toBeVisible();
-  await expect(page.locator(".aia-add-provider")).toBeDisabled();
+  await expect(page.locator("#aia-row-enabled")).toBeVisible();
+  await expect(page.locator("#aia-in-enabled")).toHaveText("[ ] off");
+  await expect(page.locator("[data-ai-summary]")).toContainText("AI assistant is off");
+  await expect(page.locator(".aia-status")).toHaveCount(0);
+  await expect(page.locator(".aia-prov")).toHaveCount(0);
+  await expect(page.locator(".aia-add-provider")).toHaveCount(0);
+  await expect(page.locator(".aia-limits")).toHaveCount(0);
+  await expect(page.locator(".aia-convs-sec")).toHaveCount(0);
   expect((await api(page, "PUT", "api/admin/ai/config", { providers: [] })).status).toBe(409);
+
+  await page.locator("#aia-in-enabled").click();
+  await expect(page.locator("#aia-in-enabled")).toHaveText("[x] on");
+  await expect(page.locator("#aia-row-enabled")).toHaveClass(/set-dirty/);
+  await expect(page.locator(".aia-add-provider")).toBeVisible();
+  await saveSettings();
+  await restartGone();
+  await expect(page.locator(".flash").first()).toContainText("settings saved: k9w restarted");
+  await expect(page.locator(".aia-enabled")).toHaveText("on");
+  await expect(page.locator(".aia-add-provider")).toBeEnabled();
+  expect((await api(page, "GET", "api/me")).body.ai?.enabled).toBe(true);
+  expect((await api(page, "GET", "api/admin/ai")).body.enabled).toBe(true);
+
+  await page.locator('#aia-row-enabled [aria-label="Remove the web value of feature-ai"]').click();
+  await expect(page.locator(".aia-prov")).toHaveCount(0);
+  await saveSettings();
+  await restartGone();
+  await expect(page.locator("#aia-in-enabled")).toHaveText("[ ] off");
+  await expect(page.locator("[data-switch-source]")).toHaveText("default");
+  await expect(page.locator(".aia-add-provider")).toHaveCount(0);
+  expect((await api(page, "GET", "api/me")).body.ai).toBeUndefined();
+  expect((await api(page, "GET", "api/admin/ai")).body.enabled).toBe(false);
   await page.keyboard.press("3");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
   await expect(page.locator("#settings-list")).toBeVisible();

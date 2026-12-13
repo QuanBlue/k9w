@@ -212,9 +212,14 @@ export function InfoTip(props: InfoTipProps): JSX.Element {
     if (typeof document === "undefined") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // A tip opened only by focusing its field must not cost an extra Esc: it closes and the key
+      // still reaches the view (leave a Select, close a dialog, go back). A tip the user opened
+      // (hover or tap) takes the Esc for itself.
+      const explicit = hovered() || toggled();
+      dismiss();
+      if (!explicit) return;
       e.preventDefault();
       e.stopPropagation();
-      dismiss();
     };
     const onOutside = (e: Event) => {
       if (!toggled()) return;

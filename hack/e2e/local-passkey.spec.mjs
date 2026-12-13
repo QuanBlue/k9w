@@ -489,7 +489,7 @@ test("a viewer looks after the own account from the profile page, and the choice
   await expect(page).toHaveURL(/\/ns\/_all\/pulses$/);
   await command(page, "profile preferences");
   await expect(page.locator("#profile-timezone")).toHaveAttribute("data-value", "Asia/Tokyo");
-  await page.locator("#profile-pref-reset").getByRole("button").click();
+  await page.locator("#profile-reset-btn").click();
   await topModal().getByRole("button", { name: "<Reset>" }).click();
   await expect(page.locator("#profile-timezone")).toHaveAttribute("data-value", "");
   await expect(page.locator("#profile-start")).toHaveAttribute("data-value", "");

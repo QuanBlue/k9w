@@ -191,6 +191,19 @@ describe("InfoTip", () => {
     t.dispose();
   });
 
+  it("a tip opened only by keyboard focus closes on Escape and lets the key through", () => {
+    const t = mountTip();
+    t.btn().props.onFocus?.();
+    expect(t.isOpen()).toBe(true);
+
+    const esc = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    doc.emit("keydown", esc);
+    expect(t.isOpen()).toBe(false);
+    expect(esc.preventDefault).not.toHaveBeenCalled();
+    expect(esc.stopPropagation).not.toHaveBeenCalled();
+    t.dispose();
+  });
+
   it("toggles on touch tap and closes on outside tap", () => {
     const t = mountTip();
     const clickEvt = { preventDefault: vi.fn(), stopPropagation: vi.fn() };

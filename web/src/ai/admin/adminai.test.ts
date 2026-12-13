@@ -1525,7 +1525,9 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(find(mSw.root, (n) => hasClass(n, "aia-usage-sec"))).toBeUndefined();
     expect(find(mSw.root, (n) => hasClass(n, "aia-convs-sec"))).toBeUndefined();
     expect(textOf(mSw.root)).not.toContain("? keys");
-    expect(textOf(mSw.root)).not.toContain("ⓘ");
+    const aiTip = find(mSw.root, (n) => "data-ai-summary" in n.props)!;
+    expect(aiTip.props.role).toBe("tooltip");
+    expect(find(mSw.root, (n) => n.props.id === "aia-in-enabled")!.props["aria-describedby"]).toBe(aiTip.props.id);
 
     // Toggle switch on: rest of the page appears, row is dirty, SaveBar enabled.
     find(mSw.root, (n) => n.props.id === "aia-in-enabled")!.props.onClick();

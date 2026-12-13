@@ -7,6 +7,7 @@
 import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
+import { InfoTip } from "../../components/InfoTip";
 import { SaveBar } from "../../components/SaveBar";
 import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
@@ -574,14 +575,32 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   );
 
   /** A labelled field: the name above the control, its problem on its own line under it. */
-  const Fld = (p: { label: string; path?: string; cls?: string; children: JSX.Element }): JSX.Element => (
-    <label class={`aia-fld ${p.cls ?? ""}`}>
-      <span class="aia-fld-name">{p.label}</span>
-      {p.children}
-      <Show when={p.path}>
-        <Prob path={p.path!} />
-      </Show>
-    </label>
+  const Fld = (p: { label: string; path?: string; cls?: string; tip?: string; tipId?: string; forId?: string; children: JSX.Element }): JSX.Element => (
+    <Show
+      when={p.tip}
+      fallback={
+        <label class={`aia-fld ${p.cls ?? ""}`}>
+          <span class="aia-fld-name">{p.label}</span>
+          {p.children}
+          <Show when={p.path}>
+            <Prob path={p.path!} />
+          </Show>
+        </label>
+      }
+    >
+      <div class={`aia-fld ${p.cls ?? ""}`}>
+        <span class="info-tip-label">
+          <label class="aia-fld-name" for={p.forId}>
+            {p.label}
+          </label>
+          <InfoTip id={p.tipId} for={p.forId} label={`Info for ${p.label}`} text={p.tip!} />
+        </span>
+        {p.children}
+        <Show when={p.path}>
+          <Prob path={p.path!} />
+        </Show>
+      </div>
+    </Show>
   );
 
   function LimitInputs(p: { l: FLimits; path: string; edit: (patch: Partial<FLimits>) => void; extra?: JSX.Element }): JSX.Element {
@@ -642,10 +661,13 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   function MetricsSection(): JSX.Element {
     return (
       <section class="set-group aia-section aia-metrics" aria-label="Metrics (per cluster)">
-        <h3 class="set-group-title">Metrics (per cluster)</h3>
-        <p class="aia-dim aia-note">
-          Each cluster uses its own metrics source configured under Admin &gt; Clusters. The assistant automatically queries only the active cluster's Prometheus-compatible server.
-        </p>
+        <div class="set-group-head">
+          <h3 class="set-group-title">Metrics (per cluster)</h3>
+          <InfoTip
+            label="Info for Metrics (per cluster)"
+            text="Each cluster uses its own metrics source configured under Admin > Clusters. The assistant automatically queries only the active cluster's Prometheus-compatible server."
+          />
+        </div>
         <div id="aia-row-metrics" class="aia-row aia-metricsrow" classList={{ "aia-sel": isSel("aia-row-metrics") }} onClick={() => moveTo("aia-row-metrics")}>
           <span class="aia-mark" aria-hidden="true">
             {isSel("aia-row-metrics") ? "▶" : ""}
@@ -749,6 +771,17 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                 <div class="set-id">
                   <div class="set-head">
                     <span class="set-key">AI assistant</span>
+                    <InfoTip
+                      id="aia-help-enabled"
+                      for="aia-in-enabled"
+                      label="Info for AI assistant"
+                      text={
+                        switchVal()
+                          ? "Send cluster data the user can read to configured model providers, access groups, guardrails, and limits."
+                          : "AI assistant is off. Turn on to configure providers, API keys, models, access groups, guardrails, and limits."
+                      }
+                      data={{ "data-ai-summary": "" }}
+                    />
                     <span class={`set-src ${switchSourceCls()}`} data-switch-source>
                       {switchSourceLabel()}
                     </span>
@@ -757,11 +790,6 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                     </Show>
                   </div>
                   <div class="set-sub">
-                    <span class="set-help" data-ai-summary>
-                      {switchVal()
-                        ? "Send cluster data the user can read to configured model providers, access groups, guardrails, and limits."
-                        : "AI assistant is off. Turn on to configure providers, API keys, models, access groups, guardrails, and limits."}
-                    </span>
                     <span class="set-meta" data-switch-meta>
                       <Show
                         when={canEditSwitch()}
@@ -795,6 +823,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       role="checkbox"
                       aria-checked={switchVal()}
                       aria-label="AI assistant enabled"
+                      aria-describedby="aia-help-enabled"
                       class={`set-bool ${switchVal() ? "set-bool-on" : "set-bool-off"}`}
                       tabindex="-1"
                       onMouseDown={(e) => e.preventDefault()}
@@ -1154,36 +1183,63 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         />
                       </Fld>
                       <div class="aia-flags">
-                        <Check
-                          class="aia-flag"
-                          enterToggles
-                          title="Allow an http:// base URL (a local model server)"
-                          disabled={ro()}
-                          checked={p().allowInsecure}
-                          onChange={(v) => st.edit((f) => editProvider(f, i, { allowInsecure: v }))}
-                        >
-                          allow http
-                        </Check>
-                        <Check
-                          class="aia-flag"
-                          enterToggles
-                          title="Mask common secret patterns before cluster data is sent to this provider"
-                          disabled={ro()}
-                          checked={p().redact}
-                          onChange={(v) => st.edit((f) => editProvider(f, i, { redact: v }))}
-                        >
-                          secret filter
-                        </Check>
-                        <Check
-                          class="aia-flag"
-                          enterToggles
-                          title="People may add their own API key for this provider (:aikeys)"
-                          disabled={ro()}
-                          checked={p().allowUserKeys}
-                          onChange={(v) => st.edit((f) => editProvider(f, i, { allowUserKeys: v }))}
-                        >
-                          personal keys
-                        </Check>
+                        <span class="info-tip-check">
+                          <Check
+                            id={`aia-http-p${i}`}
+                            class="aia-flag"
+                            enterToggles
+                            aria-describedby={`aia-http-tip-p${i}`}
+                            disabled={ro()}
+                            checked={p().allowInsecure}
+                            onChange={(v) => st.edit((f) => editProvider(f, i, { allowInsecure: v }))}
+                          >
+                            allow http
+                          </Check>
+                          <InfoTip
+                            id={`aia-http-tip-p${i}`}
+                            for={`aia-http-p${i}`}
+                            label="Info for allow http"
+                            text="Allow an http:// base URL (a local model server)"
+                          />
+                        </span>
+                        <span class="info-tip-check">
+                          <Check
+                            id={`aia-redact-p${i}`}
+                            class="aia-flag"
+                            enterToggles
+                            aria-describedby={`aia-redact-tip-p${i}`}
+                            disabled={ro()}
+                            checked={p().redact}
+                            onChange={(v) => st.edit((f) => editProvider(f, i, { redact: v }))}
+                          >
+                            secret filter
+                          </Check>
+                          <InfoTip
+                            id={`aia-redact-tip-p${i}`}
+                            for={`aia-redact-p${i}`}
+                            label="Info for secret filter"
+                            text="Mask common secret patterns before cluster data is sent to this provider"
+                          />
+                        </span>
+                        <span class="info-tip-check">
+                          <Check
+                            id={`aia-ukeys-p${i}`}
+                            class="aia-flag"
+                            enterToggles
+                            aria-describedby={`aia-ukeys-tip-p${i}`}
+                            disabled={ro()}
+                            checked={p().allowUserKeys}
+                            onChange={(v) => st.edit((f) => editProvider(f, i, { allowUserKeys: v }))}
+                          >
+                            personal keys
+                          </Check>
+                          <InfoTip
+                            id={`aia-ukeys-tip-p${i}`}
+                            for={`aia-ukeys-p${i}`}
+                            label="Info for personal keys"
+                            text="People may add their own API key for this provider (:aikeys)"
+                          />
+                        </span>
                       </div>
                     </div>
                     <Show when={endpointChanged(p(), (v()?.config.providers ?? []).find((x) => x.id === p().id.trim()))}>
@@ -1368,13 +1424,20 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { maxTokens: e.currentTarget.value }))}
                               />
                             </Fld>
-                            <Fld label="context tokens" path={`providers.${i}.models.${j}.contextTokens`}>
+                            <Fld
+                              label="context tokens"
+                              path={`providers.${i}.models.${j}.contextTokens`}
+                              forId={`aia-ctx-p${i}m${j}`}
+                              tipId={`aia-ctx-tip-p${i}m${j}`}
+                              tip="The model's context window: the conversation is compacted before it fills it"
+                            >
                               <input
+                                id={`aia-ctx-p${i}m${j}`}
                                 class="set-input aia-num aia-maxtokens"
                                 aria-label="Context tokens"
+                                aria-describedby={`aia-ctx-tip-p${i}m${j}`}
                                 inputmode="numeric"
                                 placeholder={`default ${DEFAULT_CONTEXT_TOKENS}`}
-                                title="The model's context window: the conversation is compacted before it fills it"
                                 autocomplete="off"
                                 spellcheck={false}
                                 disabled={ro()}
@@ -1533,7 +1596,13 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
           </section>
 
           <section class="set-group aia-section aia-groups" aria-label="Who may use the assistant">
-            <h3 class="set-group-title">Who may use it</h3>
+            <div class="set-group-head">
+              <h3 class="set-group-title">Who may use it</h3>
+              <InfoTip
+                label="Info for Who may use it"
+                text="With none ticked, members of k9w:editor and k9w:super-admin may use it."
+              />
+            </div>
             <div id="aia-row-groups" class="aia-row aia-grow" classList={{ "aia-sel": isSel("aia-row-groups") }} onClick={() => moveTo("aia-row-groups")}>
               <span class="aia-mark" aria-hidden="true">
                 {isSel("aia-row-groups") ? "▶" : ""}
@@ -1554,12 +1623,16 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
               </For>
               <Prob path="allowedGroups" />
             </div>
-            <p class="aia-dim aia-note">With none ticked, members of k9w:editor and k9w:super-admin may use it.</p>
           </section>
 
           <section class="set-group aia-section aia-guard" aria-label="Guardrails">
-            <h3 class="set-group-title">Guardrails</h3>
-            <p class="aia-dim aia-note">What the assistant does with each message before it reaches the model. It applies at once when saved.</p>
+            <div class="set-group-head">
+              <h3 class="set-group-title">Guardrails</h3>
+              <InfoTip
+                label="Info for Guardrails"
+                text="What the assistant does with each message before it reaches the model. It applies at once when saved."
+              />
+            </div>
             <div
               id="aia-row-guard"
               class="aia-row aia-guardrow"
@@ -1599,8 +1672,13 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
           <MetricsSection />
 
           <section class="set-group aia-section aia-limits" aria-label="Limits">
-            <h3 class="set-group-title">Limits</h3>
-            <p class="aia-dim aia-note">0 or empty means unlimited. The most specific row wins: user, then group (the most permissive of the user's groups), then global.</p>
+            <div class="set-group-head">
+              <h3 class="set-group-title">Limits</h3>
+              <InfoTip
+                label="Info for Limits"
+                text="0 or empty means unlimited. The most specific row wins: user, then group (the most permissive of the user's groups), then global."
+              />
+            </div>
             <div id="aia-row-lim-global" class="aia-row aia-lrow" classList={{ "aia-sel": isSel("aia-row-lim-global") }} onClick={() => moveTo("aia-row-lim-global")}>
               <span class="aia-mark" aria-hidden="true">
                 {isSel("aia-row-lim-global") ? "▶" : ""}
@@ -1628,11 +1706,23 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                     <span class="aia-lim-text">{limitText(st.form().limits.toolCallsPerTurn, `default ${DEFAULT_TOOL_CALLS}`)}</span>
                     <Prob path="limits.toolCallsPerTurn" />
                   </label>
-                  <label class="aia-lim">
-                    <span class="aia-lim-name" title="Percent of the model's context window at which older turns are summarised">compact at %</span>
+                  <div class="aia-lim">
+                    <span class="info-tip-label">
+                      <label class="aia-lim-name" for="aia-lim-compact">
+                        compact at %
+                      </label>
+                      <InfoTip
+                        id="aia-lim-compact-tip"
+                        for="aia-lim-compact"
+                        label="Info for compact at %"
+                        text="Percent of the model's context window at which older turns are summarised"
+                      />
+                    </span>
                     <input
+                      id="aia-lim-compact"
                       class="set-input aia-num"
                       aria-label="Compact at percent"
+                      aria-describedby="aia-lim-compact-tip"
                       inputmode="numeric"
                       autocomplete="off"
                       spellcheck={false}
@@ -1644,12 +1734,24 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                     />
                     <span class="aia-lim-text">{limitText(st.form().limits.compactAt ?? "", `default ${DEFAULT_COMPACT_AT}%`)}</span>
                     <Prob path="limits.compactAt" />
-                  </label>
-                  <label class="aia-lim">
-                    <span class="aia-lim-name" title="How many of the latest tool results the model gets in full; older ones are left out of its requests">keep results</span>
+                  </div>
+                  <div class="aia-lim">
+                    <span class="info-tip-label">
+                      <label class="aia-lim-name" for="aia-lim-keep">
+                        keep results
+                      </label>
+                      <InfoTip
+                        id="aia-lim-keep-tip"
+                        for="aia-lim-keep"
+                        label="Info for keep results"
+                        text="How many of the latest tool results the model gets in full; older ones are left out of its requests"
+                      />
+                    </span>
                     <input
+                      id="aia-lim-keep"
                       class="set-input aia-num"
                       aria-label="Tool results kept in full"
+                      aria-describedby="aia-lim-keep-tip"
                       inputmode="numeric"
                       autocomplete="off"
                       spellcheck={false}
@@ -1661,7 +1763,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                     />
                     <span class="aia-lim-text">{limitText(st.form().limits.keepToolResults ?? "", `default ${DEFAULT_KEEP_RESULTS}`)}</span>
                     <Prob path="limits.keepToolResults" />
-                  </label>
+                  </div>
                   </>
                 }
               />
@@ -1670,8 +1772,9 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
               <span class="aia-mark" aria-hidden="true">
                 {isSel("aia-row-lim-own") ? "▶" : ""}
               </span>
-              <span class="aia-name" title="Used when a person's own API key pays for the turn">
+              <span class="aia-name info-tip-label">
                 own key
+                <InfoTip label="Info for own key" text="Used when a person's own API key pays for the turn" />
               </span>
               <LimitInputs l={st.form().ownKeyLimits} path="ownKeyLimits" edit={(patch) => st.edit((f) => editOwnKeyLimits(f, patch))} />
             </div>

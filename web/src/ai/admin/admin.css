@@ -53,6 +53,14 @@
   margin: 0 0 10px;
   padding-bottom: 3px;
 }
+.aia .set-group-head {
+  margin: 0 0 10px;
+  padding: 0 0 3px 2ch;
+}
+.aia .set-group-head > .set-group-title {
+  margin: 0;
+  padding: 0;
+}
 .aia-sub {
   margin: 20px 0 6px;
   font: inherit;

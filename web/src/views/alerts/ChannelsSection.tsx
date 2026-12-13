@@ -271,6 +271,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
                           tgLinkFromFile={tgLinkFromFile()}
                           editingTok={editingTok()}
                           tokTest={tokTest()}
+                          errs={errs()}
                         />
                       </Show>
 
@@ -329,6 +330,7 @@ function TelegramChannelFields(props: {
   tgLinkFromFile: boolean;
   editingTok: boolean;
   tokTest: ReturnType<AlertsPanelStore["chTokenTest"]>[string];
+  errs: ReturnType<AlertsPanelStore["channelErrors"]>;
 }): JSX.Element {
   const key = () => props.ch.key;
   const s = () => props.saved;
@@ -518,33 +520,52 @@ function TelegramChannelFields(props: {
         </div>
       </div>
 
-      {/* Telegram Group Link */}
+      {/* Telegram Group Link / Chat ID */}
       <div class="al-ch-row">
         <div class="al-ch-meta">
           <div class="set-head">
-            <span class="set-key">Group / chat</span>
+            <label class="set-key" for={`al-ch-tg-chat-${key()}`}>
+              Group / chat
+            </label>
             <InfoTip
               id={`al-help-tggroup-${key()}`}
-              label="Info for Telegram group"
-              text="Generate a one-time link code and send /link <code> inside the target Telegram group."
+              for={`al-ch-tg-chat-${key()}`}
+              label="Info for Telegram chat ID"
+              text="Optional numeric chat ID (a group or supergroup is negative, e.g. -1001234567890; copy it from Telegram Web). Empty: link the group with a one-time code instead. The bot must be a member of that chat."
             />
             <span class={`set-src ${linkSrcCls()}`}>{linkSrcLabel()}</span>
           </div>
           <div class="set-sub">
             <span class="set-meta">
               {s()?.linked
-                ? `linked to ${s()!.chatTitle || "group"}${s()!.linkedAt ? ` · ${when(s()!.linkedAt)}` : ""}`
+                ? `linked to ${s()!.chatTitle || s()!.chatId || "group"}${s()!.linkedAt ? ` · ${when(s()!.linkedAt)}` : ""}`
                 : !props.ch.id
-                  ? "save channel first, then generate a link code"
+                  ? "paste a chat ID, or save first to generate a link code"
                   : !props.alertsEnabled
-                    ? "enable and save cluster Alerts first"
+                    ? "paste a chat ID, or enable and save cluster Alerts for a link code"
                     : "not linked to a group"}
             </span>
           </div>
         </div>
 
         <div class="al-ch-ctrl">
-          <div class="al-token-btns">
+          <div class="al-token-line">
+            <input
+              id={`al-ch-tg-chat-${key()}`}
+              type="text"
+              class="set-input al-tg-chat-in"
+              aria-label="Telegram chat ID"
+              placeholder="-1001234567890 (optional)"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              disabled={!props.canManage || props.tgLinkFromFile}
+              value={props.ch.chatId}
+              aria-invalid={Boolean(props.errs.chatId)}
+              onFocus={() => props.store.setSelRow(props.rowId)}
+              onInput={(e) => props.store.updateChannel(key(), { chatId: e.currentTarget.value })}
+              onKeyDown={props.store.inputBlurKeys}
+            />
             <Show when={props.canManage && !props.tgLinkFromFile}>
               <button
                 type="button"
@@ -580,6 +601,11 @@ function TelegramChannelFields(props: {
               </Show>
             </Show>
           </div>
+          <Show when={props.errs.chatId}>
+            <div class="set-sub">
+              <span class="set-meta al-bad">{props.errs.chatId}</span>
+            </div>
+          </Show>
           <Show when={activeCode()}>
             {(c) => (
               <div class="al-code-box" data-link-code-box={props.ch.id}>

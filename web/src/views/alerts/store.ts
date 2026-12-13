@@ -32,6 +32,7 @@ import {
   validateChannelDraft,
   validateMattermostDraft,
   validateMattermostTest,
+  validateTelegramChatId,
   type ChannelDraft,
   type ChannelType,
   type MattermostFieldErrors,
@@ -69,6 +70,9 @@ function singleChannelChanged(d: ChannelDraft, s?: AlertChannelView): boolean {
   if (d.type !== s.type || d.enabled !== s.enabled) return true;
   if (d.name.trim() !== (s.name ?? "").trim()) return true;
   if (d.clearToken || d.token.trim() !== "") return true;
+  if (d.type === "telegram") {
+    return d.chatId.trim() !== (s.chatId ?? "").trim();
+  }
   if (d.type === "mattermost") {
     return (
       d.apiUrl.trim() !== (s.apiUrl ?? "").trim() ||
@@ -406,9 +410,16 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   }
 
   function channelErrors(d: ChannelDraft): MattermostFieldErrors {
-    if (d.type !== "mattermost") return {};
     const saved = savedChannelFor(d);
     const showAll = Boolean(chShowErrors()[d.key]);
+    if (d.type === "telegram") {
+      if (saved?.linkSource === "file") return {};
+      const chatDirty = saved ? d.chatId.trim() !== (saved.chatId ?? "").trim() : d.chatId.trim() !== "";
+      if (!showAll && !chatDirty) return {};
+      const chatErr = validateTelegramChatId(d.chatId);
+      return chatErr ? { chatId: chatErr } : {};
+    }
+    if (d.type !== "mattermost") return {};
     const fileCfg = saved?.configSource === "file" || saved?.source === "file";
     const apiDirty = saved ? d.apiUrl.trim() !== (saved.apiUrl ?? "").trim() : d.apiUrl.trim() !== "";
     const wsDirty = saved ? d.wsUrl.trim() !== (saved.wsUrl ?? "").trim() : d.wsUrl.trim() !== "";
@@ -554,6 +565,15 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       await withStepUp(() => unlinkClusterGroup(props.cluster.id, u.channel, u.channelId));
       setCode(null);
       await load(false);
+      const curDrafts = draftChannels();
+      if (curDrafts) {
+        setDraftChannels(
+          curDrafts.map((c) => {
+            if (u.channelId ? c.id !== u.channelId : c.type !== u.channel) return c;
+            return u.channel === "mattermost" ? { ...c, channelId: "" } : { ...c, chatId: "" };
+          }),
+        );
+      }
       props.onChanged?.();
       flash(
         u.channel === "mattermost"
@@ -662,6 +682,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
           enabled: saved.enabled,
           token: "",
           clearToken: false,
+          chatId: saved.chatId ?? "",
           apiUrl: saved.apiUrl ?? "",
           wsUrl: saved.wsUrl ?? "",
           channelId: saved.channelId ?? "",

@@ -83,6 +83,27 @@ vi.mock("./api", async (orig) => {
         const prev = prevById.get(id);
         if (c.type === "telegram") {
           const tokenSet = c.clearToken ? false : Boolean(c.token || prev?.tokenSet);
+          let linked = prev?.linked ?? false;
+          let linkSource = prev?.linkSource ?? "";
+          let chatId = prev?.chatId;
+          let chatTitle = prev?.chatTitle;
+          let linkedAt = prev?.linkedAt;
+          if (c.chatId !== undefined) {
+            const trimmed = c.chatId.trim();
+            if (trimmed === "") {
+              linked = false;
+              linkSource = "";
+              chatId = undefined;
+              chatTitle = undefined;
+              linkedAt = undefined;
+            } else {
+              linked = true;
+              linkSource = "web";
+              chatId = trimmed;
+              chatTitle = trimmed === prev?.chatId ? prev.chatTitle : trimmed;
+              linkedAt = trimmed === prev?.chatId ? prev.linkedAt : "2026-12-13T10:00:00Z";
+            }
+          }
           return {
             id,
             name: c.name ?? "",
@@ -92,10 +113,11 @@ vi.mock("./api", async (orig) => {
             storable: prev?.storable ?? true,
             tokenSet,
             tokenSource: tokenSet ? (prev?.tokenSource ?? "web") : undefined,
-            linked: prev?.linked ?? false,
-            linkSource: prev?.linkSource ?? "",
-            chatTitle: prev?.chatTitle,
-            linkedAt: prev?.linkedAt,
+            linked,
+            linkSource,
+            chatId,
+            chatTitle,
+            linkedAt,
             botName: prev?.botName ?? (tokenSet ? "k9w_bot" : ""),
           };
         }
@@ -167,7 +189,7 @@ vi.mock("./api", async (orig) => {
       const nextChannels = (cur.channels ?? []).map((c) => {
         if (channelId && c.id !== channelId) return c;
         if (c.type === "mattermost") return { ...c, channelId: "", channelName: "", linkedAt: "" };
-        return { ...c, linked: false, chatTitle: "" };
+        return { ...c, linked: false, chatId: "", chatTitle: "" };
       });
       h.views[cluster] = { ...cur, channels: nextChannels };
     },
@@ -214,6 +236,7 @@ const defaultTGChannel = (over: Partial<AlertChannelView> = {}): AlertChannelVie
   tokenSource: "web",
   linked: true,
   linkSource: "web",
+  chatId: "-1001234567890",
   chatTitle: "Ops team",
   linkedAt: "2026-12-07T09:00:00Z",
   botName: "k9w_bot",
@@ -721,5 +744,72 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     keyDown(keyEvent("x"));
     expect(plain(one(root, "id", "al-row-channel:tg-filelink"))).toContain("cleared on Save");
+  });
+
+  it("renders Telegram chat ID input with InfoTip, validates, tracks dirty/Save/clear payload, and enforces read-only states", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [
+        defaultTGChannel({ id: "tg-web", name: "Web TG", chatId: "-1001234567890", chatTitle: "Ops team" }),
+        defaultTGChannel({ id: "telegram", name: "File TG", linkSource: "file", chatId: "-100555666777", chatTitle: "Helm group" }),
+      ],
+    });
+    const { root } = mountDialog();
+    await tick();
+
+    const rowWeb = one(root, "id", "al-row-channel:tg-web");
+    const rowFile = one(root, "id", "al-row-channel:telegram");
+
+    // Input attributes + InfoTip text on Telegram "Group / chat" row.
+    const webInput = one(rowWeb, "id", "al-ch-tg-chat-tg-web");
+    expect(webInput.props["aria-label"]).toBe("Telegram chat ID");
+    expect(webInput.props.placeholder).toBe("-1001234567890 (optional)");
+    expect(webInput.props.value).toBe("-1001234567890");
+    expect(webInput.props.disabled).toBe(false);
+    const tip = one(rowWeb, "id", "al-help-tggroup-tg-web");
+    expect(plain(tip)).toContain(
+      "Optional numeric chat ID (a group or supergroup is negative, e.g. -1001234567890; copy it from Telegram Web). Empty: link the group with a one-time code instead. The bot must be a member of that chat.",
+    );
+
+    // File-managed linkSource === "file" renders read-only chat ID input without Link code/Unlink buttons.
+    const fileInput = one(rowFile, "id", "al-ch-tg-chat-telegram");
+    expect(fileInput.props.disabled).toBe(true);
+    expect(fileInput.props.value).toBe("-100555666777");
+    expect(byProp(rowFile, "data-act", "link-code")).toHaveLength(0);
+
+    // Invalid chat ID shows validation message under input and blocks Save.
+    inputVal(webInput, "0");
+    expect(plain(rowWeb)).toContain("Chat ID must not be 0");
+    expect(one(rowWeb, "id", "al-ch-tg-chat-tg-web").props["aria-invalid"]).toBe(true);
+    const saveBtn = findAll(one(root, "aria-label", "Save actions"), "button")[0]!;
+    click(saveBtn);
+    await tick();
+    expect(h.channelPuts).toHaveLength(0);
+
+    // Positive private chat ID is accepted; renaming file-managed channel omits chatId on the file row.
+    inputVal(webInput, "123456789");
+    expect(one(rowWeb, "id", "al-ch-tg-chat-tg-web").props["aria-invalid"]).toBe(false);
+    inputVal(one(rowFile, "aria-label", "Channel name"), "File TG Renamed");
+    click(saveBtn);
+    await tick();
+    expect(h.channelPuts).toHaveLength(1);
+    expect(h.channelPuts[0]![1][0]).toMatchObject({ id: "tg-web", chatId: "123456789" });
+    expect(h.channelPuts[0]![1][1]).toMatchObject({ id: "telegram", name: "File TG Renamed" });
+    expect(h.channelPuts[0]![1][1]).not.toHaveProperty("chatId");
+
+    // Clearing the web-linked channel's chat ID sends chatId: "" on Save to unlink it.
+    inputVal(one(root, "id", "al-ch-tg-chat-tg-web"), "");
+    expect(plain(root)).toContain("1 change");
+    click(saveBtn);
+    await tick();
+    expect(h.channelPuts).toHaveLength(2);
+    expect(h.channelPuts[1]![1][0]).toMatchObject({ id: "tg-web", chatId: "" });
+    expect(plain(one(root, "id", "al-row-channel:tg-web"))).toContain("not linked");
+    dispose();
+
+    // Cluster-admin (canManageBot: false) sees Telegram chat ID input disabled.
+    h.views.prod = makeView("prod", { canManageBot: false, channels: [defaultTGChannel({ id: "tg-ro" })] });
+    const r2 = mountDialog();
+    await tick();
+    expect(one(r2.root, "id", "al-ch-tg-chat-tg-ro").props.disabled).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -23,7 +25,32 @@ import (
 
 const maxChannelsPerCluster = 16
 
-var channelIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+var (
+	channelIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+	tgChatIDRE  = regexp.MustCompile(`^-?[0-9]+$`)
+)
+
+// validateTGChatID parses an optional Telegram numeric chat ID for manual
+// console linking. Empty clears an existing web link; non-empty must be a
+// non-zero signed 64-bit integer (negative for groups/supergroups, positive
+// allowed for a private chat with the bot).
+func validateTGChatID(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, nil
+	}
+	if !tgChatIDRE.MatchString(s) {
+		return 0, invalidf("Telegram chat ID must be a non-zero integer (e.g. -1001234567890)")
+	}
+	id, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, invalidf("Telegram chat ID must fit a 64-bit integer")
+	}
+	if id == 0 {
+		return 0, invalidf("Telegram chat ID must not be 0")
+	}
+	return id, nil
+}
 
 type channelStore struct {
 	Initialized bool            `json:"initialized,omitempty"`
@@ -52,16 +79,19 @@ type ChannelRecord struct {
 
 // ChannelInput is one channel row submitted via PUT /api/admin/clusters/{id}/alerts/channels.
 // Token is write-only: empty keeps the stored or deployment-file token on existing channels.
+// ChatID is optional for Telegram channels: nil keeps an existing link, empty string clears
+// a web link, and a non-zero integer sets that channel's link directly.
 type ChannelInput struct {
-	ID         string `json:"id,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Type       string `json:"type"`
-	Enabled    bool   `json:"enabled"`
-	Token      string `json:"token,omitempty"`
-	ClearToken bool   `json:"clearToken,omitempty"`
-	APIURL     string `json:"apiUrl,omitempty"`
-	WSURL      string `json:"wsUrl,omitempty"`
-	ChannelID  string `json:"channelId,omitempty"`
+	ID         string  `json:"id,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	Type       string  `json:"type"`
+	Enabled    bool    `json:"enabled"`
+	Token      string  `json:"token,omitempty"`
+	ClearToken bool    `json:"clearToken,omitempty"`
+	ChatID     *string `json:"chatId,omitempty"`
+	APIURL     string  `json:"apiUrl,omitempty"`
+	WSURL      string  `json:"wsUrl,omitempty"`
+	ChannelID  string  `json:"channelId,omitempty"`
 }
 
 // ChannelsInput is the request body for PUT /api/admin/clusters/{id}/alerts/channels.
@@ -85,6 +115,7 @@ type ChannelView struct {
 	TokenSource  string `json:"tokenSource,omitempty"`
 	Linked       bool   `json:"linked,omitempty"`
 	LinkSource   string `json:"linkSource,omitempty"`
+	ChatID       string `json:"chatId,omitempty"`
 	ChatTitle    string `json:"chatTitle,omitempty"`
 	LinkedAt     string `json:"linkedAt,omitempty"`
 	CodeExpires  string `json:"codeExpires,omitempty"`
@@ -204,6 +235,9 @@ func (c resolvedChannel) displayName() string {
 	}
 	if c.link.Title != "" {
 		return c.link.Title
+	}
+	if c.link.ChatID != 0 {
+		return strconv.FormatInt(c.link.ChatID, 10)
 	}
 	return "Telegram"
 }
@@ -692,6 +726,7 @@ func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string
 		}
 		if ch.link.ChatID != 0 {
 			cv.Linked = true
+			cv.ChatID = strconv.FormatInt(ch.link.ChatID, 10)
 			cv.ChatTitle = ch.link.Title
 			if !ch.link.LinkedAt.IsZero() {
 				cv.LinkedAt = ch.link.LinkedAt.UTC().Format(time.RFC3339)
@@ -801,11 +836,13 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 
 	// Pre-validate URLs and syntax before acquiring CAS lock.
 	type prepared struct {
-		in     ChannelInput
-		apiURL string
-		wsURL  string
-		chanID string
-		tok    string
+		in        ChannelInput
+		apiURL    string
+		wsURL     string
+		chanID    string
+		tok       string
+		chatIDSet bool
+		chatID    int64
 	}
 	prep := make([]prepared, 0, len(in.Channels))
 	seenIDs := map[string]bool{}
@@ -828,7 +865,21 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 					return invalidf("the bot token does not look like a Telegram bot token (123456:ABC...)")
 				}
 			}
-			prep = append(prep, prepared{in: c, tok: tok})
+			var chatIDSet bool
+			var chatID int64
+			if c.ChatID != nil {
+				if id == ChannelTelegram && s.tgLinkFromFile(cluster) {
+					return ErrConfigFromFile
+				}
+				chatIDSet = true
+				if strings.TrimSpace(*c.ChatID) != "" {
+					chatID, err = validateTGChatID(*c.ChatID)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			prep = append(prep, prepared{in: c, tok: tok, chatIDSet: chatIDSet, chatID: chatID})
 		case ChannelMattermost:
 			isFileCfg := id == ChannelMattermost && s.mmConfigFromFile(cluster)
 			var apiURL, wsURL, chanID string
@@ -869,7 +920,26 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 	now := s.now().UTC()
 	actor := clipRunes(by, 64)
 
+	type forgetTarget struct {
+		channelID     string
+		otherSameType bool
+		otherAny      bool
+	}
+	type manualLinkEvent struct {
+		channelID string
+		chatID    int64
+		title     string
+	}
+	var toForget []forgetTarget
+	var manualLinks []manualLinkEvent
+	var manualUnlinks []string
+
 	err = s.mutateChannels(ctx, cluster, func(cur []ChannelRecord) ([]ChannelRecord, error) {
+		toForget = nil
+		manualLinks = nil
+		manualUnlinks = nil
+		var toForgetIDs []string
+
 		byID := make(map[string]ChannelRecord, len(cur))
 		for _, c := range cur {
 			byID[c.ID] = c
@@ -925,9 +995,49 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 					cp.Sealed = slices.Clone(prev.Token.Sealed)
 					rec.Token = &cp
 				}
-				if prev.Link != nil {
-					cp := *prev.Link
-					rec.Link = &cp
+				fileLink := id == ChannelTelegram && s.tgLinkFromFile(cluster)
+				if fileLink && p.chatIDSet {
+					return nil, ErrConfigFromFile
+				}
+				switch {
+				case !p.chatIDSet:
+					if prev.Link != nil {
+						cp := *prev.Link
+						rec.Link = &cp
+					}
+				case p.chatID == 0:
+					if prev.Link != nil && prev.Link.ChatID != 0 {
+						rec.Link = nil
+						toForgetIDs = append(toForgetIDs, id)
+						manualUnlinks = append(manualUnlinks, id)
+					} else if prev.Link != nil {
+						cp := *prev.Link
+						rec.Link = &cp
+					}
+				default:
+					if prev.Link != nil && prev.Link.ChatID == p.chatID {
+						cp := *prev.Link
+						rec.Link = &cp
+					} else {
+						if prev.Link != nil && prev.Link.ChatID != 0 {
+							toForgetIDs = append(toForgetIDs, id)
+						}
+						title, _ := s.cachedTGChatTitle(p.chatID)
+						if title == "" {
+							title = strconv.FormatInt(p.chatID, 10)
+						}
+						rec.Link = &Link{
+							ChatID:   p.chatID,
+							Title:    title,
+							LinkedAt: now,
+							LinkedBy: actor,
+						}
+						manualLinks = append(manualLinks, manualLinkEvent{
+							channelID: id,
+							chatID:    p.chatID,
+							title:     title,
+						})
+					}
 				}
 
 			case ChannelMattermost:
@@ -1003,10 +1113,37 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 			return nil, ErrConfigFromFile
 		}
 
+		for _, fid := range toForgetIDs {
+			otherSameType, otherAny := s.linkedSiblingsInRecords(cluster, next, ChannelTelegram, fid)
+			toForget = append(toForget, forgetTarget{
+				channelID:     fid,
+				otherSameType: otherSameType,
+				otherAny:      otherAny,
+			})
+		}
+
 		return next, nil
 	})
 	if err != nil {
 		return err
+	}
+
+	for _, ft := range toForget {
+		s.forgetChannel(ctx, cluster, ChannelTelegram, ft.channelID, ft.otherSameType, ft.otherAny)
+	}
+	for _, ml := range manualLinks {
+		s.o.Audit.Record(audit.Event{
+			Time: s.now(), User: actor, Action: audit.TelegramLink, Resource: "alerts",
+			Name: auditName(ml.title), Outcome: audit.Success,
+			Detail: fmt.Sprintf("cluster=%s channelId=%s group=%d manual chat id", cluster, ml.channelID, ml.chatID),
+		})
+	}
+	for _, chID := range manualUnlinks {
+		s.o.Audit.Record(audit.Event{
+			Time: s.now(), User: actor, Action: audit.TelegramUnlink, Resource: "alerts",
+			Name: auditName(cluster), Outcome: audit.Success,
+			Detail: fmt.Sprintf("cluster=%s channelId=%s manual chat id", cluster, chID),
+		})
 	}
 
 	// Clear legacy settings.Delivery if it was restricting delivery, since per-channel Enabled now controls it.

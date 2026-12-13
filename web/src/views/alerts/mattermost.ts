@@ -17,6 +17,10 @@ import type {
 /** 26 lowercase letters or digits (Mattermost API v4 channel ID format). */
 export const CHANNEL_ID_RE = /^[a-z0-9]{26}$/;
 
+const TG_CHAT_ID_RE = /^-?[0-9]+$/;
+const INT64_MIN = -(1n << 63n);
+const INT64_MAX = (1n << 63n) - 1n;
+
 export type ChannelType = AlertChannelType;
 
 export const CHANNEL_TYPE_OPTIONS: readonly { value: ChannelType; label: string }[] = [
@@ -53,6 +57,7 @@ export interface MattermostFieldErrors {
   apiUrl?: string;
   wsUrl?: string;
   channelId?: string;
+  chatId?: string;
   token?: string;
 }
 
@@ -92,6 +97,8 @@ export interface ChannelDraft {
   /** Write-only token typed by admin (never prefilled from server). */
   token: string;
   clearToken: boolean;
+  /** Telegram fields: */
+  chatId: string;
   /** Mattermost-compatible fields: */
   apiUrl: string;
   wsUrl: string;
@@ -108,6 +115,7 @@ export function newChannelDraft(type: ChannelType = "telegram", key = ""): Chann
     enabled: true,
     token: "",
     clearToken: false,
+    chatId: "",
     apiUrl: "",
     wsUrl: "",
     channelId: "",
@@ -126,6 +134,7 @@ export function effectiveSavedChannels(
       | "tokenStorable"
       | "linked"
       | "linkSource"
+      | "chatId"
       | "chatTitle"
       | "linkedAt"
       | "codeExpires"
@@ -150,6 +159,7 @@ export function effectiveSavedChannels(
       tokenSource: v.tokenSource,
       linked: Boolean(v.linked),
       linkSource: v.linkSource,
+      chatId: v.chatId,
       chatTitle: v.chatTitle,
       linkedAt: v.linkedAt,
       codeExpires: v.codeExpires,
@@ -200,6 +210,7 @@ export function channelViewsToDrafts(
     enabled: c.enabled,
     token: "",
     clearToken: false,
+    chatId: c.chatId ?? "",
     apiUrl: c.apiUrl ?? "",
     wsUrl: c.wsUrl ?? "",
     channelId: c.channelId ?? "",
@@ -215,6 +226,11 @@ export function channelsDirty(drafts: readonly ChannelDraft[], saved: readonly A
     if (d.id !== s.id || d.type !== s.type || d.enabled !== s.enabled) return true;
     if (d.name.trim() !== (s.name ?? "").trim()) return true;
     if (d.clearToken || d.token.trim() !== "") return true;
+    if (d.type === "telegram") {
+      if (d.chatId.trim() !== (s.chatId ?? "").trim()) {
+        return true;
+      }
+    }
     if (d.type === "mattermost") {
       if (
         d.apiUrl.trim() !== (s.apiUrl ?? "").trim() ||
@@ -230,6 +246,10 @@ export function channelsDirty(drafts: readonly ChannelDraft[], saved: readonly A
 
 /** Validate one channel draft row before saving PUT .../alerts/channels. */
 export function validateChannelDraft(d: ChannelDraft, existing?: AlertChannelView): string | null {
+  if (d.type === "telegram") {
+    if (existing?.linkSource === "file") return null;
+    return validateTelegramChatId(d.chatId);
+  }
   if (d.type === "mattermost") {
     const isFileCfg = Boolean(existing?.configSource === "file" || existing?.source === "file");
     if (!isFileCfg) {
@@ -247,7 +267,10 @@ export function validateChannelDraft(d: ChannelDraft, existing?: AlertChannelVie
   return null;
 }
 
-export function channelDraftToInput(d: ChannelDraft): AlertChannelInput {
+export function channelDraftToInput(d: ChannelDraft, existing?: AlertChannelView): AlertChannelInput {
+  const isTgFileLink = d.type === "telegram" && existing?.linkSource === "file";
+  const tgChatId = d.chatId.trim();
+  const clearTgChatId = d.type === "telegram" && !isTgFileLink && tgChatId === "" && Boolean(existing?.chatId?.trim());
   return {
     ...(d.id ? { id: d.id } : {}),
     ...(d.name.trim() ? { name: d.name.trim() } : {}),
@@ -255,6 +278,7 @@ export function channelDraftToInput(d: ChannelDraft): AlertChannelInput {
     enabled: d.enabled,
     ...(d.token.trim() ? { token: d.token.trim() } : {}),
     ...(d.clearToken ? { clearToken: true } : {}),
+    ...(d.type === "telegram" && !isTgFileLink && (tgChatId !== "" || clearTgChatId) ? { chatId: tgChatId } : {}),
     ...(d.type === "mattermost"
       ? {
           apiUrl: d.apiUrl.trim(),
@@ -388,6 +412,17 @@ export function validateChannelId(raw: string): string | null {
   const s = raw.trim();
   if (!s) return null;
   if (!CHANNEL_ID_RE.test(s)) return "Channel ID must be 26 lowercase letters or digits";
+  return null;
+}
+
+/** Validate optional Telegram numeric chat ID (non-zero signed 64-bit integer; positive allowed for private chats). */
+export function validateTelegramChatId(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (!TG_CHAT_ID_RE.test(s)) return "Chat ID must be a non-zero integer (e.g. -1001234567890)";
+  const n = BigInt(s);
+  if (n === 0n) return "Chat ID must not be 0";
+  if (n < INT64_MIN || n > INT64_MAX) return "Chat ID must fit a 64-bit integer";
   return null;
 }
 

@@ -2942,6 +2942,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
   const dialog = () => page.getByRole("dialog");
   const al2 = "e2e-al2";
   const fakeToken = "987654321:E2E_FAKE_ALERTS_TOKEN_DO_NOT_LEAK_7x";
+  const fakeChatId = "-1001234567890";
   const shotsDir = process.env.E2E_ALERTS_SHOTS;
   const stub = await startStubCluster("e2e-stub-alerts");
   let added = false;
@@ -3051,9 +3052,10 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await page.route(`**/api/admin/clusters/${al2}/alerts/token/test`, (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, botName: "e2e_bot", ms: 5 }) }),
     );
-    // Configure the channel (name + write-only bot token) and distinct limits, then turn the switch back OFF before Save.
+    // Configure the channel (name + write-only bot token + optional Telegram chat ID) and distinct limits, then turn the switch back OFF before Save.
     await chan.locator(".al-ch-name").fill("E2E group");
     await chan.locator(".al-token-in").fill(fakeToken);
+    await chan.locator('[aria-label="Telegram chat ID"]').fill(fakeChatId);
     await ce.locator("#al-in-repeat").fill("2");
     await ce.locator("#al-in-max").fill("30");
     await ce.locator("#al-in-max").press("Enter");
@@ -3065,13 +3067,15 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(flash()).toContainText(`cluster ${al2} saved (Alerts)`);
     await expect(ce).toHaveCount(0);
 
-    // Reopen via 'n', switch on: the saved channel shows a masked token (Replace/Clear, no input) and the persisted limits; discard and close.
+    // Reopen via 'n', switch on: the saved channel shows a masked token (Replace/Clear, no input), the saved chat ID, and the persisted limits; discard and close.
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await ce.locator("#al-in-enabled").click();
     await expect(ce.locator(".al-chan")).toHaveCount(1);
     await expect(chan.locator(".al-ch-name")).toHaveValue("E2E group");
+    await expect(chan.locator('[aria-label="Telegram chat ID"]')).toHaveValue(fakeChatId);
+    await expect(chan).toContainText(`linked to ${fakeChatId}`);
     await expect(chan).toContainText("web");
     await expect(chan.locator(".al-token-masked")).toBeVisible();
     await expect(chan.locator('[data-act="token-replace"]')).toBeVisible();
@@ -3129,18 +3133,25 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     expect(vAl2.channels[0].name).toBe("E2E group");
     expect(vAl2.channels[0].tokenSet).toBe(true);
     expect(vAl2.channels[0].tokenSource).toBe("web");
+    expect(vAl2.channels[0].linked).toBe(true);
+    expect(vAl2.channels[0].linkSource).toBe("web");
+    expect(vAl2.channels[0].chatId).toBe(fakeChatId);
+    expect(vAl2.channels[0].chatTitle).toBe(fakeChatId);
+    expect(vAl2.linked).toBe(true);
+    expect(vAl2.chatId).toBe(fakeChatId);
     expect(vAl2.settings.repeatHours).toBe(2);
     expect(vAl2.settings.maxPerHour).toBe(30);
     expect(vAl2.settings.rules.oomkilled.enabled).toBe(true);
     expect(JSON.stringify(vAl2)).not.toContain(fakeToken);
 
-    // Clear the channel's bot token on the second cluster + Save.
+    // Clear the channel's bot token and chat ID on the second cluster + Save.
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await ce.locator("#al-in-enabled").click();
     await chan.locator('[data-act="token-clear"]').click();
     await expect(chan).toContainText("cleared on Save");
+    await chan.locator('[aria-label="Telegram chat ID"]').fill("");
     await ce.locator("#al-in-enabled").click();
     await ce.getByRole("button", { name: "<s> Save" }).click();
     await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} saved (Alerts)` }));
@@ -3148,11 +3159,15 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     const vAl2b = (await api(page, "GET", `/api/admin/clusters/${al2}/alerts`)).body;
     expect(vAl2b.channels).toHaveLength(1);
     expect(vAl2b.channels[0].tokenSet ?? false).toBe(false);
+    expect(vAl2b.channels[0].linked ?? false).toBe(false);
+    expect(vAl2b.channels[0].chatId).toBeUndefined();
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await ce.locator("#al-in-enabled").click();
     await expect(chan).toContainText("not set");
+    await expect(chan).toContainText("not linked");
+    await expect(chan.locator('[aria-label="Telegram chat ID"]')).toHaveValue("");
     await expect(chan.locator(".al-token-in")).toBeVisible();
     await ce.getByRole("button", { name: "<d> Discard" }).click();
     await page.keyboard.press("Escape");

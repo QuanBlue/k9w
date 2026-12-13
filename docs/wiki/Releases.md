@@ -15,7 +15,7 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 
 ## v0.7.0 (2026-12-13)
 
-- **Many alert channels per cluster**: each cluster can alert several Telegram and Mattermost-compatible channels at once, each with its own name, switch, bot token, link code and test (Admin > Clusters > Edit > Alerts > Channels). See [Chat Alerts Setup](Chat-Alerts-Setup).
+- **Many alert channels per cluster**: each cluster can alert several Telegram and Mattermost-compatible channels at once, each with its own name, switch, bot token, link code (or optional Telegram Chat ID / Mattermost Channel ID) and test (Admin > Clusters > Edit > Alerts > Channels). See [Chat Alerts Setup](Chat-Alerts-Setup).
 - **Shells**: faint command suggestions you take with Tab (your history plus kubectl, crictl, systemctl and journalctl on nodes), a colored prompt kept after `chroot /host`, and a node tip for kubectl with the admin kubeconfig.
 - **Debug dialog and admin UI**: help inside dropdown choices, one shared ⓘ tip for option help, an on/off switch in Admin > AI.
 - **Helm**: shorter `values.yaml`; `alerts.mattermostCompatible` and `networkPolicy.mattermostCompatible` replace the old `mattermost` keys, which still work as deprecated aliases.

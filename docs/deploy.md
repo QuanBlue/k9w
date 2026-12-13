@@ -711,10 +711,11 @@ network, and everyone in the group reads it.
    ```
 
 4. Add the bot to the group.
-5. Link the group: either generate a one-time link code (`l` or `#`) in **Admin > Clusters** (`n`)
-   and send `/link <code>` in the group within 10 minutes (the default way), or set
-   `alerts.telegram.clusters.<id>.chatId` in Helm (its group title is resolved lazily via `getChat`).
-   Press `t` (or the `▶` row icon) to send a test message.
+5. Link the group in one of three ways:
+   - **Link code (console):** generate a one-time link code (`l` or **`Link code`**) in **Admin > Clusters > Edit > Alerts > Channels** (`n`) and send `/link <code>` in the group within 10 minutes.
+   - **Chat ID (console):** paste the numeric chat ID directly into **Group / chat** (e.g. `-1001234567890`; find the number in the URL on `web.telegram.org` and prefix `-100` for supergroups; positive IDs work for a private chat with the bot) and save. Clearing the input on a web-linked channel unlinks it on Save.
+   - **Helm:** set `alerts.telegram.clusters.<id>.chatId` in Helm (wins over console links; group title is resolved lazily via `getChat`).
+   Press `t` (or the `▶` channel button) to send a test message.
 
 **Privacy mode.** With BotFather's privacy mode on (the default), a bot in a group receives
 commands (`/ask`, `/link`) and replies to its own messages. To have plain `@botname` mentions

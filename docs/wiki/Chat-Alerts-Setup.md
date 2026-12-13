@@ -17,7 +17,7 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 
 | Channel | Where to configure | Alert target | Best for |
 |---|---|---|---|
-| **Telegram** | Admin console (`Admin > Clusters > Edit > Alerts`, `n`) | Group linked by one-time `/link` code | Quickest start; token sealed in `k9w-alerts` (or `alerts.json`), no Helm edits after enabling `alerts.enabled: true` |
+| **Telegram** | Admin console (`Admin > Clusters > Edit > Alerts`, `n`) | Group linked by one-time `/link` code, or paste a numeric Chat ID from Telegram Web | Quickest start; token sealed in `k9w-alerts` (or `alerts.json`), no Helm edits after enabling `alerts.enabled: true` |
 | **Telegram** | Helm (`alerts.telegram.clusters`) | Group linked by `/link`, or declarative `chatId` | GitOps / existing Kubernetes Secrets (`existingSecret` or `existingSecrets`) for the cluster's primary Telegram channel |
 | **Mattermost-compatible** | Admin console (`Admin > Clusters > Edit > Alerts`, `n`) | Channel linked by `@<bot> link <code>`, or manual 26-char Channel ID | Fast setup on Mattermost or a Mattermost API v4 platform without editing Helm values (open `networkPolicy.mattermostCompatible.enabled: true` in cluster) |
 | **Mattermost-compatible** | Helm (`alerts.mattermostCompatible.clusters`) | Channel linked later by `@<bot> link <code>` (omit `channelId`), or declarative `channelId` | Declarative URLs/tokens in GitOps for the cluster's primary Mattermost-compatible channel; omitting `channelId` keeps link-code linking editable in Admin |
@@ -32,7 +32,7 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 - **Automatic migration:** Existing single-channel configurations (Telegram and/or Mattermost-compatible, including the legacy `"both"` delivery setting) migrate automatically on read/write into 1 or 2 channels in the **Channels** list without manual steps.
 - **How Helm / deployment config maps:** Deployment values (`--alerts-config`, `--alerts-telegram-token-file`, `--alerts-telegram-tokens-dir`, `--alerts-mattermost-tokens-dir`, or Helm `alerts.telegram.clusters.<id>`, `alerts.mattermostCompatible.clusters.<id>`, and `existingSecrets`) populate the cluster's primary `telegram` and/or `mattermost` channel (marked `deployment`). File-owned fields (tokens, `chatId`, `apiUrl`/`wsUrl`, and `channelId` when set) appear read-only and that deployment channel cannot be removed or have its type changed in the console, while you can still toggle its per-channel switch, edit its name, link `channelId` by code if omitted in Helm, and add extra console-managed channels alongside it. Legacy `delivery` (`alerts.mattermostCompatible.clusters.<id>.delivery`) still restricts unmigrated/default settings until channels are saved in the console.
 - **Bot token:** Authenticates k9w to Telegram or the Mattermost-compatible API. Console tokens are write-only, sealed per channel with AES-256-GCM bound to the cluster and channel IDs in Secret `k9w-alerts` (or `alerts.json` in local mode), and never returned by any API route or written to logs. Deployment tokens supplied through Helm (`token`, per-cluster `existingSecret`, or top-level `existingSecrets`) **win** over console tokens on the primary channel (`409 token_from_file`).
-- **Alert target:** The Telegram group/supergroup (negative integer `chatId`) or Mattermost-compatible channel (26-character lowercase alphanumeric `channelId`) that receives cluster alerts and hosts group/channel assistant questions.
+- **Alert target:** The Telegram chat (a negative integer `chatId` for a group/supergroup, or positive for a private chat with the bot) or Mattermost-compatible channel (26-character lowercase alphanumeric `channelId`) that receives cluster alerts and hosts group/channel assistant questions.
 - **Link code:** A one-time 8-character code displayed without hyphens, generated per channel via **`Link code`** in **Admin > Clusters > Edit > Alerts** (valid 10 minutes, locked out after 10 wrong attempts, shown once). Send `/link <CODE>` in Telegram or `@<bot> link <CODE>` in a Mattermost-compatible channel (optional hyphens are tolerated only on Mattermost-compatible channels). Claiming a code binds only that matching channel without touching any other channel.
 - **Direct-message-only (DM-only) mode:** Configure a Mattermost-compatible API URL and bot token without a `channelId` (or unlink an existing channel with `×`), or configure a Telegram bot token without linking a group. Cluster alerts are not posted to any channel and the Mattermost bot stays silent in channels (except for `@<bot> link <CODE>`), while personal pairing, account security notices, private TOTP-unlocked assistant DMs, change proposals and one-time Secret links all work.
 - **Personal pairing (`Profile > Chat apps`, `:telegram`):** Each k9w user can independently pair one Telegram account and/or one Mattermost-compatible account. Generate a 10-minute code in **Profile > Chat apps**, send `/pair <CODE>` (Telegram) or `pair <CODE>` (Mattermost-compatible) in a **direct message** to the bot, then confirm the displayed chat identity in k9w (step-up 2FA). Once paired on either channel, **Security messages** (new browser sign-in, password/2FA/passkey/recovery-code changes, lockouts, admin account changes) go to every paired private chat by default — independent of cluster alert switches and TOTP.
@@ -65,17 +65,19 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 4. Under **CHANNELS**, click **`<Add channel>`** (or edit an existing Telegram channel row):
    - Give it an optional **Name** (shown in the console and **DELIVERY LOG**), keep **Type** set to **Telegram**, and keep the channel's on/off switch on (`[x] on`).
    - Paste the token into **Bot token** and click **`Test`** to verify it via Telegram `getMe` without saving yet.
-5. Press <kbd>s</kbd> (**Save**) and complete 2FA step-up. (Save seals the token per channel in `k9w-alerts`.)
-6. Add your bot to the Telegram group.
-7. Under **Group / chat** on that channel row, click **`Link code`** (or press <kbd>l</kbd> when focused on the row) to generate a one-time 10-minute link code.
-8. Inside the Telegram group, send:
+5. Add your bot to the target Telegram group (or start a private chat with the bot).
+6. Link the chat in **Group / chat** using either method:
+   - **Option A — Paste the Chat ID (no `/link` command needed):** enter the numeric **Chat ID** directly (e.g. `-1001234567890`; negative for a group/supergroup, positive for a private chat with the bot), then press <kbd>s</kbd> (**Save**) and complete 2FA step-up.
+     - **How to find the Chat ID:** open the group in [web.telegram.org](https://web.telegram.org), look at the number in the browser URL (for example `#-1234567890` or `#-1001234567890`). For a supergroup, make sure it starts with `-100` (if the URL shows `-1234567890`, prefix `-100` to get `-1001234567890`). The bot must already be a member of that chat.
+     - Clearing the Chat ID input of a web-linked channel and saving unlinks it.
+   - **Option B — One-time link code:** leave **Group / chat** empty, press <kbd>s</kbd> (**Save**) and complete 2FA step-up (sealing the token per channel in `k9w-alerts`), then click **`Link code`** on that channel row (or press <kbd>l</kbd> when focused on the row) to generate a 10-minute code. Inside the Telegram group, send:
 
-   ```text
-   /link <CODE>
-   ```
+     ```text
+     /link <CODE>
+     ```
 
-   The bot replies with a confirmation showing the cluster ID and available commands.
-9. Back in k9w, click **`▶`** on that channel row (or **`Test all`** / press <kbd>t</kbd>) to send a test message. Repeat step 4–9 if you want additional Telegram channels on the same cluster.
+     The bot replies with a confirmation showing the cluster ID and available commands.
+7. Back in k9w, click **`▶`** on that channel row (or **`Test all`** / press <kbd>t</kbd>) to send a test message. Repeat steps 4–7 if you want additional Telegram channels on the same cluster.
 
 > [!TIP]
 > A `k9w:cluster-admin` cannot set or clear bot tokens, link/unlink groups or change assistant settings, but can view alert status, toggle the cluster's switch, edit rules and limits, and press <kbd>t</kbd> to send a test message.

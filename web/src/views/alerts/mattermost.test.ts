@@ -20,6 +20,7 @@ import {
   validateChannelId,
   validateMattermostDraft,
   validateMattermostTest,
+  validateTelegramChatId,
   validateWsUrl,
 } from "./mattermost";
 
@@ -137,6 +138,71 @@ describe("Mattermost-compatible helpers", () => {
     expect(validateChannelId("CHAN000000000000000ALERTS0")).toContain("26 lowercase");
     expect(validateChannelId("chan000000000000000alert-0")).toContain("26 lowercase");
     expect(validateChannelId("a".repeat(27))).toContain("26 lowercase");
+
+    // Telegram optional numeric chat ID (non-zero signed 64-bit integer; positive allowed for private chats):
+    expect(validateTelegramChatId("")).toBeNull();
+    expect(validateTelegramChatId("   ")).toBeNull();
+    expect(validateTelegramChatId("-1001234567890")).toBeNull();
+    expect(validateTelegramChatId("  -1001234567890  ")).toBeNull();
+    expect(validateTelegramChatId("123456789")).toBeNull();
+    expect(validateTelegramChatId("-9223372036854775808")).toBeNull();
+    expect(validateTelegramChatId("9223372036854775807")).toBeNull();
+    expect(validateTelegramChatId("0")).toContain("0");
+    expect(validateTelegramChatId("-0")).toContain("0");
+    expect(validateTelegramChatId("000")).toContain("0");
+    expect(validateTelegramChatId("abc")).toContain("integer");
+    expect(validateTelegramChatId("-100.5")).toContain("integer");
+    expect(validateTelegramChatId("+12345")).toContain("integer");
+    expect(validateTelegramChatId("-100 123")).toContain("integer");
+    expect(validateTelegramChatId("9223372036854775808")).toContain("64-bit");
+    expect(validateTelegramChatId("-9223372036854775809")).toContain("64-bit");
+  });
+
+  it("tracks Telegram chatId dirty state, validation, and PUT payload (set, clear, file-managed)", () => {
+    const savedWeb = {
+      id: "tg-1",
+      name: "Ops TG",
+      type: "telegram" as const,
+      enabled: true,
+      source: "web" as const,
+      storable: true,
+      tokenSet: true,
+      tokenSource: "web" as const,
+      linked: true,
+      linkSource: "web" as const,
+      chatId: "-1001234567890",
+      chatTitle: "Ops group",
+    };
+    const drafts = channelViewsToDrafts({ channels: [savedWeb] });
+    expect(drafts[0]!.chatId).toBe("-1001234567890");
+    expect(channelsDirty(drafts, [savedWeb])).toBe(false);
+
+    // Editing chatId marks dirty and validates.
+    drafts[0]!.chatId = "0";
+    expect(channelsDirty(drafts, [savedWeb])).toBe(true);
+    expect(validateChannelDraft(drafts[0]!, savedWeb)).toContain("0");
+
+    // Valid new chatId passes validation and serializes chatId.
+    drafts[0]!.chatId = " -100999 ";
+    expect(validateChannelDraft(drafts[0]!, savedWeb)).toBeNull();
+    expect(channelDraftToInput(drafts[0]!, savedWeb)).toMatchObject({ id: "tg-1", chatId: "-100999" });
+
+    // Clearing a web-linked channel sends explicit chatId: "" to unlink on Save.
+    drafts[0]!.chatId = "";
+    expect(validateChannelDraft(drafts[0]!, savedWeb)).toBeNull();
+    expect(channelDraftToInput(drafts[0]!, savedWeb)).toMatchObject({ id: "tg-1", chatId: "" });
+
+    // New empty Telegram draft omits chatId; new draft with chatId includes it.
+    const fresh = newChannelDraft("telegram", "k-tg");
+    expect(channelDraftToInput(fresh)).not.toHaveProperty("chatId");
+    fresh.chatId = "123456789";
+    expect(channelDraftToInput(fresh)).toMatchObject({ type: "telegram", chatId: "123456789" });
+
+    // File-managed link skips chatId validation and omits chatId on Save.
+    const savedFile = { ...savedWeb, id: "telegram", linkSource: "file" as const };
+    const fileDraft = channelViewsToDrafts({ channels: [savedFile] })[0]!;
+    expect(validateChannelDraft(fileDraft, savedFile)).toBeNull();
+    expect(channelDraftToInput(fileDraft, savedFile)).not.toHaveProperty("chatId");
   });
 
   it("validates full drafts and test payloads (token required only when not configured)", () => {

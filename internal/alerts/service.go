@@ -1057,6 +1057,7 @@ type View struct {
 	CanManageBot bool   `json:"canManageBot"`
 	Linked       bool   `json:"linked"`
 	LinkSource   string `json:"linkSource,omitempty"`
+	ChatID       string `json:"chatId,omitempty"`
 	ChatTitle    string `json:"chatTitle,omitempty"`
 	LinkedAt     string `json:"linkedAt,omitempty"`
 	// CodeExpires says a one-time code is waiting.
@@ -1180,6 +1181,7 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 		v.TokenStorable = firstTG.Storable
 		v.Linked = firstTG.Linked
 		v.LinkSource = firstTG.LinkSource
+		v.ChatID = firstTG.ChatID
 		v.ChatTitle = firstTG.ChatTitle
 		v.LinkedAt = firstTG.LinkedAt
 		v.CodeExpires = firstTG.CodeExpires

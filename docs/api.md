@@ -2638,7 +2638,7 @@ Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edit
 | `GET /api/admin/clusters/{id}/alerts` | super-admin or cluster-admin of `{id}` | the cluster view below (`404 unknown_cluster` when `{id}` does not exist) |
 | `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
 | `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `delivery`, `chat`, `privateSecrets`, `secretsInChat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
-| `PUT /api/admin/clusters/{id}/alerts/channels` | super-admin, CSRF, step-up | body `{"channels":[{"id":"…","name":"…","type":"telegram\|mattermost","enabled":true,"token":"…","clearToken":false,"apiUrl":"…","wsUrl":"…","channelId":"…"}]}` (max 16 channels; `id` empty on new rows; `token` empty keeps stored/file token; clears legacy `settings.delivery` restriction); the view. `400 invalid_settings`, `409 config_from_file`, `409 token_from_file`, `501 token_unavailable` |
+| `PUT /api/admin/clusters/{id}/alerts/channels` | super-admin, CSRF, step-up | body `{"channels":[{"id":"…","name":"…","type":"telegram\|mattermost","enabled":true,"token":"…","clearToken":false,"chatId":"-1001234567890","apiUrl":"…","wsUrl":"…","channelId":"…"}]}` (max 16 channels; `id` empty on new rows; `token` empty keeps stored/file token; Telegram `chatId` is optional — omitted keeps an existing link, `""` clears a web link, and a non-zero signed 64-bit integer string links that channel directly with source `web`, clears any pending link code, and audits `telegram_link`; clears legacy `settings.delivery` restriction); the view. `400 invalid_settings`, `409 config_from_file`, `409 token_from_file`, `501 token_unavailable` |
 | `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | legacy single-channel: body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
 | `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…","channelId":"…"}`; checks the candidate token (or channel `channelId`'s stored/file token when `token` is empty) via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
 | `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | legacy single-channel: clears the console token of `{id}`; the view. `409 token_from_file` |
@@ -2671,7 +2671,7 @@ Cluster view (`GET /api/admin/clusters/{id}/alerts`):
 {"cluster":"default","displayName":"Primary","primary":true,
  "enabled":true,"enabledSource":"deployment|default|web","deploymentEnabled":false,
  "tokenSet":true,"tokenSource":"file|web","tokenStorable":true,"canManageBot":true,
- "linked":true,"linkSource":"file|web","chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
+ "linked":true,"linkSource":"file|web","chatId":"-1001234567890","chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
  "mattermost":{"configured":true,"source":"file|web","configSource":"file|web","channelSource":"file|web","storable":true,
                "apiUrl":"https://chat.example.com","wsUrl":"wss://chat.example.com/api/v4/websocket",
                "channelId":"…","channelName":"Ops Alerts","linkedAt":"…","botName":"k9w_mm_bot",
@@ -2679,7 +2679,7 @@ Cluster view (`GET /api/admin/clusters/{id}/alerts`):
                "lastConnect":"…","lastError":"…","lastErrorAt":"…","suspendedUntil":"…"},
  "channels":[{"id":"ch-tg-1","name":"Ops TG","type":"telegram","enabled":true,
               "source":"file|web","storable":true,"tokenSet":true,"tokenSource":"file|web",
-              "linked":true,"linkSource":"file|web","chatTitle":"Ops","linkedAt":"…",
+              "linked":true,"linkSource":"file|web","chatId":"-1001234567890","chatTitle":"Ops","linkedAt":"…",
               "codeExpires":"…","botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":""},
              {"id":"ch-mm-1","name":"Ops MM","type":"mattermost","enabled":true,
               "source":"file|web","storable":true,"configured":true,"configSource":"file|web",

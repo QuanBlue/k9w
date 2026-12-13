@@ -172,7 +172,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
       if (ctx.channelsDirty() && ctx.canManageBot()) {
         await putClusterAlertChannels(
           ctx.props.cluster.id,
-          drafts.map(channelDraftToInput),
+          drafts.map((d) => channelDraftToInput(d, d.id ? savedByID.get(d.id) : undefined)),
         );
         ctx.setDraftChannels(null);
         ctx.clearChannelDraftStates();

@@ -260,7 +260,8 @@
   min-width: 0;
 }
 
-.al-token-in {
+.al-token-in,
+.al-tg-chat-in {
   flex: 1 1 0;
   min-width: 0;
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/store"
 	"k8s.io/client-go/kubernetes"
@@ -1127,5 +1128,257 @@ func TestMattermostWebTokenClearTokenAndPendingLinkMigration(t *testing.T) {
 	}
 	if ch, _, _, _, ok, err := eMig.s.claimMMLinkCode(ctx, primaryID, tokenHash(testMMToken), mmCode, testMMChanID, "Ops", "alice", false); err != nil || !ok || ch != ChannelMattermost {
 		t.Fatalf("expected migrated pending code to link MM channel, ch=%q ok=%v err=%v", ch, ok, err)
+	}
+}
+
+func strPtr(s string) *string { return &s }
+
+func TestSetChannelsTelegramManualChatID(t *testing.T) {
+	ctx := t.Context()
+	fm := newFakeMM(t)
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.Clusters = func() []ClusterInfo {
+			return []ClusterInfo{{ID: primaryID, DisplayName: "Primary", Primary: true}}
+		}
+	})
+
+	// Create two Telegram channels (distinct tokens) + one Mattermost channel.
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "Primary TG", Type: ChannelTelegram, Enabled: true, Token: testToken},
+			{ID: "tg-2", Name: "Secondary TG", Type: ChannelTelegram, Enabled: true, Token: testToken2},
+			{ID: "mm-1", Name: "Ops MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken, ChannelID: testMMChanID},
+		},
+	}, "admin"); err != nil {
+		t.Fatalf("SetChannels setup: %v", err)
+	}
+
+	// Generate pending link codes for both Telegram channels.
+	code1, _, err := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-1")
+	if err != nil {
+		t.Fatalf("LinkCode tg-1: %v", err)
+	}
+	code2, _, err := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-2")
+	if err != nil {
+		t.Fatalf("LinkCode tg-2: %v", err)
+	}
+
+	// 1. Set manual chat ID on tg-1; leave tg-2 and mm-1 untouched (ChatID omitted/nil).
+	const chat1 int64 = -1001234567890
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "Primary TG", Type: ChannelTelegram, Enabled: true, ChatID: strPtr(" -1001234567890 ")},
+			{ID: "tg-2", Name: "Secondary TG", Type: ChannelTelegram, Enabled: true},
+			{ID: "mm-1", Name: "Ops MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("SetChannels set chatId: %v", err)
+	}
+
+	v, err := e.s.View(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("View: %v", err)
+	}
+	tg1 := v.Channels[0]
+	tg2 := v.Channels[1]
+	mm1 := v.Channels[2]
+	if !tg1.Linked || tg1.LinkSource != SourceWeb || tg1.ChatID != "-1001234567890" || tg1.ChatTitle != "-1001234567890" || tg1.LinkedAt == "" || tg1.CodeExpires != "" {
+		t.Fatalf("tg-1 after manual chatId = %+v", tg1)
+	}
+	if v.ChatID != "-1001234567890" || !v.Linked || v.LinkSource != SourceWeb {
+		t.Fatalf("top-level view compat fields = linked:%v src:%q chatId:%q", v.Linked, v.LinkSource, v.ChatID)
+	}
+	if tg2.Linked || tg2.CodeExpires == "" {
+		t.Fatalf("tg-2 must remain untouched with pending code: %+v", tg2)
+	}
+	if !mm1.Configured || mm1.ChannelID != testMMChanID {
+		t.Fatalf("mm-1 must remain untouched: %+v", mm1)
+	}
+
+	// tg-1's old link code must be cleared and unclaimable; tg-2's code must still work.
+	if _, _, _, _, ok, err := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), code1, tgChat{ID: -100777, Title: "Stale"}, "1", false); err != nil || ok {
+		t.Fatalf("tg-1 old link code should be cleared: ok=%v err=%v", ok, err)
+	}
+	if matched, _, _, _, ok, err := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken2), code2, tgChat{ID: groupID2, Title: "Sec Group"}, "2", false); err != nil || !ok || matched != "tg-2" {
+		t.Fatalf("tg-2 pending link code should still claim: matched=%q ok=%v err=%v", matched, ok, err)
+	}
+
+	// Audit recorded TelegramLink with "manual chat id".
+	hasManualAudit := func(action audit.Action, wantSubstr string) bool {
+		for _, ev := range e.audit.events {
+			if ev.Action == action && ev.User == "alice" && strings.Contains(ev.Detail, "manual chat id") && strings.Contains(ev.Detail, wantSubstr) {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasManualAudit(audit.TelegramLink, "group=-1001234567890") {
+		t.Fatalf("missing manual chat id audit event: %+v", e.audit.events)
+	}
+
+	// SendTestChannel delivers to the manually configured chat ID.
+	if err := e.s.SendTestChannel(ctx, primaryID, "tg-1"); err != nil {
+		t.Fatalf("SendTestChannel tg-1: %v", err)
+	}
+	if got := e.tg.messages(); len(got) == 0 || got[len(got)-1].Chat != chat1 {
+		t.Fatalf("expected test message to chat %d, got %+v", chat1, got)
+	}
+
+	// Saving again with the same chatId preserves LinkedAt and emits no duplicate TelegramLink audit.
+	auditBefore := len(e.audit.events)
+	e.clock.add(5 * time.Minute)
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "Primary TG Renamed", Type: ChannelTelegram, Enabled: true, ChatID: strPtr("-1001234567890")},
+			{ID: "tg-2", Name: "Secondary TG", Type: ChannelTelegram, Enabled: true},
+			{ID: "mm-1", Name: "Ops MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("SetChannels same chatId: %v", err)
+	}
+	vSame, _ := e.s.View(ctx, primaryID)
+	if vSame.Channels[0].LinkedAt != tg1.LinkedAt || len(e.audit.events) != auditBefore {
+		t.Fatalf("unchanged chatId re-linked or emitted extra audit: linkedAt=%q->%q audits=%d->%d",
+			tg1.LinkedAt, vSame.Channels[0].LinkedAt, auditBefore, len(e.audit.events))
+	}
+
+	// 2. Change chatId to a different group (and positive private chat ID); old tg-1 runtime thread is forgotten while tg-2 stays intact.
+	_ = mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		rt.Threads = []thread{
+			{Message: 11, ChannelID: "tg-1", Conv: "conv-tg1"},
+			{Message: 22, ChannelID: "tg-2", Conv: "conv-tg2"},
+		}
+		return nil
+	})
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "Primary TG", Type: ChannelTelegram, Enabled: true, ChatID: strPtr("123456789")},
+			{ID: "tg-2", Name: "Secondary TG", Type: ChannelTelegram, Enabled: true},
+			{ID: "mm-1", Name: "Ops MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("SetChannels positive chatId: %v", err)
+	}
+	vPos, _ := e.s.View(ctx, primaryID)
+	if !vPos.Channels[0].Linked || vPos.Channels[0].ChatID != "123456789" || vPos.Channels[0].ChatTitle != "123456789" {
+		t.Fatalf("tg-1 after positive chatId = %+v", vPos.Channels[0])
+	}
+	if !vPos.Channels[1].Linked || vPos.Channels[1].ChatTitle != "Sec Group" {
+		t.Fatalf("tg-2 must stay linked after changing tg-1: %+v", vPos.Channels[1])
+	}
+	if !hasManualAudit(audit.TelegramLink, "group=123456789") {
+		t.Fatalf("missing manual chat id audit for positive chatId: %+v", e.audit.events)
+	}
+	rtAfterChange, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if len(rtAfterChange.Threads) != 1 || rtAfterChange.Threads[0].ChannelID != "tg-2" {
+		t.Fatalf("expected only tg-1 threads forgotten, got %+v", rtAfterChange.Threads)
+	}
+
+	// 3. Clear / unlink via empty chatId (""); tg-2 stays linked and untouched.
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "Primary TG", Type: ChannelTelegram, Enabled: true, ChatID: strPtr("")},
+			{ID: "tg-2", Name: "Secondary TG", Type: ChannelTelegram, Enabled: true},
+			{ID: "mm-1", Name: "Ops MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("SetChannels clear chatId: %v", err)
+	}
+	vClear, _ := e.s.View(ctx, primaryID)
+	if vClear.Channels[0].Linked || vClear.Channels[0].ChatID != "" || vClear.Channels[0].LinkSource != "" {
+		t.Fatalf("tg-1 should be unlinked after empty chatId: %+v", vClear.Channels[0])
+	}
+	if !vClear.Channels[1].Linked || vClear.Channels[1].ChatTitle != "Sec Group" {
+		t.Fatalf("tg-2 should stay linked after clearing tg-1: %+v", vClear.Channels[1])
+	}
+	if !hasManualAudit(audit.TelegramUnlink, "channelId=tg-1") {
+		t.Fatalf("missing manual unlink audit event: %+v", e.audit.events)
+	}
+
+	// Sending empty chatId on an already unlinked channel preserves a pending link code.
+	codeAgain, _, err := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-1")
+	if err != nil {
+		t.Fatalf("LinkCode again: %v", err)
+	}
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "Primary TG", Type: ChannelTelegram, Enabled: true, ChatID: strPtr("   ")},
+			{ID: "tg-2", Name: "Secondary TG", Type: ChannelTelegram, Enabled: true},
+			{ID: "mm-1", Name: "Ops MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("SetChannels empty chatId on unlinked: %v", err)
+	}
+	if vKeepCode, _ := e.s.View(ctx, primaryID); vKeepCode.Channels[0].CodeExpires == "" || codeAgain == "" {
+		t.Fatalf("pending code should be kept on unlinked channel save: %+v", vKeepCode.Channels[0])
+	}
+
+	// 4. Invalid values rejected with ErrInvalid, int64 extremes accepted.
+	for _, bad := range []string{
+		"0", "-0", "000", "abc", "-100.5", "+12345", "-100 123", "-",
+		"9223372036854775808", "-9223372036854775809",
+	} {
+		err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+			Channels: []ChannelInput{{ID: "tg-1", Type: ChannelTelegram, Enabled: true, ChatID: strPtr(bad)}},
+		}, "alice")
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("chatId %q: err=%v, want ErrInvalid", bad, err)
+		}
+	}
+	for _, edge := range []string{"-9223372036854775808", "9223372036854775807"} {
+		if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+			Channels: []ChannelInput{
+				{ID: "tg-1", Type: ChannelTelegram, Enabled: true, ChatID: strPtr(edge)},
+				{ID: "tg-2", Type: ChannelTelegram, Enabled: true},
+			},
+		}, "alice"); err != nil {
+			t.Fatalf("int64 edge %q rejected: %v", edge, err)
+		}
+		if ve, _ := e.s.View(ctx, primaryID); ve.Channels[0].ChatID != edge {
+			t.Fatalf("int64 edge %q stored as %q", edge, ve.Channels[0].ChatID)
+		}
+	}
+
+	// 5. File-managed Telegram link refuses any chatId (set or clear), while allowing nil chatId and extra TG channels.
+	cfgPath := filepath.Join(t.TempDir(), "alerts-config.json")
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"chatId": int64(-100555666777)},
+			},
+		},
+	})
+	ef := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.ConfigFile = cfgPath
+	})
+	vf, err := ef.s.View(ctx, primaryID)
+	if err != nil || len(vf.Channels) != 1 || vf.Channels[0].LinkSource != SourceFile || vf.Channels[0].ChatID != "-100555666777" {
+		t.Fatalf("file-managed TG view = %+v err=%v", vf.Channels, err)
+	}
+	for _, attempt := range []string{"-100999", ""} {
+		err := ef.s.SetChannels(ctx, primaryID, ChannelsInput{
+			Channels: []ChannelInput{{ID: ChannelTelegram, Type: ChannelTelegram, Enabled: true, ChatID: strPtr(attempt)}},
+		}, "alice")
+		if !errors.Is(err, ErrConfigFromFile) {
+			t.Fatalf("file-managed TG chatId=%q: err=%v, want ErrConfigFromFile", attempt, err)
+		}
+	}
+	// Omitting chatId on the file-managed primary channel succeeds and allows an extra web Telegram channel with manual chatId.
+	if err := ef.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Name: "Helm TG", Type: ChannelTelegram, Enabled: true, Token: testToken},
+			{ID: "tg-extra", Name: "Extra TG", Type: ChannelTelegram, Enabled: true, Token: testToken2, ChatID: strPtr("-100444555666")},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("file-managed primary (nil chatId) + extra manual chatId: %v", err)
+	}
+	vf2, _ := ef.s.View(ctx, primaryID)
+	if len(vf2.Channels) != 2 || vf2.Channels[0].LinkSource != SourceFile || vf2.Channels[0].ChatID != "-100555666777" ||
+		vf2.Channels[1].LinkSource != SourceWeb || vf2.Channels[1].ChatID != "-100444555666" {
+		t.Fatalf("unexpected channels after file+extra save: %+v", vf2.Channels)
 	}
 }

@@ -61,6 +61,7 @@ export interface AlertChannelView {
   tokenSource?: "file" | "web";
   linked?: boolean;
   linkSource?: "file" | "web" | "";
+  chatId?: string;
   chatTitle?: string;
   linkedAt?: string;
   codeExpires?: string;
@@ -88,6 +89,7 @@ export interface AlertChannelInput {
   enabled: boolean;
   token?: string;
   clearToken?: boolean;
+  chatId?: string;
   apiUrl?: string;
   wsUrl?: string;
   channelId?: string;
@@ -238,6 +240,7 @@ export interface AlertsView {
   canManageBot: boolean;
   linked: boolean;
   linkSource?: "file" | "web" | "";
+  chatId?: string;
   chatTitle?: string;
   linkedAt?: string;
   codeExpires?: string;

@@ -3,6 +3,8 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -161,5 +163,98 @@ func TestClusterAlertChannelsAPIMultiAndPermissions(t *testing.T) {
 				t.Fatalf("secret %q leaked in HTTP response or logs: %s", secret, b)
 			}
 		}
+	}
+}
+
+func TestClusterAlertChannelsManualTelegramChatID(t *testing.T) {
+	tg, prov := newTGStub(t), &groupProvider{}
+	e := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+		d.AIConfig = &ai.Config{Providers: []ai.ProviderConfig{{ID: "local", Type: "openai", BaseURL: "http://ollama:11434/v1", AllowInsecure: true, Models: []ai.ModelConfig{{ID: "qwen"}}}}}
+		d.AIProvider = func(*ai.ProviderConfig) (ai.Provider, error) { return prov, nil }
+	}, "--feature-ai", "--alerts", "--alerts-telegram-poll-timeout=1s")
+
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("cadmin", "k9w:viewer")
+	if _, err := e.app.Clusters.SetAccess(t.Context(), clusters.DefaultID, []clusters.AccessEntry{
+		{Subject: clusters.SubjectGroup, Name: "k9w:super-admin", Role: clusters.RoleAdmin},
+		{Subject: clusters.SubjectUser, Name: "cadmin", Role: clusters.RoleClusterAdmin},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := e.client()
+	root.enroll("root")
+	cadmin := e.client()
+	cadmin.enroll("cadmin")
+
+	setPayload := `{"channels":[{"id":"tg-1","name":"Manual TG","type":"telegram","enabled":true,"token":"` + botToken + `","chatId":"-1001234567890"}]}`
+
+	// Cluster-admin cannot set a Telegram chat ID (super-admin only).
+	expect(t, cadmin.do(http.MethodPut, defaultAlertsPath+"/channels", setPayload), http.StatusForbidden, "admin_required")
+
+	// Super-admin sets a manual chat ID via PUT .../channels.
+	r := root.do(http.MethodPut, defaultAlertsPath+"/channels", setPayload)
+	if r.status != http.StatusOK {
+		t.Fatalf("PUT channels manual chatId: %d %s", r.status, r.body)
+	}
+	v := r.json()
+	ch := v["channels"].([]any)[0].(map[string]any)
+	if ch["linked"] != true || ch["linkSource"] != "web" || ch["chatId"] != "-1001234567890" || ch["chatTitle"] != "-1001234567890" {
+		t.Fatalf("unexpected channel view: %v", ch)
+	}
+	if v["linked"] != true || v["chatId"] != "-1001234567890" {
+		t.Fatalf("unexpected top-level view: linked=%v chatId=%v", v["linked"], v["chatId"])
+	}
+
+	// Audit log contains telegram_link with "manual chat id".
+	logged := e.audit.String()
+	if !strings.Contains(logged, `"action":"telegram_link"`) || !strings.Contains(logged, "manual chat id") {
+		t.Fatalf("expected telegram_link audit with manual chat id, got %s", logged)
+	}
+
+	// Invalid chat IDs return 400 invalid_settings.
+	for _, bad := range []string{"0", "not-a-number", "9223372036854775808"} {
+		body := `{"channels":[{"id":"tg-1","type":"telegram","enabled":true,"chatId":"` + bad + `"}]}`
+		expect(t, root.do(http.MethodPut, defaultAlertsPath+"/channels", body), http.StatusBadRequest, "invalid_settings")
+	}
+
+	// Clearing chatId ("") unlinks the web-linked channel.
+	r = root.do(http.MethodPut, defaultAlertsPath+"/channels", `{"channels":[{"id":"tg-1","name":"Manual TG","type":"telegram","enabled":true,"chatId":""}]}`)
+	if r.status != http.StatusOK {
+		t.Fatalf("PUT channels clear chatId: %d %s", r.status, r.body)
+	}
+	chCleared := r.json()["channels"].([]any)[0].(map[string]any)
+	if chCleared["linked"] == true || chCleared["chatId"] != nil {
+		t.Fatalf("expected unlinked channel after empty chatId, got %v", chCleared)
+	}
+
+	// Deployment-file chatId refuses PUT chatId with 409 config_from_file, while allowing updates with chatId omitted.
+	cfgFile := filepath.Join(t.TempDir(), "alerts-config.json")
+	cfgBytes, _ := json.Marshal(map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				clusters.DefaultID: map[string]any{"chatId": int64(-100777888999)},
+			},
+		},
+	})
+	if err := os.WriteFile(cfgFile, cfgBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eFile := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+	}, "--alerts", "--alerts-config="+cfgFile, "--alerts-telegram-poll-timeout=1s")
+	eFile.addUser("root", "k9w:super-admin")
+	fRoot := eFile.client()
+	fRoot.enroll("root")
+
+	expect(t, fRoot.do(http.MethodPut, defaultAlertsPath+"/channels", `{"channels":[{"id":"telegram","type":"telegram","enabled":true,"chatId":"-100999"}]}`), http.StatusConflict, "config_from_file")
+	expect(t, fRoot.do(http.MethodPut, defaultAlertsPath+"/channels", `{"channels":[{"id":"telegram","type":"telegram","enabled":true,"chatId":""}]}`), http.StatusConflict, "config_from_file")
+	rOK := fRoot.do(http.MethodPut, defaultAlertsPath+"/channels", `{"channels":[{"id":"telegram","name":"Helm TG","type":"telegram","enabled":true}]}`)
+	if rOK.status != http.StatusOK {
+		t.Fatalf("PUT file-managed channel without chatId: %d %s", rOK.status, rOK.body)
+	}
+	chFile := rOK.json()["channels"].([]any)[0].(map[string]any)
+	if chFile["linkSource"] != "file" || chFile["chatId"] != "-100777888999" {
+		t.Fatalf("unexpected file-managed channel view: %v", chFile)
 	}
 }

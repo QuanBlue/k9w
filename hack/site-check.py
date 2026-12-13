@@ -51,6 +51,11 @@ class PageParser(HTMLParser):
         self.jsonld: list[dict] = []
 
         self.nav_dd_items: list[tuple[str, str, str | None]] = []
+        self.nav_mob_items: list[tuple[str, str, str | None]] = []
+        self.nav_mob_panel_links: list[str] = []
+        self.has_nav_mob_btn = False
+        self.has_nav_mob_fallback = False
+        self.has_nav_mob_group = False
         self.feature_menu_items: list[tuple[str, str, str | None]] = []
         self.card_links: list[str] = []
         self.pagers: list[list[tuple[str, str, str]]] = []
@@ -64,6 +69,8 @@ class PageParser(HTMLParser):
         self._jsonld_buf: list[str] = []
 
         self._nav_dd_depth = 0
+        self._nav_mob_panel_depth = 0
+        self._nav_mob_features_depth = 0
         self._feature_menu_depth = 0
         self._features_section_depth = 0
         self._pager_depth = 0
@@ -119,6 +126,29 @@ class PageParser(HTMLParser):
         elif tag == "div" and attr_map.get("id") == "nav-features-menu":
             self._nav_dd_depth = 1
 
+        if (
+            tag == "button"
+            and "nav-mob-btn" in classes
+            and "aria-expanded" in attr_map
+            and attr_map.get("aria-controls") == "nav-mobile-menu"
+        ):
+            self.has_nav_mob_btn = True
+
+        if tag == "details" and "nav-mob-fallback" in classes:
+            self.has_nav_mob_fallback = True
+        if tag == "details" and "nav-mob-group" in classes:
+            self.has_nav_mob_group = True
+
+        if self._nav_mob_panel_depth > 0:
+            self._nav_mob_panel_depth += 1
+        elif tag == "nav" and attr_map.get("id") == "nav-mobile-menu":
+            self._nav_mob_panel_depth = 1
+
+        if self._nav_mob_features_depth > 0:
+            self._nav_mob_features_depth += 1
+        elif tag == "div" and attr_map.get("id") == "nav-mobile-features":
+            self._nav_mob_features_depth = 1
+
         if self._feature_menu_depth > 0:
             self._feature_menu_depth += 1
         elif tag == "nav" and "feature-menu" in classes:
@@ -164,6 +194,10 @@ class PageParser(HTMLParser):
             text = " ".join("".join(self._a_buf).split())
             if self._nav_dd_depth > 0:
                 self.nav_dd_items.append((self._a_href, text, self._a_current))
+            if self._nav_mob_panel_depth > 0:
+                self.nav_mob_panel_links.append(self._a_href)
+            if self._nav_mob_features_depth > 0:
+                self.nav_mob_items.append((self._a_href, text, self._a_current))
             if self._feature_menu_depth > 0:
                 self.feature_menu_items.append((self._a_href, text, self._a_current))
             if self._features_section_depth > 0 and "card-go" in self._a_class.split():
@@ -174,6 +208,10 @@ class PageParser(HTMLParser):
 
         if self._nav_dd_depth > 0:
             self._nav_dd_depth -= 1
+        if self._nav_mob_panel_depth > 0:
+            self._nav_mob_panel_depth -= 1
+        if self._nav_mob_features_depth > 0:
+            self._nav_mob_features_depth -= 1
         if self._feature_menu_depth > 0:
             self._feature_menu_depth -= 1
         if self._features_section_depth > 0:
@@ -286,6 +324,22 @@ def main() -> int:
         ]
         if p.nav_dd_items != expected_nav:
             errors.append(f"{rel}: nav dropdown does not match canonical list")
+
+        # Check mobile menu structure, no-JS fallback, and canonical feature list
+        if not p.has_nav_mob_btn:
+            errors.append(f"{rel}: missing mobile menu toggle button with aria-expanded and aria-controls")
+        if not p.has_nav_mob_fallback or not p.has_nav_mob_group:
+            errors.append(f"{rel}: missing mobile menu <details> fallback or expandable Features group")
+        if p.nav_mob_items != expected_nav:
+            errors.append(f"{rel}: mobile menu feature list does not match canonical list")
+        required_mob_links = {
+            f"{prefix}#features",
+            f"{prefix}#install",
+            "https://github.com/QuanBlue/k9w/tree/master/docs",
+        }
+        missing_mob = sorted(required_mob_links - set(p.nav_mob_panel_links))
+        if missing_mob:
+            errors.append(f"{rel}: mobile menu missing required links: {missing_mob}")
 
         # Check index feature cards
         if is_root:

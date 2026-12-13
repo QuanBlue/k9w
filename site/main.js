@@ -161,7 +161,7 @@
       [".table-scroll, #security .note", 0],
       ["tbody tr", 55],
       [".install .tabs, .install .panels", 100],
-      ["details", 50],
+      ["main details", 50],
       [".final .wrap > *", 100],
       [".foot > div", 70]
     ].forEach(function (group) {
@@ -338,6 +338,68 @@
       if (!dd.contains(e.target)) {
         suppressed = false;
         setOpen(false);
+      }
+    });
+  });
+
+  // Accessible mobile navigation drawer.
+  each("[data-nav-mob]", function (mob) {
+    var btn = mob.querySelector(".nav-mob-btn");
+    var fallback = mob.querySelector(".nav-mob-fallback");
+    var panel = mob.querySelector(".nav-mob-panel");
+    if (!btn || !panel) return;
+
+    if (fallback) {
+      mob.appendChild(panel);
+      fallback.remove();
+    }
+    panel.hidden = true;
+    mob.setAttribute("data-enhanced", "");
+
+    function isOpen() {
+      return mob.classList.contains("open");
+    }
+
+    function setOpen(next, restoreFocus) {
+      if (isOpen() === next) return;
+      mob.classList.toggle("open", next);
+      panel.hidden = !next;
+      btn.setAttribute("aria-expanded", String(next));
+      btn.setAttribute("aria-label", next ? "Close menu" : "Open menu");
+      document.documentElement.classList.toggle("nav-lock", next);
+      if (next) {
+        var first = panel.querySelector("a, summary, button");
+        if (first) first.focus();
+      } else if (restoreFocus) {
+        btn.focus();
+      }
+    }
+
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      setOpen(!isOpen(), isOpen());
+    });
+
+    panel.addEventListener("click", function (e) {
+      if (e.target.closest("a")) setOpen(false, false);
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && isOpen()) {
+        e.preventDefault();
+        setOpen(false, true);
+      }
+    });
+
+    document.addEventListener("pointerdown", function (e) {
+      if (isOpen() && !mob.contains(e.target)) {
+        setOpen(false, false);
+      }
+    });
+
+    window.addEventListener("resize", function () {
+      if (isOpen() && window.innerWidth > 900) {
+        setOpen(false, false);
       }
     });
   });

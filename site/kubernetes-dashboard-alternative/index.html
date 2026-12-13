@@ -116,7 +116,16 @@
         </div>
       </div>
       <a href="../#security">Security</a>
-      <a href="../#compare" class="active">Compare</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#compare" class="nav-dd-link active">Compare</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-compare-menu" aria-label="Compare menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-compare-menu">
+          <a href="../k9s-in-browser/">k9w vs k9s</a>
+          <a href="../kubernetes-dashboard-alternative/" aria-current="page">vs Kubernetes Dashboard</a>
+          <a href="../lens-alternative/">vs Lens &amp; OpenLens</a>
+          <a href="../headlamp-alternative/">vs Headlamp</a>
+        </div>
+      </div>
       <a href="../#install">Install</a>
       <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
     </nav>
@@ -176,7 +185,14 @@
     <nav aria-label="Breadcrumb">
       <ol class="crumb">
         <li><a href="../">k9w</a></li>
-        <li><a href="../#compare">Compare</a></li>
+        <li class="crumb-dd"><a href="../#compare">Compare</a>
+          <ul class="crumb-menu" aria-label="All comparisons">
+            <li><a href="../k9s-in-browser/">k9w vs k9s</a></li>
+            <li><a href="../kubernetes-dashboard-alternative/" aria-current="page">vs Kubernetes Dashboard</a></li>
+            <li><a href="../lens-alternative/">vs Lens &amp; OpenLens</a></li>
+            <li><a href="../headlamp-alternative/">vs Headlamp</a></li>
+          </ul>
+        </li>
         <li aria-current="page">Kubernetes Dashboard Alternative</li>
       </ol>
     </nav>
@@ -189,8 +205,32 @@
   </div>
 </section>
 
-<section class="block line">
-  <div class="wrap">
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Comparison guides">
+    <nav class="feature-menu" aria-label="All comparisons">
+      <p class="feature-menu-title">Compare</p>
+      <ul>
+        <li><a href="../k9s-in-browser/">k9w vs k9s</a></li>
+        <li><a href="../kubernetes-dashboard-alternative/" aria-current="page">vs Kubernetes Dashboard</a></li>
+        <li><a href="../lens-alternative/">vs Lens &amp; OpenLens</a></li>
+        <li><a href="../headlamp-alternative/">vs Headlamp</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Comparison pagination (top)">
+      <a class="pager-btn pager-prev" href="../k9s-in-browser/">
+        <span class="pager-lbl">Previous comparison</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">k9w vs k9s</span></span>
+      </a>
+      <a class="pager-btn pager-next" href="../lens-alternative/">
+        <span class="pager-lbl">Next comparison</span>
+        <span class="pager-name"><span class="pager-title">vs Lens &amp; OpenLens</span> <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+
+<section class="block">
     <div class="head2">
       <h2>Side-by-side comparison</h2>
       <p>Both projects are open source under Apache-2.0 and run inside your cluster. Here is how their architecture, workflows, and security models compare.</p>
@@ -258,11 +298,9 @@
         </tbody>
       </table>
     </div>
-  </div>
 </section>
 
 <section class="block line">
-  <div class="wrap">
     <h2>When to choose Kubernetes Dashboard vs k9w</h2>
     <div class="two-col">
       <div class="panel-box">
@@ -284,11 +322,9 @@
       </div>
     </div>
     <p class="note">Transparency note: k9w (0.4.x) is in early development and has not yet undergone an independent security audit or penetration test. OIDC sign-in is not implemented yet. Review <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
-  </div>
 </section>
 
 <section class="block line">
-  <div class="wrap">
     <div class="head2">
       <h2>Deploy k9w with Helm</h2>
       <p>Install k9w into its own namespace behind your existing Ingress or Gateway API TLS route, then generate a one-time setup link for the first admin account.</p>
@@ -307,7 +343,6 @@ kubectl -n k9w exec deploy/k9w -- \
         <p>Or try it locally with <code>./bin/k9w serve --dev-kubeconfig</code>. Full options in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
     </div>
-  </div>
 </section>
 
 <section class="block line">
@@ -318,6 +353,19 @@ kubectl -n k9w exec deploy/k9w -- \
     <details><summary>Can k9w manage multiple clusters from one installation?</summary><p>Yes. Super-admins can register remote clusters in the admin console with per-cluster role tables, and users switch between their assigned clusters using <code>:ctx</code>.</p></details>
   </div>
 </section>
+
+    <nav class="pager pager-bottom line" aria-label="Comparison pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../k9s-in-browser/">
+        <span class="pager-lbl">Previous comparison</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">k9w vs k9s</span></span>
+      </a>
+      <a class="pager-btn pager-next" href="../lens-alternative/">
+        <span class="pager-lbl">Next comparison</span>
+        <span class="pager-name"><span class="pager-title">vs Lens &amp; OpenLens</span> <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+  </div>
+</div>
 
 <section class="block line">
   <div class="wrap">

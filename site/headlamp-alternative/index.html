@@ -116,7 +116,16 @@
         </div>
       </div>
       <a href="../#security">Security</a>
-      <a href="../#compare" class="active">Compare</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#compare" class="nav-dd-link active">Compare</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-compare-menu" aria-label="Compare menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-compare-menu">
+          <a href="../k9s-in-browser/">k9w vs k9s</a>
+          <a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a>
+          <a href="../lens-alternative/">vs Lens &amp; OpenLens</a>
+          <a href="../headlamp-alternative/" aria-current="page">vs Headlamp</a>
+        </div>
+      </div>
       <a href="../#install">Install</a>
       <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
     </nav>
@@ -176,7 +185,14 @@
     <nav aria-label="Breadcrumb">
       <ol class="crumb">
         <li><a href="../">k9w</a></li>
-        <li><a href="../#compare">Compare</a></li>
+        <li class="crumb-dd"><a href="../#compare">Compare</a>
+          <ul class="crumb-menu" aria-label="All comparisons">
+            <li><a href="../k9s-in-browser/">k9w vs k9s</a></li>
+            <li><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a></li>
+            <li><a href="../lens-alternative/">vs Lens &amp; OpenLens</a></li>
+            <li><a href="../headlamp-alternative/" aria-current="page">vs Headlamp</a></li>
+          </ul>
+        </li>
         <li aria-current="page">Headlamp Alternative</li>
       </ol>
     </nav>
@@ -189,8 +205,29 @@
   </div>
 </section>
 
-<section class="block line">
-  <div class="wrap">
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Comparison guides">
+    <nav class="feature-menu" aria-label="All comparisons">
+      <p class="feature-menu-title">Compare</p>
+      <ul>
+        <li><a href="../k9s-in-browser/">k9w vs k9s</a></li>
+        <li><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a></li>
+        <li><a href="../lens-alternative/">vs Lens &amp; OpenLens</a></li>
+        <li><a href="../headlamp-alternative/" aria-current="page">vs Headlamp</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Comparison pagination (top)">
+      <a class="pager-btn pager-prev" href="../lens-alternative/">
+        <span class="pager-lbl">Previous comparison</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">vs Lens &amp; OpenLens</span></span>
+      </a>
+      <span></span>
+    </nav>
+
+<section class="block">
     <div class="head2">
       <h2>Side-by-side comparison</h2>
       <p>Both projects are Apache-2.0 and respect Kubernetes RBAC. The trade-off is Headlamp's plugin ecosystem and OIDC vs k9w's terminal-speed workflow and opinionated security defaults.</p>
@@ -258,11 +295,9 @@
         </tbody>
       </table>
     </div>
-  </div>
 </section>
 
 <section class="block line">
-  <div class="wrap">
     <h2>When to choose Headlamp vs k9w</h2>
     <div class="two-col">
       <div class="panel-box">
@@ -285,11 +320,9 @@
       </div>
     </div>
     <p class="note">Transparency note: k9w (0.4.x) is in early development, does not yet support OIDC, and has not had an independent security review or penetration test. Read <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
-  </div>
 </section>
 
 <section class="block line">
-  <div class="wrap">
     <div class="head2">
       <h2>Try k9w in two minutes</h2>
       <p>Test the keyboard workflow locally against any kubeconfig, or install the Helm chart in a cluster behind your Ingress or Gateway API TLS route.</p>
@@ -305,7 +338,6 @@ make build
         <p>See the <a href="../#install">install section</a> for Helm and local-with-login commands.</p>
       </div>
     </div>
-  </div>
 </section>
 
 <section class="block line">
@@ -316,6 +348,16 @@ make build
     <details><summary>Can k9w be used with a mouse if some teammates do not know k9s?</summary><p>Yes. Although k9w is designed around keyboard navigation, every toolbar button, key hint, column header, and overview card is clickable, and <code>:guide</code> provides an in-app manual.</p></details>
   </div>
 </section>
+
+    <nav class="pager pager-bottom line" aria-label="Comparison pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../lens-alternative/">
+        <span class="pager-lbl">Previous comparison</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">vs Lens &amp; OpenLens</span></span>
+      </a>
+      <span></span>
+    </nav>
+  </div>
+</div>
 
 <section class="block line">
   <div class="wrap">

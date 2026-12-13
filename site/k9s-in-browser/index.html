@@ -116,7 +116,16 @@
         </div>
       </div>
       <a href="../#security">Security</a>
-      <a href="../#compare" class="active">Compare</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#compare" class="nav-dd-link active">Compare</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-compare-menu" aria-label="Compare menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-compare-menu">
+          <a href="../k9s-in-browser/" aria-current="page">k9w vs k9s</a>
+          <a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a>
+          <a href="../lens-alternative/">vs Lens &amp; OpenLens</a>
+          <a href="../headlamp-alternative/">vs Headlamp</a>
+        </div>
+      </div>
       <a href="../#install">Install</a>
       <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
     </nav>
@@ -176,7 +185,14 @@
     <nav aria-label="Breadcrumb">
       <ol class="crumb">
         <li><a href="../">k9w</a></li>
-        <li><a href="../#compare">Compare</a></li>
+        <li class="crumb-dd"><a href="../#compare">Compare</a>
+          <ul class="crumb-menu" aria-label="All comparisons">
+            <li><a href="../k9s-in-browser/" aria-current="page">k9w vs k9s</a></li>
+            <li><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a></li>
+            <li><a href="../lens-alternative/">vs Lens &amp; OpenLens</a></li>
+            <li><a href="../headlamp-alternative/">vs Headlamp</a></li>
+          </ul>
+        </li>
         <li aria-current="page">k9s in Browser</li>
       </ol>
     </nav>
@@ -189,8 +205,29 @@
   </div>
 </section>
 
-<section class="block line">
-  <div class="wrap">
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Comparison guides">
+    <nav class="feature-menu" aria-label="All comparisons">
+      <p class="feature-menu-title">Compare</p>
+      <ul>
+        <li><a href="../k9s-in-browser/" aria-current="page">k9w vs k9s</a></li>
+        <li><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a></li>
+        <li><a href="../lens-alternative/">vs Lens &amp; OpenLens</a></li>
+        <li><a href="../headlamp-alternative/">vs Headlamp</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Comparison pagination (top)">
+      <span></span>
+      <a class="pager-btn pager-next" href="../kubernetes-dashboard-alternative/">
+        <span class="pager-lbl">Next comparison</span>
+        <span class="pager-name"><span class="pager-title">vs Kubernetes Dashboard</span> <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+
+<section class="block">
     <div class="head2">
       <h2>Side-by-side comparison</h2>
       <p>Both tools share a fast, keyboard-driven philosophy. The main difference is where they run and who they serve: a local terminal for one engineer, or a self-hosted web UI for a team.</p>
@@ -263,11 +300,9 @@
         </tbody>
       </table>
     </div>
-  </div>
 </section>
 
 <section class="block line">
-  <div class="wrap">
     <h2>When to choose k9s vs k9w</h2>
     <div class="two-col">
       <div class="panel-box">
@@ -290,11 +325,9 @@
       </div>
     </div>
     <p class="note">Note: k9w (0.4.x) is an independent project in early development and is not affiliated with k9s. It has not had an independent security review or penetration test yet—read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model</a> before exposing it.</p>
-  </div>
 </section>
 
 <section class="block line">
-  <div class="wrap">
     <div class="head2">
       <h2>Try k9w against your cluster</h2>
       <p>Run it locally in dev mode against your existing kubeconfig, or deploy the Helm chart inside your cluster. One 41 MB static binary, ~16 MB compressed image, no database.</p>
@@ -310,7 +343,6 @@ make build
         <p>For multi-user Helm deployment with TLS and two-factor sign-in, see the <a href="../#install">install section</a> or the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
     </div>
-  </div>
 </section>
 
 <section class="block line">
@@ -321,6 +353,16 @@ make build
     <details><summary>Can my team use k9w without distributing kubeconfig files?</summary><p>Yes. When deployed inside your cluster behind TLS, users sign in with a password and two-factor authentication (TOTP or passkey). k9w impersonates each user against the Kubernetes API server so Kubernetes RBAC enforces their exact permissions without handing out kubeconfigs.</p></details>
   </div>
 </section>
+
+    <nav class="pager pager-bottom line" aria-label="Comparison pagination (bottom)">
+      <span></span>
+      <a class="pager-btn pager-next" href="../kubernetes-dashboard-alternative/">
+        <span class="pager-lbl">Next comparison</span>
+        <span class="pager-name"><span class="pager-title">vs Kubernetes Dashboard</span> <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+  </div>
+</div>
 
 <section class="block line">
   <div class="wrap">

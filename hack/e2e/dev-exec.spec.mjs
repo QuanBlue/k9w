@@ -438,8 +438,16 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await selectRow(page, pod);
   await page.keyboard.press("s");
   await expect(page).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
-  await waitTerm(page, PROMPT);
+  await waitTerm(page, new RegExp(`@${pod}:.*#\\s*$`, "m"));
   expect(w.sent.some((s) => s.includes('"op":"exec"'))).toBe(true);
+
+  await page.keyboard.type("ls -");
+  await expect(page.locator(".term-ghost")).toHaveText("la");
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".term-ghost")).toBeHidden();
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await waitTerm(page, /total\s+\d+/);
 
   await page.keyboard.type("echo hello-$((6*7))");
   await page.keyboard.press("Enter");

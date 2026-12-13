@@ -2,17 +2,31 @@
 // groups, guardrails, Prometheus metrics, limits, usage, keyboard actions, and dialogs.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
-import { ApiError } from "../../api";
+import { ApiError, type Me, type SettingInfo, type SettingsState } from "../../api";
 import type { Binding } from "../../keys";
 import { createComponent, createNode, render, textOf, type Node } from "../../test/renderer";
 import { EnvCtx, type Env } from "../../views/env";
-import { takeSettingFocus } from "../../adminSettings";
+import { SettingsOverlays } from "../../views/SettingsView";
+import { createSettingsStore, type SettingsApi, type SettingsStore } from "../../views/settingsStore";
 import { adminRoute } from "../../admin";
 import * as adminApi from "../adminApi";
 import AdminAI from "./AdminAI";
 import type { AdminAIView } from "./form";
 import type { AiKeep } from "./keep";
 import { createAiAdminStore, type AiAdminApi } from "./store";
+
+const stepUp = vi.hoisted(() => ({
+  calls: 0,
+  err: null as Error | null,
+}));
+
+vi.mock("../../auth/stepup", () => ({
+  withStepUp: async <T>(fn: () => Promise<T>): Promise<T> => {
+    stepUp.calls++;
+    if (stepUp.err) throw stepUp.err;
+    return fn();
+  },
+}));
 
 const find = (n: Node, pred: (n: Node) => boolean): Node | undefined => (pred(n) ? n : n.kids.map((k) => find(k, pred)).find(Boolean));
 const all = (n: Node, pred: (n: Node) => boolean): Node[] => [...(pred(n) ? [n] : []), ...n.kids.flatMap((k) => all(k, pred))];
@@ -140,6 +154,8 @@ class FakeHTMLInputElement {
 beforeEach(() => {
   activeEl = bodyNode;
   winListeners.clear();
+  stepUp.calls = 0;
+  stepUp.err = null;
   vi.spyOn(adminApi, "getStoredConversations").mockResolvedValue({ store: "memory", users: [] });
   vi.stubGlobal("HTMLInputElement", FakeHTMLInputElement);
   vi.stubGlobal("window", {
@@ -160,7 +176,50 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unknown) => void } = {}) {
+const defaultMe = (over: Partial<Me> = {}): Me =>
+  ({
+    username: "root",
+    mode: "local",
+    groups: ["k9w:super-admin"],
+    superAdmin: true,
+    readOnly: false,
+    features: { exec: true, secretReveal: false, portForward: false, ai: true, debug: false },
+    ...over,
+  }) as Me;
+
+const sampleFeatureRow = (over: Partial<SettingInfo> = {}): SettingInfo => ({
+  key: "feature-ai",
+  group: "features",
+  value: "true",
+  default: "false",
+  source: "flag",
+  confirm: false,
+  kind: "bool",
+  help: "enable the AI assistant (env K9W_FEATURE_AI)",
+  ...over,
+});
+
+const sampleSettingsState = (over: Partial<SettingsState> = {}, featureOver: Partial<SettingInfo> = {}): SettingsState => ({
+  settings: [sampleFeatureRow(featureOver)],
+  pending: null,
+  file: "/etc/k9w/settings.json",
+  restartedAt: "2026-01-01T00:00:00Z",
+  ...over,
+});
+
+function mountAdmin(
+  opts: {
+    api?: AiAdminApi;
+    keep?: AiKeep;
+    navigate?: (r: unknown) => void;
+    me?: Partial<Me>;
+    settingsStore?: SettingsStore;
+    settingsApi?: SettingsApi;
+    ownSettings?: boolean;
+    withOverlays?: boolean;
+    initialEnabled?: boolean;
+  } = {},
+) {
   const root = createNode("root");
   vi.stubGlobal("document", {
     body: bodyNode,
@@ -198,6 +257,7 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
     };
   });
   const env = {
+    me: defaultMe(opts.me),
     flash,
     back,
     setView: vi.fn((v) => (viewHandle = v)),
@@ -205,23 +265,46 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
   } as unknown as Env;
 
   let storeDispose: (() => void) | undefined;
+  const aiApi = opts.api ?? makeApi();
   const keep: AiKeep =
     opts.keep ??
     (() => {
       const k: AiKeep = {};
       createRoot((d) => {
         storeDispose = d;
-        k.store = createAiAdminStore(opts.api ?? makeApi());
+        k.store = createAiAdminStore(aiApi);
       });
       return k;
     })();
+
+  let sstDispose: (() => void) | undefined;
+  let sst: SettingsStore | undefined = opts.settingsStore;
+  if (!sst && !opts.ownSettings) {
+    const defaultSettingsApi: SettingsApi = opts.settingsApi ?? {
+      get: vi.fn(async () => {
+        const v = keep.store?.view();
+        const on = opts.initialEnabled ?? (v ? v.enabled : true);
+        return sampleSettingsState({}, { value: on ? "true" : "false", source: on ? "flag" : "default" });
+      }),
+      put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+      managedText: "In a cluster the settings come from the Helm chart values.",
+    };
+    createRoot((d) => {
+      sstDispose = d;
+      sst = createSettingsStore(env, defaultSettingsApi);
+    });
+    if (isSuperAdminCheck(env.me)) void sst!.reload();
+  }
 
   const dispose = render(
     () =>
       createComponent(EnvCtx.Provider as any, {
         value: env,
         get children() {
-          return createComponent(AdminAI as any, { keep }) as any;
+          return [
+            createComponent(AdminAI as any, { keep, settingsStore: sst }) as any,
+            opts.withOverlays && sst ? createComponent(SettingsOverlays as any, { store: sst }) : null,
+          ];
         },
       }) as any,
     root,
@@ -230,6 +313,7 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
   const act = (action: string) => viewHandle.act({ action } as Binding);
   const cleanup = () => {
     dispose();
+    sstDispose?.();
     storeDispose?.();
     keep.dispose?.();
   };
@@ -237,6 +321,7 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
   return {
     root,
     keep,
+    sst,
     flash,
     back,
     navigate,
@@ -244,6 +329,10 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
     getGuard: () => guardFn,
     cleanup,
   };
+}
+
+function isSuperAdminCheck(me: Me | undefined): boolean {
+  return !!me && me.mode === "local" && (me.superAdmin ?? me.groups.includes("k9w:super-admin"));
 }
 
 describe("AdminAI", () => {
@@ -258,19 +347,25 @@ describe("AdminAI", () => {
     expect(textOf(m1.root)).toContain("server down");
     m1.cleanup();
 
-    // 2. Empty keep creates its own store (mock fetch so realApi.get resolves).
+    // 2. Empty keep creates its own store (mock fetch so realApi.get and settings resolve).
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify(sampleView({ enabled: false, config: { ...sampleView().config, providers: [] }, usage: [] })), { status: 200, headers: { "content-type": "application/json" } })),
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/api/admin/settings")) {
+          return new Response(JSON.stringify(sampleSettingsState({}, { value: "false", source: "default" })), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify(sampleView({ enabled: false, config: { ...sampleView().config, providers: [] }, usage: [] })), { status: 200, headers: { "content-type": "application/json" } });
+      }),
     );
     const emptyKeep: AiKeep = {};
-    const m2 = mountAdmin({ keep: emptyKeep });
+    const m2 = mountAdmin({ keep: emptyKeep, ownSettings: true });
     await vi.waitFor(() => expect(emptyKeep.store?.view()).not.toBeNull());
     await flush();
     expect(emptyKeep.store).toBeDefined();
-    expect(textOf(m2.root)).toContain("The assistant is off, so this page is read-only");
-    expect(textOf(m2.root)).toContain("No provider yet.");
-    expect(textOf(m2.root)).toContain("Nobody has used the assistant today.");
+    expect(textOf(m2.root)).toContain("AI assistant is off.");
+    expect(textOf(m2.root)).not.toContain("No provider yet.");
+    expect(textOf(m2.root)).not.toContain("Nobody has used the assistant today.");
+    expect(find(m2.root, (n) => hasClass(n, "banner-jump"))).toBeUndefined();
     // Editable actions flash OFF warning when disabled.
     m2.act("aiaAdd");
     expect(m2.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
@@ -297,12 +392,13 @@ describe("AdminAI", () => {
     await flush();
 
     // Navigation keys.
-    m.act("down");
-    m.act("up");
+    m.act("down"); // provider 0
+    m.act("up"); // enabled switch
     m.act("bottom");
-    m.act("top");
+    m.act("top"); // enabled switch
     m.act("pageDown");
     m.act("pageUp");
+    m.act("down"); // provider 0
     m.act("aiaEdit");
     await flush();
 
@@ -317,7 +413,8 @@ describe("AdminAI", () => {
     expect(m.flash).toHaveBeenCalledWith("no edits to discard", "warn");
 
     // Check saved model from provider row (mi = 0) and from model row.
-    m.act("top"); // provider 0
+    m.act("top");
+    m.act("down"); // provider 0
     m.act("aiaCheck");
     await flush();
     expect(api.check).toHaveBeenCalledWith("claude", "claude-sonnet");
@@ -373,11 +470,13 @@ describe("AdminAI", () => {
     expect(m.flash).toHaveBeenCalledWith("the configuration is the file already", "warn");
 
     // Delete model row, delete limit row, and delete provider via confirm dialog.
-    m.act("top"); // provider 0
+    m.act("top");
+    m.act("down"); // provider 0
     m.act("down"); // model 0
     m.act("aiaDelete");
     // Now provider 0 has no models -> aiaCheck warns.
     m.act("top");
+    m.act("down"); // provider 0
     m.act("aiaCheck");
     expect(m.flash).toHaveBeenCalledWith("this provider has no model to check", "warn");
 
@@ -402,6 +501,7 @@ describe("AdminAI", () => {
 
     // Delete provider 0 via confirm dialog.
     m.act("top");
+    m.act("down"); // provider 0
     m.act("aiaDelete");
     expect(textOf(m.root)).toContain("2 people have one");
     find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
@@ -686,26 +786,30 @@ describe("AdminAI", () => {
       users: [{ user: "alice", count: 1, bytes: 100 }],
     });
 
-    // 1. Read-only view with 1 provider: every editable action warns and returns early.
-    const roView = sampleView({ enabled: false });
+    // 1. Read-only view with 1 provider (enabled: true, writable: false): every editable action warns and returns early.
+    const roView = sampleView({ enabled: true, writable: false, storeProblem: "no store" });
     const mRo = mountAdmin({ api: makeApi(roView) });
     await flush();
     mRo.act("top");
+    mRo.act("down"); // provider 0
     for (const a of ["aiaModel", "aiaDelete", "aiaKey", "aiaKeyDelete", "aiaGroupRow", "aiaUserRow", "aiaReset", "aiaLoad", "aiaAddAll"]) {
       mRo.act(a);
     }
     find(mRo.root, (n) => hasClass(n, "aia-show-add-model"))!.props.onClick();
     find(mRo.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
-    expect(mRo.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
+    expect(mRo.flash).toHaveBeenCalledWith(expect.stringContaining("read-only"), "warn");
     mRo.cleanup();
 
-    // 1b. Read-only view with 0 models shows add-model row but guards Check & add / Test / Save.
+    // 1b. Read-only view with 0 models (switch toggled on in draft while server is off) shows add-model row but guards Check & add / Test / Save.
     const roEmpty = sampleView({
       enabled: false,
       keys: { claude: "none" },
       config: { ...sampleView().config, providers: [{ ...sampleView().config.providers[0]!, models: [] }] },
     });
-    const mRoEmpty = mountAdmin({ api: makeApi(roEmpty) });
+    const mRoEmpty = mountAdmin({ api: makeApi(roEmpty), initialEnabled: false });
+    await flush();
+    // Toggle switch on so provider/model sections render read-only before Save.
+    find(mRoEmpty.root, (n) => n.props.id === "aia-in-enabled")!.props.onClick();
     await flush();
     find(mRoEmpty.root, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
     find(mRoEmpty.root, (n) => hasClass(n, "aia-key-test"))!.props.onClick();
@@ -860,6 +964,7 @@ describe("AdminAI", () => {
     expect(textOf(m.root)).toContain("Metrics (per cluster)");
 
     // aiaReset when source === "none" warns "no configuration was saved on the web"
+    m.act("down"); // provider 0
     m.act("aiaReset");
     expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("no configuration was saved on the web"), "warn");
 
@@ -1097,6 +1202,7 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     const m = mountAdmin();
     await flush();
     m.act("top");
+    m.act("down"); // provider 0
     m.act("aiaDelete");
     const submit = find(m.root, (n) => n.tag === "form")!.props.onSubmit;
     submit({ preventDefault: vi.fn() });
@@ -1245,6 +1351,7 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(api.setKey).not.toHaveBeenCalled();
 
     // 6. Re-open with w (aiaKey), test ok, and save via Enter -> calls setKey and returns to masked view.
+    m.act("down"); // provider 0
     m.act("aiaKey");
     const keyInp3 = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
     keyInp3.value = "sk-verified-new";
@@ -1334,7 +1441,7 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     m.cleanup();
   });
 
-  it("handles stale listModels/rejected key tests, missing key element, and disabled banner jump", async () => {
+  it("handles stale listModels/rejected key tests, missing key element, and AI assistant switch", async () => {
     // Stale listModels resolve & stale rejection + missing key element during testKey
     let resolveModels!: (m: { id: string; label: string }[]) => void;
     let rejectModels!: (e: unknown) => void;
@@ -1382,17 +1489,188 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     (document as any).getElementById = origGetById;
     m2.cleanup();
 
-    // 3) Disabled AI banner jump button focuses feature-ai and navigates to admin server
-    const navigate = vi.fn();
-    const m3 = mountAdmin({
+    // 3) AI assistant switch: off hides the rest; on shows it; toggling marks dirty and saves with step-up; read-only for deployment & non-permitted roles.
+    let currentEnabled = false;
+    let restartSeq = 0;
+    const putCalls: Record<string, string | null>[] = [];
+    const settingsApi: SettingsApi = {
+      get: vi.fn(async () =>
+        sampleSettingsState(
+          { restartedAt: `2026-01-01T00:00:0${restartSeq}Z` },
+          { value: currentEnabled ? "true" : "false", source: currentEnabled ? "web" : "default" },
+        ),
+      ),
+      put: vi.fn(async (values) => {
+        putCalls.push(values);
+        currentEnabled = values["feature-ai"] === "true";
+        restartSeq++;
+        return { restarting: false, confirmBy: null, url: "" };
+      }),
+      managedText: "In a cluster the settings come from the Helm chart values.",
+    };
+    const aiApi = makeApi(sampleView({ enabled: false }));
+    (aiApi.get as any).mockImplementation(async () => sampleView({ enabled: currentEnabled }));
+
+    const mSw = mountAdmin({ api: aiApi, settingsApi, withOverlays: true });
+    await flush();
+
+    // Switch off: only switch + one-line explanation shown; providers, models, limits, usage, stored convs hidden.
+    expect(find(mSw.root, (n) => n.props.id === "aia-row-enabled")).toBeDefined();
+    expect(find(mSw.root, (n) => n.props.id === "aia-in-enabled")).toBeDefined();
+    expect(textOf(find(mSw.root, (n) => "data-ai-summary" in n.props)!)).toContain("AI assistant is off");
+    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeUndefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-groups"))).toBeUndefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-guard"))).toBeUndefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-limits"))).toBeUndefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-usage-sec"))).toBeUndefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-convs-sec"))).toBeUndefined();
+    expect(textOf(mSw.root)).not.toContain("? keys");
+    expect(textOf(mSw.root)).not.toContain("ⓘ");
+
+    // Toggle switch on: rest of the page appears, row is dirty, SaveBar enabled.
+    find(mSw.root, (n) => n.props.id === "aia-in-enabled")!.props.onClick();
+    await flush();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeDefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-limits"))).toBeDefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-convs-sec"))).toBeDefined();
+    expect(textOf(find(mSw.root, (n) => n.props.id === "aia-row-enabled")!)).toContain("● edited");
+    expect(textOf(find(mSw.root, (n) => hasClass(n, "aia-save-state"))!)).toContain("1 change");
+    expect(find(mSw.root, (n) => hasClass(n, "aia-save"))!.props.disabled).toBe(false);
+
+    // Discard reverts switch and hides the rest again.
+    find(mSw.root, (n) => hasClass(n, "aia-discard"))!.props.onClick();
+    await flush();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeUndefined();
+    expect(textOf(find(mSw.root, (n) => hasClass(n, "aia-save-state"))!)).toContain("no changes");
+
+    // Toggle on via keyboard Space on #aiadmin-list, then Save -> summary dialog -> step-up -> putSettings({ "feature-ai": "true" }).
+    const listNode = find(mSw.root, (n) => n.props.id === "aiadmin-list")!;
+    listNode.props["on:keydown"]({ key: " ", ctrlKey: false, metaKey: false, altKey: false, target: listNode, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeDefined();
+    find(mSw.root, (n) => hasClass(n, "aia-save"))!.props.onClick();
+    await flush();
+    expect(textOf(mSw.root)).toContain("Save the settings");
+    expect(textOf(mSw.root)).toContain("feature-ai");
+    // Confirm summary dialog (<Save and restart>).
+    find(mSw.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(stepUp.calls).toBe(1);
+    expect(putCalls).toEqual([{ "feature-ai": "true" }]);
+    expect(currentEnabled).toBe(true);
+    expect(mSw.keep.store!.view()?.enabled).toBe(true);
+    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeDefined();
+
+    // Toggle back off and save -> hides rest, saves { "feature-ai": "false" } with step-up.
+    find(mSw.root, (n) => n.props.id === "aia-in-enabled")!.props.onClick();
+    await flush();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeUndefined();
+    find(mSw.root, (n) => hasClass(n, "aia-save"))!.props.onClick();
+    await flush();
+    find(mSw.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(stepUp.calls).toBe(2);
+    expect(putCalls).toEqual([{ "feature-ai": "true" }, { "feature-ai": "false" }]);
+    expect(currentEnabled).toBe(false);
+    mSw.cleanup();
+
+    // 4) Deployment-sourced read-only state (Helm/cluster managed mode).
+    const mDep = mountAdmin({
       api: makeApi(sampleView({ enabled: false })),
-      navigate,
+      settingsApi: {
+        get: vi.fn(async () => sampleSettingsState({ readOnly: true }, { value: "false", source: "helm" })),
+        put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+        managedText: "Managed by Helm",
+      },
     });
     await flush();
-    const jumpBtn = find(m3.root, (n) => hasClass(n, "banner-jump"))!;
-    jumpBtn.props.onClick();
-    expect(takeSettingFocus()).toBe("feature-ai");
-    expect(navigate).toHaveBeenCalledWith(adminRoute("server"));
-    m3.cleanup();
+    expect(find(mDep.root, (n) => n.props.id === "aia-in-enabled")).toBeUndefined();
+    expect(textOf(find(mDep.root, (n) => "data-switch-readonly" in n.props)!)).toBe("off");
+    expect(textOf(find(mDep.root, (n) => "data-switch-source" in n.props)!)).toBe("deployment");
+    expect(textOf(find(mDep.root, (n) => "data-switch-meta" in n.props)!)).toContain("helm upgrade");
+    mDep.act("aiaEdit");
+    expect(mDep.flash).toHaveBeenCalledWith(expect.stringContaining("helm upgrade"), "warn");
+    mDep.cleanup();
+
+    // 5) --ignore-settings (501 settings_unavailable) read-only state.
+    const mIgn = mountAdmin({
+      api: makeApi(sampleView({ enabled: true })),
+      settingsApi: {
+        get: vi.fn(async () => {
+          throw new ApiError(501, "settings_unavailable", "settings are not editable here (server started with --ignore-settings, or without the supervisor)");
+        }),
+        put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+        managedText: "Unavailable",
+      },
+    });
+    await flush();
+    expect(find(mIgn.root, (n) => n.props.id === "aia-in-enabled")).toBeUndefined();
+    expect(textOf(find(mIgn.root, (n) => "data-switch-readonly" in n.props)!)).toBe("on");
+    expect(textOf(find(mIgn.root, (n) => "data-switch-source" in n.props)!)).toBe("deployment");
+    expect(textOf(find(mIgn.root, (n) => "data-switch-meta" in n.props)!)).toContain("--ignore-settings");
+    mIgn.cleanup();
+
+    // 6) Non-permitted role (not k9w:super-admin): switch is read-only and refuses edit.
+    const mNonSuper = mountAdmin({
+      api: makeApi(sampleView({ enabled: false })),
+      me: { username: "cadmin", groups: ["k9w:cluster-admin"], superAdmin: false },
+    });
+    await flush();
+    expect(find(mNonSuper.root, (n) => n.props.id === "aia-in-enabled")).toBeUndefined();
+    expect(textOf(find(mNonSuper.root, (n) => "data-switch-readonly" in n.props)!)).toBe("off");
+    expect(textOf(find(mNonSuper.root, (n) => "data-switch-meta" in n.props)!)).toContain("k9w:super-admin");
+    mNonSuper.act("aiaEdit");
+    expect(mNonSuper.flash).toHaveBeenCalledWith(expect.stringContaining("k9w:super-admin"), "warn");
+    mNonSuper.cleanup();
+
+    // 7) Live cluster mode with feature-ai row readOnly: true (ai.enabled=false in Helm values) + step-up failure + LeaveDialog.
+    const mLiveRo = mountAdmin({
+      api: makeApi(sampleView({ enabled: false })),
+      settingsApi: {
+        get: vi.fn(async () =>
+          sampleSettingsState(
+            { live: true, readOnly: false },
+            { value: "false", source: "helm", readOnly: true, readOnlyReason: "enable ai.enabled in Helm values and run helm upgrade to initialize the assistant" },
+          ),
+        ),
+        put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+        managedText: "Managed by Helm",
+      },
+    });
+    await flush();
+    expect(find(mLiveRo.root, (n) => n.props.id === "aia-in-enabled")).toBeUndefined();
+    expect(textOf(find(mLiveRo.root, (n) => "data-switch-source" in n.props)!)).toBe("deployment");
+    expect(textOf(find(mLiveRo.root, (n) => "data-switch-meta" in n.props)!)).toContain("enable ai.enabled in Helm values");
+    mLiveRo.cleanup();
+
+    // 8) Step-up failure surfaces sst.error() and keeps switch dirty; LeaveDialog Save waits for settings save.
+    const mErr = mountAdmin({
+      api: makeApi(sampleView({ enabled: false })),
+      settingsApi: {
+        get: vi.fn(async () => sampleSettingsState({}, { value: "false", source: "default" })),
+        put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+        managedText: "Managed",
+      },
+      withOverlays: true,
+    });
+    await flush();
+    find(mErr.root, (n) => n.props.id === "aia-in-enabled")!.props.onClick();
+    await flush();
+    stepUp.err = new ApiError(401, "stepup_required", "step-up required");
+    find(mErr.root, (n) => hasClass(n, "aia-save"))!.props.onClick();
+    await flush();
+    find(mErr.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(textOf(find(mErr.root, (n) => hasClass(n, "aia-error"))!)).toContain("two-factor verification");
+
+    // LeaveDialog when switchDirty is true: Discard clears feature-ai edit and navigates.
+    const go = vi.fn();
+    expect(mErr.getGuard()!("/other", go)).toBe(false);
+    expect(textOf(mErr.root)).toContain("feature-ai");
+    const modal = find(mErr.root, (n) => "data-modal" in n.props)!;
+    all(modal, (n) => n.tag === "button").find((b) => textOf(b).includes("Discard"))!.props.onClick();
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(mErr.sst!.changes()).toEqual([]);
+    mErr.cleanup();
   });
 });

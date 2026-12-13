@@ -141,6 +141,7 @@ describe("form <-> document", () => {
   it("lists the cursor rows in screen order with their ids", () => {
     const f = appendModel(fromDoc(doc()), 0, { id: "m2", label: "", effort: "", maxTokens: "" });
     expect(cursorRows(f).map((r) => r.id)).toEqual([
+      "aia-row-enabled",
       "aia-row-p0",
       "aia-row-p0m0",
       "aia-row-p0m1",
@@ -152,6 +153,7 @@ describe("form <-> document", () => {
       "aia-row-lg0",
       "aia-row-lu0",
     ]);
+    expect(cursorRows(f, false).map((r) => r.id)).toEqual(["aia-row-enabled"]);
   });
   it("lists the changes in words", () => {
     const a = fromDoc(doc());

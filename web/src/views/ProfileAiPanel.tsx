@@ -346,6 +346,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
         <ProfileRow
           id="profile-ai-model"
           name="Default model"
+          controlId="profile-ai-model-select"
           help="Model selected when you open a new assistant conversation."
           meta={
             <Show when={info() !== undefined && (info()?.models.length ?? 0) === 0 && !infoErr()}>
@@ -357,6 +358,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
             <Select
               id="profile-ai-model-select"
               aria-labelledby="profile-ai-model-name"
+              aria-describedby="profile-ai-model-help"
               buttonRef={(el) => (modelBtn = el)}
               value={model()}
               options={modelOptions()}
@@ -374,12 +376,14 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
         <ProfileRow
           id="profile-ai-language"
           name="Answer language"
+          controlId="profile-ai-language-select"
           help="Language used by the web assistant and your private Telegram chat (Kubernetes terms, object names, commands and code stay in English). Telegram group chats always follow the question's language."
           onFocusIn={() => props.onFocusIndex?.(1)}
           control={
             <Select
               id="profile-ai-language-select"
               aria-labelledby="profile-ai-language-name"
+              aria-describedby="profile-ai-language-help"
               buttonRef={(el) => (langBtn = el)}
               value={language()}
               options={AI_LANGUAGE_OPTIONS}
@@ -400,10 +404,11 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
           <ProfileRow
             id="profile-ai-keys"
             name="Personal API keys"
+            controlId="profile-ai-keys-btn"
             help="Use your own provider API keys for assistant questions instead of the shared key. Keys are stored encrypted on the server and never shown again."
             onFocusIn={() => props.onFocusIndex?.(2)}
             control={
-              <button ref={keysBtn} type="button" class="btn" onClick={() => props.onApiKeys()}>
+              <button ref={keysBtn} id="profile-ai-keys-btn" type="button" class="btn" aria-describedby="profile-ai-keys-help" onClick={() => props.onApiKeys()}>
                 &lt;Manage API keys&gt;
               </button>
             }
@@ -418,6 +423,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
         <ProfileRow
           id="profile-ai-convs"
           name="Conversation history"
+          controlId="profile-ai-convs-btn"
           help="Your assistant conversations stored on this server for the current cluster."
           meta={
             <span class="prof-val" role={convs() === null ? "status" : undefined}>
@@ -428,8 +434,10 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
           control={
             <button
               ref={delBtn}
+              id="profile-ai-convs-btn"
               type="button"
               class="btn btn-danger"
+              aria-describedby="profile-ai-convs-help"
               disabled={deleting() || !convs() || convs()!.length === 0}
               onClick={() => {
                 setDeleteErr("");

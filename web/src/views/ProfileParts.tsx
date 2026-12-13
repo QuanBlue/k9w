@@ -2,6 +2,7 @@
 // titled groups and preference/action rows matching the Admin console's look.
 
 import { Show, type JSX } from "solid-js";
+import { InfoTip } from "../components/InfoTip";
 
 export interface ProfileGroupProps {
   id?: string;
@@ -29,6 +30,7 @@ export function ProfileGroup(props: ProfileGroupProps): JSX.Element {
 export interface ProfileRowProps {
   id?: string;
   name: string;
+  controlId?: string;
   help?: JSX.Element;
   meta?: JSX.Element;
   control?: JSX.Element;
@@ -39,12 +41,19 @@ export function ProfileRow(props: ProfileRowProps): JSX.Element {
   return (
     <div id={props.id} class="prof-row" onFocusIn={props.onFocusIn}>
       <div class="prof-row-info">
-        <div id={props.id ? `${props.id}-name` : undefined} class="set-key prof-row-name">
-          {props.name}
+        <div class="info-tip-label">
+          <div id={props.id ? `${props.id}-name` : undefined} class="set-key prof-row-name">
+            {props.name}
+          </div>
+          <Show when={props.help}>
+            <InfoTip
+              id={props.id ? `${props.id}-help` : undefined}
+              for={props.controlId}
+              label={`Info for ${props.name}`}
+              text={props.help!}
+            />
+          </Show>
         </div>
-        <Show when={props.help}>
-          <div class="set-help prof-row-help">{props.help}</div>
-        </Show>
         <Show when={props.meta}>
           <div class="set-meta prof-row-meta">{props.meta}</div>
         </Show>

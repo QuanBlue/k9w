@@ -8,6 +8,7 @@ import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Check } from "./Check";
+import { InfoTip, suppressFocusTip } from "./InfoTip";
 import { Select } from "./Select";
 
 /** What each default group lets a user do; other allowlisted groups show without a note. */
@@ -60,7 +61,7 @@ export function UserDialog(props: {
   const nameErr = () => (adding ? (props.existing.includes(name()) ? "a user with this name exists" : usernameProblem(name())) : "");
   const changed = () => adding || picked().size !== props.initial.length || props.initial.some((g) => !picked().has(g));
   const valid = () => name() !== "" && nameErr() === "" && picked().size > 0 && changed();
-  onMount(() => (adding ? nameInput : firstBox)?.focus());
+  onMount(() => suppressFocusTip(() => (adding ? nameInput : firstBox)?.focus()));
   const initial = { name: name(), picked: new Set(picked()) };
   const guard = useDiscardGuard(() => isDirty(initial, { name: name(), picked: picked() }), () => props.onCancel());
   function toggle(g: string, on: boolean) {
@@ -92,7 +93,15 @@ export function UserDialog(props: {
         }}
       >
         <Show when={adding}>
-          <label for="acct-name">Username</label>
+          <span class="info-tip-label">
+            <label for="acct-name">Username</label>
+            <InfoTip
+              id="acct-name-help"
+              for="acct-name"
+              label="Info for Username"
+              text="lowercase letters, digits, '.', '_' and '-'"
+            />
+          </span>
           <input
             ref={nameInput}
             id="acct-name"
@@ -100,12 +109,15 @@ export function UserDialog(props: {
             autocapitalize="off"
             spellcheck={false}
             maxlength="64"
+            aria-describedby="acct-name-help"
             value={name()}
             onInput={(e) => setName(e.currentTarget.value.trim().toLowerCase())}
           />
-          <div class="acct-hint" classList={{ "acct-bad": nameErr() !== "" }}>
-            {nameErr() || "lowercase letters, digits, '.', '_' and '-'"}
-          </div>
+          <Show when={nameErr() !== ""}>
+            <div class="acct-hint acct-bad" role="alert">
+              {nameErr()}
+            </div>
+          </Show>
         </Show>
         <fieldset class="acct-groups">
           <legend>Role</legend>
@@ -316,7 +328,7 @@ export function ScopedUserDialog(props: {
   const nameErr = () => (props.existing.includes(name()) ? "a user with this name exists" : usernameProblem(name()));
   const nsErr = () => (ns().trim() === "" ? "" : scopedNamespacesProblem(splitNamespaces(ns())));
   const valid = () => name() !== "" && nameErr() === "" && cluster() !== "" && splitNamespaces(ns()).length > 0 && nsErr() === "";
-  onMount(() => nameInput?.focus());
+  onMount(() => suppressFocusTip(() => nameInput?.focus()));
   const guard = useDiscardGuard(() => name() !== "" || ns() !== "", () => props.onCancel());
   return (
     <>
@@ -328,7 +340,15 @@ export function ScopedUserDialog(props: {
             if (valid()) props.onSave(name(), { cluster: cluster(), role: role(), namespaces: splitNamespaces(ns()).sort() });
           }}
         >
-          <label for="acct-name">Username</label>
+          <span class="info-tip-label">
+            <label for="acct-name">Username</label>
+            <InfoTip
+              id="acct-name-help"
+              for="acct-name"
+              label="Info for Username"
+              text="lowercase letters, digits, '.', '_' and '-'"
+            />
+          </span>
           <input
             ref={nameInput}
             id="acct-name"
@@ -336,12 +356,15 @@ export function ScopedUserDialog(props: {
             autocapitalize="off"
             spellcheck={false}
             maxlength="64"
+            aria-describedby="acct-name-help"
             value={name()}
             onInput={(e) => setName(e.currentTarget.value.trim().toLowerCase())}
           />
-          <div class="acct-hint" classList={{ "acct-bad": nameErr() !== "" }}>
-            {nameErr() || "lowercase letters, digits, '.', '_' and '-'"}
-          </div>
+          <Show when={nameErr() !== ""}>
+            <div class="acct-hint acct-bad" role="alert">
+              {nameErr()}
+            </div>
+          </Show>
           <label for="acct-cluster">Cluster</label>
           <Select id="acct-cluster" value={cluster()} options={props.clusters} onChange={setCluster} />
           <label for="acct-role">Role</label>
@@ -354,11 +377,30 @@ export function ScopedUserDialog(props: {
             ]}
             onChange={(v) => setRole(v as NewAccess["role"])}
           />
-          <label for="acct-ns">Namespaces</label>
-          <input id="acct-ns" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="team-a, team-b" value={ns()} onInput={(e) => setNs(e.currentTarget.value)} />
-          <div class="acct-hint" classList={{ "acct-bad": nsErr() !== "" }}>
-            {nsErr() || "one or more namespaces of that cluster; not kube-system or a protected namespace"}
-          </div>
+          <span class="info-tip-label">
+            <label for="acct-ns">Namespaces</label>
+            <InfoTip
+              id="acct-ns-help"
+              for="acct-ns"
+              label="Info for Namespaces"
+              text="one or more namespaces of that cluster; not kube-system or a protected namespace"
+            />
+          </span>
+          <input
+            id="acct-ns"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            placeholder="team-a, team-b"
+            aria-describedby="acct-ns-help"
+            value={ns()}
+            onInput={(e) => setNs(e.currentTarget.value)}
+          />
+          <Show when={nsErr() !== ""}>
+            <div class="acct-hint acct-bad" role="alert">
+              {nsErr()}
+            </div>
+          </Show>
           <p class="acct-hint">No groups: the account gets this row only. You get a one-time link with which the user chooses their own password, then sets up two-factor sign-in.</p>
           <div class="row">
             <button type="submit" class="btn btn-save" disabled={!valid()}>

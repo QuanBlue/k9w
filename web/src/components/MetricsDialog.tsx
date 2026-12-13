@@ -8,6 +8,7 @@ import { emptyMetricsForm, isInClusterSvcUrl, METRICS_AUTHS, metricsBody, metric
 import { isDirty } from "../dirty";
 import { Check } from "./Check";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { InfoTip } from "./InfoTip";
 import { Select } from "./Select";
 
 export function MetricsDialog(props: {
@@ -138,17 +139,25 @@ export function MetricsDialog(props: {
             <Show when={view()?.default && view()?.source !== "override"}> Saving here replaces the deployment's metrics source for this cluster.</Show>
           </div>
           <div class="cl-grid">
-            <label for="ms-url">Address</label>
+            <span class="cl-label info-tip-label">
+              <label for="ms-url">Address</label>
+              <InfoTip
+                id="ms-url-help"
+                for="ms-url"
+                label="Info for Address"
+                text="Prometheus, VictoriaMetrics, Mimir, or Thanos URL (Grafana style; e.g. http://vmselect:8481/select/0/prometheus)"
+              />
+            </span>
             <div class="cl-ctl">
               <input
                 id="ms-url"
                 autocomplete="off"
                 spellcheck={false}
                 placeholder="http://prometheus.monitoring:9090"
+                aria-describedby="ms-url-help"
                 value={f().url}
                 onInput={(e) => set("url", e.currentTarget.value)}
               />
-              <div class="cl-hint">Prometheus, VictoriaMetrics, Mimir, or Thanos URL (Grafana style; e.g. http://vmselect:8481/select/0/prometheus)</div>
             </div>
             <Show when={props.cluster.id !== "default"}>
               <span class="cl-label">Routing</span>
@@ -161,10 +170,25 @@ export function MetricsDialog(props: {
                 </Show>
               </div>
             </Show>
-            <label for="ms-filter">PromQL filter</label>
+            <span class="cl-label info-tip-label">
+              <label for="ms-filter">PromQL filter</label>
+              <InfoTip
+                id="ms-filter-help"
+                for="ms-filter"
+                label="Info for PromQL filter"
+                text="optional label selector injected into every query (for a centralized server)"
+              />
+            </span>
             <div class="cl-ctl">
-              <input id="ms-filter" autocomplete="off" spellcheck={false} placeholder='cluster="prod"' value={f().filter} onInput={(e) => set("filter", e.currentTarget.value)} />
-              <div class="cl-hint">optional label selector injected into every query (for a centralized server)</div>
+              <input
+                id="ms-filter"
+                autocomplete="off"
+                spellcheck={false}
+                placeholder='cluster="prod"'
+                aria-describedby="ms-filter-help"
+                value={f().filter}
+                onInput={(e) => set("filter", e.currentTarget.value)}
+              />
             </div>
             <label for="ms-auth">Authentication</label>
             <div class="cl-ctl">
@@ -177,7 +201,15 @@ export function MetricsDialog(props: {
               </div>
             </Show>
             <Show when={f().authType !== "none"}>
-              <label for="ms-secret">{f().authType === "basic" ? "Password" : "Token"}</label>
+              <span class="cl-label info-tip-label">
+                <label for="ms-secret">{f().authType === "basic" ? "Password" : "Token"}</label>
+                <InfoTip
+                  id="ms-secret-help"
+                  for="ms-secret"
+                  label={`Info for ${f().authType === "basic" ? "Password" : "Token"}`}
+                  text="stored sealed and never shown again; changing the address needs it again"
+                />
+              </span>
               <div class="cl-ctl">
                 {(() => {
                   const canMask = () =>
@@ -210,6 +242,7 @@ export function MetricsDialog(props: {
                           type="password"
                           autocomplete="new-password"
                           spellcheck={false}
+                          aria-describedby="ms-secret-help"
                           placeholder={stored()?.secret === "set" ? "set: leave empty to keep it" : ""}
                           value={f().secret}
                           onInput={(e) => set("secret", e.currentTarget.value)}
@@ -231,13 +264,29 @@ export function MetricsDialog(props: {
                     </Show>
                   );
                 })()}
-                <div class="cl-hint">stored sealed and never shown again; changing the address needs it again</div>
               </div>
             </Show>
-            <label for="ms-ca">CA</label>
+            <span class="cl-label info-tip-label">
+              <label for="ms-ca">CA</label>
+              <InfoTip
+                id="ms-ca-help"
+                for="ms-ca"
+                label="Info for CA"
+                text="root certificates for an https address, when the server's are not public"
+              />
+            </span>
             <div class="cl-ctl">
-              <textarea id="ms-ca" class="cl-area" rows="3" spellcheck={false} autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----" value={f().caPEM} onInput={(e) => set("caPEM", e.currentTarget.value)} />
-              <div class="cl-hint">root certificates for an https address, when the server's are not public</div>
+              <textarea
+                id="ms-ca"
+                class="cl-area"
+                rows="3"
+                spellcheck={false}
+                autocomplete="off"
+                aria-describedby="ms-ca-help"
+                placeholder="-----BEGIN CERTIFICATE-----"
+                value={f().caPEM}
+                onInput={(e) => set("caPEM", e.currentTarget.value)}
+              />
             </div>
             <label for="ms-timeout">Timeout</label>
             <div class="cl-ctl">

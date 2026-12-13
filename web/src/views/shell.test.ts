@@ -25,8 +25,10 @@ const h = vi.hoisted(() => ({
     binaryHandler: undefined as ((d: string) => void) | undefined,
     resizeHandler: undefined as ((r: { cols: number; rows: number }) => void) | undefined,
     fit: vi.fn(),
+    handleKey: vi.fn(() => true),
     dispose: vi.fn(),
     retheme: vi.fn(),
+    createTermArgs: undefined as unknown[] | undefined,
   },
   pickerProps: undefined as any,
   frameTitle: undefined as any,
@@ -48,23 +50,28 @@ vi.mock("../term/xterm", () => ({
     if (!h.xtermThrows) return undefined;
     return (_res: unknown, rej: (e: unknown) => void) => rej(new Error("xterm chunk failed"));
   },
-  createTerm: () => ({
-    term: {
-      cols: h.termMocks.cols,
-      rows: h.termMocks.rows,
-      options: h.termMocks.options,
-      focus: h.termMocks.focus,
-      blur: h.termMocks.blur,
+  createTerm: (...args: unknown[]) => {
+    h.termMocks.createTermArgs = args;
+    return {
+      term: {
+        cols: h.termMocks.cols,
+        rows: h.termMocks.rows,
+        options: h.termMocks.options,
+        focus: h.termMocks.focus,
+        blur: h.termMocks.blur,
+        write: h.termMocks.write,
+        attachCustomKeyEventHandler: (fn: (e: KeyboardEvent) => boolean) => (h.termMocks.keyHandler = fn),
+        onData: (fn: (d: string) => void) => (h.termMocks.dataHandler = fn),
+        onBinary: (fn: (d: string) => void) => (h.termMocks.binaryHandler = fn),
+        onResize: (fn: (r: { cols: number; rows: number }) => void) => (h.termMocks.resizeHandler = fn),
+      },
+      fit: h.termMocks.fit,
       write: h.termMocks.write,
-      attachCustomKeyEventHandler: (fn: (e: KeyboardEvent) => boolean) => (h.termMocks.keyHandler = fn),
-      onData: (fn: (d: string) => void) => (h.termMocks.dataHandler = fn),
-      onBinary: (fn: (d: string) => void) => (h.termMocks.binaryHandler = fn),
-      onResize: (fn: (r: { cols: number; rows: number }) => void) => (h.termMocks.resizeHandler = fn),
-    },
-    fit: h.termMocks.fit,
-    dispose: h.termMocks.dispose,
-    retheme: h.termMocks.retheme,
-  }),
+      handleKey: h.termMocks.handleKey,
+      dispose: h.termMocks.dispose,
+      retheme: h.termMocks.retheme,
+    };
+  },
 }));
 
 vi.mock("../theme", () => ({ activeTheme: () => themeSig() }));
@@ -154,6 +161,8 @@ beforeEach(() => {
   h.termMocks.blur.mockReset();
   h.termMocks.write.mockReset();
   h.termMocks.fit.mockReset();
+  h.termMocks.handleKey.mockReset().mockReturnValue(true);
+  h.termMocks.createTermArgs = undefined;
   h.termMocks.dispose.mockReset();
   h.termMocks.retheme.mockReset();
   h.termMocks.keyHandler = undefined;
@@ -227,9 +236,13 @@ describe("ShellView full coverage", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(h.termMocks.retheme).toHaveBeenCalled();
 
-    // Custom key event handler: non-exit key passes through; exit key prevents default and backs on keydown only
+    // Custom key event handler: non-exit key delegates to handleKey; exit key prevents default and backs on keydown only
     const preventDefault = vi.fn();
     expect(h.termMocks.keyHandler!({ key: "a", ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, type: "keydown", preventDefault } as any)).toBe(true);
+    expect(h.termMocks.handleKey).toHaveBeenCalledTimes(1);
+    h.termMocks.handleKey.mockReturnValueOnce(false);
+    expect(h.termMocks.keyHandler!({ key: "Tab", ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, type: "keydown", preventDefault } as any)).toBe(false);
+    expect(h.termMocks.createTermArgs?.[1]).toMatchObject({ context: "container", targetKey: expect.stringContaining("exec:default/web-0:app") });
     expect(h.termMocks.keyHandler!({ key: "x", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, type: "keyup", preventDefault } as any)).toBe(false);
     expect(t.back).not.toHaveBeenCalled();
     expect(h.termMocks.keyHandler!({ key: "x", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, type: "keydown", preventDefault } as any)).toBe(false);

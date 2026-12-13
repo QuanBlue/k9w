@@ -91,7 +91,7 @@ The Gateway's HTTPS listener holds the certificate. See the Envoy Gateway exampl
 
 ## NetworkPolicy
 
-The default policy limits ports, **not addresses**. For production use [a strict policy](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#a-strict-policy). When enabling right-sizing with a metrics source or chat alerts, configure `networkPolicy.metrics`, `networkPolicy.telegram`, and `networkPolicy.mattermost` (see [Configuration](Configuration#networkpolicy) and [Chat Alerts Setup](Chat-Alerts-Setup#helm-examples)).
+The default policy limits ports, **not addresses**. For production use [a strict policy](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#a-strict-policy). When enabling right-sizing with a metrics source or chat alerts, configure `networkPolicy.metrics`, `networkPolicy.telegram`, and `networkPolicy.mattermostCompatible` (see [Configuration](Configuration#networkpolicy) and [Chat Alerts Setup](Chat-Alerts-Setup#helm-examples)).
 
 ## Upgrade
 
@@ -101,7 +101,7 @@ The default policy limits ports, **not addresses**. For production use [a strict
 > [!IMPORTANT]
 > **Upgrading to v0.6.0:** Debug containers are new and off by default. `features.debug: true` (with `features.exec: true`) turns them on for the primary cluster; remote clusters stay off until enabled in Admin > Clusters > Edit > Debug or Helm `debug.clusters`. The chart schema is stricter: `imagePullSecrets` entries must be `{name: ...}`, `timezone` must be an IANA name or empty, and `podSecurityContext.seccompProfile.type` must be `RuntimeDefault` or `Localhost`. Metrics sources on a remote `*.svc` URL with `auth` now need `direct: true` (they failed at startup before).
 >
-> **Upgrading to v0.5.0:** Existing `alerts.telegram` values keep working without breaking changes. Both `alerts.telegram` and the new **Mattermost-compatible** `alerts.mattermost` channel now share the `clusters:` map + `existingSecrets` shape; see [Chat Alerts Setup](Chat-Alerts-Setup) for the exact legacy Telegram migration YAML, Mattermost-compatible setup, link codes, DM-only mode and strict NetworkPolicy rules.
+> **Upgrading to v0.5.0:** Existing `alerts.telegram` values keep working without breaking changes. Both `alerts.telegram` and the **Mattermost-compatible** `alerts.mattermostCompatible` channel (previously `alerts.mattermost`, kept as a deprecated alias along with `networkPolicy.mattermost`) share the `clusters:` map + `existingSecrets` shape; see [Chat Alerts Setup](Chat-Alerts-Setup) for the exact legacy Telegram migration YAML, Mattermost-compatible setup, link codes, DM-only mode and strict NetworkPolicy rules.
 >
 > **Upgrading to v0.3.0:** `backup.objectStorage.prefix: ""` now means the root of the bucket; set `k9w/` to keep the old place. Helm values that were ignored before now apply (`alerts.publicURL`, `alerts.rateLimit`, `alerts.telegram.pollTimeout`, and the defaults in Admin > Server and Security), so check them. Without `networkPolicy.strict`, the NetworkPolicy opens the ports of `metrics.clusters` and `ai.config` by itself. People who paired Telegram get security messages about their account in the private chat; each can turn them off in `:profile`.
 >

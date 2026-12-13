@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Helm Mattermost-compatible keys renamed (`alerts.mattermostCompatible`, `networkPolicy.mattermostCompatible`):** renamed `alerts.mattermost` to `alerts.mattermostCompatible` and `networkPolicy.mattermost` to `networkPolicy.mattermostCompatible` so the Helm values clearly describe Mattermost API v4–compatible chat servers and bot gateways. The v0.5.0/v0.6.0 keys `alerts.mattermost` and `networkPolicy.mattermost` remain supported as deprecated aliases with identical rendered manifests and a deprecation hint in `NOTES.txt`; setting both the old and new key for the same setting fails with a clear error naming both keys.
+- **Helm `values.yaml` comments:** shortened guidance comments so `values.yaml` is faster to scan while keeping every key, default, range, and security/restart caveat, with full explanations and examples in `docs/deploy.md`.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

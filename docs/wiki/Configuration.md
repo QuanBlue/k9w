@@ -127,16 +127,16 @@ On by default for k9w's own cluster (remote clusters have no history). Sealed in
 
 ## Chat alerts (`alerts`)
 
-Configured per cluster in **Admin > Clusters > Edit > Alerts** (`n`) — with an **Alerts** switch and a **Channels** list supporting many **Telegram** and **Mattermost-compatible** (API v4) channels per cluster (including several of the same type) — or declaratively in Helm for each cluster's primary Telegram and Mattermost-compatible channel. Legacy `delivery` (`alerts.mattermost.clusters.<id>.delivery`) applies to unmigrated/default settings and is superseded by per-channel on/off switches once channels are saved in the console. For step-by-step setup, verified Helm examples, legacy Telegram key migration, DM-only mode and troubleshooting, see [Chat Alerts Setup](Chat-Alerts-Setup).
+Configured per cluster in **Admin > Clusters > Edit > Alerts** (`n`) — with an **Alerts** switch and a **Channels** list supporting many **Telegram** and **Mattermost-compatible** (API v4) channels per cluster (including several of the same type) — or declaratively in Helm for each cluster's primary Telegram and Mattermost-compatible channel. Legacy `delivery` (`alerts.mattermostCompatible.clusters.<id>.delivery`) applies to unmigrated/default settings and is superseded by per-channel on/off switches once channels are saved in the console. For step-by-step setup, verified Helm examples, legacy Telegram key migration, DM-only mode and troubleshooting, see [Chat Alerts Setup](Chat-Alerts-Setup).
 
 | Value | Default | Flag | Purpose |
 |---|---|---|---|
 | `alerts.enabled` | `false` | `--alerts` | Default of the primary cluster's switch (console switch overrides; remote clusters default off), primary alert RBAC and Telegram egress |
 | `alerts.telegram.clusters`, `existingSecrets` | `{}` / `""` | `--alerts-telegram-tokens-dir`, `--alerts-config` | Per-cluster Telegram bot tokens (`token` / `existingSecret` / `existingSecrets`) and optional declarative `chatId` (wins over `/link`; legacy keys still work for upgrades) |
 | `alerts.telegram.pollTimeout` | `30s` | `--alerts-telegram-poll-timeout` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
-| `alerts.mattermost.clusters`, `existingSecrets` | `{}` / `""` | `--alerts-config`, `--alerts-mattermost-tokens-dir` | Per-cluster Mattermost-compatible targets (`apiUrl`, optional `wsUrl`, optional `channelId`, optional `delivery`) and bot tokens (`token` / `existingSecret` / `existingSecrets`) |
-| `alerts.mattermost.requestsPerMinute`, `burst`, `postsPerMinute` | `60` / `10` / `20` | `--alerts-mattermost-requests-per-minute`, `--alerts-mattermost-burst`, `--alerts-mattermost-posts-per-minute` | Per-bot-token REST (`1`–`600`), burst (`1`–`100`) and new-post (`1`–`300`) limits |
-| `alerts.mattermost.editInterval`, `suspendDuration` | `10s` / `15m` | `--alerts-mattermost-edit-interval`, `--alerts-mattermost-suspend-duration` | Progress edit interval (`1s`–`5m`) and pause after 3× HTTP 429 in 5m or suspension (`1m`–`24h`) |
+| `alerts.mattermostCompatible.clusters`, `existingSecrets` | `{}` / `""` | `--alerts-config`, `--alerts-mattermost-tokens-dir` | Per-cluster Mattermost-compatible targets (`apiUrl`, optional `wsUrl`, optional `channelId`, optional `delivery`) and bot tokens (`token` / `existingSecret` / `existingSecrets`); deprecated alias `alerts.mattermost.*` |
+| `alerts.mattermostCompatible.requestsPerMinute`, `burst`, `postsPerMinute` | `60` / `10` / `20` | `--alerts-mattermost-requests-per-minute`, `--alerts-mattermost-burst`, `--alerts-mattermost-posts-per-minute` | Per-bot-token REST (`1`–`600`), burst (`1`–`100`) and new-post (`1`–`300`) limits |
+| `alerts.mattermostCompatible.editInterval`, `suspendDuration` | `10s` / `15m` | `--alerts-mattermost-edit-interval`, `--alerts-mattermost-suspend-duration` | Progress edit interval (`1s`–`5m`) and pause after 3× HTTP 429 in 5m or suspension (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` | `20` | `--alerts-questions-per-hour` | Group/channel assistant limit per hour (`1` to `1000`) |
 | `alerts.rateLimit.questionsPerUserPerMinute` | `5` | `--alerts-questions-per-user-minute` | Group/channel assistant limit per chat user per minute (`1` to `100`) |
 | `alerts.publicURL` | `""` | `--alerts-public-url` | Base URL for links in chat messages (empty: `externalURL`) |
@@ -159,7 +159,7 @@ By default (`networkPolicy.enabled: true`), the chart restricts egress ports onl
 |---|---|---|
 | `networkPolicy.metrics` | `enabled: false`, `ports: [9090, 8428]` | Egress to metrics sources set in the console. The ports of `metrics.clusters` URLs are open by themselves, except with `strict`, which requires this rule and its `to` |
 | `networkPolicy.telegram` | `enabled: true`, `ports: [443]` | Egress to `api.telegram.org` (with `alerts.enabled`; `strict` requires `to`) |
-| `networkPolicy.mattermost` | `enabled: false`, `ports: [443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is set, or any `alerts.mattermost.clusters` / `existingSecrets` entry is set; `strict` requires `to`) |
+| `networkPolicy.mattermostCompatible` | `enabled: false`, `ports: [443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is set, or any `alerts.mattermostCompatible.clusters` / `existingSecrets` entry is set; `strict` requires `to`; deprecated alias `networkPolicy.mattermost`) |
 | `networkPolicy.egressToClusters` | `[]` | Egress CIDRs and ports for remote Kubernetes API servers |
 | `networkPolicy.ai`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers (the ports in `ai.config` are open by themselves, except with `strict`) and audit webhooks (per-cluster metrics sources use `networkPolicy.metrics`) |
 

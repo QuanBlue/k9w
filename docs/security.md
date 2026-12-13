@@ -724,7 +724,7 @@ these channel-specific security properties:
   under `TokenKey` with cluster-bound AAD (`k9w-alerts-mm-token:<cluster>`, separate from
   Telegram's AAD), stored in `k9w-alerts` (or `alerts.json`), and never returned by any API route
   or written to logs, errors, ConfigMaps, Helm NOTES, or audit events. Deployment tokens mounted via
-  `alerts.mattermost.clusters.<id>.token` / `existingSecret` or `alerts.mattermost.existingSecrets`
+  `alerts.mattermostCompatible.clusters.<id>.token` / `existingSecret` or `alerts.mattermostCompatible.existingSecrets` (or deprecated `alerts.mattermost.*`)
   win over console tokens (`409 token_from_file`), deployment targets in `--alerts-config`
   (`<fullname>-alerts-config`) win over console config (`409 config_from_file`), and all mounted
   Secrets are hidden in `objects` protection mode. API and WebSocket URLs require `https://` /

@@ -23,20 +23,23 @@ import {
   type Rule,
 } from "./api";
 import {
+  effectiveChannelType,
   effectiveDelivery,
   formatMattermostTestResult,
+  inferredChannelType,
   normalizeMattermost,
   validateMattermostDraft,
   validateMattermostTest,
+  type ChannelType,
   type MattermostFieldErrors,
   type MattermostTestState,
 } from "./mattermost";
 import { saveClusterAlerts, type AlertsPanelFlags } from "./save";
 import {
-  idxOf,
   sameList,
   sameRule,
   SUPER_ADMIN_ONLY,
+  visibleRows,
   type ClusterAlertsPanelProps,
   type RowId,
   type TokenTestState,
@@ -109,10 +112,13 @@ function createTokenActions(
       const res = await testClusterAlertToken(props.cluster.id, tok);
       if (!flags.alive || seq !== flags.tokenTestSeq) return;
       if (res.ok) {
+        if (tok === "") flags.storedTokenTested = true;
         const text = res.botName ? `ok · @${res.botName} (${res.ms} ms)` : `ok (${res.ms} ms)`;
         setTokenTest({ state: "ok", text });
       } else {
-        setTokenTest({ state: "err", error: res.error || "token test failed" });
+        const rawErr = res.error || "token test failed";
+        const errMsg = rawErr.replace(/set it in Admin > Clusters \(Alerts\),?\s*(or\s+)?/i, "paste one above, or set it in ");
+        setTokenTest({ state: "err", error: errMsg });
       }
     } catch (e) {
       if (!flags.alive || seq !== flags.tokenTestSeq) return;
@@ -291,7 +297,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const [unlinking, setUnlinking] = createSignal<"telegram" | "mattermost" | null>(null);
   const [showKeys, setShowKeys] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
-  const [sel, setSel] = createSignal(0);
+  const [selId, setSelId] = createSignal<RowId>("enabled");
   const [clusterNamespaces, setClusterNamespaces] = createSignal<string[]>([]);
 
   let listEl: HTMLDivElement | undefined;
@@ -357,6 +363,28 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const enabledVal = () => draftEnabled() ?? view()?.enabled ?? false;
   const settings = (): AlertSettings | null => draftSettings() ?? view()?.settings ?? null;
   const deliveryVal = (): DeliveryChannel => effectiveDelivery(settings());
+  const channelTypeVal = (): ChannelType => {
+    const v = view();
+    return v ? effectiveChannelType(v, settings()) : "telegram";
+  };
+  const rows = createMemo(() => visibleRows(enabledVal(), channelTypeVal()));
+  const activeRowId = createMemo((): RowId => {
+    const list = rows();
+    const cur = selId();
+    return list.includes(cur) ? cur : list[0]!;
+  });
+  const sel = () => rows().indexOf(activeRowId());
+  const isSel = (id: RowId) => activeRowId() === id;
+  const setSelRow = (id: RowId) => setSelId(id);
+  const setChannelType = (next: ChannelType) => {
+    const v = view();
+    if (!v || !v.canManageBot) return;
+    const base = effectiveDelivery(v.settings);
+    const inf = inferredChannelType(v);
+    editSettings((st) => {
+      st.delivery = base === "" && next === inf ? "" : next;
+    });
+  };
   const canSendTest = () => {
     const v = view();
     if (!v || !v.enabled) return false;
@@ -748,7 +776,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const groupActs = createGroupActions(props, view, mm, setCode, unlinking, setUnlinking, setErr, flash, load);
 
   const rowClick = (id: RowId) => (e: MouseEvent) => {
-    setSel(idxOf(id));
+    setSelId(id);
     if (!(e.target as HTMLElement).closest?.("input, button, [data-menu], [data-popup], .k-cmb")) focusList();
   };
 
@@ -780,7 +808,10 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     setShowKeys,
     saving,
     sel,
-    setSel,
+    visibleRows: rows,
+    activeRowId,
+    isSel,
+    setSelRow,
     clusterNamespaces,
     setListEl: (el: HTMLDivElement | undefined) => {
       listEl = el;
@@ -821,6 +852,8 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     toggleRemoveMm,
     runMmTest,
     deliveryVal,
+    channelTypeVal,
+    setChannelType,
     deliveryDirty,
     enabledVal,
     settings,

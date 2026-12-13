@@ -4,7 +4,7 @@
 import { For, Show, type JSX } from "solid-js";
 import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, KINDS } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
-import { idxOf, noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
+import { noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
 import type { AlertsPanelStore } from "./store";
 
 export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
@@ -27,11 +27,11 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
               id={`al-row-${rid}`}
               data-rule={k}
               class="set-row"
-              classList={{ "set-sel": props.store.sel() === idxOf(rid), "set-dirty": dirty() }}
+              classList={{ "set-sel": props.store.isSel(rid), "set-dirty": dirty() }}
               onClick={props.store.rowClick(rid)}
             >
               <span class="set-mark" aria-hidden="true">
-                {props.store.sel() === idxOf(rid) ? "▶" : ""}
+                {props.store.isSel(rid) ? "▶" : ""}
               </span>
               <div class="set-id">
                 <div class="set-head">
@@ -68,7 +68,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                     tabindex="-1"
                     onMouseDown={noMouseFocus}
                     onClick={() => {
-                      props.store.setSel(idxOf(rid));
+                      props.store.setSelRow(rid);
                       props.store.editRule(k, { enabled: !rule().enabled });
                       props.store.focusList();
                     }}
@@ -84,7 +84,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                         class="set-input set-num al-num-in"
                         aria-label={`${info.title} threshold in ${info.unit}`}
                         value={rule().threshold ?? ""}
-                        onFocus={() => props.store.setSel(idxOf(rid))}
+                        onFocus={() => props.store.setSelRow(rid)}
                         onInput={(e) => props.store.editRule(k, { threshold: Number(e.currentTarget.value) || 0 })}
                         onKeyDown={props.store.inputBlurKeys}
                       />
@@ -105,7 +105,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                           aria-label={`Edit ${info.title} namespaces`}
                           onMouseDown={noMouseFocus}
                           onClick={() => {
-                            props.store.setSel(idxOf(rid));
+                            props.store.setSelRow(rid);
                             props.store.setEditingRuleNs((p) => ({ ...p, [k]: true }));
                           }}
                         >
@@ -121,7 +121,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                         placeholder="only ns (all)"
                         selected={rule().include ?? []}
                         options={props.store.clusterNamespaces()}
-                        onFocus={() => props.store.setSel(idxOf(rid))}
+                        onFocus={() => props.store.setSelRow(rid)}
                         onChange={(next) => props.store.editRule(k, { include: next })}
                       />
                       <NsMultiSelect
@@ -130,7 +130,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                         placeholder="not ns (none)"
                         selected={rule().exclude ?? []}
                         options={props.store.clusterNamespaces()}
-                        onFocus={() => props.store.setSel(idxOf(rid))}
+                        onFocus={() => props.store.setSelRow(rid)}
                         onChange={(next) => props.store.editRule(k, { exclude: next })}
                       />
                       <button
@@ -140,7 +140,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                         aria-label={`Done editing ${info.title} namespaces`}
                         onMouseDown={noMouseFocus}
                         onClick={() => {
-                          props.store.setSel(idxOf(rid));
+                          props.store.setSelRow(rid);
                           props.store.setEditingRuleNs((p) => ({ ...p, [k]: false }));
                           props.store.focusList();
                         }}
@@ -156,13 +156,13 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                 resetTitle="Reset rule to default (R)"
                 resetLabel={`Reset ${info.title} to default`}
                 onReset={() => {
-                  props.store.setSel(idxOf(rid));
+                  props.store.setSelRow(rid);
                   props.store.resetRowToDefault(rid);
                 }}
                 undoDisabled={!dirty()}
                 undoLabel={`Undo ${info.title} change`}
                 onUndo={() => {
-                  props.store.setSel(idxOf(rid));
+                  props.store.setSelRow(rid);
                   props.store.undoRow(rid);
                 }}
               />
@@ -186,11 +186,11 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
         id="al-row-repeatHours"
         data-setting="repeatHours"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("repeatHours"), "set-dirty": props.store.repeatDirty() }}
+        classList={{ "set-sel": props.store.isSel("repeatHours"), "set-dirty": props.store.repeatDirty() }}
         onClick={props.store.rowClick("repeatHours")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("repeatHours") ? "▶" : ""}
+          {props.store.isSel("repeatHours") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -219,7 +219,7 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
             max="168"
             class="set-input set-num al-num-in"
             value={s().repeatHours}
-            onFocus={() => props.store.setSel(idxOf("repeatHours"))}
+            onFocus={() => props.store.setSelRow("repeatHours")}
             onInput={(e) => props.store.editSettings((st) => void (st.repeatHours = Number(e.currentTarget.value) || 0))}
             onKeyDown={props.store.inputBlurKeys}
           />
@@ -230,13 +230,13 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
           resetTitle={`Reset to default (${DEFAULT_REPEAT_HOURS}) (R)`}
           resetLabel="Reset repeat interval to default"
           onReset={() => {
-            props.store.setSel(idxOf("repeatHours"));
+            props.store.setSelRow("repeatHours");
             props.store.resetRowToDefault("repeatHours");
           }}
           undoDisabled={!props.store.repeatDirty()}
           undoLabel="Undo repeat interval change"
           onUndo={() => {
-            props.store.setSel(idxOf("repeatHours"));
+            props.store.setSelRow("repeatHours");
             props.store.undoRow("repeatHours");
           }}
         />
@@ -246,11 +246,11 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
         id="al-row-maxPerHour"
         data-setting="maxPerHour"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("maxPerHour"), "set-dirty": props.store.maxDirty() }}
+        classList={{ "set-sel": props.store.isSel("maxPerHour"), "set-dirty": props.store.maxDirty() }}
         onClick={props.store.rowClick("maxPerHour")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("maxPerHour") ? "▶" : ""}
+          {props.store.isSel("maxPerHour") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -279,7 +279,7 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
             max="600"
             class="set-input set-num al-num-in"
             value={s().maxPerHour}
-            onFocus={() => props.store.setSel(idxOf("maxPerHour"))}
+            onFocus={() => props.store.setSelRow("maxPerHour")}
             onInput={(e) => props.store.editSettings((st) => void (st.maxPerHour = Number(e.currentTarget.value) || 0))}
             onKeyDown={props.store.inputBlurKeys}
           />
@@ -290,13 +290,13 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
           resetTitle={`Reset to default (${DEFAULT_MAX_PER_HOUR}) (R)`}
           resetLabel="Reset max messages per hour to default"
           onReset={() => {
-            props.store.setSel(idxOf("maxPerHour"));
+            props.store.setSelRow("maxPerHour");
             props.store.resetRowToDefault("maxPerHour");
           }}
           undoDisabled={!props.store.maxDirty()}
           undoLabel="Undo max messages per hour change"
           onUndo={() => {
-            props.store.setSel(idxOf("maxPerHour"));
+            props.store.setSelRow("maxPerHour");
             props.store.undoRow("maxPerHour");
           }}
         />

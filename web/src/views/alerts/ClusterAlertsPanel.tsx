@@ -1,17 +1,13 @@
-// Self-contained per-cluster Telegram alerts settings panel (rows plus Save/Discard
-// semantics, ready to mount as an "Alerts" tab inside the Cluster edit modal OR
-// wrapped in ClusterAlertsDialog for Admin > Alerts (`Enter`) and Admin > Clusters (`n`)).
+// Self-contained per-cluster alerts settings panel (rows plus Save/Discard semantics,
+// mounted as an "Alerts" tab inside ClusterEditModal OR wrapped in ClusterAlertsDialog
+// for Admin > Alerts).
 //
-// Follows the mandatory Settings-page pattern (SettingsView):
-//   - uppercase section headings (.set-group-title);
-//   - setting rows (.set-row) with name, badge, description, dim meta/default line,
-//     control on the right, and ↺/↶/× row icons when changed;
-//   - j/k cursor (▶);
-//   - "? keys" at the top right;
-//   - a single footer (<SaveBar>) with status plus ONLY <s> Save and <d> Discard;
-//   - no top button bar and no long key-hint string; non-setting actions
-//     (link code, unlink, send test message, refresh) are small row-level icons
-//     on the TELEGRAM GROUP row, with their keys listed in "? keys".
+// Follows the Admin > AI + SettingsView pattern:
+//   - at the top: Alerts on/off switch (when off, only the switch and a one-line explanation);
+//   - when on: Alert channel type (Telegram, Mattermost-compatible, or Both);
+//   - channel cards (.al-card) showing only the chosen type(s) in natural order;
+//   - shared sections below: rules, limits, assistant, delivery log;
+//   - j/k cursor (▶) over visible rows, no "? keys" hint on the card, single SaveBar.
 
 import { Match, Show, Switch, type JSX } from "solid-js";
 import { ConfirmDialog } from "../../components/Dialogs";
@@ -22,19 +18,17 @@ import { isTypingTarget } from "../../keys";
 import type { Kind } from "./api";
 import { AssistantSection } from "./AssistantSection";
 import { DeliveriesSection } from "./DeliveriesSection";
-import { GroupSection } from "./GroupSection";
-import { DeliverySection, MattermostSection } from "./MattermostSection";
+import { TelegramSection } from "./GroupSection";
+import { MattermostSection } from "./MattermostSection";
 import { LimitsSection, RulesSection } from "./RulesSection";
 import {
   DIALOG_KEYS,
-  noMouseFocus,
-  ROWS,
   type ClusterAlertsPanelHandle,
   type ClusterAlertsPanelProps,
   type RowId,
 } from "./shared";
 import { createAlertsPanelStore } from "./store";
-import { SwitchBotSection } from "./TokenSection";
+import { AlertsSwitchSection } from "./TokenSection";
 import "./alerts.css";
 
 export type { ClusterAlertsPanelHandle, ClusterAlertsPanelProps };
@@ -44,9 +38,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   const onDiscard = store.discardAll;
 
   function move(to: number) {
-    const i = Math.min(Math.max(to, 0), ROWS.length - 1);
-    store.setSel(i);
-    document.getElementById(`al-row-${ROWS[i]}`)?.scrollIntoView({ block: "nearest" });
+    const list = store.visibleRows();
+    const i = Math.min(Math.max(to, 0), list.length - 1);
+    const id = list[i]!;
+    store.setSelRow(id);
+    document.getElementById(`al-row-${id}`)?.scrollIntoView({ block: "nearest" });
   }
 
   function activateRow(id: RowId) {
@@ -111,7 +107,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   function onDialogKeyDown(e: KeyboardEvent) {
     if (store.unlinking()) return;
-    if (store.showKeys()) {
+    if (!props.embedded && store.showKeys()) {
       if (e.key === "Escape" || e.key === "?") {
         e.preventDefault();
         e.stopPropagation();
@@ -129,18 +125,25 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const id = ROWS[store.sel()]!;
+    const list = store.visibleRows();
+    const id = store.activeRowId();
+    const curIdx = Math.max(0, list.indexOf(id));
+    const activeChannel = (): "telegram" | "mattermost" =>
+      store.channelTypeVal() === "mattermost" || (store.channelTypeVal() === "both" && (id === "mmChannelId" || id === "mmApiUrl" || id === "mmToken" || id === "mmWsUrl"))
+        ? "mattermost"
+        : "telegram";
+
     switch (e.key) {
       case "j":
       case "ArrowDown":
         e.preventDefault();
         e.stopPropagation();
-        return move(store.sel() + 1);
+        return move(curIdx + 1);
       case "k":
       case "ArrowUp":
         e.preventDefault();
         e.stopPropagation();
-        return move(store.sel() - 1);
+        return move(curIdx - 1);
       case "g":
       case "Home":
         e.preventDefault();
@@ -150,15 +153,15 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       case "End":
         e.preventDefault();
         e.stopPropagation();
-        return move(ROWS.length - 1);
+        return move(list.length - 1);
       case "PageDown":
         e.preventDefault();
         e.stopPropagation();
-        return move(store.sel() + 5);
+        return move(curIdx + 5);
       case "PageUp":
         e.preventDefault();
         e.stopPropagation();
-        return move(store.sel() - 5);
+        return move(curIdx - 5);
       case "Enter":
       case " ":
         if ((e.target as HTMLElement)?.closest("button")) return;
@@ -178,11 +181,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       case "l":
         e.preventDefault();
         e.stopPropagation();
-        return void store.doLinkCode();
+        return void store.doLinkCode(activeChannel());
       case "u":
         e.preventDefault();
         e.stopPropagation();
-        return store.askUnlink();
+        return store.askUnlink(activeChannel());
       case "t":
         e.preventDefault();
         e.stopPropagation();
@@ -194,6 +197,10 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       case "x":
         e.preventDefault();
         e.stopPropagation();
+        if (!store.enabledVal()) return;
+        if (store.channelTypeVal() === "mattermost" || (store.channelTypeVal() === "both" && id === "mmToken")) {
+          return store.toggleRemoveMm();
+        }
         return store.toggleClearToken();
       case "U":
         e.preventDefault();
@@ -204,6 +211,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.stopPropagation();
         return store.resetRowToDefault(id);
       case "?":
+        if (props.embedded) return;
         e.preventDefault();
         e.stopPropagation();
         return store.setShowKeys(true);
@@ -213,22 +221,6 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   return (
     <>
       <div class="set-wrap al-dlg-wrap" classList={{ "al-embedded": !!props.embedded }} onKeyDown={onDialogKeyDown}>
-        <p class="set-keyhint">
-          <button
-            type="button"
-            class="linklike"
-            tabindex="-1"
-            data-act="keys"
-            onMouseDown={noMouseFocus}
-            onClick={() => {
-              const opening = !store.showKeys();
-              store.setShowKeys(opening);
-              if (!opening) store.focusList();
-            }}
-          >
-            ? keys
-          </button>
-        </p>
         <Show when={store.err()}>
           <Banner level="err">{store.err()}</Banner>
         </Show>
@@ -238,21 +230,26 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
           tabindex="0"
           role="group"
           aria-label={`Alert settings for ${props.cluster.id}`}
-          aria-activedescendant={`al-row-${ROWS[store.sel()]}`}
+          aria-activedescendant={`al-row-${store.activeRowId()}`}
         >
           <Switch>
             <Match when={!store.view() && !store.err()}>
               <Banner level="info">Loading alert settings…</Banner>
             </Match>
             <Match when={store.view()}>
-              <SwitchBotSection store={store} />
-              <GroupSection store={store} />
-              <MattermostSection store={store} />
-              <DeliverySection store={store} />
-              <RulesSection store={store} />
-              <LimitsSection store={store} />
-              <AssistantSection store={store} />
-              <DeliveriesSection store={store} />
+              <AlertsSwitchSection store={store} />
+              <Show when={store.enabledVal()}>
+                <Show when={store.channelTypeVal() === "telegram" || store.channelTypeVal() === "both"}>
+                  <TelegramSection store={store} />
+                </Show>
+                <Show when={store.channelTypeVal() === "mattermost" || store.channelTypeVal() === "both"}>
+                  <MattermostSection store={store} />
+                </Show>
+                <RulesSection store={store} />
+                <LimitsSection store={store} />
+                <AssistantSection store={store} />
+                <DeliveriesSection store={store} />
+              </Show>
             </Match>
           </Switch>
         </div>
@@ -266,7 +263,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
           />
         </Show>
       </div>
-      <Show when={store.showKeys()}>
+      <Show when={!props.embedded && store.showKeys()}>
         <ShortcutsModal
           title="Alerts keyboard shortcuts"
           items={DIALOG_KEYS}

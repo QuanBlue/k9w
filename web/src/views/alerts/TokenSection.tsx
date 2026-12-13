@@ -1,22 +1,31 @@
-// SWITCH & BOT section of ClusterAlertsPanel: Alerts on/off switch and write-only Bot token editor.
+// ALERTS switch, Alert channel type selector, and Telegram Bot token row of ClusterAlertsPanel.
 
 import { Match, Show, Switch, type JSX } from "solid-js";
-import { idxOf, noMouseFocus, RowEditIcons, SUPER_ADMIN_ONLY, tokenTestText } from "./shared";
+import { Select } from "../../components/Select";
+import {
+  CHANNEL_TYPE_OPTIONS,
+  deliveryLabel,
+  effectiveDelivery,
+  inferredChannelType,
+  type ChannelType,
+} from "./mattermost";
+import { formatTokenProblem, noMouseFocus, RowEditIcons, SUPER_ADMIN_ONLY, tokenTestText } from "./shared";
 import type { AlertsPanelStore } from "./store";
 
-function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
+export function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
+  const problem = () => formatTokenProblem(v().tokenProblem);
 
   return (
     <div
       id="al-row-token"
       data-setting="token"
       class="set-row"
-      classList={{ "set-sel": props.store.sel() === idxOf("token"), "set-dirty": props.store.tokenDirty() }}
+      classList={{ "set-sel": props.store.isSel("token"), "set-dirty": props.store.tokenDirty() }}
       onClick={props.store.rowClick("token")}
     >
       <span class="set-mark" aria-hidden="true">
-        {props.store.sel() === idxOf("token") ? "▶" : ""}
+        {props.store.isSel("token") ? "▶" : ""}
       </span>
       <div class="set-id">
         <div class="set-head">
@@ -37,7 +46,7 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
             <Show when={v().canManageBot && !v().tokenStorable}>
               {v().tokenSource === "file"
                 ? "Managed by the deployment (alerts.telegram.*)."
-                : "This installation has no key to store a token; set it in alerts.telegram.*."}
+                : "No sealing key on this server; set the token in your Helm values (alerts.telegram.*)."}
             </Show>
             <Show when={v().canManageBot && v().tokenStorable}>
               {props.store.clearToken()
@@ -49,13 +58,13 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
                   : v().tokenSet
                     ? "Click Edit to replace (tested before saving) · × clears the stored token on Save."
                     : props.store.draftToken().trim()
-                      ? "New token will be sealed when you Save (needs 2FA step-up)."
-                      : "Applied by Save with 2FA step-up."}
+                      ? "New token will be verified and sealed when you Save (needs 2FA step-up)."
+                      : "Paste the token and Test or Save (needs 2FA step-up)."}
             </Show>
           </span>
-          <Show when={!v().tokenSet && v().tokenProblem}>
+          <Show when={!v().tokenSet && problem()}>
             <span class="set-problem" role="alert" data-token-problem>
-              {v().tokenProblem}
+              {problem()}
             </span>
           </Show>
         </div>
@@ -64,13 +73,43 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
         <Show
           when={props.store.canEditToken()}
           fallback={
-            <span class="al-token-masked-wrap">
-              <Show when={v().tokenSet}>
-                <span class="al-token-masked" aria-hidden="true">••••••••••••</span>
-              </Show>
-              <span class="set-value" data-token-readonly>
-                {v().tokenSet ? `set (${v().tokenSource === "file" ? "deployment Secret" : "stored"})` : "not set"}
+            <span class="al-token-editor">
+              <span class="al-token-masked-wrap">
+                <Show when={v().tokenSet}>
+                  <span class="al-token-masked" aria-hidden="true">••••••••••••</span>
+                </Show>
+                <span class="set-value" data-token-readonly>
+                  {v().tokenSet ? `set (${v().tokenSource === "file" ? "deployment Secret" : "stored"})` : "not set"}
+                </span>
+                <Show when={v().canManageBot && v().tokenSet}>
+                  <button
+                    type="button"
+                    class="btn al-token-test"
+                    disabled={props.store.tokenSaving() || props.store.saving() || props.store.tokenTest()?.state === "running"}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => {
+                      props.store.setSelRow("token");
+                      void props.store.runTokenTest();
+                    }}
+                  >
+                    {props.store.tokenTest()?.state === "running" ? "<Testing…>" : "<Test>"}
+                  </button>
+                </Show>
               </span>
+              <Show when={props.store.tokenTest()}>
+                {(tt) => (
+                  <span
+                    class="al-token-test-state"
+                    classList={{
+                      "al-token-ok": tt().state === "ok",
+                      "al-token-err": tt().state === "err",
+                    }}
+                    role={tt().state === "err" ? "alert" : "status"}
+                  >
+                    {tokenTestText(tt(), false)}
+                  </span>
+                )}
+              </Show>
             </span>
           }
         >
@@ -79,20 +118,48 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
               <span class="set-value al-token-clearing">will clear on save</span>
             </Match>
             <Match when={v().tokenSet && !props.store.editingToken()}>
-              <span class="al-token-row">
-                <span class="al-token-masked" aria-label="bot token is set">••••••••••••</span>
-                <button
-                  type="button"
-                  class="btn al-token-edit"
-                  disabled={props.store.saving() || props.store.tokenSaving()}
-                  onMouseDown={noMouseFocus}
-                  onClick={() => {
-                    props.store.setSel(idxOf("token"));
-                    props.store.startEditToken();
-                  }}
-                >
-                  &lt;Edit&gt;
-                </button>
+              <span class="al-token-editor">
+                <span class="al-token-row">
+                  <span class="al-token-masked" aria-label="bot token is set">••••••••••••</span>
+                  <button
+                    type="button"
+                    class="btn al-token-edit"
+                    disabled={props.store.saving() || props.store.tokenSaving()}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => {
+                      props.store.setSelRow("token");
+                      props.store.startEditToken();
+                    }}
+                  >
+                    &lt;Edit&gt;
+                  </button>
+                  <button
+                    type="button"
+                    class="btn al-token-test"
+                    disabled={props.store.tokenSaving() || props.store.saving() || props.store.tokenTest()?.state === "running"}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => {
+                      props.store.setSelRow("token");
+                      void props.store.runTokenTest();
+                    }}
+                  >
+                    {props.store.tokenTest()?.state === "running" ? "<Testing…>" : "<Test>"}
+                  </button>
+                </span>
+                <Show when={props.store.tokenTest()}>
+                  {(tt) => (
+                    <span
+                      class="al-token-test-state"
+                      classList={{
+                        "al-token-ok": tt().state === "ok",
+                        "al-token-err": tt().state === "err",
+                      }}
+                      role={tt().state === "err" ? "alert" : "status"}
+                    >
+                      {tokenTestText(tt(), false)}
+                    </span>
+                  )}
+                </Show>
               </span>
             </Match>
             <Match when={true}>
@@ -105,9 +172,9 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
                     autocomplete="new-password"
                     spellcheck={false}
                     disabled={props.store.tokenSaving() || props.store.saving()}
-                    placeholder={v().tokenSet ? "paste new bot token" : "not set · 123456:ABC…"}
+                    placeholder={v().tokenSet ? "paste new bot token" : "paste bot token · 123456:ABC…"}
                     value={props.store.draftToken()}
-                    onFocus={() => props.store.setSel(idxOf("token"))}
+                    onFocus={() => props.store.setSelRow("token")}
                     onInput={(e) => props.store.onTokenInput(e.currentTarget.value)}
                     onKeyDown={(e) => props.store.onTokenKeyDown(e)}
                   />
@@ -118,7 +185,7 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
                       disabled={props.store.tokenSaving() || props.store.saving() || props.store.tokenTest()?.state === "running" || props.store.draftToken().trim() === ""}
                       onMouseDown={noMouseFocus}
                       onClick={() => {
-                        props.store.setSel(idxOf("token"));
+                        props.store.setSelRow("token");
                         void props.store.runTokenTest();
                       }}
                     >
@@ -134,7 +201,7 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
                       disabled={props.store.tokenSaving() || props.store.saving() || props.store.tokenTest()?.state === "running" || props.store.draftToken().trim() === ""}
                       onMouseDown={noMouseFocus}
                       onClick={() => {
-                        props.store.setSel(idxOf("token"));
+                        props.store.setSelRow("token");
                         void props.store.runTokenTest();
                       }}
                     >
@@ -147,7 +214,7 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
                       title={props.store.tokenTest()?.state === "ok" ? "Save the verified bot token (needs 2FA step-up)" : "Test the new bot token first"}
                       onMouseDown={noMouseFocus}
                       onClick={() => {
-                        props.store.setSel(idxOf("token"));
+                        props.store.setSelRow("token");
                         void props.store.saveEditedToken();
                       }}
                     >
@@ -159,7 +226,7 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
                       disabled={props.store.tokenSaving() || props.store.saving()}
                       onMouseDown={noMouseFocus}
                       onClick={() => {
-                        props.store.setSel(idxOf("token"));
+                        props.store.setSelRow("token");
                         props.store.cancelEditToken();
                       }}
                     >
@@ -196,7 +263,7 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
           aria-label="Undo bot token change"
           onMouseDown={noMouseFocus}
           onClick={() => {
-            props.store.setSel(idxOf("token"));
+            props.store.setSelRow("token");
             props.store.undoRow("token");
           }}
         >
@@ -212,7 +279,7 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
           aria-label="Clear bot token"
           onMouseDown={noMouseFocus}
           onClick={() => {
-            props.store.setSel(idxOf("token"));
+            props.store.setSelRow("token");
             props.store.toggleClearToken();
           }}
         >
@@ -223,25 +290,30 @@ function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
   );
 }
 
-export function SwitchBotSection(props: { store: AlertsPanelStore }): JSX.Element {
+export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
   const enabledSourceLabel = () => (v().enabledSource === "web" ? "web" : v().enabledSource === "deployment" ? "deployment" : "default");
   const enabledSourceCls = () => (v().enabledSource === "web" ? "set-src-web" : v().enabledSource === "deployment" ? "set-src-flag" : "");
+  const channelVal = () => props.store.channelTypeVal();
+  const initialChannelLabel = () => {
+    const savedDel = effectiveDelivery(v().settings);
+    return savedDel ? deliveryLabel(savedDel) : deliveryLabel(inferredChannelType(v()));
+  };
 
   return (
-    <section class="set-group" aria-label="Switch and bot">
-      <h3 class="set-group-title">{"SWITCH & BOT"}</h3>
+    <section class="set-group" aria-label="Alerts">
+      <h3 class="set-group-title">ALERTS</h3>
 
       {/* Alerts on/off switch */}
       <div
         id="al-row-enabled"
         data-setting="enabled"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("enabled"), "set-dirty": props.store.enabledDirty() }}
+        classList={{ "set-sel": props.store.isSel("enabled"), "set-dirty": props.store.enabledDirty() }}
         onClick={props.store.rowClick("enabled")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("enabled") ? "▶" : ""}
+          {props.store.isSel("enabled") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -254,7 +326,11 @@ export function SwitchBotSection(props: { store: AlertsPanelStore }): JSX.Elemen
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Watch this cluster and deliver alerts to its configured chat channels across every replica without a restart.</span>
+            <span class="set-help" data-alerts-summary>
+              {props.store.enabledVal()
+                ? "Watch this cluster and deliver alerts to its configured chat channels across every replica without a restart."
+                : "Alerts are off for this cluster. Turn on to configure chat channels, rules, and the group assistant."}
+            </span>
             <span class="set-meta">
               {v().primary ? `deployment default ${v().deploymentEnabled ? "on" : "off"}` : "default off"}
               <Show when={props.store.enabledDirty()}>
@@ -274,7 +350,7 @@ export function SwitchBotSection(props: { store: AlertsPanelStore }): JSX.Elemen
             tabindex="-1"
             onMouseDown={noMouseFocus}
             onClick={() => {
-              props.store.setSel(idxOf("enabled"));
+              props.store.setSelRow("enabled");
               props.store.setDraftEnabled(!props.store.enabledVal());
               props.store.focusList();
             }}
@@ -287,20 +363,128 @@ export function SwitchBotSection(props: { store: AlertsPanelStore }): JSX.Elemen
           resetTitle={`Reset to default (${v().deploymentEnabled ? "on" : "off"}) (R)`}
           resetLabel="Reset alerts switch to default"
           onReset={() => {
-            props.store.setSel(idxOf("enabled"));
+            props.store.setSelRow("enabled");
             props.store.resetRowToDefault("enabled");
           }}
           undoDisabled={!props.store.enabledDirty()}
           undoLabel="Undo alerts switch change"
           onUndo={() => {
-            props.store.setSel(idxOf("enabled"));
+            props.store.setSelRow("enabled");
             props.store.undoRow("enabled");
           }}
         />
       </div>
 
-      {/* Bot token (write-only secret row, applied on Save with step-up) */}
-      <TokenRow store={props.store} />
+      {/* Alert channel type (only shown when Alerts is on) */}
+      <Show when={props.store.enabledVal()}>
+        <div
+          id="al-row-delivery"
+          data-setting="delivery"
+          class="set-row"
+          classList={{ "set-sel": props.store.isSel("delivery"), "set-dirty": props.store.deliveryDirty() }}
+          onClick={props.store.rowClick("delivery")}
+        >
+          <span class="set-mark" aria-hidden="true">
+            {props.store.isSel("delivery") ? "▶" : ""}
+          </span>
+          <div class="set-id">
+            <div class="set-head">
+              <label class="set-key" for={v().canManageBot ? "al-in-delivery" : undefined}>
+                Alert channel type
+              </label>
+              <Show when={props.store.deliveryDirty()}>
+                <span class="set-edited">● edited</span>
+              </Show>
+            </div>
+            <div class="set-sub">
+              <span class="set-help">Choose whether alerts and bot replies use Telegram, a Mattermost-compatible server, or both.</span>
+              <span class="set-meta">
+                <Show when={!v().canManageBot}>{SUPER_ADMIN_ONLY}</Show>
+                <Show when={props.store.deliveryDirty()}>
+                  <span class="set-was">{v().canManageBot ? "" : " · "}was {initialChannelLabel()}</span>
+                </Show>
+              </span>
+            </div>
+          </div>
+          <span class="set-edit">
+            <Show when={v().canManageBot} fallback={<span class="set-value" data-delivery-readonly>{deliveryLabel(channelVal())}</span>}>
+              <Select
+                id="al-in-delivery"
+                value={channelVal()}
+                options={CHANNEL_TYPE_OPTIONS}
+                onChange={(next) => {
+                  props.store.setSelRow("delivery");
+                  props.store.setChannelType(next as ChannelType);
+                  props.store.focusList();
+                }}
+              />
+            </Show>
+          </span>
+          <span class="set-act al-group-act">
+            <button
+              type="button"
+              class="tool set-ico"
+              tabindex="-1"
+              data-act="test"
+              disabled={!props.store.canSendTest()}
+              title={!v().enabled ? "Save with Alerts on first" : !props.store.canSendTest() ? "Link a group or channel first" : "Send test message (t)"}
+              aria-label="Send test message"
+              onMouseDown={noMouseFocus}
+              onClick={() => {
+                props.store.setSelRow("delivery");
+                void props.store.doTest();
+              }}
+            >
+              ▶
+            </button>
+            <button
+              type="button"
+              class="tool set-ico"
+              tabindex="-1"
+              data-act="refresh"
+              title="Refresh status and delivery log (r)"
+              aria-label="Refresh status"
+              onMouseDown={noMouseFocus}
+              onClick={() => {
+                props.store.setSelRow("delivery");
+                void props.store.load(false).then(() => props.store.flash("alerts refreshed"));
+              }}
+            >
+              ↻
+            </button>
+            <button
+              type="button"
+              class="tool set-ico"
+              tabindex="-1"
+              disabled={!v().canManageBot || props.store.deliveryVal() === ""}
+              title="Reset to default (auto) (R)"
+              aria-label="Reset deliver alerts to default"
+              onMouseDown={noMouseFocus}
+              onClick={() => {
+                props.store.setSelRow("delivery");
+                props.store.resetRowToDefault("delivery");
+              }}
+            >
+              ↺
+            </button>
+            <button
+              type="button"
+              class="tool set-ico"
+              tabindex="-1"
+              disabled={!props.store.deliveryDirty()}
+              title="Undo change (U)"
+              aria-label="Undo deliver alerts change"
+              onMouseDown={noMouseFocus}
+              onClick={() => {
+                props.store.setSelRow("delivery");
+                props.store.undoRow("delivery");
+              }}
+            >
+              ↶
+            </button>
+          </span>
+        </div>
+      </Show>
     </section>
   );
 }

@@ -177,22 +177,23 @@
   padding-right: 0;
 }
 
-.al-dlg-wrap .set-keyhint {
-  flex: none;
-  margin: 0 0 4px;
-  text-align: right;
-  color: var(--dim);
-  font-size: 0.9em;
+.al-card {
+  border: 1px solid var(--sep);
+  border-left: 3px solid var(--sep);
+  margin: 8px 0 4px;
+  padding: 2px 0;
 }
 
-.al-dlg-wrap .set-keyhint .linklike {
-  color: inherit;
-  font-size: inherit;
-  text-decoration: none;
+.al-card-dirty {
+  border-left-color: var(--pending);
 }
 
-.al-dlg-wrap .set-keyhint .linklike:hover {
-  color: var(--text);
+.al-card-err {
+  border-left-color: var(--error);
+}
+
+.al-card > .set-row:last-child {
+  border-bottom: none;
 }
 
 .al-table {
@@ -304,7 +305,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 1ch;
-  margin: 4px 0 6px 2ch;
+  padding: 8px 1ch 8px 2ch;
+  border-bottom: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
 }
 
 .al-mm-status-text {

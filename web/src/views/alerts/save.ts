@@ -17,7 +17,7 @@ import {
   type AlertsView,
 } from "./api";
 import { effectiveDelivery, firstMattermostError, validateMattermostDraft } from "./mattermost";
-import type { ClusterAlertsPanelProps, TokenTestState } from "./shared";
+import { fitTokenError, type ClusterAlertsPanelProps, type TokenTestState } from "./shared";
 
 export interface AlertsPanelFlags {
   alive: boolean;
@@ -123,7 +123,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
       const res = await testClusterAlertToken(ctx.props.cluster.id, tok);
       if (!ctx.flags.alive) return null;
       if (!res.ok) {
-        const detail = res.error || "token test failed";
+        const detail = fitTokenError(res.error || "token test failed");
         const msg = `bot token test failed: ${detail}`;
         if (seq === ctx.flags.tokenTestSeq) ctx.setTokenTest({ state: "err", error: detail });
         if (!ctx.props.embedded) {
@@ -153,7 +153,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
       const res = await testClusterAlertToken(ctx.props.cluster.id, "");
       if (!ctx.flags.alive) return null;
       if (!res.ok) {
-        const msg = `bot token test failed: ${res.error || "token test failed"}`;
+        const msg = `bot token test failed: ${fitTokenError(res.error || "token test failed")}`;
         if (!ctx.props.embedded) {
           ctx.setErr(msg);
           ctx.flash(msg, "err");

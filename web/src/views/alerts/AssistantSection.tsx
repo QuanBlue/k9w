@@ -5,7 +5,7 @@ import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
 import type { Role } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
-import { idxOf, noMouseFocus, RowEditIcons, SUPER_ADMIN_ONLY } from "./shared";
+import { noMouseFocus, RowEditIcons, SUPER_ADMIN_ONLY } from "./shared";
 import type { AlertsPanelStore } from "./store";
 
 export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Element {
@@ -17,7 +17,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
       <h3 class="set-group-title">ASSISTANT IN THE GROUP</h3>
       <Show when={!v().ai}>
         <p class="set-note">
-          ⓘ The AI assistant is off, so the group gets alerts only.
+          The AI assistant is off, so channels receive alerts only.
           <Show when={props.store.getOnOpenSetting()}>
             {(openSetting) => (
               <>
@@ -30,18 +30,18 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           </Show>
         </p>
       </Show>
-      <p class="set-note set-note-warn">⚠ Everyone in the group can ask and read answers; the assistant reads as the role below, never reads Secrets, and changes nothing.</p>
+      <p class="set-note set-note-warn">⚠ Everyone in the channel can ask and read answers; the assistant reads as the role below, never reads Secrets, and changes nothing.</p>
 
       {/* Group questions */}
       <div
         id="al-row-chat"
         data-setting="chat"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("chat"), "set-dirty": props.store.chatDirty() }}
+        classList={{ "set-sel": props.store.isSel("chat"), "set-dirty": props.store.chatDirty() }}
         onClick={props.store.rowClick("chat")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("chat") ? "▶" : ""}
+          {props.store.isSel("chat") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -72,7 +72,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
               tabindex="-1"
               onMouseDown={noMouseFocus}
               onClick={() => {
-                props.store.setSel(idxOf("chat"));
+                props.store.setSelRow("chat");
                 props.store.editSettings((st) => void (st.chat = !st.chat));
                 props.store.focusList();
               }}
@@ -86,13 +86,13 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           resetTitle="Reset to default (on) (R)"
           resetLabel="Reset group questions to default"
           onReset={() => {
-            props.store.setSel(idxOf("chat"));
+            props.store.setSelRow("chat");
             props.store.resetRowToDefault("chat");
           }}
           undoDisabled={!props.store.chatDirty()}
           undoLabel="Undo group questions change"
           onUndo={() => {
-            props.store.setSel(idxOf("chat"));
+            props.store.setSelRow("chat");
             props.store.undoRow("chat");
           }}
         />
@@ -103,11 +103,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         id="al-row-privateSecrets"
         data-setting="privateSecrets"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("privateSecrets"), "set-dirty": props.store.privateSecretsDirty() }}
+        classList={{ "set-sel": props.store.isSel("privateSecrets"), "set-dirty": props.store.privateSecretsDirty() }}
         onClick={props.store.rowClick("privateSecrets")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("privateSecrets") ? "▶" : ""}
+          {props.store.isSel("privateSecrets") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -138,7 +138,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             aria-label="Private Secret links enabled"
             onMouseDown={noMouseFocus}
             onChange={(checked) => {
-              props.store.setSel(idxOf("privateSecrets"));
+              props.store.setSelRow("privateSecrets");
               props.store.editSettings((st) => void (st.privateSecrets = checked));
               props.store.focusList();
             }}
@@ -149,13 +149,13 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           resetTitle="Reset to default (off) (R)"
           resetLabel="Reset private Secret links to default"
           onReset={() => {
-            props.store.setSel(idxOf("privateSecrets"));
+            props.store.setSelRow("privateSecrets");
             props.store.resetRowToDefault("privateSecrets");
           }}
           undoDisabled={!props.store.privateSecretsDirty()}
           undoLabel="Undo private Secret links change"
           onUndo={() => {
-            props.store.setSel(idxOf("privateSecrets"));
+            props.store.setSelRow("privateSecrets");
             props.store.undoRow("privateSecrets");
           }}
         />
@@ -166,11 +166,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         id="al-row-secretsInChat"
         data-setting="secretsInChat"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("secretsInChat"), "set-dirty": props.store.secretsInChatDirty() }}
+        classList={{ "set-sel": props.store.isSel("secretsInChat"), "set-dirty": props.store.secretsInChatDirty() }}
         onClick={props.store.rowClick("secretsInChat")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("secretsInChat") ? "▶" : ""}
+          {props.store.isSel("secretsInChat") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -182,7 +182,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           </div>
           <div class="set-sub">
             <span class="set-help">
-              After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram, whose servers and the devices of the person may keep a copy.
+              After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram or your Mattermost-compatible server, which may retain a copy.
             </span>
             <span class="set-meta">
               default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
@@ -201,7 +201,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             aria-label="Secrets in private chat enabled"
             onMouseDown={noMouseFocus}
             onChange={(checked) => {
-              props.store.setSel(idxOf("secretsInChat"));
+              props.store.setSelRow("secretsInChat");
               props.store.editSettings((st) => void (st.secretsInChat = checked));
               props.store.focusList();
             }}
@@ -212,13 +212,13 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           resetTitle="Reset to default (off) (R)"
           resetLabel="Reset Secrets in private chat to default"
           onReset={() => {
-            props.store.setSel(idxOf("secretsInChat"));
+            props.store.setSelRow("secretsInChat");
             props.store.resetRowToDefault("secretsInChat");
           }}
           undoDisabled={!props.store.secretsInChatDirty()}
           undoLabel="Undo Secrets in private chat change"
           onUndo={() => {
-            props.store.setSel(idxOf("secretsInChat"));
+            props.store.setSelRow("secretsInChat");
             props.store.undoRow("secretsInChat");
           }}
         />
@@ -229,11 +229,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         id="al-row-role"
         data-setting="role"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("role"), "set-dirty": props.store.roleDirty() }}
+        classList={{ "set-sel": props.store.isSel("role"), "set-dirty": props.store.roleDirty() }}
         onClick={props.store.rowClick("role")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("role") ? "▶" : ""}
+          {props.store.isSel("role") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -258,7 +258,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
               value={s().identity.role}
               options={["viewer", "editor", "admin"]}
               onChange={(val) => {
-                props.store.setSel(idxOf("role"));
+                props.store.setSelRow("role");
                 props.store.editSettings((st) => void (st.identity.role = val as Role));
               }}
             />
@@ -269,13 +269,13 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           resetTitle="Reset to default (viewer) (R)"
           resetLabel="Reset reads-as role to default"
           onReset={() => {
-            props.store.setSel(idxOf("role"));
+            props.store.setSelRow("role");
             props.store.resetRowToDefault("role");
           }}
           undoDisabled={!props.store.roleDirty()}
           undoLabel="Undo reads-as role change"
           onUndo={() => {
-            props.store.setSel(idxOf("role"));
+            props.store.setSelRow("role");
             props.store.undoRow("role");
           }}
         />
@@ -286,11 +286,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         id="al-row-namespaces"
         data-setting="namespaces"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("namespaces"), "set-dirty": props.store.nsDirty() }}
+        classList={{ "set-sel": props.store.isSel("namespaces"), "set-dirty": props.store.nsDirty() }}
         onClick={props.store.rowClick("namespaces")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("namespaces") ? "▶" : ""}
+          {props.store.isSel("namespaces") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -319,7 +319,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
               placeholder="all that the role allows"
               selected={s().identity.namespaces}
               options={props.store.clusterNamespaces()}
-              onFocus={() => props.store.setSel(idxOf("namespaces"))}
+              onFocus={() => props.store.setSelRow("namespaces")}
               onChange={(next) => props.store.editSettings((st) => void (st.identity.namespaces = next))}
             />
           </Show>
@@ -329,13 +329,13 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           resetTitle="Reset to default (all) (R)"
           resetLabel="Reset allowed namespaces to default"
           onReset={() => {
-            props.store.setSel(idxOf("namespaces"));
+            props.store.setSelRow("namespaces");
             props.store.resetRowToDefault("namespaces");
           }}
           undoDisabled={!props.store.nsDirty()}
           undoLabel="Undo allowed namespaces change"
           onUndo={() => {
-            props.store.setSel(idxOf("namespaces"));
+            props.store.setSelRow("namespaces");
             props.store.undoRow("namespaces");
           }}
         />
@@ -346,11 +346,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         id="al-row-model"
         data-setting="model"
         class="set-row"
-        classList={{ "set-sel": props.store.sel() === idxOf("model"), "set-dirty": props.store.modelDirty() }}
+        classList={{ "set-sel": props.store.isSel("model"), "set-dirty": props.store.modelDirty() }}
         onClick={props.store.rowClick("model")}
       >
         <span class="set-mark" aria-hidden="true">
-          {props.store.sel() === idxOf("model") ? "▶" : ""}
+          {props.store.isSel("model") ? "▶" : ""}
         </span>
         <div class="set-id">
           <div class="set-head">
@@ -375,7 +375,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
               value={s().model}
               options={[{ value: "", label: "first usable model" }, ...v().models.map((m) => ({ value: m, label: m }))]}
               onChange={(val) => {
-                props.store.setSel(idxOf("model"));
+                props.store.setSelRow("model");
                 props.store.editSettings((st) => void (st.model = val));
               }}
             />
@@ -386,13 +386,13 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           resetTitle="Reset to default (first usable model) (R)"
           resetLabel="Reset model to default"
           onReset={() => {
-            props.store.setSel(idxOf("model"));
+            props.store.setSelRow("model");
             props.store.resetRowToDefault("model");
           }}
           undoDisabled={!props.store.modelDirty()}
           undoLabel="Undo model change"
           onUndo={() => {
-            props.store.setSel(idxOf("model"));
+            props.store.setSelRow("model");
             props.store.undoRow("model");
           }}
         />

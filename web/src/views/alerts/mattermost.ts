@@ -3,6 +3,7 @@
 
 import type {
   AlertSettings,
+  AlertsView,
   DeliveryChannel,
   MattermostConfigInput,
   MattermostSource,
@@ -13,11 +14,17 @@ import type {
 /** 26 lowercase letters or digits (Mattermost API v4 channel ID format). */
 export const CHANNEL_ID_RE = /^[a-z0-9]{26}$/;
 
-export const DELIVERY_OPTIONS: readonly { value: DeliveryChannel; label: string }[] = [
-  { value: "", label: "All configured (auto)" },
+export type ChannelType = "telegram" | "mattermost" | "both";
+
+export const CHANNEL_TYPE_OPTIONS: readonly { value: ChannelType; label: string }[] = [
   { value: "telegram", label: "Telegram" },
   { value: "mattermost", label: "Mattermost-compatible" },
   { value: "both", label: "Both" },
+];
+
+export const DELIVERY_OPTIONS: readonly { value: DeliveryChannel; label: string }[] = [
+  { value: "", label: "All configured (auto)" },
+  ...CHANNEL_TYPE_OPTIONS,
 ];
 
 export const EMPTY_MATTERMOST: MattermostView = {
@@ -68,6 +75,30 @@ export function deliveryLabel(d: DeliveryChannel): string {
   if (d === "mattermost") return "Mattermost-compatible";
   if (d === "both") return "Both";
   return "All configured (auto)";
+}
+
+/** Infer which channel type(s) to display when delivery is automatic (""). */
+export function inferredChannelType(
+  v: Pick<AlertsView, "tokenSet" | "linked" | "tokenSource" | "linkSource" | "mattermost">,
+): ChannelType {
+  const hasTg = Boolean(v.tokenSet || v.linked || v.tokenSource === "file" || v.linkSource === "file");
+  const mm = v.mattermost;
+  const hasMm = Boolean(mm && (mm.configured || mm.source === "file" || mm.configSource === "file" || mm.channelSource === "file"));
+  if (hasTg && hasMm) return "both";
+  if (hasMm) return "mattermost";
+  return "telegram";
+}
+
+/** Effective UI channel type: explicit delivery choice, or inferred from configured channels. */
+export function effectiveChannelType(
+  v: Pick<AlertsView, "tokenSet" | "linked" | "tokenSource" | "linkSource" | "mattermost"> & {
+    settings?: Pick<AlertSettings, "delivery"> | null;
+  },
+  s?: Pick<AlertSettings, "delivery"> | null,
+): ChannelType {
+  const d = effectiveDelivery(s ?? v.settings);
+  if (d === "telegram" || d === "mattermost" || d === "both") return d;
+  return inferredChannelType(v);
 }
 
 /** Normalise an optional MattermostView from the API so every string field is safe to read. */

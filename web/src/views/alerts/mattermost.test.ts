@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   deliveryLabel,
   deriveMattermostWsUrl,
+  effectiveChannelType,
   effectiveDelivery,
   EMPTY_MATTERMOST,
   firstMattermostError,
   formatMattermostState,
   formatMattermostTestResult,
+  inferredChannelType,
   normalizeMattermost,
   validateApiUrl,
   validateChannelId,
@@ -31,6 +33,17 @@ describe("Mattermost-compatible helpers", () => {
     expect(deliveryLabel("telegram")).toBe("Telegram");
     expect(deliveryLabel("mattermost")).toBe("Mattermost-compatible");
     expect(deliveryLabel("both")).toBe("Both");
+
+    expect(inferredChannelType({ tokenSet: false, linked: false })).toBe("telegram");
+    expect(inferredChannelType({ tokenSet: true, linked: false })).toBe("telegram");
+    expect(inferredChannelType({ tokenSet: false, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true } })).toBe("mattermost");
+    expect(inferredChannelType({ tokenSet: false, linked: false, mattermost: { ...EMPTY_MATTERMOST, source: "file" } })).toBe("mattermost");
+    expect(inferredChannelType({ tokenSet: true, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true } })).toBe("both");
+
+    expect(effectiveChannelType({ tokenSet: false, linked: false, settings: { delivery: "" } })).toBe("telegram");
+    expect(effectiveChannelType({ tokenSet: false, linked: false, settings: { delivery: "mattermost" } })).toBe("mattermost");
+    expect(effectiveChannelType({ tokenSet: true, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true }, settings: { delivery: "" } })).toBe("both");
+    expect(effectiveChannelType({ tokenSet: true, linked: false, mattermost: { ...EMPTY_MATTERMOST, configured: true }, settings: { delivery: "telegram" } })).toBe("telegram");
   });
 
   it("normalizes partial or missing Mattermost status objects", () => {

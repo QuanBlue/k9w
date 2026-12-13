@@ -3,18 +3,19 @@
 import type { JSX } from "solid-js";
 import { formatLocaleDateTime } from "../../timezone";
 import { KIND_INFO, KINDS, type Delivery, type Kind, type Rule } from "./api";
+import type { ChannelType } from "./mattermost";
 
 export const SUPER_ADMIN_ONLY = "Only members of k9w:super-admin can change this.";
 
 export type RowId =
   | "enabled"
+  | "delivery"
   | "token"
   | "group"
   | "mmApiUrl"
-  | "mmWsUrl"
-  | "mmChannelId"
   | "mmToken"
-  | "delivery"
+  | "mmChannelId"
+  | "mmWsUrl"
   | `rule:${Kind}`
   | "repeatHours"
   | "maxPerHour"
@@ -27,13 +28,13 @@ export type RowId =
 
 export const ROWS: readonly RowId[] = [
   "enabled",
+  "delivery",
   "token",
   "group",
   "mmApiUrl",
-  "mmWsUrl",
-  "mmChannelId",
   "mmToken",
-  "delivery",
+  "mmChannelId",
+  "mmWsUrl",
   ...KINDS.map((k): RowId => `rule:${k}`),
   "repeatHours",
   "maxPerHour",
@@ -44,6 +45,45 @@ export const ROWS: readonly RowId[] = [
   "namespaces",
   "model",
 ];
+
+/** Returns only the rows currently visible in the panel for keyboard cursor navigation. */
+export function visibleRows(enabled: boolean, channelType: ChannelType): RowId[] {
+  if (!enabled) return ["enabled"];
+  const out: RowId[] = ["enabled", "delivery"];
+  if (channelType === "telegram" || channelType === "both") {
+    out.push("token", "group");
+  }
+  if (channelType === "mattermost" || channelType === "both") {
+    out.push("mmApiUrl", "mmToken", "mmChannelId", "mmWsUrl");
+  }
+  out.push(
+    ...KINDS.map((k): RowId => `rule:${k}`),
+    "repeatHours",
+    "maxPerHour",
+    "chat",
+    "privateSecrets",
+    "secretsInChat",
+    "role",
+    "namespaces",
+    "model",
+  );
+  return out;
+}
+
+/** Filters/rewrites server tokenProblem for display inside the cluster Alerts editor. */
+export function formatTokenProblem(problem?: string): string {
+  const s = (problem ?? "").trim();
+  if (!s) return "";
+  // Backend errNoToken says "no bot token: set it in Admin > Clusters (Alerts), or in alerts.telegram.*".
+  // Inside this editor that's just the unconfigured state, not a user error.
+  if (/^no bot token\b/i.test(s)) return "";
+  return s.replace(/\s*set it in Admin > Clusters \(Alerts\),?\s*(or\s+)?/i, " ").trim();
+}
+
+/** Rewrites backend token error text so it fits when shown inside the Alerts editor. */
+export function fitTokenError(msg: string): string {
+  return msg.replace(/set it in Admin > Clusters \(Alerts\),?\s*(or\s+)?/i, "paste one above, or set it in ");
+}
 
 export const DIALOG_KEYS: readonly (readonly [string, string])[] = [
   ["j / k / ↑ / ↓", "Move row cursor"],

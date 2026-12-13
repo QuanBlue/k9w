@@ -67,8 +67,8 @@
   --term-bright-green: light-dark(#1d5c12, #8bd254); /* old #8ae234, soft #8bc267, mid #8bd254 */
   --term-yellow: light-dark(#80560a, #c4a338); /* old #c4a000, soft #c4a652, mid #c4a338 */
   --term-bright-yellow: light-dark(#6d4600, #edd561); /* old #fce94f, soft #dbc26e, mid #edd561 */
-  --term-blue: light-dark(#1f5fb8, #558cd3); /* old #4f86d9, soft #5e92cc, mid #558cd3 */
-  --term-bright-blue: light-dark(#1a4f9c, #79a6d4); /* old #729fcf, soft #80add9, mid #79a6d4 */
+  --term-blue: light-dark(#1f5fb8, #679ce3); /* old #4f86d9, soft #5e92cc, mid #558cd3, brightened for dark prompts */
+  --term-bright-blue: light-dark(#1a4f9c, #8cb8eb); /* old #729fcf, soft #80add9, mid #79a6d4, brightened for dark prompts */
   --term-magenta: light-dark(#8a3fb8, #b377c1); /* old #b06fc0, soft #b57ec2, mid #b377c1 */
   --term-bright-magenta: light-dark(#6f2f99, #ba89ba); /* old #ad7fa8, soft #c794cc, mid #ba89ba */
   --term-cyan: light-dark(#0b6c74, #389fa3); /* old #06989a, soft #52a6ab, mid #389fa3 */

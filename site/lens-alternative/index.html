@@ -96,7 +96,25 @@
     <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
     <nav class="links" aria-label="Main">
       <a href="../#tour">Tour</a>
-      <a href="../#features">Features</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+        </div>
+      </div>
       <a href="../#security">Security</a>
       <a href="../#compare" class="active">Compare</a>
       <a href="../#install">Install</a>

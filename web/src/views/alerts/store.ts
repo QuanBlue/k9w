@@ -1,6 +1,7 @@
 // Shared reactive state controller for ClusterAlertsPanel, created once per panel mount
 // inside the panel's reactive owner so all drafts, effects, and polling stay coupled cleanly.
 
+import { suppressFocusTip } from "../../components/InfoTip";
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { errorText, getNamespaces } from "../../api";
 import { withStepUp } from "../../auth/stepup";
@@ -315,7 +316,9 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     setSelId(`channel:${next.key}`);
     queueMicrotask(() => {
       if (typeof document !== "undefined" && typeof document.getElementById === "function") {
-        (document.getElementById(`al-ch-name-${next.key}`) as HTMLInputElement | null)?.focus();
+        const el = document.getElementById(`al-ch-name-${next.key}`) as HTMLInputElement | null;
+        // Focus from <Add channel>, not from the keyboard: keep the Name tip closed.
+        suppressFocusTip(() => el?.focus());
       }
     });
   }
@@ -386,7 +389,8 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     updateChannel(key, { token: "", clearToken: false });
     queueMicrotask(() => {
       if (typeof document !== "undefined" && typeof document.getElementById === "function") {
-        (document.getElementById(`al-ch-tok-${key}`) as HTMLInputElement | null)?.focus();
+        const el = document.getElementById(`al-ch-tok-${key}`) as HTMLInputElement | null;
+        suppressFocusTip(() => el?.focus());
       }
     });
   }

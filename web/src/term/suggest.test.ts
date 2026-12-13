@@ -169,6 +169,11 @@ describe("session history and matchSuggestion", () => {
     expect(matchSuggestion("jour", [], NODE_SUGGESTIONS)).toBe("nalctl -u kubelet -f");
     expect(matchSuggestion("cri", [], NODE_SUGGESTIONS)).toBe("ctl ps");
     expect(CONTAINER_SUGGESTIONS).toContain("nslookup");
+    // kubectl on a node needs the admin kubeconfig; the suggestion carries it
+    expect(matchSuggestion("kube", [], NODE_SUGGESTIONS)).toBe("ctl --kubeconfig /etc/kubernetes/admin.conf get nodes");
+    expect(matchSuggestion("kubectl --kubeconfig /etc/kubernetes/admin.conf get p", [], NODE_SUGGESTIONS)).toBe("ods -A");
+    expect(matchSuggestion("kube", [], CONTAINER_SUGGESTIONS)).toBe("ctl get pods -A");
+    for (const list of [CONTAINER_SUGGESTIONS, NODE_SUGGESTIONS]) expect(new Set(list).size).toBe(list.length);
 
     expect(getItem).not.toHaveBeenCalled();
     expect(setItem).not.toHaveBeenCalled();

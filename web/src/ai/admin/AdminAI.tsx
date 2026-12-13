@@ -7,7 +7,7 @@
 import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
-import { InfoTip } from "../../components/InfoTip";
+import { InfoTip, suppressFocusTip } from "../../components/InfoTip";
 import { SaveBar } from "../../components/SaveBar";
 import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
@@ -972,7 +972,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                   setKeyTest(null);
                   setTyped(false);
                   setEditingKey(true);
-                  queueMicrotask(() => keyEl()?.focus());
+                  queueMicrotask(() => suppressFocusTip(() => keyEl()?.focus()));
                 }
                 function cancelEditKey(refocus = true) {
                   keyTestSeq++;

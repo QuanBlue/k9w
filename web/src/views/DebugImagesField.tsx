@@ -2,6 +2,7 @@
 // Styled after Admin > AI provider rows (.set-input, .tool.set-ico, .btn, .set-problem).
 // First row is the default image in the debug dialog.
 
+import { suppressFocusTip } from "../components/InfoTip";
 import { createMemo, For, Index, Show, type JSX } from "solid-js";
 import type { DebugImage } from "../api";
 import { debugImageRowsProblems, parseDebugImages, serializeDebugImages } from "../adminSettings";
@@ -39,7 +40,7 @@ export function DebugImagesField(props: {
     commit([...cur, { image: "", description: "" }]);
     queueMicrotask(() => {
       const id = idx === 0 ? props.id : `${props.id}-${idx}`;
-      document.getElementById(id)?.focus();
+      suppressFocusTip(() => document.getElementById(id)?.focus());
     });
   }
 

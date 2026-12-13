@@ -3016,6 +3016,10 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     const chan = ce.locator(".al-chan").first();
     await expect(chan).toHaveAttribute("data-channel-type", "telegram");
     await expect(chan).toContainText("● new");
+    // <Add channel> puts the caret in Name but leaves its ⓘ tip closed.
+    await expect(chan.locator(".al-ch-name")).toBeFocused();
+    await page.waitForTimeout(300);
+    await expect(ce.locator(".info-tip-open")).toHaveCount(0);
     // A second channel of the other type can sit next to it; removing it before Save drops it.
     await ce.locator('[data-act="add-channel"]').click();
     await expect(ce.locator(".al-chan")).toHaveCount(2);

@@ -24,9 +24,11 @@ import (
 // A token from a deployment file is never copied into the store.
 
 // Schema is the version of the stored format (backups).
-// Version 1 stored one global set of keys; version 2 keys everything per
-// cluster ("cluster.<id>.*") and per bot token ("bot.<hash>").
-const Schema = 2
+// Version 1 stored one global set of keys; version 2 keyed everything per
+// cluster ("cluster.<id>.*") and per bot token ("bot.<hash>"); version 3
+// stores per-cluster channels in "cluster.<id>.channels" and deletes legacy
+// single-channel keys once initialized.
+const Schema = 3
 
 // The data keys of the store.
 const (
@@ -121,6 +123,16 @@ type Open struct {
 	Sent time.Time `json:"sent,omitzero"`
 	// Resolved is set when it cleared and the group has not been told yet.
 	Resolved bool `json:"resolved,omitempty"`
+	// Channels tracks per-channel delivery/resolved/retry state so a failed
+	// channel can retry without duplicating on channels that already succeeded.
+	Channels map[string]*openChannel `json:"channels,omitempty"`
+}
+
+// openChannel tracks delivery, resolution and retry state for one alert channel.
+type openChannel struct {
+	Sent     time.Time `json:"sent,omitzero"`
+	Resolved bool      `json:"resolved,omitempty"`
+	Fails    int       `json:"fails,omitempty"`
 }
 
 // Delivery is one message of the delivery log.
@@ -143,40 +155,49 @@ type Delivery struct {
 
 // thread ties a message of the bot to the conversation it belongs to.
 type thread struct {
-	Message int64  `json:"m"`
-	Conv    string `json:"c"`
+	Message   int64  `json:"m"`
+	ChannelID string `json:"channelId,omitempty"`
+	Conv      string `json:"c"`
 }
 
 // mmThread ties a Mattermost-compatible post ID to the conversation it belongs to.
 type mmThread struct {
-	Message string `json:"m"`
-	Conv    string `json:"c"`
+	Message   string `json:"m"`
+	ChannelID string `json:"channelId,omitempty"`
+	Conv      string `json:"c"`
 }
 
 // mmAlertPost records an alert posted to a Mattermost-compatible channel so
 // replies to it can trigger AI analysis even without quoted-reply metadata.
 type mmAlertPost struct {
 	PostID     string   `json:"p"`
+	ChannelID  string   `json:"channelId,omitempty"`
 	DeliveryID string   `json:"d"`
 	Kind       string   `json:"k"`
 	Items      []string `json:"i,omitempty"`
 	Path       string   `json:"path,omitempty"`
 }
 
+type activeConv struct {
+	Conv string    `json:"conv"`
+	At   time.Time `json:"at,omitzero"`
+}
+
 type runtime struct {
-	Offset       int64                `json:"offset,omitempty"`
-	Status       Status               `json:"status"`
-	Open         map[string]*Open     `json:"open,omitempty"`
-	Sent         []time.Time          `json:"sent,omitempty"`
-	Deliveries   []Delivery           `json:"deliveries,omitempty"`
-	Threads      []thread             `json:"threads,omitempty"`
-	ActiveConv   string               `json:"activeConv,omitempty"`
-	ActiveAt     time.Time            `json:"activeAt,omitzero"`
-	MMThreads    []mmThread           `json:"mmThreads,omitempty"`
-	MMActiveConv string               `json:"mmActiveConv,omitempty"`
-	MMActiveAt   time.Time            `json:"mmActiveAt,omitzero"`
-	MMAlerts     []mmAlertPost        `json:"mmAlerts,omitempty"`
-	NotLinked    map[string]time.Time `json:"notLinked,omitempty"`
+	Offset         int64                 `json:"offset,omitempty"`
+	Status         Status                `json:"status"`
+	Open           map[string]*Open      `json:"open,omitempty"`
+	Sent           []time.Time           `json:"sent,omitempty"`
+	Deliveries     []Delivery            `json:"deliveries,omitempty"`
+	Threads        []thread              `json:"threads,omitempty"`
+	ActiveConv     string                `json:"activeConv,omitempty"`
+	ActiveAt       time.Time             `json:"activeAt,omitzero"`
+	MMThreads      []mmThread            `json:"mmThreads,omitempty"`
+	MMActiveConv   string                `json:"mmActiveConv,omitempty"`
+	MMActiveAt     time.Time             `json:"mmActiveAt,omitzero"`
+	ActiveChannels map[string]activeConv `json:"activeChannels,omitempty"`
+	MMAlerts       []mmAlertPost         `json:"mmAlerts,omitempty"`
+	NotLinked      map[string]time.Time  `json:"notLinked,omitempty"`
 	// Inbox holds the security events any replica saw, for the poller.
 	Inbox []Event `json:"inbox,omitempty"`
 }
@@ -332,10 +353,62 @@ func writeBackup0600(backupPath, sourcePath string, snapData map[string][]byte) 
 	return err
 }
 
+var legacyChannelSuffixes = []string{keyToken, keyLink, keyMM, keyMMToken}
+
+func hasInitializedLegacyKeys(data map[string][]byte) bool {
+	for k, raw := range data {
+		if !strings.HasPrefix(k, clusterPrefix) || !strings.HasSuffix(k, "."+keyChannels) {
+			continue
+		}
+		var cs channelStore
+		if json.Unmarshal(raw, &cs) != nil || !cs.Initialized {
+			continue
+		}
+		cid := strings.TrimSuffix(strings.TrimPrefix(k, clusterPrefix), "."+keyChannels)
+		for _, suffix := range legacyChannelSuffixes {
+			if len(data[clusterKey(cid, suffix)]) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pruneInitializedLegacyKeys(data map[string][]byte) {
+	for k, raw := range data {
+		if !strings.HasPrefix(k, clusterPrefix) || !strings.HasSuffix(k, "."+keyChannels) {
+			continue
+		}
+		var cs channelStore
+		if json.Unmarshal(raw, &cs) != nil || !cs.Initialized {
+			continue
+		}
+		cid := strings.TrimSuffix(strings.TrimPrefix(k, clusterPrefix), "."+keyChannels)
+		for _, suffix := range legacyChannelSuffixes {
+			delete(data, clusterKey(cid, suffix))
+		}
+	}
+}
+
+func checkSchema(data map[string][]byte) error {
+	if raw := data[keySchema]; len(raw) > 0 {
+		v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || v < 1 {
+			return fmt.Errorf("alerts: invalid schema %q", clipRunes(string(raw), 16))
+		}
+		if v > Schema {
+			return fmt.Errorf("%w: alerts format %d", store.ErrNewerSchema, v)
+		}
+	}
+	return nil
+}
+
 // Migrate moves legacy v1 global alert state (settings, link, switch, token,
 // runtime) into the primary cluster ("default") keys, re-sealing the stored bot
 // token under the cluster-bound AAD and keeping a backup copy of the old file
-// when BackupFile is configured. It is idempotent and safe across replicas.
+// when BackupFile is configured. It also drops leftover legacy single-channel
+// keys for clusters whose channels list is already initialized, and refuses
+// stores written by a newer schema with store.ErrNewerSchema.
 func (s *Service) Migrate(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
@@ -348,85 +421,98 @@ func (s *Service) Migrate(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !hasLegacyKeys(snap.Data) {
+		if err := checkSchema(snap.Data); err != nil {
+			return false, err
+		}
+		legacyV1 := hasLegacyKeys(snap.Data)
+		legacyCh := hasInitializedLegacyKeys(snap.Data)
+		if !legacyV1 && !legacyCh {
 			return false, nil
 		}
-		if !backedUp && s.o.BackupFile != "" {
+		if legacyV1 && !backedUp && s.o.BackupFile != "" {
 			if err := writeBackup0600(s.o.BackupFile, s.o.SourceFile, snap.Data); err != nil {
 				return false, fmt.Errorf("alerts: cannot back up the old file before migration: %w", err)
 			}
 			backedUp = true
 		}
 		data := maps.Clone(snap.Data)
-		def := clusters.DefaultID
-		move := func(k string) {
-			dst := clusterKey(def, k)
-			if len(data[k]) > 0 && len(data[dst]) == 0 {
-				data[dst] = data[k]
-			}
-			delete(data, k)
+		if data == nil {
+			data = map[string][]byte{}
 		}
-		move(keySettings)
-		move(keyLink)
-		move(keySwitch)
+		if legacyV1 {
+			def := clusters.DefaultID
+			move := func(k string) {
+				dst := clusterKey(def, k)
+				if len(data[k]) > 0 && len(data[dst]) == 0 {
+					data[dst] = data[k]
+				}
+				delete(data, k)
+			}
+			move(keySettings)
+			move(keyLink)
+			move(keySwitch)
 
-		// Token: re-seal under the cluster-bound AAD when the key is available.
-		var migratedToken string
-		if raw := data[keyToken]; len(raw) > 0 {
-			dst := clusterKey(def, keyToken)
-			if len(data[dst]) == 0 {
-				var rec tokenRecord
-				if json.Unmarshal(raw, &rec) == nil && len(rec.Sealed) > 0 && len(s.o.TokenKey) > 0 {
-					if plain, oerr := store.Open(s.o.TokenKey, tokenAADLegacy, rec.Sealed); oerr == nil {
-						migratedToken = string(plain)
-						if sealed, serr := store.Seal(s.o.TokenKey, tokenAAD(def), plain); serr == nil {
-							rec.V, rec.Sealed = tokenVersion, sealed
-							if m, merr := json.Marshal(rec); merr == nil {
-								raw = m
+			// Token: re-seal under the cluster-bound AAD when the key is available.
+			var migratedToken string
+			if raw := data[keyToken]; len(raw) > 0 {
+				dst := clusterKey(def, keyToken)
+				if len(data[dst]) == 0 {
+					var rec tokenRecord
+					if json.Unmarshal(raw, &rec) == nil && len(rec.Sealed) > 0 && len(s.o.TokenKey) > 0 {
+						if plain, oerr := store.Open(s.o.TokenKey, tokenAADLegacy, rec.Sealed); oerr == nil {
+							migratedToken = string(plain)
+							if sealed, serr := store.Seal(s.o.TokenKey, tokenAAD(def), plain); serr == nil {
+								rec.V, rec.Sealed = tokenVersion, sealed
+								if m, merr := json.Marshal(rec); merr == nil {
+									raw = m
+								}
 							}
 						}
 					}
+					data[dst] = raw
 				}
-				data[dst] = raw
+				delete(data, keyToken)
 			}
-			delete(data, keyToken)
-		}
 
-		// Runtime: move to primary cluster and seed bot polling state if token is known.
-		if raw := data[keyRuntime]; len(raw) > 0 {
-			dst := clusterKey(def, keyRuntime)
-			if len(data[dst]) == 0 {
-				var rt runtime
-				if json.Unmarshal(raw, &rt) == nil {
-					tok := migratedToken
-					if tok == "" {
-						tok, _, _ = s.readFileToken(def)
-					}
-					if tok != "" && (rt.Offset != 0 || len(rt.NotLinked) > 0 || rt.Status.BotName != "" || !rt.Status.LastPoll.IsZero() || rt.Status.LastError != "") {
-						bk := botKey(tokenHash(tok))
-						if len(data[bk]) == 0 {
-							bs := botState{
-								Offset:    rt.Offset,
-								NotLinked: rt.NotLinked,
-								Replica:   rt.Status.Replica,
-								BotName:   rt.Status.BotName,
-								LastPoll:  rt.Status.LastPoll,
-								LastError: rt.Status.LastError,
-								LastErrAt: rt.Status.LastErrAt,
-							}
-							if braw, err := json.Marshal(bs); err == nil {
-								data[bk] = braw
+			// Runtime: move to primary cluster and seed bot polling state if token is known.
+			if raw := data[keyRuntime]; len(raw) > 0 {
+				dst := clusterKey(def, keyRuntime)
+				if len(data[dst]) == 0 {
+					var rt runtime
+					if json.Unmarshal(raw, &rt) == nil {
+						tok := migratedToken
+						if tok == "" {
+							tok, _, _ = s.readFileToken(def)
+						}
+						if tok != "" && (rt.Offset != 0 || len(rt.NotLinked) > 0 || rt.Status.BotName != "" || !rt.Status.LastPoll.IsZero() || rt.Status.LastError != "") {
+							bk := botKey(tokenHash(tok))
+							if len(data[bk]) == 0 {
+								bs := botState{
+									Offset:    rt.Offset,
+									NotLinked: rt.NotLinked,
+									Replica:   rt.Status.Replica,
+									BotName:   rt.Status.BotName,
+									LastPoll:  rt.Status.LastPoll,
+									LastError: rt.Status.LastError,
+									LastErrAt: rt.Status.LastErrAt,
+								}
+								if braw, merr := json.Marshal(bs); merr == nil {
+									data[bk] = braw
+								}
 							}
 						}
+						rt.Offset, rt.NotLinked = 0, nil
+						if m, merr := json.Marshal(rt); merr == nil {
+							raw = m
+						}
 					}
-					rt.Offset, rt.NotLinked = 0, nil
-					if m, err := json.Marshal(rt); err == nil {
-						raw = m
-					}
+					data[dst] = raw
 				}
-				data[dst] = raw
+				delete(data, keyRuntime)
 			}
-			delete(data, keyRuntime)
+		}
+		if legacyCh {
+			pruneInitializedLegacyKeys(data)
 		}
 
 		data[keySchema] = []byte(strconv.Itoa(Schema))
@@ -437,23 +523,21 @@ func (s *Service) Migrate(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		s.log.Info("alerts: migrated global settings to primary cluster", "cluster", def)
+		if legacyV1 {
+			s.log.Info("alerts: migrated global settings to primary cluster", "cluster", clusters.DefaultID)
+		} else {
+			s.log.Info("alerts: removed legacy keys from initialized alert stores")
+		}
 		return true, nil
 	}
 	return false, store.ErrConflict
 }
 
-// Check verifies the data of the store, for backups. Accepts both v1 (global)
-// and v2 (per-cluster) layouts; refuses newer schemas with store.ErrNewerSchema.
+// Check verifies the data of the store, for backups. Accepts v1 (global), v2,
+// and v3 (multi-channel) layouts; refuses newer schemas with store.ErrNewerSchema.
 func Check(data map[string][]byte) error {
-	if raw := data[keySchema]; len(raw) > 0 {
-		v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if err != nil || v < 1 {
-			return fmt.Errorf("alerts: invalid schema %q", clipRunes(string(raw), 16))
-		}
-		if v > Schema {
-			return fmt.Errorf("%w: alerts format %d", store.ErrNewerSchema, v)
-		}
+	if err := checkSchema(data); err != nil {
+		return err
 	}
 	checkKind := func(key, kind string) error {
 		switch kind {

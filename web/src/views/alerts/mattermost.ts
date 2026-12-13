@@ -291,6 +291,20 @@ export function channelViewAsMattermost(ch?: AlertChannelView | null, fallbackSt
   );
 }
 
+/** Checks whether any part of a saved channel comes from deployment files (Helm / ConfigMap). */
+export function isChannelFileManaged(
+  ch?: Pick<AlertChannelView, "source" | "tokenSource" | "configSource" | "channelSource" | "linkSource"> | null,
+): boolean {
+  return Boolean(
+    ch &&
+      (ch.source === "file" ||
+        ch.tokenSource === "file" ||
+        ch.configSource === "file" ||
+        ch.channelSource === "file" ||
+        ch.linkSource === "file"),
+  );
+}
+
 /** Normalise an optional MattermostView from the API so every string field is safe to read. */
 export function normalizeMattermost(mm?: Partial<MattermostView> | null, fallbackStorable = false): MattermostView {
   if (!mm) return { ...EMPTY_MATTERMOST, storable: fallbackStorable };

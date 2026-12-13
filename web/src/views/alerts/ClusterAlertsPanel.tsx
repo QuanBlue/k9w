@@ -181,10 +181,10 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.stopPropagation();
         return void store.load(false).then(() => store.flash("alerts refreshed"));
       case "x":
-        if (!store.enabledVal() || !ch || ch.type !== "telegram") return;
+        if (!store.enabledVal() || !store.canClearChannelToken(ch)) return;
         e.preventDefault();
         e.stopPropagation();
-        return store.toggleClearChannelToken(ch.key);
+        return store.toggleClearChannelToken(ch!.key);
       case "U":
         e.preventDefault();
         e.stopPropagation();

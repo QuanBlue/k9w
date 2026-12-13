@@ -235,9 +235,16 @@ func TestSupergroupMigration(t *testing.T) {
 	u := update(groupID, 1, "")
 	u.Message.MigrateToChatID = -100777
 	e.deliver(t, u)
-	l, _ := read[Link](t.Context(), e.s.o.Backend, clusterKey(primaryID, keyLink))
-	if l.ChatID != -100777 {
-		t.Fatalf("chat id %d", l.ChatID)
+	snap, err := e.s.loadSnap(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chs, err := e.s.channelsFromData(snap.Data, primaryID)
+	if err != nil || len(chs) == 0 || chs[0].link.ChatID != -100777 {
+		t.Fatalf("channels after supergroup migration: %+v err=%v", chs, err)
+	}
+	if _, exists := snap.Data[clusterKey(primaryID, keyLink)]; exists {
+		t.Fatalf("expected legacy keyLink to be removed after supergroup migration")
 	}
 }
 

@@ -673,4 +673,53 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(plain(root)).toContain("alert store unavailable");
   });
+
+  it("treats linkSource=file channels as file-managed, guards 'x' hotkey, and allows MM web token with file apiUrl", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [
+        defaultTGChannel({ id: "tg-filelink", tokenSource: "web", linkSource: "file", storable: true, tokenSet: true }),
+        defaultTGChannel({ id: "tg-notok", tokenSet: false, linked: false, storable: true, tokenSource: undefined }),
+        defaultTGChannel({ id: "tg-ro", tokenSet: true, storable: false, tokenSource: "web" }),
+        defaultMMChannel({ id: "mm-fileurl", configSource: "file", source: "web", tokenSource: undefined, storable: true, tokenSet: false }),
+      ],
+    });
+    const { root } = mountDialog();
+    await tick();
+
+    // 10(a): tg-filelink (linkSource === "file") cannot be removed and its remove button is disabled.
+    const rowFile = one(root, "id", "al-row-channel:tg-filelink");
+    const removeBtn = one(rowFile, "data-act", "remove-channel");
+    expect(removeBtn.props.disabled).toBe(true);
+
+    // 10(c): mm-fileurl (configSource=file, storable=true) renders editable token input instead of "saved (cannot edit)".
+    const rowMM = one(root, "id", "al-row-channel:mm-fileurl");
+    expect(byProp(rowMM, "aria-label", "Mattermost-compatible bot token")).toHaveLength(1);
+
+    // 10(b): 'x' hotkey must not set clearToken on tokenless/non-storable rows or MM rows, only on editable tokenSet TG rows.
+    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
+    const keyDown = wrap.props.onKeyDown as (e: KeyboardEvent) => void;
+    // Move to tg-notok and press x -> no cleared on Save
+    one(root, "id", "al-row-channel:tg-notok").props.onClick?.({ stopPropagation() {}, target: { closest: () => null } });
+    await tick();
+    keyDown(keyEvent("x"));
+    expect(plain(one(root, "id", "al-row-channel:tg-notok"))).not.toContain("cleared on Save");
+
+    // Move to tg-ro (storable: false) and press x -> no cleared on Save
+    one(root, "id", "al-row-channel:tg-ro").props.onClick?.({ stopPropagation() {}, target: { closest: () => null } });
+    await tick();
+    keyDown(keyEvent("x"));
+    expect(plain(one(root, "id", "al-row-channel:tg-ro"))).not.toContain("cleared on Save");
+
+    // Move to mm-fileurl and press x -> ignored
+    one(root, "id", "al-row-channel:mm-fileurl").props.onClick?.({ stopPropagation() {}, target: { closest: () => null } });
+    await tick();
+    keyDown(keyEvent("x"));
+    expect(plain(one(root, "id", "al-row-channel:mm-fileurl"))).not.toContain("cleared on Save");
+
+    // Move to tg-filelink (tokenSet: true, storable: true, tokenSource: "web") and press x -> toggles clearToken
+    one(root, "id", "al-row-channel:tg-filelink").props.onClick?.({ stopPropagation() {}, target: { closest: () => null } });
+    await tick();
+    keyDown(keyEvent("x"));
+    expect(plain(one(root, "id", "al-row-channel:tg-filelink"))).toContain("cleared on Save");
+  });
 });

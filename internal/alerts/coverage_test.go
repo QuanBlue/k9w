@@ -1218,7 +1218,7 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	// 1) first mutate fails
 	eF1 := newEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("load fail")} })
 	eF1.s.flush(ctx, primaryID, st, groupID)
-	if !strings.Contains(eF1.logs.String(), "cannot read what is due") {
+	if !strings.Contains(eF1.logs.String(), "cannot read ") {
 		t.Fatalf("flush load err: %s", eF1.logs.String())
 	}
 

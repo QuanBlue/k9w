@@ -9,6 +9,7 @@ import {
   channelViewAsMattermost,
   deriveMattermostWsUrl,
   formatMattermostState,
+  isChannelFileManaged,
   type ChannelDraft,
   type ChannelType,
   type MattermostTestState,
@@ -81,10 +82,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
               return cur ? props.store.savedChannelFor(cur) : undefined;
             };
             const rowId = `channel:${key}` as const;
-            const isFileManaged = () => {
-              const s = saved();
-              return Boolean(s && (s.source === "file" || s.tokenSource === "file" || s.configSource === "file" || s.channelSource === "file"));
-            };
+            const isFileManaged = () => isChannelFileManaged(saved());
             const tgTokEditable = () => {
               const s = saved();
               return canManage() && (s ? s.storable && s.tokenSource !== "file" : v().tokenStorable);

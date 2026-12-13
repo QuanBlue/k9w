@@ -120,6 +120,27 @@ describe("cluster rows", () => {
         ],
       }),
     ).toBe("err");
+    // 10(f): compute single enabled TG channel bot state from the channels list rather than top-level tokenSet.
+    expect(
+      alertCell({
+        ...base,
+        tokenSet: true,
+        channels: [
+          { id: "tg-1", type: "telegram", enabled: false, ready: true, tokenSet: true },
+          { id: "tg-2", type: "telegram", enabled: true, ready: false, tokenSet: false },
+        ],
+      }),
+    ).toBe("on (no bot)");
+    expect(
+      alertCell({
+        ...base,
+        tokenSet: false,
+        channels: [
+          { id: "tg-1", type: "telegram", enabled: false, ready: false, tokenSet: false },
+          { id: "tg-2", type: "telegram", enabled: true, ready: false, tokenSet: true },
+        ],
+      }),
+    ).toBe("on (unlinked)");
   });
 
   it("says all for a cluster without groups, and colours the status", () => {

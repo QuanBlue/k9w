@@ -3,7 +3,9 @@ package alerts
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -111,6 +113,7 @@ type ChannelSummary struct {
 	Type      string `json:"type"`
 	Enabled   bool   `json:"enabled"`
 	Ready     bool   `json:"ready"`
+	TokenSet  bool   `json:"tokenSet,omitempty"`
 	BotName   string `json:"botName,omitempty"`
 	State     string `json:"state,omitempty"`
 	LastError string `json:"lastError,omitempty"`
@@ -132,6 +135,7 @@ type resolvedChannel struct {
 	mmCfgErr      string
 	fileManagedTG bool
 	fileManagedMM bool
+	initialized   bool
 }
 
 func tokenAADForChannel(cluster, chID string) []byte {
@@ -179,7 +183,13 @@ func deliveryAllowsChannel(delivery, chType string) bool {
 }
 
 func (c resolvedChannel) isEnabledForDelivery(st Settings) bool {
-	return c.rec.Enabled && deliveryAllowsChannel(st.Delivery, c.rec.Type)
+	if !c.rec.Enabled {
+		return false
+	}
+	if c.initialized {
+		return true
+	}
+	return deliveryAllowsChannel(st.Delivery, c.rec.Type)
 }
 
 func (c resolvedChannel) displayName() string {
@@ -273,26 +283,6 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 		}
 		_, tgFileTokOK, _ := s.readFileToken(cluster)
 		_, tgFileLinkOK := s.tgFileCluster(cluster)
-		hasTG := tgFileTokOK || tgFileLinkOK || len(tgTokRec.Sealed) > 0 || tgLink.ChatID != 0 || tgLink.CodeHash != "" ||
-			st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
-		if hasTG {
-			rec := ChannelRecord{
-				ID:      ChannelTelegram,
-				Name:    "Telegram",
-				Type:    ChannelTelegram,
-				Enabled: st.Delivery != ChannelMattermost,
-			}
-			if len(tgTokRec.Sealed) > 0 {
-				cp := tgTokRec
-				rec.Token = &cp
-			}
-			if tgLink.ChatID != 0 || tgLink.Title != "" || tgLink.CodeHash != "" || !tgLink.LinkedAt.IsZero() {
-				cp := tgLink
-				rec.Link = &cp
-			}
-			records = append(records, rec)
-		}
-
 		mmTokRec, err := decode[tokenRecord](data, clusterKey(cluster, keyMMToken))
 		if err != nil {
 			return nil, false, err
@@ -306,6 +296,33 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 		hasMM := mmFileTokOK || mmFileCfgOK || len(mmTokRec.Sealed) > 0 ||
 			mmCfg.APIURL != "" || mmCfg.ChannelID != "" || !mmCfg.LinkedAt.IsZero() ||
 			st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
+		hasTGCore := tgFileTokOK || tgFileLinkOK || len(tgTokRec.Sealed) > 0 ||
+			tgLink.ChatID != 0 || tgLink.Title != "" || !tgLink.LinkedAt.IsZero() ||
+			st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
+		// Legacy Mattermost link codes were stored in cluster.<id>.link; only create
+		// a Telegram channel for an orphan code when no Mattermost config exists.
+		hasTG := hasTGCore || (!hasMM && tgLink.CodeHash != "")
+		if hasTG {
+			rec := ChannelRecord{
+				ID:      ChannelTelegram,
+				Name:    "Telegram",
+				Type:    ChannelTelegram,
+				Enabled: st.Delivery != ChannelMattermost,
+			}
+			if len(tgTokRec.Sealed) > 0 {
+				cp := tgTokRec
+				rec.Token = &cp
+			}
+			tgLinkCopy := tgLink
+			if tgFileLinkOK {
+				tgLinkCopy.CodeHash, tgLinkCopy.CodeExpires, tgLinkCopy.Tries = "", time.Time{}, 0
+			}
+			if tgLinkCopy.ChatID != 0 || tgLinkCopy.Title != "" || tgLinkCopy.CodeHash != "" || !tgLinkCopy.LinkedAt.IsZero() {
+				rec.Link = &tgLinkCopy
+			}
+			records = append(records, rec)
+		}
+
 		if hasMM {
 			rec := ChannelRecord{
 				ID:      ChannelMattermost,
@@ -320,6 +337,11 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 			if mmCfg.APIURL != "" || mmCfg.WSURL != "" || mmCfg.ChannelID != "" || !mmCfg.LinkedAt.IsZero() || mmCfg.Gen != 0 {
 				cp := mmCfg
 				rec.MM = &cp
+			}
+			if tgLink.CodeHash != "" && !s.mmChannelFromFile(cluster) {
+				rec.CodeHash = tgLink.CodeHash
+				rec.CodeExpires = tgLink.CodeExpires
+				rec.Tries = tgLink.Tries
 			}
 			records = append(records, rec)
 		}
@@ -446,7 +468,7 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 						out.mmCfg = cfg
 					}
 				}
-				out.storable = out.tokSrc != SourceFile && out.mmCfgSrc != SourceFile && len(s.o.TokenKey) > 0
+				out.storable = out.tokSrc != SourceFile && len(s.o.TokenKey) > 0
 				return out
 			}
 		}
@@ -457,19 +479,26 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 		if storedCfg.ChannelID != "" {
 			out.mmChanSrc = SourceWeb
 		}
-		out.storable = out.tokSrc != SourceFile && out.mmCfgSrc != SourceFile && len(s.o.TokenKey) > 0
+		out.storable = out.tokSrc != SourceFile && len(s.o.TokenKey) > 0
 	}
 	return out
 }
 
+func (s *Service) channelsInitialized(data map[string][]byte, cluster string) bool {
+	cs, err := decode[channelStore](data, clusterKey(cluster, keyChannels))
+	return err == nil && cs.Initialized
+}
+
 func (s *Service) channelsFromData(data map[string][]byte, cluster string) ([]resolvedChannel, error) {
-	records, _, err := s.loadChannelRecords(data, cluster)
+	records, initialized, err := s.loadChannelRecords(data, cluster)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]resolvedChannel, 0, len(records))
 	for _, r := range records {
-		out = append(out, s.resolveChannel(data, cluster, r))
+		rc := s.resolveChannel(data, cluster, r)
+		rc.initialized = initialized
+		out = append(out, rc)
 	}
 	return out, nil
 }
@@ -477,7 +506,32 @@ func (s *Service) channelsFromData(data map[string][]byte, cluster string) ([]re
 // mutateChannels initializes cluster.<id>.channels from legacy keys if needed
 // and applies fn to the stored ChannelRecord slice atomically.
 func (s *Service) mutateChannels(ctx context.Context, cluster string, fn func([]ChannelRecord) ([]ChannelRecord, error)) error {
-	return mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+	return s.mutateChannelsWithData(ctx, cluster, func(_ map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
+		return fn(cur)
+	})
+}
+
+func (s *Service) mutateChannelsWithData(ctx context.Context, cluster string, fn func(map[string][]byte, []ChannelRecord) ([]ChannelRecord, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	key := clusterKey(cluster, keyChannels)
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return err
+		}
+		snap, err := s.o.Backend.Load(ctx)
+		if err != nil {
+			return err
+		}
+		if err := checkSchema(snap.Data); err != nil {
+			return err
+		}
+		var cs channelStore
+		if raw, ok := snap.Data[key]; ok {
+			if err := json.Unmarshal(raw, &cs); err != nil {
+				return err
+			}
+		}
 		var cur []ChannelRecord
 		if cs.Initialized {
 			cur = make([]ChannelRecord, 0, len(cs.Channels))
@@ -485,23 +539,126 @@ func (s *Service) mutateChannels(ctx context.Context, cluster string, fn func([]
 				cur = append(cur, cloneChannelRecord(c))
 			}
 		} else {
-			snap, err := s.loadSnap(ctx)
-			if err != nil {
-				return err
-			}
 			cur, _, err = s.loadChannelRecords(snap.Data, cluster)
 			if err != nil {
 				return err
 			}
 		}
-		next, err := fn(cur)
+		next, err := fn(snap.Data, cur)
 		if err != nil {
+			if errors.Is(err, errKeep) {
+				return nil
+			}
 			return err
 		}
 		cs.Initialized = true
 		cs.Channels = next
-		return nil
-	})
+		out, err := json.Marshal(cs)
+		if err != nil {
+			return err
+		}
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		data[key] = out
+		data[keySchema] = []byte(strconv.Itoa(Schema))
+		// Delete legacy single-channel keys in the same write once initialized so
+		// deleted secrets/configs do not stay sealed or resurface via legacy readers.
+		for _, suffix := range legacyChannelSuffixes {
+			delete(data, clusterKey(cluster, suffix))
+		}
+		err = s.o.Backend.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		return err
+	}
+	return store.ErrConflict
+}
+
+// mutateLegacyOrChannels atomically applies chFn when cluster's channel list is
+// already initialized (without writing legacy keys) or legacyFn before initialization.
+func (s *Service) mutateLegacyOrChannels(
+	ctx context.Context,
+	cluster string,
+	chFn func(data map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error),
+	legacyFn func(data map[string][]byte) error,
+) (wasInitialized bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	key := clusterKey(cluster, keyChannels)
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return false, err
+		}
+		snap, err := s.o.Backend.Load(ctx)
+		if err != nil {
+			return false, err
+		}
+		if err := checkSchema(snap.Data); err != nil {
+			return false, err
+		}
+		var cs channelStore
+		if raw, ok := snap.Data[key]; ok {
+			if err := json.Unmarshal(raw, &cs); err != nil {
+				return false, err
+			}
+		}
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		if cs.Initialized {
+			cur := make([]ChannelRecord, 0, len(cs.Channels))
+			for _, c := range cs.Channels {
+				cur = append(cur, cloneChannelRecord(c))
+			}
+			next, merr := chFn(snap.Data, cur)
+			if merr != nil {
+				if errors.Is(merr, errKeep) {
+					return true, nil
+				}
+				return true, merr
+			}
+			cs.Channels = next
+			out, merr := json.Marshal(cs)
+			if merr != nil {
+				return true, merr
+			}
+			data[key] = out
+			data[keySchema] = []byte(strconv.Itoa(Schema))
+			for _, suffix := range legacyChannelSuffixes {
+				delete(data, clusterKey(cluster, suffix))
+			}
+			err = s.o.Backend.Save(ctx, snap, data)
+			if errors.Is(err, store.ErrConflict) {
+				continue
+			}
+			return true, err
+		}
+		if merr := legacyFn(data); merr != nil {
+			if errors.Is(merr, errKeep) {
+				return false, nil
+			}
+			return false, merr
+		}
+		err = s.o.Backend.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		return false, err
+	}
+	return false, store.ErrConflict
+}
+
+func setStoredJSON(data map[string][]byte, key string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	data[key] = b
+	return nil
 }
 
 func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string, clusterEnabled bool, ch resolvedChannel) ChannelView {
@@ -730,6 +887,10 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 			}
 			keptIDs[id] = true
 			prev, existed := byID[id]
+			if (id == ChannelTelegram && (s.tokenFromFile(cluster) || s.tgLinkFromFile(cluster)) && p.in.Type != ChannelTelegram) ||
+				(id == ChannelMattermost && (s.mmTokenFromFile(cluster) || s.mmConfigFromFile(cluster)) && p.in.Type != ChannelMattermost) {
+				return nil, ErrConfigFromFile
+			}
 			if existed && prev.Type != p.in.Type {
 				// Type changed on an existing id: clear previous type-specific data.
 				prev = ChannelRecord{ID: id, Type: p.in.Type}
@@ -776,10 +937,11 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 				if fileTok && (p.tok != "" || p.in.ClearToken) {
 					return nil, ErrTokenFromFile
 				}
-
 				if p.in.ClearToken {
-					rec.MMToken = nil
-				} else if p.tok != "" {
+					return nil, invalidf("bot token is required")
+				}
+
+				if p.tok != "" {
 					if len(s.o.TokenKey) == 0 {
 						return nil, ErrNoTokenKey
 					}
@@ -915,6 +1077,50 @@ func (s *Service) LinkCodeForChannel(ctx context.Context, cluster, channelType, 
 	return code, expires, nil
 }
 
+func (s *Service) linkedSiblingsInRecords(cluster string, recs []ChannelRecord, chType, excludeID string) (otherSameType, otherAny bool) {
+	for _, c := range recs {
+		if c.ID == excludeID {
+			continue
+		}
+		linked := false
+		switch c.Type {
+		case ChannelTelegram:
+			if c.ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+				fc, ok := s.tgFileCluster(cluster)
+				linked = ok && fc.valid && fc.chatID != 0
+			} else if c.Link != nil && c.Link.ChatID != 0 {
+				linked = true
+			}
+		case ChannelMattermost:
+			if c.ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
+				fc, _, ok := s.mmFileCluster(cluster)
+				linked = ok && fc.valid && fc.channelID != ""
+			} else if c.MM != nil && c.MM.ChannelID != "" {
+				linked = true
+			}
+		}
+		if !linked {
+			continue
+		}
+		otherAny = true
+		if c.Type == chType {
+			otherSameType = true
+		}
+	}
+	return otherSameType, otherAny
+}
+
+func clearCodeHashEverywhere(recs []ChannelRecord, hash string) {
+	for i := range recs {
+		if recs[i].Link != nil && subtle.ConstantTimeCompare([]byte(hash), []byte(recs[i].Link.CodeHash)) == 1 {
+			recs[i].Link.CodeHash, recs[i].Link.CodeExpires, recs[i].Link.Tries = "", time.Time{}, 0
+		}
+		if recs[i].CodeHash != "" && subtle.ConstantTimeCompare([]byte(hash), []byte(recs[i].CodeHash)) == 1 {
+			recs[i].CodeHash, recs[i].CodeExpires, recs[i].Tries = "", time.Time{}, 0
+		}
+	}
+}
+
 // UnlinkChannel unlinks a specific channel ID (or falls back to type-based unlink).
 func (s *Service) UnlinkChannel(ctx context.Context, cluster, channelType, channelID string) error {
 	cluster, err := normCluster(cluster)
@@ -928,8 +1134,8 @@ func (s *Service) UnlinkChannel(ctx context.Context, cluster, channelType, chann
 		}
 		return s.Unlink(ctx, cluster)
 	}
-	var unlinkedTG bool
-	var unlinkedMM bool
+	var unlinkedType string
+	var otherSameType, otherAny bool
 	err = s.mutateChannels(ctx, cluster, func(cur []ChannelRecord) ([]ChannelRecord, error) {
 		idx := slices.IndexFunc(cur, func(c ChannelRecord) bool { return c.ID == channelID })
 		if idx < 0 {
@@ -942,7 +1148,7 @@ func (s *Service) UnlinkChannel(ctx context.Context, cluster, channelType, chann
 				return nil, ErrConfigFromFile
 			}
 			ch.Link = nil
-			unlinkedTG = true
+			unlinkedType = ChannelTelegram
 		case ChannelMattermost:
 			if ch.ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
 				return nil, ErrConfigFromFile
@@ -955,37 +1161,40 @@ func (s *Service) UnlinkChannel(ctx context.Context, cluster, channelType, chann
 				ch.MM.ChannelName = ""
 				ch.MM.LinkedAt = time.Time{}
 				ch.MM.LinkedBy = ""
-				unlinkedMM = true
+				unlinkedType = ChannelMattermost
 			}
 		}
 		cur[idx] = ch
+		otherSameType, otherAny = s.linkedSiblingsInRecords(cluster, cur, ch.Type, ch.ID)
 		return cur, nil
 	})
 	if err != nil {
 		return err
 	}
-	if unlinkedTG {
-		s.forget(ctx, cluster)
-	}
-	if unlinkedMM {
-		s.forgetMM(ctx, cluster)
+	if unlinkedType != "" {
+		s.forgetChannel(ctx, cluster, unlinkedType, channelID, otherSameType, otherAny)
 	}
 	s.Kick()
 	return nil
 }
 
-// claimTGLinkCode attempts to claim code against any Telegram channel on cluster.
-func (s *Service) claimTGLinkCode(ctx context.Context, cluster, code string, chat tgChat, by string, countWrong bool) (matchedChID string, prevChatID int64, ok bool, err error) {
+// claimTGLinkCode attempts to claim code against a Telegram channel on cluster
+// whose resolved bot token matches botTokHash.
+func (s *Service) claimTGLinkCode(ctx context.Context, cluster, botTokHash, code string, chat tgChat, by string, countWrong bool) (matchedChID string, prevChatID int64, otherSameType, otherAny, ok bool, err error) {
 	cluster, err = normCluster(cluster)
 	if err != nil {
-		return "", 0, false, err
+		return "", 0, false, false, false, err
+	}
+	if botTokHash == "" {
+		return "", 0, false, false, false, nil
 	}
 	now := s.now()
 	h := hashCode(code)
-	err = s.mutateChannels(ctx, cluster, func(cur []ChannelRecord) ([]ChannelRecord, error) {
+	err = s.mutateChannelsWithData(ctx, cluster, func(data map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
 		ok = false
 		matchedChID = ""
 		prevChatID = 0
+		otherSameType, otherAny = false, false
 		changed := false
 		for i := range cur {
 			ch := &cur[i]
@@ -993,6 +1202,10 @@ func (s *Service) claimTGLinkCode(ctx context.Context, cluster, code string, cha
 				continue
 			}
 			if ch.ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+				continue
+			}
+			rc := s.resolveChannel(data, cluster, *ch)
+			if rc.tokErr != nil || rc.tok == "" || tokenHash(rc.tok) != botTokHash {
 				continue
 			}
 			if ch.Link.CodeHash == "" || !now.Before(ch.Link.CodeExpires) {
@@ -1006,7 +1219,9 @@ func (s *Service) claimTGLinkCode(ctx context.Context, cluster, code string, cha
 					LinkedAt: now.UTC(),
 					LinkedBy: by,
 				}
+				clearCodeHashEverywhere(cur, h)
 				matchedChID = ch.ID
+				otherSameType, otherAny = s.linkedSiblingsInRecords(cluster, cur, ChannelTelegram, ch.ID)
 				ok = true
 				changed = true
 				break
@@ -1014,7 +1229,9 @@ func (s *Service) claimTGLinkCode(ctx context.Context, cluster, code string, cha
 			if countWrong {
 				ch.Link.Tries++
 				if ch.Link.Tries >= maxCodeTries {
+					locked := ch.Link.CodeHash
 					ch.Link.CodeHash = ""
+					clearCodeHashEverywhere(cur, locked)
 				}
 				changed = true
 			}
@@ -1025,34 +1242,29 @@ func (s *Service) claimTGLinkCode(ctx context.Context, cluster, code string, cha
 		return cur, nil
 	})
 	if err != nil {
-		return "", 0, false, err
+		return "", 0, false, false, false, err
 	}
-	if ok && matchedChID == ChannelTelegram {
-		// Keep legacy keyLink in sync when present so legacy readers see the update.
-		_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error {
-			if l.ChatID == 0 && l.CodeHash == "" {
-				return errKeep
-			}
-			*l = Link{ChatID: chat.ID, Title: clipRunes(chat.Title, 128), LinkedAt: now.UTC(), LinkedBy: by}
-			return nil
-		})
-	}
-	return matchedChID, prevChatID, ok, nil
+	return matchedChID, prevChatID, otherSameType, otherAny, ok, nil
 }
 
-// claimMMLinkCode attempts to claim code against any Mattermost-compatible channel on cluster.
-func (s *Service) claimMMLinkCode(ctx context.Context, cluster, code, mmChannelID, chanName, by string, countWrong bool) (matchedChID, prevChanID string, ok bool, err error) {
+// claimMMLinkCode attempts to claim code against a Mattermost-compatible channel
+// on cluster whose resolved bot token matches botTokHash.
+func (s *Service) claimMMLinkCode(ctx context.Context, cluster, botTokHash, code, mmChannelID, chanName, by string, countWrong bool) (matchedChID, prevChanID string, otherSameType, otherAny, ok bool, err error) {
 	cluster, err = normCluster(cluster)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, false, false, err
+	}
+	if botTokHash == "" {
+		return "", "", false, false, false, nil
 	}
 	norm := strings.ReplaceAll(strings.TrimSpace(code), "-", "")
 	now := s.now()
 	h := hashCode(norm)
-	err = s.mutateChannels(ctx, cluster, func(cur []ChannelRecord) ([]ChannelRecord, error) {
+	err = s.mutateChannelsWithData(ctx, cluster, func(data map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
 		ok = false
 		matchedChID = ""
 		prevChanID = ""
+		otherSameType, otherAny = false, false
 		changed := false
 		for i := range cur {
 			ch := &cur[i]
@@ -1062,7 +1274,10 @@ func (s *Service) claimMMLinkCode(ctx context.Context, cluster, code, mmChannelI
 			if ch.ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
 				continue
 			}
-			// Check per-channel code first, and also legacy cluster keyLink code when ID == "mattermost".
+			rc := s.resolveChannel(data, cluster, *ch)
+			if rc.tokErr != nil || rc.tok == "" || tokenHash(rc.tok) != botTokHash {
+				continue
+			}
 			if ch.CodeHash == "" || !now.Before(ch.CodeExpires) {
 				continue
 			}
@@ -1078,7 +1293,9 @@ func (s *Service) claimMMLinkCode(ctx context.Context, cluster, code, mmChannelI
 				ch.MM.At = now.UTC()
 				ch.MM.By = by
 				ch.CodeHash, ch.CodeExpires, ch.Tries = "", time.Time{}, 0
+				clearCodeHashEverywhere(cur, h)
 				matchedChID = ch.ID
+				otherSameType, otherAny = s.linkedSiblingsInRecords(cluster, cur, ChannelMattermost, ch.ID)
 				ok = true
 				changed = true
 				break
@@ -1086,7 +1303,9 @@ func (s *Service) claimMMLinkCode(ctx context.Context, cluster, code, mmChannelI
 			if countWrong {
 				ch.Tries++
 				if ch.Tries >= maxCodeTries {
+					locked := ch.CodeHash
 					ch.CodeHash = ""
+					clearCodeHashEverywhere(cur, locked)
 				}
 				changed = true
 			}
@@ -1097,38 +1316,9 @@ func (s *Service) claimMMLinkCode(ctx context.Context, cluster, code, mmChannelI
 		return cur, nil
 	})
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, false, false, err
 	}
-	if ok {
-		return matchedChID, prevChanID, true, nil
-	}
-	// Fallback: legacy LinkCode stored on cluster.<id>.link (if unmigrated).
-	claimed, uerr := s.useMMCode(ctx, cluster, code, countWrong)
-	if uerr != nil || !claimed {
-		return "", "", false, uerr
-	}
-	err = s.mutateChannels(ctx, cluster, func(cur []ChannelRecord) ([]ChannelRecord, error) {
-		idx := slices.IndexFunc(cur, func(c ChannelRecord) bool { return c.Type == ChannelMattermost })
-		if idx < 0 {
-			return nil, errKeep
-		}
-		if cur[idx].MM == nil {
-			cur[idx].MM = &mmConfig{}
-		}
-		prevChanID = cur[idx].MM.ChannelID
-		cur[idx].MM.ChannelID = mmChannelID
-		cur[idx].MM.ChannelName = chanName
-		cur[idx].MM.LinkedAt = now.UTC()
-		cur[idx].MM.LinkedBy = by
-		cur[idx].MM.At = now.UTC()
-		cur[idx].MM.By = by
-		matchedChID = cur[idx].ID
-		return cur, nil
-	})
-	if err != nil {
-		return "", "", false, err
-	}
-	return matchedChID, prevChanID, matchedChID != "", nil
+	return matchedChID, prevChanID, otherSameType, otherAny, ok, nil
 }
 
 // TestClusterChannelToken checks a specific channel's stored Telegram bot token (or the first TG channel if channelID == "").

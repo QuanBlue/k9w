@@ -189,6 +189,18 @@ func (s *Service) mmTokenFromFile(cluster string) bool {
 }
 
 func (s *Service) mmTokenFromData(data map[string][]byte, cluster string) (tok, source string, err error) {
+	if s.channelsInitialized(data, cluster) {
+		chs, cerr := s.channelsFromData(data, cluster)
+		if cerr != nil {
+			return "", "", cerr
+		}
+		for _, ch := range chs {
+			if ch.rec.Type == ChannelMattermost {
+				return ch.tok, ch.tokSrc, ch.tokErr
+			}
+		}
+		return "", "", errNoMMToken
+	}
 	if s.mmTokenFromFile(cluster) {
 		tok, ok := s.mmDirToken(cluster)
 		if !ok {
@@ -347,7 +359,6 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 	if fromFile && tokIn != "" {
 		return ErrTokenFromFile
 	}
-	var newTokRec *tokenRecord
 	if tokIn != "" {
 		if len(s.o.TokenKey) == 0 {
 			return ErrNoTokenKey
@@ -355,96 +366,107 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 		if tokIn, err = validateMMToken(tokIn); err != nil {
 			return err
 		}
-		sealed, serr := store.Seal(s.o.TokenKey, mmTokenAAD(cluster), []byte(tokIn))
-		if serr != nil {
-			return errors.New("alerts: cannot seal the Mattermost-compatible bot token")
-		}
-		rec := tokenRecord{V: mmTokenVersion, Sealed: sealed, At: s.now().UTC(), By: clipRunes(by, 64)}
-		newTokRec = &rec
-		if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMMToken), func(r *tokenRecord) error {
-			*r = rec
-			return nil
-		}); err != nil {
-			return err
-		}
-	} else {
-		snap, lerr := s.loadSnap(ctx)
-		if lerr != nil {
-			return lerr
-		}
-		if _, _, terr := s.mmTokenFromData(snap.Data, cluster); terr != nil {
-			// Also check if channels list has a Mattermost channel with a token.
-			hasChTok := false
-			if chs, cerr := s.channelsFromData(snap.Data, cluster); cerr == nil {
-				for _, ch := range chs {
-					if ch.rec.Type == ChannelMattermost && ch.tokErr == nil && ch.tok != "" {
-						hasChTok = true
-						break
+	}
+	var errNoTok error
+	if _, err := s.mutateLegacyOrChannels(ctx, cluster,
+		func(data map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
+			idx := -1
+			for i := range cur {
+				if cur[i].ID == ChannelMattermost && cur[i].Type == ChannelMattermost {
+					idx = i
+					break
+				}
+				if idx < 0 && cur[i].Type == ChannelMattermost {
+					idx = i
+				}
+			}
+			chID := ChannelMattermost
+			var prevCfg mmConfig
+			hasTok := tokIn != "" || (idx >= 0 && cur[idx].ID == ChannelMattermost && fromFile)
+			if idx >= 0 {
+				chID = cur[idx].ID
+				if cur[idx].MM != nil {
+					prevCfg = *cur[idx].MM
+				}
+				if !hasTok && cur[idx].MMToken != nil && len(cur[idx].MMToken.Sealed) > 0 {
+					if _, _, terr := s.openChannelMMToken(cluster, cur[idx].ID, cur[idx].MMToken); terr == nil {
+						hasTok = true
 					}
 				}
 			}
-			if !hasChTok {
-				return invalidf("bot token is required")
+			if !hasTok {
+				errNoTok = invalidf("bot token is required")
+				return nil, errNoTok
 			}
+			nextCfg := mmConfig{
+				APIURL:    apiURL,
+				WSURL:     wsURL,
+				ChannelID: chanID,
+				At:        s.now().UTC(),
+				By:        clipRunes(by, 64),
+				Gen:       prevCfg.Gen + 1,
+			}
+			if chanID != "" && chanID == prevCfg.ChannelID {
+				nextCfg.ChannelName = prevCfg.ChannelName
+				nextCfg.LinkedAt = prevCfg.LinkedAt
+				nextCfg.LinkedBy = prevCfg.LinkedBy
+			}
+			var chTok *tokenRecord
+			if tokIn != "" {
+				sealedCh, serr := store.Seal(s.o.TokenKey, mmTokenAADForChannel(cluster, chID), []byte(tokIn))
+				if serr != nil {
+					return nil, errors.New("alerts: cannot seal the Mattermost-compatible bot token")
+				}
+				chTok = &tokenRecord{V: mmTokenVersion, Sealed: sealedCh, At: s.now().UTC(), By: clipRunes(by, 64)}
+			}
+			if idx >= 0 {
+				cur[idx].MM = &nextCfg
+				if chTok != nil {
+					cur[idx].MMToken = chTok
+				}
+				return cur, nil
+			}
+			return append(cur, ChannelRecord{ID: ChannelMattermost, Name: "Mattermost-compatible", Type: ChannelMattermost, Enabled: true, MM: &nextCfg, MMToken: chTok}), nil
+		},
+		func(data map[string][]byte) error {
+			if tokIn != "" {
+				sealed, serr := store.Seal(s.o.TokenKey, mmTokenAAD(cluster), []byte(tokIn))
+				if serr != nil {
+					return errors.New("alerts: cannot seal the Mattermost-compatible bot token")
+				}
+				rec := tokenRecord{V: mmTokenVersion, Sealed: sealed, At: s.now().UTC(), By: clipRunes(by, 64)}
+				if serr := setStoredJSON(data, clusterKey(cluster, keyMMToken), rec); serr != nil {
+					return serr
+				}
+			} else if _, _, terr := s.mmTokenFromData(data, cluster); terr != nil {
+				errNoTok = invalidf("bot token is required")
+				return errNoTok
+			}
+			cfg, derr := decode[mmConfig](data, clusterKey(cluster, keyMM))
+			if derr != nil {
+				return derr
+			}
+			next := mmConfig{
+				APIURL:    apiURL,
+				WSURL:     wsURL,
+				ChannelID: chanID,
+				At:        s.now().UTC(),
+				By:        clipRunes(by, 64),
+				Gen:       cfg.Gen + 1,
+			}
+			if chanID != "" && chanID == cfg.ChannelID {
+				next.ChannelName = cfg.ChannelName
+				next.LinkedAt = cfg.LinkedAt
+				next.LinkedBy = cfg.LinkedBy
+			}
+			return setStoredJSON(data, clusterKey(cluster, keyMM), next)
+		},
+	); err != nil {
+		if errNoTok != nil {
+			return errNoTok
 		}
-	}
-	var savedCfg mmConfig
-	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMM), func(cfg *mmConfig) error {
-		next := mmConfig{
-			APIURL:    apiURL,
-			WSURL:     wsURL,
-			ChannelID: chanID,
-			At:        s.now().UTC(),
-			By:        clipRunes(by, 64),
-			Gen:       cfg.Gen + 1,
-		}
-		if chanID != "" && chanID == cfg.ChannelID {
-			next.ChannelName = cfg.ChannelName
-			next.LinkedAt = cfg.LinkedAt
-			next.LinkedBy = cfg.LinkedBy
-		}
-		*cfg = next
-		savedCfg = next
-		return nil
-	}); err != nil {
 		return err
 	}
-	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
-		if !cs.Initialized {
-			return errKeep
-		}
-		for i := range cs.Channels {
-			if cs.Channels[i].ID == ChannelMattermost || cs.Channels[i].Type == ChannelMattermost {
-				cp := savedCfg
-				if cs.Channels[i].MM != nil && chanID != "" && chanID == cs.Channels[i].MM.ChannelID {
-					cp.ChannelName = cs.Channels[i].MM.ChannelName
-					cp.LinkedAt = cs.Channels[i].MM.LinkedAt
-					cp.LinkedBy = cs.Channels[i].MM.LinkedBy
-				}
-				if cs.Channels[i].MM != nil && cp.Gen <= cs.Channels[i].MM.Gen {
-					cp.Gen = cs.Channels[i].MM.Gen + 1
-				}
-				cs.Channels[i].MM = &cp
-				if newTokRec != nil {
-					if sealedCh, serr := store.Seal(s.o.TokenKey, mmTokenAADForChannel(cluster, cs.Channels[i].ID), []byte(tokIn)); serr == nil {
-						cs.Channels[i].MMToken = &tokenRecord{V: mmTokenVersion, Sealed: sealedCh, At: newTokRec.At, By: newTokRec.By}
-					} else {
-						tr := *newTokRec
-						cs.Channels[i].MMToken = &tr
-					}
-				}
-				return nil
-			}
-		}
-		cp := savedCfg
-		var trPtr *tokenRecord
-		if newTokRec != nil {
-			tr := *newTokRec
-			trPtr = &tr
-		}
-		cs.Channels = append(cs.Channels, ChannelRecord{ID: ChannelMattermost, Name: "Mattermost-compatible", Type: ChannelMattermost, Enabled: true, MM: &cp, MMToken: trPtr})
-		return nil
-	})
 	s.Kick()
 	return nil
 }
@@ -471,39 +493,55 @@ func (s *Service) UnlinkMattermost(ctx context.Context, cluster string) error {
 	if s.mmChannelFromFile(cluster) {
 		return ErrConfigFromFile
 	}
-	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMM), func(cfg *mmConfig) error {
-		if cfg.ChannelID == "" && cfg.ChannelName == "" && cfg.LinkedAt.IsZero() && cfg.LinkedBy == "" {
-			return errKeep
-		}
-		cfg.ChannelID = ""
-		cfg.ChannelName = ""
-		cfg.LinkedAt = time.Time{}
-		cfg.LinkedBy = ""
-		return nil
-	}); err != nil {
+	var unlinkedID string
+	var otherSameType, otherAny bool
+	changed := false
+	if _, err := s.mutateLegacyOrChannels(ctx, cluster,
+		func(_ map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
+			for i := range cur {
+				if cur[i].Type == ChannelMattermost && cur[i].MM != nil && cur[i].MM.ChannelID != "" {
+					if cur[i].ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
+						continue
+					}
+					unlinkedID = cur[i].ID
+					cur[i].MM.ChannelID = ""
+					cur[i].MM.ChannelName = ""
+					cur[i].MM.LinkedAt = time.Time{}
+					cur[i].MM.LinkedBy = ""
+					changed = true
+					otherSameType, otherAny = s.linkedSiblingsInRecords(cluster, cur, ChannelMattermost, cur[i].ID)
+					return cur, nil
+				}
+			}
+			return nil, errKeep
+		},
+		func(data map[string][]byte) error {
+			cfg, derr := decode[mmConfig](data, clusterKey(cluster, keyMM))
+			if derr != nil {
+				return derr
+			}
+			if cfg.ChannelID == "" && cfg.ChannelName == "" && cfg.LinkedAt.IsZero() && cfg.LinkedBy == "" {
+				return errKeep
+			}
+			unlinkedID = ChannelMattermost
+			cfg.ChannelID = ""
+			cfg.ChannelName = ""
+			cfg.LinkedAt = time.Time{}
+			cfg.LinkedBy = ""
+			changed = true
+			if recs, _, lerr := s.loadChannelRecords(data, cluster); lerr == nil {
+				otherSameType, otherAny = s.linkedSiblingsInRecords(cluster, recs, ChannelMattermost, ChannelMattermost)
+			}
+			return setStoredJSON(data, clusterKey(cluster, keyMM), cfg)
+		},
+	); err != nil {
 		return err
 	}
-	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
-		if !cs.Initialized {
-			return errKeep
-		}
-		changed := false
-		for i := range cs.Channels {
-			if cs.Channels[i].Type == ChannelMattermost && cs.Channels[i].MM != nil && cs.Channels[i].MM.ChannelID != "" {
-				cs.Channels[i].MM.ChannelID = ""
-				cs.Channels[i].MM.ChannelName = ""
-				cs.Channels[i].MM.LinkedAt = time.Time{}
-				cs.Channels[i].MM.LinkedBy = ""
-				changed = true
-				break
-			}
-		}
-		if !changed {
-			return errKeep
-		}
-		return nil
-	})
-	s.forgetMM(ctx, cluster)
+	if changed {
+		s.forgetChannel(ctx, cluster, ChannelMattermost, unlinkedID, otherSameType, otherAny)
+	} else {
+		s.forgetMM(ctx, cluster)
+	}
 	s.Kick()
 	return nil
 }
@@ -518,39 +556,62 @@ func (s *Service) ClearMattermost(ctx context.Context, cluster string) error {
 	if s.mmConfigFromFile(cluster) {
 		return ErrConfigFromFile
 	}
-	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMM), func(cfg *mmConfig) error {
-		if cfg.APIURL == "" && cfg.WSURL == "" && cfg.ChannelID == "" {
-			return errKeep
-		}
-		*cfg = mmConfig{}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if !s.mmTokenFromFile(cluster) {
-		if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMMToken), func(r *tokenRecord) error {
-			if len(r.Sealed) == 0 {
+	if _, err := s.mutateLegacyOrChannels(ctx, cluster,
+		func(_ map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
+			changed := false
+			kept := cur[:0]
+			for _, c := range cur {
+				if c.Type == ChannelMattermost || c.ID == ChannelMattermost {
+					if c.ID == ChannelMattermost && s.mmTokenFromFile(cluster) {
+						if c.MM != nil {
+							c.MM = nil
+							changed = true
+						}
+						kept = append(kept, c)
+						continue
+					}
+					changed = true
+					continue
+				}
+				kept = append(kept, c)
+			}
+			if !changed {
+				return nil, errKeep
+			}
+			return kept, nil
+		},
+		func(data map[string][]byte) error {
+			changed := false
+			cfg, derr := decode[mmConfig](data, clusterKey(cluster, keyMM))
+			if derr != nil {
+				return derr
+			}
+			if cfg.APIURL != "" || cfg.WSURL != "" || cfg.ChannelID != "" {
+				if serr := setStoredJSON(data, clusterKey(cluster, keyMM), mmConfig{}); serr != nil {
+					return serr
+				}
+				changed = true
+			}
+			if !s.mmTokenFromFile(cluster) {
+				r, terr := decode[tokenRecord](data, clusterKey(cluster, keyMMToken))
+				if terr != nil {
+					return terr
+				}
+				if len(r.Sealed) > 0 {
+					if serr := setStoredJSON(data, clusterKey(cluster, keyMMToken), tokenRecord{}); serr != nil {
+						return serr
+					}
+					changed = true
+				}
+			}
+			if !changed {
 				return errKeep
 			}
-			*r = tokenRecord{}
 			return nil
-		}); err != nil {
-			return err
-		}
+		},
+	); err != nil {
+		return err
 	}
-	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
-		if !cs.Initialized {
-			return errKeep
-		}
-		before := len(cs.Channels)
-		cs.Channels = slices.DeleteFunc(cs.Channels, func(c ChannelRecord) bool {
-			return c.ID == ChannelMattermost || c.Type == ChannelMattermost
-		})
-		if len(cs.Channels) == before {
-			return errKeep
-		}
-		return nil
-	})
 	s.forgetMM(ctx, cluster)
 	s.Kick()
 	return nil

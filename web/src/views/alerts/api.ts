@@ -99,6 +99,7 @@ export interface ChannelSummary {
   type: AlertChannelType;
   enabled: boolean;
   ready: boolean;
+  tokenSet?: boolean;
   botName?: string;
   state?: MattermostState | string;
   lastError?: string;

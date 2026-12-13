@@ -1432,6 +1432,14 @@ An older k9w does not know what a newer one stored. Before going back:
   let the owner use the link, or set a password with `k9w user passwd <name> --temporary`; for
   passkeys run `k9w user reset-2fa` (`k9w user list` shows both). Keep one administrator with
   TOTP only until you are sure you will not roll back.
+- **Alerts (multi-channel, schema v3).** Once a cluster's channels are migrated or edited, the
+  alerts store (`k9w-alerts` Secret or `alerts.json`) is upgraded to schema version `3`, stores
+  channels under `cluster.<id>.channels`, and deletes legacy single-channel keys (`.token`,
+  `.link`, `.mm`, `.mmtoken`). An older release (`<=` the previous release before multi-channel)
+  cannot read schema `3` (`ErrNewerSchema`) and will not see channels from legacy keys. Rolling back
+  to that earlier release therefore requires restoring the pre-upgrade `k9w-alerts` Secret (or
+  `alerts.json`) / `.k9wb` backup, or re-setting up alerts after clearing/resetting the alerts
+  store.
 - **Backups.** A backup made by this release cannot be restored by an older one. Restoring a
   backup brings back links that were pending when it was made, until they expire.
 - **AI budgets.** An older release may neither count nor keep the daily token usage, so limits

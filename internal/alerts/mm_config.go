@@ -296,6 +296,18 @@ func (s *Service) resolveTGChatTitle(ctx context.Context, cluster string, chatID
 // ("file", "web", or ""). A chatId in ConfigFile wins over a console link while
 // preserving any pending LinkCode on the stored Link for Mattermost linking.
 func (s *Service) tgEffectiveLink(data map[string][]byte, cluster string) (l Link, linkSrc string, err error) {
+	if s.channelsInitialized(data, cluster) {
+		chs, cerr := s.channelsFromData(data, cluster)
+		if cerr != nil {
+			return Link{}, "", cerr
+		}
+		for _, ch := range chs {
+			if ch.rec.Type == ChannelTelegram {
+				return ch.link, ch.linkSrc, nil
+			}
+		}
+		return Link{}, "", nil
+	}
 	stored, err := decode[Link](data, clusterKey(cluster, keyLink))
 	if err != nil {
 		return Link{}, "", err
@@ -347,6 +359,18 @@ func (s *Service) mmChannelFromFile(cluster string) bool {
 // an empty channelId, API/WS URLs come from the file while a channel linked via
 // link-code in the store is still used.
 func (s *Service) mmEffectiveConfig(data map[string][]byte, cluster string) (cfg mmConfig, cfgSrc, chanSrc, configErr string, err error) {
+	if s.channelsInitialized(data, cluster) {
+		chs, cerr := s.channelsFromData(data, cluster)
+		if cerr != nil {
+			return mmConfig{}, "", "", "", cerr
+		}
+		for _, ch := range chs {
+			if ch.rec.Type == ChannelMattermost {
+				return ch.mmCfg, ch.mmCfgSrc, ch.mmChanSrc, ch.mmCfgErr, nil
+			}
+		}
+		return mmConfig{}, "", "", "", nil
+	}
 	if fc, gen, ok := s.mmFileCluster(cluster); ok {
 		if !fc.valid {
 			return mmConfig{}, SourceFile, SourceFile, fc.err, nil

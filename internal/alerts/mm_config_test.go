@@ -449,8 +449,16 @@ func TestMMChannelLinkByCodeAndUnlink(t *testing.T) {
 		})
 	}
 	waitFor(t, "code locked out", func() bool {
-		l, _ := read[Link](ctx, e.s.o.Backend, clusterKey(primaryID, keyLink))
-		return l.CodeHash == ""
+		cs, _ := read[channelStore](ctx, e.s.o.Backend, clusterKey(primaryID, keyChannels))
+		if !cs.Initialized {
+			return false
+		}
+		for _, ch := range cs.Channels {
+			if ch.Type == ChannelMattermost && ch.CodeHash != "" {
+				return false
+			}
+		}
+		return true
 	})
 	if len(fm.allPosts()) != 0 {
 		t.Fatalf("wrong codes in unconfigured channel must stay silent, got %+v", fm.allPosts())
@@ -721,7 +729,7 @@ func TestTelegramConfigFileChatIDPrecedenceAndLazyTitle(t *testing.T) {
 			},
 		},
 	})
-	e.s.onMessage(ctx, nil, "", botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{
+	e.s.onMessage(ctx, nil, tokenHash(testToken), botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{
 		MessageID: 10, Chat: tgChat{ID: fileChatID, Type: "supergroup", Title: "Observed Title"},
 		MigrateToChatID: -100999999,
 	}, []string{primaryID})
@@ -753,8 +761,8 @@ func TestMMChannelLinkAndConfigEdgeBranches(t *testing.T) {
 	if err := e.s.UnlinkMattermost(ctx, "../bad"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("UnlinkMattermost bad cluster: %v", err)
 	}
-	if _, err := e.s.useMMCode(ctx, "../bad", "CODE", false); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("useMMCode bad cluster: %v", err)
+	if _, _, _, _, _, err := e.s.claimMMLinkCode(ctx, "../bad", tokenHash(testMMToken), "CODE", testMMChanID, "chan", "alice", false); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("claimMMLinkCode bad cluster: %v", err)
 	}
 	if _, _, err := e.s.LinkCodeFor(ctx, "../bad", ChannelMattermost); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("LinkCodeFor bad cluster: %v", err)
@@ -776,9 +784,9 @@ func TestMMChannelLinkAndConfigEdgeBranches(t *testing.T) {
 	// onMMChannelLink edge cases: empty clusterIDs, file-locked MM channel skipped, reply in thread (RootID != ""), empty sender fallback, and store failure.
 	c, _ := newMMClient(fm.URL, "", testMMToken, fm.Client(), e.s.mmGateFor(tokenHash(testMMToken)))
 	m := &mmMessenger{c: c, botUserID: testMMBotID, editInterval: e.s.mmEditInterval()}
-	e.s.onMMChannelLink(ctx, c, m, mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p1", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "" }, "CODE", nil, false)
+	e.s.onMMChannelLink(ctx, c, m, tokenHash(testMMToken), mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p1", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "" }, "CODE", nil, false)
 	// File-locked MM channel is skipped even when a code is sent in a thread (RootID != "").
-	e.s.onMMChannelLink(ctx, c, m, mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p2", RootID: "root-1", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "" }, "CODE", []string{primaryID}, true)
+	e.s.onMMChannelLink(ctx, c, m, tokenHash(testMMToken), mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p2", RootID: "root-1", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "" }, "CODE", []string{primaryID}, true)
 	// Link inside a thread with empty resolveSender falls back to post.UserID and replies under RootID.
 	writeAlertsConfigFile(t, cfgPath, map[string]any{})
 	if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, Token: testMMToken}, "root"); err != nil {
@@ -788,7 +796,7 @@ func TestMMChannelLinkAndConfigEdgeBranches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.s.onMMChannelLink(ctx, c, m, mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p3", RootID: "root-thread", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "" }, code, []string{primaryID}, false)
+	e.s.onMMChannelLink(ctx, c, m, tokenHash(testMMToken), mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p3", RootID: "root-thread", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "" }, code, []string{primaryID}, false)
 	posts := fm.allPosts()
 	if len(posts) == 0 || posts[len(posts)-1].RootID != "root-thread" {
 		t.Fatalf("expected thread reply under root-thread, posts=%+v", posts)
@@ -798,7 +806,7 @@ func TestMMChannelLinkAndConfigEdgeBranches(t *testing.T) {
 		load: func(context.Context) (store.Snapshot, error) { return store.Snapshot{}, errors.New("boom") },
 		save: func(context.Context, store.Snapshot, map[string][]byte) error { return errors.New("boom") },
 	}, TokenKey: mmTestKey()})
-	failSvc.onMMChannelLink(ctx, c, m, mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p4", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "alice" }, "CODE", []string{primaryID}, false)
+	failSvc.onMMChannelLink(ctx, c, m, tokenHash(testMMToken), mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPost{ID: "p4", ChannelID: testMMChanID, UserID: testMMUserID}, func() string { return "alice" }, "CODE", []string{primaryID}, false)
 	if _, err := failSvc.PutSettingsKeepDelivery(ctx, primaryID, DefaultSettings()); err == nil {
 		t.Fatal("expected store error from PutSettingsKeepDelivery")
 	}

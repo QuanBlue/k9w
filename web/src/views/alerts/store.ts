@@ -26,6 +26,7 @@ import {
   channelViewsToDrafts,
   effectiveSavedChannels,
   formatMattermostTestResult,
+  isChannelFileManaged,
   newChannelDraft,
   validateChannelDraft,
   validateMattermostDraft,
@@ -323,8 +324,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (!canManageBot()) return flash(SUPER_ADMIN_ONLY, "warn");
     const target = channels().find((c) => c.key === key);
     if (!target) return;
-    const saved = savedChannelFor(target);
-    if (saved && (saved.source === "file" || saved.tokenSource === "file" || saved.configSource === "file" || saved.channelSource === "file")) {
+    if (isChannelFileManaged(savedChannelFor(target))) {
       return flash("Configured from deployment file; change or remove it there", "warn");
     }
     setDraftChannels(channels().filter((c) => c.key !== key));
@@ -332,6 +332,11 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   function setChannelTypeForRow(key: string, type: ChannelType) {
     if (!canManageBot()) return flash(SUPER_ADMIN_ONLY, "warn");
+    const target = channels().find((c) => c.key === key);
+    if (!target) return;
+    if (isChannelFileManaged(savedChannelFor(target))) {
+      return flash("Configured from deployment file; change or remove it there", "warn");
+    }
     flags.tokenTestSeq[key] = (flags.tokenTestSeq[key] ?? 0) + 1;
     flags.mmTestSeq[key] = (flags.mmTestSeq[key] ?? 0) + 1;
     setChannelTokenTest(key, null);
@@ -356,15 +361,20 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     updateChannel(key, { token: value, clearToken: false });
   }
 
+  function canClearChannelToken(target: ReturnType<typeof channels>[number] | undefined): boolean {
+    if (!target || !canManageBot() || target.type !== "telegram") return false;
+    const saved = savedChannelFor(target);
+    return Boolean(saved && saved.tokenSet && saved.storable && saved.tokenSource !== "file");
+  }
+
   function toggleClearChannelToken(key: string) {
-    if (!canManageBot()) return;
     const target = channels().find((c) => c.key === key);
-    if (!target) return;
-    const nextClear = !target.clearToken;
+    if (!canClearChannelToken(target)) return;
+    const nextClear = !target!.clearToken;
     flags.tokenTestSeq[key] = (flags.tokenTestSeq[key] ?? 0) + 1;
     setChannelTokenTest(key, null);
     setChEditingToken((prev) => ({ ...prev, [key]: false }));
-    updateChannel(key, { clearToken: nextClear, token: nextClear ? "" : target.token });
+    updateChannel(key, { clearToken: nextClear, token: nextClear ? "" : target!.token });
   }
 
   function startEditChannelToken(key: string) {
@@ -719,6 +729,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     setChannelTypeForRow,
     toggleChannelEnabled,
     onChannelTokenInput,
+    canClearChannelToken,
     toggleClearChannelToken,
     startEditChannelToken,
     cancelEditChannelToken,

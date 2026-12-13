@@ -3,8 +3,11 @@ package alerts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,7 +118,7 @@ func TestSetChannelsMultiTelegramAndMattermost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LinkCode tg-oncall: %v", err)
 	}
-	chID1, _, ok1, err := e.s.claimTGLinkCode(ctx, primaryID, code1, tgChat{ID: groupID, Type: "supergroup", Title: "OnCall"}, "1", true)
+	chID1, _, _, _, ok1, err := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), code1, tgChat{ID: groupID, Type: "supergroup", Title: "OnCall"}, "1", true)
 	if err != nil || !ok1 || chID1 != "tg-oncall" {
 		t.Fatalf("claimTGLinkCode tg-oncall: chID=%q ok=%v err=%v", chID1, ok1, err)
 	}
@@ -124,7 +127,7 @@ func TestSetChannelsMultiTelegramAndMattermost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LinkCode tg-sec: %v", err)
 	}
-	chID2, _, ok2, err := e.s.claimTGLinkCode(ctx, primaryID, code2, tgChat{ID: groupID2, Type: "supergroup", Title: "Security"}, "2", true)
+	chID2, _, _, _, ok2, err := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken2), code2, tgChat{ID: groupID2, Type: "supergroup", Title: "Security"}, "2", true)
 	if err != nil || !ok2 || chID2 != "tg-sec" {
 		t.Fatalf("claimTGLinkCode tg-sec: chID=%q ok=%v err=%v", chID2, ok2, err)
 	}
@@ -226,18 +229,19 @@ func TestMultiChannelFanOutAndFailureIsolation(t *testing.T) {
 	// Link all 3 TG channels.
 	for _, item := range []struct {
 		id    string
+		tok   string
 		chat  int64
 		title string
 	}{
-		{"tg-1", groupID, "Primary"},
-		{"tg-2", groupID2, "Secondary"},
-		{"tg-off", -100777, "Muted"},
+		{"tg-1", testToken, groupID, "Primary"},
+		{"tg-2", testToken2, groupID2, "Secondary"},
+		{"tg-off", testToken, -100777, "Muted"},
 	} {
 		code, _, err := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, item.id)
 		if err != nil {
 			t.Fatalf("LinkCode %s: %v", item.id, err)
 		}
-		_, _, ok, err := e.s.claimTGLinkCode(ctx, primaryID, code, tgChat{ID: item.chat, Type: "supergroup", Title: item.title}, "1", true)
+		_, _, _, _, ok, err := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(item.tok), code, tgChat{ID: item.chat, Type: "supergroup", Title: item.title}, "1", true)
 		if err != nil || !ok {
 			t.Fatalf("claimTGLinkCode %s: ok=%v err=%v", item.id, ok, err)
 		}
@@ -342,5 +346,786 @@ func TestChannelAADSeparationPreventsCrossChannelSwap(t *testing.T) {
 	}
 	if _, err := store.Open(key, tokenAADForChannel(clusters.DefaultID, "tg-2"), sealed); err == nil {
 		t.Fatal("expected sealed token from tg-1 to fail authentication under tg-2 AAD")
+	}
+}
+
+func TestSchemaV3LegacyKeyDeletionAndReaderGating(t *testing.T) {
+	ctx := t.Context()
+	fm := newFakeMM(t)
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+	})
+	if err := e.s.SetToken(ctx, primaryID, testToken, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	e.linkClusterGroup(t, primaryID, groupID, "Legacy Ops")
+	if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken, ChannelID: testMMChanID}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+
+	// SetChannels removes Mattermost and replaces Telegram token: legacy keys must be deleted and schema bumped to 3.
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Name: "TG", Type: ChannelTelegram, Enabled: true, Token: testToken2},
+		},
+	}, "admin"); err != nil {
+		t.Fatalf("SetChannels: %v", err)
+	}
+	snap, err := e.s.loadSnap(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(snap.Data[keySchema]) != "3" {
+		t.Fatalf("schema = %q, want 3", snap.Data[keySchema])
+	}
+	for _, suffix := range []string{keyToken, keyLink, keyMM, keyMMToken} {
+		if _, exists := snap.Data[clusterKey(primaryID, suffix)]; exists {
+			t.Fatalf("legacy key %s still present after SetChannels", suffix)
+		}
+	}
+	v, err := e.s.View(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Mattermost.Configured || v.Mattermost.APIURL != "" {
+		t.Fatalf("deleted MM resurrected in View: %+v", v.Mattermost)
+	}
+	if _, err := e.s.TestMattermost(ctx, primaryID, MMConfigInput{}); err == nil {
+		t.Fatal("expected TestMattermost with empty body to fail after all MM channels removed")
+	}
+
+	// Inject stale legacy keys while cs.Initialized=true: legacy readers must ignore them.
+	injected := map[string][]byte{
+		clusterKey(primaryID, keyChannels): snap.Data[clusterKey(primaryID, keyChannels)],
+		clusterKey(primaryID, keyToken):    []byte(`{"v":2,"sealed":"bogus"}`),
+		clusterKey(primaryID, keyLink):     []byte(`{"chatId":-100999,"title":"Stale"}`),
+		clusterKey(primaryID, keyMM):       []byte(`{"apiUrl":"https://stale.example.com","channelId":"` + testMMChanID2 + `"}`),
+		clusterKey(primaryID, keyMMToken):  []byte(`{"v":1,"sealed":"bogus"}`),
+	}
+	if _, _, err := e.s.mmTokenFromData(injected, primaryID); !errors.Is(err, errNoMMToken) {
+		t.Fatalf("mmTokenFromData read stale key: %v", err)
+	}
+	if cfg, _, _, _, err := e.s.mmEffectiveConfig(injected, primaryID); err != nil || cfg.APIURL != "" {
+		t.Fatalf("mmEffectiveConfig read stale key: %+v err=%v", cfg, err)
+	}
+	if l, _, err := e.s.tgEffectiveLink(injected, primaryID); err != nil || l.ChatID != groupID {
+		t.Fatalf("tgEffectiveLink read stale key: %+v err=%v", l, err)
+	}
+	if tok, _, err := e.s.tokenFromData(injected, primaryID); err != nil || tok != testToken2 {
+		t.Fatalf("tokenFromData read stale key: tok=%q err=%v", tok, err)
+	}
+
+	// Legacy mutators after initialization must not recreate legacy keys.
+	if _, _, err := e.s.LinkCodeFor(ctx, primaryID, ChannelTelegram); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetToken(ctx, primaryID, testToken, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	snap2, _ := e.s.loadSnap(ctx)
+	for _, suffix := range []string{keyToken, keyLink, keyMM, keyMMToken} {
+		if _, exists := snap2.Data[clusterKey(primaryID, suffix)]; exists {
+			t.Fatalf("legacy key %s recreated after init", suffix)
+		}
+	}
+
+	// Startup Migrate rejects newer schema with ErrNewerSchema and prunes stale legacy keys from initialized v2 stores.
+	newerMem := store.NewMemoryBackend()
+	newerSnap, _ := newerMem.Load(ctx)
+	if err := newerMem.Save(ctx, newerSnap, map[string][]byte{keySchema: []byte("4")}); err != nil {
+		t.Fatal(err)
+	}
+	newerSvc, err := New(Options{Backend: newerMem, TokenKey: mmTestKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newerSvc.Migrate(ctx); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("Migrate newer schema = %v, want ErrNewerSchema", err)
+	}
+	pruneMem := store.NewMemoryBackend()
+	pruneInitSnap, _ := pruneMem.Load(ctx)
+	if err := pruneMem.Save(ctx, pruneInitSnap, map[string][]byte{
+		keySchema:                          []byte("2"),
+		clusterKey(primaryID, keyChannels): snap.Data[clusterKey(primaryID, keyChannels)],
+		clusterKey(primaryID, keyToken):    []byte(`{"v":2,"sealed":"stale"}`),
+		clusterKey(primaryID, keyMMToken):  []byte(`{"v":1,"sealed":"stale"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pruneSvc, _ := New(Options{Backend: pruneMem, TokenKey: mmTestKey()})
+	migrated, err := pruneSvc.Migrate(ctx)
+	if err != nil || !migrated {
+		t.Fatalf("Migrate prune initialized legacy keys: migrated=%v err=%v", migrated, err)
+	}
+	snapPruned, _ := pruneMem.Load(ctx)
+	if string(snapPruned.Data[keySchema]) != "3" {
+		t.Fatalf("schema after prune = %q", snapPruned.Data[keySchema])
+	}
+	if _, ok := snapPruned.Data[clusterKey(primaryID, keyToken)]; ok {
+		t.Fatal("Migrate left stale keyToken behind")
+	}
+}
+
+func TestLinkCodesScopedToReceivingBotAndSingleClaim(t *testing.T) {
+	ctx := t.Context()
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "alerts-config.json")
+	fm := newFakeMM(t)
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"apiUrl": fm.URL, "wsUrl": fm.wsURL(), "channelId": testMMChanID},
+			},
+		},
+	})
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.ConfigFile = cfgPath
+	})
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-a", Name: "Bot A", Type: ChannelTelegram, Enabled: true, Token: testToken},
+			{ID: "tg-b", Name: "Bot B", Type: ChannelTelegram, Enabled: true, Token: testToken2},
+			{ID: ChannelMattermost, Name: "File MM", Type: ChannelMattermost, Enabled: true, Token: testMMToken},
+			{ID: "mm-web", Name: "Web MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken},
+			{ID: "mm-other", Name: "Other MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken2},
+		},
+	}, "admin"); err != nil {
+		t.Fatalf("SetChannels: %v", err)
+	}
+
+	// Code generated for tg-b (testToken2) must NOT be claimable by bot A (testToken), and wrong guesses on bot A must not burn tries on tg-b.
+	codeB, _, err := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, ok, err := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), codeB, tgChat{ID: -100111, Title: "Wrong Bot"}, "1", false); err != nil || ok {
+		t.Fatalf("bot A claimed bot B code: ok=%v err=%v", ok, err)
+	}
+	for i := 0; i < maxCodeTries+2; i++ {
+		_, _, _, _, _, _ = e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), "BAD-TRY", tgChat{ID: -100111, Title: "Wrong"}, "1", true)
+	}
+	matchedID, _, _, _, ok, err := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken2), codeB, tgChat{ID: groupID2, Title: "Bot B Group"}, "2", false)
+	if err != nil || !ok || matchedID != "tg-b" {
+		t.Fatalf("bot B should still claim its unburned code: id=%q ok=%v err=%v", matchedID, ok, err)
+	}
+
+	// After init, LinkCodeFor(ChannelTelegram) does not write keyLink and cannot be claimed twice via Mattermost.
+	codeTGOnly, _, err := e.s.LinkCodeFor(ctx, primaryID, ChannelTelegram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, okMM, _ := e.s.claimMMLinkCode(ctx, primaryID, tokenHash(testMMToken), codeTGOnly, testMMChanID2, "Chan2", "alice", false); okMM {
+		t.Fatal("MM claimed a Telegram-only link code")
+	}
+
+	// Unscoped LinkCodeFor("") clears everywhere once claimed (cannot be claimed twice: TG then MM).
+	sharedCode, _, err := e.s.LinkCodeFor(ctx, primaryID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch, _, _, _, okTG, _ := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), sharedCode, tgChat{ID: groupID, Title: "Bot A Group"}, "1", false); !okTG || ch != "tg-a" {
+		t.Fatalf("TG claim of unscoped code failed: ch=%q ok=%v", ch, okTG)
+	}
+	if _, _, _, _, okMM, _ := e.s.claimMMLinkCode(ctx, primaryID, tokenHash(testMMToken), sharedCode, testMMChanID2, "Chan2", "alice", false); okMM {
+		t.Fatal("unscoped code claimed twice across TG and MM")
+	}
+
+	// claimMMLinkCode skips file-locked primary "mattermost" and matches non-file "mm-web" for same bot token, ignoring mismatched token "mm-other".
+	codeMM, _, err := e.s.LinkCodeForChannel(ctx, primaryID, ChannelMattermost, "mm-web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, okWrongMM, _ := e.s.claimMMLinkCode(ctx, primaryID, tokenHash(testMMToken2), codeMM, testMMChanID2, "Chan2", "alice", false); okWrongMM {
+		t.Fatal("wrong MM bot token claimed mm-web code")
+	}
+	mmCh, _, _, _, okMM, err := e.s.claimMMLinkCode(ctx, primaryID, tokenHash(testMMToken), codeMM, testMMChanID2, "Chan2", "alice", false)
+	if err != nil || !okMM || mmCh != "mm-web" {
+		t.Fatalf("claimMMLinkCode = (%q, %v, %v), want mm-web", mmCh, okMM, err)
+	}
+}
+
+func TestSetChannelsIgnoresFileDeliveryDefault(t *testing.T) {
+	ctx := t.Context()
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "alerts-config.json")
+	fm := newFakeMM(t)
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"apiUrl": fm.URL, "channelId": testMMChanID, "delivery": ChannelMattermost},
+			},
+		},
+	})
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.ConfigFile = cfgPath
+	})
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "TG", Type: ChannelTelegram, Enabled: true, Token: testToken},
+			{ID: ChannelMattermost, Name: "MM", Type: ChannelMattermost, Enabled: true, Token: testMMToken},
+		},
+	}, "admin"); err != nil {
+		t.Fatalf("SetChannels: %v", err)
+	}
+	code, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-1")
+	if _, _, _, _, ok, _ := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), code, tgChat{ID: groupID, Title: "Ops"}, "1", false); !ok {
+		t.Fatal("failed to link tg-1")
+	}
+	st, err := e.s.Settings(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Delivery != "" {
+		t.Fatalf("expected empty Settings.Delivery after SetChannels, got %q", st.Delivery)
+	}
+	if err := e.s.SendTest(ctx, primaryID); err != nil {
+		t.Fatalf("SendTest: %v", err)
+	}
+	if len(e.tg.messages()) != 1 || len(fm.allPosts()) != 1 {
+		t.Fatalf("expected both TG and MM delivery regardless of file delivery default, got tg=%d mm=%d", len(e.tg.messages()), len(fm.allPosts()))
+	}
+}
+
+func TestDisabledAndWrongBotChannelsCannotServeChat(t *testing.T) {
+	ctx := t.Context()
+	fm := newFakeMM(t)
+	aiStub := &fakeAI{}
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.AI = aiStub
+		o.Auth = &fakeMMAuth{accounts: map[string]AccountInfo{"alice": {Username: "alice", ID: "u1", TOTPEnabled: true}}}
+	})
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Name: "TG Off", Type: ChannelTelegram, Enabled: false},
+			{ID: "tg-on", Name: "TG On", Type: ChannelTelegram, Enabled: true, Token: testToken},
+			{ID: "mm-off", Name: "MM Off", Type: ChannelMattermost, Enabled: false, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken, ChannelID: testMMChanID},
+		},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// Link disabled TG channel and enabled TG channel.
+	codeOff, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, ChannelTelegram)
+	_, _, _, _, ok1, _ := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), codeOff, tgChat{ID: groupID2, Title: "Off Group"}, "1", false)
+	codeOn, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-on")
+	_, _, _, _, ok2, _ := e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), codeOn, tgChat{ID: groupID, Title: "On Group"}, "1", false)
+	if !ok1 || !ok2 {
+		t.Fatal("failed linking test channels")
+	}
+
+	// Disabled TG group must reject onMessage, MigrateToChatID, and onCallback.
+	c1, _ := newClient(e.tg.URL, testToken, e.tg.Client())
+	uAskOff := update(groupID2, 7, "/ask status")
+	e.s.onMessage(ctx, c1, tokenHash(testToken), botSelf{id: 1, name: "k9w_test_bot"}, uAskOff.Message, []string{primaryID})
+	uMigOff := update(groupID2, 7, "")
+	uMigOff.Message.MigrateToChatID = -100999
+	e.s.onMessage(ctx, c1, tokenHash(testToken), botSelf{id: 1, name: "k9w_test_bot"}, uMigOff.Message, []string{primaryID})
+	e.s.onCallback(ctx, c1, tokenHash(testToken), botSelf{id: 1, name: "k9w_test_bot"}, &tgCallback{
+		ID: "cb-off", From: tgUser{ID: 7}, Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID2}}, Data: "new:" + primaryID,
+	}, []string{primaryID})
+	// Enabled group with WRONG bot hash must also reject onMessage & onCallback.
+	e.s.onCallback(ctx, c1, tokenHash(testToken2), botSelf{id: 2, name: "other"}, &tgCallback{
+		ID: "cb-wrong-bot", From: tgUser{ID: 7}, Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}, Data: "new:" + primaryID,
+	}, []string{primaryID})
+
+	if len(e.s.asks) != 0 {
+		t.Fatalf("disabled channel enqueued asks: %d", len(e.s.asks))
+	}
+	vCheck, _ := e.s.View(ctx, primaryID)
+	if vCheck.Channels[0].ChatTitle != "Off Group" {
+		t.Fatalf("supergroup migration mutated disabled channel")
+	}
+	e.tg.mu.Lock()
+	cbAnswers := append([]string(nil), e.tg.callbacks...)
+	e.tg.mu.Unlock()
+	if len(cbAnswers) < 2 || cbAnswers[len(cbAnswers)-1] != notLinkedText || cbAnswers[len(cbAnswers)-2] != notLinkedText {
+		t.Fatalf("expected disabled/wrong-bot callbacks to reject as not linked, got %+v", cbAnswers)
+	}
+
+	// Disabled Mattermost channel must ignore onMMChannelMessage.
+	mc, _ := newMMClient(fm.URL, fm.wsURL(), testMMToken, fm.Client(), nil)
+	mmm := &mmMessenger{c: mc, botUserID: testMMBotID, editInterval: time.Second}
+	e.s.onMMChannelMessage(ctx, mc, mmm, tokenHash(testMMToken), mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"},
+		mmPost{ID: "p-off", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot status?"},
+		func() string { return "alice" }, "@k9w_mm_bot status?", []string{primaryID})
+	if len(e.s.asks) != 0 {
+		t.Fatalf("disabled MM channel enqueued ask")
+	}
+
+	// answerOne checks Enabled & botHash on all 4 paths: disabled TG private/group, wrong-bot TG group, disabled MM private/group.
+	e.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID2), text: "q", botHash: tokenHash(testToken), user: tgUser{ID: 7}, msg: e.s.tgMessenger(c1)})
+	e.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "q", botHash: tokenHash(testToken2), user: tgUser{ID: 7}, msg: e.s.tgMessenger(c1)})
+	e.s.answerOne(ctx, ask{cluster: primaryID, chat: "700", private: true, username: "alice", text: "q", botHash: tokenHash(testToken2), user: tgUser{ID: 700}, msg: e.s.tgMessenger(c1)})
+	e.s.answerOne(ctx, ask{cluster: primaryID, channel: ChannelMattermost, chat: testMMChanID, text: "q", botHash: tokenHash(testMMToken), mmUserID: testMMUserID, msg: mmm})
+	e.s.answerOne(ctx, ask{cluster: primaryID, channel: ChannelMattermost, chat: testMMDMChan, private: true, username: "alice", text: "q", botHash: tokenHash(testMMToken), mmUserID: testMMUserID, msg: mmm})
+	aiStub.mu.Lock()
+	askedCount := len(aiStub.questions)
+	aiStub.mu.Unlock()
+	if askedCount != 0 {
+		t.Fatalf("expected 0 AI calls on disabled/wrong-bot channels, got %d", askedCount)
+	}
+}
+
+func TestSetChannelsRejectsTypeChangeOnFileManagedIDs(t *testing.T) {
+	ctx := t.Context()
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "alerts-config.json")
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"mattermost": map[string]any{
+			"clusters": map[string]any{primaryID: map[string]any{"apiUrl": "https://chat.example.com", "channelId": testMMChanID}},
+		},
+	})
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.ConfigFile = cfgPath
+	})
+	err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Type: ChannelMattermost, Enabled: true, APIURL: "https://chat.example.com", Token: testMMToken},
+			{ID: ChannelMattermost, Type: ChannelMattermost, Enabled: true, Token: testMMToken},
+		},
+	}, "admin")
+	if !errors.Is(err, ErrConfigFromFile) {
+		t.Fatalf("type change on file TG id = %v, want ErrConfigFromFile", err)
+	}
+	err = e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Type: ChannelTelegram, Enabled: true},
+			{ID: ChannelMattermost, Type: ChannelTelegram, Enabled: true, Token: testToken},
+		},
+	}, "admin")
+	if !errors.Is(err, ErrConfigFromFile) {
+		t.Fatalf("type change on file MM id = %v, want ErrConfigFromFile", err)
+	}
+}
+
+type blockingTGTransport struct {
+	base    http.RoundTripper
+	blockOn string
+	unblock chan struct{}
+	entered atomic.Bool
+}
+
+func (b *blockingTGTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if b.blockOn != "" && strings.Contains(req.URL.Path, "/bot"+b.blockOn+"/sendMessage") {
+		b.entered.Store(true)
+		select {
+		case <-b.unblock:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	}
+	return b.base.RoundTrip(req)
+}
+
+func TestConcurrentDeliveryTimeoutAndPerChannelRetry(t *testing.T) {
+	ctx := t.Context()
+	fm := newFakeMM(t)
+	rtBlock := &blockingTGTransport{
+		base:    http.DefaultTransport,
+		blockOn: testToken,
+		unblock: make(chan struct{}),
+	}
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.SendTimeout = 80 * time.Millisecond
+		o.HTTPClient = &http.Client{Transport: rtBlock}
+	})
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-slow", Name: "Slow TG", Type: ChannelTelegram, Enabled: true, Token: testToken},
+			{ID: "mm-fast", Name: "Fast MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken, ChannelID: testMMChanID},
+		},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-slow")
+	_, _, _, _, _, _ = e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), code, tgChat{ID: groupID, Title: "Slow"}, "1", false)
+
+	// SendTestChannel fans out concurrently and bounds slow channel 0 with SendTimeout.
+	start := time.Now()
+	err := e.s.SendTestChannel(ctx, primaryID, "")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected error from timed-out channel")
+	}
+	if !rtBlock.entered.Load() {
+		t.Fatal("expected blocked channel request to execute")
+	}
+	if len(fm.allPosts()) != 1 {
+		t.Fatalf("expected fast channel to receive test post despite slow channel 0, got %d", len(fm.allPosts()))
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("SendTestChannel took too long (%v), expected ~80ms per-channel timeout", elapsed)
+	}
+
+	// Partial failure during flush: retry on failed channel without duplicating healthy channel, including resolved notices.
+	rtBlock.blockOn = "" // unblock TG; fail MM instead so TG succeeds & MM fails
+	failMM := true
+	fm.mu.Lock()
+	fm.onREST = func(w http.ResponseWriter, r *http.Request) bool {
+		if failMM && r.Method == http.MethodPost && r.URL.Path == "/api/v4/posts" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		return false
+	}
+	fm.mu.Unlock()
+
+	st := DefaultSettings()
+	_ = mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		rt.Deliveries = nil
+		rt.Open = map[string]*Open{"k1": {Kind: KindCrashLoop, Namespace: "web", Name: "api-1", FirstSeen: e.clock.now().Add(-time.Hour)}}
+		return nil
+	})
+
+	// Flush #1: tg-slow gets firing, mm-fast fails -> mm-fast has Fails=1, no cluster-wide Sent lockout.
+	e.s.flush(ctx, primaryID, st, 0)
+	if len(e.tg.messages()) != 1 || len(fm.allPosts()) != 1 {
+		t.Fatalf("after flush #1: tg=%d mm=%d", len(e.tg.messages()), len(fm.allPosts()))
+	}
+
+	// Recover MM and flush #2: mm-fast receives firing retry; tg-slow gets NO duplicate.
+	failMM = false
+	e.s.flush(ctx, primaryID, st, 0)
+	if len(e.tg.messages()) != 1 || len(fm.allPosts()) != 2 {
+		t.Fatalf("after flush #2 retry: tg=%d (want 1) mm=%d (want 2)", len(e.tg.messages()), len(fm.allPosts()))
+	}
+
+	// Resolve condition, break MM again for flush #3: tg-slow gets resolved, mm-fast fails -> Open stays pending.
+	e.clock.add(10 * time.Minute)
+	_ = mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		e.s.reconcile(rt, st, nil, nil)
+		return nil
+	})
+	failMM = true
+	e.s.flush(ctx, primaryID, st, 0)
+	if len(e.tg.messages()) != 2 || len(fm.allPosts()) != 2 {
+		t.Fatalf("after flush #3 resolved partial fail: tg=%d (want 2) mm=%d (want 2)", len(e.tg.messages()), len(fm.allPosts()))
+	}
+	rtMid, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if rtMid.Open["k1"] == nil {
+		t.Fatal("expected Open[k1] to remain until failed channel gets resolved alert")
+	}
+
+	// Recover MM and flush #4: mm-fast receives resolved retry, tg-slow gets NO duplicate, Open[k1] removed.
+	failMM = false
+	e.s.flush(ctx, primaryID, st, 0)
+	if len(e.tg.messages()) != 2 || len(fm.allPosts()) != 3 {
+		t.Fatalf("after flush #4 resolved retry: tg=%d (want 2) mm=%d (want 3)", len(e.tg.messages()), len(fm.allPosts()))
+	}
+	rtDone, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if rtDone.Open["k1"] != nil {
+		t.Fatalf("expected Open[k1] deleted once all channels got resolved, still %+v", rtDone.Open["k1"])
+	}
+
+	// Retries are bounded by maxDeliveryRetries.
+	failMM = true
+	_ = mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		rt.Open = map[string]*Open{"k-bound": {Kind: KindCrashLoop, Namespace: "web", Name: "api-2", FirstSeen: e.clock.now().Add(-time.Hour)}}
+		return nil
+	})
+	for i := 0; i < maxDeliveryRetries+2; i++ {
+		e.s.flush(ctx, primaryID, st, 0)
+	}
+	rtBound, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if got := rtBound.Open["k-bound"].Channels["mm-fast"].Fails; got != maxDeliveryRetries {
+		t.Fatalf("expected Fails capped at %d, got %d", maxDeliveryRetries, got)
+	}
+}
+
+func TestUnlinkAndRelinkPreserveSiblingChannelState(t *testing.T) {
+	ctx := t.Context()
+	fm := newFakeMM(t)
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+	})
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-1", Name: "TG 1", Type: ChannelTelegram, Enabled: true, Token: testToken},
+			{ID: "tg-2", Name: "TG 2", Type: ChannelTelegram, Enabled: true, Token: testToken2},
+			{ID: "mm-1", Name: "MM 1", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken, ChannelID: testMMChanID},
+			{ID: "mm-2", Name: "MM 2", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken2, ChannelID: testMMChanID2},
+		},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	c1, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-1")
+	_, _, _, _, _, _ = e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken), c1, tgChat{ID: groupID, Title: "G1"}, "1", false)
+	c2, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-2")
+	_, _, _, _, _, _ = e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken2), c2, tgChat{ID: groupID2, Title: "G2"}, "1", false)
+
+	_ = mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		rt.Open = map[string]*Open{"k1": {Kind: KindCrashLoop, Name: "p1"}}
+		rt.Sent = []time.Time{e.clock.now()}
+		rt.Inbox = []Event{{Kind: KindSecurity, Name: "ev1", At: e.clock.now()}}
+		rt.Threads = []thread{
+			{Message: 10, ChannelID: "tg-1", Conv: "conv-tg1"},
+			{Message: 20, ChannelID: "tg-2", Conv: "conv-tg2"},
+		}
+		rt.MMThreads = []mmThread{
+			{Message: "m10", ChannelID: "mm-1", Conv: "conv-mm1"},
+			{Message: "m20", ChannelID: "mm-2", Conv: "conv-mm2"},
+		}
+		rt.MMAlerts = []mmAlertPost{
+			{PostID: "a1", ChannelID: "mm-1", Kind: KindCrashLoop},
+			{PostID: "a2", ChannelID: "mm-2", Kind: KindCrashLoop},
+		}
+		rt.ActiveChannels = map[string]activeConv{
+			"tg-1": {Conv: "conv-tg1", At: e.clock.now()},
+			"tg-2": {Conv: "conv-tg2", At: e.clock.now()},
+			"mm-1": {Conv: "conv-mm1", At: e.clock.now()},
+			"mm-2": {Conv: "conv-mm2", At: e.clock.now()},
+		}
+		return nil
+	})
+
+	// Unlinking tg-1 must not touch tg-2, mm-*, Open, Sent, Inbox, or AI conversations.
+	if err := e.s.UnlinkChannel(ctx, primaryID, ChannelTelegram, "tg-1"); err != nil {
+		t.Fatal(err)
+	}
+	rt1, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if e.ai.forgotten != 0 || rt1.Open["k1"] == nil || len(rt1.Sent) != 1 || len(rt1.Inbox) != 1 {
+		t.Fatalf("UnlinkChannel wiped sibling cluster state: ai.forgotten=%d rt=%+v", e.ai.forgotten, rt1)
+	}
+	if len(rt1.Threads) != 1 || rt1.Threads[0].ChannelID != "tg-2" {
+		t.Fatalf("expected only tg-2 thread left, got %+v", rt1.Threads)
+	}
+	if rt1.ActiveChannels["tg-2"].Conv != "conv-tg2" || rt1.ActiveChannels["tg-1"].Conv != "" {
+		t.Fatalf("unexpected ActiveChannels after tg-1 unlink: %+v", rt1.ActiveChannels)
+	}
+
+	// Relinking tg-2 via /link must not wipe mm-* or AI or Open.
+	cRelink, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-2")
+	uRelink := update(-100888, 1, "/link "+cRelink)
+	uRelink.Message.Chat.Type = "supergroup"
+	c2Client, _ := newClient(e.tg.URL, testToken2, e.tg.Client())
+	e.s.onMessage(ctx, c2Client, tokenHash(testToken2), botSelf{id: 2, name: "k9w_second_bot"}, uRelink.Message, []string{primaryID})
+	rt2, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if e.ai.forgotten != 0 || rt2.Open["k1"] == nil || len(rt2.MMThreads) != 2 || len(rt2.MMAlerts) != 2 {
+		t.Fatalf("/link relink wiped sibling MM/cluster state: ai=%d rt=%+v", e.ai.forgotten, rt2)
+	}
+
+	// Unlinking mm-1 preserves mm-2's MMThreads & MMAlerts.
+	if err := e.s.UnlinkChannel(ctx, primaryID, ChannelMattermost, "mm-1"); err != nil {
+		t.Fatal(err)
+	}
+	rt3, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if len(rt3.MMThreads) != 1 || rt3.MMThreads[0].ChannelID != "mm-2" || len(rt3.MMAlerts) != 1 || rt3.MMAlerts[0].ChannelID != "mm-2" {
+		t.Fatalf("expected mm-2 state preserved, got threads=%+v alerts=%+v", rt3.MMThreads, rt3.MMAlerts)
+	}
+}
+
+func TestMMWorkersKeyedByURLAndAllChannelGens(t *testing.T) {
+	ctx := t.Context()
+	fm1 := newFakeMM(t)
+	fm2 := newFakeMM(t)
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.Tick = 40 * time.Millisecond
+		o.Clusters = func() []ClusterInfo {
+			return []ClusterInfo{
+				{ID: primaryID, DisplayName: "P", Primary: true},
+				{ID: "c2", DisplayName: "C2"},
+				{ID: "c3", DisplayName: "C3"},
+			}
+		}
+	})
+	// Save primaryID with Gen=1, update twice so primaryID Gen > 1.
+	for i := 0; i < 3; i++ {
+		if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+			Channels: []ChannelInput{
+				{ID: "mm-1", Type: ChannelMattermost, Enabled: true, APIURL: fm1.URL, WSURL: fm1.wsURL(), Token: testMMToken, ChannelID: testMMChanID},
+			},
+		}, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// c2 uses SAME token & SAME URL with lower Gen=1; c3 uses SAME token on DIFFERENT URL fm2.
+	if err := e.s.SetChannels(ctx, "c2", ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "mm-2", Type: ChannelMattermost, Enabled: true, APIURL: fm1.URL, WSURL: fm1.wsURL(), Token: testMMToken, ChannelID: testMMChanID2},
+		},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetChannels(ctx, "c3", ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "mm-3", Type: ChannelMattermost, Enabled: true, APIURL: fm2.URL, WSURL: fm2.wsURL(), Token: testMMToken, ChannelID: testMMChanID3},
+		},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetEnabled(ctx, "c2", true, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetEnabled(ctx, "c3", true, "admin"); err != nil {
+		t.Fatal(err)
+	}
+
+	e.s.Start()
+	defer e.s.Close()
+	waitFor(t, "both fm1 and fm2 connected concurrently", func() bool {
+		v1, _ := e.s.View(ctx, primaryID)
+		v3, _ := e.s.View(ctx, "c3")
+		return len(v1.Channels) > 0 && v1.Channels[0].State == MMStateOK &&
+			len(v3.Channels) > 0 && v3.Channels[0].State == MMStateOK
+	})
+
+	// Count WebSocket hellos on fm1, then save c2 (Gen 1 -> 2, still < primaryID Gen 3). Worker must restart!
+	var hellos1 atomic.Int32
+	fm1.mu.Lock()
+	origOnREST := fm1.onREST
+	fm1.onREST = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/api/v4/users/me" {
+			hellos1.Add(1)
+		}
+		if origOnREST != nil {
+			return origOnREST(w, r)
+		}
+		return false
+	}
+	fm1.mu.Unlock()
+
+	if err := e.s.SetChannels(ctx, "c2", ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "mm-2", Type: ChannelMattermost, Enabled: true, APIURL: fm1.URL, WSURL: fm1.wsURL(), Token: testMMToken, ChannelID: testMMChanID2},
+		},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	e.s.Kick()
+	waitFor(t, "worker on fm1 restarted when lower-gen channel c2 changed", func() bool {
+		return hellos1.Load() >= 1
+	})
+}
+
+func TestQueuedQuestionDroppedWhenBotRemoved(t *testing.T) {
+	ctx := t.Context()
+	fm := newFakeMM(t)
+	aiStub := &fakeAI{}
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.AI = aiStub
+	})
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: "tg-keep", Name: "Keep TG", Type: ChannelTelegram, Enabled: true, Token: testToken2},
+			{ID: "mm-keep", Name: "Keep MM", Type: ChannelMattermost, Enabled: true, APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken2, ChannelID: testMMChanID2},
+		},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := e.s.LinkCodeForChannel(ctx, primaryID, ChannelTelegram, "tg-keep")
+	_, _, _, _, _, _ = e.s.claimTGLinkCode(ctx, primaryID, tokenHash(testToken2), code, tgChat{ID: groupID, Title: "Keep"}, "1", false)
+
+	staleTGClient, _ := newClient(e.tg.URL, testToken, e.tg.Client())
+	staleMMClient, _ := newMMClient(fm.URL, fm.wsURL(), testMMToken, fm.Client(), nil)
+	staleMMMsg := &mmMessenger{c: staleMMClient, botUserID: testMMBotID, editInterval: time.Second}
+
+	qTG := ask{cluster: primaryID, chat: formatTGID(groupID), botHash: tokenHash(testToken), text: "hi", user: tgUser{ID: 7}, msg: e.s.tgMessenger(staleTGClient)}
+	qMM := ask{cluster: primaryID, channel: ChannelMattermost, chat: testMMChanID, botHash: tokenHash(testMMToken), text: "hi", mmUserID: testMMUserID, msg: staleMMMsg}
+
+	if m, err := e.s.resolveAskMessenger(ctx, qTG); m != nil || err == nil {
+		t.Fatalf("resolveAskMessenger returned fallback for removed TG bot: m=%v err=%v", m, err)
+	}
+	if m, err := e.s.resolveAskMessenger(ctx, qMM); m != nil || err == nil {
+		t.Fatalf("resolveAskMessenger returned fallback for removed MM bot: m=%v err=%v", m, err)
+	}
+
+	e.s.answerOne(ctx, qTG)
+	e.s.answerOne(ctx, qMM)
+	aiStub.mu.Lock()
+	droppedAsked := len(aiStub.questions)
+	aiStub.mu.Unlock()
+	if droppedAsked != 0 {
+		t.Fatalf("expected 0 AI questions answered for removed bots, got %d", droppedAsked)
+	}
+	if len(e.tg.messages()) != 0 || len(fm.allPosts()) != 0 {
+		t.Fatalf("expected 0 messages sent on fallback or removed bots: tg=%d mm=%d", len(e.tg.messages()), len(fm.allPosts()))
+	}
+	if !strings.Contains(e.logs.String(), "dropping queued question") {
+		t.Fatalf("expected drop warning in logs, got %s", e.logs.String())
+	}
+}
+
+func TestMattermostWebTokenClearTokenAndPendingLinkMigration(t *testing.T) {
+	ctx := t.Context()
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "alerts-config.json")
+	fm := newFakeMM(t)
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"apiUrl": fm.URL, "wsUrl": fm.wsURL()},
+			},
+		},
+	})
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.ConfigFile = cfgPath
+	})
+
+	// 10(c): when only apiUrl comes from file (no MMTokensDir), ChannelView.Storable is true and SetChannels accepts web token.
+	vBefore, err := e.s.View(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vBefore.Channels) != 1 || !vBefore.Channels[0].Storable || vBefore.Channels[0].ConfigSource != SourceFile {
+		t.Fatalf("expected file apiUrl channel to allow web token (Storable=true), got %+v", vBefore.Channels)
+	}
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelMattermost, Type: ChannelMattermost, Enabled: true, Token: testMMToken, ChannelID: testMMChanID},
+		},
+	}, "admin"); err != nil {
+		t.Fatalf("SetChannels web token with file apiUrl: %v", err)
+	}
+	vAfter, _ := e.s.View(ctx, primaryID)
+	if !vAfter.Channels[0].Configured || vAfter.Channels[0].Source != SourceWeb || !vAfter.Channels[0].Storable {
+		t.Fatalf("unexpected channel after saving web token: %+v", vAfter.Channels[0])
+	}
+
+	// 10(d): ClearToken on a web Mattermost channel is rejected cleanly.
+	err = e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelMattermost, Type: ChannelMattermost, Enabled: true, ClearToken: true, ChannelID: testMMChanID},
+		},
+	}, "admin")
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ClearToken on web Mattermost channel = %v, want ErrInvalid", err)
+	}
+
+	// 10(e): legacy Mattermost-only cluster with pending keyLink code migrates without spurious Telegram channel.
+	eMig := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+	})
+	if err := eMig.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), Token: testMMToken}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	mmCode, _, err := eMig.s.LinkCodeFor(ctx, primaryID, ChannelMattermost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vMig, err := eMig.s.View(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vMig.Channels) != 1 || vMig.Channels[0].Type != ChannelMattermost {
+		t.Fatalf("expected ONLY Mattermost channel after migration, got %+v", vMig.Channels)
+	}
+	if ch, _, _, _, ok, err := eMig.s.claimMMLinkCode(ctx, primaryID, tokenHash(testMMToken), mmCode, testMMChanID, "Ops", "alice", false); err != nil || !ok || ch != ChannelMattermost {
+		t.Fatalf("expected migrated pending code to link MM channel, ch=%q ok=%v err=%v", ch, ok, err)
 	}
 }

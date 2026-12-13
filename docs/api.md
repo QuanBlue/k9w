@@ -2649,7 +2649,7 @@ Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edit
 | `DELETE /api/admin/clusters/{id}/alerts/mattermost` | super-admin, CSRF, step-up | legacy single-channel: clears the Mattermost-compatible configuration and console token of `{id}` (leaves Telegram intact); the view. `409 config_from_file` |
 | `POST /api/admin/clusters/{id}/alerts/test` | scoped admin, CSRF | optional body `{"channelId":"…"}` (empty `{}` sends a test message to every enabled configured channel); `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
 
-While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, `channels`, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`); setting it back to the default value drops the stored switch, so the deployment decides again. Each cluster's console bot tokens and Mattermost-compatible bot tokens are sealed with AES-256-GCM bound to that cluster id and are never returned in an answer. Audit lines (`alert_switch`, `alert_token`, `alert_channels`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and (for channel-scoped actions) `channel=<channelId>`, and never carry tokens.
+While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, `channels`, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`); setting it back to the default value drops the stored switch, so the deployment decides again. Each cluster's console bot tokens and Mattermost-compatible bot tokens are sealed with AES-256-GCM bound to that cluster id and are never returned in an answer. Once a cluster's channels are initialized (`cluster.<id>.channels`), the alerts store upgrades to schema version `3` and removes legacy single-channel keys (`.token`, `.link`, `.mm`, `.mmtoken`): older binaries reject schema `3` with `ErrNewerSchema`, so rolling back to an earlier release requires restoring the alerts Secret/`alerts.json` (or `.k9wb` backup) or re-configuring alerts. Audit lines (`alert_switch`, `alert_token`, `alert_channels`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and (for channel-scoped actions) `channel=<channelId>`, and never carry tokens.
 
 Overview (`GET /api/admin/alerts`):
 
@@ -2662,7 +2662,7 @@ Overview (`GET /api/admin/alerts`):
               "botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":"",
               "mmConfigured":false,"mmState":"off","mmBotName":"","open":2,
               "channels":[{"id":"ch-1","name":"Ops TG","type":"telegram","enabled":true,
-                           "ready":true,"botName":"k9w_bot","state":"ok","lastError":""}]}]}
+                           "ready":true,"tokenSet":true,"botName":"k9w_bot","state":"ok","lastError":""}]}]}
 ```
 
 Cluster view (`GET /api/admin/clusters/{id}/alerts`):

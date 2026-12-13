@@ -222,6 +222,7 @@ type Options struct {
 	LeaseTTL         time.Duration
 	ShownFor         time.Duration // how long a Secret stays in a private chat
 	AskTimeout       time.Duration // overall bound on answering one question (default 6m)
+	SendTimeout      time.Duration // per-channel alert delivery timeout (default 15s)
 	ProgressInterval time.Duration // minimum interval between Telegram progress edits (default 1.5s)
 
 	// Mattermost-compatible limits (0: defaults).
@@ -305,6 +306,7 @@ func New(o Options) (*Service, error) {
 	def(&o.Window, 2*time.Minute)
 	def(&o.ResolveAfter, 3*time.Minute)
 	def(&o.LeaseTTL, 45*time.Second)
+	def(&o.SendTimeout, 15*time.Second)
 	if o.QuestionsPerHour <= 0 {
 		o.QuestionsPerHour = 20
 	}
@@ -649,6 +651,25 @@ func sortClusterIDs(ids []string) {
 	})
 }
 
+func (s *Service) sendTimeout() time.Duration {
+	if s.o.SendTimeout > 0 {
+		return s.o.SendTimeout
+	}
+	return 15 * time.Second
+}
+
+type mmWorkerKey struct {
+	apiURL  string
+	wsURL   string
+	tokHash string
+}
+
+func mmGroupGenHash(entries []string) string {
+	slices.Sort(entries)
+	sum := sha256.Sum256([]byte(strings.Join(entries, "\n")))
+	return hex.EncodeToString(sum[:8])
+}
+
 // runLeader reconciles one alert engine per enabled cluster and one Telegram
 // poller per unique bot token in use.
 func (s *Service) runLeader(ctx context.Context) {
@@ -658,7 +679,7 @@ func (s *Service) runLeader(ctx context.Context) {
 
 	engines := map[string]*engineWorker{}
 	pollers := map[string]*pollerWorker{}
-	mmPollers := map[string]*mmPollerWorker{}
+	mmPollers := map[mmWorkerKey]*mmPollerWorker{}
 	lastTokErr := map[string]string{}
 
 	stopAll := func() {
@@ -672,10 +693,10 @@ func (s *Service) runLeader(ctx context.Context) {
 			<-w.done
 			delete(pollers, h)
 		}
-		for h, w := range mmPollers {
+		for k, w := range mmPollers {
 			w.cancel()
 			<-w.done
-			delete(mmPollers, h)
+			delete(mmPollers, k)
 		}
 		answerWG.Wait()
 	}
@@ -695,15 +716,16 @@ func (s *Service) runLeader(ctx context.Context) {
 			clusters []string
 		}
 		type mmGroup struct {
-			tok      string
-			apiURL   string
-			wsURL    string
-			gen      int64
-			clusters []string
-			channels map[string][]string
+			tok        string
+			tokHash    string
+			apiURL     string
+			wsURL      string
+			genEntries []string
+			clusters   []string
+			channels   map[string][]string
 		}
 		wantTokens := map[string]*tokGroup{}
-		wantMM := map[string]*mmGroup{}
+		wantMM := map[mmWorkerKey]*mmGroup{}
 		for _, c := range s.clusters() {
 			on, _, serr := s.enabledFromData(snap.Data, c.ID)
 			if serr != nil {
@@ -752,19 +774,19 @@ func (s *Service) runLeader(ctx context.Context) {
 					if ch.mmBotReady() {
 						hasAnyReady = true
 						mh := tokenHash(ch.tok)
-						g := wantMM[mh]
+						wk := mmWorkerKey{apiURL: ch.mmCfg.APIURL, wsURL: ch.mmCfg.WSURL, tokHash: mh}
+						g := wantMM[wk]
 						if g == nil {
 							g = &mmGroup{
 								tok:      ch.tok,
+								tokHash:  mh,
 								apiURL:   ch.mmCfg.APIURL,
 								wsURL:    ch.mmCfg.WSURL,
-								gen:      ch.mmCfg.Gen,
 								channels: map[string][]string{},
 							}
-							wantMM[mh] = g
-						} else if ch.mmCfg.Gen > g.gen {
-							g.gen = ch.mmCfg.Gen
+							wantMM[wk] = g
 						}
+						g.genEntries = append(g.genEntries, fmt.Sprintf("%s\x00%s\x00%d", c.ID, ch.rec.ID, ch.mmCfg.Gen))
 						if !slices.Contains(g.clusters, c.ID) {
 							g.clusters = append(g.clusters, c.ID)
 						}
@@ -823,31 +845,35 @@ func (s *Service) runLeader(ctx context.Context) {
 			tok, th := g.tok, h
 			go func() { defer close(done); s.pollToken(pctx, tok, th, pw.getClusters) }()
 		}
-		// Stop MM WebSocket workers for tokens no longer used or whose URL/gen changed.
-		for h, w := range mmPollers {
-			g := wantMM[h]
-			if g == nil || w.apiURL != g.apiURL || w.wsURL != g.wsURL || w.gen != g.gen {
+		// Stop MM WebSocket workers for keys no longer used or whose gen signature changed.
+		wantGen := make(map[mmWorkerKey]string, len(wantMM))
+		for wk, g := range wantMM {
+			wantGen[wk] = mmGroupGenHash(g.genEntries)
+		}
+		for wk, w := range mmPollers {
+			g := wantMM[wk]
+			if g == nil || w.apiURL != g.apiURL || w.wsURL != g.wsURL || w.gen != wantGen[wk] {
 				w.cancel()
 				<-w.done
-				delete(mmPollers, h)
+				delete(mmPollers, wk)
 			}
 		}
-		// Start or update MM WebSocket workers per unique bot token.
-		for h, g := range wantMM {
+		// Start or update MM WebSocket workers per (apiURL, wsURL, tokHash).
+		for wk, g := range wantMM {
 			sortClusterIDs(g.clusters)
 			for chID := range g.channels {
 				sortClusterIDs(g.channels[chID])
 			}
-			if mw := mmPollers[h]; mw != nil {
+			if mw := mmPollers[wk]; mw != nil {
 				mw.setTargets(g.clusters, g.channels)
 				continue
 			}
 			mctx, cancel := context.WithCancel(ctx)
 			done := make(chan struct{})
-			mw := &mmPollerWorker{cancel: cancel, done: done, apiURL: g.apiURL, wsURL: g.wsURL, gen: g.gen}
+			mw := &mmPollerWorker{cancel: cancel, done: done, apiURL: g.apiURL, wsURL: g.wsURL, gen: wantGen[wk]}
 			mw.setTargets(g.clusters, g.channels)
-			mmPollers[h] = mw
-			tok, th, apiURL, wsURL := g.tok, h, g.apiURL, g.wsURL
+			mmPollers[wk] = mw
+			tok, th, apiURL, wsURL := g.tok, g.tokHash, g.apiURL, g.wsURL
 			go func() {
 				defer close(done)
 				s.mmRunToken(mctx, tok, th, apiURL, wsURL, mw.getClusters, mw.getChannelClusters)
@@ -1054,6 +1080,12 @@ func (s *Service) settingsFromData(data map[string][]byte, cluster string) (Sett
 	if err != nil {
 		return Settings{}, err
 	}
+	if s.channelsInitialized(data, cluster) {
+		if st.Rules == nil {
+			return DefaultSettings(), nil
+		}
+		return st.normalise(), nil
+	}
 	if st.Rules == nil {
 		def := DefaultSettings()
 		def.Delivery = s.defaultDeliveryFromData(cluster)
@@ -1173,7 +1205,7 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 			Source:         firstMM.Source,
 			ConfigSource:   firstMM.ConfigSource,
 			ChannelSource:  firstMM.ChannelSource,
-			Storable:       firstMM.Storable,
+			Storable:       firstMM.Storable && firstMM.ConfigSource != SourceFile,
 			APIURL:         firstMM.APIURL,
 			WSURL:          firstMM.WSURL,
 			ChannelID:      firstMM.ChannelID,
@@ -1185,6 +1217,11 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 			LastError:      firstMM.LastError,
 			LastErrorAt:    firstMM.LastErrorAt,
 			SuspendedUntil: firstMM.SuspendedUntil,
+		}
+	} else if s.channelsInitialized(data, info.ID) {
+		v.Mattermost = MMView{
+			Storable: !s.mmTokenFromFile(info.ID) && len(s.o.TokenKey) > 0,
+			State:    MMStateOff,
 		}
 	} else {
 		v.Mattermost = s.mmViewFromData(data, info.ID, v.Enabled)
@@ -1279,11 +1316,12 @@ func (s *Service) List(ctx context.Context, list []ClusterInfo) ([]Summary, erro
 		}
 		for _, cv := range v.Channels {
 			cs := ChannelSummary{
-				ID:      cv.ID,
-				Name:    cv.Name,
-				Type:    cv.Type,
-				Enabled: cv.Enabled,
-				BotName: cv.BotName,
+				ID:       cv.ID,
+				Name:     cv.Name,
+				Type:     cv.Type,
+				Enabled:  cv.Enabled,
+				TokenSet: cv.TokenSet,
+				BotName:  cv.BotName,
 			}
 			if cv.Type == ChannelTelegram {
 				cs.Ready = cv.TokenSet && cv.Linked
@@ -1409,83 +1447,108 @@ func (s *Service) LinkCodeFor(ctx context.Context, cluster, channel string) (cod
 	code = strings.ToUpper(randomText(5))
 	expires = s.now().Add(codeTTL).UTC()
 	h := hashCode(code)
-	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error {
-		l.CodeHash, l.CodeExpires, l.Tries = h, expires, 0
-		return nil
-	})
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
-		if !cs.Initialized {
-			return errKeep
-		}
-		for i := range cs.Channels {
-			ch := &cs.Channels[i]
-			if channel == ChannelMattermost && ch.Type == ChannelMattermost {
-				if ch.ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
-					continue
-				}
-				ch.CodeHash, ch.CodeExpires, ch.Tries = h, expires, 0
-				return nil
-			}
-			if (channel == "" || channel == ChannelTelegram) && ch.Type == ChannelTelegram {
-				if ch.ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
-					continue
-				}
-				if ch.Link == nil {
-					ch.Link = &Link{}
-				}
-				ch.Link.CodeHash, ch.Link.CodeExpires, ch.Link.Tries = h, expires, 0
-				return nil
-			}
-		}
-		if channel == "" {
-			for i := range cs.Channels {
-				ch := &cs.Channels[i]
-				if ch.Type == ChannelMattermost {
-					if ch.ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
+	var chErr error
+	_, err = s.mutateLegacyOrChannels(ctx, cluster,
+		func(_ map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
+			switch channel {
+			case ChannelMattermost:
+				sawFile := false
+				for i := range cur {
+					if cur[i].Type != ChannelMattermost {
 						continue
 					}
-					ch.CodeHash, ch.CodeExpires, ch.Tries = h, expires, 0
-					return nil
+					if cur[i].ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
+						sawFile = true
+						continue
+					}
+					cur[i].CodeHash, cur[i].CodeExpires, cur[i].Tries = h, expires, 0
+					return cur, nil
 				}
+				if sawFile {
+					chErr = ErrConfigFromFile
+				} else {
+					chErr = invalidf("no Mattermost-compatible channel configured")
+				}
+				return nil, chErr
+			case ChannelTelegram:
+				sawFile := false
+				for i := range cur {
+					if cur[i].Type != ChannelTelegram {
+						continue
+					}
+					if cur[i].ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+						sawFile = true
+						continue
+					}
+					if cur[i].Link == nil {
+						cur[i].Link = &Link{}
+					}
+					cur[i].Link.CodeHash, cur[i].Link.CodeExpires, cur[i].Link.Tries = h, expires, 0
+					return cur, nil
+				}
+				if sawFile {
+					chErr = ErrConfigFromFile
+				} else {
+					chErr = invalidf("no Telegram channel configured")
+				}
+				return nil, chErr
+			default:
+				// Unscoped LinkCode (""): may be claimed once by either the first non-file
+				// Telegram channel or the first non-file Mattermost-compatible channel;
+				// claiming clears matching CodeHash across all channels.
+				setAny := false
+				for i := range cur {
+					if cur[i].Type != ChannelTelegram {
+						continue
+					}
+					if cur[i].ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+						continue
+					}
+					if cur[i].Link == nil {
+						cur[i].Link = &Link{}
+					}
+					cur[i].Link.CodeHash, cur[i].Link.CodeExpires, cur[i].Link.Tries = h, expires, 0
+					setAny = true
+					break
+				}
+				for i := range cur {
+					if cur[i].Type != ChannelMattermost {
+						continue
+					}
+					if cur[i].ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
+						continue
+					}
+					cur[i].CodeHash, cur[i].CodeExpires, cur[i].Tries = h, expires, 0
+					setAny = true
+					break
+				}
+				if setAny {
+					return cur, nil
+				}
+				if s.tgLinkFromFile(cluster) || s.mmChannelFromFile(cluster) {
+					chErr = ErrConfigFromFile
+				} else {
+					chErr = invalidf("no linkable channel configured")
+				}
+				return nil, chErr
 			}
-		}
-		return errKeep
-	})
-	return code, expires, nil
-}
-
-// useMMCode claims cluster's pending LinkCode for a Mattermost-compatible channel
-// without touching Telegram's stored Link fields (ChatID/Title/LinkedAt/LinkedBy).
-// Hyphens are tolerated in code (e.g. "ABCD-1234").
-func (s *Service) useMMCode(ctx context.Context, cluster, code string, countWrong bool) (bool, error) {
-	cluster, err := normCluster(cluster)
+		},
+		func(data map[string][]byte) error {
+			l, derr := decode[Link](data, clusterKey(cluster, keyLink))
+			if derr != nil {
+				return derr
+			}
+			l.CodeHash, l.CodeExpires, l.Tries = h, expires, 0
+			return setStoredJSON(data, clusterKey(cluster, keyLink), l)
+		},
+	)
 	if err != nil {
-		return false, err
+		if chErr != nil {
+			return "", time.Time{}, chErr
+		}
+		return "", time.Time{}, err
 	}
-	norm := strings.ReplaceAll(strings.TrimSpace(code), "-", "")
-	ok := false
-	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error {
-		ok = false
-		if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
-			return errKeep
-		}
-		if subtle.ConstantTimeCompare([]byte(hashCode(norm)), []byte(l.CodeHash)) != 1 {
-			if !countWrong {
-				return errKeep
-			}
-			if l.Tries++; l.Tries >= maxCodeTries {
-				l.CodeHash = ""
-			}
-			return nil
-		}
-		l.CodeHash, l.CodeExpires, l.Tries = "", time.Time{}, 0
-		ok = true
-		return nil
-	})
-	return ok && err == nil, err
+	return code, expires, nil
 }
 
 // useCode links chat to cluster when code is cluster's pending one.
@@ -1496,25 +1559,67 @@ func (s *Service) useCode(ctx context.Context, cluster, code string, chat tgChat
 	if err != nil {
 		return false, err
 	}
+	now := s.now()
+	h := hashCode(code)
 	ok := false
-	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error {
-		ok = false
-		if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
-			return errKeep
-		}
-		if subtle.ConstantTimeCompare([]byte(hashCode(code)), []byte(l.CodeHash)) != 1 {
-			if !countWrong {
+	_, err = s.mutateLegacyOrChannels(ctx, cluster,
+		func(_ map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
+			ok = false
+			changed := false
+			for i := range cur {
+				ch := &cur[i]
+				if ch.Type != ChannelTelegram || ch.Link == nil {
+					continue
+				}
+				if ch.ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+					continue
+				}
+				if ch.Link.CodeHash == "" || !now.Before(ch.Link.CodeExpires) {
+					continue
+				}
+				if subtle.ConstantTimeCompare([]byte(h), []byte(ch.Link.CodeHash)) == 1 {
+					ch.Link = &Link{ChatID: chat.ID, Title: clipRunes(chat.Title, 128), LinkedAt: now.UTC(), LinkedBy: by}
+					clearCodeHashEverywhere(cur, h)
+					ok = true
+					changed = true
+					break
+				}
+				if countWrong {
+					if ch.Link.Tries++; ch.Link.Tries >= maxCodeTries {
+						locked := ch.Link.CodeHash
+						ch.Link.CodeHash = ""
+						clearCodeHashEverywhere(cur, locked)
+					}
+					changed = true
+				}
+			}
+			if !changed {
+				return nil, errKeep
+			}
+			return cur, nil
+		},
+		func(data map[string][]byte) error {
+			ok = false
+			l, derr := decode[Link](data, clusterKey(cluster, keyLink))
+			if derr != nil {
+				return derr
+			}
+			if l.CodeHash == "" || !now.Before(l.CodeExpires) {
 				return errKeep
 			}
-			if l.Tries++; l.Tries >= maxCodeTries {
-				l.CodeHash = ""
+			if subtle.ConstantTimeCompare([]byte(h), []byte(l.CodeHash)) != 1 {
+				if !countWrong {
+					return errKeep
+				}
+				if l.Tries++; l.Tries >= maxCodeTries {
+					l.CodeHash = ""
+				}
+				return setStoredJSON(data, clusterKey(cluster, keyLink), l)
 			}
-			return nil
-		}
-		*l = Link{ChatID: chat.ID, Title: clipRunes(chat.Title, 128), LinkedAt: s.now().UTC(), LinkedBy: by}
-		ok = true
-		return nil
-	})
+			ok = true
+			return setStoredJSON(data, clusterKey(cluster, keyLink), Link{ChatID: chat.ID, Title: clipRunes(chat.Title, 128), LinkedAt: now.UTC(), LinkedBy: by})
+		},
+	)
 	return ok && err == nil, err
 }
 
@@ -1522,7 +1627,7 @@ func (s *Service) useCode(ctx context.Context, cluster, code string, chat tgChat
 func (s *Service) forget(ctx context.Context, cluster string) {
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
 		rt.Open, rt.Threads, rt.Sent, rt.Inbox = nil, nil, nil, nil
-		rt.ActiveConv, rt.ActiveAt = "", time.Time{}
+		rt.ActiveConv, rt.ActiveAt, rt.ActiveChannels = "", time.Time{}, nil
 		return nil
 	}); err != nil {
 		s.log.Warn("alerts: cannot clear the state of the unlinked group", "cluster", cluster, "err", err)
@@ -1534,6 +1639,71 @@ func (s *Service) forget(ctx context.Context, cluster string) {
 	}
 }
 
+func (s *Service) forgetChannel(ctx context.Context, cluster, chType, channelID string, otherSameType, otherAny bool) {
+	if !otherAny && chType == ChannelTelegram {
+		s.forget(ctx, cluster)
+		return
+	}
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
+		changed := false
+		if channelID != "" {
+			for _, o := range rt.Open {
+				if o != nil && o.Channels != nil {
+					if _, ok := o.Channels[channelID]; ok {
+						delete(o.Channels, channelID)
+						changed = true
+					}
+				}
+			}
+			if _, ok := rt.ActiveChannels[channelID]; ok {
+				delete(rt.ActiveChannels, channelID)
+				changed = true
+			}
+		}
+		switch chType {
+		case ChannelTelegram:
+			if !otherSameType {
+				if len(rt.Threads) > 0 || rt.ActiveConv != "" || !rt.ActiveAt.IsZero() {
+					rt.Threads = nil
+					rt.ActiveConv, rt.ActiveAt = "", time.Time{}
+					changed = true
+				}
+			} else if channelID != "" {
+				before := len(rt.Threads)
+				rt.Threads = slices.DeleteFunc(rt.Threads, func(th thread) bool {
+					return th.ChannelID == channelID
+				})
+				if len(rt.Threads) != before {
+					changed = true
+				}
+			}
+		case ChannelMattermost:
+			if !otherSameType {
+				if len(rt.MMThreads) > 0 || rt.MMActiveConv != "" || !rt.MMActiveAt.IsZero() || len(rt.MMAlerts) > 0 {
+					rt.MMThreads, rt.MMAlerts = nil, nil
+					rt.MMActiveConv, rt.MMActiveAt = "", time.Time{}
+					changed = true
+				}
+			} else if channelID != "" {
+				b1, b2 := len(rt.MMThreads), len(rt.MMAlerts)
+				rt.MMThreads = slices.DeleteFunc(rt.MMThreads, func(th mmThread) bool {
+					return th.ChannelID == channelID
+				})
+				rt.MMAlerts = slices.DeleteFunc(rt.MMAlerts, func(a mmAlertPost) bool {
+					return a.ChannelID == channelID
+				})
+				if len(rt.MMThreads) != b1 || len(rt.MMAlerts) != b2 {
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			return errKeep
+		}
+		return nil
+	})
+}
+
 // Unlink forgets cluster's linked Telegram group and its conversations.
 func (s *Service) Unlink(ctx context.Context, cluster string) error {
 	cluster, err := normCluster(cluster)
@@ -1543,27 +1713,42 @@ func (s *Service) Unlink(ctx context.Context, cluster string) error {
 	if s.tgLinkFromFile(cluster) {
 		return ErrConfigFromFile
 	}
-	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error { *l = Link{}; return nil }); err != nil {
+	var unlinkedID string
+	var otherSameType, otherAny bool
+	unlinked := false
+	if _, err := s.mutateLegacyOrChannels(ctx, cluster,
+		func(_ map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
+			for i := range cur {
+				if cur[i].Type == ChannelTelegram && cur[i].Link != nil {
+					if cur[i].ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+						continue
+					}
+					unlinkedID = cur[i].ID
+					cur[i].Link = nil
+					unlinked = true
+					otherSameType, otherAny = s.linkedSiblingsInRecords(cluster, cur, ChannelTelegram, cur[i].ID)
+					return cur, nil
+				}
+			}
+			return nil, errKeep
+		},
+		func(data map[string][]byte) error {
+			if err := setStoredJSON(data, clusterKey(cluster, keyLink), Link{}); err != nil {
+				return err
+			}
+			unlinkedID = ChannelTelegram
+			unlinked = true
+			if recs, _, lerr := s.loadChannelRecords(data, cluster); lerr == nil {
+				otherSameType, otherAny = s.linkedSiblingsInRecords(cluster, recs, ChannelTelegram, ChannelTelegram)
+			}
+			return nil
+		},
+	); err != nil {
 		return err
 	}
-	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
-		if !cs.Initialized {
-			return errKeep
-		}
-		changed := false
-		for i := range cs.Channels {
-			if cs.Channels[i].Type == ChannelTelegram && cs.Channels[i].Link != nil {
-				cs.Channels[i].Link = nil
-				changed = true
-				break
-			}
-		}
-		if !changed {
-			return errKeep
-		}
-		return nil
-	})
-	s.forget(ctx, cluster)
+	if unlinked {
+		s.forgetChannel(ctx, cluster, ChannelTelegram, unlinkedID, otherSameType, otherAny)
+	}
 	return nil
 }
 
@@ -1662,28 +1847,53 @@ func (s *Service) SendTestChannel(ctx context.Context, cluster, channelID string
 	}
 	info := s.clusterInfo(cluster)
 	text := formatTestMessage(cluster, info.DisplayName)
+	type testOutcome struct {
+		tgt target
+		err error
+	}
+	outcomes := make([]testOutcome, len(targets))
+	timeout := s.sendTimeout()
+	var wg sync.WaitGroup
+	for i, tgt := range targets {
+		wg.Add(1)
+		go func(idx int, t target) {
+			defer wg.Done()
+			sctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			_, serr := t.m.Send(sctx, t.chatID, t.m.FromHTML(text), "", buttons)
+			outcomes[idx] = testOutcome{tgt: t, err: serr}
+		}(i, tgt)
+	}
+	wg.Wait()
+
 	var firstErr error
-	for _, tgt := range targets {
-		_, serr := tgt.m.Send(ctx, tgt.chatID, tgt.m.FromHTML(text), "", buttons)
+	deliveries := make([]Delivery, 0, len(outcomes))
+	for _, out := range outcomes {
 		d := Delivery{
-			ChannelID:   tgt.id,
-			ChannelName: tgt.name,
-			ChannelType: tgt.m.Kind(),
+			ChannelID:   out.tgt.id,
+			ChannelName: out.tgt.name,
+			ChannelType: out.tgt.m.Kind(),
 			Kind:        "test",
 			State:       "test",
 			Count:       1,
 			Result:      "sent",
 		}
-		if serr != nil {
-			d.Result, d.Error = "failed", serr.Error()
+		if out.err != nil {
+			d.Result, d.Error = "failed", out.err.Error()
 			if firstErr == nil {
-				firstErr = serr
+				firstErr = out.err
 			}
-			s.log.Warn("alerts: cannot send test alert", "cluster", cluster, "channelId", tgt.id, "channel", tgt.name, "type", tgt.m.Kind(), "err", serr)
+			s.log.Warn("alerts: cannot send test alert", "cluster", cluster, "channelId", out.tgt.id, "channel", out.tgt.name, "type", out.tgt.m.Kind(), "err", out.err)
 		}
-		if werr := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error { s.logDelivery(rt, d); return nil }); werr != nil {
-			s.log.Warn("alerts: cannot write the delivery log", "cluster", cluster, "err", werr)
+		deliveries = append(deliveries, d)
+	}
+	if werr := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
+		for _, d := range deliveries {
+			s.logDelivery(rt, d)
 		}
+		return nil
+	}); werr != nil {
+		s.log.Warn("alerts: cannot write the delivery log", "cluster", cluster, "err", werr)
 	}
 	if firstErr != nil {
 		return fmt.Errorf("alerts: %w", firstErr)

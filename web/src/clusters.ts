@@ -115,7 +115,7 @@ export function alertCell(a: ClusterAlertSummary | undefined): string {
         return ch.botName ? `on · mm @${ch.botName}` : "on · mm";
       }
       if (ch.lastError) return "err";
-      if (!ch.ready) return a.tokenSet ? "on (unlinked)" : "on (no bot)";
+      if (!ch.ready) return ch.tokenSet ? "on (unlinked)" : "on (no bot)";
       return "on";
     }
     const tg = enabled.filter((c) => c.type === "telegram");
@@ -123,7 +123,10 @@ export function alertCell(a: ClusterAlertSummary | undefined): string {
     const readyCount = enabled.filter((c) => c.ready).length;
     const anyBad = enabled.some((c) => Boolean(c.lastError) || (c.type === "mattermost" && Boolean(mmErrLabel(c.state))));
     if (anyBad && readyCount === 0) return "err";
-    if (readyCount === 0) return "on (unlinked)";
+    if (readyCount === 0) {
+      if (tg.length > 0 && mm.length === 0 && tg.every((c) => c.tokenSet === false)) return "on (no bot)";
+      return "on (unlinked)";
+    }
     if (tg.length === 1 && mm.length === 1) {
       const mmTag = mm[0]!.botName ? `mm @${mm[0]!.botName}` : "mm";
       return anyBad ? `err (${enabled.length} ch)` : `on · tg+${mmTag}`;

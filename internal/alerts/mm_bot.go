@@ -39,7 +39,7 @@ type mmPollerWorker struct {
 	done     chan struct{}
 	apiURL   string
 	wsURL    string
-	gen      int64
+	gen      string
 	mu       sync.RWMutex
 	clusters []string
 	channels map[string][]string
@@ -304,7 +304,7 @@ func (s *Service) onMMPosted(
 			if getClusters != nil {
 				clusterIDs = getClusters()
 			}
-			s.onMMChannelLink(ctx, c, m, self, post, resolveSender, rest, clusterIDs, len(linkedClusters) > 0)
+			s.onMMChannelLink(ctx, c, m, tokHash, self, post, resolveSender, rest, clusterIDs, len(linkedClusters) > 0)
 			return
 		}
 	}
@@ -316,7 +316,7 @@ func (s *Service) onMMPosted(
 	s.onMMChannelMessage(ctx, c, m, tokHash, self, post, resolveSender, text, linkedClusters)
 }
 
-func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger, self mmBotSelf, post mmPost, resolveSender func() string, code string, clusterIDs []string, inConfiguredChannel bool) {
+func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger, tokHash string, self mmBotSelf, post mmPost, resolveSender func() string, code string, clusterIDs []string, inConfiguredChannel bool) {
 	if len(clusterIDs) == 0 {
 		return
 	}
@@ -329,32 +329,14 @@ func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger,
 		by = clipRunes(post.UserID, 64)
 	}
 	for _, cid := range clusterIDs {
-		if s.mmChannelFromFile(cid) {
-			// Still check non-primary MM channels if any exist on this cluster.
-		}
-		matchedChID, prevChan, ok, uerr := s.claimMMLinkCode(ctx, cid, code, post.ChannelID, chanName, by, false)
+		matchedChID, prevChan, otherSame, otherAny, ok, uerr := s.claimMMLinkCode(ctx, cid, tokHash, code, post.ChannelID, chanName, by, false)
 		if uerr != nil {
 			s.log.Warn("alerts: cannot claim link code for Mattermost-compatible channel", "cluster", cid, "err", uerr)
 			return
 		}
 		if ok {
-			if matchedChID == ChannelMattermost {
-				// Keep legacy keyMM in sync when present.
-				_ = mutate(ctx, s.o.Backend, clusterKey(cid, keyMM), func(cfg *mmConfig) error {
-					if cfg.APIURL == "" && cfg.ChannelID == "" {
-						return errKeep
-					}
-					cfg.ChannelID = post.ChannelID
-					cfg.ChannelName = chanName
-					cfg.LinkedAt = s.now().UTC()
-					cfg.LinkedBy = by
-					cfg.At = s.now().UTC()
-					cfg.By = by
-					return nil
-				})
-			}
 			if prevChan != "" && prevChan != post.ChannelID {
-				s.forgetMM(ctx, cid)
+				s.forgetChannel(ctx, cid, ChannelMattermost, matchedChID, otherSame, otherAny)
 			}
 			s.o.Audit.Record(audit.Event{
 				Time: s.now(), User: "mattermost", Action: audit.TelegramLink, Resource: "alerts",
@@ -371,9 +353,9 @@ func (s *Service) onMMChannelLink(ctx context.Context, c *mmClient, m messenger,
 			return
 		}
 	}
-	// No cluster matched: count wrong attempt against every active pending code.
+	// No cluster matched: count wrong attempt against active pending codes of this bot.
 	for _, cid := range clusterIDs {
-		_, _, _, _ = s.claimMMLinkCode(ctx, cid, code, post.ChannelID, chanName, by, true)
+		_, _, _, _, _, _ = s.claimMMLinkCode(ctx, cid, tokHash, code, post.ChannelID, chanName, by, true)
 	}
 	// Wrong/expired code stays completely silent in unconfigured channels;
 	// only an already-configured channel gets the invalid-code hint.
@@ -404,10 +386,19 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		return
 	}
 	var activeClusters []string
+	matchedChannelIDs := map[string]string{}
 	for _, cid := range linkedClusters {
+		st, _ := s.settingsFromData(snap.Data, cid)
 		if chs, cerr := s.channelsFromData(snap.Data, cid); cerr == nil {
 			for _, ch := range chs {
-				if ch.rec.Type == ChannelMattermost && ch.mmCfgErr == "" && ch.mmCfg.ChannelID != "" && ch.mmCfg.ChannelID == post.ChannelID {
+				if ch.rec.Type != ChannelMattermost || !ch.isEnabledForDelivery(st) || !ch.mmBotReady() {
+					continue
+				}
+				if tokHash != "" && tokenHash(ch.tok) != tokHash {
+					continue
+				}
+				if ch.mmCfg.ChannelID != "" && ch.mmCfg.ChannelID == post.ChannelID {
+					matchedChannelIDs[cid] = ch.rec.ID
 					activeClusters = append(activeClusters, cid)
 					break
 				}
@@ -508,13 +499,9 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 				target, q = q, ""
 			}
 		}
+		chID := matchedChannelIDs[target]
 		if err := mutate(ctx, s.o.Backend, clusterKey(target, keyRuntime), func(rt *runtime) error {
-			if rt.MMActiveConv == "" && rt.MMActiveAt.IsZero() {
-				return errKeep
-			}
-			rt.MMActiveConv = ""
-			rt.MMActiveAt = time.Time{}
-			return nil
+			return s.clearChannelActiveConv(rt, ChannelMattermost, chID)
 		}); err != nil {
 			s.log.Warn("alerts: cannot reset Mattermost-compatible conversation", "cluster", target, "err", err)
 		}
@@ -523,7 +510,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 			return
 		}
 		s.enqueue(ctx, m, ask{
-			channel: ChannelMattermost, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
+			channel: ChannelMattermost, channelID: chID, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
 			text: q, mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash,
 		})
 		return
@@ -586,15 +573,13 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 				}
 			}
 			if rt, rerr := decode[runtime](snap.Data, clusterKey(target, keyRuntime)); rerr == nil {
-				if rt.MMActiveConv != "" && !rt.MMActiveAt.IsZero() && s.now().Sub(rt.MMActiveAt) < activeConvTTL {
-					conv = rt.MMActiveConv
-				}
+				conv = activeConvFor(rt, matchedChannelIDs[target], rt.MMActiveConv, rt.MMActiveAt, s.now())
 			}
 		}
 	}
 
 	s.enqueue(ctx, m, ask{
-		channel: ChannelMattermost, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
+		channel: ChannelMattermost, channelID: matchedChannelIDs[target], cluster: target, chat: post.ChannelID, replyTo: replyRoot,
 		conv: conv, text: question, data: data, path: path,
 		mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash,
 	})

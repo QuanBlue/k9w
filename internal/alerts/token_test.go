@@ -453,8 +453,8 @@ func TestMigrationFromV1AndBackup(t *testing.T) {
 	if err := json.Unmarshal(snap2.Data[clusterKey(primaryID, keyToken)], &tokRec); err != nil || tokRec.V != tokenVersion {
 		t.Fatalf("migrated token record: %+v %v", tokRec, err)
 	}
-	// Legacy flat keys are deleted and schema=2 is recorded.
-	if string(snap2.Data[keySchema]) != "2" {
+	// Legacy flat keys are deleted and schema=3 is recorded.
+	if string(snap2.Data[keySchema]) != "3" {
 		t.Fatalf("schema: %q", snap2.Data[keySchema])
 	}
 	for _, lk := range legacyKeys {

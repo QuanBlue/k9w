@@ -793,6 +793,11 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
 
     // Row click outside input/button
     const row0 = findAll(root, "div").find((d) => d.props.id === "set-row-read-only")!;
+    const tip0 = findAll(row0, "div").find((d) => d.props.role === "tooltip")!;
+    expect(tip0.props.id).toBe("set-row-read-only-help");
+    expect(tip0.props["data-setting-help"]).toBe("read-only");
+    expect(textOf(tip0)).toBe("Help text");
+    expect(checkboxIn.props["aria-describedby"]).toBe("set-row-read-only-help");
     row0.props.onClick({ target: { closest: () => null } });
 
     // settingReset on web source -> sets null; again -> unedits

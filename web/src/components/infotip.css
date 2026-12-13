@@ -1,0 +1,97 @@
+/* Shared inline info icon + floating tooltip (InfoTip.tsx): k9s frame, theme variables, no layout shift. */
+.info-tip {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: baseline;
+}
+.info-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.25ch;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 0.92em;
+  line-height: 1;
+  cursor: help;
+  vertical-align: baseline;
+}
+.info-tip-btn:hover,
+.info-tip-btn:focus-visible,
+.info-tip-btn[aria-expanded="true"] {
+  color: var(--info-label);
+}
+.info-tip-btn:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.info-tip-pop {
+  display: none;
+  position: fixed;
+  z-index: 70;
+  width: max-content;
+  max-width: min(60ch, calc(100vw - 16px));
+  padding: 5px 1.25ch;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font, inherit);
+  font-size: 0.88rem;
+  font-weight: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+}
+.info-tip-pop.info-tip-open {
+  display: block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .info-tip-pop.info-tip-open {
+    animation: infotip-fade 0.1s ease-out;
+  }
+}
+@keyframes infotip-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Inline label + ⓘ wrappers across forms. */
+.info-tip-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4ch;
+  min-width: 0;
+}
+.info-tip-label > label {
+  margin: 0;
+}
+.set-head > .info-tip {
+  margin-left: -0.6ch;
+}
+.set-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8ch;
+  margin: 0 0 4px;
+  padding: 0 0 4px 2ch;
+  border-bottom: 1px solid var(--sep);
+}
+.set-group-head > .set-group-title {
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.info-tip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4ch;
+  max-width: 100%;
+}

@@ -4427,7 +4427,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .cl-grid {
   display: grid;
-  grid-template-columns: 12ch minmax(0, 1fr);
+  grid-template-columns: minmax(12ch, max-content) minmax(0, 1fr);
   gap: 10px 2ch;
   align-items: start;
 }

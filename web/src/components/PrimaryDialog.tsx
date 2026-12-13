@@ -8,6 +8,7 @@ import type { SettingInfo } from "../api";
 import { CONNECTION_ADMIN_ONLY } from "../access";
 import { MANAGED_SETTINGS_TEXT } from "../adminSettings";
 import { Modal } from "./Dialogs";
+import { InfoTip, suppressFocusTip } from "./InfoTip";
 
 export interface PrimaryValues {
   kubeconfig: string;
@@ -31,7 +32,7 @@ export function PrimaryDialog(props: {
   let close: HTMLButtonElement | undefined;
   let cancel: HTMLButtonElement | undefined;
   // A disabled field takes no focus: the dialog's keys need it inside.
-  onMount(() => (props.restricted ? (cancel ?? close) : (first ?? close))?.focus());
+  onMount(() => suppressFocusTip(() => (props.restricted ? (cancel ?? close) : (first ?? close))?.focus()));
 
   const from = (s?: SettingInfo) => (s ? `from ${s.source === "default" ? "the default" : s.source === "env" ? "the environment" : s.source === "flag" ? "a flag" : "this page"}` : "");
 
@@ -78,7 +79,15 @@ export function PrimaryDialog(props: {
           }}
         >
           <div class="cl-grid">
-            <label for="pc-kubeconfig">Kubeconfig</label>
+            <span class="cl-label info-tip-label">
+              <label for="pc-kubeconfig">Kubeconfig</label>
+              <InfoTip
+                id="pc-kubeconfig-help"
+                for="pc-kubeconfig"
+                label="Info for Kubeconfig"
+                text={`path on the machine k9w runs on (${from(props.kubeconfig)}); the identity in it impersonates your users`}
+              />
+            </span>
             <div class="cl-ctl">
               <input
                 ref={first}
@@ -88,6 +97,7 @@ export function PrimaryDialog(props: {
                 autocapitalize="off"
                 spellcheck={false}
                 placeholder="~/.kube/config"
+                aria-describedby="pc-kubeconfig-help"
                 aria-invalid={!!problem()}
                 value={kc()}
                 onInput={(e) => {
@@ -95,7 +105,6 @@ export function PrimaryDialog(props: {
                   setProblem("");
                 }}
               />
-              <div class="cl-hint">path on the machine k9w runs on ({from(props.kubeconfig)}); the identity in it impersonates your users</div>
               <Show when={problem()}>
                 <div class="cl-err" role="alert">
                   {problem()}
@@ -103,7 +112,15 @@ export function PrimaryDialog(props: {
               </Show>
             </div>
 
-            <label for="pc-context">Context</label>
+            <span class="cl-label info-tip-label">
+              <label for="pc-context">Context</label>
+              <InfoTip
+                id="pc-context-help"
+                for="pc-context"
+                label="Info for Context"
+                text={`empty: the kubeconfig's current context (${from(props.context)})`}
+              />
+            </span>
             <div class="cl-ctl">
               <input
                 id="pc-context"
@@ -112,10 +129,10 @@ export function PrimaryDialog(props: {
                 autocapitalize="off"
                 spellcheck={false}
                 placeholder="(current context)"
+                aria-describedby="pc-context-help"
                 value={ctx()}
                 onInput={(e) => setCtx(e.currentTarget.value)}
               />
-              <div class="cl-hint">empty: the kubeconfig's current context ({from(props.context)})</div>
             </div>
           </div>
           <div class="cl-hint">

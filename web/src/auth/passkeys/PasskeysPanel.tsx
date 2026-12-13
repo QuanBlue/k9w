@@ -5,6 +5,7 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, errorText } from "../../api";
 import { ConfirmDialog, Modal, useDiscardGuard } from "../../components/Dialogs";
+import { InfoTip, suppressFocusTip } from "../../components/InfoTip";
 import { Hints } from "../../components/MenuBox";
 import { PasswordInput } from "../../components/PasswordInput";
 import { RecoveryCodesDialog } from "../RecoveryCodesDialog";
@@ -317,7 +318,7 @@ function AddDialog(props: { initial: string; onAdded: (label: string, codes: str
   let ceremony: AbortController | undefined;
   onCleanup(() => ceremony?.abort());
   onMount(() => {
-    input.focus();
+    suppressFocusTip(() => input.focus());
     input.select();
   });
   const guard = useDiscardGuard(() => name() !== props.initial, () => props.onCancel());
@@ -378,9 +379,15 @@ function AddDialog(props: { initial: string; onAdded: (label: string, codes: str
     <>
       <Modal title="Add a passkey" onCancel={guard.request} foot={<Hints items={[["tab", "next"], ["enter", "ok"], ["esc", "cancel"]]} />}>
         <form class="auth-form acct-form passkey-add" onSubmit={submit}>
-          <label for="passkey-name">Name</label>
-          <input ref={input} id="passkey-name" autocomplete="off" spellcheck={false} maxlength={MAX_LABEL} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-          <p class="acct-hint">A name you will recognise, such as the device it is on. Your browser then asks for your fingerprint, face, screen lock or security key.</p>
+          <label for="passkey-name">
+            Name
+            <InfoTip
+              id="passkey-name-help"
+              for="passkey-name"
+              text="A name you will recognise, such as the device it is on. Your browser then asks for your fingerprint, face, screen lock or security key."
+            />
+          </label>
+          <input ref={input} id="passkey-name" aria-describedby="passkey-name-help" autocomplete="off" spellcheck={false} maxlength={MAX_LABEL} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
           <Show when={needsPassword()}>
             <label for="passkey-password">Your password</label>
             <PasswordInput ref={pass} id="passkey-password" autocomplete="current-password" />
@@ -414,7 +421,7 @@ function RenameDialog(props: { id: string; current: string; onRenamed: (label: s
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   onMount(() => {
-    input.focus();
+    suppressFocusTip(() => input.focus());
     input.select();
   });
   const guard = useDiscardGuard(() => name() !== props.current, () => props.onCancel());

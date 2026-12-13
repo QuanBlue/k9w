@@ -6,6 +6,7 @@ import { groupNameProblem, namespaceProblem, parseNamespaces, rbacPreview, ROLES
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Check } from "./Check";
+import { InfoTip, suppressFocusTip } from "./InfoTip";
 import { Hints } from "./MenuBox";
 
 export type Scope = "cluster" | "namespaces";
@@ -24,7 +25,7 @@ export function GroupDialog(props: {
   const [nsText, setNsText] = createSignal("");
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  onMount(() => nameInput.focus());
+  onMount(() => suppressFocusTip(() => nameInput.focus()));
   const guard = useDiscardGuard(() => isDirty(["", "view", "cluster", ""], [name(), role(), scope(), nsText()]), () => props.onCancel());
 
   const nsList = createMemo(() => parseNamespaces(nsText()));
@@ -55,10 +56,18 @@ export function GroupDialog(props: {
     <>
     <Modal title="Add group" onCancel={guard.request} danger={danger()}>
       <form class="auth-form acct-form" onSubmit={(e) => void submit(e)}>
-        <label for="grp-name">Group name</label>
+        <label for="grp-name">
+          Group name
+          <InfoTip
+            id="grp-name-help"
+            for="grp-name"
+            text="lowercase letters, digits, ':', '.', '_' and '-', like team-a:dev"
+          />
+        </label>
         <input
           ref={nameInput}
           id="grp-name"
+          aria-describedby="grp-name-help"
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
@@ -66,9 +75,9 @@ export function GroupDialog(props: {
           value={name()}
           onInput={(e) => setName(e.currentTarget.value.trim().toLowerCase())}
         />
-        <div class="acct-hint" classList={{ "acct-bad": nameErr() !== "" }}>
-          {nameErr() || "lowercase letters, digits, ':', '.', '_' and '-', like team-a:dev"}
-        </div>
+        <Show when={nameErr() !== ""}>
+          <div class="acct-hint acct-bad">{nameErr()}</div>
+        </Show>
         <fieldset class="acct-groups">
           <legend>Role (Kubernetes ClusterRole)</legend>
           <For each={ROLES}>
@@ -104,10 +113,19 @@ export function GroupDialog(props: {
             <span class="acct-note">one RoleBinding in each</span>
           </label>
           <Show when={scope() === "namespaces"}>
+            <div class="acct-label-row">
+              <label for="grp-ns">Namespaces</label>
+              <InfoTip
+                id="grp-ns-help"
+                for="grp-ns"
+                text="separate them with commas or spaces; a namespace that does not exist is refused"
+              />
+            </div>
             <input
               ref={nsInput}
               id="grp-ns"
               aria-label="Namespaces"
+              aria-describedby="grp-ns-help"
               placeholder="team-a, team-b"
               autocomplete="off"
               autocapitalize="off"
@@ -118,9 +136,9 @@ export function GroupDialog(props: {
             <div class="acct-chips" aria-label="Namespaces to bind">
               <For each={nsList()}>{(n) => <span class="acct-chip" classList={{ "acct-bad": namespaceProblem(n) !== "" }}>{n}</span>}</For>
             </div>
-            <div class="acct-hint" classList={{ "acct-bad": nsErr() !== "" }}>
-              {nsErr() || "separate them with commas or spaces; a namespace that does not exist is refused"}
-            </div>
+            <Show when={nsErr() !== ""}>
+              <div class="acct-hint acct-bad">{nsErr()}</div>
+            </Show>
           </Show>
         </fieldset>
         <Show when={danger()}>

@@ -809,11 +809,12 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           <ProfileRow
             id="profile-pref-theme"
             name="Theme"
+            controlId="profile-theme-btn"
             help="Colour scheme for k9w. Changes apply immediately."
             meta={<span class="prof-val">{describeTheme()}</span>}
             onFocusIn={() => setPrefIdx(0)}
             control={
-              <button ref={themeBtn} type="button" class="btn" onClick={() => props.onTheme()}>
+              <button ref={themeBtn} id="profile-theme-btn" type="button" class="btn" aria-describedby="profile-pref-theme-help" onClick={() => props.onTheme()}>
                 &lt;Change theme&gt;
               </button>
             }
@@ -821,6 +822,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           <ProfileRow
             id="profile-pref-timezone"
             name="Display timezone"
+            controlId="profile-timezone"
             help="Timezone used for timestamps in k9w. Server schedules, alerts and backups keep the server timezone."
             meta={<span class="prof-val">Active: {timezoneBadgeLabel()}</span>}
             onFocusIn={() => setPrefIdx(1)}
@@ -829,6 +831,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
                 id="profile-timezone"
                 class="prof-select"
                 aria-labelledby="profile-pref-timezone-name"
+                aria-describedby="profile-pref-timezone-help"
                 buttonRef={(el) => (tzBtn = el)}
                 value={draftTz()}
                 options={tzOptions()}
@@ -845,6 +848,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           <ProfileRow
             id="profile-pref-start"
             name="Start page"
+            controlId="profile-start"
             help="Page opened when you visit the root address of k9w. Deep links and bookmarks always open their own page."
             meta={
               <Show when={draftStart()}>
@@ -857,6 +861,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
                 id="profile-start"
                 class="prof-select"
                 aria-labelledby="profile-pref-start-name"
+                aria-describedby="profile-pref-start-help"
                 buttonRef={(el) => (startBtn = el)}
                 value={draftStart()}
                 options={startOptions()}
@@ -873,6 +878,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           <ProfileRow
             id="profile-pref-wrap"
             name="Wrap long lines"
+            controlId="profile-wrap"
             help="Wrap long lines in describe and YAML."
             onFocusIn={() => setPrefIdx(3)}
             control={
@@ -883,6 +889,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
                 enterToggles
                 inputRef={(el) => (wrapInput = el)}
                 aria-labelledby="profile-pref-wrap-name"
+                aria-describedby="profile-pref-wrap-help"
                 onChange={toggleWrap}
               />
             }
@@ -892,10 +899,11 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           <ProfileRow
             id="profile-pref-reset"
             name="Reset to defaults"
+            controlId="profile-reset-btn"
             help="Clear your theme, timezone, start page, line wrap, panel widths, default AI model and answer language back to their defaults."
             onFocusIn={() => setPrefIdx(4)}
             control={
-              <button ref={resetBtn} type="button" class="btn btn-danger" onClick={() => setConfirmReset(true)}>
+              <button ref={resetBtn} id="profile-reset-btn" type="button" class="btn btn-danger" aria-describedby="profile-pref-reset-help" onClick={() => setConfirmReset(true)}>
                 &lt;Reset to defaults&gt;
               </button>
             }

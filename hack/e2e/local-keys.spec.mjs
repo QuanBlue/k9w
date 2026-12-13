@@ -236,10 +236,14 @@ test("personal profile: all sections, single Esc hint in Statistics, and Select 
   await page.keyboard.press("m");
   await expect(title(page)).toContainText("30d");
 
-  // Profile > Preferences: focus Select, Esc returns focus to content, second Esc leaves Profile
+  // Profile > Preferences: focusing Select opens its InfoTip; Esc hides it first, next Esc returns to content, next leaves Profile
   await page.keyboard.press("4");
   await expect(page).toHaveURL(/\/ns\/_\/k9w-profile\/preferences/);
   await page.locator("#profile-timezone").focus();
+  await expect(page.locator("#profile-timezone")).toBeFocused();
+  await expect(page.locator("#profile-pref-timezone-help")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#profile-pref-timezone-help")).toBeHidden();
   await expect(page.locator("#profile-timezone")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("#profile-content")).toBeFocused();

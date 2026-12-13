@@ -94,7 +94,9 @@ export function SecuritySection(props: { store: SettingsStore }): JSX.Element {
               {
                 id: "secret-history",
                 name: "Record Secret history",
-                help: "Which keys of a Secret changed, never their values. Applies at once, without a restart (h)",
+                tip: "Which keys of a Secret changed, never their values. Applies at once, without a restart (h)",
+                tipId: "set-row-secret-history-help",
+                tipFor: "set-in-secret-history",
                 meta: "default off",
                 note: (
                   <>
@@ -130,6 +132,7 @@ export function SecuritySection(props: { store: SettingsStore }): JSX.Element {
                       tabIndex={-1}
                       enterToggles
                       aria-labelledby="set-row-secret-history-name"
+                      aria-describedby="set-row-secret-history-help"
                       onMouseDown={(e) => e.preventDefault()}
                       onChange={() => toggle()}
                     />

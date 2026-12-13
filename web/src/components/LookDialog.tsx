@@ -5,6 +5,7 @@ import type { AdminCluster } from "../api";
 import { LOOK_COLORS, labelProblem, type Look } from "../clusters";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { InfoTip, suppressFocusTip } from "./InfoTip";
 import { Select } from "./Select";
 
 export function LookDialog(props: {
@@ -20,7 +21,7 @@ export function LookDialog(props: {
   const [busy, setBusy] = createSignal(false);
   const guard = useDiscardGuard(() => isDirty(initial, { label: label(), color: color() }), () => props.onCancel());
   let first!: HTMLInputElement;
-  onMount(() => first.focus());
+  onMount(() => suppressFocusTip(() => first.focus()));
 
   async function save() {
     if (busy()) return;
@@ -44,7 +45,15 @@ export function LookDialog(props: {
           }}
         >
           <div class="cl-grid">
-            <label for="lk-label">Label</label>
+            <span class="cl-label info-tip-label">
+              <label for="lk-label">Label</label>
+              <InfoTip
+                id="lk-label-help"
+                for="lk-label"
+                label="Info for Label"
+                text="shown next to the cluster name; letters, digits, space, '.', '_' and '-', at most 16"
+              />
+            </span>
             <div class="cl-ctl">
               <input
                 ref={first}
@@ -53,18 +62,25 @@ export function LookDialog(props: {
                 spellcheck={false}
                 maxlength="16"
                 placeholder="PROD"
+                aria-describedby="lk-label-help"
                 value={label()}
                 onInput={(e) => {
                   setLabel(e.currentTarget.value);
                   setErr("");
                 }}
               />
-              <div class="cl-hint">shown next to the cluster name; letters, digits, space, '.', '_' and '-', at most 16</div>
             </div>
-            <label for="lk-color">Colour</label>
+            <span class="cl-label info-tip-label">
+              <label for="lk-color">Colour</label>
+              <InfoTip
+                id="lk-color-help"
+                for="lk-color"
+                label="Info for Colour"
+                text="the colour of the label in the header, :ctx and :about"
+              />
+            </span>
             <div class="cl-ctl">
-              <Select id="lk-color" value={color()} options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))} onChange={setColor} />
-              <div class="cl-hint">the colour of the label in the header, :ctx and :about</div>
+              <Select id="lk-color" aria-describedby="lk-color-help" value={color()} options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))} onChange={setColor} />
             </div>
           </div>
           <Show when={err()}>

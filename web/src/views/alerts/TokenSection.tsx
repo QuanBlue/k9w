@@ -1,6 +1,7 @@
 // ALERTS switch, Alert channel type selector, and Telegram Bot token row of ClusterAlertsPanel.
 
 import { Match, Show, Switch, type JSX } from "solid-js";
+import { InfoTip } from "../../components/InfoTip";
 import { Select } from "../../components/Select";
 import {
   CHANNEL_TYPE_OPTIONS,
@@ -32,6 +33,12 @@ export function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
           <label class="set-key" for={props.store.canEditToken() && !props.store.clearToken() && (!v().tokenSet || props.store.editingToken()) ? "al-in-token" : undefined}>
             Bot token
           </label>
+          <InfoTip
+            id="al-help-token"
+            for="al-in-token"
+            label="Info for Bot token"
+            text="Telegram bot token from @BotFather. Sent once, stored sealed, and never shown again."
+          />
           <span class={`set-src ${v().tokenSet ? (v().tokenSource === "file" ? "set-src-flag" : "set-src-web") : ""}`} data-token-badge>
             {v().tokenSet ? (v().tokenSource === "file" ? "set · file" : "set") : "not set"}
           </span>
@@ -40,7 +47,6 @@ export function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
           </Show>
         </div>
         <div class="set-sub">
-          <span class="set-help">Telegram bot token from @BotFather. Sent once, stored sealed, and never shown again.</span>
           <span class="set-meta">
             <Show when={!v().canManageBot}>{SUPER_ADMIN_ONLY}</Show>
             <Show when={v().canManageBot && !v().tokenStorable}>
@@ -171,6 +177,7 @@ export function TokenRow(props: { store: AlertsPanelStore }): JSX.Element {
                     class="set-input al-token-in"
                     autocomplete="new-password"
                     spellcheck={false}
+                    aria-describedby="al-help-token"
                     disabled={props.store.tokenSaving() || props.store.saving()}
                     placeholder={v().tokenSet ? "paste new bot token" : "paste bot token · 123456:ABC…"}
                     value={props.store.draftToken()}
@@ -318,6 +325,17 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
         <div class="set-id">
           <div class="set-head">
             <span class="set-key">Alerts</span>
+            <InfoTip
+              id="al-help-enabled"
+              for="al-in-enabled"
+              label="Info for Alerts"
+              text={
+                props.store.enabledVal()
+                  ? "Watch this cluster and deliver alerts to its configured chat channels across every replica without a restart."
+                  : "Alerts are off for this cluster. Turn on to configure chat channels, rules, and the group assistant."
+              }
+              data={{ "data-alerts-summary": "" }}
+            />
             <span class={`set-src ${enabledSourceCls()}`} data-switch-source>
               {enabledSourceLabel()}
             </span>
@@ -326,11 +344,6 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help" data-alerts-summary>
-              {props.store.enabledVal()
-                ? "Watch this cluster and deliver alerts to its configured chat channels across every replica without a restart."
-                : "Alerts are off for this cluster. Turn on to configure chat channels, rules, and the group assistant."}
-            </span>
             <span class="set-meta">
               {v().primary ? `deployment default ${v().deploymentEnabled ? "on" : "off"}` : "default off"}
               <Show when={props.store.enabledDirty()}>
@@ -346,6 +359,7 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
             role="checkbox"
             aria-checked={props.store.enabledVal()}
             aria-label="Alerts enabled"
+            aria-describedby="al-help-enabled"
             class={`set-bool ${props.store.enabledVal() ? "set-bool-on" : "set-bool-off"}`}
             tabindex="-1"
             onMouseDown={noMouseFocus}
@@ -392,12 +406,17 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
               <label class="set-key" for={v().canManageBot ? "al-in-delivery" : undefined}>
                 Alert channel type
               </label>
+              <InfoTip
+                id="al-help-delivery"
+                for="al-in-delivery"
+                label="Info for Alert channel type"
+                text="Choose whether alerts and bot replies use Telegram, a Mattermost-compatible server, or both."
+              />
               <Show when={props.store.deliveryDirty()}>
                 <span class="set-edited">● edited</span>
               </Show>
             </div>
             <div class="set-sub">
-              <span class="set-help">Choose whether alerts and bot replies use Telegram, a Mattermost-compatible server, or both.</span>
               <span class="set-meta">
                 <Show when={!v().canManageBot}>{SUPER_ADMIN_ONLY}</Show>
                 <Show when={props.store.deliveryDirty()}>
@@ -410,6 +429,7 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
             <Show when={v().canManageBot} fallback={<span class="set-value" data-delivery-readonly>{deliveryLabel(channelVal())}</span>}>
               <Select
                 id="al-in-delivery"
+                aria-describedby="al-help-delivery"
                 value={channelVal()}
                 options={CHANNEL_TYPE_OPTIONS}
                 onChange={(next) => {

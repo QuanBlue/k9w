@@ -8,6 +8,7 @@ import type { ClusterAIModel, SettingInfo } from "../../api";
 import { ceilingText, LOOK_COLORS, SHARED_IDENTITY, type FormField } from "../../clusters";
 import { Check } from "../Check";
 import { ClusterMark } from "../ClusterMark";
+import { InfoTip } from "../InfoTip";
 import { Select } from "../Select";
 import type { ClusterEditStore } from "./store";
 import { AUTH_MODES, KEEP } from "./types";
@@ -57,7 +58,15 @@ function PrimaryConnection(props: { store: ClusterEditStore }): JSX.Element {
       >
         <Show when={!props.store.settingsLoading()} fallback={<div class="cl-hint">Loading the settings…</div>}>
           <div class="cl-grid">
-            <label for="pc-kubeconfig">Kubeconfig</label>
+            <span class="cl-label info-tip-label">
+              <label for="pc-kubeconfig">Kubeconfig</label>
+              <InfoTip
+                id="pc-kubeconfig-help"
+                for="pc-kubeconfig"
+                label="Info for Kubeconfig"
+                text={`path on the machine k9w runs on (${fromSource(props.store.kubeconfigInfo())}); the identity in it impersonates your users`}
+              />
+            </span>
             <div class="cl-ctl">
               <input
                 id="pc-kubeconfig"
@@ -65,11 +74,11 @@ function PrimaryConnection(props: { store: ClusterEditStore }): JSX.Element {
                 autocapitalize="off"
                 spellcheck={false}
                 placeholder="~/.kube/config"
+                aria-describedby="pc-kubeconfig-help"
                 aria-invalid={!!props.store.primErr()}
                 value={props.store.primKc()}
                 onInput={(e) => props.store.onPrimKcInput(e.currentTarget.value)}
               />
-              <div class="cl-hint">path on the machine k9w runs on ({fromSource(props.store.kubeconfigInfo())}); the identity in it impersonates your users</div>
               <Show when={props.store.primErr()}>
                 <div class="cl-err" role="alert">
                   {props.store.primErr()}
@@ -77,7 +86,15 @@ function PrimaryConnection(props: { store: ClusterEditStore }): JSX.Element {
               </Show>
             </div>
 
-            <label for="pc-context">Context</label>
+            <span class="cl-label info-tip-label">
+              <label for="pc-context">Context</label>
+              <InfoTip
+                id="pc-context-help"
+                for="pc-context"
+                label="Info for Context"
+                text={`empty: the kubeconfig's current context (${fromSource(props.store.contextInfo())})`}
+              />
+            </span>
             <div class="cl-ctl">
               <input
                 id="pc-context"
@@ -85,10 +102,10 @@ function PrimaryConnection(props: { store: ClusterEditStore }): JSX.Element {
                 autocapitalize="off"
                 spellcheck={false}
                 placeholder="(current context)"
+                aria-describedby="pc-context-help"
                 value={props.store.primCtx()}
                 onInput={(e) => props.store.onPrimCtxInput(e.currentTarget.value)}
               />
-              <div class="cl-hint">empty: the kubeconfig's current context ({fromSource(props.store.contextInfo())})</div>
             </div>
           </div>
           <div class="cl-hint">
@@ -113,10 +130,12 @@ function RemoteConnection(props: { store: ClusterEditStore }): JSX.Element {
   return (
     <>
       <div class="cl-grid">
-        <label for="cl-id">ID</label>
+        <span class="cl-label info-tip-label">
+          <label for="cl-id">ID</label>
+          <InfoTip id="cl-id-help" for="cl-id" label="Info for ID" text="the id cannot be changed" />
+        </span>
         <div class="cl-ctl">
-          <input id="cl-id" disabled value={props.store.genForm().id} />
-          <div class="cl-hint">the id cannot be changed</div>
+          <input id="cl-id" disabled aria-describedby="cl-id-help" value={props.store.genForm().id} />
         </div>
 
         <label for="cl-name">Name</label>
@@ -136,8 +155,12 @@ function RemoteConnection(props: { store: ClusterEditStore }): JSX.Element {
         </div>
 
         <fieldset class="cl-conn" disabled={props.store.restricted() || !props.store.clusterEditable()} title={props.store.restricted() ? CONNECTION_ADMIN_ONLY : undefined}>
-          <span class="cl-label" id="cl-auth-label">
+          <span class="cl-label info-tip-label" id="cl-auth-label">
             Credentials
+            <InfoTip
+              label="Info for Credentials"
+              text={`${AUTH_MODES.find((m) => m.id === props.store.genForm().mode)!.note} Credentials are never shown: leave a field empty to keep the stored one, unless you change the server, the CA or the TLS check: then enter the credential again.`}
+            />
           </span>
           <div class="cl-ctl">
             <div class="cl-modes" role="radiogroup" aria-labelledby="cl-auth-label">
@@ -154,10 +177,6 @@ function RemoteConnection(props: { store: ClusterEditStore }): JSX.Element {
                   </label>
                 )}
               </For>
-            </div>
-            <div class="cl-hint">{AUTH_MODES.find((m) => m.id === props.store.genForm().mode)!.note}</div>
-            <div class="cl-hint">
-              credentials are never shown: leave a field empty to keep the stored one, unless you change the server, the CA or the TLS check: then enter the credential again
             </div>
             <GenErr field="auth" />
           </div>
@@ -437,11 +456,24 @@ function RemoteConnection(props: { store: ClusterEditStore }): JSX.Element {
 
           <span class="cl-label">TLS</span>
           <div class="cl-ctl">
-            <label class="check">
-              <input type="checkbox" checked={props.store.genForm().insecure} onChange={(e) => props.store.setGen("insecure", e.currentTarget.checked)} />
-              <span class="acct-group">insecure</span>
-              <span class="acct-note">accept an http:// server, or skip TLS verification</span>
-            </label>
+            <span class="info-tip-check">
+              <label class="check">
+                <input
+                  id="cl-insecure"
+                  type="checkbox"
+                  aria-describedby="cl-insecure-help"
+                  checked={props.store.genForm().insecure}
+                  onChange={(e) => props.store.setGen("insecure", e.currentTarget.checked)}
+                />
+                <span class="acct-group">insecure</span>
+              </label>
+              <InfoTip
+                id="cl-insecure-help"
+                for="cl-insecure"
+                label="Info for insecure TLS"
+                text="accept an http:// server, or skip TLS verification"
+              />
+            </span>
             <Show when={props.store.genForm().insecure}>
               <div class="cl-warn" role="alert">
                 Warning: traffic and the credentials above can be read or changed on the way. Use it for a throwaway test only.
@@ -504,7 +536,15 @@ function LookSection(props: { store: ClusterEditStore }): JSX.Element {
     <div class="ce-section ce-look-section" ref={(el) => props.store.setLookSectionEl(el)}>
       <h4 class="ce-section-title">Label &amp; colour</h4>
       <div class="cl-grid">
-        <label for="lk-label">Label</label>
+        <span class="cl-label info-tip-label">
+          <label for="lk-label">Label</label>
+          <InfoTip
+            id="lk-label-help"
+            for="lk-label"
+            label="Info for Label"
+            text="shown next to the cluster name; letters, digits, space, '.', '_' and '-', at most 16"
+          />
+        </span>
         <div class="cl-ctl">
           <input
             id="lk-label"
@@ -513,21 +553,29 @@ function LookSection(props: { store: ClusterEditStore }): JSX.Element {
             maxlength="16"
             disabled={!props.store.clusterEditable()}
             placeholder="PROD"
+            aria-describedby="lk-label-help"
             value={props.store.lookLabel()}
             onInput={(e) => props.store.onLookLabelInput(e.currentTarget.value)}
           />
-          <div class="cl-hint">shown next to the cluster name; letters, digits, space, '.', '_' and '-', at most 16</div>
         </div>
-        <label for="lk-color">Colour</label>
+        <span class="cl-label info-tip-label">
+          <label for="lk-color">Colour</label>
+          <InfoTip
+            id="lk-color-help"
+            for="lk-color"
+            label="Info for Colour"
+            text="the colour of the label in the header, :ctx and :about"
+          />
+        </span>
         <div class="cl-ctl">
           <Select
             id="lk-color"
             disabled={!props.store.clusterEditable()}
+            aria-describedby="lk-color-help"
             value={props.store.lookColor()}
             options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))}
             onChange={(v) => props.store.onLookColorChange(v)}
           />
-          <div class="cl-hint">the colour of the label in the header, :ctx and :about</div>
         </div>
         <span class="cl-label">Preview</span>
         <div class="cl-ctl ce-preview">
@@ -564,14 +612,28 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
               Right-sizing for <b>{props.store.cluster().id}</b> is currently <b classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}>{sw().enabled ? "on" : "off"}</b> (
               {sw().enabledSource === "web" ? "set here" : "default of the deployment"}; chart default is {sw().deploymentEnabled ? "on" : "off"}).
             </p>
-            <Check id="rs-enabled" class="check" disabled={sw().writable === false} checked={props.store.sizingEnabled()} onChange={(checked) => props.store.onSizingChange(checked)}>
-              <span class="acct-group">Enable right-sizing for this cluster</span> <span class="acct-note">applies without a restart</span>
-            </Check>
-            <p class="cl-hint">
-              {props.store.sizingEnabled()
-                ? "On: k9w serves :rightsizing for this cluster using its configured Metrics source (or metrics-server on the primary cluster)."
-                : "Off: k9w stops sampling and hides :rightsizing and its assistant tool on this cluster."}
-            </p>
+            <div class="info-tip-check">
+              <Check
+                id="rs-enabled"
+                class="check"
+                disabled={sw().writable === false}
+                aria-describedby="rs-enabled-help"
+                checked={props.store.sizingEnabled()}
+                onChange={(checked) => props.store.onSizingChange(checked)}
+              >
+                <span class="acct-group">Enable right-sizing for this cluster</span>
+              </Check>
+              <InfoTip
+                id="rs-enabled-help"
+                for="rs-enabled"
+                label="Info for right-sizing"
+                text={
+                  props.store.sizingEnabled()
+                    ? "On: k9w serves :rightsizing for this cluster using its configured Metrics source (or metrics-server on the primary cluster). Applies without a restart."
+                    : "Off: k9w stops sampling and hides :rightsizing and its assistant tool on this cluster. Applies without a restart."
+                }
+              />
+            </div>
             <Show when={sw().writable === false}>
               <div class="cl-hint" role="note">
                 The clusters store is read-only; right-sizing cannot be switched here.
@@ -618,49 +680,58 @@ function AISection(props: { store: ClusterEditStore }): JSX.Element {
               <div class="cl-grid">
                 <span class="cl-label">Model access</span>
                 <div class="cl-ctl ce-ai-modes">
-                  <label class="check">
-                    <input
-                      id="ce-ai-all"
-                      type="radio"
-                      name="ce-ai-mode"
-                      value="all"
-                      disabled={v().writable === false}
-                      checked={props.store.aiMode() === "all"}
-                      onChange={() => props.store.onAIModeChange("all")}
-                    />
-                    <span class="acct-group">All configured models</span>
-                    <span class="acct-note">allow every globally enabled model</span>
-                  </label>
-                  <label class="check">
-                    <input
-                      id="ce-ai-selected"
-                      type="radio"
-                      name="ce-ai-mode"
-                      value="selected"
-                      disabled={v().writable === false}
-                      checked={props.store.aiMode() === "selected"}
-                      onChange={() => {
-                        props.store.onAIModeChange("selected");
-                        // The models open below the fold of the dialog: bring them into view.
-                        queueMicrotask(() => modelsEl?.scrollIntoView?.({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }));
-                      }}
-                    />
-                    <span class="acct-group">Selected models only</span>
-                    <span class="acct-note">restrict which models may run on this cluster</span>
-                  </label>
-                  <label class="check">
-                    <input
-                      id="ce-ai-off"
-                      type="radio"
-                      name="ce-ai-mode"
-                      value="off"
-                      disabled={v().writable === false}
-                      checked={props.store.aiMode() === "off"}
-                      onChange={() => props.store.onAIModeChange("off")}
-                    />
-                    <span class="acct-group">Disabled on this cluster</span>
-                    <span class="acct-note">block assistant prompts on this cluster</span>
-                  </label>
+                  <span class="info-tip-check">
+                    <label class="check">
+                      <input
+                        id="ce-ai-all"
+                        type="radio"
+                        name="ce-ai-mode"
+                        value="all"
+                        aria-describedby="ce-ai-all-help"
+                        disabled={v().writable === false}
+                        checked={props.store.aiMode() === "all"}
+                        onChange={() => props.store.onAIModeChange("all")}
+                      />
+                      <span class="acct-group">All configured models</span>
+                    </label>
+                    <InfoTip id="ce-ai-all-help" for="ce-ai-all" label="Info for All configured models" text="allow every globally enabled model" />
+                  </span>
+                  <span class="info-tip-check">
+                    <label class="check">
+                      <input
+                        id="ce-ai-selected"
+                        type="radio"
+                        name="ce-ai-mode"
+                        value="selected"
+                        aria-describedby="ce-ai-selected-help"
+                        disabled={v().writable === false}
+                        checked={props.store.aiMode() === "selected"}
+                        onChange={() => {
+                          props.store.onAIModeChange("selected");
+                          // The models open below the fold of the dialog: bring them into view.
+                          queueMicrotask(() => modelsEl?.scrollIntoView?.({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }));
+                        }}
+                      />
+                      <span class="acct-group">Selected models only</span>
+                    </label>
+                    <InfoTip id="ce-ai-selected-help" for="ce-ai-selected" label="Info for Selected models only" text="restrict which models may run on this cluster" />
+                  </span>
+                  <span class="info-tip-check">
+                    <label class="check">
+                      <input
+                        id="ce-ai-off"
+                        type="radio"
+                        name="ce-ai-mode"
+                        value="off"
+                        aria-describedby="ce-ai-off-help"
+                        disabled={v().writable === false}
+                        checked={props.store.aiMode() === "off"}
+                        onChange={() => props.store.onAIModeChange("off")}
+                      />
+                      <span class="acct-group">Disabled on this cluster</span>
+                    </label>
+                    <InfoTip id="ce-ai-off-help" for="ce-ai-off" label="Info for Disabled on this cluster" text="block assistant prompts on this cluster" />
+                  </span>
                 </div>
               </div>
               <Show when={props.store.aiMode() === "selected"}>

@@ -434,9 +434,12 @@ test("unlisted image refused; dialog explains options; sysadmin hidden and refus
   await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/kubectl default/i);
   await expect(dialog().locator('[data-dbg-help="target"]')).toContainText(/\/proc\/<pid>\/root/);
   await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);
-  // Keyboard focus shows the focused field's help in the fixed hint line (tooltips are for the mouse).
+  // Keyboard focus opens the focused field's InfoTip tooltip; Esc closes it.
   await dialog().locator("#dbg-command").focus();
-  await expect(dialog().locator("[data-dbg-hint]")).toContainText(/netshoot/i);
+  await expect(dialog().locator('[data-dbg-help="command"]')).toBeVisible();
+  await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);
+  await page.keyboard.press("Escape");
+  await expect(dialog().locator('[data-dbg-help="command"]')).toBeHidden();
   await choose(dialog().locator("#dbg-profile"), "netadmin");
   await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/NET_ADMIN/);
   // Sysadmin profile is NOT offered by default.

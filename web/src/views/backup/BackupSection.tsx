@@ -17,6 +17,7 @@ import { withBase } from "../../base";
 import { Modal } from "../../components/Dialogs";
 import { Check } from "../../components/Check";
 import { Banner } from "../../components/Frame";
+import { InfoTip } from "../../components/InfoTip";
 import { Hints } from "../../components/MenuBox";
 import { PasswordInput } from "../../components/PasswordInput";
 import type { Binding } from "../../keys";
@@ -263,7 +264,7 @@ export default function BackupSection(): JSX.Element {
             {
               id: "bk-install",
               name: "Installation",
-              help: "Where this installation keeps its state.",
+              tip: "Where this installation keeps its state.",
               control: (
                 <span class="set-value">
                   {inf.mode} · {where()}
@@ -273,13 +274,13 @@ export default function BackupSection(): JSX.Element {
             {
               id: "bk-url",
               name: "External URL",
-              help: "Recorded in each backup; passkeys are bound to this address.",
+              tip: "Recorded in each backup; passkeys are bound to this address.",
               control: <span class="set-value">{inf.externalURL || "-"}</span>,
             },
             {
               id: "bk-export",
               name: "Export backup",
-              help: "A backup holds every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).",
+              tip: "A backup holds every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).",
               meta: `passphrase ${MIN_PASSPHRASE}+ characters, never stored`,
               actions: [
                 {
@@ -302,7 +303,7 @@ export default function BackupSection(): JSX.Element {
             {
               id: "bk-import",
               name: "Import & restore",
-              help: (
+              tip: (
                 <>
                   A restore <b>replaces everything</b> with the backup and signs everyone out. You check the file first (nothing is written), then type <code>{inf.confirm}</code> and verify again. Before anything is written, the current state comes down to your browser as a safety backup
                   {inf.safetyOnDisk ? <> and is also kept in {inf.dir}</> : null}.
@@ -332,7 +333,7 @@ export default function BackupSection(): JSX.Element {
             {
               id: "bk-cli",
               name: "Command line",
-              help: (
+              tip: (
                 <>
                   <code>k9w backup</code> and <code>k9w restore</code> do the same (docs/deploy.md, &quot;Backup and restore&quot;).
                 </>
@@ -374,7 +375,7 @@ export default function BackupSection(): JSX.Element {
       rows.push({
         id: "bk-storage-test",
         name: "Test object storage",
-        help: "Write, list and delete a small probe object with the values on screen (nothing is saved yet). Saving restarts k9w for a moment.",
+        tip: "Write, list and delete a small probe object with the values on screen (nothing is saved yet). Saving restarts k9w for a moment.",
         note: (
           <Show when={t}>
             {(ts) => (
@@ -621,12 +622,17 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
             <StrengthHint value={typed()} />
             <label for="bk-pass2">Passphrase again</label>
             <PasswordInput ref={again} id="bk-pass2" autocomplete="new-password" onInput={() => setErr("")} />
-            <Check id="bk-conv" class="bk-check" checked={conv()} aria-describedby="bk-conv-why" onChange={setConv}>
-              Include stored AI conversations
-            </Check>
-            <p id="bk-conv-why" class="acct-hint">
-              Gives whoever holds the file and its passphrase every user's conversations.
-            </p>
+            <div class="info-tip-check">
+              <Check id="bk-conv" class="bk-check" checked={conv()} aria-describedby="bk-conv-why" onChange={setConv}>
+                Include stored AI conversations
+              </Check>
+              <InfoTip
+                id="bk-conv-why"
+                for="bk-conv"
+                label="Info for Include stored AI conversations"
+                text="Gives whoever holds the file and its passphrase every user's conversations."
+              />
+            </div>
             <p class="acct-hint">
               At least {MIN_PASSPHRASE} characters; a phrase of a few words is best. It is stored nowhere and there is no other way to open the file: keep it apart from the file. The file holds every key of k9w. A new two-factor verification may be asked.
             </p>

@@ -35,6 +35,7 @@ import {
 import { formatLocaleDateTime, isValidTimezone, timezoneOptions } from "../timezone";
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
+import { InfoTip } from "../components/InfoTip";
 import { Select } from "../components/Select";
 import type { Binding, KeyCtx } from "../keys";
 import { DialogBox, Hints } from "../components/MenuBox";
@@ -81,7 +82,13 @@ export interface CustomRow {
   name: string;
   /** Optional badges beside the label. */
   badge?: JSX.Element;
-  /** Optional wrapping description (.set-help). */
+  /** Optional explanation shown in an inline ⓘ tooltip next to the label. */
+  tip?: JSX.Element;
+  /** Optional DOM id on the tooltip element (for aria-describedby wiring). */
+  tipId?: string;
+  /** Optional control id associated with the tooltip. */
+  tipFor?: string;
+  /** Optional wrapping description (.set-help) kept visible on the row (e.g. status/limits). */
   help?: JSX.Element;
   /** Optional dim metadata line (.set-meta). */
   meta?: JSX.Element;
@@ -505,6 +512,9 @@ export function SettingsSection(props: {
             <span id={`${rowId(row.id)}-name`} class="set-key">
               {row.name}
             </span>
+            <Show when={row.tip}>
+              <InfoTip id={row.tipId} for={row.tipFor} label={`Info for ${row.name}`} text={row.tip!} />
+            </Show>
             {row.badge}
           </div>
           <Show when={row.help || row.meta || row.note}>
@@ -612,6 +622,8 @@ export function SettingsSection(props: {
                   const problem = () => problemOf(s);
                   const known = () => knownOptions(s, userGroups());
                   const helpId = `${rowId(s.key)}-help`;
+                  const desc = () => describe(s.help);
+                  const describedBy = () => (desc().text ? helpId : undefined);
                   const depth = settingDepth(s.key);
                   const selectRow = () => setSel(i());
                   return (
@@ -643,6 +655,9 @@ export function SettingsSection(props: {
                           <label id={`${rowId(s.key)}-name`} class="set-key" for={s.kind === "bool" ? undefined : inputId(s.key)}>
                             {s.key}
                           </label>
+                          <Show when={desc().text}>
+                            <InfoTip id={helpId} for={inputId(s.key)} label={`Info for ${s.key}`} text={desc().text} data={{ "data-setting-help": s.key }} />
+                          </Show>
                           <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
                             {s.source}
                           </span>
@@ -663,16 +678,13 @@ export function SettingsSection(props: {
                               {GROUPS_ADMIN_ONLY}
                             </span>
                           </Show>
-                          <span id={helpId} class="set-help" title={s.help}>
-                            {describe(s.help).text}
-                          </span>
                           <Show when={s.note}>
                             <span class="set-help set-from" data-note>
                               {s.note}
                             </span>
                           </Show>
                           <span class="set-meta">
-                            <Show when={describe(s.help).env}>{(e) => <span>{e()} · </span>}</Show>
+                            <Show when={desc().env}>{(e) => <span>{e()} · </span>}</Show>
                             <span>default {showValue(s.kind, s.default)}</span>
                             <Show when={reset()}>
                               <span class="set-was"> · falls back to the flag, environment or default</span>
@@ -720,7 +732,7 @@ export function SettingsSection(props: {
                               id={inputId(s.key)}
                               value={valueOf(s)}
                               disabled={reset()}
-                              describedBy={helpId}
+                              describedBy={describedBy()}
                               onChange={(v) => st.edit(s, v)}
                               onFocus={selectRow}
                               onDone={focusList}
@@ -738,7 +750,7 @@ export function SettingsSection(props: {
                               tabIndex={-1}
                               enterToggles
                               aria-labelledby={`${rowId(s.key)}-name`}
-                              aria-describedby={helpId}
+                              aria-describedby={describedBy()}
                               onMouseDown={(e) => e.preventDefault()}
                               onChange={() => {
                                 setSel(i());
@@ -795,7 +807,7 @@ export function SettingsSection(props: {
                                             autocapitalize="off"
                                             spellcheck={false}
                                             placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : ""}
-                                            aria-describedby={helpId}
+                                            aria-describedby={describedBy()}
                                             aria-invalid={problem() !== ""}
                                             onFocus={selectRow}
                                             onInput={(e) => st.edit(s, e.currentTarget.value)}
@@ -833,7 +845,7 @@ export function SettingsSection(props: {
                                         options={timezoneOptions(valueOf(s))}
                                         disabled={reset()}
                                         aria-labelledby={`${rowId(s.key)}-name`}
-                                        aria-describedby={helpId}
+                                        aria-describedby={describedBy()}
                                         aria-invalid={problem() !== ""}
                                         onFocus={selectRow}
                                         onChange={(v) => {
@@ -861,7 +873,7 @@ export function SettingsSection(props: {
                                     required={k().required}
                                     disabled={reset() || adminOnly(s)}
                                     open={picking() === s.key}
-                                    describedBy={helpId}
+                                    describedBy={describedBy()}
                                     onFocus={selectRow}
                                     onToggle={(o) => {
                                       selectRow();
@@ -889,7 +901,7 @@ export function SettingsSection(props: {
                                     value={valueOf(s)}
                                     disabled={reset()}
                                     open={picking() === s.key}
-                                    describedBy={helpId}
+                                    describedBy={describedBy()}
                                     invalid={problem() !== ""}
                                     onFocus={selectRow}
                                     onPick={(o) => {
@@ -913,7 +925,7 @@ export function SettingsSection(props: {
                               id={inputId(s.key)}
                               value={valueOf(s)}
                               disabled={reset()}
-                              describedBy={helpId}
+                              describedBy={describedBy()}
                               invalid={problem() !== ""}
                               onChange={(v) => st.edit(s, v)}
                               onFocus={selectRow}

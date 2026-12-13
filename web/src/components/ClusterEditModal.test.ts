@@ -1602,13 +1602,14 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
       "4 Debug",
       "5 Alerts",
     ]);
-    // Off state: only switch + one-line explanation, no channel fields, no ? keys, no ⓘ, no Admin > Clusters hint.
+    // Off state: only switch + InfoTip explanation, no channel fields, no ? keys, no Admin > Clusters hint.
     expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-enabled")).toBe(true);
     expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-delivery")).toBe(false);
     expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-token")).toBe(false);
     expect(findAll(m.root, "div").some((d) => d.props.id === "al-row-mmApiUrl")).toBe(false);
     expect(textOf(m.root)).not.toContain("? keys");
-    expect(textOf(m.root)).not.toContain("ⓘ");
+    const alertsTip = findAll(m.root, "div").find((d) => "data-alerts-summary" in d.props);
+    expect(alertsTip?.props.role).toBe("tooltip");
     expect(textOf(m.root)).not.toContain("Admin > Clusters");
 
     // Turn Alerts on -> Telegram shown, Mattermost hidden; switch channel type to mattermost -> Mattermost shown, Telegram hidden; both -> both shown.

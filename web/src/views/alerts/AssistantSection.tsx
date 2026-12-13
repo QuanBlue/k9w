@@ -2,6 +2,7 @@
 
 import { Show, type JSX } from "solid-js";
 import { Check } from "../../components/Check";
+import { InfoTip } from "../../components/InfoTip";
 import { Select } from "../../components/Select";
 import type { Role } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
@@ -46,15 +47,18 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         <div class="set-id">
           <div class="set-head">
             <span class="set-key">Group questions</span>
+            <InfoTip
+              id="al-help-chat"
+              for="al-in-chat"
+              label="Info for Group questions"
+              text={`Members may ask (${v().limits.questionsPerHour} an hour for the group, ${v().limits.questionsPerUserPerMinute} a minute each).`}
+            />
             <span class={`set-src ${s().chat ? "al-badge-on" : "al-badge-off"}`}>{s().chat ? "on" : "off"}</span>
             <Show when={props.store.chatDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">
-              Members may ask ({v().limits.questionsPerHour} an hour for the group, {v().limits.questionsPerUserPerMinute} a minute each).
-            </span>
             <span class="set-meta">
               default on{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
@@ -68,6 +72,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
               role="checkbox"
               aria-checked={s().chat}
               aria-label="Group questions enabled"
+              aria-describedby="al-help-chat"
               class={`set-bool ${s().chat ? "set-bool-on" : "set-bool-off"}`}
               tabindex="-1"
               onMouseDown={noMouseFocus}
@@ -112,15 +117,18 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         <div class="set-id">
           <div class="set-head">
             <span class="set-key">Private Secret links</span>
+            <InfoTip
+              id="al-help-privateSecrets"
+              for="al-in-privateSecrets"
+              label="Info for Private Secret links"
+              text="Allow paired users to request one-time Secret links in private chat after TOTP verification (also requires feature-secret-reveal)."
+            />
             <span class={`set-src ${s().privateSecrets ? "al-badge-on" : "al-badge-off"}`}>{s().privateSecrets ? "on" : "off"}</span>
             <Show when={props.store.privateSecretsDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">
-              Allow paired users to request one-time Secret links in private chat after TOTP verification (also requires feature-secret-reveal).
-            </span>
             <span class="set-meta">
               default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
@@ -136,6 +144,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             tabIndex={-1}
             enterToggles
             aria-label="Private Secret links enabled"
+            aria-describedby="al-help-privateSecrets"
             onMouseDown={noMouseFocus}
             onChange={(checked) => {
               props.store.setSelRow("privateSecrets");
@@ -175,15 +184,18 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         <div class="set-id">
           <div class="set-head">
             <span class="set-key">Secrets in private chat</span>
+            <InfoTip
+              id="al-help-secretsInChat"
+              for="al-in-secretsInChat"
+              label="Info for Secrets in private chat"
+              text="After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram or your Mattermost-compatible server, which may retain a copy."
+            />
             <span class={`set-src ${s().secretsInChat ? "al-badge-on" : "al-badge-off"}`}>{s().secretsInChat ? "on" : "off"}</span>
             <Show when={props.store.secretsInChatDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">
-              After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram or your Mattermost-compatible server, which may retain a copy.
-            </span>
             <span class="set-meta">
               default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
@@ -199,6 +211,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             tabIndex={-1}
             enterToggles
             aria-label="Secrets in private chat enabled"
+            aria-describedby="al-help-secretsInChat"
             onMouseDown={noMouseFocus}
             onChange={(checked) => {
               props.store.setSelRow("secretsInChat");
@@ -240,12 +253,17 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             <label class="set-key" for={v().canManageBot ? "al-in-role" : undefined}>
               Reads as
             </label>
+            <InfoTip
+              id="al-help-role"
+              for="al-in-role"
+              label="Info for Reads as"
+              text="Kubernetes role impersonated when answering questions in this group."
+            />
             <Show when={props.store.roleDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Kubernetes role impersonated when answering questions in this group.</span>
             <span class="set-meta">
               default viewer{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
@@ -255,6 +273,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           <Show when={v().canManageBot} fallback={<span class="set-value">{s().identity.role}</span>}>
             <Select
               id="al-in-role"
+              aria-describedby="al-help-role"
               value={s().identity.role}
               options={["viewer", "editor", "admin"]}
               onChange={(val) => {
@@ -297,12 +316,17 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             <label class="set-key" for={v().canManageBot ? "al-in-ns" : undefined}>
               Allowed namespaces
             </label>
+            <InfoTip
+              id="al-help-namespaces"
+              for="al-in-ns"
+              label="Info for Allowed namespaces"
+              text="Restrict the group assistant to these namespaces (empty: all that the role allows)."
+            />
             <Show when={props.store.nsDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Restrict the group assistant to these namespaces (empty: all that the role allows).</span>
             <span class="set-meta">
               default all{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
@@ -317,6 +341,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
               id="al-in-ns"
               label="Allowed namespaces"
               placeholder="all that the role allows"
+              describedBy="al-help-namespaces"
               selected={s().identity.namespaces}
               options={props.store.clusterNamespaces()}
               onFocus={() => props.store.setSelRow("namespaces")}
@@ -357,12 +382,17 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             <label class="set-key" for={v().canManageBot ? "al-in-model" : undefined}>
               Model
             </label>
+            <InfoTip
+              id="al-help-model"
+              for="al-in-model"
+              label="Info for Model"
+              text="AI model used for group questions."
+            />
             <Show when={props.store.modelDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">AI model used for group questions.</span>
             <span class="set-meta">
               default first usable model{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
@@ -372,6 +402,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           <Show when={v().canManageBot} fallback={<span class="set-value">{s().model || "first usable model"}</span>}>
             <Select
               id="al-in-model"
+              aria-describedby="al-help-model"
               value={s().model}
               options={[{ value: "", label: "first usable model" }, ...v().models.map((m) => ({ value: m, label: m }))]}
               onChange={(val) => {

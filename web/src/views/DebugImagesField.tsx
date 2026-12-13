@@ -11,7 +11,7 @@ export function DebugImagesField(props: {
   id: string;
   value: string;
   disabled: boolean;
-  describedBy: string;
+  describedBy?: string;
   onChange(serialized: string): void;
   onFocus(): void;
   onDone(): void;

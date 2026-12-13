@@ -2,6 +2,7 @@
 // node debug namespace, and read-only readiness Test (ADR 0027).
 
 import { For, Show, type JSX } from "solid-js";
+import { InfoTip } from "../InfoTip";
 import { Combobox } from "../Select";
 import type { ClusterEditStore } from "./store";
 
@@ -106,6 +107,16 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                   <div class="set-id">
                     <div class="set-head">
                       <span class="set-key">Debug containers</span>
+                      <InfoTip
+                        id="cdbg-enabled-help"
+                        for="cdbg-enabled"
+                        label="Info for Debug containers"
+                        text={
+                          props.store.debugEnabled()
+                            ? "Allow ephemeral and copy-pod debug containers on this cluster (requires feature-exec and global feature-debug)."
+                            : "Debug containers are off for this cluster. Turn on to enable pod debug, node debug, and readiness checks."
+                        }
+                      />
                       <span class={srcBadgeClass(view()?.source)} data-debug-source>
                         {srcBadgeLabel(view()?.source)}
                       </span>
@@ -113,18 +124,13 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                         <span class="set-edited">● edited</span>
                       </Show>
                     </div>
-                    <div class="set-sub">
-                      <span class="set-help">
-                        {props.store.debugEnabled()
-                          ? "Allow ephemeral and copy-pod debug containers on this cluster (requires feature-exec and global feature-debug)."
-                          : "Debug containers are off for this cluster. Turn on to enable pod debug, node debug, and readiness checks."}
-                      </span>
-                      <Show when={enabledDirty()}>
+                    <Show when={enabledDirty()}>
+                      <div class="set-sub">
                         <span class="set-meta">
                           <span class="set-was">was {init().enabled ? "on" : "off"}</span>
                         </span>
-                      </Show>
-                    </div>
+                      </div>
+                    </Show>
                   </div>
                   <span class="set-edit">
                     <button
@@ -133,6 +139,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                       role="checkbox"
                       aria-checked={props.store.debugEnabled()}
                       aria-label="Debug containers"
+                      aria-describedby="cdbg-enabled-help"
                       disabled={!props.store.debugCanEdit()}
                       class={`set-bool ${props.store.debugEnabled() ? "set-bool-on" : "set-bool-off"}`}
                       onClick={() => props.store.onDebugEnabledChange(!props.store.debugEnabled())}
@@ -152,20 +159,23 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                     <div class="set-id">
                       <div class="set-head">
                         <span class="set-key">Node debug</span>
+                        <InfoTip
+                          id="cdbg-node-help"
+                          for="cdbg-node-enabled"
+                          label="Info for Node debug"
+                          text="Enable node debug pods (hostPID + /host) for administrator or cluster-admin users on this cluster."
+                        />
                         <Show when={nodeDirty()}>
                           <span class="set-edited">● edited</span>
                         </Show>
                       </div>
-                      <div class="set-sub">
-                        <span class="set-help">
-                          Enable node debug pods (hostPID + /host) for administrator or cluster-admin users on this cluster.
-                        </span>
-                        <Show when={nodeDirty()}>
+                      <Show when={nodeDirty()}>
+                        <div class="set-sub">
                           <span class="set-meta">
                             <span class="set-was">was {init().nodeEnabled ? "on" : "off"}</span>
                           </span>
-                        </Show>
-                      </div>
+                        </div>
+                      </Show>
                     </div>
                     <span class="set-edit">
                       <button
@@ -174,6 +184,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                         role="checkbox"
                         aria-checked={props.store.debugNodeEnabled()}
                         aria-label="Node debug"
+                        aria-describedby="cdbg-node-help"
                         disabled={!props.store.debugCanEdit()}
                         class={`set-bool ${props.store.debugNodeEnabled() ? "set-bool-on" : "set-bool-off"}`}
                         onClick={() => props.store.onDebugNodeEnabledChange(!props.store.debugNodeEnabled())}
@@ -195,20 +206,23 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                           <label class="set-key" for="cdbg-node-ns">
                             Node debug namespace
                           </label>
+                          <InfoTip
+                            id="cdbg-ns-help"
+                            for="cdbg-node-ns"
+                            label="Info for Node debug namespace"
+                            text="Namespace where node debug pods are created (default: default). Must exist, not be protected in k9w, and allow privileged pods."
+                          />
                           <Show when={nsDirty()}>
                             <span class="set-edited">● edited</span>
                           </Show>
                         </div>
-                        <div class="set-sub">
-                          <span class="set-help">
-                            Namespace where node debug pods are created (default: default). Must exist, not be protected in k9w, and allow privileged pods.
-                          </span>
-                          <Show when={nsDirty()}>
+                        <Show when={nsDirty()}>
+                          <div class="set-sub">
                             <span class="set-meta">
                               <span class="set-was">was {init().nodeNamespace}</span>
                             </span>
-                          </Show>
-                        </div>
+                          </div>
+                        </Show>
                       </div>
                       <span class="set-edit cdbg-ns-edit">
                         <Combobox
@@ -219,6 +233,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                           autocapitalize="off"
                           spellcheck={false}
                           placeholder="default"
+                          aria-describedby="cdbg-ns-help"
                           disabled={!props.store.debugCanEdit()}
                           options={props.store.debugSpaces()}
                           value={props.store.debugNodeNS()}

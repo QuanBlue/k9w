@@ -11,6 +11,7 @@ import { CONNECTION_ADMIN_ONLY } from "../access";
 import { parseKubeconfig } from "../kubeconfig";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { InfoTip, suppressFocusTip } from "./InfoTip";
 import { Select } from "./Select";
 
 /** What a save that did not happen leaves for the dialog to show. */
@@ -63,7 +64,7 @@ export function ClusterDialog(props: {
         ? !props.cluster?.fromKubeconfig && props.cluster?.authKind === "token"
         : !props.cluster?.fromKubeconfig && props.cluster?.authKind === "clientCert");
   let first!: HTMLInputElement;
-  onMount(() => first.focus());
+  onMount(() => suppressFocusTip(() => first.focus()));
   // Esc, the backdrop and Cancel ask first when the form differs from what it opened with.
   const initial = f();
   const guard = useDiscardGuard(() => isDirty(initial, f()), () => props.onCancel());
@@ -154,7 +155,15 @@ export function ClusterDialog(props: {
         }}
       >
         <div class="cl-grid">
-          <label for="cl-id">ID</label>
+          <span class="cl-label info-tip-label">
+            <label for="cl-id">ID</label>
+            <InfoTip
+              id="cl-id-help"
+              for="cl-id"
+              label="Info for ID"
+              text={edit ? "the id cannot be changed" : "a-z, 0-9 and '-', at most 40; it is the /c/<id>/ of the address"}
+            />
+          </span>
           <div class="cl-ctl">
             <input
               ref={first}
@@ -164,14 +173,12 @@ export function ClusterDialog(props: {
               spellcheck={false}
               maxlength="40"
               disabled={edit}
+              aria-describedby="cl-id-help"
               aria-invalid={bad("id")}
               placeholder="prod"
               value={f().id}
               onInput={(e) => set("id", e.currentTarget.value.trim().toLowerCase())}
             />
-            <Show when={!bad("id")}>
-              <div class="cl-hint">{edit ? "the id cannot be changed" : "a-z, 0-9 and '-', at most 40; it is the /c/<id>/ of the address"}</div>
-            </Show>
             <Err field="id" />
           </div>
 
@@ -190,21 +197,27 @@ export function ClusterDialog(props: {
             <Err field="displayName" />
           </div>
 
-          <label for="cl-look-label">Label</label>
+          <span class="cl-label info-tip-label">
+            <label for="cl-look-label">Label</label>
+            <InfoTip
+              id="cl-look-label-help"
+              for="cl-look-label"
+              label="Info for Label"
+              text="optional; shown by the cluster name in the header and in :ctx"
+            />
+          </span>
           <div class="cl-ctl">
             <input
               id="cl-look-label"
               autocomplete="off"
               spellcheck={false}
               maxlength="16"
+              aria-describedby="cl-look-label-help"
               aria-invalid={bad("label")}
               placeholder="PROD"
               value={f().label}
               onInput={(e) => set("label", e.currentTarget.value)}
             />
-            <Show when={!bad("label")}>
-              <div class="cl-hint">optional; shown by the cluster name in the header and in :ctx</div>
-            </Show>
             <Err field="label" />
           </div>
 
@@ -214,15 +227,29 @@ export function ClusterDialog(props: {
             <Err field="color" />
           </div>
 
-          <span class="cl-label">Access</span>
+          <span class="cl-label info-tip-label">
+            Access
+            <InfoTip
+              label="Info for Access"
+              text={edit ? "who may use this cluster is set with the access action (x) of its row" : "a new cluster is open to administrators only: set who may use it with the access action (x) after adding it"}
+            />
+          </span>
           <div class="cl-ctl">
-            <div class="cl-hint">{edit ? "who may use this cluster is set with the access action (x) of its row" : "a new cluster is open to administrators only: set who may use it with the access action (x) after adding it"}</div>
+            <span class="cl-hint">{edit ? "configured with the access action (x)" : "administrators only until configured (x)"}</span>
           </div>
 
           {/* Everything the cluster is connected with: off as one for a k9w cluster admin. */}
           <fieldset class="cl-conn" disabled={props.restricted} title={props.restricted ? CONNECTION_ADMIN_ONLY : undefined}>
-          <span class="cl-label" id="cl-auth-label">
+          <span class="cl-label info-tip-label" id="cl-auth-label">
             Credentials
+            <InfoTip
+              label="Info for Credentials"
+              text={
+                edit
+                  ? `${MODES.find((m) => m.id === f().mode)!.note}. Credentials are never shown: leave a field empty to keep the stored one, unless you change the server, the CA or the TLS check: then enter the credential again.`
+                  : MODES.find((m) => m.id === f().mode)!.note
+              }
+            />
           </span>
           <div class="cl-ctl">
             <div class="cl-modes" role="radiogroup" aria-labelledby="cl-auth-label">
@@ -244,10 +271,6 @@ export function ClusterDialog(props: {
                 )}
               </For>
             </div>
-            <div class="cl-hint">{MODES.find((m) => m.id === f().mode)!.note}</div>
-            <Show when={edit}>
-              <div class="cl-hint">credentials are never shown: leave a field empty to keep the stored one, unless you change the server, the CA or the TLS check: then enter the credential again</div>
-            </Show>
             <Err field="auth" />
           </div>
 
@@ -526,11 +549,24 @@ export function ClusterDialog(props: {
 
           <span class="cl-label">TLS</span>
           <div class="cl-ctl">
-            <label class="check">
-              <input type="checkbox" checked={f().insecure} onChange={(e) => set("insecure", e.currentTarget.checked)} />
-              <span class="acct-group">insecure</span>
-              <span class="acct-note">accept an http:// server, or skip TLS verification</span>
-            </label>
+            <span class="info-tip-check">
+              <label class="check">
+                <input
+                  id="cl-insecure"
+                  type="checkbox"
+                  aria-describedby="cl-insecure-help"
+                  checked={f().insecure}
+                  onChange={(e) => set("insecure", e.currentTarget.checked)}
+                />
+                <span class="acct-group">insecure</span>
+              </label>
+              <InfoTip
+                id="cl-insecure-help"
+                for="cl-insecure"
+                label="Info for insecure TLS"
+                text="accept an http:// server, or skip TLS verification"
+              />
+            </span>
             <Show when={f().insecure}>
               <div class="cl-warn" role="alert">
                 Warning: traffic and the credentials above can be read or changed on the way. Use it for a throwaway test cluster only.

@@ -540,20 +540,25 @@ func (s *Service) configuredNoticeBots(ctx context.Context) ([]noticeBot, error)
 	seen := map[string]struct{}{}
 	var out []noticeBot
 	for _, cid := range ids {
-		tok, _, terr := s.tokenFromData(snap.Data, cid)
-		if terr != nil {
-			continue
-		}
-		h := tokenHash(tok)
-		if _, dup := seen[h]; dup {
-			continue
-		}
-		c, cerr := newClient(s.o.APIBase, tok, s.o.HTTPClient)
+		chs, cerr := s.channelsFromData(snap.Data, cid)
 		if cerr != nil {
 			continue
 		}
-		seen[h] = struct{}{}
-		out = append(out, noticeBot{hash: h, m: s.tgMessenger(c)})
+		for _, ch := range chs {
+			if ch.rec.Type != ChannelTelegram || ch.tokErr != nil || ch.tok == "" {
+				continue
+			}
+			h := tokenHash(ch.tok)
+			if _, dup := seen[h]; dup {
+				continue
+			}
+			c, cerr := newClient(s.o.APIBase, ch.tok, s.o.HTTPClient)
+			if cerr != nil {
+				continue
+			}
+			seen[h] = struct{}{}
+			out = append(out, noticeBot{hash: h, m: s.tgMessenger(c)})
+		}
 	}
 	return out, nil
 }
@@ -621,20 +626,29 @@ func (s *Service) configuredMMNoticeBots(ctx context.Context) ([]mmNoticeBot, er
 	seen := map[string]struct{}{}
 	var out []mmNoticeBot
 	for _, cid := range ids {
-		c, _, h, botID, cerr := s.mmClientFromData(snap.Data, cid)
+		chs, cerr := s.channelsFromData(snap.Data, cid)
 		if cerr != nil {
 			continue
 		}
-		if _, dup := seen[h]; dup {
-			continue
+		for _, ch := range chs {
+			if ch.rec.Type != ChannelMattermost || !ch.mmBotReady() {
+				continue
+			}
+			c, h, botID, cerr := s.mmClientForChannel(snap.Data, ch)
+			if cerr != nil {
+				continue
+			}
+			if _, dup := seen[h]; dup {
+				continue
+			}
+			seen[h] = struct{}{}
+			out = append(out, mmNoticeBot{
+				hash:  h,
+				botID: botID,
+				c:     c,
+				m:     &mmMessenger{c: c, botUserID: botID, editInterval: s.mmEditInterval()},
+			})
 		}
-		seen[h] = struct{}{}
-		out = append(out, mmNoticeBot{
-			hash:  h,
-			botID: botID,
-			c:     c,
-			m:     &mmMessenger{c: c, botUserID: botID, editInterval: s.mmEditInterval()},
-		})
 	}
 	return out, nil
 }

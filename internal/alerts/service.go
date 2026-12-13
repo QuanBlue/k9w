@@ -715,49 +715,70 @@ func (s *Service) runLeader(ctx context.Context) {
 			}
 			wantEngines[c.ID] = true
 			st, _ := s.settingsFromData(snap.Data, c.ID)
-
-			// Telegram token reconciliation.
-			tok, _, terr := s.tokenFromData(snap.Data, c.ID)
-			if terr == nil {
-				_, terr = newClient(s.o.APIBase, tok, s.o.HTTPClient)
-			}
-			if terr != nil {
-				if st.Delivery != ChannelMattermost && !(st.Delivery == "" && s.mmReadyFromData(snap.Data, c.ID)) && terr.Error() != lastTokErr[c.ID] {
-					lastTokErr[c.ID] = terr.Error()
-					s.setClusterStatusError(ctx, c.ID, terr)
-				}
-			} else {
-				delete(lastTokErr, c.ID)
-				h := tokenHash(tok)
-				g := wantTokens[h]
-				if g == nil {
-					g = &tokGroup{tok: tok}
-					wantTokens[h] = g
-				}
-				g.clusters = append(g.clusters, c.ID)
+			chs, cerr := s.channelsFromData(snap.Data, c.ID)
+			if cerr != nil {
+				continue
 			}
 
-			// Mattermost-compatible token reconciliation (runs even without ChannelID for DM-only mode).
-			mcfg, mtok, _, merr := s.mmConfigFromData(snap.Data, c.ID)
-			if merr == nil && mcfg.APIURL != "" && mtok != "" {
-				mh := tokenHash(mtok)
-				g := wantMM[mh]
-				if g == nil {
-					g = &mmGroup{
-						tok:      mtok,
-						apiURL:   mcfg.APIURL,
-						wsURL:    mcfg.WSURL,
-						gen:      mcfg.Gen,
-						channels: map[string][]string{},
+			var firstTGErr error
+			hasAnyReady := false
+			for _, ch := range chs {
+				if !ch.isEnabledForDelivery(st) {
+					continue
+				}
+				switch ch.rec.Type {
+				case ChannelTelegram:
+					terr := ch.tokErr
+					if terr == nil {
+						_, terr = newClient(s.o.APIBase, ch.tok, s.o.HTTPClient)
 					}
-					wantMM[mh] = g
-				} else if mcfg.Gen > g.gen {
-					g.gen = mcfg.Gen
+					if terr != nil {
+						if firstTGErr == nil {
+							firstTGErr = terr
+						}
+						continue
+					}
+					hasAnyReady = true
+					h := tokenHash(ch.tok)
+					g := wantTokens[h]
+					if g == nil {
+						g = &tokGroup{tok: ch.tok}
+						wantTokens[h] = g
+					}
+					if !slices.Contains(g.clusters, c.ID) {
+						g.clusters = append(g.clusters, c.ID)
+					}
+				case ChannelMattermost:
+					if ch.mmBotReady() {
+						hasAnyReady = true
+						mh := tokenHash(ch.tok)
+						g := wantMM[mh]
+						if g == nil {
+							g = &mmGroup{
+								tok:      ch.tok,
+								apiURL:   ch.mmCfg.APIURL,
+								wsURL:    ch.mmCfg.WSURL,
+								gen:      ch.mmCfg.Gen,
+								channels: map[string][]string{},
+							}
+							wantMM[mh] = g
+						} else if ch.mmCfg.Gen > g.gen {
+							g.gen = ch.mmCfg.Gen
+						}
+						if !slices.Contains(g.clusters, c.ID) {
+							g.clusters = append(g.clusters, c.ID)
+						}
+						if ch.mmCfg.ChannelID != "" && !slices.Contains(g.channels[ch.mmCfg.ChannelID], c.ID) {
+							g.channels[ch.mmCfg.ChannelID] = append(g.channels[ch.mmCfg.ChannelID], c.ID)
+						}
+					}
 				}
-				g.clusters = append(g.clusters, c.ID)
-				if mcfg.ChannelID != "" {
-					g.channels[mcfg.ChannelID] = append(g.channels[mcfg.ChannelID], c.ID)
-				}
+			}
+			if firstTGErr != nil && !hasAnyReady && firstTGErr.Error() != lastTokErr[c.ID] {
+				lastTokErr[c.ID] = firstTGErr.Error()
+				s.setClusterStatusError(ctx, c.ID, firstTGErr)
+			} else if hasAnyReady {
+				delete(lastTokErr, c.ID)
 			}
 		}
 
@@ -927,7 +948,7 @@ func (s *Service) secretURL(token string) string {
 }
 
 // BotNames returns the sorted unique Telegram bot usernames currently known
-// from enabled clusters' bot states (without leading '@').
+// from configured clusters' bot states (without leading '@').
 func (s *Service) BotNames(ctx context.Context) []string {
 	snap, err := s.loadSnap(ctx)
 	if err != nil {
@@ -935,13 +956,18 @@ func (s *Service) BotNames(ctx context.Context) []string {
 	}
 	seen := map[string]struct{}{}
 	for _, c := range s.clusters() {
-		tok, _, terr := s.tokenFromData(snap.Data, c.ID)
-		if terr != nil {
+		chs, cerr := s.channelsFromData(snap.Data, c.ID)
+		if cerr != nil {
 			continue
 		}
-		bs, berr := decode[botState](snap.Data, botKey(tokenHash(tok)))
-		if berr == nil && bs.BotName != "" {
-			seen[bs.BotName] = struct{}{}
+		for _, ch := range chs {
+			if ch.rec.Type != ChannelTelegram || ch.tokErr != nil || ch.tok == "" {
+				continue
+			}
+			bs, berr := decode[botState](snap.Data, botKey(tokenHash(ch.tok)))
+			if berr == nil && bs.BotName != "" {
+				seen[bs.BotName] = struct{}{}
+			}
 		}
 	}
 	out := make([]string, 0, len(seen))
@@ -957,26 +983,27 @@ func (s *Service) BotNames(ctx context.Context) []string {
 // Summary is one row of the Admin > Alerts overview (one row per cluster).
 // It never holds a token or link code.
 type Summary struct {
-	Cluster           string `json:"cluster"`
-	DisplayName       string `json:"displayName,omitempty"`
-	Primary           bool   `json:"primary"`
-	Enabled           bool   `json:"enabled"`
-	EnabledSource     string `json:"enabledSource"`
-	DeploymentEnabled bool   `json:"deploymentEnabled"`
-	TokenSet          bool   `json:"tokenSet"`
-	TokenSource       string `json:"tokenSource,omitempty"`
-	TokenProblem      string `json:"tokenProblem,omitempty"`
-	Linked            bool   `json:"linked"`
-	ChatTitle         string `json:"chatTitle,omitempty"`
-	BotName           string `json:"botName,omitempty"`
-	LastPoll          string `json:"lastPoll,omitempty"`
-	LastError         string `json:"lastError,omitempty"`
-	LastErrorAt       string `json:"lastErrorAt,omitempty"`
-	Open              int    `json:"open"`
-	Delivery          string `json:"delivery,omitempty"`
-	MMConfigured      bool   `json:"mmConfigured,omitempty"`
-	MMState           string `json:"mmState,omitempty"`
-	MMBotName         string `json:"mmBotName,omitempty"`
+	Cluster           string           `json:"cluster"`
+	DisplayName       string           `json:"displayName,omitempty"`
+	Primary           bool             `json:"primary"`
+	Enabled           bool             `json:"enabled"`
+	EnabledSource     string           `json:"enabledSource"`
+	DeploymentEnabled bool             `json:"deploymentEnabled"`
+	TokenSet          bool             `json:"tokenSet"`
+	TokenSource       string           `json:"tokenSource,omitempty"`
+	TokenProblem      string           `json:"tokenProblem,omitempty"`
+	Linked            bool             `json:"linked"`
+	ChatTitle         string           `json:"chatTitle,omitempty"`
+	BotName           string           `json:"botName,omitempty"`
+	LastPoll          string           `json:"lastPoll,omitempty"`
+	LastError         string           `json:"lastError,omitempty"`
+	LastErrorAt       string           `json:"lastErrorAt,omitempty"`
+	Open              int              `json:"open"`
+	Delivery          string           `json:"delivery,omitempty"`
+	MMConfigured      bool             `json:"mmConfigured,omitempty"`
+	MMState           string           `json:"mmState,omitempty"`
+	MMBotName         string           `json:"mmBotName,omitempty"`
+	Channels          []ChannelSummary `json:"channels,omitempty"`
 }
 
 // View is what a cluster's Alerts settings dialog shows. It never holds the
@@ -1007,14 +1034,15 @@ type View struct {
 	ChatTitle    string `json:"chatTitle,omitempty"`
 	LinkedAt     string `json:"linkedAt,omitempty"`
 	// CodeExpires says a one-time code is waiting.
-	CodeExpires string     `json:"codeExpires,omitempty"`
-	Status      Status     `json:"status"`
-	Mattermost  MMView     `json:"mattermost"`
-	Deliveries  []Delivery `json:"deliveries"` // newest first
-	Open        int        `json:"open"`
-	AI          bool       `json:"ai"`
-	Models      []string   `json:"models"`
-	PublicURL   string     `json:"publicURL"`
+	CodeExpires string        `json:"codeExpires,omitempty"`
+	Status      Status        `json:"status"`
+	Mattermost  MMView        `json:"mattermost"`
+	Channels    []ChannelView `json:"channels"`
+	Deliveries  []Delivery    `json:"deliveries"` // newest first
+	Open        int           `json:"open"`
+	AI          bool          `json:"ai"`
+	Models      []string      `json:"models"`
+	PublicURL   string        `json:"publicURL"`
 	Limits      struct {
 		PerHour   int `json:"questionsPerHour"`
 		PerMinute int `json:"questionsPerUserPerMinute"`
@@ -1082,46 +1110,86 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	if v.Settings, err = s.settingsFromData(data, info.ID); err != nil {
 		return v, err
 	}
-	l, linkSrc, err := s.tgEffectiveLink(data, info.ID)
-	if err != nil {
-		return v, err
-	}
-	v.LinkSource = linkSrc
 	rt, err := decode[runtime](data, clusterKey(info.ID, keyRuntime))
 	if err != nil {
 		return v, err
-	}
-	tok, src, terr := s.tokenFromData(data, info.ID)
-	v.TokenStorable = src != SourceFile && len(s.o.TokenKey) > 0
-	var tokHash string
-	if terr != nil {
-		v.TokenProblem, v.TokenSource = terr.Error(), src
-	} else if _, cerr := newClient(s.o.APIBase, tok, s.o.HTTPClient); cerr != nil {
-		v.TokenProblem, v.TokenSource = cerr.Error(), src
-	} else {
-		v.TokenSet, v.TokenSource = true, src
-		tokHash = tokenHash(tok)
 	}
 	v.DeploymentEnabled, _ = s.defaultEnabled(info.ID)
 	if v.Enabled, v.EnabledSource, err = s.enabledFromData(data, info.ID); err != nil {
 		return v, err
 	}
-	if l.ChatID != 0 {
-		v.Linked, v.ChatTitle = true, l.Title
-		if !l.LinkedAt.IsZero() {
-			v.LinkedAt = l.LinkedAt.UTC().Format(time.RFC3339)
+	chs, err := s.channelsFromData(data, info.ID)
+	if err != nil {
+		return v, err
+	}
+	v.Channels = make([]ChannelView, 0, len(chs))
+	var firstTG *ChannelView
+	var firstTGTokenHash string
+	var firstMM *ChannelView
+	for i := range chs {
+		cv := s.channelViewFromResolved(data, info.ID, v.Enabled, chs[i])
+		v.Channels = append(v.Channels, cv)
+		if cv.Type == ChannelTelegram && firstTG == nil {
+			firstTG = &v.Channels[len(v.Channels)-1]
+			if chs[i].tokErr == nil && chs[i].tok != "" {
+				firstTGTokenHash = tokenHash(chs[i].tok)
+			}
+		}
+		if cv.Type == ChannelMattermost && firstMM == nil {
+			firstMM = &v.Channels[len(v.Channels)-1]
 		}
 	}
-	if l.CodeHash != "" && s.now().Before(l.CodeExpires) {
-		v.CodeExpires = l.CodeExpires.UTC().Format(time.RFC3339)
-	}
+
 	v.Status = rt.Status
-	if tokHash != "" {
-		if bs, berr := decode[botState](data, botKey(tokHash)); berr == nil {
-			v.Status = mergeBotStatus(v.Status, bs)
+	if firstTG != nil {
+		v.TokenSet = firstTG.TokenSet
+		v.TokenProblem = firstTG.TokenProblem
+		v.TokenSource = firstTG.TokenSource
+		v.TokenStorable = firstTG.Storable
+		v.Linked = firstTG.Linked
+		v.LinkSource = firstTG.LinkSource
+		v.ChatTitle = firstTG.ChatTitle
+		v.LinkedAt = firstTG.LinkedAt
+		v.CodeExpires = firstTG.CodeExpires
+		if firstTGTokenHash != "" {
+			if bs, berr := decode[botState](data, botKey(firstTGTokenHash)); berr == nil {
+				v.Status = mergeBotStatus(v.Status, bs)
+			}
+		}
+	} else {
+		v.TokenStorable = !s.tokenFromFile(info.ID) && len(s.o.TokenKey) > 0
+		v.TokenProblem = errNoToken.Error()
+		if l, linkSrc, lerr := s.tgEffectiveLink(data, info.ID); lerr == nil {
+			v.LinkSource = linkSrc
+			if l.CodeHash != "" && s.now().Before(l.CodeExpires) {
+				v.CodeExpires = l.CodeExpires.UTC().Format(time.RFC3339)
+			}
 		}
 	}
-	v.Mattermost = s.mmViewFromData(data, info.ID, v.Enabled)
+
+	if firstMM != nil {
+		v.Mattermost = MMView{
+			Configured:     firstMM.Configured,
+			Source:         firstMM.Source,
+			ConfigSource:   firstMM.ConfigSource,
+			ChannelSource:  firstMM.ChannelSource,
+			Storable:       firstMM.Storable,
+			APIURL:         firstMM.APIURL,
+			WSURL:          firstMM.WSURL,
+			ChannelID:      firstMM.ChannelID,
+			ChannelName:    firstMM.ChannelName,
+			LinkedAt:       firstMM.LinkedAt,
+			BotName:        firstMM.BotName,
+			State:          firstMM.State,
+			LastConnect:    firstMM.LastConnect,
+			LastError:      firstMM.LastError,
+			LastErrorAt:    firstMM.LastErrorAt,
+			SuspendedUntil: firstMM.SuspendedUntil,
+		}
+	} else {
+		v.Mattermost = s.mmViewFromData(data, info.ID, v.Enabled)
+	}
+
 	v.Deliveries = make([]Delivery, 0, len(rt.Deliveries))
 	for i := len(rt.Deliveries) - 1; i >= 0; i-- {
 		v.Deliveries = append(v.Deliveries, rt.Deliveries[i])
@@ -1140,6 +1208,20 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	return v, nil
 }
 
+func (s *Service) resolveViewFileTitles(ctx context.Context, cluster string, v *View) {
+	if fc, ok := s.tgFileCluster(cluster); ok && fc.valid {
+		resolvedTitle := s.resolveTGChatTitle(ctx, cluster, fc.chatID)
+		if v.LinkSource == SourceFile && v.Linked {
+			v.ChatTitle = resolvedTitle
+		}
+		for i := range v.Channels {
+			if v.Channels[i].ID == ChannelTelegram && v.Channels[i].LinkSource == SourceFile && v.Channels[i].Linked {
+				v.Channels[i].ChatTitle = resolvedTitle
+			}
+		}
+	}
+}
+
 // View reads one cluster's alert state.
 func (s *Service) View(ctx context.Context, cluster string) (View, error) {
 	cluster, err := normCluster(cluster)
@@ -1154,11 +1236,7 @@ func (s *Service) View(ctx context.Context, cluster string) (View, error) {
 	if err != nil {
 		return v, err
 	}
-	if v.LinkSource == SourceFile && v.Linked {
-		if fc, ok := s.tgFileCluster(cluster); ok && fc.valid {
-			v.ChatTitle = s.resolveTGChatTitle(ctx, cluster, fc.chatID)
-		}
-	}
+	s.resolveViewFileTitles(ctx, cluster, &v)
 	return v, nil
 }
 
@@ -1178,11 +1256,7 @@ func (s *Service) List(ctx context.Context, list []ClusterInfo) ([]Summary, erro
 		if err != nil {
 			return nil, err
 		}
-		if v.LinkSource == SourceFile && v.Linked {
-			if fc, ok := s.tgFileCluster(info.ID); ok && fc.valid {
-				v.ChatTitle = s.resolveTGChatTitle(ctx, info.ID, fc.chatID)
-			}
-		}
+		s.resolveViewFileTitles(ctx, info.ID, &v)
 		row := Summary{
 			Cluster:           v.Cluster,
 			DisplayName:       v.DisplayName,
@@ -1202,6 +1276,31 @@ func (s *Service) List(ctx context.Context, list []ClusterInfo) ([]Summary, erro
 			MMConfigured:      v.Mattermost.Configured,
 			MMState:           v.Mattermost.State,
 			MMBotName:         v.Mattermost.BotName,
+		}
+		for _, cv := range v.Channels {
+			cs := ChannelSummary{
+				ID:      cv.ID,
+				Name:    cv.Name,
+				Type:    cv.Type,
+				Enabled: cv.Enabled,
+				BotName: cv.BotName,
+			}
+			if cv.Type == ChannelTelegram {
+				cs.Ready = cv.TokenSet && cv.Linked
+				cs.LastError = cv.LastError
+				if !cv.Enabled {
+					cs.State = "off"
+				} else if cv.LastError != "" {
+					cs.State = "error"
+				} else if cs.Ready {
+					cs.State = "ok"
+				}
+			} else {
+				cs.Ready = cv.Configured && cv.ChannelID != ""
+				cs.State = cv.State
+				cs.LastError = cv.LastError
+			}
+			row.Channels = append(row.Channels, cs)
 		}
 		if !v.Status.LastPoll.IsZero() {
 			row.LastPoll = v.Status.LastPoll.UTC().Format(time.RFC3339)
@@ -1309,11 +1408,53 @@ func (s *Service) LinkCodeFor(ctx context.Context, cluster, channel string) (cod
 	}
 	code = strings.ToUpper(randomText(5))
 	expires = s.now().Add(codeTTL).UTC()
+	h := hashCode(code)
 	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error {
-		l.CodeHash, l.CodeExpires, l.Tries = hashCode(code), expires, 0
+		l.CodeHash, l.CodeExpires, l.Tries = h, expires, 0
 		return nil
 	})
-	return code, expires, err
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+		if !cs.Initialized {
+			return errKeep
+		}
+		for i := range cs.Channels {
+			ch := &cs.Channels[i]
+			if channel == ChannelMattermost && ch.Type == ChannelMattermost {
+				if ch.ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
+					continue
+				}
+				ch.CodeHash, ch.CodeExpires, ch.Tries = h, expires, 0
+				return nil
+			}
+			if (channel == "" || channel == ChannelTelegram) && ch.Type == ChannelTelegram {
+				if ch.ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+					continue
+				}
+				if ch.Link == nil {
+					ch.Link = &Link{}
+				}
+				ch.Link.CodeHash, ch.Link.CodeExpires, ch.Link.Tries = h, expires, 0
+				return nil
+			}
+		}
+		if channel == "" {
+			for i := range cs.Channels {
+				ch := &cs.Channels[i]
+				if ch.Type == ChannelMattermost {
+					if ch.ID == ChannelMattermost && s.mmChannelFromFile(cluster) {
+						continue
+					}
+					ch.CodeHash, ch.CodeExpires, ch.Tries = h, expires, 0
+					return nil
+				}
+			}
+		}
+		return errKeep
+	})
+	return code, expires, nil
 }
 
 // useMMCode claims cluster's pending LinkCode for a Mattermost-compatible channel
@@ -1405,6 +1546,23 @@ func (s *Service) Unlink(ctx context.Context, cluster string) error {
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error { *l = Link{}; return nil }); err != nil {
 		return err
 	}
+	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyChannels), func(cs *channelStore) error {
+		if !cs.Initialized {
+			return errKeep
+		}
+		changed := false
+		for i := range cs.Channels {
+			if cs.Channels[i].Type == ChannelTelegram && cs.Channels[i].Link != nil {
+				cs.Channels[i].Link = nil
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			return errKeep
+		}
+		return nil
+	})
 	s.forget(ctx, cluster)
 	return nil
 }
@@ -1412,13 +1570,18 @@ func (s *Service) Unlink(ctx context.Context, cluster string) error {
 // ErrNotLinked: there is no group to send to.
 var ErrNotLinked = errors.New("alerts: no Telegram group is linked")
 
-// SendTest sends one test message to every configured channel of cluster's
-// delivery choice.
+// SendTest sends one test message to every enabled configured channel of cluster.
 func (s *Service) SendTest(ctx context.Context, cluster string) error {
+	return s.SendTestChannel(ctx, cluster, "")
+}
+
+// SendTestChannel sends one test message to channelID (or all enabled configured channels when empty).
+func (s *Service) SendTestChannel(ctx context.Context, cluster, channelID string) error {
 	cluster, err := normCluster(cluster)
 	if err != nil {
 		return err
 	}
+	channelID = strings.TrimSpace(channelID)
 	snap, err := s.loadSnap(ctx)
 	if err != nil {
 		return err
@@ -1427,42 +1590,69 @@ func (s *Service) SendTest(ctx context.Context, cluster string) error {
 	if err != nil {
 		return err
 	}
-	l, _, err := s.tgEffectiveLink(snap.Data, cluster)
+	chs, err := s.channelsFromData(snap.Data, cluster)
 	if err != nil {
 		return err
 	}
-	wantTG := st.Delivery == "" || st.Delivery == ChannelTelegram || st.Delivery == ChannelBoth
-	wantMM := st.Delivery == "" || st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
 
 	type target struct {
+		id     string
+		name   string
 		m      messenger
 		chatID string
 	}
 	var targets []target
-	if wantTG && l.ChatID != 0 {
-		c, cerr := s.clientCtx(ctx, cluster)
-		if cerr != nil {
-			if !(wantMM && s.mmAlertReadyFromData(snap.Data, cluster)) {
-				return cerr
+	var clientErr error
+	for _, ch := range chs {
+		if channelID != "" {
+			if ch.rec.ID != channelID {
+				continue
 			}
-		} else {
-			targets = append(targets, target{m: s.tgMessenger(c), chatID: formatTGID(l.ChatID)})
+		} else if !ch.isEnabledForDelivery(st) {
+			continue
 		}
-	}
-	if wantMM && s.mmAlertReadyFromData(snap.Data, cluster) {
-		mc, mcfg, _, botID, merr := s.mmClientFromData(snap.Data, cluster)
-		if merr != nil {
-			if len(targets) == 0 {
-				return merr
+		switch ch.rec.Type {
+		case ChannelTelegram:
+			if ch.link.ChatID == 0 {
+				continue
 			}
-		} else {
+			if ch.tokErr != nil {
+				if clientErr == nil {
+					clientErr = ch.tokErr
+				}
+				continue
+			}
+			c, cerr := newClient(s.o.APIBase, ch.tok, s.o.HTTPClient)
+			if cerr != nil {
+				if clientErr == nil {
+					clientErr = cerr
+				}
+				continue
+			}
+			targets = append(targets, target{id: ch.rec.ID, name: ch.displayName(), m: s.tgMessenger(c), chatID: formatTGID(ch.link.ChatID)})
+		case ChannelMattermost:
+			if !ch.mmAlertReady() {
+				continue
+			}
+			mc, _, botID, merr := s.mmClientForChannel(snap.Data, ch)
+			if merr != nil {
+				if clientErr == nil {
+					clientErr = merr
+				}
+				continue
+			}
 			targets = append(targets, target{
+				id:     ch.rec.ID,
+				name:   ch.displayName(),
 				m:      &mmMessenger{c: mc, botUserID: botID, editInterval: s.mmEditInterval()},
-				chatID: mcfg.ChannelID,
+				chatID: ch.mmCfg.ChannelID,
 			})
 		}
 	}
 	if len(targets) == 0 {
+		if clientErr != nil {
+			return clientErr
+		}
 		return ErrNotLinked
 	}
 
@@ -1475,12 +1665,21 @@ func (s *Service) SendTest(ctx context.Context, cluster string) error {
 	var firstErr error
 	for _, tgt := range targets {
 		_, serr := tgt.m.Send(ctx, tgt.chatID, tgt.m.FromHTML(text), "", buttons)
-		d := Delivery{Kind: "test", State: "test", Count: 1, Result: "sent"}
+		d := Delivery{
+			ChannelID:   tgt.id,
+			ChannelName: tgt.name,
+			ChannelType: tgt.m.Kind(),
+			Kind:        "test",
+			State:       "test",
+			Count:       1,
+			Result:      "sent",
+		}
 		if serr != nil {
 			d.Result, d.Error = "failed", serr.Error()
 			if firstErr == nil {
 				firstErr = serr
 			}
+			s.log.Warn("alerts: cannot send test alert", "cluster", cluster, "channelId", tgt.id, "channel", tgt.name, "type", tgt.m.Kind(), "err", serr)
 		}
 		if werr := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error { s.logDelivery(rt, d); return nil }); werr != nil {
 			s.log.Warn("alerts: cannot write the delivery log", "cluster", cluster, "err", werr)

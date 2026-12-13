@@ -405,6 +405,7 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/mattermost", s.svc.AdminOnly(true, s.putMattermost))
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/mattermost", s.svc.AdminOnly(true, s.deleteMattermost))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/mattermost/test", s.svc.AdminAction(s.testMattermost))
+	adm.Handle("PUT /api/admin/clusters/{id}/alerts/channels", s.svc.AdminOnly(true, s.putChannels))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/test", s.svc.ScopedAction(s.test))
 }
 
@@ -500,6 +501,9 @@ func (s *alertsAPI) writeView(w http.ResponseWriter, r *http.Request, id string)
 	v.CanManageBot = auth.ScopeOf(r).Super
 	if !v.CanManageBot {
 		v.CodeExpires = ""
+		for i := range v.Channels {
+			v.Channels[i].CodeExpires = ""
+		}
 	}
 	writeSettingsJSON(w, http.StatusOK, v)
 	return nil
@@ -592,7 +596,8 @@ func (s *alertsAPI) testToken(w http.ResponseWriter, r *http.Request, sess auth.
 		return errAlertsOff
 	}
 	var in struct {
-		Token string `json:"token"`
+		Token     string `json:"token"`
+		ChannelID string `json:"channelId"`
 	}
 	if !decodeAlertBody(r, &in) {
 		return settingsErr(http.StatusBadRequest, "invalid_token", `the request must be {"token": "..."}`)
@@ -604,7 +609,7 @@ func (s *alertsAPI) testToken(w http.ResponseWriter, r *http.Request, sess auth.
 	}
 	var res alerts.TokenTestResult
 	if strings.TrimSpace(in.Token) == "" {
-		res, err = s.alerts.TestClusterToken(r.Context(), id)
+		res, err = s.alerts.TestClusterChannelToken(r.Context(), id, in.ChannelID)
 	} else {
 		res, err = s.alerts.TestToken(r.Context(), in.Token)
 	}
@@ -768,6 +773,43 @@ func alertSummary(s alerts.Settings) string {
 	return out
 }
 
+func (s *alertsAPI) putChannels(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		return err
+	}
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	var in alerts.ChannelsInput
+	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || dec.More() || in.Channels == nil {
+		return settingsErr(http.StatusBadRequest, "invalid_settings", "the request must be {\"channels\": [...]}")
+	}
+	if err := s.alerts.SetChannels(r.Context(), id, in, sess.Username); err != nil {
+		switch {
+		case errors.Is(err, alerts.ErrInvalid):
+			return settingsErr(http.StatusBadRequest, "invalid_settings", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
+		case errors.Is(err, alerts.ErrConfigFromFile):
+			return settingsErr(http.StatusConflict, "config_from_file", "the alert target comes from the deployment (alerts.*); change it there")
+		case errors.Is(err, alerts.ErrTokenFromFile):
+			return settingsErr(http.StatusConflict, "token_from_file", "the bot token comes from the deployment (alerts.*); change it there")
+		case errors.Is(err, alerts.ErrNoTokenKey):
+			return settingsErr(http.StatusNotImplemented, "token_unavailable", "this installation has no key to store a bot token with")
+		}
+		return s.failed(err)
+	}
+	enabledCount := 0
+	for _, ch := range in.Channels {
+		if ch.Enabled {
+			enabledCount++
+		}
+	}
+	s.record(r, sess, audit.AlertSettings, id, audit.Success, fmt.Sprintf("channels=%d enabled=%d", len(in.Channels), enabledCount))
+	return s.writeView(w, r, id)
+}
+
 func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	id, err := s.target(r)
 	if err != nil {
@@ -777,7 +819,8 @@ func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.S
 		return err
 	}
 	ch := strings.TrimSpace(r.URL.Query().Get("channel"))
-	code, expires, err := s.alerts.LinkCodeFor(r.Context(), id, ch)
+	chID := strings.TrimSpace(r.URL.Query().Get("channelId"))
+	code, expires, err := s.alerts.LinkCodeForChannel(r.Context(), id, ch, chID)
 	if err != nil {
 		if errors.Is(err, alerts.ErrConfigFromFile) {
 			return settingsErr(http.StatusConflict, "config_from_file", "the alert target comes from the deployment (alerts.*); change it there")
@@ -787,11 +830,14 @@ func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.S
 		}
 		return s.failed(err)
 	}
-	detail := ""
+	var parts []string
 	if ch != "" {
-		detail = "channel=" + ch
+		parts = append(parts, "channel="+ch)
 	}
-	s.record(r, sess, audit.AlertCode, id, audit.Success, detail)
+	if chID != "" {
+		parts = append(parts, "channelId="+chID)
+	}
+	s.record(r, sess, audit.AlertCode, id, audit.Success, strings.Join(parts, " "))
 	writeSettingsJSON(w, http.StatusOK, map[string]string{"code": code, "expires": expires.Format(time.RFC3339)})
 	return nil
 }
@@ -805,26 +851,27 @@ func (s *alertsAPI) unlink(w http.ResponseWriter, r *http.Request, sess auth.Ses
 		return errAlertsOff
 	}
 	ch := strings.TrimSpace(r.URL.Query().Get("channel"))
-	var uerr error
-	switch ch {
-	case "", alerts.ChannelTelegram:
-		uerr = s.alerts.Unlink(r.Context(), id)
-	case alerts.ChannelMattermost:
-		uerr = s.alerts.UnlinkMattermost(r.Context(), id)
-	default:
+	chID := strings.TrimSpace(r.URL.Query().Get("channelId"))
+	if ch != "" && ch != alerts.ChannelTelegram && ch != alerts.ChannelMattermost {
 		return settingsErr(http.StatusBadRequest, "invalid_settings", "channel must be telegram or mattermost")
 	}
-	if uerr != nil {
+	if uerr := s.alerts.UnlinkChannel(r.Context(), id, ch, chID); uerr != nil {
 		if errors.Is(uerr, alerts.ErrConfigFromFile) {
 			return settingsErr(http.StatusConflict, "config_from_file", "the alert target comes from the deployment (alerts.*); change it there")
 		}
+		if errors.Is(uerr, alerts.ErrInvalid) {
+			return settingsErr(http.StatusBadRequest, "invalid_settings", strings.TrimPrefix(uerr.Error(), alerts.ErrInvalid.Error()+": "))
+		}
 		return s.failed(uerr)
 	}
-	detail := ""
+	var parts []string
 	if ch == alerts.ChannelMattermost {
-		detail = "channel=mattermost"
+		parts = append(parts, "channel=mattermost")
 	}
-	s.record(r, sess, audit.TelegramUnlink, id, audit.Success, detail)
+	if chID != "" {
+		parts = append(parts, "channelId="+chID)
+	}
+	s.record(r, sess, audit.TelegramUnlink, id, audit.Success, strings.Join(parts, " "))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -840,22 +887,42 @@ func (s *alertsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	if err := s.off(r, id); err != nil {
 		return err
 	}
+	var in struct {
+		ChannelID string `json:"channelId"`
+	}
+	// Empty body (or {}) is allowed; reject malformed JSON or unknown fields.
+	if r.Body != nil {
+		raw, rerr := io.ReadAll(io.LimitReader(r.Body, 4<<10))
+		if rerr == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			dec := json.NewDecoder(strings.NewReader(string(raw)))
+			dec.DisallowUnknownFields()
+			if derr := dec.Decode(&in); derr != nil || dec.More() {
+				return settingsErr(http.StatusBadRequest, "invalid_settings", "the request is not valid")
+			}
+		}
+	}
 	if _, ok := s.limit.allow(sess.Username, s.now()); !ok {
 		return settingsErr(http.StatusTooManyRequests, "rate_limited", "too many test messages; wait a minute")
 	}
-	err = s.alerts.SendTest(r.Context(), id)
+	detail := ""
+	if in.ChannelID != "" {
+		detail = "channelId=" + in.ChannelID
+	}
+	err = s.alerts.SendTestChannel(r.Context(), id, in.ChannelID)
 	switch {
 	case errors.Is(err, alerts.ErrNotLinked):
 		msg := "no Telegram group is linked"
-		if v, verr := s.alerts.View(r.Context(), id); verr == nil && (v.Settings.Delivery == alerts.ChannelMattermost || v.Settings.Delivery == alerts.ChannelBoth || v.Mattermost.Configured) {
+		if v, verr := s.alerts.View(r.Context(), id); verr == nil && (len(v.Channels) > 0 || v.Settings.Delivery == alerts.ChannelMattermost || v.Settings.Delivery == alerts.ChannelBoth || v.Mattermost.Configured) {
 			msg = "no alert channel is linked or configured"
 		}
+		s.record(r, sess, audit.AlertTest, id, audit.Failure, strings.TrimSpace(detail+" reason=not_linked"))
 		return settingsErr(http.StatusConflict, "not_linked", msg)
 	case err != nil:
+		s.record(r, sess, audit.AlertTest, id, audit.Failure, detail)
 		// The errors of internal/alerts never carry the token.
 		return settingsErr(http.StatusBadGateway, "telegram_failed", err.Error())
 	}
-	s.record(r, sess, audit.AlertTest, id, audit.Success, "")
+	s.record(r, sess, audit.AlertTest, id, audit.Success, detail)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

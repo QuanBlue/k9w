@@ -1615,10 +1615,13 @@ T("alerts: per-cluster configuration and permissions", async () => {
     await caLab.page.keyboard.press("n");
     const dlg = caLab.page.locator(".dialog-cluster-edit");
     await expect(dlg).toBeVisible();
-    await expect(dlg.locator("#al-row-token")).toHaveCount(0);
+    await expect(dlg.locator('[data-act="add-channel"]')).toHaveCount(0);
     await dlg.locator("#al-in-enabled").click();
-    await expect(dlg.locator("#al-row-token")).toBeVisible();
-    const canEditTok = await dlg.locator("#al-in-token").count();
+    // Channels (bot tokens, chat links) are super-admin only: <Add channel> is disabled and no token input is editable.
+    const addCh = dlg.locator('[data-act="add-channel"]');
+    await expect(addCh).toBeVisible();
+    cell("alerts", "ca-lab", "lab", "", "UI <Add channel> disabled for cluster-admin", "true", String(await addCh.isDisabled()));
+    const canEditTok = await dlg.locator(".al-token-in:not([disabled]), .al-tg-chat-in:not([disabled])").count();
     cell("alerts", "ca-lab", "lab", "", "UI hides bot token input for cluster-admin", "0", String(canEditTok));
     await dlg.getByRole("button", { name: "<d> Discard" }).click();
     await caLab.page.keyboard.press("Escape");

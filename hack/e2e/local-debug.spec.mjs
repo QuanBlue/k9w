@@ -446,6 +446,9 @@ test("unlisted image refused; dialog explains options; sysadmin hidden and refus
   await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);
   // Keyboard focus opens the focused field's InfoTip tooltip (an Esc would close the tip and the
   // dialog together: a tip opened by focus never costs an extra Esc).
+  // Wait out the pointer guard of the last click, then move focus in from another field.
+  await page.waitForTimeout(200);
+  await dialog().locator("#dbg-image").focus();
   await dialog().locator("#dbg-command").focus();
   await expect(dialog().locator('[data-dbg-help="command"]')).toBeVisible();
   await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);

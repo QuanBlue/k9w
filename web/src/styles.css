@@ -1689,6 +1689,78 @@ p.confirm-warn .btn,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A debug session's end card: a clear result line, the cleanup note in normal text, a real button. */
+.shell-end {
+  --end: var(--on);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1.5ch;
+  margin: 6px 2px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--end) 40%, var(--sep));
+  border-left: 4px solid var(--end);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--end) 9%, var(--bg));
+  color: var(--text);
+}
+.shell-end[data-level="warn"] {
+  --end: var(--msg-warn);
+}
+.shell-end[data-level="err"] {
+  --end: var(--error);
+}
+.shell-end-ico {
+  flex: none;
+  color: var(--end);
+  font-weight: bold;
+  font-size: 1.15em;
+}
+.shell-end-body {
+  flex: 1;
+  min-width: 0;
+}
+.shell-end-title {
+  color: var(--end);
+  font-weight: bold;
+}
+.shell-end-text {
+  margin-top: 2px;
+  color: var(--text);
+}
+.shell-end-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1.5ch;
+}
+.shell-end .btn.shell-end-back {
+  margin: 0;
+  padding: 2px 2ch;
+  border-color: var(--end);
+  color: var(--end);
+  font-weight: bold;
+}
+.shell-end .btn.shell-end-back:hover {
+  background: color-mix(in srgb, var(--end) 18%, transparent);
+}
+.shell-end-keys {
+  color: var(--dim);
+  font-size: 0.92em;
+}
+.shell-end-keys kbd {
+  color: var(--menu-key);
+  font: inherit;
+}
+@media (max-width: 720px) {
+  .shell-end {
+    flex-wrap: wrap;
+  }
+  .shell-end-acts {
+    width: 100%;
+    padding-left: 3ch;
+  }
+}
 .shell-tip {
   flex: none;
   margin: 2px 2px 0;

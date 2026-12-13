@@ -5,7 +5,7 @@
 }
 /* One height for every mode: the body scrolls instead of the dialog growing. */
 .dbg-body {
-  height: min(24rem, calc(90vh - 11rem));
+  height: min(28rem, calc(90vh - 12rem));
   overflow-y: auto;
   overflow-x: hidden;
   padding: 2px 2px 3rem;
@@ -57,8 +57,7 @@
   transition: opacity 0.12s ease 0.15s;
   pointer-events: none;
 }
-.dbg-row:hover .dbg-help,
-.dbg-row:has(:focus-visible) .dbg-help {
+.dbg-row:hover .dbg-help {
   visibility: visible;
   opacity: 1;
 }
@@ -121,12 +120,18 @@
 .dbg-body .confirm-warn {
   margin: 8px 0 0;
 }
-/* Room for one problem line, so the buttons never move. */
+/* Two fixed lines: the problem, else the focused field's help; the buttons never move. */
 .dbg-form .dbg-problem {
-  min-height: 1.4em;
+  min-height: 2.7em;
+  line-height: 1.35;
+  font-size: 0.88em;
+  color: var(--dim);
   margin: 6px 0 0;
 }
 .dbg-form .row {
   justify-content: center;
   margin-top: 6px;
+}
+.dbg-form .dbg-problem.confirm-warn {
+  color: var(--msg-warn);
 }

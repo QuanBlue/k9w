@@ -1,7 +1,7 @@
 // Debug containers dialog (Shift-d on pods, containers, and nodes; ADR 0027).
 // Lazy-loaded chunk using the shared k9s Modal overlay and themed controls.
 
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { getObjectJson, objectPath, type DebugFeatures, type DebugProfile } from "../api";
 import { Check } from "../components/Check";
 import { Modal } from "../components/Dialogs";
@@ -155,6 +155,26 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
     return opts;
   };
 
+  // Keyboard users get the focused field's help in the fixed hint line (mouse users get tooltips).
+  const [focusHelp, setFocusHelp] = createSignal("");
+  let focusRow: Element | null = null;
+  const readHelp = () => setFocusHelp(focusRow?.querySelector(".dbg-help")?.textContent ?? "");
+  function onFocusHelp(e: FocusEvent) {
+    focusRow = (e.target as HTMLElement | null)?.closest?.(".dbg-row") ?? null;
+    readHelp();
+  }
+  function onBlurHelp(e: FocusEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (next && (e.currentTarget as HTMLElement).contains(next)) return;
+    focusRow = null;
+    setFocusHelp("");
+  }
+  // A changed value changes its help: read it again once the DOM has updated.
+  createEffect(() => {
+    formState();
+    queueMicrotask(readHelp);
+  });
+
   function submit(e: Event) {
     e.preventDefault();
     if (problem()) return;
@@ -163,7 +183,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
 
   return (
     <Modal title={title()} class="dbg-dialog" danger={isNode} onCancel={props.onClose} foot={<Hints items={FORM_HINTS} />}>
-      <form class="auth-form dbg-form" onSubmit={submit}>
+      <form class="auth-form dbg-form" onSubmit={submit} onFocusIn={onFocusHelp} onFocusOut={onBlurHelp}>
         {/* Fixed height whatever the mode; help shows on hover or keyboard focus. */}
         <div class="dbg-body">
           <Show when={mappedError()}>
@@ -393,8 +413,8 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
           </Show>
         </div>
 
-        <p class="confirm-warn dbg-problem" role="alert">
-          {problem()}
+        <p class="dbg-problem" classList={{ "confirm-warn": problem() !== "" }} role="status" aria-live="polite" data-dbg-hint="">
+          {problem() || focusHelp()}
         </p>
 
         <div class="row">

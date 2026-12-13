@@ -321,24 +321,39 @@ export function ShellView(props: { route: Route }): JSX.Element {
       <Show when={phase() === "stepup"}>
         <Banner level="warn">{isDebug() ? "The debug session needs a recent two-factor verification." : "The shell needs a recent two-factor verification."}</Banner>
       </Show>
-      <Show when={phase() === "ended"}>
-        <Banner level={isDebug() ? endLevel() : "err"}>
+      <Show when={phase() === "ended" && !isDebug()}>
+        <Banner level="err">
           {endText()}
-          <Show when={cleanupText()}>{" "}{cleanupText()}</Show>
           {" · press Esc or Enter to go back"}
-          <Show when={isDebug()}>
-            {" "}
+        </Banner>
+      </Show>
+      {/* A debug session's end card: what happened first, then what is left behind, then the way back. */}
+      <Show when={phase() === "ended" && isDebug()}>
+        <div class="shell-end" data-shell-end="" data-level={endLevel()} role={endLevel() === "err" ? "alert" : "status"}>
+          <span class="shell-end-ico" aria-hidden="true">
+            {endLevel() === "info" ? "✔︎" : endLevel() === "warn" ? "⚠︎" : "✖︎"}
+          </span>
+          <div class="shell-end-body">
+            <div class="shell-end-title">{endText()}</div>
+            <Show when={cleanupText()}>
+              <div class="shell-end-text">{cleanupText()}</div>
+            </Show>
+          </div>
+          <div class="shell-end-acts">
             <button
               type="button"
-              class="btn banner-jump"
+              class="btn shell-end-back"
               tabindex="-1"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => env.back()}
             >
               &lt;Back&gt;
             </button>
-          </Show>
-        </Banner>
+            <span class="shell-end-keys">
+              <kbd>Esc</kbd> or <kbd>Enter</kbd> to go back
+            </span>
+          </div>
+        </div>
       </Show>
       <Show when={!isDebug() && phase() === "pick"}>
         <Picker

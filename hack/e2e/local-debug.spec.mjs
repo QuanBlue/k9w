@@ -416,6 +416,9 @@ test("unlisted image refused; dialog explains options; sysadmin hidden and refus
   await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/kubectl default/i);
   await expect(dialog().locator('[data-dbg-help="target"]')).toContainText(/\/proc\/<pid>\/root/);
   await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);
+  // Keyboard focus shows the focused field's help in the fixed hint line (tooltips are for the mouse).
+  await dialog().locator("#dbg-command").focus();
+  await expect(dialog().locator("[data-dbg-hint]")).toContainText(/netshoot/i);
   await choose(dialog().locator("#dbg-profile"), "netadmin");
   await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/NET_ADMIN/);
   // Sysadmin profile is NOT offered by default.
@@ -486,7 +489,7 @@ test("admin node debug sees /host/etc/os-release and deletes pod on exit", async
   await waitTerm(page, /PRETTY_NAME=|ID=/, 20_000);
 
   await page.keyboard.type("exit\r");
-  await expect(page.locator(".banner")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
+  await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
   await expect(page.locator(".banner")).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods("default", "node"), { timeout: 30_000 }).toEqual([]);
 
@@ -521,7 +524,7 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await page.keyboard.type("echo ok-ephemeral-e2e\r");
   await waitTerm(page, /ok-ephemeral-e2e/, 20_000);
   await page.keyboard.type("exit\r");
-  await expect(page.locator(".banner")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
+  await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
   await expect(page.locator(".banner")).toContainText("The ephemeral container stays in the pod until the pod is replaced.");
   await page.keyboard.press("Escape");
 
@@ -559,7 +562,7 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await page.keyboard.type("echo ok-copy-e2e\r");
   await waitTerm(page, /ok-copy-e2e/, 20_000);
   await page.keyboard.type("exit\r");
-  await expect(page.locator(".banner")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
+  await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
   await expect(page.locator(".banner")).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods(DBG_NS, "copy"), { timeout: 30_000 }).toEqual([]);
   await page.keyboard.press("Escape");

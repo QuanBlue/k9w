@@ -435,7 +435,7 @@ describe("ShellView full coverage", () => {
     expect(t.view().ctxs).toEqual(["global", "ended"]);
 
     // Esc or <Back> leaves the end screen
-    expect(textOf(t.root)).toContain("press Esc or Enter to go back");
+    expect(textOf(t.root)).toContain("to go back");
     const backBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Back"))!;
     backBtn.props.onClick();
     expect(t.back).toHaveBeenCalledTimes(1);

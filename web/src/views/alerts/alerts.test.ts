@@ -352,7 +352,9 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     }
     expect(txt).not.toContain("MATTERMOST-COMPATIBLE");
     expect(txt).not.toContain("? keys");
-    expect(txt).not.toContain("ⓘ");
+    const alertsTip = one(root, "data-alerts-summary");
+    expect(alertsTip.props.role).toBe("tooltip");
+    expect(one(root, "id", "al-in-enabled").props["aria-describedby"]).toBe(alertsTip.props.id);
     expect(byProp(root, "data-act", "keys")).toHaveLength(0);
     expect(byProp(root, "class", "al-bar")).toHaveLength(0);
     expect(byProp(root, "class", "al-keys")).toHaveLength(0);
@@ -1908,7 +1910,6 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(byProp(dOff.root, "id", "al-row-mmToken")).toHaveLength(0);
     expect(byProp(dOff.root, "data-token-problem")).toHaveLength(0);
     expect(textOf(dOff.root)).not.toContain("Admin > Clusters");
-    expect(textOf(dOff.root)).not.toContain("ⓘ");
     expect(textOf(dOff.root)).not.toContain("? keys");
 
     // Switch type -> Mattermost-compatible: Telegram hides, Mattermost appears in natural order (API URL -> Bot token -> Alert channel -> WebSocket URL).

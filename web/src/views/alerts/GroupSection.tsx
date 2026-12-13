@@ -2,6 +2,7 @@
 // (one-time link code flow, status, unlink) grouped in a card like Admin > AI.
 
 import { Show, type JSX } from "solid-js";
+import { InfoTip } from "../../components/InfoTip";
 import { formatLocaleTime } from "../../timezone";
 import { formatTokenProblem, noMouseFocus, SUPER_ADMIN_ONLY, when } from "./shared";
 import type { AlertsPanelStore } from "./store";
@@ -31,6 +32,10 @@ export function TelegramSection(props: { store: AlertsPanelStore }): JSX.Element
           <div class="set-id">
             <div class="set-head">
               <span class="set-key">Linked group</span>
+              <InfoTip
+                label="Info for Linked group"
+                text="Telegram group that receives alerts and bot replies. Generate a one-time link code and send /link <code> inside the Telegram group."
+              />
               <span class={`set-src ${fromFile() ? "set-src-flag" : v().linked ? "set-src-web" : ""}`} data-group-badge>
                 {fromFile() ? "Set in the deployment (Helm)" : v().linked ? "linked" : "not linked"}
               </span>
@@ -39,15 +44,15 @@ export function TelegramSection(props: { store: AlertsPanelStore }): JSX.Element
               </Show>
             </div>
             <div class="set-sub">
-              <span class="set-help" data-group>
-                {v().linked
-                  ? fromFile()
-                    ? `${v().chatTitle || "(no title)"} · Set in the deployment (Helm)`
-                    : `${v().chatTitle || "(no title)"} · linked ${when(v().linkedAt)}`
-                  : fromFile()
-                    ? "Invalid Telegram chatId in the deployment (Helm)."
-                    : "Generate a one-time link code and send /link <code> inside the Telegram group."}
-              </span>
+              <Show when={v().linked || fromFile()}>
+                <span class="set-help" data-group>
+                  {v().linked
+                    ? fromFile()
+                      ? `${v().chatTitle || "(no title)"} · Set in the deployment (Helm)`
+                      : `${v().chatTitle || "(no title)"} · linked ${when(v().linkedAt)}`
+                    : "Invalid Telegram chatId in the deployment (Helm)."}
+                </span>
+              </Show>
               <span class="set-meta">
                 Last poll: {when(v().status.lastPoll)}
                 {v().status.replica ? ` by ${v().status.replica}` : ""}

@@ -4,6 +4,7 @@
 // and runtime state banner grouped in a card like Admin > AI.
 
 import { Match, Show, Switch, type JSX } from "solid-js";
+import { InfoTip } from "../../components/InfoTip";
 import { formatLocaleTime } from "../../timezone";
 import { deriveMattermostWsUrl, formatMattermostState, type MattermostTestState } from "./mattermost";
 import { noMouseFocus, SUPER_ADMIN_ONLY, when } from "./shared";
@@ -117,14 +118,17 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               <label class="set-key" for={canEditConfig() && !props.store.mmRemoving() ? "al-in-mm-api" : undefined}>
                 API URL
               </label>
+              <InfoTip
+                id="al-help-mm-api"
+                for="al-in-mm-api"
+                label="Info for API URL"
+                text="REST base URL. Some platforms built on the Mattermost API route bots through a separate gateway URL; use it here."
+              />
               <Show when={props.store.mmApiUrlDirty()}>
                 <span class="set-edited">● edited</span>
               </Show>
             </div>
             <div class="set-sub">
-              <span class="set-help">
-                REST base URL. Some platforms built on the Mattermost API route bots through a separate gateway URL; use it here.
-              </span>
               <span class="set-meta">
                 <Show when={!canEditConfig()} fallback={<>e.g. https://chat.example.com or https://bot-gateway.example.com</>}>
                   {configReadonlyReason()}
@@ -153,6 +157,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
                 class="set-input al-mm-in"
                 autocomplete="off"
                 spellcheck={false}
+                aria-describedby="al-help-mm-api"
                 disabled={props.store.saving()}
                 placeholder="https://chat.example.com"
                 value={props.store.mmApiUrlVal()}
@@ -200,6 +205,12 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               >
                 Bot token
               </label>
+              <InfoTip
+                id="al-help-mm-token"
+                for="al-in-mm-token"
+                label="Info for Bot token"
+                text="Mattermost-compatible bot access token. Write-only: stored sealed and never shown again."
+              />
               <span
                 class={`set-src ${mm().source === "file" ? "set-src-flag" : mm().configured ? "set-src-web" : ""}`}
                 data-mm-token-badge
@@ -211,7 +222,6 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               </Show>
             </div>
             <div class="set-sub">
-              <span class="set-help">Mattermost-compatible bot access token. Write-only: stored sealed and never shown again.</span>
               <span class="set-meta">
                 <Show
                   when={canEditToken()}
@@ -339,6 +349,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
                         class="set-input al-token-in"
                         autocomplete="new-password"
                         spellcheck={false}
+                        aria-describedby="al-help-mm-token"
                         disabled={props.store.saving()}
                         placeholder={mm().configured ? "paste new bot token" : "bot access token"}
                         value={props.store.draftMmToken()}
@@ -444,6 +455,17 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               <label class="set-key" for={canEditConfig() && !props.store.mmRemoving() ? "al-in-mm-channel" : undefined}>
                 Alert channel
               </label>
+              <InfoTip
+                id="al-help-mm-channel"
+                for="al-in-mm-channel"
+                label="Info for Alert channel"
+                text={
+                  mm().configured
+                    ? "No alert channel: direct messages only. Generate a one-time link code and send @bot link <code> in a channel, or set a Channel ID manually."
+                    : "Optional: link a channel with a one-time code after saving, or enter a 26-char Channel ID from channel menu > View Info (empty: direct messages only)."
+                }
+                data={!mm().channelId ? { "data-mm-channel-help": "" } : undefined}
+              />
               <span
                 class={`set-src ${channelFromFile() ? "set-src-flag" : mm().channelId ? "set-src-web" : ""}`}
                 data-mm-channel-badge
@@ -455,15 +477,13 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               </Show>
             </div>
             <div class="set-sub">
-              <span class="set-help" data-mm-channel-help>
-                {mm().channelId
-                  ? channelFromFile()
+              <Show when={mm().channelId}>
+                <span class="set-help" data-mm-channel-help>
+                  {channelFromFile()
                     ? `${channelLabel()} · Set in the deployment (Helm)`
-                    : `${channelLabel()}${mm().linkedAt ? ` · linked ${when(mm().linkedAt)}` : ""}`
-                  : mm().configured
-                    ? "No alert channel: direct messages only. Generate a one-time link code and send @bot link <code> in a channel, or set a Channel ID manually."
-                    : "Optional: link a channel with a one-time code after saving, or enter a 26-char Channel ID from channel menu > View Info (empty: direct messages only)."}
-              </span>
+                    : `${channelLabel()}${mm().linkedAt ? ` · linked ${when(mm().linkedAt)}` : ""}`}
+                </span>
+              </Show>
               <span class="set-meta">
                 {channelFromFile()
                   ? "Set in the deployment (Helm)"
@@ -497,6 +517,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
                 maxlength="26"
                 autocomplete="off"
                 spellcheck={false}
+                aria-describedby="al-help-mm-channel"
                 disabled={props.store.saving()}
                 placeholder="optional: 26 chars (or link via #)"
                 value={props.store.mmChannelIdVal()}
@@ -593,15 +614,18 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
               <label class="set-key" for={canEditConfig() && !props.store.mmRemoving() ? "al-in-mm-ws" : undefined}>
                 WebSocket URL
               </label>
+              <InfoTip
+                id="al-help-mm-ws"
+                for="al-in-mm-ws"
+                label="Info for WebSocket URL"
+                text="Chat server WebSocket, e.g. wss://chat.example.com/api/v4/websocket. Empty: derived from the API URL (most deployments only need API URL)."
+              />
               <span class="set-src">optional</span>
               <Show when={props.store.mmWsUrlDirty()}>
                 <span class="set-edited">● edited</span>
               </Show>
             </div>
             <div class="set-sub">
-              <span class="set-help">
-                Chat server WebSocket, e.g. wss://chat.example.com/api/v4/websocket. Empty: derived from the API URL (most deployments only need API URL).
-              </span>
               <span class="set-meta">
                 <Show
                   when={!props.store.mmWsUrlVal().trim() && derivedWs()}
@@ -633,6 +657,7 @@ export function MattermostSection(props: { store: AlertsPanelStore }): JSX.Eleme
                 class="set-input al-mm-in"
                 autocomplete="off"
                 spellcheck={false}
+                aria-describedby="al-help-mm-ws"
                 disabled={props.store.saving()}
                 placeholder="wss://chat.example.com/api/v4/websocket"
                 value={props.store.mmWsUrlVal()}

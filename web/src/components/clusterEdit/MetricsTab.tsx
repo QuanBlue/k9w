@@ -3,6 +3,7 @@
 import { Show, type JSX } from "solid-js";
 import { METRICS_AUTHS, metricsSourceText, type MetricsForm } from "../../metrics";
 import { Check } from "../Check";
+import { InfoTip } from "../InfoTip";
 import { Select } from "../Select";
 import type { ClusterEditStore } from "./store";
 
@@ -56,17 +57,25 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
           </Show>
           <div class="cl-grid">
             <fieldset class="cl-conn" disabled={!props.store.writable() || props.store.metricsRemoving()}>
-              <label for="ms-url">Address</label>
+              <span class="cl-label info-tip-label">
+                <label for="ms-url">Address</label>
+                <InfoTip
+                  id="ms-url-help"
+                  for="ms-url"
+                  label="Info for Address"
+                  text="Prometheus, VictoriaMetrics, Mimir, or Thanos URL (Grafana style; e.g. http://vmselect:8481/select/0/prometheus)"
+                />
+              </span>
               <div class="cl-ctl">
                 <input
                   id="ms-url"
                   autocomplete="off"
                   spellcheck={false}
                   placeholder="http://prometheus.monitoring:9090"
+                  aria-describedby="ms-url-help"
                   value={props.store.metricsF().url}
                   onInput={(e) => props.store.setMetric("url", e.currentTarget.value)}
                 />
-                <div class="cl-hint">Prometheus, VictoriaMetrics, Mimir, or Thanos URL (Grafana style; e.g. http://vmselect:8481/select/0/prometheus)</div>
               </div>
               <Show when={!props.store.primary()}>
                 <span class="cl-label">Routing</span>
@@ -79,10 +88,25 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                   </Show>
                 </div>
               </Show>
-              <label for="ms-filter">PromQL filter</label>
+              <span class="cl-label info-tip-label">
+                <label for="ms-filter">PromQL filter</label>
+                <InfoTip
+                  id="ms-filter-help"
+                  for="ms-filter"
+                  label="Info for PromQL filter"
+                  text="optional label selector injected into every query (for a centralized server)"
+                />
+              </span>
               <div class="cl-ctl">
-                <input id="ms-filter" autocomplete="off" spellcheck={false} placeholder='cluster="prod"' value={props.store.metricsF().filter} onInput={(e) => props.store.setMetric("filter", e.currentTarget.value)} />
-                <div class="cl-hint">optional label selector injected into every query (for a centralized server)</div>
+                <input
+                  id="ms-filter"
+                  autocomplete="off"
+                  spellcheck={false}
+                  placeholder='cluster="prod"'
+                  aria-describedby="ms-filter-help"
+                  value={props.store.metricsF().filter}
+                  onInput={(e) => props.store.setMetric("filter", e.currentTarget.value)}
+                />
               </div>
               <label for="ms-auth">Authentication</label>
               <div class="cl-ctl">
@@ -95,7 +119,15 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                 </div>
               </Show>
               <Show when={props.store.metricsF().authType !== "none"}>
-                <label for="ms-secret">{props.store.metricsF().authType === "basic" ? "Password" : "Token"}</label>
+                <span class="cl-label info-tip-label">
+                  <label for="ms-secret">{props.store.metricsF().authType === "basic" ? "Password" : "Token"}</label>
+                  <InfoTip
+                    id="ms-secret-help"
+                    for="ms-secret"
+                    label={`Info for ${props.store.metricsF().authType === "basic" ? "Password" : "Token"}`}
+                    text="stored sealed and never shown again; changing the address needs it again"
+                  />
+                </span>
                 <div class="cl-ctl">
                   <Show
                     when={!canMask() || props.store.editingMetricsSecret() || props.store.metricsF().secret !== ""}
@@ -121,6 +153,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                         type="password"
                         autocomplete="new-password"
                         spellcheck={false}
+                        aria-describedby="ms-secret-help"
                         placeholder={props.store.metricsStored()?.secret === "set" ? "set: leave empty to keep it" : fromDeployment() ? "set by the deployment; type it again to save here" : ""}
                         value={props.store.metricsF().secret}
                         onInput={(e) => props.store.setMetric("secret", e.currentTarget.value)}
@@ -140,10 +173,17 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                       </Show>
                     </div>
                   </Show>
-                  <div class="cl-hint">stored sealed and never shown again; changing the address needs it again</div>
                 </div>
               </Show>
-              <label for="ms-ca">CA</label>
+              <span class="cl-label info-tip-label">
+                <label for="ms-ca">CA</label>
+                <InfoTip
+                  id="ms-ca-help"
+                  for="ms-ca"
+                  label="Info for CA"
+                  text="root certificates for an https address, when the server's are not public"
+                />
+              </span>
               <div class="cl-ctl">
                 <textarea
                   id="ms-ca"
@@ -151,11 +191,11 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                   rows="3"
                   spellcheck={false}
                   autocomplete="off"
+                  aria-describedby="ms-ca-help"
                   placeholder={fromDeployment() && props.store.metricsView()?.default?.customCA ? "set by the deployment; paste it again to save here" : "-----BEGIN CERTIFICATE-----"}
                   value={props.store.metricsF().caPEM}
                   onInput={(e) => props.store.setMetric("caPEM", e.currentTarget.value)}
                 />
-                <div class="cl-hint">root certificates for an https address, when the server's are not public</div>
               </div>
               <label for="ms-timeout">Timeout</label>
               <div class="cl-ctl">

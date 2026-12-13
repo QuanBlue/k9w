@@ -2,6 +2,7 @@
 // namespace include/exclude filters, repeat interval, and hourly message cap.
 
 import { For, Show, type JSX } from "solid-js";
+import { InfoTip } from "../../components/InfoTip";
 import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, KINDS } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
 import { noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
@@ -36,13 +37,13 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
               <div class="set-id">
                 <div class="set-head">
                   <span class="set-key">{info.title}</span>
+                  <InfoTip id={`al-help-rule-${k}`} for={`al-on-${k}`} label={`Info for ${info.title}`} text={info.help} />
                   <span class={`set-src ${rule().enabled ? "al-badge-on" : "al-badge-off"}`}>{rule().enabled ? "on" : "off"}</span>
                   <Show when={dirty()}>
                     <span class="set-edited">● edited</span>
                   </Show>
                 </div>
                 <div class="set-sub">
-                  <span class="set-help">{info.help}</span>
                   <span class="set-meta">
                     default {info.defaultEnabled ? "on" : "off"}
                     {info.unit ? ` · ${info.defaultThreshold} ${info.unit}` : ""}
@@ -64,6 +65,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                     role="checkbox"
                     aria-checked={rule().enabled}
                     aria-label={`${info.title} enabled`}
+                    aria-describedby={`al-help-rule-${k}`}
                     class={`set-bool ${rule().enabled ? "set-bool-on" : "set-bool-off"}`}
                     tabindex="-1"
                     onMouseDown={noMouseFocus}
@@ -197,12 +199,17 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
             <label class="set-key" for="al-in-repeat">
               Repeat interval
             </label>
+            <InfoTip
+              id="al-help-repeatHours"
+              for="al-in-repeat"
+              label="Info for Repeat interval"
+              text="Repeat an open alert after this many hours (1–168)."
+            />
             <Show when={props.store.repeatDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Repeat an open alert after this many hours (1–168).</span>
             <span class="set-meta">
               default {DEFAULT_REPEAT_HOURS} hours
               <Show when={props.store.repeatDirty()}>
@@ -218,6 +225,7 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
             min="1"
             max="168"
             class="set-input set-num al-num-in"
+            aria-describedby="al-help-repeatHours"
             value={s().repeatHours}
             onFocus={() => props.store.setSelRow("repeatHours")}
             onInput={(e) => props.store.editSettings((st) => void (st.repeatHours = Number(e.currentTarget.value) || 0))}
@@ -257,12 +265,17 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
             <label class="set-key" for="al-in-max">
               Max messages per hour
             </label>
+            <InfoTip
+              id="al-help-maxPerHour"
+              for="al-in-max"
+              label="Info for Max messages per hour"
+              text="Maximum alert messages sent to the alert group or channel per hour (1–600)."
+            />
             <Show when={props.store.maxDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
-            <span class="set-help">Maximum alert messages sent to the alert group or channel per hour (1–600).</span>
             <span class="set-meta">
               default {DEFAULT_MAX_PER_HOUR} / hour
               <Show when={props.store.maxDirty()}>
@@ -278,6 +291,7 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
             min="1"
             max="600"
             class="set-input set-num al-num-in"
+            aria-describedby="al-help-maxPerHour"
             value={s().maxPerHour}
             onFocus={() => props.store.setSelRow("maxPerHour")}
             onInput={(e) => props.store.editSettings((st) => void (st.maxPerHour = Number(e.currentTarget.value) || 0))}

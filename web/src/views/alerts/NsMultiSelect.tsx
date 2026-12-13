@@ -12,6 +12,7 @@ export interface NsMultiSelectProps {
   selected: readonly string[];
   options: readonly string[];
   disabled?: boolean;
+  describedBy?: string;
   onFocus?: () => void;
   onChange: (next: string[]) => void;
 }
@@ -103,6 +104,7 @@ export function NsMultiSelect(props: NsMultiSelectProps): JSX.Element {
         aria-haspopup="listbox"
         aria-expanded={open()}
         aria-label={props.label}
+        aria-describedby={props.describedBy}
         onMouseDown={noMouseFocus}
         onFocus={() => props.onFocus?.()}
         onClick={() => {

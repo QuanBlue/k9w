@@ -161,6 +161,48 @@
       <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
       <a class="btn solid sm" href="../#install">Get k9w</a>
     </div>
+    <div class="nav-mob" data-nav-mob>
+      <button type="button" class="nav-mob-btn" aria-expanded="false" aria-controls="nav-mobile-menu" aria-label="Open menu">
+        <svg class="nav-mob-ico nav-mob-ico-open" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><svg class="nav-mob-ico nav-mob-ico-close" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <details class="nav-mob-fallback">
+        <summary class="nav-mob-toggle" aria-label="Menu">
+          <svg class="nav-mob-ico nav-mob-ico-open" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><svg class="nav-mob-ico nav-mob-ico-close" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </summary>
+        <nav class="nav-mob-panel" id="nav-mobile-menu" aria-label="Mobile">
+          <a href="../#tour">Tour</a>
+          <details class="nav-mob-group">
+            <summary class="nav-mob-group-btn active">Features<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <div class="nav-mob-sub">
+              <a class="nav-mob-all" href="../#features">All features</a>
+              <div class="nav-mob-features" id="nav-mobile-features">
+              <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+              <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+              <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+              <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+              <a href="../helm-releases-web-ui/">Helm releases</a>
+              <a href="../kubernetes-multi-cluster-web-ui/" aria-current="page">Several clusters</a>
+              <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+              <a href="../kubernetes-web-ui-themes/">45 themes</a>
+              <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+              <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+              <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+              <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+              <a href="../kubectl-debug-in-browser/">Debug containers</a>
+              </div>
+            </div>
+          </details>
+          <a href="../#security">Security</a>
+          <a href="../#compare">Compare</a>
+          <a href="../#install">Install</a>
+          <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+          <div class="nav-mob-foot">
+            <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+            <a class="btn solid sm" href="../#install">Get k9w</a>
+          </div>
+        </nav>
+      </details>
+    </div>
   </div>
 </header>
 
@@ -210,11 +252,11 @@
     <nav class="pager pager-top" aria-label="Feature pagination (top)">
       <a class="pager-btn pager-prev" href="../helm-releases-web-ui/">
         <span class="pager-lbl">Previous feature</span>
-        <span class="pager-name"><span aria-hidden="true">←</span> Helm releases</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Helm releases</span></span>
       </a>
       <a class="pager-btn pager-next" href="../kubernetes-ai-assistant/">
         <span class="pager-lbl">Next feature</span>
-        <span class="pager-name">Ask what is wrong <span aria-hidden="true">→</span></span>
+        <span class="pager-name"><span class="pager-title">Ask what is wrong</span> <span aria-hidden="true">→</span></span>
       </a>
     </nav>
 
@@ -284,11 +326,11 @@ k9w cluster test &lt;id&gt;</code></pre>
     <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
       <a class="pager-btn pager-prev" href="../helm-releases-web-ui/">
         <span class="pager-lbl">Previous feature</span>
-        <span class="pager-name"><span aria-hidden="true">←</span> Helm releases</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Helm releases</span></span>
       </a>
       <a class="pager-btn pager-next" href="../kubernetes-ai-assistant/">
         <span class="pager-lbl">Next feature</span>
-        <span class="pager-name">Ask what is wrong <span aria-hidden="true">→</span></span>
+        <span class="pager-name"><span class="pager-title">Ask what is wrong</span> <span aria-hidden="true">→</span></span>
       </a>
     </nav>
   </div>

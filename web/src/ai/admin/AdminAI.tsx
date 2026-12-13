@@ -46,6 +46,7 @@ import {
   hasProblemUnder,
   keyStateText,
   limitText,
+  ID_REQUIRED,
   problemAt,
   removeModel,
   removeProvider,
@@ -97,6 +98,8 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   const [sel, setSel] = createSignal(0);
   const [ask, setAsk] = createSignal<Ask | null>(null);
   const [saved, setSaved] = createSignal(false);
+  // An empty provider id says "required" only once a save was tried, not while the row is new.
+  const [tried, setTried] = createSignal(false);
   const [groupPick, setGroupPick] = createSignal("");
   const [leave, setLeave] = createSignal<Leave | null>(null);
   /** The model listing of each provider row, for the keys L (load the list) and A (add all). */
@@ -194,7 +197,10 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   const nChanges = () => changeLabels().length;
   const hasDirty = () => switchDirty() || st.dirty();
   const probs = () => st.problems();
-  const bad = (path: string) => problemAt(probs(), path);
+  const bad = (path: string) => {
+    const m = problemAt(probs(), path);
+    return m === ID_REQUIRED && !tried() ? "" : m;
+  };
 
   onMount(() => {
     if (!st.view() || !st.dirty()) void st.reload();
@@ -314,12 +320,12 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       }
       sst.requestSave(() => {
         if (!switchVal()) st.discard();
-        void st.reload();
-        after?.();
+        void st.reload().then(() => after?.());
       });
       return false;
     }
     if (!editable()) return false;
+    setTried(true);
     const pending = typedKeys();
 
     for (const { p, key } of pending) {
@@ -362,6 +368,12 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
     return true;
   }
 
+  /** Turning the assistant on is still unsaved: Add provider saves the switch first (k9w may restart), then adds the row. */
+  const enablePending = () => switchDirty() && switchVal() && ro();
+  function addProviderOrEnable() {
+    if (enablePending()) void doSave(addProviderRow);
+    else addProviderRow();
+  }
   function addProviderRow() {
     if (!editable()) return;
     const n = st.form().providers.length;
@@ -415,7 +427,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
         if (!editable()) return;
         return focusRow(c);
       case "aiaAdd":
-        return addProviderRow();
+        return addProviderOrEnable();
       case "aiaModel": {
         if (!editable()) return;
         const p = provOf(c);
@@ -1172,7 +1184,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       <Fld label={p().type === COMPAT ? "base URL (required)" : "base URL"} cls="aia-f-url" path={`providers.${i}.baseURL`}>
                         <input
                           class="set-input aia-url"
-                          placeholder={p().type === COMPAT ? "http://localhost:11434/v1" : p().type === "openai" ? "https://api.openai.com/v1 (default)" : "default"}
+                          placeholder={p().type === COMPAT ? "http://localhost:11434/v1" : p().type === "openai" ? "https://api.openai.com/v1 (default)" : p().type === "anthropic" ? "https://api.anthropic.com (default)" : "default"}
                           autocomplete="off"
                           autocapitalize="off"
                           spellcheck={false}
@@ -1589,7 +1601,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
               }}
             </Index>
             <div class="aia-addprov">
-              <button type="button" class="btn aia-add-provider" disabled={ro()} title="Add a provider (a)" onClick={addProviderRow}>
+              <button type="button" class="btn aia-add-provider" disabled={ro() && !enablePending()} title={enablePending() ? "Save the AI assistant switch, then add a provider (a)" : "Add a provider (a)"} onClick={addProviderOrEnable}>
                 &lt;Add provider&gt;
               </button>
             </div>

@@ -421,7 +421,8 @@ export function ShellView(props: { route: Route }): JSX.Element {
         <Show when={isDebug() && readyTarget() && debugSpec()?.mode === "node"}>
           <div class="shell-tip" data-shell-tip="node">
             This shell runs in the debug image, not on the node: the node's filesystem is at /host. Run <code>chroot /host</code> to use the node's own tools
-            (systemctl, journalctl, crictl; kubectl only if the node has it). <code>exit</code> leaves the chroot.
+            (systemctl, journalctl, crictl). On a control-plane node, kubectl needs the admin kubeconfig:{" "}
+            <code>kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes</code>. <code>exit</code> leaves the chroot.
           </div>
         </Show>
       </Show>

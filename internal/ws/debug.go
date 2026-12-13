@@ -394,7 +394,7 @@ hb=$h; [ -n "$hb" ] || hb='\h'
 p='\[\033[01;32m\]\u@'"${hb}"'\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
 case ${sh_bin##*/} in
   bash)
-    export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='PS1="$K9W_PS1"; unset PROMPT_COMMAND K9W_PS1'
+    export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='[ "${K9W_P:-}" = "$$" ] || { K9W_P=$$; PS1="$K9W_PS1"; alias ls >/dev/null 2>&1 || { command ls --color=auto -d / >/dev/null 2>&1 && alias ls="ls --color=auto"; }; alias ll >/dev/null 2>&1 || alias ll="ls -alF"; }'
     exec "$sh_bin" -i
     ;;
   zsh)
@@ -405,7 +405,7 @@ case ${sh_bin##*/} in
   *)
     unset ENV
     if [ -n "${BASH_VERSION:-}" ] && [ "${sh_bin##*/}" = "sh" ]; then
-      export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='PS1="$K9W_PS1"; unset PROMPT_COMMAND K9W_PS1'
+      export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='[ "${K9W_P:-}" = "$$" ] || { K9W_P=$$; PS1="$K9W_PS1"; alias ls >/dev/null 2>&1 || { command ls --color=auto -d / >/dev/null 2>&1 && alias ls="ls --color=auto"; }; alias ll >/dev/null 2>&1 || alias ll="ls -alF"; }'
       exec "$sh_bin" -i
     fi
     case $("$sh_bin" --help 2>&1 || true) in

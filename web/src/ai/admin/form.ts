@@ -107,6 +107,8 @@ export type DraftCheckResult = { ok: true; latencyMs: number } | { ok: false; er
 // ---- limits of the document ----
 
 export const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** The problem of an empty provider id: shown under the field only once a save was tried. */
+export const ID_REQUIRED = "required: a short name such as claude";
 export const TYPES = ["anthropic", "openai", "openai-compatible"] as const;
 /** How a provider type is named on the page. */
 export const TYPE_LABEL: Record<string, string> = { anthropic: "anthropic", openai: "openai", "openai-compatible": "OpenAI compatible" };
@@ -495,7 +497,8 @@ export function validate(f: FForm, groups: readonly string[] = []): Problem[] {
   f.providers.forEach((p, i) => {
     const at = `providers.${i}`;
     const id = p.id.trim();
-    if (!PROVIDER_ID.test(id)) bad(`${at}.id`, "lowercase letters, digits and '-', starting with a letter or digit, at most 32");
+    if (id === "") bad(`${at}.id`, ID_REQUIRED);
+    else if (!PROVIDER_ID.test(id)) bad(`${at}.id`, "use lowercase letters, digits and '-' (starting with a letter or digit, at most 32)");
     else if (ids.has(id)) bad(`${at}.id`, "this id is used twice");
     ids.add(id);
     if (!TYPES.includes(p.type as (typeof TYPES)[number])) bad(`${at}.type`, "anthropic, openai or OpenAI compatible");
@@ -619,7 +622,7 @@ export function statusLine(v: AdminAIView): StatusLine {
     enabled: v.enabled,
     text: v.enabled
       ? "The assistant is on."
-      : 'The assistant is off. Turn on "feature-ai" in the Server section (or start k9w with --feature-ai); this page is read-only until then.',
+      : 'The assistant is off. Turn on the switch above and save (or start k9w with --feature-ai); providers can be added after that.',
     sourceText,
     source: v.source,
     file: v.file,
@@ -698,7 +701,7 @@ export function aiErrorText(e: unknown): string {
     case "admin_required":
       return "only members of k9w:super-admin can change the AI settings";
     case "ai_disabled":
-      return 'the assistant is off: turn on "feature-ai" in the Server section (or start k9w with --feature-ai)';
+      return 'the assistant is off: turn on the switch above and save (or start k9w with --feature-ai)';
     case "ai_unavailable":
       return e.message || "the assistant is not available on this server (dev mode, or no place to store its settings)";
     case "invalid_config":

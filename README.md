@@ -46,6 +46,8 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - **Optional AI assistant** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject. Works with Anthropic, OpenAI, and OpenAI-compatible endpoints (Ollama, vLLM, ...).
 - **Kubernetes chat alerts & ChatOps** (opt-in): sends per-cluster Kubernetes alerts to Telegram and Mattermost (or any Mattermost API v4–compatible platform) and runs the read-only AI assistant in chat channels or TOTP-unlocked direct messages.
 
+**Feature guides (k9w.dev):** [Live usage columns](https://k9w.dev/kubernetes-live-resource-usage/) · [Aliases &amp; completion](https://k9w.dev/kubernetes-command-bar-aliases/) · [Drill down &amp; back](https://k9w.dev/kubernetes-drill-down-navigation/) · [Server-side apply](https://k9w.dev/kubernetes-yaml-server-side-apply/) · [Helm releases](https://k9w.dev/helm-releases-web-ui/) · [Multi-cluster](https://k9w.dev/kubernetes-multi-cluster-web-ui/) · [AI assistant](https://k9w.dev/kubernetes-ai-assistant/) · [45 themes](https://k9w.dev/kubernetes-web-ui-themes/) · [Deep links](https://k9w.dev/kubernetes-deep-links-urls/) · [XRay](https://k9w.dev/kubernetes-xray-dependency-tree/) · [Bulk actions](https://k9w.dev/kubernetes-bulk-actions/) · [Regex filter](https://k9w.dev/kubernetes-regex-filter/) · [Debug containers](https://k9w.dev/kubectl-debug-in-browser/)
+
 The full list: [complete k9w feature reference](docs/features.md).
 
 ### Chat alerts and assistant (Telegram, Mattermost)

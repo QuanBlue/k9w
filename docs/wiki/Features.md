@@ -13,18 +13,18 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 
 | Area | What you get | Read more |
 |---|---|---|
-| [Browse](#browse) | Any resource with live updates, filters, XRay, change history, logs, YAML | [Keybindings](Keybindings) |
-| [Operate](#operate) | Shell, debug containers (`Shift-d`), edit, scale, drain, port forwarding, Helm, restore (opt-in) | [Debug Containers](Debug-Containers) · [Configuration](Configuration) |
-| [Overview](#overview) | What needs attention, nodes, events, Pulses, diagnostic | [Keybindings](Keybindings) |
+| [Browse](#browse) | Any resource with live updates, filters, XRay, change history, logs, YAML | [Keybindings](Keybindings) · [Filters](https://k9w.dev/kubernetes-regex-filter/) · [XRay](https://k9w.dev/kubernetes-xray-dependency-tree/) · [Deep links](https://k9w.dev/kubernetes-deep-links-urls/) |
+| [Operate](#operate) | Shell, debug containers (`Shift-d`), edit, scale, drain, port forwarding, Helm, restore (opt-in) | [Debug Containers](Debug-Containers) · [YAML &amp; apply](https://k9w.dev/kubernetes-yaml-server-side-apply/) · [Helm](https://k9w.dev/helm-releases-web-ui/) · [Bulk](https://k9w.dev/kubernetes-bulk-actions/) |
+| [Overview](#overview) | What needs attention, nodes, events, Pulses, diagnostic | [Keybindings](Keybindings) · [Live usage](https://k9w.dev/kubernetes-live-resource-usage/) |
 | [Right-sizing](#rightsizing) | Sizing report (workloads, volumes, nodes, projection), XLSX/CSV export | [Configuration](Configuration) |
-| [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) |
+| [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) · [Multi-cluster guide](https://k9w.dev/kubernetes-multi-cluster-web-ui/) |
 | [Access control](#access) | Users, groups, roles per cluster and namespace | [Users, Roles and Access](Users-Roles-and-Access) |
 | [Sign-in](#sign-in) | TOTP, passkeys, recovery codes, step-up, personal profile & activity | [Security](Security) |
-| [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and Telegram chat | [AI Assistant](AI-Assistant) |
+| [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and Telegram chat | [AI Assistant](AI-Assistant) · [AI guide](https://k9w.dev/kubernetes-ai-assistant/) |
 | [Telegram alerts](#alerts) | Per-cluster alerts and a read-only group assistant | [Admin Console](Admin-Console) |
 | [Admin console](#admin) | Eight sections for accounts, clusters, alerts and settings | [Admin Console](Admin-Console) |
 | [Audit and backup](#audit) | Audit log, usage & security statistics, encrypted backups | [Backup and Restore](Backup-and-Restore) |
-| [Look and feel](#look) | k9s keys, command bar, 45 themes, right-click menu | [Keybindings](Keybindings) |
+| [Look and feel](#look) | k9s keys, command bar, 45 themes, right-click menu | [Keybindings](Keybindings) · [Command bar](https://k9w.dev/kubernetes-command-bar-aliases/) · [Drill down](https://k9w.dev/kubernetes-drill-down-navigation/) · [45 themes](https://k9w.dev/kubernetes-web-ui-themes/) |
 | [Deploy](#deploy) | Helm chart, local mode, signed images | [Installation](Installation) |
 
 <a name="browse"></a>
@@ -32,12 +32,12 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 ## <img src="images/icon-terminal.svg" alt="" width="22"> Browse like k9s
 
 - **Any resource**, custom resources included, with live watches and a virtualised table.
-- **Filter and sort:** <kbd>/</kbd> takes text or a regular expression (`!` inverts), `/-l app=web` a label selector, `/-f` a fuzzy name.
-- **Drill down** from deployment to pods, containers and logs, with breadcrumbs and links you can share. <kbd>Shift</kbd>+<kbd>j</kbd> jumps to the owner.
-- **XRay** (<kbd>Shift</kbd>+<kbd>x</kbd>, `:xray`): tree of a workload, pod or Service. Rooted at a pod, its controller owner chain (`Deployment ← ReplicaSet ← Pod`, `CronJob ← Job ← Pod`, `StatefulSet`, `DaemonSet`) sits above it with the cursor focused on the pod. Each pod shows its `Node` (openable when node reads are permitted, otherwise by name only), matching `Service` objects in the same namespace, init, regular and ephemeral containers with `RESTARTS`, `IMAGE` and failure/termination reasons with exit codes, and referenced ServiceAccounts, ConfigMaps, Secrets and PVCs. Healthy workloads, Services and Nodes stay in normal text, passive references and completed items are dim, and amber or red appears only when something is degraded, pending or failing.
+- **Filter and sort:** <kbd>/</kbd> takes text or a regular expression (`!` inverts), `/-l app=web` a label selector, `/-f` a fuzzy name ([filter guide](https://k9w.dev/kubernetes-regex-filter/)).
+- **Drill down** from deployment to pods, containers and logs, with breadcrumbs and [links you can share](https://k9w.dev/kubernetes-deep-links-urls/) ([drill-down guide](https://k9w.dev/kubernetes-drill-down-navigation/)). <kbd>Shift</kbd>+<kbd>j</kbd> jumps to the owner.
+- **XRay** (<kbd>Shift</kbd>+<kbd>x</kbd>, `:xray`; [guide](https://k9w.dev/kubernetes-xray-dependency-tree/)): tree of a workload, pod or Service. Rooted at a pod, its controller owner chain (`Deployment ← ReplicaSet ← Pod`, `CronJob ← Job ← Pod`, `StatefulSet`, `DaemonSet`) sits above it with the cursor focused on the pod. Each pod shows its `Node` (openable when node reads are permitted, otherwise by name only), matching `Service` objects in the same namespace, init, regular and ephemeral containers with `RESTARTS`, `IMAGE` and failure/termination reasons with exit codes, and referenced ServiceAccounts, ConfigMaps, Secrets and PVCs. Healthy workloads, Services and Nodes stay in normal text, passive references and completed items are dim, and amber or red appears only when something is degraded, pending or failing.
 - **Object change history** (<kbd>Shift</kbd>+<kbd>h</kbd>): tracks how objects of k9w's own cluster changed — time, author (the k9w account, or `outside k9w` with the field manager) and YAML diff — across Deployments, StatefulSets, DaemonSets, CronJobs, Jobs, ConfigMaps, Secrets, Services, Ingresses, HPAs, PVCs, NetworkPolicies, ServiceAccounts, Roles and Bindings (30 days and 50 versions per object by default, sealed in `k9w-history-0`…`7`). <kbd>r</kbd> restores an earlier version through the normal write checks. **Secret history is off by default**: it requires both `history.secrets=true` and **Record Secret history** in Admin > Security; values are never stored (only key names and a keyed hash per key), and Secrets cannot be restored.
 - **Logs** of one container, or of all pods of a workload or Service (up to 20 containers).
-- **Describe and YAML**, CPU and memory columns (needs metrics-server), and `:can-i` to check rights.
+- **Describe and YAML**, [CPU and memory columns](https://k9w.dev/kubernetes-live-resource-usage/) (needs metrics-server), and `:can-i` to check rights.
 - **Bookmarks:** <kbd>Shift</kbd>+<kbd>b</kbd> keeps a list view under a name, `:bm` opens it again.
 
 <table>
@@ -58,12 +58,12 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 ## <img src="images/icon-server.svg" alt="" width="22"> Operate
 
 - **Shell** in a container (`--feature-exec`).
-- **Debug containers** (`Shift-d`, `--feature-debug`, then per-cluster Debug and Node debug switches in Admin > Clusters > Edit > Debug; needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods. See [Debug Containers](Debug-Containers).
-- **Writes** (`--read-only=false`): edit YAML in a vim editor, delete, scale, restart, set image, rollout undo, trigger or suspend CronJobs. A concurrent change is never overwritten.
+- **Debug containers** (`Shift-d`, `--feature-debug`, then per-cluster Debug and Node debug switches in Admin > Clusters > Edit > Debug; needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods. See [Debug Containers](Debug-Containers) and [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/).
+- **Writes** (`--read-only=false`): [edit YAML in a vim editor](https://k9w.dev/kubernetes-yaml-server-side-apply/), delete, scale, restart, set image, rollout undo, trigger or suspend CronJobs. A concurrent change is never overwritten.
 - **Nodes:** cordon, uncordon and drain through the Eviction API, so PodDisruptionBudgets hold.
-- **Bulk actions:** mark rows with <kbd>Space</kbd>, then act on all of them.
+- **Bulk actions** ([guide](https://k9w.dev/kubernetes-bulk-actions/)): mark rows with <kbd>Space</kbd>, then act on all of them.
 - **Port forwarding** (`--feature-port-forward`): HTTP and WebSocket in the browser, raw TCP through `k9w port-forward`.
-- **Helm releases** (`:helm`): list, history, notes and manifest. Values need the reveal flag; rollback and uninstall need writes.
+- **Helm releases** (`:helm`; [guide](https://k9w.dev/helm-releases-web-ui/)): list, history, notes and manifest. Values need the reveal flag; rollback and uninstall need writes.
 
 <table>
 <tr>
@@ -248,9 +248,9 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 ## <img src="images/icon-eye.svg" alt="" width="22"> Look and feel
 
 - **k9s keys:** <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> drills down, <kbd>Esc</kbd> goes back, <kbd>?</kbd> shows the keys of the view.
-- **Command bar** (<kbd>:</kbd>) with completion, and namespace shortcuts on <kbd>0</kbd> to <kbd>9</kbd>.
+- **Command bar** (<kbd>:</kbd>; [guide](https://k9w.dev/kubernetes-command-bar-aliases/)) with completion, and namespace shortcuts on <kbd>0</kbd> to <kbd>9</kbd>.
 - **Right-click a row** for a menu of its actions with their keys.
-- **45 themes** (`:theme`), starting with a balanced-contrast `k9s` dark skin and including **Teleport** and **Teleport Light**.
+- **45 themes** (`:theme`; [guide](https://k9w.dev/kubernetes-web-ui-themes/)), starting with a balanced-contrast `k9s` dark skin and including **Teleport** and **Teleport Light**.
 - **Settings follow your account**, such as theme, line wrap and pane sizes.
 - **Built-in guide** (`:guide`) that shows only what your role and the server's features allow.
 

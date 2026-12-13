@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubernetes Bulk Actions: Scale, Restart, Delete | k9w</title>
+<meta name="description" content="Mark Kubernetes resources with Space, Ctrl-a, or Shift-click in k9w to delete, kill, scale, restart, cordon, or uncordon safely with per-object audit.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/kubernetes-bulk-actions/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Kubernetes Bulk Actions: Scale, Restart, Delete | k9w">
+<meta property="og:description" content="Mark Kubernetes resources with Space, Ctrl-a, or Shift-click in k9w to delete, kill, scale, restart, cordon, or uncordon safely with per-object audit.">
+<meta property="og:url" content="https://k9w.dev/kubernetes-bulk-actions/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w bulk delete and scale confirmation dialog for marked Kubernetes objects">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kubernetes Bulk Actions: Scale, Restart, Delete | k9w">
+<meta name="twitter:description" content="Mark Kubernetes resources with Space, Ctrl-a, or Shift-click in k9w to delete, kill, scale, restart, cordon, or uncordon safely with per-object audit.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w bulk delete and scale confirmation dialog for marked Kubernetes objects">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Features",
+      "item": "https://k9w.dev/#features"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Bulk actions",
+      "item": "https://k9w.dev/kubernetes-bulk-actions/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/kubernetes-bulk-actions/",
+  "description": "Self-hosted Kubernetes web UI with multi-row selection (Space, Ctrl-Space, Ctrl-a, Shift-click) for bulk delete, kill, scale, restart, cordon, and uncordon with typed count confirmation and per-object RBAC and audit.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.6.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "screenshot": [
+    "https://k9w.dev/img/delete.webp",
+    "https://k9w.dev/img/scale.webp"
+  ],
+  "featureList": [
+    "Multi-row marking with Space, Ctrl-Space, Ctrl-a, Ctrl-click, and Shift-click",
+    "Bulk delete (Ctrl-d), kill (Ctrl-k), scale (s), restart (r), and node cordon/uncordon (c/u)",
+    "Typed count confirmation and hidden-row summary before acting",
+    "Sequential per-object execution with 2FA step-up, RBAC, and individual audit lines",
+    "Stoppable mid-run (<Stop> / Esc) keeping failed rows marked for retry"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How does k9w execute bulk actions on the backend?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "There is no blind bulk API endpoint. k9w sends one normal write request per marked object sequentially. Every object passes CSRF, --read-only=false, 15-minute 2FA step-up, protected-namespace checks, and your impersonated Kubernetes RBAC, and writes its own audit log entry."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What happens if an active filter hides some of my marked rows?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Marks stay active while you filter or sort, and the bulk confirmation dialog explicitly reports the total marked count, the breakdown by namespace, and how many marked rows are currently hidden by your filter so nothing is acted on by surprise. Ctrl-a marks only the rows currently shown."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which actions do NOT run in bulk when rows are marked?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Edit (e), Describe (d), YAML (y), and Logs (l) continue to open only the cursor row. Node drain (Shift-r), Set image (i), and CronJob trigger/suspend (t/s) act on single objects only and display a notice while rows are marked."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link active">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/" aria-current="page">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+        </div>
+      </div>
+      <a href="../#security">Security</a>
+      <a href="../#compare">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#features">Features</a></li>
+        <li aria-current="page">Bulk actions</li>
+      </ol>
+    </nav>
+    <h1>Bulk actions with count confirmation and per-object audit</h1>
+    <p class="lede">Mark rows with <kbd>Space</kbd>, <kbd>Ctrl-Space</kbd>, <kbd>Ctrl-a</kbd>, or <kbd>Shift-click</kbd>, then delete, kill, scale, restart, cordon, or uncordon them together. You type the object count, and every item is checked and audited individually.</p>
+    <div class="cta">
+      <a class="btn solid" href="../#install">Install k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Keybindings#marking-rows-and-bulk-actions"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Feature guides">
+    <nav class="feature-menu" aria-label="All features">
+      <p class="feature-menu-title">Features</p>
+      <ul>
+        <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+        <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+        <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+        <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+        <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+        <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+        <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+        <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+        <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+        <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+        <li><a href="../kubernetes-bulk-actions/" aria-current="page">Bulk actions</a></li>
+        <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+        <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Feature pagination (top)">
+      <a class="pager-btn pager-prev" href="../kubernetes-xray-dependency-tree/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> XRay</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-regex-filter/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">Regular expression filter <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+
+    <section class="block">
+      <div class="head2">
+        <h2>Mark rows cleanly across filters and sorts</h2>
+        <p>The view title always displays how many rows are marked. Marks persist across sorting and filtering, and disappear automatically when an object is deleted or you leave the list.</p>
+      </div>
+      <figure class="shot"><img src="../img/delete.webp" width="1920" height="1140" alt="k9w delete confirmation dialog requiring typed verification before removing pods"></figure>
+      <div class="points">
+        <article><h3>Keyboard &amp; mouse selection</h3><p><kbd>Space</kbd> marks a row, <kbd>Ctrl-Space</kbd> (or <kbd>Shift-click</kbd>) marks a range, <kbd>Ctrl-a</kbd> marks all visible rows, and <kbd>Ctrl-\</kbd> clears marks.</p></article>
+        <article><h3>Count &amp; namespace summary</h3><p>The dialog lists every target, counts per namespace, and warns if an active filter is hiding any marked rows before you confirm.</p></article>
+        <article><h3>Live per-row progress</h3><p>Succeeded rows unmark immediately; refused rows stay marked with their error so you can inspect or stop anytime with <strong>Stop</strong> or <kbd>Esc</kbd>.</p></article>
+      </div>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Supported bulk operations</h2>
+        <p>When at least one row is marked, the write shortcuts below act on all marked objects instead of only the cursor row.</p>
+      </div>
+      <figure class="shot"><img src="../img/scale.webp" width="1920" height="1140" loading="lazy" alt="k9w scale dialog adjusting replica counts for Kubernetes workloads"></figure>
+      <div class="table-scroll" style="margin-top:2rem">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Key</th>
+              <th scope="col">Resource</th>
+              <th scope="col">Bulk behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><kbd>Ctrl-d</kbd></th>
+              <td>Any resource list</td>
+              <td>Delete all marked objects (Background, Foreground, or Orphan propagation; always type count)</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>Ctrl-k</kbd></th>
+              <td>Pods</td>
+              <td>Force delete with grace period 0 (always type count)</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>s</kbd></th>
+              <td>Scalable workloads</td>
+              <td>Scale all marked Deployments, StatefulSets, ReplicaSets, or scalable CRDs to one replica count</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>r</kbd></th>
+              <td>Deployments, StatefulSets, DaemonSets</td>
+              <td>Trigger rollout restarts across all marked workloads</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>c</kbd> / <kbd>u</kbd></th>
+              <td>Nodes</td>
+              <td>Cordon / uncordon all marked nodes</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Safety guardrails, RBAC, and audit logging</h2>
+        <p>Bulk actions reuse the exact same per-object server gates as single-row writes—there is no unguarded batch API.</p>
+      </div>
+      <div class="two-col">
+        <div class="panel-box accent">
+          <h3>Typed count confirmations</h3>
+          <ul>
+            <li><strong>Destructive ops:</strong> Delete and Kill always require typing the exact number of marked objects.</li>
+            <li><strong>High-impact ops:</strong> Scale, Restart, Cordon, and Uncordon require typing the count whenever more than 5 objects are marked, or any target sits in <code>kube-*</code>, <code>openshift-*</code>, or a protected namespace.</li>
+          </ul>
+        </div>
+        <div class="panel-box">
+          <h3>Sequential gates &amp; audit</h3>
+          <ul>
+            <li><strong>Requires writes + 2FA:</strong> needs <code>--read-only=false</code>, 15-minute 2FA step-up outside dev mode, and your impersonated Kubernetes RBAC per object.</li>
+            <li><strong>Per-object audit:</strong> each item emits its own audit entry. An RBAC refusal on one row logs <code>denied</code> and continues; an expired 2FA or ended session stops the run.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">Single-object actions—node drain (<kbd>Shift-r</kbd>), set image (<kbd>i</kbd>), and CronJob trigger/suspend (<kbd>t</kbd>/<kbd>s</kbd>)—stay single-object only and explain so while rows are marked. See <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#write-actions">docs/security.md</a>.</p>
+    </section>
+
+    <section class="block line" id="faq">
+      <div class="wrap narrow" style="width:100%">
+        <h2 class="center">Frequently asked questions</h2>
+        <details><summary>How does k9w execute bulk actions on the backend?</summary><p>There is no blind bulk API endpoint. k9w sends one normal write request per marked object sequentially. Every object passes CSRF, <code>--read-only=false</code>, 15-minute 2FA step-up, protected-namespace checks, and your impersonated Kubernetes RBAC, and writes its own audit log entry.</p></details>
+        <details><summary>What happens if an active filter hides some of my marked rows?</summary><p>Marks stay active while you filter or sort, and the bulk confirmation dialog explicitly reports the total marked count, the breakdown by namespace, and how many marked rows are currently hidden by your filter so nothing is acted on by surprise. <kbd>Ctrl-a</kbd> marks only the rows currently shown.</p></details>
+        <details><summary>Which actions do NOT run in bulk when rows are marked?</summary><p>Edit (<kbd>e</kbd>), Describe (<kbd>d</kbd>), YAML (<kbd>y</kbd>), and Logs (<kbd>l</kbd>) continue to open only the cursor row. Node drain (<kbd>Shift-r</kbd>), Set image (<kbd>i</kbd>), and CronJob trigger/suspend (<kbd>t</kbd>/<kbd>s</kbd>) act on single objects only and display a notice while rows are marked.</p></details>
+      </div>
+    </section>
+
+    <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../kubernetes-xray-dependency-tree/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> XRay</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-regex-filter/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">Regular expression filter <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+  </div>
+</div>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h3>Product</h3><a href="../#tour">Tour</a><a href="../#features">All features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../kubernetes-ai-assistant/">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h3>Compare</h3><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

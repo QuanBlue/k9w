@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read-Only Kubernetes AI Assistant &amp; Proposals | k9w</title>
+<meta name="description" content="Troubleshoot failing Kubernetes workloads with k9w's opt-in read-only AI assistant: uses your RBAC, masks Secrets, and proposes YAML diffs you confirm.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/kubernetes-ai-assistant/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Read-Only Kubernetes AI Assistant &amp; Proposals | k9w">
+<meta property="og:description" content="Troubleshoot failing Kubernetes workloads with k9w's opt-in read-only AI assistant: uses your RBAC, masks Secrets, and proposes YAML diffs you confirm.">
+<meta property="og:url" content="https://k9w.dev/kubernetes-ai-assistant/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w read-only Kubernetes AI assistant investigating a pod crash loop and proposing a YAML diff">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Read-Only Kubernetes AI Assistant &amp; Proposals | k9w">
+<meta name="twitter:description" content="Troubleshoot failing Kubernetes workloads with k9w's opt-in read-only AI assistant: uses your RBAC, masks Secrets, and proposes YAML diffs you confirm.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w read-only Kubernetes AI assistant investigating a pod crash loop and proposing a YAML diff">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Features",
+      "item": "https://k9w.dev/#features"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Ask what is wrong",
+      "item": "https://k9w.dev/kubernetes-ai-assistant/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/kubernetes-ai-assistant/",
+  "description": "Optional, read-only Kubernetes AI assistant inside k9w (a / :ai): inspects resources, logs, events, and Helm history with your RBAC, supports Anthropic, OpenAI, and Ollama/vLLM, and proposes YAML fixes confirmed with 2FA.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.6.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "screenshot": [
+    "https://k9w.dev/img/ai.webp"
+  ],
+  "featureList": [
+    "Read-only Kubernetes client refusing non-GET requests and disabling shell/debug access",
+    "Supports Anthropic, OpenAI, and OpenAI-compatible servers (Ollama, vLLM, LM Studio, LiteLLM)",
+    "User-confirmed proposal cards with server-verified YAML diffs and 2FA step-up",
+    "Scoped @ resource mentions, quote selection, and encrypted per-user conversations",
+    "Per-cluster model policies and optional read-only Telegram/Mattermost-compatible chat"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Can the k9w AI assistant modify my cluster or open a shell?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Its Kubernetes client rejects every request other than GET, and it has no access to exec, debug containers, or port forwarding. When it suggests a fix, k9w builds a proposal card from the live object with a YAML diff; nothing changes unless --read-only=false is set and you explicitly confirm with y plus 2FA step-up."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does the AI assistant send cluster data to external providers?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, when turned on, the cluster objects, events, logs, and metrics it reads for you are sent to the model provider configured by your admin. Secret values are masked and credential-like strings are redacted on a best-effort basis. For sensitive clusters, configure an internal OpenAI-compatible server such as Ollama or vLLM."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which models and user controls are supported?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "k9w supports Anthropic, OpenAI, and OpenAI-compatible endpoints (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM). Admins control allowedGroups (default k9w:editor and k9w:super-admin), per-user and per-group request/token limits, per-cluster model policies, and whether users may store personal API keys (:aikeys)."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link active">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/" aria-current="page">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+        </div>
+      </div>
+      <a href="../#security">Security</a>
+      <a href="../#compare">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#features">Features</a></li>
+        <li aria-current="page">Ask what is wrong</li>
+      </ol>
+    </nav>
+    <h1>Read-only Kubernetes AI assistant with confirmed proposals</h1>
+    <p class="lede">Off by default. Turn it on, press <kbd>a</kbd> beside any list or log view (or <code>:ai</code> full screen), and ask what is wrong. It reads objects, events, logs, usage, and Helm history with your own RBAC and proposes YAML diffs you confirm or reject.</p>
+    <div class="cta">
+      <a class="btn solid" href="../#install">Install k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/AI-Assistant"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Feature guides">
+    <nav class="feature-menu" aria-label="All features">
+      <p class="feature-menu-title">Features</p>
+      <ul>
+        <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+        <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+        <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+        <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+        <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+        <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+        <li><a href="../kubernetes-ai-assistant/" aria-current="page">Ask what is wrong</a></li>
+        <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+        <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+        <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+        <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+        <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+        <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Feature pagination (top)">
+      <a class="pager-btn pager-prev" href="../kubernetes-multi-cluster-web-ui/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Several clusters</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-web-ui-themes/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">45 themes <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+
+    <section class="block">
+      <div class="head2">
+        <h2>Investigates with your permissions, never writes</h2>
+        <p>Press <kbd>a</kbd> to dock the assistant panel beside your current view (or <kbd>!</kbd> then <kbd>a</kbd> from Cluster diagnostic). Every tool call runs under your impersonated RBAC identity.</p>
+      </div>
+      <figure class="shot"><img src="../img/ai.webp" width="1920" height="1140" alt="k9w AI assistant panel explaining a crash-looping pod and presenting a YAML diff proposal with Confirm and Reject"></figure>
+      <div class="points">
+        <article><h3>GET-only cluster client</h3><p>Refuses every Kubernetes API call that is not a <code>GET</code> and cannot open shells, debug containers, or fetch external URLs.</p></article>
+        <article><h3>Confirmed proposal cards</h3><p>Fixes arrive as server-built cards showing live target, YAML diff, and impact. Press <kbd>y</kbd> to apply (with 2FA step-up) or <kbd>n</kbd> to reject; cards expire in 10 minutes.</p></article>
+        <article><h3>BYO or local provider</h3><p>Connect Anthropic, OpenAI, or OpenAI-compatible endpoints such as Ollama, vLLM, LM Studio, or LiteLLM with shared or personal (<code>:aikeys</code>) keys.</p></article>
+      </div>
+      <p class="callout"><strong>Data privacy notice:</strong> when enabled, cluster data you can read goes to the model provider configured by your admin. Secret values are masked and credential-like text is redacted best effort. Host Ollama or vLLM locally for sensitive workloads. Tested only against scripted model servers.</p>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Keyboard shortcuts and chat integrations</h2>
+        <p>Use <kbd>@</kbd> to mention up to 5 resources, select transcript text and press <kbd>q</kbd> to quote it, or switch between the side panel and full screen with <kbd>z</kbd>.</p>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Key / command</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><kbd>a</kbd> / <code>:ai</code></th>
+              <td>Toggle docked panel / open full-screen view (<kbd>z</kbd> switches between them)</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>m</kbd> / <kbd>Shift-Tab</kbd></th>
+              <td>Open model picker / cycle models</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>@</kbd> / <kbd>q</kbd></th>
+              <td>Mention a Kubernetes resource / quote selected transcript text</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>y</kbd> / <kbd>n</kbd> / <kbd>f</kbd></th>
+              <td>Confirm proposal, reject proposal, or force Server-Side Apply on a field conflict</td>
+            </tr>
+            <tr>
+              <th scope="row"><kbd>Ctrl-c</kbd> / <kbd>Ctrl-l</kbd></th>
+              <td>Stop current answer / start a new conversation</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>/help</code> <code>/history</code> <code>/compact</code> <code>/ns</code> <code>/export</code></th>
+              <td>Slash commands inside the assistant input</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">When chat alerts are enabled, teams can also ask read-only questions in Telegram groups or Mattermost-compatible channels (under a scoped viewer role without Secrets), or unlock a 30-minute TOTP-verified DM session.</p>
+    </section>
+
+    <section class="block line">
+      <div class="head2">
+        <h2>Flags, limits, and security policy</h2>
+        <p>Administrators configure providers, budgets, and per-cluster model policies in <strong>Admin &gt; AI</strong> and <strong>Admin &gt; Clusters</strong>.</p>
+      </div>
+      <div class="two-col">
+        <div class="panel-box accent">
+          <h3>Server-side refusal policy</h3>
+          <ul>
+            <li><strong>No privilege escalation or vuln hunting:</strong> layered system prompts, input guards, read guards, and proposal policies block RBAC objects, admission webhooks, privileged/<code>hostPath</code> pods, and cluster-wide Secret hunting (<code>blocked by policy</code>).</li>
+            <li><strong>Per-cluster policy:</strong> super-admins set <code>all</code>, <code>selected</code> models, or <code>off</code> per cluster (failing closed on store errors).</li>
+          </ul>
+        </div>
+        <div class="panel-box">
+          <h3>Quotas &amp; encrypted storage</h3>
+          <ul>
+            <li><strong>Budgets:</strong> defaults to 20 requests/min and 2,000,000 tokens/day per user (configurable globally, per group, or per user; at most 25 tool calls per turn).</li>
+            <li><strong>Encrypted history:</strong> up to 10 conversations per user, AES-256-GCM sealed per owner and deleted after 7 days of inactivity.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="code code-single">
+        <div>
+<pre><code><span class="c"># Enable in Helm, then configure providers in Admin &gt; AI</span>
+helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
+  --set ai.enabled=true
+
+<span class="c"># Or test locally in dev mode with a provider config file</span>
+./bin/k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml</code></pre>
+          <p>See provider examples and chat assistant setup in <a href="https://github.com/QuanBlue/k9w/wiki/AI-Assistant">Wiki: AI Assistant</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#ai-assistant">docs/security.md</a>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block line" id="faq">
+      <div class="wrap narrow" style="width:100%">
+        <h2 class="center">Frequently asked questions</h2>
+        <details><summary>Can the k9w AI assistant modify my cluster or open a shell?</summary><p>No. Its Kubernetes client rejects every request other than <code>GET</code>, and it has no access to exec, debug containers, or port forwarding. When it suggests a fix, k9w builds a proposal card from the live object with a YAML diff; nothing changes unless <code>--read-only=false</code> is set and you explicitly confirm with <kbd>y</kbd> plus 2FA step-up.</p></details>
+        <details><summary>Does the AI assistant send cluster data to external providers?</summary><p>Yes, when turned on, the cluster objects, events, logs, and metrics it reads for you are sent to the model provider configured by your admin. Secret values are masked and credential-like strings are redacted on a best-effort basis. For sensitive clusters, configure an internal OpenAI-compatible server such as Ollama or vLLM.</p></details>
+        <details><summary>Which models and user controls are supported?</summary><p>k9w supports Anthropic, OpenAI, and OpenAI-compatible endpoints (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM). Admins control <code>allowedGroups</code> (default <code>k9w:editor</code> and <code>k9w:super-admin</code>), per-user and per-group request/token limits, per-cluster model policies, and whether users may store personal API keys (<code>:aikeys</code>).</p></details>
+      </div>
+    </section>
+
+    <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../kubernetes-multi-cluster-web-ui/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> Several clusters</span>
+      </a>
+      <a class="pager-btn pager-next" href="../kubernetes-web-ui-themes/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name">45 themes <span aria-hidden="true">→</span></span>
+      </a>
+    </nav>
+  </div>
+</div>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h3>Product</h3><a href="../#tour">Tour</a><a href="../#features">All features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../kubernetes-ai-assistant/">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h3>Compare</h3><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

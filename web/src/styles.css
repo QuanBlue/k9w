@@ -5806,6 +5806,36 @@ mark.fh {
 .ce-rbac-acts .btn {
   margin-top: 0;
 }
+/* Edit cluster > Debug tab switch-first layout (matches AlertsSwitchSection). */
+.cdbg-wrap {
+  flex: none;
+}
+.cdbg-list {
+  overflow: visible;
+}
+.cdbg-wrap .set-group:first-child {
+  margin-top: 4px;
+}
+.cdbg-fieldset {
+  display: contents;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.cdbg-wrap .set-row {
+  grid-template-columns: 2ch minmax(0, 1.35fr) minmax(24ch, 1fr);
+}
+.cdbg-wrap .set-bool:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.cdbg-ns-edit .k-cmb {
+  width: 100%;
+}
+.cdbg-ns-edit .k-cmb > .set-input {
+  width: 100%;
+  box-sizing: border-box;
+}
 /* Edit cluster > Debug tab readiness test results. */
 .cdbg-test {
   margin-top: 8px;

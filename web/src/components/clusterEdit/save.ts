@@ -110,10 +110,12 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
         }
       }
     } else if (id === "debug") {
-      const p = debugNamespaceProblem(ctx.dbg.debugNodeNS());
-      if (p) {
-        ctx.dbg.setDebugErr(`Node debug namespace: ${p}`);
-        markInvalid("debug");
+      if (ctx.dbg.debugEnabled() && ctx.dbg.debugNodeEnabled()) {
+        const p = debugNamespaceProblem(ctx.dbg.debugNodeNS());
+        if (p) {
+          ctx.dbg.setDebugErr(`Node debug namespace: ${p}`);
+          markInvalid("debug");
+        }
       }
     } else if (id !== "rightsizing" && id !== "ai" && id !== "rbac") {
       const msg = ctx.extraTab(id)?.validate?.();
@@ -342,10 +344,16 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       }
     } else if (id === "debug") {
       if (ctx.props.onSaveDebug) {
+        const visibleNS = ctx.dbg.debugEnabled() && ctx.dbg.debugNodeEnabled();
+        const rawNS = ctx.dbg.debugNodeNS().trim() || "default";
+        const nodeNamespace =
+          visibleNS || !debugNamespaceProblem(rawNS)
+            ? rawNS
+            : ctx.dbg.debugInit().nodeNamespace || "default";
         const res = await ctx.props.onSaveDebug({
           enabled: ctx.dbg.debugEnabled(),
           nodeEnabled: ctx.dbg.debugNodeEnabled(),
-          nodeNamespace: ctx.dbg.debugNodeNS().trim() || "default",
+          nodeNamespace,
         });
         if (res.error) {
           ctx.dbg.setDebugErr(res.error);

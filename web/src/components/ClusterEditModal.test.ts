@@ -1424,21 +1424,42 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     });
     await flush();
 
+    const dbgBtn = (root: any, id: string) => findAll(root, "button").find((b) => b.props.id === id);
+
     expect(textOf(m.root)).toContain("feature-debug");
     m.btn("Open Admin")!.props.onClick();
     expect(onOpenSetting).toHaveBeenCalledWith("feature-debug");
 
-    // The node debug namespace is a picker over the cluster's namespaces.
+    // Off state: only Debug containers switch is shown; node debug, namespace picker, and Test are hidden.
+    expect(dbgBtn(m.root, "cdbg-enabled")!.props["aria-checked"]).toBe(false);
+    expect(dbgBtn(m.root, "cdbg-node-enabled")).toBeUndefined();
+    expect(findAll(m.root, "combobox")).toHaveLength(0);
+    expect(dbgBtn(m.root, "cdbg-test")).toBeUndefined();
+
+    // Turn Debug containers on -> Node debug switch and Test appear, while namespace picker stays hidden.
+    dbgBtn(m.root, "cdbg-enabled")!.props.onClick();
+    expect(dbgBtn(m.root, "cdbg-enabled")!.props["aria-checked"]).toBe(true);
+    expect(dbgBtn(m.root, "cdbg-node-enabled")!.props["aria-checked"]).toBe(false);
+    expect(dbgBtn(m.root, "cdbg-test")).toBeDefined();
+    expect(findAll(m.root, "combobox")).toHaveLength(0);
+
+    // Clicking Test while Node debug is off checks readiness using the stored namespace ("default").
+    await dbgBtn(m.root, "cdbg-test")!.props.onClick();
+    expect(onTestDebug).toHaveBeenCalledWith("default");
+    onTestDebug.mockClear();
+
+    // Turn Node debug on -> namespace picker appears over the cluster's namespaces.
+    dbgBtn(m.root, "cdbg-node-enabled")!.props.onClick();
+    expect(dbgBtn(m.root, "cdbg-node-enabled")!.props["aria-checked"]).toBe(true);
+    expect(findAll(m.root, "combobox")).toHaveLength(1);
     expect(combos.findLast((c) => c.id === "cdbg-node-ns")!.options).toEqual(["default", "dev", "prod"]);
 
-    // Edit switches and test invalid namespace blocking Save and Test
-    m.byId("cdbg-enabled")!.props.onChange({ currentTarget: { checked: true } });
-    m.byId("cdbg-node-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    // Test invalid namespace blocking Save and Test
     combos.findLast((c) => c.id === "cdbg-node-ns")!.onInput("Bad_NS");
     expect(textOf(m.tabs()[3]!)).toContain("*");
 
     // Test with invalid namespace shows validation error and does not call API
-    const testBtn = findAll(m.root, "button").find((b) => b.props.id === "cdbg-test")!;
+    const testBtn = dbgBtn(m.root, "cdbg-test")!;
     await testBtn.props.onClick();
     expect(onTestDebug).not.toHaveBeenCalled();
     expect(textOf(m.root)).toContain("lowercase");
@@ -1471,11 +1492,12 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     // Switch back to Debug, Discard resets edits, then edit and Save succeeds
     m.tabs()[3]!.props.onClick();
     m.btn("Discard")!.props.onClick();
-    expect(m.byId("cdbg-enabled")!.props.checked).toBe(false);
-    expect(combos.findLast((c) => c.id === "cdbg-node-ns")!.value).toBe("default");
+    expect(dbgBtn(m.root, "cdbg-enabled")!.props["aria-checked"]).toBe(false);
+    expect(dbgBtn(m.root, "cdbg-node-enabled")).toBeUndefined();
+    expect(dbgBtn(m.root, "cdbg-test")).toBeUndefined();
 
-    m.byId("cdbg-enabled")!.props.onChange({ currentTarget: { checked: true } });
-    m.byId("cdbg-node-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    dbgBtn(m.root, "cdbg-enabled")!.props.onClick();
+    dbgBtn(m.root, "cdbg-node-enabled")!.props.onClick();
     combos.findLast((c) => c.id === "cdbg-node-ns")!.onInput("ops-debug");
     await m.btn("Save")!.props.onClick();
     expect(onSaveDebug).toHaveBeenCalledWith({ enabled: true, nodeEnabled: true, nodeNamespace: "ops-debug" });
@@ -1509,10 +1531,11 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     });
     await flush();
     expect(textOf(ca.root)).toContain("Only members of k9w:super-admin can change per-cluster debug switches");
-    expect(ca.byId("cdbg-enabled")!.props.disabled).toBe(true);
-    expect(ca.byId("cdbg-node-enabled")!.props.disabled).toBe(true);
+    expect(dbgBtn(ca.root, "cdbg-enabled")!.props.disabled).toBe(true);
+    expect(dbgBtn(ca.root, "cdbg-node-enabled")!.props.disabled).toBe(true);
+    expect(findAll(ca.root, "combobox")).toHaveLength(0);
     expect(findAll(ca.root, "fieldset").some((f) => f.props.disabled === true)).toBe(true);
-    const caTestBtn = findAll(ca.root, "button").find((b) => b.props.id === "cdbg-test")!;
+    const caTestBtn = dbgBtn(ca.root, "cdbg-test")!;
     expect(caTestBtn.props.disabled).toBe(false);
     await caTestBtn.props.onClick();
     expect(caTest).toHaveBeenCalledWith("default");

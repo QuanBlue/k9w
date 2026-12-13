@@ -2,7 +2,6 @@
 // node debug namespace, and read-only readiness Test (ADR 0027).
 
 import { For, Show, type JSX } from "solid-js";
-import { Check } from "../Check";
 import { Combobox } from "../Select";
 import type { ClusterEditStore } from "./store";
 
@@ -12,8 +11,21 @@ function checkIcon(status: "ok" | "fail" | "warn"): string {
   return "✗";
 }
 
+function srcBadgeClass(src: string | undefined): string {
+  if (src === "web") return "set-src set-src-web";
+  if (src === "deployment") return "set-src set-src-flag";
+  return "set-src";
+}
+
+function srcBadgeLabel(src: string | undefined): string {
+  if (src === "web") return "web";
+  if (src === "deployment") return "deployment";
+  return "default";
+}
+
 export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
   const view = () => props.store.debugView();
+  const init = () => props.store.debugInit();
 
   const sourceNote = () => {
     const src = view()?.source;
@@ -21,6 +33,10 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
     if (src === "deployment") return "from deployment values (--debug-clusters / Helm)";
     return "built-in defaults (debug off, node debug off, namespace default)";
   };
+
+  const enabledDirty = () => props.store.debugLoaded() && props.store.debugEnabled() !== init().enabled;
+  const nodeDirty = () => props.store.debugLoaded() && props.store.debugNodeEnabled() !== init().nodeEnabled;
+  const nsDirty = () => props.store.debugLoaded() && props.store.debugNodeNS().trim() !== init().nodeNamespace;
 
   return (
     <div class="auth-form cl-form" data-cluster-debug-tab="">
@@ -71,54 +87,146 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
         </Show>
         <div class="cl-hint">Source: {sourceNote()}.</div>
 
-        <div class="cl-grid">
-          <fieldset class="cl-conn" disabled={!props.store.debugCanEdit()}>
-            <span class="cl-label">Debug containers</span>
-            <div class="cl-ctl">
-              <Check
-                id="cdbg-enabled"
-                class="check"
-                checked={props.store.debugEnabled()}
-                disabled={!props.store.debugCanEdit()}
-                onChange={(v) => props.store.onDebugEnabledChange(v)}
-              >
-                <span class="acct-group">Enable debug containers (ephemeral + copy pod) on this cluster</span>
-              </Check>
-              <div class="cl-hint">Effective when feature-exec, global feature-debug, and this switch are all on.</div>
-            </div>
+        <div class="set-wrap cdbg-wrap">
+          <div class="set-list cdbg-list" role="group" aria-label="Debug settings">
+            <section class="set-group" aria-label="Debug">
+              <h3 class="set-group-title">DEBUG</h3>
+              <fieldset class="cdbg-fieldset" disabled={!props.store.debugCanEdit()}>
+                <div
+                  id="cdbg-row-enabled"
+                  class="set-row"
+                  classList={{ "set-dirty": enabledDirty() }}
+                >
+                  <span class="set-mark" aria-hidden="true" />
+                  <div class="set-id">
+                    <div class="set-head">
+                      <span class="set-key">Debug containers</span>
+                      <span class={srcBadgeClass(view()?.source)} data-debug-source>
+                        {srcBadgeLabel(view()?.source)}
+                      </span>
+                      <Show when={enabledDirty()}>
+                        <span class="set-edited">● edited</span>
+                      </Show>
+                    </div>
+                    <div class="set-sub">
+                      <span class="set-help">
+                        {props.store.debugEnabled()
+                          ? "Allow ephemeral and copy-pod debug containers on this cluster (requires feature-exec and global feature-debug)."
+                          : "Debug containers are off for this cluster. Turn on to enable pod debug, node debug, and readiness checks."}
+                      </span>
+                      <Show when={enabledDirty()}>
+                        <span class="set-meta">
+                          <span class="set-was">was {init().enabled ? "on" : "off"}</span>
+                        </span>
+                      </Show>
+                    </div>
+                  </div>
+                  <span class="set-edit">
+                    <button
+                      id="cdbg-enabled"
+                      type="button"
+                      role="checkbox"
+                      aria-checked={props.store.debugEnabled()}
+                      aria-label="Debug containers"
+                      disabled={!props.store.debugCanEdit()}
+                      class={`set-bool ${props.store.debugEnabled() ? "set-bool-on" : "set-bool-off"}`}
+                      onClick={() => props.store.onDebugEnabledChange(!props.store.debugEnabled())}
+                    >
+                      {props.store.debugEnabled() ? "[x] on" : "[ ] off"}
+                    </button>
+                  </span>
+                </div>
 
-            <span class="cl-label">Node debug</span>
-            <div class="cl-ctl">
-              <Check
-                id="cdbg-node-enabled"
-                class="check"
-                checked={props.store.debugNodeEnabled()}
-                disabled={!props.store.debugCanEdit() || !props.store.debugEnabled()}
-                onChange={(v) => props.store.onDebugNodeEnabledChange(v)}
-              >
-                <span class="acct-group">Enable node debug pods (hostPID + /host) on this cluster</span>
-              </Check>
-              <div class="cl-hint">Requires Debug containers on for this cluster and administrator or cluster-admin access on this cluster.</div>
-            </div>
+                <Show when={props.store.debugEnabled()}>
+                  <div
+                    id="cdbg-row-node"
+                    class="set-row set-row-child"
+                    classList={{ "set-dirty": nodeDirty() }}
+                  >
+                    <span class="set-mark" aria-hidden="true" />
+                    <div class="set-id">
+                      <div class="set-head">
+                        <span class="set-key">Node debug</span>
+                        <Show when={nodeDirty()}>
+                          <span class="set-edited">● edited</span>
+                        </Show>
+                      </div>
+                      <div class="set-sub">
+                        <span class="set-help">
+                          Enable node debug pods (hostPID + /host) for administrator or cluster-admin users on this cluster.
+                        </span>
+                        <Show when={nodeDirty()}>
+                          <span class="set-meta">
+                            <span class="set-was">was {init().nodeEnabled ? "on" : "off"}</span>
+                          </span>
+                        </Show>
+                      </div>
+                    </div>
+                    <span class="set-edit">
+                      <button
+                        id="cdbg-node-enabled"
+                        type="button"
+                        role="checkbox"
+                        aria-checked={props.store.debugNodeEnabled()}
+                        aria-label="Node debug"
+                        disabled={!props.store.debugCanEdit()}
+                        class={`set-bool ${props.store.debugNodeEnabled() ? "set-bool-on" : "set-bool-off"}`}
+                        onClick={() => props.store.onDebugNodeEnabledChange(!props.store.debugNodeEnabled())}
+                      >
+                        {props.store.debugNodeEnabled() ? "[x] on" : "[ ] off"}
+                      </button>
+                    </span>
+                  </div>
 
-            <label for="cdbg-node-ns">Node debug namespace</label>
-            <div class="cl-ctl">
-              <Combobox
-                id="cdbg-node-ns"
-                caret
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck={false}
-                placeholder="default"
-                disabled={!props.store.debugCanEdit()}
-                options={props.store.debugSpaces()}
-                value={props.store.debugNodeNS()}
-                onInput={(v) => props.store.onDebugNodeNSInput(v)}
-                onPick={(v) => props.store.onDebugNodeNSInput(v)}
-              />
-              <div class="cl-hint">Namespace where node debug pods are created (default: default). Must exist, not be protected in k9w, and allow privileged pods.</div>
-            </div>
-          </fieldset>
+                  <Show when={props.store.debugNodeEnabled()}>
+                    <div
+                      id="cdbg-row-ns"
+                      class="set-row set-row-child set-row-child-2"
+                      classList={{ "set-dirty": nsDirty() }}
+                    >
+                      <span class="set-mark" aria-hidden="true" />
+                      <div class="set-id">
+                        <div class="set-head">
+                          <label class="set-key" for="cdbg-node-ns">
+                            Node debug namespace
+                          </label>
+                          <Show when={nsDirty()}>
+                            <span class="set-edited">● edited</span>
+                          </Show>
+                        </div>
+                        <div class="set-sub">
+                          <span class="set-help">
+                            Namespace where node debug pods are created (default: default). Must exist, not be protected in k9w, and allow privileged pods.
+                          </span>
+                          <Show when={nsDirty()}>
+                            <span class="set-meta">
+                              <span class="set-was">was {init().nodeNamespace}</span>
+                            </span>
+                          </Show>
+                        </div>
+                      </div>
+                      <span class="set-edit cdbg-ns-edit">
+                        <Combobox
+                          id="cdbg-node-ns"
+                          class="set-input"
+                          caret
+                          autocomplete="off"
+                          autocapitalize="off"
+                          spellcheck={false}
+                          placeholder="default"
+                          disabled={!props.store.debugCanEdit()}
+                          options={props.store.debugSpaces()}
+                          value={props.store.debugNodeNS()}
+                          onInput={(v) => props.store.onDebugNodeNSInput(v)}
+                          onPick={(v) => props.store.onDebugNodeNSInput(v)}
+                        />
+                      </span>
+                    </div>
+                  </Show>
+                </Show>
+              </fieldset>
+            </section>
+          </div>
         </div>
 
         <Show when={props.store.debugErr()}>
@@ -127,20 +235,25 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
           </div>
         </Show>
 
-        <div class="ce-tab-acts">
-          <button
-            id="cdbg-test"
-            type="button"
-            class="btn btn-dim"
-            disabled={props.store.busy() || props.store.debugTesting()}
-            onClick={() => void props.store.runDebugTest()}
-          >
-            &lt;{props.store.debugTesting() ? "Testing…" : "Test"}&gt;
-          </button>
-          <span class="cl-hint">Read-only check (namespace, k9w protection, Pod Security labels, editor RBAC).</span>
-        </div>
+        <Show when={props.store.debugEnabled()}>
+          <div class="ce-tab-acts">
+            <button
+              id="cdbg-test"
+              type="button"
+              class="btn btn-dim"
+              disabled={props.store.busy() || props.store.debugTesting()}
+              onClick={() => void props.store.runDebugTest()}
+            >
+              &lt;{props.store.debugTesting() ? "Testing…" : "Test"}&gt;
+            </button>
+            <span class="cl-hint">
+              {props.store.debugNodeEnabled()
+                ? "Read-only check (namespace, k9w protection, Pod Security labels, editor RBAC)."
+                : "Read-only check (editor RBAC for pods/ephemeralcontainers)."}
+            </span>
+          </div>
 
-        <Show when={props.store.debugTest()}>
+          <Show when={props.store.debugTest()}>
           {(res) => (
             <div class="cdbg-test" role="status" data-debug-test-results="">
               <div class="cdbg-test-head" classList={{ "cdbg-ok": res().ok, "cdbg-fail": !res().ok }}>
@@ -193,6 +306,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
               </ul>
             </div>
           )}
+        </Show>
         </Show>
       </Show>
     </div>

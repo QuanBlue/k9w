@@ -694,7 +694,7 @@ export function createDebugSlice(
 
   async function runDebugTest(): Promise<void> {
     if (busy() || debugTesting() || !props.onTestDebug) return;
-    const ns = debugCanEdit() ? debugNodeNS().trim() : (debugView()?.nodeNamespace || "default");
+    const ns = debugCanEdit() && debugNodeEnabled() ? debugNodeNS().trim() : (debugView()?.nodeNamespace || "default");
     const prob = debugNamespaceProblem(ns);
     if (prob) {
       setDebugErr(`Node debug namespace: ${prob}`);
@@ -713,6 +713,7 @@ export function createDebugSlice(
 
   return {
     debugView,
+    debugInit,
     applyDebugView,
     debugLoaded,
     debugLoadErr,

@@ -27,7 +27,7 @@ export function DurationField(props: {
   /** The Go duration the row shows (its edit, or the current value). */
   value: string;
   disabled: boolean;
-  describedBy: string;
+  describedBy?: string;
   invalid: boolean;
   onChange(goDuration: string): void;
   onFocus(): void;
@@ -115,7 +115,7 @@ export function MultiSelect(props: {
   required: readonly string[];
   disabled: boolean;
   open: boolean;
-  describedBy: string;
+  describedBy?: string;
   onToggle(option: string): void;
   onOpen(): void;
   /** Closed with the keyboard or by leaving it. */
@@ -288,7 +288,7 @@ export function ChoiceField(props: {
   value: string;
   disabled: boolean;
   open: boolean;
-  describedBy: string;
+  describedBy?: string;
   invalid: boolean;
   onPick(option: string): void;
   onOpen(): void;

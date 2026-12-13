@@ -18,8 +18,7 @@ import type { StreamHandle } from "../ws/client";
 import { armShell, disabledReason, takeDebug, takeShell, type DebugLaunch } from "../writes";
 import { useEnv, wireNs } from "./env";
 
-/** Same as k9s: bash when the image has it, sh otherwise. */
-export const SHELL_COMMAND = ["/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"];
+import { buildShellCommand } from "../term/shellCommand";
 
 type Phase = "disabled" | "resolving" | "pick" | "confirm" | "loading" | "starting" | "running" | "stepup" | "ended";
 
@@ -153,6 +152,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
     const t = term!;
     t.fit();
     const dbg = debugSpec();
+    const writeOut = (b: Uint8Array) => (term?.write ? term.write(b) : term?.term.write(b));
     if (isDebug() && dbg) {
       setStatusLines([]);
       setReadyTarget(null);
@@ -161,17 +161,28 @@ export function ShellView(props: { route: Route }): JSX.Element {
       t.term.options.disableStdin = true;
       handle = env.ws.openStream(
         { ...dbg, cols: t.term.cols, rows: t.term.rows },
-        { onFrame, onData: (b) => term?.term.write(b), onReconnect: () => null },
+        { onFrame, onData: writeOut, onReconnect: () => null },
       );
       return;
     }
     setPhase("running");
     t.term.options.disableStdin = false;
     handle = env.ws.openStream(
-      { op: "exec", ns: ns(), pod: pod(), container: container(), command: SHELL_COMMAND, cols: t.term.cols, rows: t.term.rows },
-      { onFrame, onData: (b) => term?.term.write(b), onReconnect: () => null },
+      { op: "exec", ns: ns(), pod: pod(), container: container(), command: buildShellCommand(pod()), cols: t.term.cols, rows: t.term.rows },
+      { onFrame, onData: writeOut, onReconnect: () => null },
     );
     t.term.focus();
+  }
+
+  function suggestTargetKey(): string {
+    const user = env.me.username ?? "";
+    const cluster = env.me.clusterId ?? "";
+    const dbg = debugSpec();
+    if (isDebug() && dbg) {
+      if (dbg.mode === "node") return `${user}:${cluster}:debug:node:${dbg.node ?? pod()}`;
+      return `${user}:${cluster}:debug:${dbg.mode}:${ns()}/${pod()}:${dbg.target ?? ""}`;
+    }
+    return `${user}:${cluster}:exec:${ns()}/${pod()}:${container()}`;
   }
 
   async function begin() {
@@ -184,14 +195,21 @@ export function ShellView(props: { route: Route }): JSX.Element {
       return isDebug() ? endDebug(msg, "err") : ended(msg);
     }
     if (!alive) return;
-    term = mod.createTerm(host);
+    const context = isDebug() && debugSpec()?.mode === "node" ? "node" : "container";
+    term = mod.createTerm(host, {
+      context,
+      targetKey: suggestTargetKey(),
+      sendData: (d) => handle?.sendData(d),
+    });
     const t = term.term;
     // The exit chord never reaches the container (keydown, keypress and keyup).
     t.attachCustomKeyEventHandler((e) => {
-      if (keyName(e) !== SHELL_EXIT) return true;
-      e.preventDefault();
-      if (e.type === "keydown") leave();
-      return false;
+      if (keyName(e) === SHELL_EXIT) {
+        e.preventDefault();
+        if (e.type === "keydown") leave();
+        return false;
+      }
+      return term?.handleKey?.(e) ?? true;
     });
     t.onData((d) => handle?.sendData(d));
     t.onBinary((d) => handle?.sendData(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff)));

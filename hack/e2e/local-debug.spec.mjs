@@ -462,7 +462,7 @@ test("unlisted image refused; dialog explains options; sysadmin hidden and refus
   await expect(dialog()).toBeVisible();
   await expectOptions(dialog().locator("#dbg-profile"), ["general", "baseline", "restricted", "netadmin", "sysadmin"]);
   await choose(dialog().locator("#dbg-profile"), "sysadmin");
-  await expect(dialog().locator(".confirm-warn")).toContainText(/privileged/i);
+  await expect(dialog().locator(".confirm-warn:not(.dbg-problem)")).toContainText(/privileged/i);
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
   await putSettings(page, { "debug-sysadmin-profile": "false" });
@@ -482,9 +482,17 @@ test("admin node debug sees /host/etc/os-release and deletes pod on exit", async
   await dialog().getByRole("button", { name: "<OK>" }).click();
 
   await expect(page.locator("[data-shell-banner]")).toContainText("<<K9w-Debug>>", { timeout: 60_000 });
-  await waitTerm(page, PROMPT, 30_000);
+  await waitTerm(page, new RegExp(`@${nodeName}:.*#\\s*$`, "m"), 30_000);
 
   await page.locator(".term-host").click();
+  // Node debug ghost suggestion: chroot /host
+  await page.keyboard.type("chroot /h");
+  const ghost = page.locator(".term-ghost");
+  await expect(ghost).toBeVisible();
+  await expect(ghost).toHaveText("ost");
+  await page.keyboard.press("Tab");
+  await expect(ghost).toBeHidden();
+  await page.keyboard.press("Control+u");
   await page.keyboard.type("cat /host/etc/os-release\r");
   await waitTerm(page, /PRETTY_NAME=|ID=/, 20_000);
 
@@ -519,7 +527,7 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await dialog().getByRole("button", { name: "<OK>" }).click();
 
   await expect(page.locator("[data-shell-banner]")).toContainText(`Pod: ${DBG_NS}/${TARGET_POD}`, { timeout: 60_000 });
-  await waitTerm(page, PROMPT, 30_000);
+  await waitTerm(page, new RegExp(`@${TARGET_POD}:.*#\\s*$`, "m"), 30_000);
   await page.locator(".term-host").click();
   await page.keyboard.type("echo ok-ephemeral-e2e\r");
   await waitTerm(page, /ok-ephemeral-e2e/, 20_000);
@@ -545,12 +553,12 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await expect(dialog().locator("#dbg-strip-labels")).toBeChecked();
   // Unchecking Strip labels displays the ReplicaSet/Service adoption warning; re-check before launching.
   await dialog().locator("#dbg-strip-labels").uncheck();
-  await expect(dialog().locator(".confirm-warn")).toContainText(/ReplicaSet|Service/);
+  await expect(dialog().locator(".confirm-warn:not(.dbg-problem)")).toContainText(/ReplicaSet|Service/);
   await dialog().locator("#dbg-strip-labels").check();
   await dialog().getByRole("button", { name: "<OK>" }).click();
 
   await expect(page.locator("[data-shell-banner]")).toContainText(`${TARGET_POD}-debug-`, { timeout: 60_000 });
-  await waitTerm(page, PROMPT, 30_000);
+  await waitTerm(page, new RegExp(`@${TARGET_POD}:.*#\\s*$`, "m"), 30_000);
 
   // Verify the copy pod exists in Kubernetes with k9w labels while the session is active.
   const activeCopies = debugPods(DBG_NS, "copy");

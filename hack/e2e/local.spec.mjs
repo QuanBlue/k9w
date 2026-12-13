@@ -309,7 +309,29 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await shot(page, "stepup");
   await page.fill("#stepup-code", await nextTotp(admin.secret));
   await expect(dialog).toHaveCount(0);
-  await waitTerm(page, /[#$]\s*$/m);
+  await waitTerm(page, new RegExp(`@${pod}:.*#\\s*$`, "m"));
+  // Ghost suggestion: prefix shows .term-ghost, Tab accepts without moving focus out of terminal.
+  await page.keyboard.type("ls -");
+  const ghost = page.locator(".term-ghost");
+  await expect(ghost).toBeVisible();
+  await expect(ghost).toHaveText("la");
+  await page.keyboard.press("Tab");
+  await expect(ghost).toBeHidden();
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await waitTerm(page, /total\s+\d+/);
+  // Esc dismisses an active ghost suggestion; ArrowRight accepts it.
+  await page.keyboard.type("df -");
+  await expect(ghost).toHaveText("h");
+  await page.keyboard.press("Escape");
+  await expect(ghost).toBeHidden();
+  await page.keyboard.press("Control+u");
+  await page.keyboard.type("df -");
+  await expect(ghost).toHaveText("h");
+  await page.keyboard.press("ArrowRight");
+  await expect(ghost).toBeHidden();
+  await page.keyboard.press("Enter");
+  await waitTerm(page, /Filesystem/);
   await page.keyboard.type("echo admin-$((20+22))");
   await page.keyboard.press("Enter");
   await waitTerm(page, /^admin-42$/m);

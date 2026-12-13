@@ -1819,6 +1819,20 @@ p.confirm-warn .btn,
   background: var(--term-bg);
   color: var(--term-fg);
 }
+.term-host .xterm .term-ghost {
+  position: absolute;
+  pointer-events: none;
+  white-space: pre;
+  overflow: hidden;
+  color: var(--dim);
+  z-index: 6;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+.term-host.ended .term-ghost {
+  display: none !important;
+}
 
 /* ---- Pickers / dialogs ---- */
 .picker {

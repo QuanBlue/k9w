@@ -434,6 +434,7 @@ export const freeGroups = (f: FForm, groups: readonly string[]): string[] => gro
 // ---- cursor rows (j/k) ----
 
 export type Cursor =
+  | { kind: "enabled"; id: string }
   | { kind: "provider"; p: number; id: string }
   | { kind: "model"; p: number; m: number; id: string }
   | { kind: "groups"; id: string }
@@ -443,8 +444,9 @@ export type Cursor =
   | { kind: "row"; rows: RowsKind; i: number; id: string };
 
 /** The rows j/k move over, top to bottom, with the DOM id of each. */
-export function cursorRows(f: FForm): Cursor[] {
-  const out: Cursor[] = [];
+export function cursorRows(f: FForm, enabled = true): Cursor[] {
+  const out: Cursor[] = [{ kind: "enabled", id: "aia-row-enabled" }];
+  if (!enabled) return out;
   f.providers.forEach((p, i) => {
     out.push({ kind: "provider", p: i, id: `aia-row-p${i}` });
     p.models.forEach((_, j) => out.push({ kind: "model", p: i, m: j, id: `aia-row-p${i}m${j}` }));

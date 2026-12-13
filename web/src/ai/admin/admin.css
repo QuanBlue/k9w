@@ -4,6 +4,12 @@
 .aia {
   padding-bottom: 12px;
 }
+.aia-switch-sec {
+  margin-top: 8px;
+}
+.aia-switch-sec .set-group-title {
+  margin-bottom: 4px;
+}
 .aia-status {
   margin-top: 8px;
 }

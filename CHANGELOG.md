@@ -7,10 +7,31 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
+### Added
+
+- **Many alert channels per cluster (`PUT /api/admin/clusters/{id}/alerts/channels`):** a cluster can send its alerts to several channels at once, each Telegram or Mattermost-compatible, with its own name, on/off switch, bot token, link code and test button (Admin > Clusters > Edit > Alerts > Channels, `<Add channel>`). Alerts fan out to every enabled, linked channel with per-channel retry; link codes are scoped to the bot that issued them; a disabled channel never answers. Existing single-channel settings migrate on first use (alerts store schema 3, see docs/deploy.md "Rolling back").
+- **Admin > AI on/off switch:** the assistant can be turned on and off from Admin > AI; `<Add provider>` saves the switch first when it is still pending.
+- **Shell suggestions:** pod, debug and node shells show a faint fish-style suggestion from the commands typed in that shell and a built-in list (kubectl with the admin kubeconfig, crictl, systemctl, journalctl and the static manifests on a node; kubectl, DNS and network checks in a container); Tab or Right takes it. Shells get a colored Ubuntu-style prompt, kept after `chroot /host`.
+- **Debug dialog:** fixed height, namespace picker, help text inside each dropdown choice, keyboard hints, and an end card when the session closes; the node debug tip explains `chroot /host` and the admin kubeconfig for kubectl on a control-plane node.
+- **InfoTip (ⓘ):** option help in Admin, Cluster Edit, Alerts, Debug dialog and Profile moved behind one shared hover/focus tip; a tip opened by focus never costs an extra Esc, and fields focused by a button (Add channel, Replace token) keep it closed.
+- **Site:** 12 feature guide pages; feature and comparison pages share a side menu, pager, nav dropdowns and breadcrumb lists; comparison tables read top to bottom with the k9w column highlighted; colored command blocks with comments; slim scrollbar; mobile menu. `hack/site-check.py` runs before the site is published.
+- **E2E:** `E2E_BROWSER` runs any mode in Firefox or WebKit.
+
 ### Changed
 
 - **Helm Mattermost-compatible keys renamed (`alerts.mattermostCompatible`, `networkPolicy.mattermostCompatible`):** renamed `alerts.mattermost` to `alerts.mattermostCompatible` and `networkPolicy.mattermost` to `networkPolicy.mattermostCompatible` so the Helm values clearly describe Mattermost API v4–compatible chat servers and bot gateways. The v0.5.0/v0.6.0 keys `alerts.mattermost` and `networkPolicy.mattermost` remain supported as deprecated aliases with identical rendered manifests and a deprecation hint in `NOTES.txt`; setting both the old and new key for the same setting fails with a clear error naming both keys.
 - **Helm `values.yaml` comments:** shortened guidance comments so `values.yaml` is faster to scan while keeping every key, default, range, and security/restart caveat, with full explanations and examples in `docs/deploy.md`.
+- **Cluster Alerts tab:** one ALERTS switch first; channels, rules, limits, the group assistant and the delivery log appear only when alerts are on.
+- **Cluster Edit > Debug tab:** switch first, like Alerts.
+- **Terminal colors:** brighter blue on dark themes, checked by a contrast test.
+
+### Fixed
+
+- **Alerts:** a disabled channel no longer answers; `forget` and thread cleanup are scoped to the channel; Mattermost-compatible workers are keyed by API URL, WebSocket URL and token.
+- **Admin:** duplicate key hints, self-referential messages and an early error in admin pages; the provider id shows its rule only when the input is invalid; the Anthropic base URL placeholder shows the URL.
+- **Shell:** the ghost suggestion no longer flickers while the typed text matches it.
 
 ## [0.6.0] - 2026-12-12
 
@@ -1686,7 +1707,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/QuanBlue/k9w/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/QuanBlue/k9w/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/QuanBlue/k9w/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/QuanBlue/k9w/compare/v0.4.1...v0.4.2

@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,18 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.7.0 (2026-12-13)
+
+- **Many alert channels per cluster**: each cluster can alert several Telegram and Mattermost-compatible channels at once, each with its own name, switch, bot token, link code and test (Admin > Clusters > Edit > Alerts > Channels). See [Chat Alerts Setup](Chat-Alerts-Setup).
+- **Shells**: faint command suggestions you take with Tab (your history plus kubectl, crictl, systemctl and journalctl on nodes), a colored prompt kept after `chroot /host`, and a node tip for kubectl with the admin kubeconfig.
+- **Debug dialog and admin UI**: help inside dropdown choices, one shared ⓘ tip for option help, an on/off switch in Admin > AI.
+- **Helm**: shorter `values.yaml`; `alerts.mattermostCompatible` and `networkPolicy.mattermostCompatible` replace the old `mattermost` keys, which still work as deprecated aliases.
+- **Site**: feature guide pages, comparison pages with the same navigation, top-to-bottom comparison tables and colored command blocks.
+
+Upgrading: see [Installation](Installation) (alerts store schema 3: back up before upgrading).
+
+Full release notes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md).
 
 ## v0.6.0 (2026-12-12)
 

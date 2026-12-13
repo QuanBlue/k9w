@@ -181,9 +181,12 @@ describe("export dialog", () => {
 
   it("shows a strength hint", () => {
     const root = mount(ExportDialog, { onClose() {} });
-    expect(textOf(root)).toContain("at least 16 characters");
+    const hint = () => findAll(root, "p").find((n) => n.props.class === "bk-strength")!;
+    expect(textOf(hint())).toContain("at least 16 characters");
+    expect(hint().props["data-level"]).toBeUndefined();
     byId(root, "bk-pass").props.onInput({ currentTarget: { value: "aaaaaaaaaaaaaaaaaaaa" } });
-    expect(textOf(root)).toContain("weak");
+    expect(textOf(hint())).toContain("weak");
+    expect(hint().props["data-level"]).toBe(1);
   });
 
   it("closes on Esc and on a click outside, not on a click inside", () => {

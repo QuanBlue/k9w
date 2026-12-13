@@ -37,7 +37,7 @@
   margin: 4px 0 8px;
   padding: 4px 1ch;
   border: 1px solid var(--border);
-  color: var(--dim);
+  color: var(--text);
 }
 .bk-origin p {
   margin: 2px 0;

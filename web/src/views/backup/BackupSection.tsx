@@ -49,7 +49,7 @@ import {
   type Summary,
 } from "./api";
 import { createBucketModel, restorable } from "./bucket";
-import { BucketRestoreDialog, bucketSections, focusSoon, IdentityDialog } from "./BucketPanel";
+import { BucketRestoreDialog, bucketSections, fitBackupMessage, focusSoon, IdentityDialog } from "./BucketPanel";
 import "./backup.css";
 
 export { partsText };
@@ -383,7 +383,7 @@ export default function BackupSection(): JSX.Element {
                   <p>Testing the storage…</p>
                 </Show>
                 <Show when={"error" in ts() ? (ts() as { error: string }).error : undefined}>
-                  {(e) => <Banner level="err">{e()}</Banner>}
+                  {(e) => <Banner level="err">{fitBackupMessage(e())}</Banner>}
                 </Show>
                 <Show when={"result" in ts() ? (ts() as { result: StorageTestResult }).result : undefined}>
                   {(r) => (
@@ -558,7 +558,7 @@ export default function BackupSection(): JSX.Element {
 function StrengthHint(props: { value: string }): JSX.Element {
   const s = () => strength(props.value);
   return (
-    <p class="bk-strength" data-level={s().level} aria-live="polite">
+    <p class="bk-strength" data-level={props.value.length > 0 ? s().level : undefined} aria-live="polite">
       strength: {s().text}
     </p>
   );

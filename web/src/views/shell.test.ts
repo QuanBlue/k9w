@@ -596,4 +596,36 @@ describe("ShellView full coverage", () => {
     tRed.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("shows the node debug tip explaining why node tools are missing once debugReady arrives for node mode only", async () => {
+    const debugFeatures = {
+      enabled: true,
+      node: true,
+      images: [{ image: "busybox:1.36", description: "basic shell tools" }],
+      profiles: ["general" as const],
+    };
+    const tNode = setup("/ns/_/nodes/node-1/debug", {
+      debugFeatures,
+      debugSpec: { op: "debug", mode: "node", node: "node-1", image: "busybox:1.36", profile: "general" },
+    });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(findAll(tNode.root, "div").some((d) => d.props["data-shell-tip"] === "node")).toBe(false);
+
+    tNode.cbs().onFrame({ id: "1", t: "debugReady", ns: "default", pod: "k9w-debug-node", container: "debugger" });
+    const tip = findAll(tNode.root, "div").find((d) => d.props["data-shell-tip"] === "node")!;
+    expect(tip).toBeDefined();
+    expect(textOf(tip).replace(/\s+/g, " ").trim()).toBe(
+      "This shell runs in the debug image, not on the node: the node's filesystem is at /host. Run chroot /host to use the node's own tools (systemctl, journalctl, crictl; kubectl only if the node has it). exit leaves the chroot.",
+    );
+    tNode.dispose();
+
+    const tPod = setup("/ns/default/pods/web-0/debug", {
+      debugFeatures,
+      debugSpec: { op: "debug", mode: "ephemeral", ns: "default", pod: "web-0", image: "busybox:1.36", profile: "general" },
+    });
+    await vi.advanceTimersByTimeAsync(20);
+    tPod.cbs().onFrame({ id: "1", t: "debugReady", ns: "default", pod: "web-0", container: "debugger-ab12c" });
+    expect(findAll(tPod.root, "div").some((d) => d.props["data-shell-tip"] === "node")).toBe(false);
+    tPod.dispose();
+  });
 });

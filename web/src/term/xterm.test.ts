@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearShellHistory } from "./suggest";
 
@@ -165,6 +167,66 @@ describe("termTheme", () => {
     expect(t.red).toBe("#aa0000");
     expect(t.brightRed).toBe("#ff5555");
     expect(t.brightWhite).toBe("var(--term-bright-white)");
+  });
+
+  it("ensures blue and brightBlue have readable WCAG contrast against background on every dark theme", () => {
+    const styles = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const themesCss = readFileSync(new URL("../themes.css", import.meta.url), "utf8");
+    const decls = (body: string) =>
+      [...body.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(--[\w-]+|color-scheme):\s*([^;]+);/g)].map(
+        (m) => [m[1]!, m[2]!.trim()] as const,
+      );
+    const lightDarkDark = (v: string) => {
+      const m = v.match(/^light-dark\((.*)\)$/);
+      if (!m) return v;
+      let d = 0;
+      for (let i = 0; i < m[1]!.length; i++) {
+        if (m[1]![i] === "(") d++;
+        else if (m[1]![i] === ")") d--;
+        else if (m[1]![i] === "," && d === 0) return m[1]!.slice(i + 1).trim();
+      }
+      return v;
+    };
+    const darkPalettes = new Map<string, Map<string, string>>();
+    const defStart = styles.indexOf(':root,\n[data-theme="k9s"],\n[data-theme="k9w-light"] {');
+    const defBody = styles.slice(defStart, styles.indexOf("\n}", defStart));
+    const k9sVars = new Map<string, string>();
+    for (const [k, v] of decls(defBody)) if (k !== "color-scheme") k9sVars.set(k, lightDarkDark(v));
+    darkPalettes.set("k9s", k9sVars);
+    for (const m of themesCss.matchAll(/\[data-theme="([\w-]+)"\] \{([^}]*)\}/g)) {
+      const d = decls(m[2]!);
+      if (d.find(([k]) => k === "color-scheme")?.[1] === "dark") {
+        darkPalettes.set(m[1]!, new Map(d.filter(([k]) => k !== "color-scheme")));
+      }
+    }
+    const resolveVar = (vars: Map<string, string>, name: string): string => {
+      const v = vars.get(name)!;
+      const ref = v.match(/^var\((--[\w-]+)\)$/);
+      return ref ? resolveVar(vars, ref[1]!) : v;
+    };
+    const lum = (hex: string) => {
+      const [r, g, b] = [0, 2, 4].map((i) => {
+        const s = parseInt(hex.slice(1 + i, 3 + i), 16) / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const contrast = (fg: string, bg: string) => {
+      const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+      return (hi! + 0.05) / (lo! + 0.05);
+    };
+
+    expect(darkPalettes.size).toBeGreaterThanOrEqual(30);
+    for (const [id, vars] of darkPalettes) {
+      colors["--term-bg"] = resolveVar(vars, "--term-bg");
+      colors["--term-blue"] = resolveVar(vars, "--term-blue");
+      colors["--term-bright-blue"] = resolveVar(vars, "--term-bright-blue");
+      const theme = termTheme();
+      expect(contrast(theme.blue!, theme.background!), `${id} blue`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(theme.brightBlue!, theme.background!), `${id} brightBlue`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(theme.blue!, theme.background!), `${id} blue readability`).toBeGreaterThanOrEqual(5.5);
+      expect(contrast(theme.brightBlue!, theme.background!), `${id} brightBlue readability`).toBeGreaterThanOrEqual(5.5);
+    }
   });
 });
 

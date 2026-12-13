@@ -87,7 +87,7 @@ describe("EditModal", () => {
     expect(rowsOf(root)[2]!.props.title).toBe("no key");
     expect(rowsOf(root)[0]!.props["aria-disabled"]).toBe(true);
     expect(rowsOf(root)[1]!.props["aria-disabled"]).toBeUndefined();
-    expect(textOf(root)).toContain("j/k move | enter run | key run | esc close");
+    expect(textOf(root)).toContain("j/k move | enter / key run | esc close");
     expect(findAll(root, "p").find((p) => p.props.role === "note")).toBeDefined();
     expect(textOf(root)).toContain("alice: read-only");
     modal.props.onCancel();

@@ -31,7 +31,7 @@
   border-left: 3px solid var(--info-label);
   border-radius: 3px;
   background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
-  color: var(--dim);
+  color: var(--text);
 }
 .st-empty {
   margin: 4px 0 8px;

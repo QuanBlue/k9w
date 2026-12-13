@@ -318,7 +318,22 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   await clEdit.locator('.ce-tabs [role="tab"]', { hasText: "Debug" }).click();
   await expect(clEdit.locator("#cdbg-enabled")).toBeVisible();
   await expect(clEdit.locator("#cdbg-enabled")).not.toBeChecked();
+  await expect(clEdit.locator("#cdbg-node-enabled")).toHaveCount(0);
+  await expect(clEdit.locator("#cdbg-node-ns")).toHaveCount(0);
+  await expect(clEdit.locator("#cdbg-test")).toHaveCount(0);
+
+  // Turn Debug containers on -> Node debug switch and Test become visible; namespace stays hidden until Node debug is on.
+  await clEdit.locator("#cdbg-enabled").click();
+  await expect(clEdit.locator("#cdbg-enabled")).toBeChecked();
+  await expect(clEdit.locator("#cdbg-node-enabled")).toBeVisible();
   await expect(clEdit.locator("#cdbg-node-enabled")).not.toBeChecked();
+  await expect(clEdit.locator("#cdbg-test")).toBeVisible();
+  await expect(clEdit.locator("#cdbg-node-ns")).toHaveCount(0);
+
+  // Turn Node debug on to verify PSA-restricted namespace detection, then turn Node debug back off.
+  await clEdit.locator("#cdbg-node-enabled").click();
+  await expect(clEdit.locator("#cdbg-node-enabled")).toBeChecked();
+  await expect(clEdit.locator("#cdbg-node-ns")).toBeVisible();
 
   // Test button detects PSA-restricted namespace and shows the kubectl label fix.
   await clEdit.locator("#cdbg-node-ns").fill(PSA_NS);
@@ -336,8 +351,11 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   await clEdit.locator("#cdbg-test").click();
   await expect(testResults.locator('[data-debug-check="pod_security"]')).toHaveAttribute("data-status", "ok", { timeout: 15_000 });
 
-  // Enable pod debug on default cluster while keeping node debug OFF, and Save.
-  await clEdit.locator("#cdbg-enabled").check();
+  // Turn Node debug back off so pod debug saves ON while node debug saves OFF.
+  await clEdit.locator("#cdbg-node-enabled").click();
+  await expect(clEdit.locator("#cdbg-node-enabled")).not.toBeChecked();
+  await expect(clEdit.locator("#cdbg-node-ns")).toHaveCount(0);
+  await expect(clEdit.locator("#cdbg-test")).toBeVisible();
   await clEdit.getByRole("button", { name: "<s> Save" }).click();
   await expect(clEdit).toHaveCount(0, { timeout: 15_000 });
 

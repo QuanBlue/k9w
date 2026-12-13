@@ -61,6 +61,13 @@ export function runText(r: BucketRun): string {
   return `${when(r.finished)}, ${who}: failed: ${r.error ?? "unknown error"}`;
 }
 
+/** Rewrites server notices that point to Admin > Backup when already shown on this page. */
+export function fitBackupMessage(msg: string): string {
+  return msg
+    .replace(/\bin Admin > Backup \(local mode\)/g, "in Object storage below (local mode)")
+    .replace(/\bin Admin > Backup\b/g, "in Object storage below");
+}
+
 /** What the page says about its own manual run. */
 export function RunNote(props: { run: RunView }): JSX.Element {
   const r = () => props.run;
@@ -72,7 +79,7 @@ export function RunNote(props: { run: RunView }): JSX.Element {
           case "starting":
             return <Banner level="info">Starting the backup…</Banner>;
           case "refused":
-            return <Banner level="err">The backup did not start: {v.message}</Banner>;
+            return <Banner level="err">The backup did not start: {fitBackupMessage(v.message)}</Banner>;
           case "waiting":
             return <Banner level="info">Backup queued: it waits for this server's backup slot, then uploads. The status below follows it.</Banner>;
           case "running":
@@ -82,7 +89,7 @@ export function RunNote(props: { run: RunView }): JSX.Element {
           case "lost":
             return <Banner level="warn">No result yet: the backup may still be waiting or uploading. The status below keeps updating.</Banner>;
           case "done":
-            return <Banner level={v.run.ok ? "info" : "err"}>{v.run.ok ? `Backup done: ${v.run.key ?? ""} (${sizeText(v.run.bytes ?? 0)}).` : `The backup failed: ${v.run.error ?? "unknown error"}`}</Banner>;
+            return <Banner level={v.run.ok ? "info" : "err"}>{v.run.ok ? `Backup done: ${v.run.key ?? ""} (${sizeText(v.run.bytes ?? 0)}).` : `The backup failed: ${fitBackupMessage(v.run.error ?? "unknown error")}`}</Banner>;
         }
       })()}
     </div>
@@ -224,14 +231,14 @@ export function bucketSections(opts: {
       before: (
         <>
           <Show when={m.error()}>
-            <Banner level="err">{m.error()}</Banner>
+            <Banner level="err">{fitBackupMessage(m.error())}</Banner>
           </Show>
           <Show when={!st && !m.error()}>
             <Banner level="info">Loading…</Banner>
           </Show>
           <Show when={st?.enabled && st.warning}>
             <Banner level="warn">
-              <span data-bucket-warning>{st!.warning}</span>
+              <span data-bucket-warning>{fitBackupMessage(st!.warning!)}</span>
             </Banner>
           </Show>
           <Show when={st?.enabled && m.run()}>{(r) => <RunNote run={r()} />}</Show>

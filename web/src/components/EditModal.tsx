@@ -73,8 +73,7 @@ export function EditModal(props: EditModalProps): JSX.Element {
         <Hints
           items={[
             ["j/k", "move"],
-            ["enter", "run"],
-            ["key", "run"],
+            ["enter / key", "run"],
             ["esc", "close"],
           ]}
         />

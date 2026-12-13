@@ -95,7 +95,7 @@ vi.mock("../../auth/stepup", () => ({
 
 import { ApiError } from "../../api";
 import BackupSection, { bucketShown, ConfirmRestoreDialog, PreviewDialog } from "./BackupSection";
-import { BucketRestoreDialog, bucketSections, IdentityDialog, relative, runText, shortKey } from "./BucketPanel";
+import { BucketRestoreDialog, bucketSections, fitBackupMessage, IdentityDialog, relative, runText, shortKey } from "./BucketPanel";
 import type { CustomSection } from "../SettingsView";
 import { bucketFailure, bucketURL, identityKeys, identityText, keyName, refusalText, runProgress, type BucketObject, type BucketPreviewAnswer, type BucketStatus } from "./api";
 import { BUSY_MS, createBucketModel, IDLE_MS, restorable } from "./bucket";
@@ -1114,5 +1114,17 @@ describe("the panel: web identity and a cluster's unlocked hint", () => {
     expect(textOf(byAttr(r2.root, "data-bucket-off")!)).toContain("c jumps to the settings and Helm values snippet below.");
     r2.dispose();
     off.dispose();
+  });
+
+  it("rewrites self-referential Admin > Backup notices inside Backup", async () => {
+    expect(fitBackupMessage("an access key set in Admin > Backup (local mode)")).toBe("an access key set in Object storage below (local mode)");
+    h.status = enabled({ warning: "set it again in Admin > Backup" });
+    const m = createBucketModel();
+    await m.load();
+    const r = renderSections({ m, now: Date.now(), onRestore() {}, onRun() {}, onRefresh() {} });
+    expect(textOf(r.root)).toContain("set it again in Object storage below");
+    expect(textOf(r.root)).not.toContain("Admin > Backup");
+    r.dispose();
+    m.dispose();
   });
 });

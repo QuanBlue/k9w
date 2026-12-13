@@ -129,8 +129,8 @@
   --term-bright-green: #a3be8c;
   --term-yellow: #ebcb8b;
   --term-bright-yellow: #ebcb8b;
-  --term-blue: #81a1c1;
-  --term-bright-blue: #81a1c1;
+  --term-blue: #8eb0d1; /* #81a1c1, brightened for dark prompts */
+  --term-bright-blue: #9fc0e0; /* #81a1c1, brightened for dark prompts */
   --term-magenta: #b690af; /* #b48ead, lifted for AA */
   --term-bright-magenta: #b690af; /* #b48ead, lifted for AA */
   --term-cyan: #88c0d0;
@@ -197,8 +197,8 @@
   --term-bright-green: #b8bb26;
   --term-yellow: #d79921;
   --term-bright-yellow: #fabd2f;
-  --term-blue: #59999c; /* #458588, lifted for AA */
-  --term-bright-blue: #83a598;
+  --term-blue: #6daeb0; /* #458588, lifted & brightened for dark prompts */
+  --term-bright-blue: #94b8aa; /* #83a598, brightened for dark prompts */
   --term-magenta: #c6759a; /* #b16286, lifted for AA */
   --term-bright-magenta: #d3869b;
   --term-cyan: #689d6a;
@@ -265,8 +265,8 @@
   --term-bright-green: #7b9299; /* #586e75, lifted for AA */
   --term-yellow: #b58900;
   --term-bright-yellow: #7b919a; /* #657b83, lifted for AA */
-  --term-blue: #3093da; /* #268bd2, lifted for AA */
-  --term-bright-blue: #839496;
+  --term-blue: #4ba5e6; /* #268bd2, brightened for dark prompts */
+  --term-bright-blue: #6db8ee; /* #839496, blue hue for dark prompts */
   --term-magenta: #f0539a; /* #d33682, lifted for AA */
   --term-bright-magenta: #8086db; /* #6c71c4, lifted for AA */
   --term-cyan: #2aa198;
@@ -538,7 +538,7 @@
   --term-yellow: #e5c07b;
   --term-bright-yellow: #d19a66;
   --term-blue: #61afef;
-  --term-bright-blue: #61afef;
+  --term-bright-blue: #78bdf4; /* #61afef, brightened for dark prompts */
   --term-magenta: #c678dd;
   --term-bright-magenta: #c678dd;
   --term-cyan: #56b6c2;
@@ -1150,8 +1150,8 @@
   --term-bright-green: #a6d189;
   --term-yellow: #e5c890;
   --term-bright-yellow: #e5c890;
-  --term-blue: #8caaee;
-  --term-bright-blue: #8caaee;
+  --term-blue: #9ab5f2; /* #8caaee, brightened for dark prompts */
+  --term-bright-blue: #abc3f7; /* #8caaee, brightened for dark prompts */
   --term-magenta: #ca9ee6;
   --term-bright-magenta: #ca9ee6;
   --term-cyan: #81c8be;
@@ -1286,8 +1286,8 @@
   --term-bright-green: #4789a5; /* #31748f, lifted for AA */
   --term-yellow: #f6c177;
   --term-bright-yellow: #f6c177;
-  --term-blue: #4789a5; /* #31748f, lifted for AA */
-  --term-bright-blue: #4789a5; /* #31748f, lifted for AA */
+  --term-blue: #5da3c2; /* #31748f, lifted & brightened for dark prompts */
+  --term-bright-blue: #74b8d6; /* #31748f, lifted & brightened for dark prompts */
   --term-magenta: #c4a7e7;
   --term-bright-magenta: #c4a7e7;
   --term-cyan: #9ccfd8;
@@ -1354,8 +1354,8 @@
   --term-bright-green: #4293b4; /* #3e8fb0, lifted for AA */
   --term-yellow: #f6c177;
   --term-bright-yellow: #f6c177;
-  --term-blue: #4293b4; /* #3e8fb0, lifted for AA */
-  --term-bright-blue: #4293b4; /* #3e8fb0, lifted for AA */
+  --term-blue: #5aa9ca; /* #3e8fb0, lifted & brightened for dark prompts */
+  --term-bright-blue: #72bedd; /* #3e8fb0, lifted & brightened for dark prompts */
   --term-magenta: #c4a7e7;
   --term-bright-magenta: #c4a7e7;
   --term-cyan: #9ccfd8;
@@ -1423,7 +1423,7 @@
   --term-yellow: #dbbc7f;
   --term-bright-yellow: #dbbc7f;
   --term-blue: #7fbbb3;
-  --term-bright-blue: #7fbbb3;
+  --term-bright-blue: #92ccc4; /* #7fbbb3, brightened for dark prompts */
   --term-magenta: #d699b6;
   --term-bright-magenta: #d699b6;
   --term-cyan: #83c092;
@@ -1491,7 +1491,7 @@
   --term-yellow: #e6c384;
   --term-bright-yellow: #e6c384;
   --term-blue: #7e9cd8;
-  --term-bright-blue: #7e9cd8;
+  --term-bright-blue: #92aee6; /* #7e9cd8, brightened for dark prompts */
   --term-magenta: #957fb8;
   --term-bright-magenta: #957fb8;
   --term-cyan: #7aa89f;
@@ -1763,7 +1763,7 @@
   --term-yellow: #ffcb6b;
   --term-bright-yellow: #ffcb6b;
   --term-blue: #82aaff;
-  --term-bright-blue: #82aaff;
+  --term-bright-blue: #9bbcff; /* #82aaff, brightened for dark prompts */
   --term-magenta: #c792ea;
   --term-bright-magenta: #c792ea;
   --term-cyan: #89ddff;
@@ -1831,7 +1831,7 @@
   --term-yellow: #e0af68;
   --term-bright-yellow: #e0af68;
   --term-blue: #7aa2f7;
-  --term-bright-blue: #7aa2f7;
+  --term-bright-blue: #91b5fa; /* #7aa2f7, brightened for dark prompts */
   --term-magenta: #bb9af7;
   --term-bright-magenta: #bb9af7;
   --term-cyan: #7dcfff;
@@ -2170,8 +2170,8 @@
   --term-bright-green: #3ad900;
   --term-yellow: #ffc600;
   --term-bright-yellow: #ffc600;
-  --term-blue: #2d9eff; /* #0088ff, lifted for AA */
-  --term-bright-blue: #2d9eff; /* #0088ff, lifted for AA */
+  --term-blue: #57b4ff; /* #0088ff, lifted & brightened for dark prompts */
+  --term-bright-blue: #7ac5ff; /* #0088ff, lifted & brightened for dark prompts */
   --term-magenta: #fb94ff;
   --term-bright-magenta: #fb94ff;
   --term-cyan: #80fcff;

@@ -14,7 +14,7 @@ export function ShortcutsModal(props: {
   onMount(() => closeBtn?.focus?.({ preventScroll: true }));
 
   return (
-    <Modal title={props.title} onCancel={props.onClose} class="dialog-keys" foot={<Hints items={[["?", "close"], ["esc", "close"]]} />}>
+    <Modal title={props.title} onCancel={props.onClose} class="dialog-keys" foot={<Hints items={[["?/esc", "close"]]} />}>
       <div
         class="al-keys-modal"
         data-keys-panel

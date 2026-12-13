@@ -176,22 +176,22 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `alerts.telegram.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Telegram bot tokens, mounted at `/etc/k9w/alerts/tokens/` (`--alerts-telegram-tokens-dir`). Excludes inline `clusters.<id>.token` (and legacy `token`/`tokens`) |
 | `alerts.telegram.pollTimeout` | `30s` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
 | `alerts.telegram.token` / `tokens` / `existingSecret` / `tokenKey` / `existingTokensSecret` | `""` / `{}` / `""` / `token` / `""` | Legacy Telegram token keys (deprecated; still supported for upgrades; migrate to `alerts.telegram.clusters.<id>` and `alerts.telegram.existingSecrets`) |
-| `alerts.mattermost.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): `apiUrl` (`https://…`), optional `wsUrl` (`wss://…`; empty derives from `apiUrl`), optional `channelId` (26 chars; empty = DM-only mode or link via code), optional `delivery` (`""`, `telegram`, `mattermost`, `both`; empty sends to every configured channel), plus `token` (moved to `<fullname>-alerts-mm-tokens`) or per-cluster `existingSecret` (+ optional `secretKey`). Non-secret fields go into ConfigMap `<fullname>-alerts-config` (`--alerts-config`, read-only in Admin > Clusters) |
-| `alerts.mattermost.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Mattermost-compatible bot tokens, mounted at `/etc/k9w/alerts/mm-tokens/` (`--alerts-mattermost-tokens-dir`). Excludes inline `clusters.<id>.token` |
-| `alerts.mattermost.requestsPerMinute` / `burst` / `postsPerMinute` | `60` / `10` / `20` | Per-bot-token REST request rate (`1`–`600`), burst (`1`–`100`), and new-post rate (`1`–`300`) limits for Mattermost-compatible servers/gateways |
-| `alerts.mattermost.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
+| `alerts.mattermostCompatible.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): `apiUrl` (`https://…`), optional `wsUrl` (`wss://…`; empty derives from `apiUrl`), optional `channelId` (26 chars; empty = DM-only mode or link via code), optional `delivery` (`""`, `telegram`, `mattermost`, `both`; empty sends to every configured channel), plus `token` (moved to `<fullname>-alerts-mm-tokens`) or per-cluster `existingSecret` (+ optional `secretKey`). Non-secret fields go into ConfigMap `<fullname>-alerts-config` (`--alerts-config`, read-only in Admin > Clusters). Deprecated alias `alerts.mattermost.*` still works for upgrades (cannot be combined with `alerts.mattermostCompatible.*`) |
+| `alerts.mattermostCompatible.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Mattermost-compatible bot tokens, mounted at `/etc/k9w/alerts/mm-tokens/` (`--alerts-mattermost-tokens-dir`). Excludes inline `clusters.<id>.token` |
+| `alerts.mattermostCompatible.requestsPerMinute` / `burst` / `postsPerMinute` | `60` / `10` / `20` | Per-bot-token REST request rate (`1`–`600`), burst (`1`–`100`), and new-post rate (`1`–`300`) limits for Mattermost-compatible servers/gateways |
+| `alerts.mattermostCompatible.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
 | `pulses.history` | `true` | Pulses history: k9w's own account may `list` pods, events, persistentvolumes, deployments, replicasets, statefulsets, daemonsets and jobs cluster-wide, to keep 24 h of Pulses counts; a person sees only what they may list. `false`: the view samples only while it is open |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
 | `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used with `alerts.enabled` or any `alerts.telegram` cluster/token source. `networkPolicy.strict` needs `to` |
-| `networkPolicy.mattermost.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is non-empty, or any `alerts.mattermost.clusters` / `existingSecrets` entry is set). `networkPolicy.strict` needs `to` |
+| `networkPolicy.mattermostCompatible.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is non-empty, or any `alerts.mattermostCompatible.clusters` / `existingSecrets` entry is set). `networkPolicy.strict` needs `to`. Deprecated alias `networkPolicy.mattermost.*` still works for upgrades (cannot be combined with `networkPolicy.mattermostCompatible.*`) |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
-| `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
-| `auth.sessionIdleTimeout` | `30m` | Go duration, never above the absolute timeout |
-| `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
-| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:super-admin]` | Group allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (with `k9w:super-admin` it also lists `k9w:admin` and `k9w:cluster-admin`, the groups impersonated for admin and cluster-admin rows). The old names `k9w:admin` and `k9w:app-admin` in values of an older release are migrated: `k9w:admin` is read as `k9w:super-admin`, `k9w:app-admin` is dropped. `system:*` and `kubeadm:*` are refused |
+| `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`); deployment-only (`helm upgrade`) |
+| `auth.sessionIdleTimeout` | `30m` | Go duration, never above the absolute timeout; live-editable in **Admin > Security** (Secret `k9w-settings`, no pod restart) |
+| `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours; live-editable in **Admin > Security** (Secret `k9w-settings`, no pod restart) |
+| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:super-admin]` | Group allowlist (deployment-only, `helm upgrade`): `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (with `k9w:super-admin` it also lists `k9w:admin` and `k9w:cluster-admin`, the groups impersonated for admin and cluster-admin rows). The old names `k9w:admin` and `k9w:app-admin` in values of an older release are migrated: `k9w:admin` is read as `k9w:super-admin`, `k9w:app-admin` is dropped. `system:*` and `kubeadm:*` are refused |
 | `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there, or the word `private`). A proxy from `HTTPS_PROXY` is honoured and checked |
 | `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed. The word `private` in `denyCidrs` refuses the private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) |
 | `clusters.remote` | `[]` | Declarative remote clusters (`K9W_CLUSTERS_CONFIG`, `--clusters-config`). Credentials stay in `existingSecret` or `<fullname>-clusters-creds` (never in the ConfigMap); declared clusters are read-only in Admin > Clusters and win over stored ones with the same `id`. The mounted credential files are read again every few seconds, so a rotated `existingSecret` applies without a restart (once the kubelet has updated the mount, about a minute); new credentials end what is open on that cluster |
@@ -252,7 +252,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.audit.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the audit webhook, used only with `audit.webhook.url`. Empty `to`: any address on `ports` |
 | `networkPolicy.kubelet.cidrs` | `[]` | Node address ranges the pod may reach on `volumeStats.port` when `volumeStats.enabled` is true; empty allows any address on that port (`strict` refuses it) |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
-| `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or the `to` (or `kubelet.cidrs`) of an egress rule in use (`ai`, `metrics`, `prometheus`, `audit`, `telegram`, `mattermost`, `kubelet`, `objectStorage` and its `stsTo`) is empty, instead of only warning in the install notes |
+| `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or the `to` (or `kubelet.cidrs`) of an egress rule in use (`ai`, `metrics`, `prometheus`, `audit`, `telegram`, `mattermostCompatible`, `kubelet`, `objectStorage` and its `stsTo`) is empty, instead of only warning in the install notes |
 | `persistence.*` | off | *(Deprecated)* Legacy volume for the data dir, one replica only; prefer `audit.persistence.*` for audit logs ([Persistence](#persistence)) |
 | `audit.persistence.enabled` / `size` / `storageClass` / `accessModes` / `existingClaim` | `false` / `1Gi` / `""` / `[ReadWriteOnce]` / `""` | A volume for the audit log; see [Audit log](#audit-log) |
 | `audit.webhook.url` / `tokenSecret.name` / `tokenSecret.key` / `caConfigMap` | `""` / `""` / `token` / `""` | Post audit events to an HTTP endpoint; see [Audit log](#audit-log) |
@@ -301,14 +301,29 @@ cannot take that label. An access-table `admin` row on all namespaces is cluster
 is not limited by this.
 
 **Editors and Secrets.** By default editors cannot read Secrets. `rbac.editorSecrets=namespaces`
-lets `k9w:editor` read them in `rbac.namespaces`; `all` in every namespace, which is safe only
-because k9w hides its own Secrets from non-admins itself and holds only while people reach the
-cluster through k9w ([the limit](security.md#editors-and-secrets)). Values stay masked in k9w; `x`
-shows them when `features.secretReveal` is on, after a second factor, as for admins. In
-`protect.releaseNamespace=objects` the Secrets the pod mounts (`imagePullSecrets`, `ai.existingSecret`,
-the metrics, alert, remote-cluster and backup credentials, the audit webhook token, and the Ingress TLS Secret) are hidden with k9w's own;
-name any other Secret of k9w's you mount (`extraVolumes`, `extraEnv`) `k9w-...` or keep it out of the
-shared namespace.
+lets `k9w:editor` read them in `rbac.namespaces` (cannot go with `rbac.editorClusterWide`; use `all`).
+`all` binds a ClusterRoleBinding across every namespace (Kubernetes cannot leave a namespace out),
+which is safe only because k9w hides its own Secrets from editors in both `protect.releaseNamespace`
+modes — that is k9w's check, not Kubernetes': anyone using the editor group's identity on the
+cluster directly (`kubectl` or another impersonating client) is not stopped by it, and editors can
+read every Secret of other namespaces including ServiceAccount token Secrets and Helm release values.
+Use `all` only when people reach the cluster through k9w alone ([the limit](security.md#editors-and-secrets)).
+Values stay masked in k9w; `x` shows them when `features.secretReveal` is on, after a second factor,
+as for admins.
+
+**Protecting the release namespace (`protect.releaseNamespace=objects`).** In a shared namespace,
+k9w hides its own objects from everyone except `k9w:super-admin`: objects named like the chart's
+fullname, `k9w` or `k9w-...`, Helm release Secrets, and the existing ServiceAccount, claims and
+mounted Secrets named in `serviceAccount.name`, `imagePullSecrets`, `audit.persistence.existingClaim`
+(or legacy `persistence.existingClaim`), `ai.existingSecret`, `metrics.existingSecrets`,
+`metrics.clusters.<id>.auth.existingSecret`, `alerts.telegram.existingSecrets`,
+`alerts.telegram.clusters.<id>.existingSecret` (and legacy `alerts.telegram.existingSecret` /
+`existingTokensSecret`), `alerts.mattermostCompatible.existingSecrets`,
+`alerts.mattermostCompatible.clusters.<id>.existingSecret` (and deprecated `alerts.mattermost.*`),
+`clusters.remote[].existingSecret`, `backup.objectStorage.credentials.existingSecret`,
+`audit.webhook.tokenSecret.name`, and `ingress.tls.secretName`. Do not name other software's objects
+like these; name any extra Secret of k9w's you mount (`extraVolumes`, `extraEnv`) `k9w-...` or keep
+it out of the shared namespace.
 
 Not set on purpose: `GOMEMLIMIT`. k9w sets its Go memory limit to 90% of the cgroup
 memory limit by itself.
@@ -319,6 +334,35 @@ is removed (two-factor is always required with accounts); `--volume-stats-token-
 alternative to the chart's dedicated `<fullname>-volstats` ServiceAccount (`K9W_VOLUME_STATS_SERVICE_ACCOUNT`);
 and `--backup-enabled` is controlled in Helm by `backup.objectStorage.enabled`. Non-`K9W_*`
 environment variables such as `HTTPS_PROXY`, `NO_PROXY`, and `SSL_CERT_DIR` go in `extraEnv` (or `ai.env`).
+
+### Declarative remote clusters
+
+Remote clusters can be declared in `clusters.remote` (`--clusters-config`) instead of or alongside
+console-managed clusters. Declared clusters appear read-only in **Admin > Clusters** and override
+console-added clusters with the same `id`. Inline credentials move into `<fullname>-clusters-creds`
+(never into the ConfigMap); for GitOps, prefer `existingSecret`:
+
+```yaml
+clusters:
+  remote:
+    # Existing Secret holding a kubeconfig:
+    - id: prod
+      displayName: Production
+      label: PROD
+      color: red
+      existingSecret: k9w-cluster-prod
+      kubeconfigKey: kubeconfig   # default: kubeconfig
+      access:
+        - {subject: group, name: k9w:viewer, role: viewer, namespaces: [default, app]}
+        - {subject: user, name: alice, role: editor, namespaces: [app]}
+    # Or server + token / CA in an existing Secret:
+    - id: staging
+      displayName: Staging
+      server: https://staging-api.example.com:6443
+      existingSecret: k9w-cluster-staging
+      tokenKey: token
+      caKey: ca.crt
+```
 
 ### Extra volumes
 
@@ -416,7 +460,7 @@ everywhere with `rbac.editorClusterWide`) and admins, not to viewers.
 
 ## AI assistant
 
-The assistant reads the cluster with the user's identity, cannot write, and turns a fix into a proposal that a person confirms (ADR [0008](decisions/0008-ai-assistant.md), [security.md](security.md#ai-assistant)). **When it is on, cluster data a user can read is sent to the model provider.** It is off by default, and the chart renders nothing for it unless `ai.enabled=true`.
+The assistant reads the cluster with the user's identity, cannot write, and turns a fix into a proposal that a person confirms (ADR [0008](decisions/0008-ai-assistant.md), [security.md](security.md#ai-assistant)). **When it is on, cluster data a user can read is sent to the model provider.** It is off by default, and the chart renders nothing for it unless `ai.enabled=true`. Keep `ai.enabled: true` to initialize the assistant at pod start (required before toggling `feature-ai` live in **Admin > Security**); when off at start, turning it on requires `helm upgrade`.
 
 There are two ways to set the assistant up. They can be mixed: the file gives the starting point, and a configuration saved in the admin console replaces it completely until an admin resets it.
 
@@ -438,11 +482,18 @@ There are two ways to set the assistant up. They can be mixed: the file gives th
      config:
        providers:
          - id: claude
-           type: anthropic
+           type: anthropic            # anthropic, openai, or openai-compatible
            apiKeyFile: /etc/k9w/ai/keys/anthropic
+           # baseURL: ""              # optional gateway/proxy; default: the provider's API
            models:
              - {id: claude-opus-5-5, label: Claude Opus 5.5}
              - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
+         - id: local                  # local model server, no key needed
+           type: openai-compatible
+           baseURL: http://ollama.ai:11434/v1   # required for openai-compatible
+           allowInsecure: true        # needed for an http:// baseURL
+           models:
+             - {id: qwen3}
        allowedGroups: [k9w:editor, k9w:super-admin]
    networkPolicy:
      ai:
@@ -533,7 +584,7 @@ over a later `helm upgrade`:
 | `features.*`, `debug.images`, `debug.sysadminProfile`, `debug.podTTL`, session and shell timeouts, `logLevel`, `timezone` | Admin > Server and Security | `↺` on the row, then Save |
 | `debug.clusters.<id>`, `debug.node.*` | Admin > Clusters > Edit > Debug | Set back to deployment value in Debug tab, or clear override |
 
-A pod reads its Secrets and CA ConfigMaps given by name (`alerts.telegram.existingSecrets`, `alerts.mattermost.existingSecrets`, per-cluster `existingSecret`, legacy `alerts.telegram.existingSecret`/`existingTokensSecret`, `ai.existingSecret`,
+A pod reads its Secrets and CA ConfigMaps given by name (`alerts.telegram.existingSecrets`, `alerts.mattermostCompatible.existingSecrets`, per-cluster `existingSecret`, legacy `alerts.telegram.existingSecret`/`existingTokensSecret`, `ai.existingSecret`,
 `audit.webhook.*`, `clusters.remote[].existingSecret`) at its start. After changing one of them outside Helm, run
 `kubectl -n k9w rollout restart deploy/k9w`. The Secrets of `metrics` and of the scheduled backups are re-read.
 
@@ -789,8 +840,10 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
    cluster's alerts switch on, and press `s` (*Save*). Press `t` (*Send test*) once a channel is
    linked.
 
-   **In Helm values (`alerts.mattermost.clusters`)** — follows the same per-cluster map +
-   `existingSecrets` pattern as `metrics:` and `alerts.telegram:`. Non-secret target fields render
+   **In Helm values (`alerts.mattermostCompatible.clusters`)** — follows the same per-cluster map +
+   `existingSecrets` pattern as `metrics:` and `alerts.telegram:` (the old v0.5.0/v0.6.0 alias
+   `alerts.mattermost.*` remains accepted with a deprecation note in `NOTES.txt`, and setting both
+   fails). Non-secret target fields render
    into ConfigMap `<fullname>-alerts-config` (`--alerts-config` / `K9W_ALERTS_CONFIG`, shown
    read-only as `Set in the deployment (Helm)` in the console; tokens are **never** placed in the
    ConfigMap or `NOTES.txt`):
@@ -799,7 +852,7 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
    # Simplest install (plain Mattermost, derived WS, link channel later via code or DM-only):
    alerts:
      enabled: true
-     mattermost:
+     mattermostCompatible:
        clusters:
          default:
            apiUrl: https://chat.example.com
@@ -810,7 +863,7 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
    # Bot gateway + separate WebSocket URL + declarative channelId + remote cluster with per-cluster Secret:
    alerts:
      enabled: true
-     mattermost:
+     mattermostCompatible:
        # existingSecrets: k9w-mm-tokens    # optional shared Secret (keys = cluster ids; excludes inline token)
        clusters:
          default:
@@ -859,17 +912,18 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
 
 ### NetworkPolicy
 
-When `networkPolicy.enabled: true`, setting any entry in `alerts.mattermost.clusters`,
-`alerts.mattermost.existingSecrets`, `networkPolicy.mattermost.enabled: true`, or
-`networkPolicy.mattermost.to` opens egress on `networkPolicy.mattermost.ports` (default `[443]`).
-If you configure Mattermost-compatible only in the admin console (no Helm `alerts.mattermost`
-entries), set `networkPolicy.mattermost.enabled: true`. With `networkPolicy.strict: true`, set
-`networkPolicy.mattermost.to` to the address ranges of both your chat server and (if separate)
+When `networkPolicy.enabled: true`, setting any entry in `alerts.mattermostCompatible.clusters`,
+`alerts.mattermostCompatible.existingSecrets`, `networkPolicy.mattermostCompatible.enabled: true`, or
+`networkPolicy.mattermostCompatible.to` opens egress on `networkPolicy.mattermostCompatible.ports` (default `[443]`).
+The deprecated alias `networkPolicy.mattermost.*` still works for upgrades (setting both fails).
+If you configure Mattermost-compatible only in the admin console (no Helm `alerts.mattermostCompatible`
+entries), set `networkPolicy.mattermostCompatible.enabled: true`. With `networkPolicy.strict: true`, set
+`networkPolicy.mattermostCompatible.to` to the address ranges of both your chat server and (if separate)
 your bot gateway:
 
 ```yaml
 networkPolicy:
-  mattermost:
+  mattermostCompatible:
     enabled: true
     ports: [443]
     to:
@@ -1195,7 +1249,7 @@ networkPolicy:
 ```
 
 Each feature that connects elsewhere then needs its own `to` (or `cidrs`): `networkPolicy.ai`,
-`prometheus`, `audit`, `objectStorage` (and `stsTo`), `kubelet`, and one
+`metrics` (or legacy `prometheus`), `audit`, `telegram`, `mattermostCompatible`, `objectStorage` (and `stsTo`), `kubelet`, and one
 `egressToClusters` entry per remote cluster. `strict` does not check `dns.to`: keep it set,
 or DNS may go to any address.
 

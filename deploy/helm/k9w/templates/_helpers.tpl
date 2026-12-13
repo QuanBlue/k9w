@@ -287,11 +287,11 @@ Secret, and Telegram alert token Secrets).
 {{- $tc := index $tg.clusters $id | default dict -}}
 {{- if $tc.existingSecret -}}{{- $names = append $names $tc.existingSecret -}}{{- end -}}
 {{- end -}}
-{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
-{{- if $mm.existingSecrets -}}{{- $names = append $names $mm.existingSecrets -}}{{- end -}}
-{{- range $id := (keys ($mm.clusters | default dict) | sortAlpha) -}}
-{{- $mc := index $mm.clusters $id | default dict -}}
-{{- if $mc.existingSecret -}}{{- $names = append $names $mc.existingSecret -}}{{- end -}}
+{{- $mmPlan := include "k9w.alertsMMPlan" . | fromJson -}}
+{{- if $mmPlan.existingSecrets -}}{{- $names = append $names $mmPlan.existingSecrets -}}{{- end -}}
+{{- range $id := (keys ($mmPlan.clusterSecrets | default dict) | sortAlpha) -}}
+{{- $mc := index $mmPlan.clusterSecrets $id | default dict -}}
+{{- if $mc.secretName -}}{{- $names = append $names $mc.secretName -}}{{- end -}}
 {{- end -}}
 {{- $ai := .Values.ai | default dict -}}
 {{- $prom := (($ai.metrics | default dict).prometheus) | default dict -}}
@@ -543,15 +543,41 @@ JSON: valueTokens, clusterSecrets, existingSecrets, legacyPrimarySecret, legacyU
 {{- end -}}
 
 {{/*
-Mattermost-compatible alerts plan: separates inline bot tokens (into Secret
-<fullname>-alerts-mm-tokens), per-cluster existingSecret mounts, top-level
-existingSecrets, and non-secret channel config (into ConfigMap
+Mattermost-compatible alerts plan: supports `alerts.mattermostCompatible` and its
+deprecated alias `alerts.mattermost` (setting both fails). Separates inline bot tokens
+(into Secret <fullname>-alerts-mm-tokens), per-cluster existingSecret mounts, top-level
+existingSecrets, rate limits, and non-secret channel config (into ConfigMap
 <fullname>-alerts-config; never holds tokens). channelId is optional (empty runs in
 direct-message-only mode, or lets an admin link a channel via code). Nil-safe for `--reuse-values`.
-JSON: valueTokens, clusterSecrets, existingSecrets, config.
+JSON: valueTokens, clusterSecrets, existingSecrets, config, requestsPerMinute, burst,
+postsPerMinute, editInterval, suspendDuration, tuned, legacyUsed.
 */}}
 {{- define "k9w.alertsMMPlan" -}}
-{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
+{{- $alerts := .Values.alerts | default dict -}}
+{{- $new := $alerts.mattermostCompatible | default dict -}}
+{{- $hasOld := and (hasKey $alerts "mattermost") (not (kindIs "invalid" $alerts.mattermost)) -}}
+{{- $old := dict -}}
+{{- if $hasOld -}}
+{{- if not (kindIs "map" $alerts.mattermost) -}}
+{{- fail "alerts.mattermost must be a map" -}}
+{{- end -}}
+{{- $old = $alerts.mattermost -}}
+{{- end -}}
+{{- $newEx := ternary "" (toString $new.existingSecrets | trim) (kindIs "invalid" $new.existingSecrets) -}}
+{{- $newClusters := $new.clusters | default dict -}}
+{{- $newRPM := ternary 60 (int $new.requestsPerMinute) (or (not (hasKey $new "requestsPerMinute")) (kindIs "invalid" $new.requestsPerMinute)) -}}
+{{- $newBurst := ternary 10 (int $new.burst) (or (not (hasKey $new "burst")) (kindIs "invalid" $new.burst)) -}}
+{{- $newPPM := ternary 20 (int $new.postsPerMinute) (or (not (hasKey $new "postsPerMinute")) (kindIs "invalid" $new.postsPerMinute)) -}}
+{{- $newEdit := ternary "10s" (default "10s" (toString $new.editInterval | trim)) (or (not (hasKey $new "editInterval")) (kindIs "invalid" $new.editInterval)) -}}
+{{- $newSusp := ternary "15m" (default "15m" (toString $new.suspendDuration | trim)) (or (not (hasKey $new "suspendDuration")) (kindIs "invalid" $new.suspendDuration)) -}}
+{{- $newActive := or (ne $newEx "") (not (empty $newClusters)) (ne $newRPM 60) (ne $newBurst 10) (ne $newPPM 20) (ne $newEdit "10s") (ne $newSusp "15m") -}}
+{{- $oldSet := not (empty $old) -}}
+{{- if and $oldSet $newActive -}}
+{{- fail "alerts.mattermost and alerts.mattermostCompatible cannot both be set; migrate to alerts.mattermostCompatible and remove alerts.mattermost" -}}
+{{- end -}}
+{{- $useOld := $oldSet -}}
+{{- $mm := ternary $old $new $useOld -}}
+{{- $keyPrefix := ternary "alerts.mattermost" "alerts.mattermostCompatible" $useOld -}}
 {{- $httpsRE := "^https://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?$" -}}
 {{- $wssRE := "^wss://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?$" -}}
 {{- $exSecs := ternary "" (toString $mm.existingSecrets | trim) (kindIs "invalid" $mm.existingSecrets) -}}
@@ -562,11 +588,11 @@ JSON: valueTokens, clusterSecrets, existingSecrets, config.
 {{- range $id := (keys $rawClusters | sortAlpha) -}}
 {{- $k := toString $id -}}
 {{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
-{{- fail (printf "alerts.mattermost.clusters: %q is not a valid cluster id / Secret key (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- fail (printf "%s.clusters: %q is not a valid cluster id / Secret key (use lowercase letters, digits and '-', at most 40 characters)" $keyPrefix $k) -}}
 {{- end -}}
 {{- $c := index $rawClusters $id -}}
 {{- if not (kindIs "map" $c) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s must be a map" $k) -}}
+{{- fail (printf "%s.clusters.%s must be a map" $keyPrefix $k) -}}
 {{- end -}}
 {{- $api := ternary "" (toString $c.apiUrl | trim) (kindIs "invalid" $c.apiUrl) -}}
 {{- $ws := ternary "" (toString $c.wsUrl | trim) (kindIs "invalid" $c.wsUrl) -}}
@@ -577,17 +603,17 @@ JSON: valueTokens, clusterSecrets, existingSecrets, config.
 {{- $exSec := ternary "" (toString $c.existingSecret | trim) (kindIs "invalid" $c.existingSecret) -}}
 {{- $secKey := ternary "" (toString $c.secretKey | trim) (kindIs "invalid" $c.secretKey) -}}
 {{- if and (ne $rawTok "") (not $tok) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s.token is empty" $k) -}}
+{{- fail (printf "%s.clusters.%s.token is empty" $keyPrefix $k) -}}
 {{- end -}}
 {{- if and $tok $exSec -}}
-{{- fail (printf "alerts.mattermost.clusters.%s: token and existingSecret exclude each other; use one" $k) -}}
+{{- fail (printf "%s.clusters.%s: token and existingSecret exclude each other; use one" $keyPrefix $k) -}}
 {{- end -}}
 {{- if and $secKey (not $exSec) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s.secretKey requires existingSecret" $k) -}}
+{{- fail (printf "%s.clusters.%s.secretKey requires existingSecret" $keyPrefix $k) -}}
 {{- end -}}
 {{- $hasTarget := or (ne $api "") (ne $ws "") (ne $chan "") (ne $del "") -}}
 {{- if and (not $hasTarget) (not $tok) (not $exSec) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s: set apiUrl, or token / existingSecret" $k) -}}
+{{- fail (printf "%s.clusters.%s: set apiUrl, or token / existingSecret" $keyPrefix $k) -}}
 {{- end -}}
 {{- if $tok -}}
 {{- $_ := set $valueTokens $k $tok -}}
@@ -597,19 +623,19 @@ JSON: valueTokens, clusterSecrets, existingSecrets, config.
 {{- end -}}
 {{- if $hasTarget -}}
 {{- if not $api -}}
-{{- fail (printf "alerts.mattermost.clusters.%s.apiUrl: valid https:// URL is required" $k) -}}
+{{- fail (printf "%s.clusters.%s.apiUrl: valid https:// URL is required" $keyPrefix $k) -}}
 {{- end -}}
 {{- if not (regexMatch $httpsRE $api) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s.apiUrl: must be a valid https:// URL without credentials, query or fragment" $k) -}}
+{{- fail (printf "%s.clusters.%s.apiUrl: must be a valid https:// URL without credentials, query or fragment" $keyPrefix $k) -}}
 {{- end -}}
 {{- if and $ws (not (regexMatch $wssRE $ws)) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s.wsUrl: must be a valid wss:// URL without credentials, query or fragment" $k) -}}
+{{- fail (printf "%s.clusters.%s.wsUrl: must be a valid wss:// URL without credentials, query or fragment" $keyPrefix $k) -}}
 {{- end -}}
 {{- if and $chan (not (regexMatch "^[a-z0-9]{26}$" $chan)) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s.channelId: must be 26 lowercase letters and digits" $k) -}}
+{{- fail (printf "%s.clusters.%s.channelId: must be 26 lowercase letters and digits" $keyPrefix $k) -}}
 {{- end -}}
 {{- if and $del (not (has $del (list "telegram" "mattermost" "both"))) -}}
-{{- fail (printf "alerts.mattermost.clusters.%s.delivery: %q must be telegram, mattermost or both" $k $del) -}}
+{{- fail (printf "%s.clusters.%s.delivery: %q must be telegram, mattermost or both" $keyPrefix $k $del) -}}
 {{- end -}}
 {{- $entry := dict "apiUrl" $api -}}
 {{- if $ws -}}{{- $_ := set $entry "wsUrl" $ws -}}{{- end -}}
@@ -619,11 +645,46 @@ JSON: valueTokens, clusterSecrets, existingSecrets, config.
 {{- end -}}
 {{- end -}}
 {{- if and (not (empty $valueTokens)) (ne $exSecs "") -}}
-{{- fail "tokens in alerts.mattermost.clusters and alerts.mattermost.existingSecrets exclude each other: both are mounted at /etc/k9w/alerts/mm-tokens/; use one" -}}
+{{- fail (printf "tokens in %s.clusters and %s.existingSecrets exclude each other: both are mounted at /etc/k9w/alerts/mm-tokens/; use one" $keyPrefix $keyPrefix) -}}
 {{- end -}}
+{{- $rpm := ternary 60 (int $mm.requestsPerMinute) (or (not (hasKey $mm "requestsPerMinute")) (kindIs "invalid" $mm.requestsPerMinute)) -}}
+{{- $burst := ternary 10 (int $mm.burst) (or (not (hasKey $mm "burst")) (kindIs "invalid" $mm.burst)) -}}
+{{- $ppm := ternary 20 (int $mm.postsPerMinute) (or (not (hasKey $mm "postsPerMinute")) (kindIs "invalid" $mm.postsPerMinute)) -}}
+{{- $edit := ternary "10s" (default "10s" (toString $mm.editInterval | trim)) (or (not (hasKey $mm "editInterval")) (kindIs "invalid" $mm.editInterval)) -}}
+{{- $susp := ternary "15m" (default "15m" (toString $mm.suspendDuration | trim)) (or (not (hasKey $mm "suspendDuration")) (kindIs "invalid" $mm.suspendDuration)) -}}
+{{- $tuned := or (ne $rpm 60) (ne $burst 10) (ne $ppm 20) (ne $edit "10s") (ne $susp "15m") -}}
 {{- $config := dict -}}
 {{- if $configClusters -}}{{- $_ := set $config "clusters" $configClusters -}}{{- end -}}
-{{- toJson (dict "valueTokens" $valueTokens "clusterSecrets" $clusterSecrets "existingSecrets" $exSecs "config" $config) -}}
+{{- toJson (dict "valueTokens" $valueTokens "clusterSecrets" $clusterSecrets "existingSecrets" $exSecs "config" $config "requestsPerMinute" $rpm "burst" $burst "postsPerMinute" $ppm "editInterval" $edit "suspendDuration" $susp "tuned" $tuned "legacyUsed" $useOld) -}}
+{{- end -}}
+
+{{/*
+Mattermost-compatible NetworkPolicy settings: supports `networkPolicy.mattermostCompatible`
+and its deprecated alias `networkPolicy.mattermost` (setting both fails). Nil-safe for `--reuse-values`.
+JSON: enabled, to, ports, legacyUsed.
+*/}}
+{{- define "k9w.netpolMM" -}}
+{{- $np := .Values.networkPolicy | default dict -}}
+{{- $new := $np.mattermostCompatible | default dict -}}
+{{- $hasOld := and (hasKey $np "mattermost") (not (kindIs "invalid" $np.mattermost)) -}}
+{{- $old := dict -}}
+{{- if $hasOld -}}
+{{- if not (kindIs "map" $np.mattermost) -}}
+{{- fail "networkPolicy.mattermost must be a map" -}}
+{{- end -}}
+{{- $old = $np.mattermost -}}
+{{- end -}}
+{{- $newPorts := $new.ports | default list -}}
+{{- $newPortsDefault := and (eq (len $newPorts) 1) (eq (int (first $newPorts)) 443) -}}
+{{- $newPortsChanged := and (not (empty $newPorts)) (not $newPortsDefault) -}}
+{{- $newActive := or (eq (toString $new.enabled) "true") (not (empty $new.to)) $newPortsChanged -}}
+{{- $oldSet := not (empty $old) -}}
+{{- if and $oldSet $newActive -}}
+{{- fail "networkPolicy.mattermost and networkPolicy.mattermostCompatible cannot both be set; migrate to networkPolicy.mattermostCompatible and remove networkPolicy.mattermost" -}}
+{{- end -}}
+{{- $eff := ternary $old $new $oldSet -}}
+{{- $ports := $eff.ports | default (list 443) -}}
+{{- toJson (dict "enabled" (eq (toString $eff.enabled) "true") "to" ($eff.to | default list) "ports" $ports "legacyUsed" $oldSet) -}}
 {{- end -}}
 
 {{/*

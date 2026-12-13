@@ -1,406 +1,195 @@
-# k9w chart values. Unknown keys are refused. Reference: docs/deploy.md.
+# k9w chart values. Unknown keys are refused. Reference: docs/deploy.md, "Values".
 
 # Leave empty when ingress.host or httpRoute.hostname is set (derived as https://<host><path>).
-# Set it only without them, e.g. http://localhost:8080 for a port-forward trial.
-externalURL: ""
-
-# 1 to 10. Above 1: turn on cookie affinity in the ingress/gateway; no kubectl scale or HPA.
-replicaCount: 1
+externalURL: ""          # required without ingress/httpRoute (e.g. http://localhost:8080 for port-forward trial)
+replicaCount: 1          # 1 to 10; above 1 enable cookie affinity in ingress/gateway (no kubectl scale or HPA)
 
 image:
   repository: ghcr.io/quanblue/k9w
-  tag: ""        # empty: the chart appVersion
-  digest: ""     # sha256:..., wins over tag
+  tag: ""                # empty: chart appVersion
+  digest: ""             # sha256:..., wins over tag
   pullPolicy: IfNotPresent
-imagePullSecrets: []
+imagePullSecrets: []     # [{name: ...}] for private or air-gapped registries
 
-# Deployment defaults for authentication. sessionIdleTimeout and sessionAbsoluteTimeout can
-# be overridden live across replicas by a k9w:super-admin in Admin > Security (Secret
-# k9w-settings, no pod restart). totpIssuer and groups stay deployment-only (helm upgrade).
+# Authentication defaults (docs/deploy.md, "Values").
+# Timeouts are live-editable in Admin > Security (no restart); totpIssuer and groups need helm upgrade.
 auth:
   totpIssuer: k9w
   sessionIdleTimeout: 30m
   sessionAbsoluteTimeout: 12h   # max 12h
   groups: [k9w:viewer, k9w:editor, k9w:super-admin]
 
-# Deployment defaults for runtime features. A k9w:super-admin can switch readOnly, exec,
-# secretReveal, portForward and debug live in Admin > Security / Server (Secret k9w-settings, no
-# pod restart).
+# Runtime feature defaults (all live-editable in Admin > Security / Server, no restart).
 features:
-  readOnly: true        # false: allow edit, delete, scale, restart, drain
-  exec: false           # shell into containers
-  secretReveal: false   # show Secret values
-  portForward: false    # open a pod's HTTP port in the browser
-  debug: false          # master switch for debug containers (ephemeral, copy pod, and node; needs exec too)
+  readOnly: true         # false: allow edit, delete, scale, restart, drain
+  exec: false            # shell into containers
+  secretReveal: false    # show Secret values
+  portForward: false     # open a pod's HTTP port in the browser
+  debug: false           # master switch for debug containers (needs exec too)
 
-# Debug containers (ephemeral, copy pod, node). Off by default; runtime settings
-# can be overridden live in Admin > Server (Secret k9w-settings).
-# Debug containers use the target pod's imagePullSecrets (node debug pods have
-# none). In air-gapped clusters, mirror these images into an internal registry
-# and list the internal references below.
+# Debug containers (docs/deploy.md, "Debug containers across multiple clusters").
+# Global settings live-editable in Admin > Server; per-cluster switches in Admin > Clusters > Debug.
 debug:
-  # Allowed OCI images offered in the debug dialog (first entry is the default;
-  # at most 32 entries, no duplicates). Plain image strings are also accepted for
-  # compatibility.
-  images:
+  images:                # allowed OCI images (first = default; max 32, no duplicates; air-gap: mirror internally)
     - image: busybox:1.36
       description: basic shell tools
     - image: nicolaka/netshoot:v0.13
       description: network troubleshooting
     - image: alpine:3.21
       description: apk package manager
-  sysadminProfile: false
-  # Deployment defaults for node debug on the primary cluster ("default").
-  # Per-cluster switches (for primary and remote clusters) are edited in
-  # Admin > Clusters > Edit > Debug (console values win over deployment defaults).
+  sysadminProfile: false # security: allow privileged sysadmin debug profile
   node:
-    enabled: false      # primary cluster default; admin / cluster-admin only; needs features.exec, features.debug, and cluster debug on
-    namespace: default  # primary cluster default namespace for node debug pods
-  # Optional per-cluster debug defaults by cluster id (`default` for primary, or remote cluster id).
-  # Console overrides in Admin > Clusters > Edit > Debug win per cluster.
-  clusters: {}
-  #   default:
-  #     enabled: true
-  #     node:
-  #       enabled: true
-  #       namespace: ops-debug
-  #   prod:
-  #     enabled: true
-  #     node:
-  #       enabled: false
-  #       namespace: default
-  podTTL: 1h
-  # Optional sweeper: every 10 min k9w's own ServiceAccount deletes finished or
-  # expired (> 2x podTTL) pods carrying both k9w.io/debug and
-  # app.kubernetes.io/managed-by=k9w. Grants list,delete on pods to k9w's SA only
-  # when true.
+    enabled: false       # primary cluster default; admin / cluster-admin only (needs exec + debug)
+    namespace: default   # primary cluster default namespace for node debug pods
+  clusters: {}           # {<clusterId>: {enabled, node: {enabled, namespace}}}; console wins per cluster
+  podTTL: 1h             # 5m to 24h safety-net TTL for copy/node debug pods
   sweeper:
-    enabled: false
+    enabled: false       # helm-only; security: grants k9w's SA list,delete on pods for expired debug pods
 
-# With features.portForward (or when turning it on live in Admin > Server): a separate host for
-# forwarded pages (recommended), e.g. https://pf.example.com. Route it to the Service yourself.
-portForwardOrigin: ""
+portForwardOrigin: ""    # recommended separate https host for forwarded pages; route yourself (docs/deploy.md, "Port forwarding")
 
-execIdleTimeout: 15m    # live-editable in Admin > Security (k9w-settings)
-execMaxLifetime: 4h
-maxShellsPerUser: 8
-streamRecheckInterval: 60s
+execIdleTimeout: 15m     # live-editable in Admin > Security
+execMaxLifetime: 4h      # 1s to 24h
+maxShellsPerUser: 8      # 1 to 100 per replica
+streamRecheckInterval: 60s   # 5s to 10m
 
-# AI assistant. Cluster data the user can read is sent to the model provider.
-# Keep ai.enabled: true to initialize the assistant at pod start (required before toggling
-# feature-ai live in Admin > Security); when off at start, turning it on needs helm upgrade.
-# Easiest: set only `enabled: true` and configure it in Admin console > AI.
-# Or in the values:
-#   ai:
-#     enabled: true
-#     config:
-#       providers:
-#         - id: claude
-#           type: anthropic       # anthropic, openai or openai-compatible
-#           apiKey: sk-ant-...    # stored in a Secret, not in the ConfigMap
-#           baseURL: ""           # optional: a gateway/proxy; default: the provider's API
-#           models:
-#             - {id: claude-opus-5-5, label: Claude Opus 5.5}
-#         - id: local             # a model server, no key needed
-#           type: openai-compatible
-#           baseURL: http://ollama.ai:11434/v1   # required for openai-compatible
-#           allowInsecure: true   # needed for an http:// baseURL
-#           models:
-#             - {id: qwen3}
-#       allowedGroups: [k9w:editor, k9w:super-admin]
-# Keep a values file with keys out of git, or use ai.existingSecret.
+# AI assistant: sends cluster data the user can read to the model provider (docs/deploy.md, "AI assistant").
+# Must be enabled at pod start before toggling live in Admin > Security (else needs helm upgrade).
 ai:
   enabled: false
-  config: {}
-  # Instead of apiKey in a provider: an existing Secret mounted at /etc/k9w/ai/keys/ (use apiKeyFile).
-  existingSecret: ""
-  env: []
-  # Where a provider may be. Private ranges are allowed; `private` in denyCidrs refuses them.
-  allowCidrs: []
+  config: {}             # optional providers/models/allowedGroups; empty = configure in Admin > AI
+  existingSecret: ""     # existing Secret mounted at /etc/k9w/ai/keys/ for apiKeyFile (keep inline keys out of git)
+  env: []                # extra env vars for apiKeyEnv or HTTPS_PROXY
+  allowCidrs: []         # private ranges allowed by default; `private` in denyCidrs refuses them
   denyCidrs: []
-  # Metrics for AI (`query_metrics`) come from each cluster's metrics source (`metrics.clusters`
-  # below or Admin > Clusters). Legacy `ai.metrics.prometheus.*` is still accepted for upgrades.
 
-# Proxy CIDRs whose X-Forwarded-For is trusted, e.g. the ingress controller pods.
-trustedProxies: []
+trustedProxies: []       # proxy CIDRs whose X-Forwarded-For is trusted (docs/deploy.md, "Trusted proxies")
+logLevel: info           # debug | info | warn | error; live-editable in Admin > Server
+timezone: ""             # IANA name (e.g. Asia/Ho_Chi_Minh, UTC) or "" = browser local; live-editable in Admin > Server
 
-logLevel: info   # live-editable in Admin > Server (k9w-settings)
-timezone: ""     # IANA timezone (e.g. Asia/Ho_Chi_Minh, UTC), empty = browser local; live-editable in Admin > Server
-
+# RBAC bindings and scope (docs/deploy.md, "Values").
 rbac:
   createDefaultBindings: true
-  # k9w's own account may list nodes and node metrics (read-only), for NODES/CPU/MEM of the
-  # primary cluster in Admin > Clusters. false: those columns show "–".
-  nodeHealth: true
-  # The groups bound to "view" and "edit" below may also read nodes and node metrics. Kubernetes'
-  # own view role has none, so viewers and the Telegram group get 403 on nodes without this.
-  viewNodes: false
-  # "view" / "edit" are the chart's copies without Secrets.
-  defaultBindings:
+  nodeHealth: true         # let k9w's SA list nodes/node metrics for Admin > Clusters columns
+  viewNodes: false         # let view/edit groups read nodes and node metrics (needed for viewers/chat groups)
+  defaultBindings:         # "view"/"edit" are chart copies without Secrets
     k9w:viewer: view
     k9w:editor: edit
-    k9w:admin: cluster-admin   # impersonated for admin access rows (used by k9w:super-admin by default)
-  # Where editors may write. Empty: read only. Enforce Pod Security admission there.
-  namespaces: []
-  editorClusterWide: false
-  # Whether editors (the groups bound to "edit" above) may read Secrets (get, list, watch; never
-  # write). k9w shows their values masked; "x" reveals them only with features.secretReveal.
-  #   none:       no (default).
-  #   namespaces: in the namespaces of rbac.namespaces, through RoleBindings of <release>-secrets-read.
-  #               Cannot go with editorClusterWide (use "all").
-  #   all:        in every namespace, through a ClusterRoleBinding (Kubernetes cannot leave a namespace
-  #               out). Safe only because k9w itself hides its own Secrets from editors, in both
-  #               protect.releaseNamespace modes. That is k9w's check, not Kubernetes': whoever uses
-  #               the editor group's identity on the cluster directly (kubectl, another client that
-  #               impersonates it) is not stopped by it. Use "all" only when people reach the cluster
-  #               through k9w alone. Editors then read every Secret of the other namespaces, the
-  #               ServiceAccount token Secrets and Helm release values included.
-  editorSecrets: none
-  accessNamespaces: []
+    k9w:admin: cluster-admin   # impersonated for admin access rows
+  namespaces: []           # where editors may write (empty = read-only; enforce Pod Security admission)
+  editorClusterWide: false # bind edit cluster-wide instead of rbac.namespaces
+  editorSecrets: none      # none | namespaces | all (read-only; "all" needs k9w-only cluster access, docs/deploy.md, "Values")
+  accessNamespaces: []     # namespaces added to impersonate ClusterRole for per-namespace access rows
 
-# Namespaces only k9w:super-admin may see, whole. The release namespace is one of them, unless it
-# is shared (protect.releaseNamespace below); a namespace listed here stays hidden whole either way.
-protectedNamespaces: []
+protectedNamespaces: []    # extra namespaces hidden whole from everyone except k9w:super-admin
 
-# How k9w keeps its own namespace (where its Secrets are) from everyone but k9w:super-admin.
+# Release-namespace protection for non-super-admins (docs/deploy.md, "Values").
 protect:
-  # auto: "namespace" when k9w has a namespace of its own (named like the release, or "k9w"),
-  #       "objects" when it is installed in a shared one (monitoring, ...).
-  # namespace: the whole release namespace is hidden: not listed, nothing in it readable.
-  # objects: the namespace is listed and readable, and read-only for everyone but k9w:super-admin
-  #          (no write, shell or port forward in it, whatever their roles); only k9w's own objects
-  #          are hidden from them: those named like the chart's fullname or "k9w" (or "k9w-..."),
-  #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
-  #          you name in serviceAccount.name, imagePullSecrets, audit.persistence.existingClaim (or legacy persistence.existingClaim),
-  #          ai.existingSecret, metrics.existingSecrets, metrics.clusters.<id>.auth.existingSecret,
-  #          alerts.telegram.existingSecrets, alerts.telegram.clusters.<id>.existingSecret (and legacy
-  #          alerts.telegram.existingSecret / existingTokensSecret), alerts.mattermost.existingSecrets,
-  #          alerts.mattermost.clusters.<id>.existingSecret and clusters.remote[].existingSecret.
-  #          Do not name other software's objects like these.
-  releaseNamespace: auto
+  releaseNamespace: auto   # auto | namespace (hide whole) | objects (shared ns: read-only, hide k9w's own objects)
 
-# Allowed / refused API server ranges and declarative remote clusters (--clusters-config).
+# Remote cluster SSRF policy and declarative clusters (docs/deploy.md, "Declarative remote clusters").
 clusters:
   allowCidrs: []
-  denyCidrs: []
-  # Declarative remote clusters managed by Helm (read-only in Admin > Clusters; override
-  # console-added clusters with the same id). Inline credentials go into a generated Secret
-  # (<fullname>-clusters-creds), never into the ConfigMap; for GitOps, prefer existingSecret.
-  # Example (existing Secret holding a kubeconfig):
-  #   - id: prod
-  #     displayName: Production
-  #     label: PROD
-  #     color: red
-  #     existingSecret: k9w-cluster-prod
-  #     kubeconfigKey: kubeconfig   # default: kubeconfig
-  #     access:
-  #       - {subject: group, name: k9w:viewer, role: viewer, namespaces: [default, app]}
-  #       - {subject: user, name: alice, role: editor, namespaces: [app]}
-  # Example (server + token / CA in an existing Secret):
-  #   - id: staging
-  #     displayName: Staging
-  #     server: https://staging-api.example.com:6443
-  #     existingSecret: k9w-cluster-staging
-  #     tokenKey: token
-  #     caKey: ca.crt
-  remote: []
+  denyCidrs: []            # `private` refuses RFC1918 / CGNAT / ULA ranges
+  remote: []               # read-only in Admin > Clusters; prefer existingSecret over inline credentials
 
-# How objects changed (the History view): changes made through k9w, with the account, and
-# changes made outside it, from watches of k9w's own cluster (remote clusters have none).
+# Object change history for primary cluster only (docs/deploy.md, "Values").
 history:
   enabled: true
-  # true lets k9w's own account list and watch Secrets, cluster-wide: with it, k9w's token can
-  # read every Secret. Needed to record the history of Secrets, which an administrator then
-  # turns on in Admin > Security ("Record Secret history", off by default). Values are never
-  # stored. false: no such permission, and no history of Secrets.
-  secrets: false
-  retentionDays: 30   # 1 to 365
-  maxVersions: 50     # per object, 2 to 500
+  secrets: false           # security: grants k9w's SA cluster-wide Secret list/watch (values never stored)
+  retentionDays: 30        # 1 to 365
+  maxVersions: 50          # 2 to 500 per object
 
-# Pulses (:pulses): k9w samples the counts of healthy and unhealthy objects every 30 s with its
-# own account and keeps 24 h, so the charts are full when the view opens (20m, 1h, 6h, 24h).
-# true grants k9w's account list (read-only) on pods, events, persistentvolumes, deployments,
-# replicasets, statefulsets, daemonsets and jobs, cluster-wide; a person still sees only what
-# they may list. false: no such permission; the view then samples only while it is open.
+# Pulses 24 h history: true grants k9w's SA cluster-wide read-only list on tracked kinds (docs/deploy.md, "Values").
 pulses:
   history: true
 
-# Right-sizing and the sizing report: compare requests and limits of workloads with their
-# real use, list volumes and nodes. Off by default; a super-admin can switch it per cluster in
-# Admin > Clusters at runtime, and that switch wins over this value. This value also decides
-# whether the chart renders the ClusterRole it samples metrics-server with: switching it
-# on in the console with this off leaves the sampler without that role (it logs the
-# refusal; a Prometheus source needs none). Uses each cluster's metrics source (`metrics.clusters`
-# below or Admin > Clusters), else samples metrics-server into the Secret k9w-rightsizing
-# (primary cluster only).
+# Right-sizing defaults; console per-cluster switch wins (docs/deploy.md, "Right-sizing").
+# enabled: true also renders the metrics-server ClusterRole (Prometheus sources need none).
 rightsizing:
   enabled: false
-  sampleInterval: 1m   # 30s to 10m
-  retentionDays: 30    # 1 to 30; 30 serves the 30-day period
+  sampleInterval: 1m       # 30s to 10m (metrics-server sampling)
+  retentionDays: 30        # 1 to 30
 
-# Declarative per-cluster Prometheus-compatible metrics sources for Right-sizing and AI
-# (`query_metrics`). Supports Prometheus, VictoriaMetrics single-node or cluster
-# (`/select/<tenant>/prometheus` in `url`), Thanos, and Mimir. Remote `*.svc` URLs proxy
-# through the target cluster's API server (`services/proxy`, `auth.type: none`) unless
-# `direct: true` is set. Console overrides in Admin > Clusters (`p`) win per cluster.
-# Keep values files with secrets out of git, or use `metrics.existingSecrets` / `auth.existingSecret`.
+# Declarative per-cluster Prometheus-compatible metrics sources for Right-sizing and AI (docs/deploy.md, "Metrics (Prometheus)").
+# Console overrides in Admin > Clusters win; keep inline secrets out of git or use existingSecrets.
 metrics:
-  # Optional bearer tokens / basic passwords by cluster id, stored in `<fullname>-metrics-secrets`.
-  # Excludes `existingSecrets`.
-  secrets: {}
-  # Optional existing Secret whose keys are cluster ids holding bearer tokens or basic passwords.
-  existingSecrets: ""
-  # Map keyed by cluster id (`default` for primary cluster, or remote cluster id):
-  clusters: {}
-  #   default:
-  #     url: http://prometheus-server.monitoring.svc:9090
-  #     auth:
-  #       type: none                     # none, bearer or basic
-  #       username: ""                   # required when type is basic
-  #       secret: ""                     # moved to `<fullname>-metrics-secrets`
-  #       # existingSecret: ""           # optional per-cluster Secret
-  #       # secretKey: token
-  #     caConfigMap: ""                  # existing ConfigMap holding ca.crt
-  #     insecureSkipTLSVerify: false     # excludes caConfigMap
-  #     timeout: 10s
-  #     allowRawPromQL: false            # super-admins send raw PromQL on this cluster
-  #   prod:
-  #     url: https://vmselect.example.com/select/0/prometheus
-  #     direct: true
-  #     filter: 'cluster="prod"'
-  #     auth:
-  #       type: bearer
-  #       secret: ""
-  #     timeout: 15s
-  #     allowRawPromQL: false
+  secrets: {}              # {<clusterId>: token/password} moved to <fullname>-metrics-secrets; excludes existingSecrets
+  existingSecrets: ""      # existing Secret keyed by cluster id
+  clusters: {}             # {<clusterId>: {url, direct, filter, auth, caConfigMap, insecureSkipTLSVerify, timeout, allowRawPromQL}}
 
-# USED / %USED of PVCs and PVs, read from the kubelets.
+# PVC/PV USED and %USED from kubelet /stats/summary (docs/deploy.md, "Volume statistics").
 volumeStats:
   enabled: false
   port: 10250
-  interval: 60s
-  insecureSkipTLSVerify: false
-  caConfigMap: ""
+  interval: 60s            # min 10s
+  insecureSkipTLSVerify: false   # excludes caConfigMap
+  caConfigMap: ""          # existing ConfigMap holding ca.crt
 
-# Per-cluster alerts (Telegram and/or Mattermost-compatible), with optional read-only assistant
-# chat in each cluster's alert channel (docs/deploy.md, "Telegram alerts" / "Mattermost-compatible alerts").
-# Each cluster is configured in Admin > Clusters (n).
-# enabled is the default of the primary cluster's on/off switch (the console
-# switch overrides it; remote clusters default to off) and gives k9w the rights it needs on the
-# primary cluster (read pods and nodes, egress to Telegram).
-# Keep values files with tokens out of git, or pass them with
-# --set alerts.telegram.clusters.default.token=$TOKEN /
-# --set alerts.mattermost.clusters.default.token=$TOKEN (or use existingSecrets / existingSecret).
+# Per-cluster alerts and read-only chat assistant (docs/deploy.md, "Telegram alerts" / "Mattermost-compatible alerts").
+# Keep inline tokens out of git or use existingSecrets / per-cluster existingSecret.
 alerts:
-  enabled: false
+  enabled: false           # primary default switch (console wins) + primary pod/node RBAC and Telegram egress
   telegram:
-    # Optional existing Secret whose keys are cluster ids holding Telegram bot tokens.
-    # Excludes inline `clusters.<id>.token` (and legacy `token` / `tokens`).
-    existingSecrets: ""
-    # Map keyed by cluster id (`default` for primary cluster, or remote cluster id).
-    # Tokens and optional chatId given here win over console values for those clusters
-    # and work even when alerts.enabled=false (remote clusters' switches are independent).
-    clusters: {}
-    #   default:
-    #     token: ""                  # moved to `<fullname>-alerts-tokens`
-    #     # chatId: -1001234567890   # optional declarative group chat ID (negative int64; wins over /link)
-    #     # existingSecret: ""       # optional per-cluster Secret
-    #     # secretKey: token
-    #   prod:
-    #     token: ""
-    pollTimeout: 30s                 # long poll, at most 50s
-    # Legacy keys (deprecated; prefer `clusters.<id>` and `existingSecrets` above; `clusters.<id>`
-    # wins over legacy keys for the same cluster):
-    token: ""                  # legacy shorthand for tokens.default
-    tokens: {}                 # legacy {<cluster id>: <bot token>}
-    existingSecret: ""         # legacy single-cluster (primary only) existing Secret (key: tokenKey)
+    existingSecrets: ""    # existing Secret keyed by cluster id; excludes inline tokens
+    clusters: {}           # {<clusterId>: {token | existingSecret+secretKey, chatId}}; wins over console and legacy keys
+    pollTimeout: 30s       # 1s to 50s
+    # Deprecated legacy Telegram keys (prefer clusters.<id> / existingSecrets):
+    token: ""              # legacy shorthand for tokens.default
+    tokens: {}             # legacy {<clusterId>: token}
+    existingSecret: ""     # legacy primary-only existing Secret (key: tokenKey)
     tokenKey: token
     existingTokensSecret: ""   # legacy alias for existingSecrets
-  # Mattermost-compatible channel (API v4): works with Mattermost and with chat platforms built on
-  # the Mattermost API v4. Some such platforms route REST calls through a separate bot gateway URL
-  # while the WebSocket stays on the chat server, so both URLs are configurable either here in the
-  # deployment or per cluster in Admin > Clusters > Alerts:
-  #   - API URL: the bot gateway if there is one (e.g. https://bot-gateway.example.com), else the
-  #     chat server (e.g. https://chat.example.com).
-  #   - WebSocket URL: the chat server (e.g. wss://chat.example.com/api/v4/websocket); optional,
-  #     empty derives it from the API URL (most deployments only need apiUrl).
-  #   - Channel ID: optional 26-character ID from the channel menu > View Info. Empty runs in
-  #     direct-message-only mode, or lets you link a channel with a one-time code in Admin > Clusters > Alerts.
-  #   - Bot token: stored encrypted in Secret k9w-alerts and never shown again (or supply per-cluster
-  #     tokens here / via existingSecret / existingSecrets to mount them from the deployment).
-  # Clusters with apiUrl (or Telegram chatId) in alerts.*.clusters win over console values and are
-  # shown read-only in Admin > Clusters > Alerts (rendered into ConfigMap <fullname>-alerts-config;
-  # tokens are moved to Secret <fullname>-alerts-mm-tokens or mounted from existing Secrets).
-  # Note: the bot owner on such platforms can read a log of everything the bot sent, so k9w never
-  # sends Secret values to this channel (Secrets are always served through a one-time k9w link).
-  # The default per-bot-token rate limits below are intentionally low because bot gateways soft- or
-  # hard-suspend bots after repeated rate-limit hits.
-  mattermost:
-    # Optional existing Secret whose keys are cluster ids holding Mattermost-compatible bot tokens.
-    # Excludes inline `clusters.<id>.token`.
-    existingSecrets: ""
-    # Map keyed by cluster id (`default` for primary cluster, or remote cluster id):
-    clusters: {}
-    #   default:
-    #     apiUrl: https://bot-gateway.example.com          # bot gateway if the platform has one, else the chat server
-    #     wsUrl: wss://chat.example.com/api/v4/websocket   # optional; empty derives from apiUrl (most deployments only need apiUrl)
-    #     channelId: ""                                    # optional; 26 chars (empty: direct messages only, or link via code)
-    #     delivery: ""                                     # optional; empty sends alerts to every configured channel (telegram | mattermost | both)
-    #     token: ""                                        # moved to `<fullname>-alerts-mm-tokens`
-    #     # existingSecret: ""                             # optional per-cluster Secret
-    #     # secretKey: token
-    #   prod:
-    #     apiUrl: https://chat.example.com
-    #     token: ""
-    requestsPerMinute: 60      # 1 to 600; REST requests per minute per bot token
-    burst: 10                  # 1 to 100; REST burst size per bot token
-    postsPerMinute: 20         # 1 to 300; new posts per minute per bot token
-    editInterval: 10s          # 1s to 5m; minimum interval between progress edits per message
-    suspendDuration: 15m       # 1m to 24h; pause after 3x 429 in 5m or a suspension response
+  # Mattermost-compatible (API v4) chat servers / bot gateways (deprecated alias: alerts.mattermost).
+  mattermostCompatible:
+    existingSecrets: ""    # existing Secret keyed by cluster id; excludes inline tokens
+    clusters: {}           # {<clusterId>: {apiUrl, wsUrl?, channelId?, delivery?, token | existingSecret+secretKey}}
+    requestsPerMinute: 60  # 1 to 600 REST req/min per bot token
+    burst: 10              # 1 to 100 REST burst per bot token
+    postsPerMinute: 20     # 1 to 300 new posts/min per bot token
+    editInterval: 10s      # 1s to 5m between progress edits
+    suspendDuration: 15m   # 1m to 24h pause after 3x 429 in 5m or suspension
   rateLimit:
-    questionsPerHour: 20            # for the group
-    questionsPerUserPerMinute: 5    # for one Telegram user
-  publicURL: ""          # the link in messages; empty: externalURL
-  # The certificate rule: lets k9w's own ServiceAccount list the Secrets of every
-  # namespace, to read the dates of the TLS certificates. Off by default.
-  certificateExpiry: false
+    questionsPerHour: 20         # 1 to 1000 per cluster
+    questionsPerUserPerMinute: 5 # 1 to 100 per chat user
+  publicURL: ""            # base URL for links in messages; empty = externalURL
+  certificateExpiry: false # security: grants k9w's SA cluster-wide list on Secrets to read TLS cert dates
 
 serviceAccount:
-  name: ""   # empty: the chart creates one
-  annotations: {}
+  name: ""                 # empty = chart creates one; "default" refused (docs/deploy.md, "Values")
+  annotations: {}          # refused when serviceAccount.name is set
 
 createNamespace: false
 
 service:
-  type: ClusterIP
+  type: ClusterIP          # ClusterIP | NodePort | LoadBalancer
   port: 80
   annotations: {}
 
 ingress:
   enabled: false
-  host: ""   # e.g. k9w.example.com
-  path: ""   # e.g. /k9w to share the domain; no rewrite annotation
+  host: ""                 # e.g. k9w.example.com (sets externalURL)
+  path: ""                 # e.g. /k9w to share host; no rewrite annotation
   className: ""
   annotations: {}
   tls:
-    secretName: ""   # required
+    secretName: ""         # required when ingress.enabled is true
 
-# Gateway API instead of the Ingress.
+# Gateway API route instead of Ingress (docs/deploy.md, "Gateway API").
 httpRoute:
   enabled: false
   hostname: ""
   path: ""
   annotations: {}
-  parentRefs: []   # e.g. [{name: public, namespace: gateway-system, sectionName: https}]
+  parentRefs: []           # required when enabled, e.g. [{name: public, namespace: gateway-system, sectionName: https}]
 
-# By default only ports are limited, not addresses. Set ingressFrom, apiServer.cidrs and
-# strict to lock it down (docs/deploy.md "NetworkPolicy").
+# Default policy limits ports, not addresses; use strict: true in production (docs/deploy.md, "NetworkPolicy").
 networkPolicy:
   enabled: true
-  ingressFrom: []
-  strict: false
+  ingressFrom: []          # required with strict: true
+  strict: false            # refuse empty ingressFrom/apiServer.cidrs or empty `to` on active egress rules
   apiServer:
-    cidrs: []
+    cidrs: []              # required with strict: true
     ports: [443, 6443]
   dns:
     enabled: true
@@ -416,38 +205,38 @@ networkPolicy:
     enabled: false
     to: []
     ports: [443]
-  metrics:      # Per-cluster metrics sources (metrics.clusters or Admin > Clusters), used by both AI and Right-sizing. Legacy networkPolicy.prometheus is still accepted for upgrades.
+  metrics:                 # per-cluster metrics sources (deprecated alias: networkPolicy.prometheus)
     enabled: false
-    to: []   # e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: k9w-metrics}}}]
+    to: []
     ports: [9090, 8428]
-  egressToClusters: []   # e.g. [{cidrs: [203.0.113.10/32], ports: [6443]}]
+  egressToClusters: []     # [{cidrs: [...], ports: [443, 6443]}]
   audit:
     enabled: false
     to: []
     ports: [443]
   kubelet:
-    cidrs: []
-  telegram:   # api.telegram.org (alerts.enabled, Telegram tokens, or explicit networkPolicy.telegram.to); strict mode needs `to`
+    cidrs: []              # node CIDRs for volumeStats.port; required with strict: true
+  telegram:                # api.telegram.org egress; strict mode needs `to`
     enabled: true
-    to: []    # e.g. [{ipBlock: {cidr: 149.154.160.0/20}}, {ipBlock: {cidr: 91.108.4.0/22}}]
+    to: []
     ports: [443]
-  mattermost: # Mattermost-compatible chat server / bot gateway (enabled, alerts.mattermost tokens, or explicit to); strict mode needs `to`
+  mattermostCompatible:    # Mattermost-compatible server/gateway egress (deprecated alias: networkPolicy.mattermost); strict needs `to`
     enabled: false
-    to: []    # e.g. [{ipBlock: {cidr: 198.51.100.0/24}}]
+    to: []
     ports: [443]
   objectStorage:
     to: []
-    ports: []
+    ports: []              # empty = backup.objectStorage.endpoint port
     stsTo: []
   extraEgress: []
 
 terminationGracePeriodSeconds: 45   # min 35
 
-extraEnv: []
-extraVolumes: []
+extraEnv: []               # K9W_*, POD_NAME, POD_NAMESPACE refused
+extraVolumes: []           # hostPath refused (docs/deploy.md, "Extra volumes")
 extraVolumeMounts: []
 
-# Large clusters (~20,000 pods): limits.memory 512Mi. Min limit 128Mi.
+# Memory limit min 128Mi; large clusters (~20,000 pods) need ~512Mi (docs/deploy.md, "Memory").
 resources:
   requests:
     cpu: 20m
@@ -455,6 +244,7 @@ resources:
   limits:
     memory: 192Mi
 
+# Hardening enforced by values.schema.json; weakening is refused.
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532
@@ -469,24 +259,22 @@ securityContext:
   capabilities:
     drop: [ALL]
 
-# The audit log always goes to stdout; these add sinks.
+# Extra audit sinks besides stdout (docs/deploy.md, "Audit log").
 audit:
-  # Volume for the audit log file (replicaCount 1 only). Legacy top-level `persistence.*` is still accepted for upgrades.
-  persistence:
+  persistence:             # replicaCount 1 only (deprecated alias: persistence.*)
     enabled: false
     size: 1Gi
     storageClass: ""
     accessModes: [ReadWriteOnce]
     existingClaim: ""
   webhook:
-    url: ""
+    url: ""                # https:// required
     tokenSecret:
       name: ""
       key: token
     caConfigMap: ""
 
-# Scheduled, age-encrypted backups to S3-compatible storage. Keep the private keys
-# outside the cluster (docs/deploy.md "Backup and restore").
+# Scheduled age-encrypted S3 backups; keep private keys outside the cluster (docs/deploy.md, "Scheduled backups to object storage").
 backup:
   objectStorage:
     enabled: false
@@ -494,13 +282,13 @@ backup:
     bucket: ""
     prefix: k9w/
     region: us-east-1
-    pathStyle: false   # true for MinIO / Ceph
+    pathStyle: false       # true for MinIO / Ceph
     allowHTTP: false
     caConfigMap: ""
-    schedule: "0 2 * * *"   # UTC
-    keep: 14
-    catchup: 6h
-    recipients: []   # age public keys (age1...)
+    schedule: "0 2 * * *"  # UTC
+    keep: 14               # 1 to 1000
+    catchup: 6h            # 1m to 168h
+    recipients: []         # age public keys (age1..., max 16)
     includeConversations: false
     credentials:
       existingSecret: ""
@@ -508,7 +296,7 @@ backup:
       secretAccessKeyKey: secret-access-key
     webIdentity:
       roleArn: ""
-      audience: sts.amazonaws.com   # never an audience your API server accepts
+      audience: sts.amazonaws.com   # security: never an audience your API server accepts
       apiAudiences: []
       stsEndpoint: ""
       stsCaConfigMap: ""
@@ -525,7 +313,7 @@ podDisruptionBudget:
   minAvailable: ""
   maxUnavailable: ""
 
-strategy: {}
+strategy: {}               # RollingUpdate needs replicaCount > 1
 topologySpreadConstraints: []
 
 startupProbe:
@@ -534,10 +322,8 @@ startupProbe:
   failureThreshold: 60
   timeoutSeconds: 3
 
-# Block deleting or emptying k9w's state Secrets.
 stateGuard:
-  enabled: true
+  enabled: true            # block deleting or emptying k9w's state Secrets (Kubernetes 1.30+)
 
-# `helm uninstall` DELETES all k9w data; true keeps it.
 uninstall:
-  keepData: false
+  keepData: false          # false = helm uninstall DELETES all k9w data; true keeps it

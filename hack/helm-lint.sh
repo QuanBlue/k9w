@@ -586,13 +586,13 @@ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes\ndata:\n  note
 
 # 1) Default (gateway + separate WS URL + delivery) and remote cluster (plain Mattermost, derived WS, DM-only without channelId).
 good alerts-mm-clusters "${url[@]}" \
-  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gateway.example.com \
-  --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
-  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
-  --set alerts.mattermost.clusters.default.delivery=mattermost \
-  --set 'alerts.mattermost.clusters.default.token= mm-tok-def ' \
-  --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com \
-  --set alerts.mattermost.clusters.prod.token=mm-tok-prod
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermostCompatible.clusters.default.delivery=mattermost \
+  --set 'alerts.mattermostCompatible.clusters.default.token= mm-tok-def ' \
+  --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com \
+  --set alerts.mattermostCompatible.clusters.prod.token=mm-tok-prod
 f="$out/alerts-mm-clusters.yaml"
 grep -q '^  name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-clusters: ConfigMap missing"; fail=1; }
 grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-mm-clusters: Secret missing"; fail=1; }
@@ -606,28 +606,29 @@ grep -q 'Mattermost-compatible chat server / bot gateway' "$f" && grep -q 'port:
 grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-clusters: primary ClusterRole missing"; fail=1; }
 # Tokens must NEVER appear in the ConfigMap!
 cm_mm="$(helm template k9w "$chart" -n k9w "${url[@]}" \
-  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gateway.example.com \
-  --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
-  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
-  --set alerts.mattermost.clusters.default.token=mm-tok-def \
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermostCompatible.clusters.default.token=mm-tok-def \
   --show-only templates/alerts-configmap.yaml)"
 grep -q 'https://bot-gateway.example.com' <<<"$cm_mm" && grep -q 'wss://chat.example.com/api/v4/websocket' <<<"$cm_mm" && grep -q 'chan000000000000000alerts0' <<<"$cm_mm" || { echo "FAIL  alerts-mm-clusters: ConfigMap missing expected fields"; fail=1; }
 ! grep -qE 'mm-tok-def|"token"' <<<"$cm_mm" || { echo "FAIL  alerts-mm-clusters: bot token leaked into ConfigMap"; fail=1; }
-# NOTES lists configured clusters (with derived WS and DM-only label for prod) and NEVER leaks tokens.
+# NOTES lists configured clusters (with derived WS and DM-only label for prod) and NEVER leaks tokens or prints deprecation for the new key.
 notes_mm="$(helm template k9w "$notes_chart" -n k9w "${url[@]}" \
-  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gateway.example.com \
-  --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
-  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
-  --set alerts.mattermost.clusters.default.delivery=mattermost \
-  --set alerts.mattermost.clusters.default.token=mm-tok-def \
-  --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com \
-  --set alerts.mattermost.clusters.prod.token=mm-tok-prod \
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermostCompatible.clusters.default.delivery=mattermost \
+  --set alerts.mattermostCompatible.clusters.default.token=mm-tok-def \
+  --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com \
+  --set alerts.mattermostCompatible.clusters.prod.token=mm-tok-prod \
   --show-only templates/notes-render.yaml)"
 grep -q 'MATTERMOST-COMPATIBLE ALERTS' <<<"$notes_mm" && grep -q 'default: API https://bot-gateway.example.com | WS wss://chat.example.com/api/v4/websocket | channel chan000000000000000alerts0 | delivery mattermost' <<<"$notes_mm" && grep -q 'prod: API https://chat.example.com | WS wss://chat.example.com/api/v4/websocket (derived) | channel direct messages only' <<<"$notes_mm" || { echo "FAIL  alerts-mm-clusters: Mattermost NOTES missing cluster listing"; fail=1; }
 ! grep -qE 'mm-tok-def|mm-tok-prod' <<<"$notes_mm" || { echo "FAIL  alerts-mm-clusters: bot token leaked in NOTES"; fail=1; }
+! grep -q 'alerts.mattermost is deprecated' <<<"$notes_mm" || { echo "FAIL  alerts-mm-clusters: unexpected deprecation note for new key"; fail=1; }
 
 # 2) Remote-only cluster does not render primary ClusterRole; token-only entry skips ConfigMap.
-good alerts-mm-remote-token-only "${url[@]}" --set alerts.mattermost.clusters.prod.token=mm-tok-prod
+good alerts-mm-remote-token-only "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.token=mm-tok-prod
 f="$out/alerts-mm-remote-token-only.yaml"
 grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-mm-remote-token-only: Secret missing"; fail=1; }
 ! grep -qE 'name: k9w-alerts-config$|K9W_ALERTS_CONFIG' "$f" || { echo "FAIL  alerts-mm-remote-token-only: ConfigMap rendered for token-only entry"; fail=1; }
@@ -635,57 +636,154 @@ grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-mm-remote-
 
 # 3) Per-cluster existingSecret (+ custom secretKey) projects into /etc/k9w/alerts/mm-tokens/<id> without chart Secret.
 good alerts-mm-per-cluster-secret "${url[@]}" \
-  --set alerts.mattermost.clusters.default.apiUrl=https://chat.example.com \
-  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
-  --set alerts.mattermost.clusters.default.existingSecret=mm-primary-sec \
-  --set alerts.mattermost.clusters.default.secretKey=bot-token \
-  --set alerts.mattermost.clusters.prod.apiUrl=https://bot-gateway.example.com \
-  --set alerts.mattermost.clusters.prod.wsUrl=wss://chat.example.com/api/v4/websocket \
-  --set alerts.mattermost.clusters.prod.existingSecret=mm-prod-sec
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://chat.example.com \
+  --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermostCompatible.clusters.default.existingSecret=mm-primary-sec \
+  --set alerts.mattermostCompatible.clusters.default.secretKey=bot-token \
+  --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermostCompatible.clusters.prod.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermostCompatible.clusters.prod.existingSecret=mm-prod-sec
 f="$out/alerts-mm-per-cluster-secret.yaml"
 ! grep -qE 'name: k9w-alerts-mm-tokens$|checksum/alerts-mm-tokens' "$f" || { echo "FAIL  alerts-mm-per-cluster-secret: chart Secret rendered"; fail=1; }
 grep -q 'projected:' "$f" && grep -q 'name: mm-primary-sec$' "$f" && grep -q 'key: bot-token$' "$f" && grep -q 'path: default$' "$f" && grep -q 'name: mm-prod-sec$' "$f" && grep -q 'path: prod$' "$f" || { echo "FAIL  alerts-mm-per-cluster-secret: projected secrets missing"; fail=1; }
 
 # 4) Top-level existingSecrets mounts directly at /etc/k9w/alerts/mm-tokens (with or without clusters config) and renders primary RBAC.
-good alerts-mm-existing-secrets "${url[@]}" --set alerts.mattermost.existingSecrets=mm-all-clusters --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
+good alerts-mm-existing-secrets "${url[@]}" --set alerts.mattermostCompatible.existingSecrets=mm-all-clusters --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermostCompatible.clusters.prod.channelId=chan000000000000000alerts2
 f="$out/alerts-mm-existing-secrets.yaml"
 grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-mm-existing-secrets: tokens dir env missing"; fail=1; }
 grep -q 'secretName: mm-all-clusters$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" && grep -q '^  name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-existing-secrets: mount or ConfigMap missing"; fail=1; }
 grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-existing-secrets: primary alerts ClusterRole missing"; fail=1; }
 ! grep -qE 'name: k9w-alerts-mm-tokens$|checksum/alerts-mm-tokens' "$f" || { echo "FAIL  alerts-mm-existing-secrets: chart Secret rendered"; fail=1; }
-good alerts-mm-existing-secrets-only "${url[@]}" --set alerts.mattermost.existingSecrets=mm-only-sec
+good alerts-mm-existing-secrets-only "${url[@]}" --set alerts.mattermostCompatible.existingSecrets=mm-only-sec
 f="$out/alerts-mm-existing-secrets-only.yaml"
 grep -q 'secretName: mm-only-sec$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/mm-tokens$' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: Secret not mounted"; fail=1; }
 grep -q 'name: k9w-k9w-alerts$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: primary alerts ClusterRole missing"; fail=1; }
 ! grep -qE 'name: k9w-alerts-mm-tokens$|name: k9w-alerts-config$' "$f" || { echo "FAIL  alerts-mm-existing-secrets-only: unexpected Secret or ConfigMap rendered"; fail=1; }
 
 # 5) Rate-limit tuning, NetworkPolicy, strict NetworkPolicy, and refuse/schema rules.
-good alerts-mm-tuned "${url[@]}" --set alerts.mattermost.requestsPerMinute=120 --set alerts.mattermost.burst=20 --set alerts.mattermost.postsPerMinute=40 --set alerts.mattermost.editInterval=15s --set alerts.mattermost.suspendDuration=30m
+good alerts-mm-tuned "${url[@]}" --set alerts.mattermostCompatible.requestsPerMinute=120 --set alerts.mattermostCompatible.burst=20 --set alerts.mattermostCompatible.postsPerMinute=40 --set alerts.mattermostCompatible.editInterval=15s --set alerts.mattermostCompatible.suspendDuration=30m
 f="$out/alerts-mm-tuned.yaml"
 grep -A1 'name: K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE$' "$f" | grep -q '"120"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_BURST$' "$f" | grep -q '"20"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE$' "$f" | grep -q '"40"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_EDIT_INTERVAL$' "$f" | grep -q '"15s"' && grep -A1 'name: K9W_ALERTS_MATTERMOST_SUSPEND_DURATION$' "$f" | grep -q '"30m"' || { echo "FAIL  alerts-mm-tuned: tuned rate-limit env vars missing"; fail=1; }
-good alerts-mm-netpol "${url[@]}" --set networkPolicy.mattermost.enabled=true --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24' --set 'networkPolicy.mattermost.ports={443,8065}'
+good alerts-mm-netpol "${url[@]}" --set networkPolicy.mattermostCompatible.enabled=true --set 'networkPolicy.mattermostCompatible.to[0].ipBlock.cidr=198.51.100.0/24' --set 'networkPolicy.mattermostCompatible.ports={443,8065}'
 f="$out/alerts-mm-netpol.yaml"
 grep -q 'cidr: 198.51.100.0/24' "$f" && grep -q 'port: 8065' "$f" || { echo "FAIL  alerts-mm-netpol: Mattermost egress rule missing"; fail=1; }
-good alerts-mm-strict "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24'
-bad alerts-mm-strict-open 'networkPolicy.mattermost.to' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
-bad alerts-mm-strict-enabled-open 'networkPolicy.mattermost.to' "${url[@]}" --set networkPolicy.mattermost.enabled=true --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
-bad alerts-mm-existing-and-inline 'exclude each other' "${url[@]}" --set alerts.mattermost.existingSecrets=mm-all --set alerts.mattermost.clusters.prod.token=mm-tok
-bad alerts-mm-token-and-secret 'exclude each other' "${url[@]}" --set alerts.mattermost.clusters.prod.token=mm-tok --set alerts.mattermost.clusters.prod.existingSecret=mm-prod
-bad alerts-mm-secretkey-no-secret 'secretKey requires existingSecret' "${url[@]}" --set alerts.mattermost.clusters.prod.token=mm-tok --set alerts.mattermost.clusters.prod.secretKey=k
-bad alerts-mm-blank-token 'alerts.mattermost.clusters.prod.token is empty' "${url[@]}" --set 'alerts.mattermost.clusters.prod.token=   '
-bad alerts-mm-empty-cluster 'set apiUrl, or token' "${url[@]}" --set-json 'alerts.mattermost.clusters.prod={}'
-bad alerts-mm-missing-api 'apiUrl' "${url[@]}" --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
-bad alerts-mm-bad-api-http 'apiUrl' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=http://chat.example.com --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
-bad alerts-mm-bad-ws-scheme 'wsUrl' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.wsUrl=ws://chat.example.com/api/v4/websocket --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2
-bad alerts-mm-bad-channel 'channelId' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.channelId=NOT_VALID_26
-bad alerts-mm-bad-delivery 'delivery' "${url[@]}" --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.channelId=chan000000000000000alerts2 --set alerts.mattermost.clusters.prod.delivery=invalid
-bad alerts-mm-bad-cluster-id 'Prod' "${url[@]}" --set alerts.mattermost.clusters.Prod.token=mm-tok
-bad alerts-mm-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.mattermost.clusters.bad/id.token=mm-tok'
-bad alerts-mm-bad-existing-secrets-name 'existingSecrets' "${url[@]}" --set alerts.mattermost.existingSecrets=Bad_Name
-bad alerts-mm-bad-rpm 'requestsPerMinute' "${url[@]}" --set alerts.mattermost.requestsPerMinute=0
-bad alerts-mm-bad-burst 'burst' "${url[@]}" --set alerts.mattermost.burst=101
-bad alerts-mm-bad-ppm 'postsPerMinute' "${url[@]}" --set alerts.mattermost.postsPerMinute=301
-bad alerts-mm-unknown-key 'additional properties' "${url[@]}" --set alerts.mattermost.tokens.prod=mm-tok
+good alerts-mm-strict "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' --set 'networkPolicy.mattermostCompatible.to[0].ipBlock.cidr=198.51.100.0/24'
+bad alerts-mm-strict-open 'networkPolicy.mattermostCompatible.to' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+bad alerts-mm-strict-enabled-open 'networkPolicy.mattermostCompatible.to' "${url[@]}" --set networkPolicy.mattermostCompatible.enabled=true --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+bad alerts-mm-existing-and-inline 'exclude each other' "${url[@]}" --set alerts.mattermostCompatible.existingSecrets=mm-all --set alerts.mattermostCompatible.clusters.prod.token=mm-tok
+bad alerts-mm-token-and-secret 'exclude each other' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.token=mm-tok --set alerts.mattermostCompatible.clusters.prod.existingSecret=mm-prod
+bad alerts-mm-secretkey-no-secret 'secretKey requires existingSecret' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.token=mm-tok --set alerts.mattermostCompatible.clusters.prod.secretKey=k
+bad alerts-mm-blank-token 'alerts.mattermostCompatible.clusters.prod.token is empty' "${url[@]}" --set 'alerts.mattermostCompatible.clusters.prod.token=   '
+bad alerts-mm-empty-cluster 'set apiUrl, or token' "${url[@]}" --set-json 'alerts.mattermostCompatible.clusters.prod={}'
+bad alerts-mm-missing-api 'apiUrl' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.channelId=chan000000000000000alerts2
+bad alerts-mm-bad-api-http 'apiUrl' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=http://chat.example.com --set alerts.mattermostCompatible.clusters.prod.channelId=chan000000000000000alerts2
+bad alerts-mm-bad-ws-scheme 'wsUrl' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermostCompatible.clusters.prod.wsUrl=ws://chat.example.com/api/v4/websocket --set alerts.mattermostCompatible.clusters.prod.channelId=chan000000000000000alerts2
+bad alerts-mm-bad-channel 'channelId' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermostCompatible.clusters.prod.channelId=NOT_VALID_26
+bad alerts-mm-bad-delivery 'delivery' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermostCompatible.clusters.prod.channelId=chan000000000000000alerts2 --set alerts.mattermostCompatible.clusters.prod.delivery=invalid
+bad alerts-mm-bad-cluster-id 'Prod' "${url[@]}" --set alerts.mattermostCompatible.clusters.Prod.token=mm-tok
+bad alerts-mm-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.mattermostCompatible.clusters.bad/id.token=mm-tok'
+bad alerts-mm-bad-existing-secrets-name 'existingSecrets' "${url[@]}" --set alerts.mattermostCompatible.existingSecrets=Bad_Name
+bad alerts-mm-bad-rpm 'requestsPerMinute' "${url[@]}" --set alerts.mattermostCompatible.requestsPerMinute=0
+bad alerts-mm-bad-burst 'burst' "${url[@]}" --set alerts.mattermostCompatible.burst=101
+bad alerts-mm-bad-ppm 'postsPerMinute' "${url[@]}" --set alerts.mattermostCompatible.postsPerMinute=301
+bad alerts-mm-unknown-key 'additional properties' "${url[@]}" --set alerts.mattermostCompatible.tokens.prod=mm-tok
+
+# 6) Deprecated aliases (alerts.mattermost & networkPolicy.mattermost): identical rendered output, deprecation NOTES, and refuse when both set.
+good alerts-mm-alias-old "${url[@]}" \
+  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermost.clusters.default.delivery=mattermost \
+  --set alerts.mattermost.clusters.default.token=mm-tok-def \
+  --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com \
+  --set alerts.mattermost.clusters.prod.existingSecret=mm-prod-sec \
+  --set alerts.mattermost.clusters.prod.secretKey=bot-key \
+  --set alerts.mattermost.requestsPerMinute=90 \
+  --set alerts.mattermost.burst=15 \
+  --set alerts.mattermost.postsPerMinute=30 \
+  --set alerts.mattermost.editInterval=12s \
+  --set alerts.mattermost.suspendDuration=20m
+good alerts-mm-alias-new "${url[@]}" \
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://bot-gateway.example.com \
+  --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 \
+  --set alerts.mattermostCompatible.clusters.default.delivery=mattermost \
+  --set alerts.mattermostCompatible.clusters.default.token=mm-tok-def \
+  --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com \
+  --set alerts.mattermostCompatible.clusters.prod.existingSecret=mm-prod-sec \
+  --set alerts.mattermostCompatible.clusters.prod.secretKey=bot-key \
+  --set alerts.mattermostCompatible.requestsPerMinute=90 \
+  --set alerts.mattermostCompatible.burst=15 \
+  --set alerts.mattermostCompatible.postsPerMinute=30 \
+  --set alerts.mattermostCompatible.editInterval=12s \
+  --set alerts.mattermostCompatible.suspendDuration=20m
+if diff -u "$out/alerts-mm-alias-old.yaml" "$out/alerts-mm-alias-new.yaml" >"$out/alerts-mm-alias.diff"; then
+  echo "ok    diff    alerts.mattermost == alerts.mattermostCompatible"
+else
+  echo "FAIL  diff    alerts.mattermost != alerts.mattermostCompatible"
+  sed 's/^/      /' "$out/alerts-mm-alias.diff"
+  fail=1
+fi
+# Also verify existingSecrets in a shared namespace (objects protection) renders identically.
+helm template prom "$chart" -n monitoring "${url[@]}" --set alerts.mattermost.existingSecrets=mm-shared-sec --set alerts.mattermost.clusters.prod.existingSecret=mm-prod-sec >"$out/alerts-mm-shared-old.yaml"
+helm template prom "$chart" -n monitoring "${url[@]}" --set alerts.mattermostCompatible.existingSecrets=mm-shared-sec --set alerts.mattermostCompatible.clusters.prod.existingSecret=mm-prod-sec >"$out/alerts-mm-shared-new.yaml"
+if diff -u "$out/alerts-mm-shared-old.yaml" "$out/alerts-mm-shared-new.yaml" >"$out/alerts-mm-shared.diff"; then
+  echo "ok    diff    alerts.mattermost (shared ns) == alerts.mattermostCompatible"
+else
+  echo "FAIL  diff    alerts.mattermost (shared ns) != alerts.mattermostCompatible"
+  sed 's/^/      /' "$out/alerts-mm-shared.diff"
+  fail=1
+fi
+# NOTES prints deprecation hint when alerts.mattermost is used.
+notes_mm_old="$(helm template k9w "$notes_chart" -n k9w "${url[@]}" --set alerts.mattermost.clusters.default.apiUrl=https://chat.example.com --show-only templates/notes-render.yaml)"
+grep -q 'alerts.mattermost is deprecated; migrate to alerts.mattermostCompatible.' <<<"$notes_mm_old" || { echo "FAIL  alerts-mm-alias-old: deprecation hint missing in NOTES"; fail=1; }
+
+good netpol-mm-alias-old "${url[@]}" \
+  --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' \
+  --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' \
+  --set networkPolicy.mattermost.enabled=true \
+  --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24' \
+  --set 'networkPolicy.mattermost.ports={443,8065}'
+good netpol-mm-alias-new "${url[@]}" \
+  --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' \
+  --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' \
+  --set networkPolicy.mattermostCompatible.enabled=true \
+  --set 'networkPolicy.mattermostCompatible.to[0].ipBlock.cidr=198.51.100.0/24' \
+  --set 'networkPolicy.mattermostCompatible.ports={443,8065}'
+if diff -u "$out/netpol-mm-alias-old.yaml" "$out/netpol-mm-alias-new.yaml" >"$out/netpol-mm-alias.diff"; then
+  echo "ok    diff    networkPolicy.mattermost == networkPolicy.mattermostCompatible"
+else
+  echo "FAIL  diff    networkPolicy.mattermost != networkPolicy.mattermostCompatible"
+  sed 's/^/      /' "$out/netpol-mm-alias.diff"
+  fail=1
+fi
+notes_np_old="$(helm template k9w "$notes_chart" -n k9w "${url[@]}" --set networkPolicy.mattermost.enabled=true --show-only templates/notes-render.yaml)"
+grep -q 'networkPolicy.mattermost is deprecated; migrate to networkPolicy.mattermostCompatible.' <<<"$notes_np_old" || { echo "FAIL  netpol-mm-alias-old: deprecation hint missing in NOTES"; fail=1; }
+notes_np_new="$(helm template k9w "$notes_chart" -n k9w "${url[@]}" --set networkPolicy.mattermostCompatible.enabled=true --show-only templates/notes-render.yaml)"
+! grep -q 'networkPolicy.mattermost is deprecated' <<<"$notes_np_new" || { echo "FAIL  netpol-mm-alias-new: unexpected deprecation hint in NOTES"; fail=1; }
+
+bad alerts-mm-both-clusters 'alerts.mattermost and alerts.mattermostCompatible' "${url[@]}" \
+  --set alerts.mattermost.clusters.default.apiUrl=https://a.example.com \
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://b.example.com
+bad alerts-mm-both-existing-and-cluster 'alerts.mattermost and alerts.mattermostCompatible' "${url[@]}" \
+  --set alerts.mattermost.existingSecrets=mm-old \
+  --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com
+bad alerts-mm-both-ratelimits 'alerts.mattermost and alerts.mattermostCompatible' "${url[@]}" \
+  --set alerts.mattermost.requestsPerMinute=120 \
+  --set alerts.mattermostCompatible.burst=20
+bad netpol-mm-both-enabled 'networkPolicy.mattermost and networkPolicy.mattermostCompatible' "${url[@]}" \
+  --set networkPolicy.mattermost.enabled=true \
+  --set networkPolicy.mattermostCompatible.enabled=true
+bad netpol-mm-both-to 'networkPolicy.mattermost and networkPolicy.mattermostCompatible' "${url[@]}" \
+  --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24' \
+  --set 'networkPolicy.mattermostCompatible.to[0].ipBlock.cidr=203.0.113.0/24'
+bad netpol-mm-both-ports 'networkPolicy.mattermost and networkPolicy.mattermostCompatible' "${url[@]}" \
+  --set networkPolicy.mattermost.enabled=true \
+  --set 'networkPolicy.mattermostCompatible.ports={8065}'
+bad netpol-mm-both-netpol-off 'networkPolicy.mattermost and networkPolicy.mattermostCompatible' "${url[@]}" \
+  --set networkPolicy.enabled=false \
+  --set networkPolicy.mattermost.enabled=true \
+  --set networkPolicy.mattermostCompatible.enabled=true
 bad metrics-vm-select-url 'without /select/...' "${url[@]}" --set 'metrics.clusters.default.kind=victoriametrics-cluster' --set 'metrics.clusters.default.url=http://vm:8481/select/0/prometheus'
 bad metrics-tenant-on-prom 'victoriametrics-cluster' "${url[@]}" --set 'metrics.clusters.default.kind=prometheus' --set 'metrics.clusters.default.url=http://prom:9090' --set-string 'metrics.clusters.default.tenant=1'
 bad metrics-ca-and-insecure 'exclude each other' "${url[@]}" --set 'metrics.clusters.default.url=https://prom:9090' --set 'metrics.clusters.default.caConfigMap=ca' --set 'metrics.clusters.default.insecureSkipTLSVerify=true'
@@ -931,7 +1029,7 @@ expect editor-secrets-all-shared K9W_PROTECT_RELEASE_NAMESPACE objects
 expect editor-secrets-all-shared-forced-namespace K9W_PROTECT_RELEASE_NAMESPACE namespace
 # In objects mode the Secrets the pod mounts are k9w's own objects too.
 expect editor-secrets-all-shared K9W_RELEASE_OBJECT_NAMES prom-k9w,my-ai,my-tls
-tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all --set alerts.telegram.clusters.prod.existingSecret=my-tg-prod --set alerts.mattermost.existingSecrets=my-mm-all --set alerts.mattermost.clusters.prod.existingSecret=my-mm-prod
+tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all --set alerts.telegram.clusters.prod.existingSecret=my-tg-prod --set alerts.mattermostCompatible.existingSecrets=my-mm-all --set alerts.mattermostCompatible.clusters.prod.existingSecret=my-mm-prod
 expect editor-secrets-all-shared-alerts K9W_RELEASE_OBJECT_NAMES prom-k9w,my-tg,my-tg-all,my-tg-prod,my-mm-all,my-mm-prod
 tpl editor-secrets-all-shared-metrics prom monitoring --set rbac.editorSecrets=all --set metrics.existingSecrets=my-metrics-dir --set 'metrics.clusters.prod.url=http://prom:9090' --set 'metrics.clusters.prod.auth.type=bearer' --set 'metrics.clusters.prod.auth.existingSecret=my-prod-metric'
 expect editor-secrets-all-shared-metrics K9W_RELEASE_OBJECT_NAMES prom-k9w,my-metrics-dir,my-prod-metric
@@ -1154,14 +1252,14 @@ expect airgap-shared-ns K9W_RELEASE_OBJECT_NAMES prom-k9w,corp-regcred
 good alerts-both-channels "${url[@]}" \
   --set alerts.enabled=true \
   --set alerts.telegram.clusters.default.chatId=-1001234567890 --set alerts.telegram.clusters.default.token=123456:TG-BOTH \
-  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gw.example.com --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
-  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 --set alerts.mattermost.clusters.default.delivery=both \
-  --set alerts.mattermost.clusters.default.token=MM-BOTH-TOK \
-  --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.token=MM-PROD-TOK \
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://bot-gw.example.com --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 --set alerts.mattermostCompatible.clusters.default.delivery=both \
+  --set alerts.mattermostCompatible.clusters.default.token=MM-BOTH-TOK \
+  --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermostCompatible.clusters.prod.token=MM-PROD-TOK \
   --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' \
   --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' \
   --set 'networkPolicy.telegram.to[0].ipBlock.cidr=149.154.160.0/20' \
-  --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24'
+  --set 'networkPolicy.mattermostCompatible.to[0].ipBlock.cidr=198.51.100.0/24'
 f="$out/alerts-both-channels.yaml"
 grep -q '^  name: k9w-alerts-config$' "$f" && grep -q '^  name: k9w-alerts-tokens$' "$f" && grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-both-channels: missing ConfigMap or Secrets"; fail=1; }
 grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q '/etc/k9w/alerts/tokens' && grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q '/etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-both-channels: token dirs missing"; fail=1; }
@@ -1188,6 +1286,74 @@ grep -A1 'name: K9W_TIMEZONE$' "$out/timezone-set.yaml" | grep -q 'value: "Asia/
 
 good older-values-strategy "${url[@]}" --set replicaCount=null --set strategy.type=Recreate
 grep -q '  replicas: 1$' "$out/older-values-strategy.yaml" || { echo "FAIL  older-values-strategy: replicas defaulted to 0 instead of 1"; fail=1; }
+
+# Every optional block switched on:
+# 1) Single-replica full matrix (enables audit.persistence + audit.webhook + S3 credentials + telegram existingSecrets + mattermostCompatible inline token & per-cluster existingSecret).
+all_common=(
+  --set ingress.enabled=true --set ingress.host=k9w.example.com --set ingress.className=nginx --set ingress.tls.secretName=k9w-tls
+  --set httpRoute.enabled=true --set httpRoute.hostname=k9w.example.com --set 'httpRoute.parentRefs[0].name=public' --set 'httpRoute.parentRefs[0].namespace=gateway-system'
+  --set features.readOnly=false --set features.exec=true --set features.secretReveal=true --set features.portForward=true --set features.debug=true
+  --set portForwardOrigin=https://pf.example.com
+  --set 'trustedProxies={10.244.0.0/16}' --set timezone=UTC
+  --set debug.sysadminProfile=true --set debug.node.enabled=true --set debug.node.namespace=ops-debug
+  --set debug.clusters.default.enabled=true --set debug.clusters.default.node.enabled=true --set debug.clusters.default.node.namespace=ops-debug
+  --set debug.clusters.prod.enabled=true --set debug.clusters.prod.node.enabled=false
+  --set debug.sweeper.enabled=true
+  --set ai.enabled=true
+  --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic' --set 'ai.config.providers[0].apiKey=sk-fake-all' --set 'ai.config.providers[0].models[0].id=claude-opus-5-5'
+  --set 'ai.config.providers[1].id=local' --set 'ai.config.providers[1].type=openai-compatible' --set 'ai.config.providers[1].baseURL=http://ollama.ai:11434/v1' --set 'ai.config.providers[1].allowInsecure=true' --set 'ai.config.providers[1].models[0].id=qwen3'
+  --set 'ai.config.allowedGroups={k9w:editor,k9w:super-admin}'
+  --set 'metrics.clusters.default.url=https://prom.monitoring.svc:9090' --set 'metrics.clusters.default.auth.type=bearer' --set 'metrics.clusters.default.auth.secret=fake-prom-tok' --set 'metrics.clusters.default.caConfigMap=prom-ca'
+  --set 'metrics.clusters.prod.url=https://vm.example.com/select/0/prometheus' --set 'metrics.clusters.prod.direct=true' --set 'metrics.clusters.prod.filter=cluster="prod"' --set 'metrics.clusters.prod.auth.type=bearer' --set 'metrics.clusters.prod.auth.existingSecret=vm-prod-sec'
+  --set 'clusters.remote[0].id=prod' --set 'clusters.remote[0].displayName=Production' --set 'clusters.remote[0].existingSecret=prod-kubeconfig'
+  --set history.enabled=true --set history.secrets=true
+  --set pulses.history=true
+  --set rightsizing.enabled=true
+  --set volumeStats.enabled=true --set volumeStats.caConfigMap=kubelet-ca
+  --set alerts.enabled=true --set alerts.certificateExpiry=true --set alerts.publicURL=https://k9w.example.com
+  --set audit.webhook.url=https://siem.example.com/audit --set audit.webhook.tokenSecret.name=audit-hook-tok --set audit.webhook.caConfigMap=audit-ca
+  --set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint=https://s3.eu-west-1.amazonaws.com --set backup.objectStorage.bucket=k9w-backups --set backup.objectStorage.caConfigMap=s3-ca --set "backup.objectStorage.recipients={$r1}"
+  --set networkPolicy.enabled=true --set networkPolicy.strict=true
+  --set 'networkPolicy.ingressFrom[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=ingress-system'
+  --set 'networkPolicy.apiServer.cidrs={10.96.0.1/32}'
+  --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24' --set 'networkPolicy.ai.ports={443,11434}'
+  --set networkPolicy.metrics.enabled=true --set 'networkPolicy.metrics.to[0].ipBlock.cidr=198.51.100.10/32' --set 'networkPolicy.metrics.ports={9090,443}'
+  --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32}' --set 'networkPolicy.egressToClusters[0].ports={6443}'
+  --set networkPolicy.audit.enabled=true --set 'networkPolicy.audit.to[0].ipBlock.cidr=198.51.100.20/32'
+  --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
+  --set networkPolicy.telegram.enabled=true --set 'networkPolicy.telegram.to[0].ipBlock.cidr=149.154.160.0/20'
+  --set networkPolicy.mattermostCompatible.enabled=true --set 'networkPolicy.mattermostCompatible.to[0].ipBlock.cidr=198.51.100.0/24'
+  --set 'networkPolicy.objectStorage.to[0].ipBlock.cidr=198.51.100.30/32'
+  --set 'networkPolicy.extraEgress[0].to[0].ipBlock.cidr=192.0.2.1/32' --set 'networkPolicy.extraEgress[0].ports[0].port=8443' --set 'networkPolicy.extraEgress[0].ports[0].protocol=TCP'
+)
+good all-optional-single "${all_common[@]}" \
+  --set replicaCount=1 \
+  --set audit.persistence.enabled=true --set audit.persistence.size=2Gi \
+  --set alerts.telegram.existingSecrets=tg-all-sec --set alerts.telegram.clusters.default.chatId=-1001234567890 \
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://bot-gw.example.com --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 --set alerts.mattermostCompatible.clusters.default.token=fake-mm-token \
+  --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermostCompatible.clusters.prod.existingSecret=mm-prod-sec \
+  --set backup.objectStorage.credentials.existingSecret=s3-creds
+f="$out/all-optional-single.yaml"
+for k in '^kind: Ingress$' '^kind: HTTPRoute$' '^kind: PersistentVolumeClaim$' '^kind: NetworkPolicy$' '^kind: ValidatingAdmissionPolicy$' 'name: k9w-alerts-config$' 'name: k9w-alerts-mm-tokens$' 'name: k9w-ai-apikeys$' 'name: k9w-metrics-secrets$' 'name: k9w-k9w-volstats$' 'name: k9w-k9w-rightsizing$' 'name: k9w-k9w-debug-sweeper$'; do
+  grep -q "$k" "$f" || { echo "FAIL  all-optional-single: missing $k"; fail=1; }
+done
+
+# 2) HA replicaCount=2 full matrix (RollingUpdate + PDB + topologySpread + S3 webIdentity + telegram inline token & per-cluster existingSecret + mattermostCompatible existingSecrets).
+good all-optional-ha "${all_common[@]}" \
+  --set replicaCount=2 \
+  --set podDisruptionBudget.enabled=true --set podDisruptionBudget.minAvailable=1 \
+  --set strategy.type=RollingUpdate --set strategy.rollingUpdate.maxUnavailable=0 --set strategy.rollingUpdate.maxSurge=1 \
+  --set 'topologySpreadConstraints[0].maxSkew=1' --set 'topologySpreadConstraints[0].topologyKey=topology.kubernetes.io/zone' --set 'topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' \
+  --set alerts.telegram.clusters.default.token=123456:fake-tg-token --set alerts.telegram.clusters.default.chatId=-1001234567890 \
+  --set alerts.telegram.clusters.prod.existingSecret=tg-prod-sec \
+  --set alerts.mattermostCompatible.existingSecrets=mm-all-sec \
+  --set alerts.mattermostCompatible.clusters.default.apiUrl=https://bot-gw.example.com --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 \
+  --set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/k9w-backup --set backup.objectStorage.webIdentity.stsCaConfigMap=sts-ca \
+  --set 'networkPolicy.objectStorage.stsTo[0].ipBlock.cidr=198.51.100.40/32'
+f="$out/all-optional-ha.yaml"
+for k in '^kind: Ingress$' '^kind: HTTPRoute$' '^kind: PodDisruptionBudget$' '^kind: NetworkPolicy$' '  replicas: 2$' 'name: K9W_REPLICAS$' 'name: k9w-alerts-config$' 'name: k9w-alerts-tokens$' 'secretName: mm-all-sec$' 'name: K9W_BACKUP_S3_ROLE_ARN$'; do
+  grep -q "$k" "$f" || { echo "FAIL  all-optional-ha: missing $k"; fail=1; }
+done
 
 echo "== refuse"
 bad volstats-insecure-and-ca "exclude each other" "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set volumeStats.caConfigMap=ca

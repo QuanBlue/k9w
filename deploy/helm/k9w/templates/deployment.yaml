@@ -48,7 +48,6 @@
 {{- /* Alerts (Telegram & Mattermost-compatible): canonical per-cluster `clusters:` map + top-level `existingSecrets` (plus legacy Telegram keys). Without a deployment token/config for a cluster, its settings are configured in Admin > Clusters (n) and tokens stay sealed in Secret k9w-alerts. */ -}}
 {{- $alerts := .Values.alerts | default dict -}}
 {{- $tg := $alerts.telegram | default dict -}}
-{{- $mm := $alerts.mattermost | default dict -}}
 {{- $tgPlan := include "k9w.alertsTGPlan" . | fromJson -}}
 {{- $mmPlan := include "k9w.alertsMMPlan" . | fromJson -}}
 {{- $alertsValueTokens := not (empty $tgPlan.valueTokens) -}}
@@ -65,7 +64,7 @@
 {{- $alertsRate := $alerts.rateLimit | default dict -}}
 {{- /* Alerts can be turned on in the console too, so values that are not the defaults are always passed. */ -}}
 {{- $alertsTuned := or $alerts.publicURL (ne (toString ($tg.pollTimeout | default "30s")) "30s") (ne (toString ($alertsRate.questionsPerHour | default 20)) "20") (ne (toString ($alertsRate.questionsPerUserPerMinute | default 5)) "5") -}}
-{{- $alertsMMTuned := or (ne (toString ($mm.requestsPerMinute | default 60)) "60") (ne (toString ($mm.burst | default 10)) "10") (ne (toString ($mm.postsPerMinute | default 20)) "20") (ne (toString ($mm.editInterval | default "10s")) "10s") (ne (toString ($mm.suspendDuration | default "15m")) "15m") -}}
+{{- $alertsMMTuned := $mmPlan.tuned -}}
 {{- $alertsMMConfigured := or $alertsMMTokensDir $alertsMMConfig $alertsMMTuned -}}
 {{- $alertsConfigured := or $alerts.enabled $alertsToken $alertsTokensDir $alertsConfig $alertsTuned $alertsMMConfigured -}}
 {{- $clusters := .Values.clusters | default dict -}}
@@ -458,15 +457,15 @@ spec:
               value: {{ $tg.pollTimeout | default "30s" | quote }}
             {{- if or $alerts.enabled $alertsMMConfigured }}
             - name: K9W_ALERTS_MATTERMOST_REQUESTS_PER_MINUTE
-              value: {{ $mm.requestsPerMinute | default 60 | quote }}
+              value: {{ int $mmPlan.requestsPerMinute | quote }}
             - name: K9W_ALERTS_MATTERMOST_BURST
-              value: {{ $mm.burst | default 10 | quote }}
+              value: {{ int $mmPlan.burst | quote }}
             - name: K9W_ALERTS_MATTERMOST_POSTS_PER_MINUTE
-              value: {{ $mm.postsPerMinute | default 20 | quote }}
+              value: {{ int $mmPlan.postsPerMinute | quote }}
             - name: K9W_ALERTS_MATTERMOST_EDIT_INTERVAL
-              value: {{ $mm.editInterval | default "10s" | quote }}
+              value: {{ $mmPlan.editInterval | quote }}
             - name: K9W_ALERTS_MATTERMOST_SUSPEND_DURATION
-              value: {{ $mm.suspendDuration | default "15m" | quote }}
+              value: {{ $mmPlan.suspendDuration | quote }}
             {{- end }}
             - name: K9W_ALERTS_QUESTIONS_PER_HOUR
               value: {{ ($alerts.rateLimit).questionsPerHour | default 20 | quote }}

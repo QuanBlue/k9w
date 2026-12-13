@@ -378,7 +378,9 @@ def main() -> int:
         "persistence",              # deprecated legacy audit/data volume
         "ai.metrics",               # deprecated legacy Prometheus source
         "ai.config.",               # optional subfields of empty ai.config: {}
+        "alerts.mattermost",        # deprecated alias for alerts.mattermostCompatible
         "networkPolicy.prometheus", # deprecated legacy Prometheus egress
+        "networkPolicy.mattermost", # deprecated alias for networkPolicy.mattermostCompatible
         "resources.claims",         # optional K8s DRA field
         "securityContext.capabilities.add",
         "securityContext.runAsNonRoot",
@@ -574,11 +576,11 @@ def main() -> int:
         ("alerts.telegram.pollTimeout", "DefaultAlertsPollTimeout", "internal/config/alerts.go", "dur"),
         ("alerts.rateLimit.questionsPerHour", "DefaultAlertsPerHour", "internal/config/alerts.go", "int"),
         ("alerts.rateLimit.questionsPerUserPerMinute", "DefaultAlertsPerMinute", "internal/config/alerts.go", "int"),
-        ("alerts.mattermost.requestsPerMinute", "DefaultAlertsMMRequestsPerMin", "internal/config/alerts.go", "int"),
-        ("alerts.mattermost.burst", "DefaultAlertsMMBurst", "internal/config/alerts.go", "int"),
-        ("alerts.mattermost.postsPerMinute", "DefaultAlertsMMPostsPerMin", "internal/config/alerts.go", "int"),
-        ("alerts.mattermost.editInterval", "DefaultAlertsMMEditInterval", "internal/config/alerts.go", "dur"),
-        ("alerts.mattermost.suspendDuration", "DefaultAlertsMMSuspendDuration", "internal/config/alerts.go", "dur"),
+        ("alerts.mattermostCompatible.requestsPerMinute", "DefaultAlertsMMRequestsPerMin", "internal/config/alerts.go", "int"),
+        ("alerts.mattermostCompatible.burst", "DefaultAlertsMMBurst", "internal/config/alerts.go", "int"),
+        ("alerts.mattermostCompatible.postsPerMinute", "DefaultAlertsMMPostsPerMin", "internal/config/alerts.go", "int"),
+        ("alerts.mattermostCompatible.editInterval", "DefaultAlertsMMEditInterval", "internal/config/alerts.go", "dur"),
+        ("alerts.mattermostCompatible.suspendDuration", "DefaultAlertsMMSuspendDuration", "internal/config/alerts.go", "dur"),
         ("backup.objectStorage.prefix", "DefaultBackupPrefix", "internal/config/objectbackup.go", "str"),
         ("backup.objectStorage.region", "DefaultBackupRegion", "internal/config/objectbackup.go", "str"),
         ("backup.objectStorage.schedule", "DefaultBackupSchedule", "internal/config/objectbackup.go", "str"),

@@ -561,7 +561,7 @@
             "existingTokensSecret": {"description": "Legacy alias for existingSecrets.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
           }
         },
-        "mattermost": {
+        "mattermostCompatible": {
           "description": "Mattermost-compatible (API v4) alert and assistant channel: per-cluster URLs, channel IDs, bot tokens, and per-bot-token rate limits.",
           "type": "object",
           "additionalProperties": false,
@@ -569,6 +569,37 @@
             "existingSecrets": {"description": "Existing Secret in the release namespace whose keys are cluster ids, each holding a Mattermost-compatible bot token.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
             "clusters": {
               "description": "Per-cluster Mattermost-compatible targets and bot tokens by cluster id (`default` for primary, or remote cluster id). Non-secret config goes into ConfigMap <fullname>-alerts-config; inline tokens go into Secret <fullname>-alerts-mm-tokens.",
+              "type": "object",
+              "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "apiUrl": {"description": "REST base URL (https://…): the bot gateway if the platform has one, else the chat server.", "type": "string", "maxLength": 512, "pattern": "^(https://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?)?$"},
+                  "wsUrl": {"description": "Optional WebSocket URL (wss://…); empty derives it from apiUrl (most deployments only need apiUrl).", "type": "string", "maxLength": 512, "pattern": "^(wss://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?)?$"},
+                  "channelId": {"description": "Optional 26-character lowercase alphanumeric Mattermost-compatible channel ID; empty runs in direct-message-only mode (or link via code).", "type": "string", "pattern": "^([a-z0-9]{26})?$"},
+                  "delivery": {"description": "Optional delivery restriction when saved settings never set delivery; empty sends alerts to every configured channel (telegram, mattermost, or both).", "type": "string", "enum": ["", "telegram", "mattermost", "both"]},
+                  "token": {"description": "Inline bot token; moved into Secret <fullname>-alerts-mm-tokens (never in the ConfigMap).", "type": "string"},
+                  "existingSecret": {"description": "Optional per-cluster existing Secret in the release namespace.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
+                  "secretKey": {"description": "Key in existingSecret holding the bot token (default: token).", "type": "string", "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]*$"}
+                }
+              }
+            },
+            "requestsPerMinute": {"type": "integer", "minimum": 1, "maximum": 600},
+            "burst": {"type": "integer", "minimum": 1, "maximum": 100},
+            "postsPerMinute": {"type": "integer", "minimum": 1, "maximum": 300},
+            "editInterval": {"$ref": "#/definitions/duration"},
+            "suspendDuration": {"$ref": "#/definitions/duration"}
+          }
+        },
+        "mattermost": {
+          "description": "Deprecated: use alerts.mattermostCompatible instead. Still accepted as an alias for upgrades from v0.5.0/v0.6.0; cannot be combined with alerts.mattermostCompatible.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecrets": {"description": "Deprecated alias for alerts.mattermostCompatible.existingSecrets.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
+            "clusters": {
+              "description": "Deprecated alias for alerts.mattermostCompatible.clusters.",
               "type": "object",
               "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
               "additionalProperties": {
@@ -734,7 +765,8 @@
           }
         },
         "telegram": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "to": {"type": "array", "items": {"type": "object"}}, "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}}},
-        "mattermost": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "to": {"type": "array", "items": {"type": "object"}}, "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}}},
+        "mattermostCompatible": {"description": "Egress to a Mattermost-compatible (API v4) chat server or bot gateway.", "type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "to": {"type": "array", "items": {"type": "object"}}, "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}}},
+        "mattermost": {"description": "Deprecated: use networkPolicy.mattermostCompatible instead. Still accepted as an alias for upgrades from v0.5.0/v0.6.0; cannot be combined with networkPolicy.mattermostCompatible.", "type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "to": {"type": "array", "items": {"type": "object"}}, "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}}},
         "kubelet": {
           "type": "object",
           "additionalProperties": false,

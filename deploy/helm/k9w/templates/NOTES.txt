@@ -14,10 +14,10 @@
 {{- end -}}
 {{- $guard := and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) -}}
 {{- $tgPlan := include "k9w.alertsTGPlan" . | fromJson -}}
-{{- $mm := ((.Values.alerts | default dict).mattermost) | default dict -}}
 {{- $mmPlan := include "k9w.alertsMMPlan" . | fromJson -}}
+{{- $mmNP := include "k9w.netpolMM" . | fromJson -}}
 {{- $mmClusters := ($mmPlan.config | default dict).clusters | default dict -}}
-{{- $mmConfigured := or (not (empty $mmClusters)) (not (empty $mmPlan.valueTokens)) (not (empty $mmPlan.clusterSecrets)) (ne ($mmPlan.existingSecrets | default "") "") (eq (toString (($np.mattermost | default dict).enabled)) "true") (not (empty (($np.mattermost | default dict).to))) (ne (toString ($mm.requestsPerMinute | default 60)) "60") (ne (toString ($mm.burst | default 10)) "10") (ne (toString ($mm.postsPerMinute | default 20)) "20") (ne (toString ($mm.editInterval | default "10s")) "10s") (ne (toString ($mm.suspendDuration | default "15m")) "15m") -}}
+{{- $mmConfigured := or (not (empty $mmClusters)) (not (empty $mmPlan.valueTokens)) (not (empty $mmPlan.clusterSecrets)) (ne ($mmPlan.existingSecrets | default "") "") $mmNP.enabled (not (empty $mmNP.to)) $mmPlan.tuned -}}
 k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 
 ╭─ NEXT STEPS ────────────────────────────────────────────────────
@@ -103,6 +103,12 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- if $tgPlan.legacyUsed }}
 {{- $w = append $w "Legacy alerts.telegram.* token keys (token, tokens, existingSecret, existingTokensSecret) are deprecated; migrate to alerts.telegram.clusters.<id> and alerts.telegram.existingSecrets." }}
 {{- end }}
+{{- if $mmPlan.legacyUsed }}
+{{- $w = append $w "alerts.mattermost is deprecated; migrate to alerts.mattermostCompatible." }}
+{{- end }}
+{{- if $mmNP.legacyUsed }}
+{{- $w = append $w "networkPolicy.mattermost is deprecated; migrate to networkPolicy.mattermostCompatible." }}
+{{- end }}
 {{- if not $guard }}
 {{- $w = append $w (printf "k9w's Secrets are not protected from deletion (%s)." (ternary "needs Kubernetes 1.30" "stateGuard.enabled=false" (semverCompare "<1.30.0-0" .Capabilities.KubeVersion.Version))) }}
 {{- end }}
@@ -141,8 +147,8 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 │    • On platforms where the bot owner can read everything the
 │      bot sent, k9w never sends Secret values to this channel
 │      (Secrets use one-time k9w links only).
-│    • Default limits are intentionally low ({{ $mm.requestsPerMinute | default 60 }} req/min, burst {{ $mm.burst | default 10 }},
-│      {{ $mm.postsPerMinute | default 20 }} posts/min, {{ $mm.editInterval | default "10s" }} progress edits, {{ $mm.suspendDuration | default "15m" }} suspend)
+│    • Default limits are intentionally low ({{ int $mmPlan.requestsPerMinute }} req/min, burst {{ int $mmPlan.burst }},
+│      {{ int $mmPlan.postsPerMinute }} posts/min, {{ $mmPlan.editInterval }} progress edits, {{ $mmPlan.suspendDuration }} suspend)
 │      because gateways suspend bots after repeated limit hits.
 ╰────────────────────────────────────────────────────────────────
 {{- end }}

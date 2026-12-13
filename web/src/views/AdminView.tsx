@@ -121,7 +121,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
           <BackupSection />
         </Match>
         <Match when={section() === "ai"}>
-          <AdminAI keep={aiKeep} />
+          <AdminAI keep={aiKeep} settingsStore={store} />
         </Match>
       </Switch>
     </SideConsole>

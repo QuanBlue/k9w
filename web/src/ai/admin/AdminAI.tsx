@@ -10,10 +10,13 @@ import { Banner, Frame } from "../../components/Frame";
 import { SaveBar } from "../../components/SaveBar";
 import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
+import { isSuperAdmin } from "../../api";
 import type { Binding } from "../../keys";
 import { adminRoute } from "../../admin";
-import { presetSettingFocus } from "../../adminSettings";
+import { normalize, sameValue } from "../../adminSettings";
 import { useEnv } from "../../views/env";
+import { PendingBanner, SettingsOverlays } from "../../views/SettingsView";
+import { createSettingsStore, type SettingsStore } from "../../views/settingsStore";
 import {
   addListedModels,
   addModelProblem,
@@ -76,9 +79,9 @@ type KeyTestState = { state: "running" } | { state: "ok"; text: string } | { sta
 const keyTestText = (s: KeyTestState, hasConfigured: boolean): string =>
   s.state === "running" ? "testing…" : s.state === "ok" ? s.text : `failed: ${s.error}${hasConfigured ? " (keeping current key)" : ""}`;
 
-const OFF = 'the assistant is off: turn on "feature-ai" in the Server section';
+const OFF = "AI assistant is off: turn on the switch above (feature-ai) and save";
 
-export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
+export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsStore }): JSX.Element {
   const env = useEnv();
   const keep = props.keep;
   const st: AiAdminStore =
@@ -87,6 +90,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       keep.dispose = dispose;
       return (keep.store = createAiAdminStore());
     });
+  const ownSettings = !props.settingsStore;
+  const sst: SettingsStore = props.settingsStore ?? createSettingsStore(env);
   let list: HTMLDivElement | undefined;
   const [sel, setSel] = createSignal(0);
   const [ask, setAsk] = createSignal<Ask | null>(null);
@@ -112,31 +117,110 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
 
   const v = () => st.view();
   const ro = () => st.readOnly();
-  const rows = createMemo(() => cursorRows(st.form()));
+  const isSuper = () => !!env.me && isSuperAdmin(env.me);
+  const featureSetting = createMemo(() => sst.state()?.settings.find((s) => s.key === "feature-ai"));
+  const settingsUnavailable = () => {
+    const err = sst.loadError();
+    return !!err && /ignore-settings|without the supervisor/i.test(err);
+  };
+  const settingsManaged = () => sst.readOnly() || !!featureSetting()?.readOnly || settingsUnavailable();
+  const canEditSwitch = () => isSuper() && !!featureSetting() && !sst.readOnly() && !featureSetting()!.readOnly && !sst.loadError();
+  const savedEnabled = () => {
+    const s = featureSetting();
+    return s ? normalize("bool", s.value) === "true" : !!(v()?.enabled);
+  };
+  const defaultEnabled = () => {
+    const s = featureSetting();
+    return s ? normalize("bool", s.default) === "true" : false;
+  };
+  const featureEdit = () => {
+    const s = featureSetting();
+    return s ? sst.edits()[s.key] : undefined;
+  };
+  const switchReset = () => featureEdit() === null;
+  const switchDirty = () => {
+    const s = featureSetting();
+    return s ? sst.changes().some((c) => c.key === s.key) : false;
+  };
+  const switchVal = () => {
+    const s = featureSetting();
+    if (!s) return !!(v()?.enabled);
+    const e = sst.edits()[s.key];
+    return normalize("bool", e === undefined || e === null ? s.value : e) === "true";
+  };
+  const switchSourceLabel = () => {
+    if (settingsManaged()) return "deployment";
+    const s = featureSetting();
+    if (s) return s.source;
+    return v()?.enabled ? "flag" : "default";
+  };
+  const switchSourceCls = () => {
+    if (settingsManaged()) return "set-src-flag";
+    const src = featureSetting()?.source ?? (v()?.enabled ? "flag" : "default");
+    if (src === "web") return "set-src-web";
+    if (src === "flag" || src === "env" || src === "helm") return "set-src-flag";
+    return "";
+  };
+  const switchReadOnlyReason = (): string => {
+    if (!isSuper()) return "Only members of k9w:super-admin can change this.";
+    const s = featureSetting();
+    if (s?.readOnly && s.readOnlyReason) return s.readOnlyReason;
+    if (sst.readOnly()) return "Managed by the deployment (Helm chart values: ai.enabled); change with helm upgrade --set.";
+    if (settingsUnavailable()) return "Managed by the deployment flags (--feature-ai); web settings are disabled (--ignore-settings).";
+    if (sst.loadError()) return sst.loadError()!;
+    return "Loading settings…";
+  };
+  const switchAtDefault = () => {
+    const s = featureSetting();
+    return !!s && !switchReset() && sameValue("bool", switchVal() ? "true" : "false", s.default);
+  };
+  const canResetSwitchToDefault = () => {
+    const s = featureSetting();
+    if (!s || !canEditSwitch() || switchReset() || switchAtDefault()) return false;
+    return !(!switchDirty() && s.source !== "web" && sameValue("bool", s.value, s.default));
+  };
+  const canRemoveWebSwitch = () => {
+    const s = featureSetting();
+    return !!s && canEditSwitch() && s.source === "web" && !switchReset();
+  };
+
+  const rows = createMemo(() => cursorRows(st.form(), switchVal()));
   const current = (): Cursor => rows()[Math.min(sel(), rows().length - 1)]!;
   const isSel = (id: string) => current()?.id === id;
   const status = createMemo(() => (v() ? statusLine(v()!) : null));
   const groups = () => v()?.groups ?? [];
-  const nChanges = () => st.changes().length;
+  const changeLabels = () => [...(switchDirty() ? ["feature-ai"] : []), ...st.changes()];
+  const nChanges = () => changeLabels().length;
+  const hasDirty = () => switchDirty() || st.dirty();
   const probs = () => st.problems();
   const bad = (path: string) => problemAt(probs(), path);
 
   onMount(() => {
     if (!st.view() || !st.dirty()) void st.reload();
+    if (ownSettings && isSuper() && !sst.state() && !sst.loadError()) void sst.reload();
   });
   createEffect(on(st.form, () => setSaved(false)));
+  createEffect(
+    on(
+      () => sst.state()?.restartedAt,
+      (cur, prev) => {
+        if (prev && cur && cur !== prev) void st.reload();
+      },
+      { defer: true },
+    ),
+  );
 
   // Leaving with unsaved edits, by any route (another section, Esc, a command, a breadcrumb,
   // the browser's back, signing out), asks first, like the Security and Server sections.
   onMount(() => {
     const off = env.router.setGuard((_to, go) => {
-      if (!st.dirty()) return true;
+      if (!hasDirty()) return true;
       setAsk(null);
       setLeave({ go });
       return false;
     });
     const unload = (e: BeforeUnloadEvent) => {
-      if (!st.dirty()) return;
+      if (!hasDirty()) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -149,8 +233,17 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
 
   const focusList = () => queueMicrotask(() => list?.focus({ preventScroll: true }));
   const editable = (): boolean => {
+    if (!switchVal()) {
+      env.flash(OFF, "warn");
+      return false;
+    }
     if (!ro()) return true;
-    env.flash(v()?.enabled === false ? OFF : `read-only: ${v()?.storeProblem || "changes cannot be saved"}`, "warn");
+    env.flash(
+      v()?.enabled === false
+        ? "save the AI assistant switch first to enable editing (feature-ai)"
+        : `read-only: ${v()?.storeProblem || "changes cannot be saved"}`,
+      "warn",
+    );
     return false;
   };
 
@@ -180,7 +273,51 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       .map((el) => ({ p: Number(el.dataset.p), key: el.value }));
   }
 
-  async function doSave(): Promise<boolean> {
+  function toggleSwitch() {
+    if (!canEditSwitch()) {
+      env.flash(switchReadOnlyReason(), "warn");
+      return;
+    }
+    const s = featureSetting()!;
+    sst.edit(s, switchVal() ? "false" : "true");
+  }
+  function resetSwitchToDefault() {
+    const s = featureSetting();
+    if (!s || !canEditSwitch()) return;
+    sst.edit(s, s.default);
+  }
+  function undoSwitch() {
+    const s = featureSetting();
+    if (!s || !switchDirty()) return;
+    sst.unedit(s.key);
+  }
+  function removeWebSwitch() {
+    const s = featureSetting();
+    if (!s || !canEditSwitch()) return;
+    if (sst.edits()[s.key] === null) sst.unedit(s.key);
+    else if (s.source === "web") sst.edit(s, null);
+  }
+  function discardAll() {
+    if (switchDirty()) sst.unedit("feature-ai");
+    if (st.dirty()) {
+      st.discard();
+      for (const kc of keyControls.values()) kc.cancel();
+    }
+  }
+
+  async function doSave(after?: () => void): Promise<boolean> {
+    if (switchDirty()) {
+      if (!canEditSwitch()) {
+        env.flash(switchReadOnlyReason(), "warn");
+        return false;
+      }
+      sst.requestSave(() => {
+        if (!switchVal()) st.discard();
+        void st.reload();
+        after?.();
+      });
+      return false;
+    }
     if (!editable()) return false;
     const pending = typedKeys();
 
@@ -220,6 +357,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     if (wasDirty && savedKeys === 0) {
       env.flash("AI configuration saved: it applies now, no restart");
     }
+    after?.();
     return true;
   }
 
@@ -272,6 +410,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       case "pageUp":
         return move(sel() - 5);
       case "aiaEdit":
+        if (c?.kind === "enabled") return toggleSwitch();
         if (!editable()) return;
         return focusRow(c);
       case "aiaAdd":
@@ -303,6 +442,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         return setAsk({ kind: "key", id });
       }
       case "aiaCheck": {
+        if (!switchVal()) return void editable();
         const p = provOf(c);
         if (p < 0) return env.flash("move to a model first", "warn");
         const mi = c?.kind === "model" ? c.m : 0;
@@ -329,9 +469,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       case "aiaSave":
         return void doSave();
       case "aiaDiscard":
-        if (!st.dirty()) return env.flash("no edits to discard", "warn");
-        st.discard();
-        for (const kc of keyControls.values()) kc.cancel();
+        if (!hasDirty()) return env.flash("no edits to discard", "warn");
+        discardAll();
         return env.flash("edits discarded");
       case "aiaReset":
         if (!editable()) return;
@@ -348,6 +487,11 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   function onFieldKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     if (t === list) {
+      if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey && current()?.kind === "enabled") {
+        e.preventDefault();
+        e.stopPropagation();
+        return toggleSwitch();
+      }
       if ((e.key === "L" || e.key === "A") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const p = provOf(current());
         if (p < 0) return void env.flash("move to a provider first", "warn");
@@ -553,40 +697,171 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   const keyOf = (id: string) => v()?.keys[id.trim()];
 
   return (
-    <Frame title={{ name: "AI", count: nChanges() > 0 ? `${nChanges()} edited` : undefined }} class="aia-frame">
-      <Show when={st.loadError()}>
-        <Banner level="err">{st.loadError()}</Banner>
+    <>
+      <Show when={ownSettings}>
+        <PendingBanner store={sst} />
       </Show>
-      <Show when={!v() && !st.loadError()}>
-        <Banner level="info">Loading the AI settings…</Banner>
-      </Show>
-      <Show when={v() && status()}>
-        <div
-          id="aiadmin-list"
-          ref={(el) => {
-            list = el;
-            // The list is made when the settings arrive from the server, which may be long after the section
-            // opened: it takes the focus only if nobody else has it (not the sidebar the admin is stepping
-            // through, not a dialog, not another control that the admin has gone to).
-            queueMicrotask(() => {
-              const a = document.activeElement;
-              if (document.querySelector("[data-modal]") || (a && a !== document.body && !a.closest(".admin-main"))) return;
-              el.focus({ preventScroll: true });
-            });
-          }}
-          class="aia set-list"
-          classList={{ "aia-ro": ro() }}
-          tabindex="0"
-          role="group"
-          aria-label="AI settings"
-          aria-activedescendant={current()?.id}
-          on:keydown={onFieldKey}
-          // A click on a button must not take the focus: the keys of the section keep working.
-          on:mousedown={(e) => {
-            if ((e.target as HTMLElement).closest("button")) e.preventDefault();
-          }}
-        >
-          <section class="set-group aia-status" aria-label="Status">
+      <Frame title={{ name: "AI", count: nChanges() > 0 ? `${nChanges()} edited` : undefined }} class="aia-frame">
+        <Show when={st.loadError()}>
+          <Banner level="err">{st.loadError()}</Banner>
+        </Show>
+        <Show when={!v() && !st.loadError()}>
+          <Banner level="info">Loading the AI settings…</Banner>
+        </Show>
+        <Show when={v() && status()}>
+          <div
+            id="aiadmin-list"
+            ref={(el) => {
+              list = el;
+              // The list is made when the settings arrive from the server, which may be long after the section
+              // opened: it takes the focus only if nobody else has it (not the sidebar the admin is stepping
+              // through, not a dialog, not another control that the admin has gone to).
+              queueMicrotask(() => {
+                const a = document.activeElement;
+                if (document.querySelector("[data-modal]") || (a && a !== document.body && !a.closest(".admin-main"))) return;
+                el.focus({ preventScroll: true });
+              });
+            }}
+            class="aia set-list"
+            classList={{ "aia-ro": ro() }}
+            tabindex="0"
+            role="group"
+            aria-label="AI settings"
+            aria-activedescendant={current()?.id}
+            on:keydown={onFieldKey}
+            // A click on a button must not take the focus: the keys of the section keep working.
+            on:mousedown={(e) => {
+              if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+            }}
+          >
+            <section class="set-group aia-switch-sec" aria-label="AI assistant">
+              <h3 class="set-group-title">AI assistant</h3>
+              <div
+                id="aia-row-enabled"
+                data-setting="feature-ai"
+                class="set-row"
+                classList={{ "set-sel": isSel("aia-row-enabled"), "set-dirty": switchDirty() }}
+                onClick={() => moveTo("aia-row-enabled")}
+              >
+                <span class="set-mark" aria-hidden="true">
+                  {isSel("aia-row-enabled") ? "▶" : ""}
+                </span>
+                <div class="set-id">
+                  <div class="set-head">
+                    <span class="set-key">AI assistant</span>
+                    <span class={`set-src ${switchSourceCls()}`} data-switch-source>
+                      {switchSourceLabel()}
+                    </span>
+                    <Show when={switchDirty()}>
+                      <span class="set-edited">● edited</span>
+                    </Show>
+                  </div>
+                  <div class="set-sub">
+                    <span class="set-help" data-ai-summary>
+                      {switchVal()
+                        ? "Send cluster data the user can read to configured model providers, access groups, guardrails, and limits."
+                        : "AI assistant is off. Turn on to configure providers, API keys, models, access groups, guardrails, and limits."}
+                    </span>
+                    <span class="set-meta" data-switch-meta>
+                      <Show
+                        when={canEditSwitch()}
+                        fallback={<span>{switchReadOnlyReason()}</span>}
+                      >
+                        <>
+                          default {defaultEnabled() ? "on" : "off"}
+                          <Show when={switchReset()}>
+                            <span class="set-was"> · falls back to the flag, environment or default</span>
+                          </Show>
+                          <Show when={switchDirty() && !switchReset()}>
+                            <span class="set-was"> · was {savedEnabled() ? "on" : "off"}</span>
+                          </Show>
+                        </>
+                      </Show>
+                    </span>
+                  </div>
+                </div>
+                <span class="set-edit">
+                  <Show
+                    when={canEditSwitch()}
+                    fallback={
+                      <span class={`set-value ${switchVal() ? "set-val-on" : "set-val-off"}`} data-switch-readonly>
+                        {switchVal() ? "on" : "off"}
+                      </span>
+                    }
+                  >
+                    <button
+                      id="aia-in-enabled"
+                      type="button"
+                      role="checkbox"
+                      aria-checked={switchVal()}
+                      aria-label="AI assistant enabled"
+                      class={`set-bool ${switchVal() ? "set-bool-on" : "set-bool-off"}`}
+                      tabindex="-1"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        moveTo("aia-row-enabled");
+                        toggleSwitch();
+                        focusList();
+                      }}
+                    >
+                      {switchVal() ? "[x] on" : "[ ] off"}
+                    </button>
+                  </Show>
+                </span>
+                <Show when={canEditSwitch()}>
+                  <span class="set-act">
+                    <button
+                      type="button"
+                      class="tool set-ico"
+                      tabindex="-1"
+                      disabled={!canResetSwitchToDefault()}
+                      title={`Reset to default (${defaultEnabled() ? "on" : "off"})`}
+                      aria-label="Reset AI assistant switch to default"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        moveTo("aia-row-enabled");
+                        resetSwitchToDefault();
+                      }}
+                    >
+                      ↺
+                    </button>
+                    <button
+                      type="button"
+                      class="tool set-ico"
+                      tabindex="-1"
+                      disabled={!switchDirty()}
+                      title="Undo AI assistant switch change"
+                      aria-label="Undo AI assistant switch change"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        moveTo("aia-row-enabled");
+                        undoSwitch();
+                      }}
+                    >
+                      ↶
+                    </button>
+                    <button
+                      type="button"
+                      class="tool set-ico"
+                      tabindex="-1"
+                      disabled={!canRemoveWebSwitch()}
+                      title="Remove the web value: back to the flag, environment or default"
+                      aria-label="Remove the web value of feature-ai"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        moveTo("aia-row-enabled");
+                        removeWebSwitch();
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                </Show>
+              </div>
+            </section>
+
+            <Show when={switchVal()}>
+              <section class="set-group aia-status" aria-label="Status">
             <h3 class="set-group-title">Status</h3>
             <div class="aia-line">
               <b class="aia-enabled" classList={{ "ai-on": status()!.enabled, "ai-off": !status()!.enabled }}>
@@ -1455,85 +1730,81 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             <p class="aia-dim aia-note aia-usage-note">{usageNote(v()!.usageSince, v()!.usageStore)}</p>
           </section>
 
-          <StoredConvs disabled={ro()} />
-        </div>
-      </Show>
-      <Show when={ro() && v() && !v()!.enabled}>
-        <Banner level="warn">
-          The assistant is off, so this page is read-only. Turn on "feature-ai" in the Server section (or start k9w with --feature-ai).
-          <Show when={env.router?.navigate}>
-            {" "}
-            <button
-              type="button"
-              class="btn banner-jump"
-              onClick={() => {
-                presetSettingFocus("feature-ai");
-                env.router.navigate(adminRoute("server"));
+              <StoredConvs disabled={ro()} />
+            </Show>
+          </div>
+        </Show>
+        <Show when={switchVal() && v() && !v()!.enabled}>
+          <Banner level="info">
+            Save to turn on the AI assistant{sst.state()?.live ? "" : " (k9w restarts)"}; providers, keys, and limits can be edited once it is on.
+          </Banner>
+        </Show>
+        <Show when={switchVal() && v() && v()!.enabled && !v()!.writable}>
+          <Banner level="warn">This page is read-only: changes cannot be saved. {v()!.storeProblem}</Banner>
+        </Show>
+        <Show when={st.error() || sst.error()}>
+          <div class="auth-err set-error aia-error" role="alert">
+            {st.error() || sst.error()}{" "}
+            <Show when={st.error() && st.conflict()}>
+              <button type="button" class="btn" onClick={() => void st.reload()}>
+                &lt;Reload&gt;
+              </button>
+            </Show>
+          </div>
+        </Show>
+        <SaveBar
+          status={st.busy() || sst.busy() ? "saving…" : hasDirty() ? `${nChanges()} ${nChanges() === 1 ? "change" : "changes"}` : saved() ? "saved" : "no changes"}
+          statusClass="aia-save-state"
+          state={st.busy() || sst.busy() ? "saving" : st.error() || sst.error() ? "error" : hasDirty() ? "dirty" : saved() ? "saved" : "clean"}
+          statusTitle={changeLabels().join("\n")}
+          canSave={!st.busy() && !sst.busy() && ((switchDirty() && canEditSwitch()) || (st.dirty() && !ro()))}
+          canDiscard={hasDirty() && !st.busy() && !sst.busy()}
+          saveClass="aia-save"
+          discardClass="aia-discard"
+          onSave={() => void doSave()}
+          onDiscard={() => act({ action: "aiaDiscard" } as Binding)}
+        />
+        <Show when={leave()} keyed>
+          {(l) => (
+            <LeaveDialog
+              title={`Unsaved changes in AI: ${nChanges()} ${nChanges() === 1 ? "change" : "changes"}`}
+              message={`Leaving drops what you changed here: ${changeLabels().join(", ")}.`}
+              onSave={() => {
+                setLeave(null);
+                if (switchDirty()) {
+                  void doSave(l.go);
+                  return;
+                }
+                void doSave().then((ok) => {
+                  if (ok) l.go();
+                  else env.flash("not saved, so you stay here: the form shows why", "err");
+                });
               }}
-            >
-              Open Server → feature-ai
-            </button>
-          </Show>
-        </Banner>
+              onDiscard={() => {
+                setLeave(null);
+                discardAll();
+                l.go();
+              }}
+              onCancel={() => setLeave(null)}
+            />
+          )}
+        </Show>
+        <Show when={ask()} keyed>
+          {(a) => (
+            <ConfirmDialog
+              title={a.kind === "reset" ? "Reset to the file" : a.kind === "key" ? "Delete the shared key" : "Delete the provider"}
+              confirmLabel={a.kind === "reset" ? "Reset" : "Delete"}
+              danger
+              message={confirmBody(a)}
+              onConfirm={() => void confirmAsk()}
+              onCancel={() => (setAsk(null), focusList())}
+            />
+          )}
+        </Show>
+      </Frame>
+      <Show when={ownSettings}>
+        <SettingsOverlays store={sst} />
       </Show>
-      <Show when={v() && v()!.enabled && !v()!.writable}>
-        <Banner level="warn">This page is read-only: changes cannot be saved. {v()!.storeProblem}</Banner>
-      </Show>
-      <Show when={st.error()}>
-        <div class="auth-err set-error aia-error" role="alert">
-          {st.error()}{" "}
-          <Show when={st.conflict()}>
-            <button type="button" class="btn" onClick={() => void st.reload()}>
-              &lt;Reload&gt;
-            </button>
-          </Show>
-        </div>
-      </Show>
-      <SaveBar
-        status={st.busy() ? "saving…" : st.dirty() ? `${nChanges()} ${nChanges() === 1 ? "change" : "changes"}` : saved() ? "saved" : "no changes"}
-        statusClass="aia-save-state"
-        state={st.busy() ? "saving" : st.error() ? "error" : st.dirty() ? "dirty" : saved() ? "saved" : "clean"}
-        statusTitle={st.changes().join("\n")}
-        canSave={st.dirty() && !st.busy() && !ro()}
-        canDiscard={st.dirty()}
-        saveClass="aia-save"
-        discardClass="aia-discard"
-        onSave={() => void doSave()}
-        onDiscard={() => act({ action: "aiaDiscard" } as Binding)}
-      />
-      <Show when={leave()} keyed>
-        {(l) => (
-          <LeaveDialog
-            title={`Unsaved changes in AI: ${nChanges()} ${nChanges() === 1 ? "change" : "changes"}`}
-            message={`Leaving drops what you changed here: ${st.changes().join(", ")}.`}
-            onSave={() => {
-              setLeave(null);
-              void doSave().then((ok) => {
-                if (ok) l.go();
-                else env.flash("not saved, so you stay here: the form shows why", "err");
-              });
-            }}
-            onDiscard={() => {
-              setLeave(null);
-              st.discard();
-              l.go();
-            }}
-            onCancel={() => setLeave(null)}
-          />
-        )}
-      </Show>
-      <Show when={ask()} keyed>
-        {(a) => (
-          <ConfirmDialog
-            title={a.kind === "reset" ? "Reset to the file" : a.kind === "key" ? "Delete the shared key" : "Delete the provider"}
-            confirmLabel={a.kind === "reset" ? "Reset" : "Delete"}
-            danger
-            message={confirmBody(a)}
-            onConfirm={() => void confirmAsk()}
-            onCancel={() => (setAsk(null), focusList())}
-          />
-        )}
-      </Show>
-    </Frame>
+    </>
   );
 }

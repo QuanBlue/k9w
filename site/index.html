@@ -526,56 +526,56 @@
       <p>Every Kubernetes UI makes different trade-offs between terminal speed, browser access, desktop packaging, and multi-user security. Here is where k9w fits—and when another tool is a better match.</p>
     </div>
     <div class="table-scroll">
-      <table>
+      <table class="cmp-cols">
         <thead>
           <tr>
-            <th scope="col">Tool</th>
-            <th scope="col">Runs in</th>
-            <th scope="col">Keyboard-first</th>
-            <th scope="col">Multi-cluster &amp; RBAC</th>
-            <th scope="col">Helm releases</th>
-            <th scope="col">License</th>
+            <th scope="col">Feature</th>
+            <th scope="col" class="col-hl">k9w</th>
+            <th scope="col">k9s</th>
+            <th scope="col">Kubernetes Dashboard</th>
+            <th scope="col">Lens / OpenLens</th>
+            <th scope="col">Headlamp</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <th scope="row" class="col-hl">k9w</th>
+            <th scope="row">Runs in</th>
             <td class="col-hl">Browser (single Go binary, ~16 MB image)</td>
-            <td class="col-hl">k9s-style keys + clickable UI</td>
-            <td class="col-hl">Per-cluster roles, impersonation, 2FA</td>
-            <td class="col-hl">Built-in (history, values, rollback)</td>
-            <td class="col-hl">Apache-2.0</td>
-          </tr>
-          <tr>
-            <th scope="row">k9s</th>
             <td>Terminal (local TUI)</td>
-            <td>Yes (the original)</td>
-            <td>Uses local kubeconfig</td>
-            <td>Built-in</td>
-            <td>Apache-2.0</td>
-          </tr>
-          <tr>
-            <th scope="row">Kubernetes Dashboard</th>
             <td>Browser (in-cluster)</td>
-            <td>Mouse-first</td>
-            <td>Bearer token / kubeconfig login</td>
-            <td>No</td>
-            <td>Apache-2.0</td>
-          </tr>
-          <tr>
-            <th scope="row">Lens / OpenLens</th>
             <td>Desktop app (Electron)</td>
-            <td>Mouse-first</td>
-            <td>Local kubeconfigs</td>
-            <td>Built-in (Lens) / extension</td>
-            <td>Proprietary / MIT</td>
+            <td>Browser or desktop</td>
           </tr>
           <tr>
-            <th scope="row">Headlamp</th>
-            <td>Browser or desktop</td>
+            <th scope="row">Keyboard-first</th>
+            <td class="col-hl">k9s-style keys + clickable UI</td>
+            <td>Yes (the original)</td>
             <td>Mouse-first</td>
+            <td>Mouse-first</td>
+            <td>Mouse-first</td>
+          </tr>
+          <tr>
+            <th scope="row">Multi-cluster &amp; RBAC</th>
+            <td class="col-hl">Per-cluster roles, impersonation, 2FA</td>
+            <td>Uses local kubeconfig</td>
+            <td>Bearer token / kubeconfig login</td>
+            <td>Local kubeconfigs</td>
             <td>OIDC, tokens, kubeconfig</td>
+          </tr>
+          <tr>
+            <th scope="row">Helm releases</th>
+            <td class="col-hl">Built-in (history, values, rollback)</td>
+            <td>Built-in</td>
+            <td>No</td>
+            <td>Built-in (Lens) / extension</td>
             <td>Via plugin</td>
+          </tr>
+          <tr>
+            <th scope="row">License</th>
+            <td class="col-hl">Apache-2.0</td>
+            <td>Apache-2.0</td>
+            <td>Apache-2.0</td>
+            <td>Proprietary / MIT</td>
             <td>Apache-2.0</td>
           </tr>
         </tbody>
@@ -620,40 +620,56 @@
     </div>
     <div class="panels code">
       <div role="tabpanel" id="i-dev">
-<pre><code><span class="c"># Go 1.27.5+, Node 22+, a working kubeconfig</span>
+<pre><code><span class="c"># Needs Go 1.27.5+, Node 22+ and a working kubeconfig</span>
+
+<span class="c"># Get the source and build the k9w binary</span>
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 make build
+
+<span class="c"># Start in dev mode: no login, loopback only, acts as your kubeconfig user</span>
 ./bin/k9w serve --dev-kubeconfig
-<span class="c"># open http://127.0.0.1:8080</span></code></pre>
+
+<span class="c"># Then open http://127.0.0.1:8080</span></code></pre>
         <p>No login, loopback only. It acts with your own kubeconfig identity.</p>
       </div>
       <div role="tabpanel" id="i-helm">
-<pre><code>git clone https://github.com/QuanBlue/k9w
+<pre><code><span class="c"># Get the chart</span>
+git clone https://github.com/QuanBlue/k9w
 cd k9w
-<span class="c"># replace k9w.example.com with your host</span>
+
+<span class="c"># Install k9w in its own namespace (replace k9w.example.com with your host)</span>
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set image.tag=edge \
   --set externalURL=https://k9w.example.com
 
-<span class="c"># create the first user: prints a one-time link</span>
+<span class="c"># Wait until it is running</span>
 kubectl -n k9w rollout status deploy/k9w
+
+<span class="c"># Create the first user, alice, as super-admin: prints a one-time sign-in link</span>
 kubectl -n k9w exec deploy/k9w -- \
   k9w user add alice --group k9w:super-admin</code></pre>
         <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code>, or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
       <div role="tabpanel" id="i-local">
-<pre><code><span class="c"># Go 1.27.5+, Node 22+, a kubeconfig that may impersonate users</span>
+<pre><code><span class="c"># Needs Go 1.27.5+, Node 22+ and a kubeconfig that may impersonate users</span>
+
+<span class="c"># Get the source and build the k9w binary</span>
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 make build
+
+<span class="c"># Create user alice with the super-admin role in a local users file</span>
 mkdir -p ~/.config/k9w
 ./bin/k9w user add alice --group k9w:super-admin \
   --users-file ~/.config/k9w/users.json
+
+<span class="c"># Start k9w with real login (TOTP or passkeys) and impersonation</span>
 ./bin/k9w serve --kubeconfig ~/.kube/config \
   --users-file ~/.config/k9w/users.json \
   --external-url http://localhost:8080
-<span class="c"># open http://localhost:8080</span></code></pre>
+
+<span class="c"># Then open http://localhost:8080 and sign in as alice</span></code></pre>
         <p>Real login with TOTP or passkeys and impersonation, for development and testing. See <a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">local mode</a>.</p>
       </div>
     </div>

@@ -236,7 +236,12 @@ export async function expectOptions(trigger, labels) {
   const list = trigger.page().locator(`#${await trigger.getAttribute("aria-controls")}`);
   // Each row starts with its mark: "*" for the current value, else a space.
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await expect(list.getByRole("option")).toHaveText(labels.map((l) => new RegExp(`^\\*?\\s*${esc(l)}\\s*$`)));
+  // The explanation under a choice (.k-opt-desc) is not part of its label.
+  const texts = () =>
+    list.getByRole("option").evaluateAll((els) =>
+      els.map((e) => [...e.childNodes].filter((n) => !(n instanceof Element && n.classList.contains("k-opt-desc"))).map((n) => n.textContent).join("")),
+    );
+  await expect.poll(texts).toEqual(labels.map((l) => expect.stringMatching(new RegExp(`^\\*?\\s*${esc(l)}\\s*$`))));
   await trigger.press("Escape");
   await expect(list).toHaveCount(0);
   // The focus goes back where it was (a field whose Enter the test presses next).

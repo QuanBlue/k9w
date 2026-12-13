@@ -100,6 +100,28 @@
   margin-left: 2ch;
   color: var(--dim);
 }
+/* A list whose choices carry an explanation stays a readable width; the text wraps. */
+.k-pop:has(.k-opt-has-desc) {
+  /* the inline max-width is the window; min-width (inline) keeps it at least as wide as the field */
+  width: min(64ch, calc(100vw - 2rem));
+}
+.k-opt-has-desc {
+  height: auto;
+  padding-top: 0.25rem;
+  padding-bottom: 0.3rem;
+  white-space: normal;
+}
+.k-opt-desc {
+  display: block;
+  padding-left: 2ch;
+  color: var(--dim);
+  font-size: 0.92em;
+  line-height: 1.35;
+}
+.k-opt-hi .k-opt-desc {
+  color: inherit;
+  opacity: 0.85;
+}
 .k-opt-hi .k-opt-mark,
 .k-opt-hi .k-opt-note {
   color: inherit;

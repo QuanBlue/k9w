@@ -255,6 +255,44 @@
     });
   }
 
+  // Shell colours for the command blocks: the command, its flags, quoted strings, URLs and
+  // the line continuations. Comments are already <span class="c"> in the page.
+  function shellLine(line, cont) {
+    var out = document.createDocumentFragment();
+    var re = /('[^']*'|"[^"]*"|https?:\/\/\S+|(?:^|(?<=\s))--?[A-Za-z][\w.-]*|\\$|\S+|\s+)/g;
+    var first = !cont, m;
+    while ((m = re.exec(line))) {
+      var t = m[0], cls = "";
+      if (/^\s+$/.test(t)) { out.appendChild(document.createTextNode(t)); continue; }
+      if (t === "\\") cls = "sh-op";
+      else if (/^['"]/.test(t)) cls = "sh-str";
+      else if (/^https?:/.test(t)) cls = "sh-url";
+      else if (/^--?[A-Za-z]/.test(t)) cls = "sh-flag";
+      else if (first) cls = "sh-cmd";
+      first = false;
+      if (!cls) { out.appendChild(document.createTextNode(t)); continue; }
+      var s = document.createElement("span");
+      s.className = cls;
+      s.textContent = t;
+      out.appendChild(s);
+    }
+    return out;
+  }
+  each(".code pre code", function (code) {
+    var cont = false;
+    Array.prototype.slice.call(code.childNodes).forEach(function (n) {
+      if (n.nodeType !== 3) return; // comments stay as they are
+      var frag = document.createDocumentFragment();
+      n.nodeValue.split("\n").forEach(function (line, i) {
+        if (i > 0) frag.appendChild(document.createTextNode("\n"));
+        if (line.trim() === "") return void frag.appendChild(document.createTextNode(line));
+        frag.appendChild(shellLine(line, cont));
+        cont = /\\\s*$/.test(line);
+      });
+      code.replaceChild(frag, n);
+    });
+  });
+
   if (navigator.clipboard) {
     document.querySelectorAll(".code pre").forEach(function (pre) {
       var b = document.createElement("button");

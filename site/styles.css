@@ -15,6 +15,13 @@
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 72px; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+/* slim, dark scrollbars that fade into the page instead of the bright system ones */
+html { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .16) transparent; color-scheme: dark; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border: 3px solid transparent; border-radius: 99px; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 165, 0, .55); }
+::-webkit-scrollbar-corner { background: transparent; }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; }
 p a, .note a { color: var(--text); text-underline-offset: 3px; }
@@ -316,6 +323,11 @@ td { color: var(--muted); }
 .code .step { position: relative; display: block; }
 .code .step + .step { border-top: 1px solid var(--line); }
 .code .c { color: #7d828b; }
+.code .sh-cmd { color: #ffb547; font-weight: 600; }
+.code .sh-flag { color: #7cc4ff; }
+.code .sh-str { color: #a5e07a; }
+.code .sh-url { color: #c9a6ff; }
+.code .sh-op { color: #7d828b; }
 .code p { margin: 0; padding: 1rem 1.4rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; }
 .code .copy { position: absolute; top: .65rem; right: .65rem; z-index: 2; font: 500 .75rem var(--sans); color: var(--muted); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: .25rem .65rem; cursor: pointer; }
 .code .copy:hover { color: var(--text); border-color: var(--line2); }
@@ -346,6 +358,12 @@ footer { padding: 4rem 0 2.5rem; }
 .compare-card p { margin: 0; color: var(--muted); font-size: .86rem; line-height: 1.5; }
 .compare-card .go { margin-top: auto; padding-top: .5rem; font-size: .82rem; color: var(--brand); }
 .col-hl { color: var(--text); font-weight: 500; }
+/* the k9w column stands out: tinted, framed in brand orange, read top to bottom */
+.cmp-cols .col-hl { background: rgba(255, 165, 0, .07); border-left: 1px solid rgba(255, 165, 0, .45); border-right: 1px solid rgba(255, 165, 0, .45); }
+.cmp-cols thead .col-hl { color: var(--brand); font-size: .95rem; font-weight: 600; box-shadow: inset 0 2px 0 var(--brand); }
+.cmp-cols tbody tr:last-child .col-hl { border-bottom: 1px solid rgba(255, 165, 0, .45); }
+.cmp-cols tbody th { color: var(--muted); font-size: .84rem; white-space: nowrap; }
+.cmp-cols td, .cmp-cols th { vertical-align: top; }
 
 .sub-hero { padding: 4rem 0 3.5rem; }
 .sub-hero h1 { font-size: clamp(2rem, 4.6vw, 3.25rem); max-width: 24ch; margin: 0; }

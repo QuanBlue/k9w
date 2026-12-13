@@ -428,19 +428,27 @@ test("unlisted image refused; dialog explains options; sysadmin hidden and refus
   await expect(dialog().locator("button#dbg-image")).toHaveAttribute("data-value", "busybox:1.36");
   await expect(dialog().locator("button#dbg-image")).toContainText("busybox:1.36 — basic shell tools");
   await expect(dialog().locator("input#dbg-image")).toHaveCount(0);
-  // Every option shows a dim explanatory help line that updates with selection.
-  await expect(dialog().locator('[data-dbg-help="mode"]')).toContainText(/cannot be removed/i);
-  await expect(dialog().locator('[data-dbg-help="image"]')).toContainText(/basic shell tools.*admin list/i);
-  await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/kubectl default/i);
-  await expect(dialog().locator('[data-dbg-help="target"]')).toContainText(/\/proc\/<pid>\/root/);
+  // A dropdown explains each of its choices inside the open list (no ⓘ next to it); other fields keep the ⓘ.
+  const optDesc = async (sel, value, re) => {
+    await dialog().locator(sel).click();
+    await expect(page.locator(`.k-opt[data-value="${value}"] .k-opt-desc`)).toContainText(re);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".k-opt")).toHaveCount(0);
+  };
+  await expect(dialog().locator('[data-dbg-help="mode"]')).toHaveCount(0);
+  await expect(dialog().locator('[data-dbg-help="profile"]')).toHaveCount(0);
+  await optDesc("#dbg-mode", "ephemeral", /cannot be removed/i);
+  await optDesc("#dbg-mode", "copy", /CrashLoopBackOff/);
+  await optDesc("#dbg-profile", "general", /kubectl default/i);
+  await optDesc("#dbg-profile", "netadmin", /NET_ADMIN/);
+  await optDesc("#dbg-target", "", /only the pod network/);
+  await expect(dialog()).toBeVisible();
   await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);
   // Keyboard focus opens the focused field's InfoTip tooltip (an Esc would close the tip and the
   // dialog together: a tip opened by focus never costs an extra Esc).
   await dialog().locator("#dbg-command").focus();
   await expect(dialog().locator('[data-dbg-help="command"]')).toBeVisible();
   await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);
-  await choose(dialog().locator("#dbg-profile"), "netadmin");
-  await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/NET_ADMIN/);
   // Sysadmin profile is NOT offered by default.
   await expectOptions(dialog().locator("#dbg-profile"), ["general", "baseline", "restricted", "netadmin"]);
   await page.keyboard.press("Escape");

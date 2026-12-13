@@ -255,7 +255,6 @@ describe("DebugDialog", () => {
 
     // Title in k9s border, ephemeral persistence note, no copy options yet
     expect(textOf(root)).toContain("Debug pod prod/api-0");
-    expect(textOf(root)).toContain("stays in the pod until the pod is replaced");
     expect(byId(root, "dbg-mode")?.props["data-value"]).toBe("ephemeral");
     // Allowlist-only -> Select button showing "image — description" for the default first image
     const imgBtn = byId(root, "dbg-image")!;
@@ -477,54 +476,46 @@ describe("DebugDialog", () => {
       return textOf(el!);
     };
 
-    // Ephemeral mode help lines
-    expect(helpText("mode")).toContain("cannot be removed");
-    expect(helpText("image")).toContain("basic shell tools");
-    expect(helpText("image")).toContain("images come from the admin list");
-    expect(helpText("profile")).toContain("kubectl default");
-    expect(helpText("target")).toContain("/proc/<pid>/root");
+    // The help of a dropdown is in its open list, under each choice; the ⓘ stays for the others.
+    const optDesc = (id: string, value: string) => {
+      byId(root, id)!.props.onClick?.({ detail: 1 });
+      const li = findAll(root, "li").find((l) => l.props["data-value"] === value);
+      expect(li, `Option ${value} in #${id}`).toBeDefined();
+      const d = findAll(li!, "span").find((s) => s.props.class === "k-opt-desc");
+      const text = d ? textOf(d) : "";
+      byId(root, id)!.props.onClick?.({ detail: 1 });
+      return text;
+    };
+    for (const k of ["mode", "image", "profile", "target"]) {
+      expect(findAll(root, "div").find((d) => d.props["data-dbg-help"] === k), `no ⓘ for ${k}`).toBeUndefined();
+    }
+    expect(optDesc("dbg-mode", "ephemeral")).toContain("cannot be removed");
+    expect(optDesc("dbg-mode", "copy")).toContain("CrashLoopBackOff");
     expect(helpText("command")).toContain("netshoot");
-
-    // Switching image updates image help line (with description vs empty description)
-    pickSelect(root, "dbg-image", "nicolaka/netshoot:v0.13");
-    expect(helpText("image")).toContain("network troubleshooting");
-    expect(helpText("image")).toContain("images come from the admin list");
-    pickSelect(root, "dbg-image", "alpine:3.21");
-    expect(helpText("image")).toBe("Images come from the admin list.");
-
-    // Switching profile updates profile help line for each profile
     for (const [prof, expectWord] of [
+      ["general", "kubectl default"],
       ["baseline", "No extra privileges"],
       ["restricted", "RuntimeDefault seccomp"],
       ["netadmin", "NET_ADMIN"],
       ["sysadmin", "Privileged"],
-      ["general", "kubectl default"],
     ] as const) {
-      pickSelect(root, "dbg-profile", prof);
-      expect(helpText("profile")).toContain(expectWord);
+      expect(optDesc("dbg-profile", prof)).toContain(expectWord);
     }
+    expect(optDesc("dbg-target", "app")).toContain("/proc/<pid>/root");
+    expect(optDesc("dbg-target", "")).toContain("only the pod network");
 
-    // Switching Target container to "(none)" updates target help line
-    pickSelect(root, "dbg-target", "");
-    expect(helpText("target")).toContain("only the pod network");
-
-    // Switching to Copy pod updates mode help and shows hints for every copy option
+    // Copy pod: checkbox ⓘ tips, and the help of its dropdowns in their lists
     pickSelect(root, "dbg-mode", "copy");
-    expect(helpText("mode")).toContain("CrashLoopBackOff");
-    expect(helpText("mode")).toContain("deleted when you exit");
     expect(helpText("share-processes")).toContain("process namespace");
     expect(helpText("strip-labels")).toContain("Services and ReplicaSets");
     expect(helpText("strip-probes")).toContain("liveness, readiness, and startup");
-    expect(helpText("replace-container")).toContain("CrashLoopBackOff");
     expect(helpText("set-image")).toContain("admin list");
-
-    // Picking a container to replace shows container command + attach-to help and updates with selection
+    expect(optDesc("dbg-replace-c", "")).toContain("CrashLoopBackOff");
+    expect(optDesc("dbg-replace-c", "app")).toContain("app");
     pickSelect(root, "dbg-replace-c", "app");
-    expect(helpText("replace-container")).toContain("app");
     expect(helpText("replace-command")).toContain("sleep infinity");
-    expect(helpText("attach-to")).toContain("debug container");
-    pickSelect(root, "dbg-attach", "app");
-    expect(helpText("attach-to")).toContain("directly to app");
+    expect(optDesc("dbg-attach", "debug")).toContain("debug container");
+    expect(optDesc("dbg-attach", "app")).toContain("directly to app");
 
     dispose();
 

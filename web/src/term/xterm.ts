@@ -112,7 +112,19 @@ export function createTerm(el: HTMLElement, suggest?: SuggestOptions): Term {
     }
     const cellW = w / term.cols;
     const cellH = h / term.rows;
-    ghostEl.textContent = currentRest;
+    // One box per character, each exactly one cell wide: the page font's own advance differs from
+    // xterm's cell grid, and free-flowing text drifted over the echoed characters.
+    if (typeof ghostEl.replaceChildren !== "function") ghostEl.textContent = currentRest;
+    else ghostEl.replaceChildren(
+      ...Array.from(currentRest, (ch) => {
+        const c = document.createElement("span");
+        c.textContent = ch;
+        c.style.display = "inline-block";
+        c.style.width = `${cellW}px`;
+        c.style.textAlign = "center";
+        return c;
+      }),
+    );
     ghostEl.style.left = `${buf.cursorX * cellW}px`;
     ghostEl.style.top = `${buf.cursorY * cellH}px`;
     ghostEl.style.height = `${cellH}px`;
@@ -136,7 +148,11 @@ export function createTerm(el: HTMLElement, suggest?: SuggestOptions): Term {
     const sub = (d?: IDisposable) => d && disposables.push(d);
     sub(
       term.onData?.((d) => {
+        const before = tracker.activeLine;
         tracker.onInput(d);
+        // Typing the next characters of the suggestion: keep showing it (the echo, coming soon,
+        // re-checks it) instead of hiding it for one round trip, which made it flicker.
+        if (currentRest.length > d.length && currentRest.startsWith(d) && tracker.activeLine === before + d) return;
         updateGhost();
       }),
     );

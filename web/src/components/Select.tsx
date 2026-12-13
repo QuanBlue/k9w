@@ -73,7 +73,7 @@ function OptRow(p: { o: Opt; id: string; hi: boolean; current?: boolean; onHover
       id={p.id}
       role="option"
       class="k-opt"
-      classList={{ "k-opt-hi": p.hi, "k-opt-off": !!p.o.disabled }}
+      classList={{ "k-opt-hi": p.hi, "k-opt-has-desc": !!p.o.desc, "k-opt-off": !!p.o.disabled }}
       aria-selected={p.hi}
       aria-disabled={p.o.disabled ? "true" : undefined}
       data-value={p.o.value}
@@ -94,6 +94,9 @@ function OptRow(p: { o: Opt; id: string; hi: boolean; current?: boolean; onHover
       {p.o.label}
       <Show when={p.o.note}>
         <span class="k-opt-note">{p.o.note}</span>
+      </Show>
+      <Show when={p.o.desc}>
+        <span class="k-opt-desc">{p.o.desc}</span>
       </Show>
     </li>
   );

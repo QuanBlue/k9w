@@ -9,12 +9,14 @@ export interface Opt {
   disabled?: boolean;
   /** A short reason or detail, shown dim after the label (and as its tooltip). */
   note?: string;
+  /** A longer explanation shown under the label inside the open list (wraps). */
+  desc?: string;
   /** Hidden extra search terms (e.g. legacy aliases or alternate offset labels). */
   keywords?: string;
 }
 
 /** An option as call sites give it: a bare string is its own label. */
-export type OptIn = string | { value: string; label?: string; disabled?: boolean; note?: string; keywords?: string };
+export type OptIn = string | { value: string; label?: string; disabled?: boolean; note?: string; desc?: string; keywords?: string };
 
 export const toOpts = (xs: readonly OptIn[]): Opt[] => xs.map((x) => (typeof x === "string" ? { value: x, label: x } : { ...x, label: x.label ?? x.value }));
 

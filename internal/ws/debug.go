@@ -392,9 +392,11 @@ sh_bin=${2:-sh}
 case $h in *[!A-Za-z0-9._-]*) h=$(printf '%s' "$h" | tr -cd 'A-Za-z0-9._-' 2>/dev/null) || h='' ;; esac
 hb=$h; [ -n "$hb" ] || hb='\h'
 p='\[\033[01;32m\]\u@'"${hb}"'\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
+# Exported for any bash started later (chroot /host, su, bash): it applies the prompt once.
+export K9W_PS1="$p" PROMPT_COMMAND='[ "${K9W_P:-}" = "$$" ] || { K9W_P=$$; PS1="$K9W_PS1"; alias ls >/dev/null 2>&1 || { command ls --color=auto -d / >/dev/null 2>&1 && alias ls="ls --color=auto"; }; alias ll >/dev/null 2>&1 || alias ll="ls -alF"; }'
 case ${sh_bin##*/} in
   bash)
-    export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='[ "${K9W_P:-}" = "$$" ] || { K9W_P=$$; PS1="$K9W_PS1"; alias ls >/dev/null 2>&1 || { command ls --color=auto -d / >/dev/null 2>&1 && alias ls="ls --color=auto"; }; alias ll >/dev/null 2>&1 || alias ll="ls -alF"; }'
+    export PS1="$p"
     exec "$sh_bin" -i
     ;;
   zsh)
@@ -405,7 +407,7 @@ case ${sh_bin##*/} in
   *)
     unset ENV
     if [ -n "${BASH_VERSION:-}" ] && [ "${sh_bin##*/}" = "sh" ]; then
-      export PS1="$p" K9W_PS1="$p" PROMPT_COMMAND='[ "${K9W_P:-}" = "$$" ] || { K9W_P=$$; PS1="$K9W_PS1"; alias ls >/dev/null 2>&1 || { command ls --color=auto -d / >/dev/null 2>&1 && alias ls="ls --color=auto"; }; alias ll >/dev/null 2>&1 || alias ll="ls -alF"; }'
+      export PS1="$p"
       exec "$sh_bin" -i
     fi
     case $("$sh_bin" --help 2>&1 || true) in

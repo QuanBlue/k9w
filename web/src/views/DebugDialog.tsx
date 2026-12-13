@@ -17,7 +17,6 @@ import {
   DEBUG_PROFILE_HELP,
   debugAttachHelp,
   debugFormError,
-  debugImageHelp,
   debugImageLabel,
   debugReplaceCommandHelp,
   debugReplaceContainerHelp,
@@ -50,8 +49,8 @@ const FORM_HINTS = [
 ] as const;
 
 const MODE_OPTIONS = [
-  { value: "ephemeral", label: "Ephemeral container" },
-  { value: "copy", label: "Copy pod" },
+  { value: "ephemeral", label: "Ephemeral container", desc: DEBUG_MODE_HELP.ephemeral },
+  { value: "copy", label: "Copy pod", desc: DEBUG_MODE_HELP.copy },
 ] as const;
 
 export default function DebugDialog(props: DebugDialogProps): JSX.Element {
@@ -140,19 +139,20 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
       value: c.name,
       label: c.name,
       note: c.running ? "running" : undefined,
+      desc: debugTargetHelp(c.name),
     })),
-    { value: "", label: "(none)" },
+    { value: "", label: "(none)", desc: debugTargetHelp("") },
   ];
 
   const replaceContainerOptions = () => [
-    { value: "", label: "(none)" },
-    ...(containers() ?? []).map((c) => ({ value: c.name, label: c.name })),
+    { value: "", label: "(none)", desc: debugReplaceContainerHelp("") },
+    ...(containers() ?? []).map((c) => ({ value: c.name, label: c.name, desc: debugReplaceContainerHelp(c.name) })),
   ];
 
   const attachOptions = () => {
     const rep = replaceContainer();
-    const opts = [{ value: "debug", label: "Debug container" }];
-    if (rep) opts.push({ value: rep, label: `Container: ${rep}` });
+    const opts = [{ value: "debug", label: "Debug container", desc: debugAttachHelp("debug") }];
+    if (rep) opts.push({ value: rep, label: `Container: ${rep}`, desc: debugAttachHelp(rep) });
     return opts;
   };
 
@@ -178,13 +178,14 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
             <div class="dbg-row">
               <span class="dbg-label info-tip-label">
                 <label for={isNode ? undefined : "dbg-mode"}>Mode:</label>
+                <Show when={isNode}>
                 <InfoTip
                   id="dbg-help-mode"
-                  for={isNode ? undefined : "dbg-mode"}
                   label="Info for Mode"
                   text={DEBUG_MODE_HELP[isNode ? "node" : mode()]}
                   data={{ "data-dbg-help": "mode" }}
                 />
+                </Show>
               </span>
               <div class="dbg-ctl">
                 <Show
@@ -193,7 +194,6 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                 >
                   <Select
                     id="dbg-mode"
-                    aria-describedby="dbg-help-mode"
                     buttonRef={(el) => (firstFocus = el)}
                     value={mode()}
                     options={MODE_OPTIONS}
@@ -225,13 +225,6 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
             <div class="dbg-row">
               <span class="dbg-label info-tip-label">
                 <label for="dbg-image">Image:</label>
-                <InfoTip
-                  id="dbg-help-image"
-                  for={props.features.images.length > 0 ? "dbg-image" : undefined}
-                  label="Info for Image"
-                  text={debugImageHelp(props.features.images, image())}
-                  data={{ "data-dbg-help": "image" }}
-                />
               </span>
               <div class="dbg-ctl">
                 <Show
@@ -240,7 +233,6 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                 >
                   <Select
                     id="dbg-image"
-                    aria-describedby="dbg-help-image"
                     buttonRef={(el) => {
                       if (isNode) firstFocus = el;
                     }}
@@ -255,20 +247,12 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
             <div class="dbg-row">
               <span class="dbg-label info-tip-label">
                 <label for="dbg-profile">Profile:</label>
-                <InfoTip
-                  id="dbg-help-profile"
-                  for="dbg-profile"
-                  label="Info for Profile"
-                  text={DEBUG_PROFILE_HELP[profile()]}
-                  data={{ "data-dbg-help": "profile" }}
-                />
               </span>
               <div class="dbg-ctl">
                 <Select
                   id="dbg-profile"
-                  aria-describedby="dbg-help-profile"
                   value={profile()}
-                  options={props.features.profiles}
+                  options={props.features.profiles.map((p) => ({ value: p, label: p, desc: DEBUG_PROFILE_HELP[p] }))}
                   onChange={(v) => setProfile(v as DebugProfile)}
                 />
               </div>
@@ -278,19 +262,11 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
               <div class="dbg-row">
                 <span class="dbg-label info-tip-label">
                   <label for="dbg-target">Target container:</label>
-                  <InfoTip
-                    id="dbg-help-target"
-                    for="dbg-target"
-                    label="Info for Target container"
-                    text={debugTargetHelp(targetContainer())}
-                    data={{ "data-dbg-help": "target" }}
-                  />
                 </span>
                 <div class="dbg-ctl">
                   <Show when={containers() !== null} fallback={<span class="dbg-note">reading pod containers…</span>}>
                     <Select
                       id="dbg-target"
-                      aria-describedby="dbg-help-target"
                       value={targetContainer()}
                       options={targetOptions()}
                       onChange={(v) => {
@@ -376,18 +352,10 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                   <div class="dbg-row">
                     <span class="dbg-label info-tip-label">
                       <label for="dbg-replace-c">Replace command:</label>
-                      <InfoTip
-                        id="dbg-help-replace-container"
-                        for="dbg-replace-c"
-                        label="Info for Replace command"
-                        text={debugReplaceContainerHelp(replaceContainer())}
-                        data={{ "data-dbg-help": "replace-container" }}
-                      />
                     </span>
                     <div class="dbg-ctl">
                       <Select
                         id="dbg-replace-c"
-                        aria-describedby="dbg-help-replace-container"
                         value={replaceContainer()}
                         options={replaceContainerOptions()}
                         onChange={(v) => {
@@ -427,18 +395,10 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
                     <div class="dbg-row">
                       <span class="dbg-label info-tip-label">
                         <label for="dbg-attach">Attach to:</label>
-                        <InfoTip
-                          id="dbg-help-attach-to"
-                          for="dbg-attach"
-                          label="Info for Attach to"
-                          text={debugAttachHelp(attachTo())}
-                          data={{ "data-dbg-help": "attach-to" }}
-                        />
                       </span>
                       <div class="dbg-ctl">
                         <Select
                           id="dbg-attach"
-                          aria-describedby="dbg-help-attach-to"
                           value={attachTo()}
                           options={attachOptions()}
                           onChange={setAttachTo}

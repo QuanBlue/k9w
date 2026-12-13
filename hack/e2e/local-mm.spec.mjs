@@ -90,6 +90,17 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
   await page.keyboard.press("n");
 
   const modal = page.locator("[data-modal]").last();
+  await expect(modal.locator("#al-in-enabled")).toBeVisible();
+  await expect(modal.locator("#al-in-mm-api")).toHaveCount(0);
+
+  // Enable cluster alerts and set Delivery to Mattermost-compatible (reveals Mattermost-compatible fields, hides Telegram).
+  const sw = modal.locator("#al-in-enabled");
+  if ((await sw.getAttribute("aria-checked")) !== "true") {
+    await sw.click();
+    await expect(sw).toHaveAttribute("aria-checked", "true");
+  }
+  await choose(modal.locator("#al-in-delivery"), "mattermost");
+  await expect(modal.locator("#al-row-token")).toHaveCount(0);
   await expect(modal.locator("#al-in-mm-api")).toBeVisible();
 
   // Fill API URL, WebSocket URL, Channel ID, and write-only bot token.
@@ -103,14 +114,6 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
   const testState = modal.locator("[data-mm-test-state]");
   await expect(testState).toContainText("bot_k9w");
   await expect(testState).toContainText("Alerts");
-
-  // Enable cluster alerts and set Delivery to Mattermost-compatible.
-  const sw = modal.locator("#al-in-enabled");
-  if ((await sw.getAttribute("aria-checked")) !== "true") {
-    await sw.click();
-    await expect(sw).toHaveAttribute("aria-checked", "true");
-  }
-  await choose(modal.locator("#al-in-delivery"), "mattermost");
 
   // Save changes (saving the Edit cluster modal closes it).
   await modal.locator(".btn-save").click();

@@ -2941,20 +2941,48 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await expect(ce).toBeVisible();
     await expect(ce).toContainText(`Edit cluster ${al2}`);
     await expect(ce.locator('.ce-tabs [role="tab"]', { hasText: "Alerts" })).toHaveAttribute("aria-selected", "true");
-    // Settings-page rule inside the Alerts tab: uppercase headings, ? keys, single shared SaveBar (no duplicate footer).
+    // Off state shows only the ALERTS switch + one-line explanation; no ? keys hint and no ⓘ icon.
+    await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText(["ALERTS"]);
+    await expect(ce.locator(".al-dlg-wrap .set-keyhint")).toHaveCount(0);
+    await expect(ce.locator("#al-row-delivery")).toHaveCount(0);
+    await expect(ce.locator("#al-row-token")).toHaveCount(0);
+    await expect(ce.locator("#al-row-mmApiUrl")).toHaveCount(0);
+    await expect(ce.locator(".savebar")).toHaveCount(1);
+    await expect(ce.locator(".savebar button")).toHaveText(["<s> Save", "<d> Discard"]);
+
+    // Turn Alerts on -> Telegram shown by default; test channel-type switching (Telegram / Mattermost-compatible / Both).
+    await ce.locator("#al-in-enabled").click();
     await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([
-      "SWITCH & BOT",
-      "TELEGRAM GROUP",
-      "MATTERMOST-COMPATIBLE",
-      "DELIVERY",
+      "ALERTS",
+      "TELEGRAM",
       "RULES (0 OPEN)",
       "LIMITS",
       "ASSISTANT IN THE GROUP",
       "DELIVERY LOG (0)",
     ]);
-    await expect(ce.locator(".al-dlg-wrap .set-keyhint")).toContainText("? keys");
-    await expect(ce.locator(".savebar")).toHaveCount(1);
-    await expect(ce.locator(".savebar button")).toHaveText(["<s> Save", "<d> Discard"]);
+    await expect(ce.locator("#al-row-mmApiUrl")).toHaveCount(0);
+    await choose(ce.locator("#al-in-delivery"), "mattermost");
+    await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([
+      "ALERTS",
+      "MATTERMOST-COMPATIBLE",
+      "RULES (0 OPEN)",
+      "LIMITS",
+      "ASSISTANT IN THE GROUP",
+      "DELIVERY LOG (0)",
+    ]);
+    await expect(ce.locator("#al-row-token")).toHaveCount(0);
+    await choose(ce.locator("#al-in-delivery"), "both");
+    await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([
+      "ALERTS",
+      "TELEGRAM",
+      "MATTERMOST-COMPATIBLE",
+      "RULES (0 OPEN)",
+      "LIMITS",
+      "ASSISTANT IN THE GROUP",
+      "DELIVERY LOG (0)",
+    ]);
+    await choose(ce.locator("#al-in-delivery"), "telegram");
+    await expect(ce.locator("#al-row-mmApiUrl")).toHaveCount(0);
 
     if (shotsDir) {
       mkdirSync(shotsDir, { recursive: true });
@@ -2969,8 +2997,8 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
       await page.setViewportSize({ width: 1400, height: 820 });
     }
 
-    // Toggle ? keys panel on and off.
-    await ce.locator('[data-act="keys"]').click();
+    // Modal-level ? shortcuts modal opens and closes via ?.
+    await page.keyboard.press("?");
     await expect(page.locator("[data-keys-panel]")).toBeVisible();
     await page.keyboard.press("?");
     await expect(page.locator("[data-keys-panel]")).toHaveCount(0);
@@ -2978,11 +3006,12 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await page.route(`**/api/admin/clusters/${al2}/alerts/token/test`, (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, botName: "e2e_bot", ms: 5 }) }),
     );
-    // Configure second cluster on the Alerts tab: keep switch OFF (no external Telegram network call), set write-only bot token + distinct limits.
+    // Configure second cluster on the Alerts tab: set write-only bot token + distinct limits, then turn switch back OFF before Save (no external Telegram network call).
     await ce.locator("#al-in-token").fill(fakeToken);
     await ce.locator("#al-in-repeat").fill("2");
     await ce.locator("#al-in-max").fill("30");
     await ce.locator("#al-in-max").press("Enter");
+    await ce.locator("#al-in-enabled").click();
     await expect(ce.locator(".savebar")).toContainText("1 tab changed");
     await expect(ce.locator('.ce-tabs [role="tab"]', { hasText: "Alerts" })).toContainText("*");
     await ce.getByRole("button", { name: "<s> Save" }).click();
@@ -2990,16 +3019,18 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await expect(flash()).toContainText(`cluster ${al2} saved (Alerts)`);
     await expect(ce).toHaveCount(0);
 
-    // Reopen via 'n' and confirm token is masked (badge shows "set", Edit button shown, input hidden) and limits persisted.
+    // Reopen via 'n', toggle switch on to view masked token (badge shows "set", Edit button shown, input hidden) and persisted limits, then discard and close.
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
+    await ce.locator("#al-in-enabled").click();
     await expect(ce.locator("#al-row-token")).toContainText("set");
     await expect(ce.locator(".al-token-masked")).toBeVisible();
     await expect(ce.locator(".al-token-edit")).toBeVisible();
     await expect(ce.locator("#al-in-token")).toHaveCount(0);
     await expect(ce.locator("#al-in-repeat")).toHaveValue("2");
     await expect(ce.locator("#al-in-max")).toHaveValue("30");
+    await ce.getByRole("button", { name: "<d> Discard" }).click();
     await page.keyboard.press("Escape");
     await expect(ce).toHaveCount(0);
 
@@ -3009,9 +3040,9 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await primaryRow.click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
-    await expect(ce.locator("#al-row-token")).toContainText("not set");
-    // Turn switch ON on 'default' (no token so zero Telegram calls), change repeatHours=6, maxPerHour=15, disable oomkilled.
+    // Turn switch ON on 'default' (no token so zero Telegram calls), check token "not set", change repeatHours=6, maxPerHour=15, disable oomkilled.
     await ce.locator("#al-in-enabled").click();
+    await expect(ce.locator("#al-row-token")).toContainText("not set");
     await ce.locator("#al-on-oomkilled").click();
     await ce.locator("#al-in-repeat").fill("6");
     await ce.locator("#al-in-max").fill("15");
@@ -3056,14 +3087,18 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
+    await ce.locator("#al-in-enabled").click();
     await ce.locator('#al-row-token [data-act="token-clear"]').click();
+    await ce.locator("#al-in-enabled").click();
     await ce.getByRole("button", { name: "<s> Save" }).click();
     await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} saved (Alerts)` }));
     await expect(ce).toHaveCount(0);
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
+    await ce.locator("#al-in-enabled").click();
     await expect(ce.locator("#al-row-token")).toContainText("not set");
+    await ce.getByRole("button", { name: "<d> Discard" }).click();
     await page.keyboard.press("Escape");
     await expect(ce).toHaveCount(0);
   } finally {

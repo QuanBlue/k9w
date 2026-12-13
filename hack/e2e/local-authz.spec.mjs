@@ -1615,9 +1615,12 @@ T("alerts: per-cluster configuration and permissions", async () => {
     await caLab.page.keyboard.press("n");
     const dlg = caLab.page.locator(".dialog-cluster-edit");
     await expect(dlg).toBeVisible();
+    await expect(dlg.locator("#al-row-token")).toHaveCount(0);
+    await dlg.locator("#al-in-enabled").click();
     await expect(dlg.locator("#al-row-token")).toBeVisible();
     const canEditTok = await dlg.locator("#al-in-token").count();
     cell("alerts", "ca-lab", "lab", "", "UI hides bot token input for cluster-admin", "0", String(canEditTok));
+    await dlg.getByRole("button", { name: "<d> Discard" }).click();
     await caLab.page.keyboard.press("Escape");
     await expect(dlg).toHaveCount(0);
   } finally {

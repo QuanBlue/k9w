@@ -1067,7 +1067,7 @@ body.splitting .admin-main {
   color: var(--msg-warn);
 }
 .banner.info {
-  color: var(--dim);
+  color: var(--text);
   /* The class "info" is also the header's two-column grid (.info): a banner is a paragraph, and
      with the grid every <code> in it became a column of its own. */
   display: block;
@@ -3737,13 +3737,13 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   border-left: 3px solid var(--info-label);
   border-radius: 3px;
   background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
-  color: var(--dim);
+  color: var(--text);
 }
 .set-note.set-note-warn {
-  color: var(--pending);
-  border-color: color-mix(in srgb, var(--pending) 45%, var(--sep));
-  border-left-color: var(--pending);
-  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
+  color: var(--msg-warn);
+  border-color: color-mix(in srgb, var(--msg-warn) 45%, var(--sep));
+  border-left-color: var(--msg-warn);
+  background: color-mix(in srgb, var(--msg-warn) 10%, var(--bg));
 }
 .set-group {
   margin-top: calc(var(--row-h) * 0.9);
@@ -4409,11 +4409,11 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   flex: none;
   margin: 0 0 6px;
   padding: 7px 11px;
-  border: 1px solid color-mix(in srgb, var(--pending) 45%, var(--sep));
-  border-left: 3px solid var(--pending);
+  border: 1px solid color-mix(in srgb, var(--msg-warn) 45%, var(--sep));
+  border-left: 3px solid var(--msg-warn);
   border-radius: 3px;
-  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
-  color: var(--pending);
+  background: color-mix(in srgb, var(--msg-warn) 10%, var(--bg));
+  color: var(--msg-warn);
 }
 .cluster-gone {
   padding: 6px 12px 12px;
@@ -5730,6 +5730,9 @@ mark.fh {
   border-left: 3px solid var(--info-label);
   border-radius: 3px;
   background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
+}
+.ce-readonly-tab .cl-hint {
+  color: var(--text);
 }
 .ce-sizing p,
 .ce-readonly-tab p {

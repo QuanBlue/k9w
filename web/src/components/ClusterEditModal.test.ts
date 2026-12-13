@@ -1483,6 +1483,8 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(textOf(m.root)).toContain("pod-security.kubernetes.io/enforce=restricted");
     expect(textOf(m.root)).toContain("kubectl label ns ops-debug pod-security.kubernetes.io/enforce=privileged");
     expect(textOf(m.root)).toContain('resources: ["pods/ephemeralcontainers"]');
+    expect(textOf(m.root)).toContain("Apply the generated manifest from Access > RBAC YAML.");
+    expect(textOf(m.root)).not.toContain("Admin > Clusters");
 
     // Clicking "Open Access > RBAC YAML" switches to Access tab and expands RBAC YAML
     m.btn("Open Access")!.props.onClick();

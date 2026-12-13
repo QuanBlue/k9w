@@ -11,6 +11,11 @@ function checkIcon(status: "ok" | "fail" | "warn"): string {
   return "✗";
 }
 
+/** Rewrites backend fix hints that refer to this dialog as if from outside. */
+export function fitDebugFix(fix: string): string {
+  return fix.replace(/\bAdmin\s*>\s*Clusters\s*>\s*Edit\s*>\s*Access\s*>\s*RBAC YAML\b/g, "Access > RBAC YAML");
+}
+
 function srcBadgeClass(src: string | undefined): string {
   if (src === "web") return "set-src set-src-web";
   if (src === "deployment") return "set-src set-src-flag";
@@ -282,7 +287,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                       </div>
                       <Show when={c.fix}>
                         <div class="cdbg-check-fix">
-                          {c.fix}
+                          {fitDebugFix(c.fix!)}
                           <Show when={c.id === "editor_rbac" && !props.store.restricted()}>
                             {" "}
                             <button

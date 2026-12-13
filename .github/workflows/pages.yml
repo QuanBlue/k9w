@@ -9,6 +9,7 @@ on:
       - site/**
       - assets/**
       - docs/demo/assets/**
+      - hack/site-check.py
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -27,6 +28,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Feature menus, nav dropdowns, local links, titles and the sitemap stay in step across pages.
+      - name: Check site
+        run: python3 hack/site-check.py
       - name: Assemble site
         run: |
           mkdir -p _site

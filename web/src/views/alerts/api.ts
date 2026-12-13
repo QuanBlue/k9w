@@ -43,8 +43,66 @@ export type Role = "viewer" | "editor" | "admin";
 export const DELIVERY_CHANNELS = ["", "telegram", "mattermost", "both"] as const;
 export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
 
+export type AlertChannelType = "telegram" | "mattermost";
+
 export type MattermostState = "ok" | "error" | "unauthorized" | "forbidden" | "suspended" | "off";
 export type MattermostSource = "web" | "file" | "";
+
+export interface AlertChannelView {
+  id: string;
+  name?: string;
+  type: AlertChannelType;
+  enabled: boolean;
+  source?: MattermostSource;
+  storable: boolean;
+  // Telegram fields:
+  tokenSet?: boolean;
+  tokenProblem?: string;
+  tokenSource?: "file" | "web";
+  linked?: boolean;
+  linkSource?: "file" | "web" | "";
+  chatTitle?: string;
+  linkedAt?: string;
+  codeExpires?: string;
+  botName?: string;
+  lastPoll?: string;
+  lastError?: string;
+  lastErrorAt?: string;
+  // Mattermost-compatible fields:
+  configured?: boolean;
+  configSource?: MattermostSource;
+  channelSource?: MattermostSource;
+  apiUrl?: string;
+  wsUrl?: string;
+  channelId?: string;
+  channelName?: string;
+  state?: MattermostState;
+  lastConnect?: string;
+  suspendedUntil?: string;
+}
+
+export interface AlertChannelInput {
+  id?: string;
+  name?: string;
+  type: AlertChannelType;
+  enabled: boolean;
+  token?: string;
+  clearToken?: boolean;
+  apiUrl?: string;
+  wsUrl?: string;
+  channelId?: string;
+}
+
+export interface ChannelSummary {
+  id: string;
+  name?: string;
+  type: AlertChannelType;
+  enabled: boolean;
+  ready: boolean;
+  botName?: string;
+  state?: MattermostState | string;
+  lastError?: string;
+}
 
 export interface MattermostView {
   configured: boolean;
@@ -77,6 +135,7 @@ export interface MattermostTestInput {
   wsUrl?: string;
   token?: string;
   channelId?: string;
+  alertChannelId?: string;
 }
 
 export interface MattermostTestResult {
@@ -121,6 +180,9 @@ export interface Delivery {
   items?: string[];
   result: "sent" | "failed" | "held";
   error?: string;
+  channelId?: string;
+  channelName?: string;
+  channelType?: AlertChannelType | string;
 }
 
 /** One row in the Admin > Alerts overview (GET /api/admin/alerts). */
@@ -145,6 +207,7 @@ export interface ClusterAlertSummary {
   mmConfigured?: boolean;
   mmState?: MattermostState;
   mmBotName?: string;
+  channels?: ChannelSummary[];
 }
 
 export interface AlertsOverview {
@@ -185,6 +248,7 @@ export interface AlertsView {
   publicURL: string;
   limits: { questionsPerHour: number; questionsPerUserPerMinute: number };
   mattermost?: MattermostView;
+  channels?: AlertChannelView[];
 }
 
 export type TokenTestResult =
@@ -193,18 +257,30 @@ export type TokenTestResult =
 
 const clusterBase = (cluster: string) => `/api/admin/clusters/${encodeURIComponent(cluster)}/alerts`;
 
+function linkQuery(channel?: AlertChannelType, channelId?: string): string {
+  const qs = new URLSearchParams();
+  if (channel) qs.set("channel", channel);
+  if (channelId) qs.set("channelId", channelId);
+  const s = qs.toString();
+  return s ? `?${s}` : "";
+}
+
 export const listAlertsOverview = (o: { background?: boolean } = {}) => request<AlertsOverview>("/api/admin/alerts", o);
 export const getClusterAlerts = (cluster: string, o: { background?: boolean } = {}) => request<AlertsView>(clusterBase(cluster), o);
 export const setClusterAlertsEnabled = (cluster: string, enabled: boolean) => request<AlertsView>(`${clusterBase(cluster)}/enabled`, { method: "PUT", body: { enabled } });
+export const putClusterAlertChannels = (cluster: string, channels: AlertChannelInput[]) =>
+  request<AlertsView>(`${clusterBase(cluster)}/channels`, { method: "PUT", body: { channels } });
 export const putClusterAlertToken = (cluster: string, token: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "PUT", body: { token } });
-export const testClusterAlertToken = (cluster: string, token: string) => request<TokenTestResult>(`${clusterBase(cluster)}/token/test`, { method: "POST", body: { token } });
+export const testClusterAlertToken = (cluster: string, token: string, channelId?: string) =>
+  request<TokenTestResult>(`${clusterBase(cluster)}/token/test`, { method: "POST", body: { token, ...(channelId ? { channelId } : {}) } });
 export const deleteClusterAlertToken = (cluster: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "DELETE" });
 export const putClusterAlertSettings = (cluster: string, s: AlertSettingsPatch) => request<AlertSettings>(`${clusterBase(cluster)}/settings`, { method: "PUT", body: s });
-export const newClusterLinkCode = (cluster: string, channel?: "telegram" | "mattermost") =>
-  request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code${channel ? `?channel=${channel}` : ""}`, { method: "POST", body: {} });
-export const unlinkClusterGroup = (cluster: string, channel?: "telegram" | "mattermost") =>
-  request<void>(`${clusterBase(cluster)}/link${channel ? `?channel=${channel}` : ""}`, { method: "DELETE" });
-export const sendClusterAlertTest = (cluster: string) => request<void>(`${clusterBase(cluster)}/test`, { method: "POST", body: {} });
+export const newClusterLinkCode = (cluster: string, channel?: AlertChannelType, channelId?: string) =>
+  request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code${linkQuery(channel, channelId)}`, { method: "POST", body: {} });
+export const unlinkClusterGroup = (cluster: string, channel?: AlertChannelType, channelId?: string) =>
+  request<void>(`${clusterBase(cluster)}/link${linkQuery(channel, channelId)}`, { method: "DELETE" });
+export const sendClusterAlertTest = (cluster: string, channelId?: string) =>
+  request<void>(`${clusterBase(cluster)}/test`, { method: "POST", body: channelId ? { channelId } : {} });
 export const putClusterMattermost = (cluster: string, body: MattermostConfigInput) =>
   request<AlertsView>(`${clusterBase(cluster)}/mattermost`, { method: "PUT", body });
 export const deleteClusterMattermost = (cluster: string) =>

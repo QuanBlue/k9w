@@ -1,28 +1,27 @@
-// Save flow for ClusterAlertsPanel: auto-tests draft or stored bot token, then applies
-// token, enabled switch, and alert settings under a single 2FA step-up.
+// Save flow for ClusterAlertsPanel: validates channel drafts, auto-tests new/stored
+// Telegram bot tokens, then applies channels, enabled switch, and alert settings under
+// a single 2FA step-up.
 
 import type { Accessor, Setter } from "solid-js";
 import { ApiError, errorText } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import {
-  deleteClusterAlertToken,
-  deleteClusterMattermost,
+  putClusterAlertChannels,
   putClusterAlertSettings,
-  putClusterAlertToken,
-  putClusterMattermost,
   setClusterAlertsEnabled,
   testClusterAlertToken,
+  type AlertChannelView,
   type AlertSettings,
   type AlertSettingsPatch,
   type AlertsView,
 } from "./api";
-import { effectiveDelivery, firstMattermostError, validateMattermostDraft } from "./mattermost";
+import { channelDraftToInput, validateChannelDraft, type ChannelDraft } from "./mattermost";
 import { fitTokenError, type ClusterAlertsPanelProps, type TokenTestState } from "./shared";
 
 export interface AlertsPanelFlags {
   alive: boolean;
-  tokenTestSeq: number;
-  mmTestSeq: number;
+  tokenTestSeq: Record<string, number>;
+  mmTestSeq: Record<string, number>;
   storedTokenTested: boolean;
 }
 
@@ -35,41 +34,28 @@ export interface AlertsSaveCtx {
   tokenSaving: Accessor<boolean>;
   setErr: Setter<string>;
   changeCount: Accessor<number>;
-  draftToken: Accessor<string>;
-  setDraftToken: Setter<string>;
-  clearToken: Accessor<boolean>;
-  setClearToken: Setter<boolean>;
-  setEditingToken: Setter<boolean>;
-  tokenTest: Accessor<TokenTestState | null>;
-  setTokenTest: Setter<TokenTestState | null>;
+  canManageBot: () => boolean;
+  channels: () => ChannelDraft[];
+  savedChannels: () => AlertChannelView[];
+  setDraftChannels: Setter<ChannelDraft[] | null>;
+  chTokenTest: Accessor<Record<string, TokenTestState | undefined>>;
+  setChannelTokenTest: (key: string, val: TokenTestState | null) => void;
+  setChannelShowErrors: (key: string, show: boolean) => void;
+  clearChannelDraftStates: () => void;
   draftEnabled: Accessor<boolean | null>;
   setDraftEnabled: Setter<boolean | null>;
   setDraftSettings: Setter<AlertSettings | null>;
   setEditingRuleNs: Setter<Record<string, boolean>>;
-  canManageBot: () => boolean;
-  canEditToken: () => boolean;
-  canEditMmConfig: () => boolean;
-  canEditMmToken: () => boolean;
-  hasMmToken: () => boolean;
-  mmApiUrlVal: () => string;
-  mmWsUrlVal: () => string;
-  mmChannelIdVal: () => string;
-  draftMmToken: Accessor<string>;
-  mmRemoving: Accessor<boolean>;
-  setMmShowErrors: Setter<boolean>;
-  clearMmDrafts: () => void;
   enabledVal: () => boolean;
   settings: () => AlertSettings | null;
   enabledDirty: () => boolean;
-  tokenDirty: () => boolean;
-  mmDirty: () => boolean;
-  deliveryDirty: () => boolean;
+  channelsDirty: () => boolean;
   settingsDirty: () => boolean;
   flash: (msg: string, level?: "info" | "warn" | "err") => void;
   load: (background?: boolean, keepErr?: boolean) => Promise<void>;
 }
 
-/** Verifies bot token when required, then persists all dirty alert fields in one step-up. */
+/** Verifies bot tokens when required, validates channel drafts, and persists all dirty alert fields in one step-up. */
 export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | null> {
   const v = ctx.view();
   if (!v || ctx.saving() || ctx.tokenSaving()) return null;
@@ -77,55 +63,65 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     if (!ctx.props.embedded) ctx.flash("nothing to save", "warn");
     return null;
   }
-  const mmReady = ctx.mmDirty() && (ctx.mmRemoving() ? ctx.canEditMmToken() : ctx.canEditMmConfig());
-  if (mmReady && !ctx.mmRemoving()) {
-    const mmErr = firstMattermostError(
-      validateMattermostDraft(
-        {
-          apiUrl: ctx.mmApiUrlVal(),
-          wsUrl: ctx.mmWsUrlVal(),
-          channelId: ctx.mmChannelIdVal(),
-          token: ctx.canEditMmToken() ? ctx.draftMmToken() : "",
-        },
-        ctx.hasMmToken(),
-      ),
-    );
-    if (mmErr) {
-      ctx.setMmShowErrors(true);
-      const msg = `Mattermost-compatible: ${mmErr}`;
-      if (!ctx.props.embedded) {
-        ctx.setErr(msg);
-        ctx.flash(msg, "err");
+
+  const drafts = ctx.channels();
+  const saved = ctx.savedChannels();
+  const savedByID = new Map(saved.map((c) => [c.id, c]));
+
+  if (ctx.channelsDirty() && ctx.canManageBot()) {
+    for (const d of drafts) {
+      const existing = d.id ? savedByID.get(d.id) : undefined;
+      const errMsg = validateChannelDraft(d, existing);
+      if (errMsg) {
+        ctx.setChannelShowErrors(d.key, true);
+        const prefix = d.name.trim() || (d.type === "mattermost" ? "Mattermost-compatible" : "Telegram");
+        const msg = `${prefix}: ${errMsg}`;
+        if (!ctx.props.embedded) {
+          ctx.setErr(msg);
+          ctx.flash(msg, "err");
+        }
+        return msg;
       }
-      return msg;
     }
   }
-
-  const tok = ctx.draftToken().trim();
-  const hasDraftToken = ctx.canEditToken() && !ctx.clearToken() && tok !== "";
-  const needsTelegram = effectiveDelivery(ctx.settings()) !== "mattermost";
-  const checkStoredToken =
-    needsTelegram &&
-    ctx.canManageBot() &&
-    !ctx.clearToken() &&
-    tok === "" &&
-    v.tokenSet &&
-    ((ctx.enabledDirty() && ctx.draftEnabled() === true) || (ctx.enabledVal() && ctx.settingsDirty() && !ctx.flags.storedTokenTested));
 
   ctx.setSaving(true);
   ctx.setErr("");
 
-  // Test bot token connection automatically before saving changes.
-  if (hasDraftToken && ctx.tokenTest()?.state !== "ok") {
-    const seq = ++ctx.flags.tokenTestSeq;
-    ctx.setTokenTest({ state: "running" });
-    try {
-      const res = await testClusterAlertToken(ctx.props.cluster.id, tok);
-      if (!ctx.flags.alive) return null;
-      if (!res.ok) {
-        const detail = fitTokenError(res.error || "token test failed");
+  // Auto-test new/modified Telegram bot tokens before opening step-up.
+  if (ctx.canManageBot()) {
+    for (const d of drafts) {
+      if (d.type !== "telegram" || d.clearToken) continue;
+      const tok = d.token.trim();
+      const existing = d.id ? savedByID.get(d.id) : undefined;
+      const fileManagedTok = existing?.tokenSource === "file";
+      if (fileManagedTok || !tok) continue;
+      if (ctx.chTokenTest()[d.key]?.state === "ok") continue;
+
+      const seq = (ctx.flags.tokenTestSeq[d.key] = (ctx.flags.tokenTestSeq[d.key] ?? 0) + 1);
+      ctx.setChannelTokenTest(d.key, { state: "running" });
+      try {
+        const res = await testClusterAlertToken(ctx.props.cluster.id, tok, d.id || undefined);
+        if (!ctx.flags.alive) return null;
+        if (!res.ok) {
+          const detail = fitTokenError(res.error || "token test failed");
+          const msg = `bot token test failed: ${detail}`;
+          if (seq === ctx.flags.tokenTestSeq[d.key]) ctx.setChannelTokenTest(d.key, { state: "err", error: detail });
+          if (!ctx.props.embedded) {
+            ctx.setErr(msg);
+            ctx.flash(msg, "err");
+          }
+          ctx.setSaving(false);
+          return msg;
+        }
+        if (seq === ctx.flags.tokenTestSeq[d.key]) {
+          const text = res.botName ? `ok · @${res.botName} (${res.ms} ms)` : `ok (${res.ms} ms)`;
+          ctx.setChannelTokenTest(d.key, { state: "ok", text });
+        }
+      } catch (e) {
+        const detail = errorText(e);
         const msg = `bot token test failed: ${detail}`;
-        if (seq === ctx.flags.tokenTestSeq) ctx.setTokenTest({ state: "err", error: detail });
+        if (seq === ctx.flags.tokenTestSeq[d.key]) ctx.setChannelTokenTest(d.key, { state: "err", error: detail });
         if (!ctx.props.embedded) {
           ctx.setErr(msg);
           ctx.flash(msg, "err");
@@ -133,27 +129,33 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
         ctx.setSaving(false);
         return msg;
       }
-      if (seq === ctx.flags.tokenTestSeq) {
-        const text = res.botName ? `ok · @${res.botName} (${res.ms} ms)` : `ok (${res.ms} ms)`;
-        ctx.setTokenTest({ state: "ok", text });
-      }
-    } catch (e) {
-      const detail = errorText(e);
-      const msg = `bot token test failed: ${detail}`;
-      if (seq === ctx.flags.tokenTestSeq) ctx.setTokenTest({ state: "err", error: detail });
-      if (!ctx.props.embedded) {
-        ctx.setErr(msg);
-        ctx.flash(msg, "err");
-      }
-      ctx.setSaving(false);
-      return msg;
     }
-  } else if (checkStoredToken) {
-    try {
-      const res = await testClusterAlertToken(ctx.props.cluster.id, "");
-      if (!ctx.flags.alive) return null;
-      if (!res.ok) {
-        const msg = `bot token test failed: ${fitTokenError(res.error || "token test failed")}`;
+
+    // When enabling alerts or changing settings with an existing enabled TG channel, verify stored token once.
+    const primaryTG = drafts.find((d) => {
+      if (d.type !== "telegram" || !d.enabled || d.clearToken || d.token.trim() !== "") return false;
+      const existing = d.id ? savedByID.get(d.id) : undefined;
+      return Boolean(existing?.tokenSet);
+    });
+    const shouldCheckStored =
+      primaryTG &&
+      ((ctx.enabledDirty() && ctx.draftEnabled() === true) || (ctx.enabledVal() && ctx.settingsDirty() && !ctx.flags.storedTokenTested));
+    if (shouldCheckStored && primaryTG) {
+      try {
+        const res = await testClusterAlertToken(ctx.props.cluster.id, "", primaryTG.id || undefined);
+        if (!ctx.flags.alive) return null;
+        if (!res.ok) {
+          const msg = `bot token test failed: ${fitTokenError(res.error || "token test failed")}`;
+          if (!ctx.props.embedded) {
+            ctx.setErr(msg);
+            ctx.flash(msg, "err");
+          }
+          ctx.setSaving(false);
+          return msg;
+        }
+        ctx.flags.storedTokenTested = true;
+      } catch (e) {
+        const msg = `bot token test failed: ${errorText(e)}`;
         if (!ctx.props.embedded) {
           ctx.setErr(msg);
           ctx.flash(msg, "err");
@@ -161,47 +163,19 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
         ctx.setSaving(false);
         return msg;
       }
-      ctx.flags.storedTokenTested = true;
-    } catch (e) {
-      const msg = `bot token test failed: ${errorText(e)}`;
-      if (!ctx.props.embedded) {
-        ctx.setErr(msg);
-        ctx.flash(msg, "err");
-      }
-      ctx.setSaving(false);
-      return msg;
     }
   }
 
-  const tokenReady = ctx.tokenDirty() && ctx.canEditToken();
   let changedAnything = false;
   try {
     await withStepUp(async () => {
-      if (tokenReady) {
-        if (ctx.clearToken()) {
-          await deleteClusterAlertToken(ctx.props.cluster.id);
-          ctx.setClearToken(false);
-        } else {
-          await putClusterAlertToken(ctx.props.cluster.id, tok);
-          ++ctx.flags.tokenTestSeq;
-          ctx.setDraftToken("");
-          ctx.setTokenTest(null);
-          ctx.setEditingToken(false);
-        }
-        changedAnything = true;
-      }
-      if (mmReady) {
-        if (ctx.mmRemoving()) {
-          await deleteClusterMattermost(ctx.props.cluster.id);
-        } else {
-          await putClusterMattermost(ctx.props.cluster.id, {
-            apiUrl: ctx.mmApiUrlVal().trim(),
-            wsUrl: ctx.mmWsUrlVal().trim(),
-            channelId: ctx.mmChannelIdVal().trim(),
-            token: ctx.canEditMmToken() ? ctx.draftMmToken().trim() : "",
-          });
-        }
-        ctx.clearMmDrafts();
+      if (ctx.channelsDirty() && ctx.canManageBot()) {
+        await putClusterAlertChannels(
+          ctx.props.cluster.id,
+          drafts.map(channelDraftToInput),
+        );
+        ctx.setDraftChannels(null);
+        ctx.clearChannelDraftStates();
         changedAnything = true;
       }
       if (ctx.enabledDirty()) {
@@ -217,7 +191,6 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
           maxPerHour: s.maxPerHour,
         };
         if (v.canManageBot) {
-          if (ctx.deliveryDirty()) patch.delivery = effectiveDelivery(s);
           patch.chat = s.chat;
           patch.privateSecrets = Boolean(s.privateSecrets);
           patch.secretsInChat = Boolean(s.secretsInChat);
@@ -235,7 +208,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     if (!ctx.props.embedded) ctx.flash(`alert settings saved for ${ctx.props.cluster.id}`);
     return null;
   } catch (e) {
-    const mmTokenRejected =
+    const tokenRejected =
       e instanceof ApiError &&
       (e.code === "token_from_file" || e.code === "config_from_file" || e.code === "token_unavailable" || e.status === 409 || e.status === 501);
     const msg =
@@ -246,8 +219,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
       ctx.setErr(msg);
       ctx.flash(msg, "err");
     }
-    if (changedAnything || mmTokenRejected) {
-      if (mmTokenRejected) ctx.clearMmDrafts();
+    if (changedAnything || tokenRejected) {
       await ctx.load(false, true);
       ctx.props.onChanged?.();
     }

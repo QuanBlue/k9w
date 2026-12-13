@@ -2,6 +2,9 @@
 // Mattermost-compatible alert channel (ADR 0026).
 
 import type {
+  AlertChannelInput,
+  AlertChannelType,
+  AlertChannelView,
   AlertSettings,
   AlertsView,
   DeliveryChannel,
@@ -14,17 +17,17 @@ import type {
 /** 26 lowercase letters or digits (Mattermost API v4 channel ID format). */
 export const CHANNEL_ID_RE = /^[a-z0-9]{26}$/;
 
-export type ChannelType = "telegram" | "mattermost" | "both";
+export type ChannelType = AlertChannelType;
 
 export const CHANNEL_TYPE_OPTIONS: readonly { value: ChannelType; label: string }[] = [
   { value: "telegram", label: "Telegram" },
   { value: "mattermost", label: "Mattermost-compatible" },
-  { value: "both", label: "Both" },
 ];
 
 export const DELIVERY_OPTIONS: readonly { value: DeliveryChannel; label: string }[] = [
   { value: "", label: "All configured (auto)" },
   ...CHANNEL_TYPE_OPTIONS,
+  { value: "both", label: "Both" },
 ];
 
 export const EMPTY_MATTERMOST: MattermostView = {
@@ -77,28 +80,215 @@ export function deliveryLabel(d: DeliveryChannel): string {
   return "All configured (auto)";
 }
 
-/** Infer which channel type(s) to display when delivery is automatic (""). */
-export function inferredChannelType(
-  v: Pick<AlertsView, "tokenSet" | "linked" | "tokenSource" | "linkSource" | "mattermost">,
-): ChannelType {
-  const hasTg = Boolean(v.tokenSet || v.linked || v.tokenSource === "file" || v.linkSource === "file");
-  const mm = v.mattermost;
-  const hasMm = Boolean(mm && (mm.configured || mm.source === "file" || mm.configSource === "file" || mm.channelSource === "file"));
-  if (hasTg && hasMm) return "both";
-  if (hasMm) return "mattermost";
-  return "telegram";
+/** Client-side editable draft for one cluster alert channel row. */
+export interface ChannelDraft {
+  /** Stable client key for Solid `<For>` identity and DOM ids. */
+  key: string;
+  /** Server channel ID (empty for newly added rows before first save). */
+  id: string;
+  name: string;
+  type: ChannelType;
+  enabled: boolean;
+  /** Write-only token typed by admin (never prefilled from server). */
+  token: string;
+  clearToken: boolean;
+  /** Mattermost-compatible fields: */
+  apiUrl: string;
+  wsUrl: string;
+  channelId: string;
 }
 
-/** Effective UI channel type: explicit delivery choice, or inferred from configured channels. */
-export function effectiveChannelType(
-  v: Pick<AlertsView, "tokenSet" | "linked" | "tokenSource" | "linkSource" | "mattermost"> & {
-    settings?: Pick<AlertSettings, "delivery"> | null;
-  },
-  s?: Pick<AlertSettings, "delivery"> | null,
-): ChannelType {
-  const d = effectiveDelivery(s ?? v.settings);
-  if (d === "telegram" || d === "mattermost" || d === "both") return d;
-  return inferredChannelType(v);
+export function newChannelDraft(type: ChannelType = "telegram", key = ""): ChannelDraft {
+  const k = key || `new-${Math.random().toString(36).slice(2, 10)}`;
+  return {
+    key: k,
+    id: "",
+    name: "",
+    type,
+    enabled: true,
+    token: "",
+    clearToken: false,
+    apiUrl: "",
+    wsUrl: "",
+    channelId: "",
+  };
+}
+
+/** Resolve server channel list from AlertsView (synthesizing legacy top-level fields if channels is omitted). */
+export function effectiveSavedChannels(
+  v?: Partial<
+    Pick<
+      AlertsView,
+      | "channels"
+      | "tokenSet"
+      | "tokenProblem"
+      | "tokenSource"
+      | "tokenStorable"
+      | "linked"
+      | "linkSource"
+      | "chatTitle"
+      | "linkedAt"
+      | "codeExpires"
+      | "status"
+      | "mattermost"
+    >
+  > | null,
+): AlertChannelView[] {
+  if (!v) return [];
+  if (v.channels !== undefined) return v.channels;
+  const out: AlertChannelView[] = [];
+  const hasTg = Boolean(v.tokenSet || v.linked || v.tokenSource === "file" || v.linkSource === "file");
+  if (hasTg) {
+    out.push({
+      id: "telegram",
+      type: "telegram",
+      enabled: true,
+      source: v.tokenSource === "file" || v.linkSource === "file" ? "file" : "web",
+      storable: Boolean(v.tokenStorable),
+      tokenSet: Boolean(v.tokenSet),
+      tokenProblem: v.tokenProblem,
+      tokenSource: v.tokenSource,
+      linked: Boolean(v.linked),
+      linkSource: v.linkSource,
+      chatTitle: v.chatTitle,
+      linkedAt: v.linkedAt,
+      codeExpires: v.codeExpires,
+      botName: v.status?.botName,
+      lastPoll: v.status?.lastPoll,
+      lastError: v.status?.lastError,
+      lastErrorAt: v.status?.lastErrorAt,
+    });
+  }
+  const mm = v.mattermost;
+  const hasMm = Boolean(mm && (mm.configured || mm.source === "file" || mm.configSource === "file" || mm.channelSource === "file"));
+  if (hasMm && mm) {
+    out.push({
+      id: "mattermost",
+      type: "mattermost",
+      enabled: true,
+      source: mm.source,
+      storable: mm.storable,
+      configured: mm.configured,
+      configSource: mm.configSource,
+      channelSource: mm.channelSource,
+      tokenSet: mm.configured,
+      apiUrl: mm.apiUrl,
+      wsUrl: mm.wsUrl,
+      channelId: mm.channelId,
+      channelName: mm.channelName,
+      linkedAt: mm.linkedAt,
+      botName: mm.botName,
+      state: mm.state,
+      lastConnect: mm.lastConnect,
+      lastError: mm.lastError,
+      lastErrorAt: mm.lastErrorAt,
+      suspendedUntil: mm.suspendedUntil,
+    });
+  }
+  return out;
+}
+
+/** Convert AlertChannelView list from GET .../alerts into editable ChannelDraft rows. */
+export function channelViewsToDrafts(
+  v?: Parameters<typeof effectiveSavedChannels>[0],
+): ChannelDraft[] {
+  return effectiveSavedChannels(v).map((c) => ({
+    key: c.id,
+    id: c.id,
+    name: c.name ?? "",
+    type: c.type,
+    enabled: c.enabled,
+    token: "",
+    clearToken: false,
+    apiUrl: c.apiUrl ?? "",
+    wsUrl: c.wsUrl ?? "",
+    channelId: c.channelId ?? "",
+  }));
+}
+
+/** Compare local draft list against server channel list to check if channels changed. */
+export function channelsDirty(drafts: readonly ChannelDraft[], saved: readonly AlertChannelView[] = []): boolean {
+  if (drafts.length !== saved.length) return true;
+  for (let i = 0; i < drafts.length; i++) {
+    const d = drafts[i]!;
+    const s = saved[i]!;
+    if (d.id !== s.id || d.type !== s.type || d.enabled !== s.enabled) return true;
+    if (d.name.trim() !== (s.name ?? "").trim()) return true;
+    if (d.clearToken || d.token.trim() !== "") return true;
+    if (d.type === "mattermost") {
+      if (
+        d.apiUrl.trim() !== (s.apiUrl ?? "").trim() ||
+        d.wsUrl.trim() !== (s.wsUrl ?? "").trim() ||
+        d.channelId.trim() !== (s.channelId ?? "").trim()
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Validate one channel draft row before saving PUT .../alerts/channels. */
+export function validateChannelDraft(d: ChannelDraft, existing?: AlertChannelView): string | null {
+  if (d.type === "mattermost") {
+    const isFileCfg = Boolean(existing?.configSource === "file" || existing?.source === "file");
+    if (!isFileCfg) {
+      const apiErr = validateApiUrl(d.apiUrl);
+      if (apiErr) return apiErr;
+      const wsErr = validateWsUrl(d.wsUrl);
+      if (wsErr) return wsErr;
+    }
+    const chErr = validateChannelId(d.channelId);
+    if (chErr) return chErr;
+    const hasToken = Boolean(existing?.tokenSet) && !d.clearToken;
+    if (!hasToken && !d.token.trim()) return "Bot token is required";
+    return null;
+  }
+  return null;
+}
+
+export function channelDraftToInput(d: ChannelDraft): AlertChannelInput {
+  return {
+    ...(d.id ? { id: d.id } : {}),
+    ...(d.name.trim() ? { name: d.name.trim() } : {}),
+    type: d.type,
+    enabled: d.enabled,
+    ...(d.token.trim() ? { token: d.token.trim() } : {}),
+    ...(d.clearToken ? { clearToken: true } : {}),
+    ...(d.type === "mattermost"
+      ? {
+          apiUrl: d.apiUrl.trim(),
+          ...(d.wsUrl.trim() ? { wsUrl: d.wsUrl.trim() } : {}),
+          ...(d.channelId.trim() ? { channelId: d.channelId.trim() } : {}),
+        }
+      : {}),
+  };
+}
+
+/** Format a ChannelView row as a compact MattermostView for status display helpers. */
+export function channelViewAsMattermost(ch?: AlertChannelView | null, fallbackStorable = false): MattermostView {
+  if (!ch || ch.type !== "mattermost") return { ...EMPTY_MATTERMOST, storable: fallbackStorable };
+  return normalizeMattermost(
+    {
+      configured: ch.configured,
+      source: ch.source,
+      configSource: ch.configSource,
+      channelSource: ch.channelSource,
+      storable: ch.storable,
+      apiUrl: ch.apiUrl,
+      wsUrl: ch.wsUrl,
+      channelId: ch.channelId,
+      channelName: ch.channelName,
+      linkedAt: ch.linkedAt,
+      botName: ch.botName,
+      state: ch.state,
+      lastConnect: ch.lastConnect,
+      lastError: ch.lastError,
+      lastErrorAt: ch.lastErrorAt,
+      suspendedUntil: ch.suspendedUntil,
+    },
+    fallbackStorable,
+  );
 }
 
 /** Normalise an optional MattermostView from the API so every string field is safe to read. */

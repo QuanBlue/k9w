@@ -2,10 +2,9 @@
 // mounted as an "Alerts" tab inside ClusterEditModal OR wrapped in ClusterAlertsDialog
 // for Admin > Alerts).
 //
-// Follows the Admin > AI + SettingsView pattern:
-//   - at the top: Alerts on/off switch (when off, only the switch and a one-line explanation);
-//   - when on: Alert channel type (Telegram, Mattermost-compatible, or Both);
-//   - channel cards (.al-card) showing only the chosen type(s) in natural order;
+// Layout:
+//   - at the top: Alerts on/off switch;
+//   - when on: Channels list (<Add channel>), each card showing only Telegram or Mattermost-compatible fields;
 //   - shared sections below: rules, limits, assistant, delivery log;
 //   - j/k cursor (▶) over visible rows, no "? keys" hint on the card, single SaveBar.
 
@@ -17,9 +16,8 @@ import { ShortcutsModal } from "../../components/ShortcutsModal";
 import { isTypingTarget } from "../../keys";
 import type { Kind } from "./api";
 import { AssistantSection } from "./AssistantSection";
+import { ChannelsSection } from "./ChannelsSection";
 import { DeliveriesSection } from "./DeliveriesSection";
-import { TelegramSection } from "./GroupSection";
-import { MattermostSection } from "./MattermostSection";
 import { LimitsSection, RulesSection } from "./RulesSection";
 import {
   DIALOG_KEYS,
@@ -45,28 +43,21 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     document.getElementById(`al-row-${id}`)?.scrollIntoView({ block: "nearest" });
   }
 
+  function focusedChannel() {
+    const id = store.activeRowId();
+    if (!id.startsWith("channel:")) return undefined;
+    const key = id.slice(8);
+    return store.channels().find((c) => c.key === key);
+  }
+
   function activateRow(id: RowId) {
     if (id === "enabled") {
       store.setDraftEnabled(!store.enabledVal());
       return;
     }
-    if (id === "token") {
-      if (store.canEditToken() && !store.clearToken()) {
-        if (store.view()?.tokenSet && !store.editingToken()) store.startEditToken();
-        else (document.getElementById("al-in-token") as HTMLInputElement | null)?.focus();
-      }
-      return;
-    }
-    if (id === "group") {
-      if (store.canManageBot() && store.view()?.enabled && !store.tgLinkFromFile()) void store.doLinkCode("telegram");
-      else if (store.canSendTest()) void store.doTest();
-      return;
-    }
-    if (id === "mmToken") {
-      if (store.canEditMmToken() && !store.mmRemoving()) {
-        if (store.mm().configured && !store.mmEditingToken()) store.startReplaceMmToken();
-        else (document.getElementById("al-in-mm-token") as HTMLInputElement | null)?.focus();
-      }
+    if (id.startsWith("channel:")) {
+      const key = id.slice(8);
+      (document.getElementById(`al-ch-name-${key}`) as HTMLInputElement | null)?.focus();
       return;
     }
     if (id.startsWith("rule:")) {
@@ -88,10 +79,6 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       return;
     }
     const inputMap: Partial<Record<RowId, string>> = {
-      mmApiUrl: "al-in-mm-api",
-      mmWsUrl: "al-in-mm-ws",
-      mmChannelId: "al-in-mm-channel",
-      delivery: "al-in-delivery",
       repeatHours: "al-in-repeat",
       maxPerHour: "al-in-max",
       role: "al-in-role",
@@ -128,10 +115,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     const list = store.visibleRows();
     const id = store.activeRowId();
     const curIdx = Math.max(0, list.indexOf(id));
-    const activeChannel = (): "telegram" | "mattermost" =>
-      store.channelTypeVal() === "mattermost" || (store.channelTypeVal() === "both" && (id === "mmChannelId" || id === "mmApiUrl" || id === "mmToken" || id === "mmWsUrl"))
-        ? "mattermost"
-        : "telegram";
+    const ch = focusedChannel() ?? store.channels()[0];
 
     switch (e.key) {
       case "j":
@@ -179,29 +163,28 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.stopPropagation();
         return store.discardAll();
       case "l":
+        if (!ch?.id) return;
         e.preventDefault();
         e.stopPropagation();
-        return void store.doLinkCode(activeChannel());
+        return void store.doLinkCode(ch.type, ch.id);
       case "u":
+        if (!ch?.id) return;
         e.preventDefault();
         e.stopPropagation();
-        return store.askUnlink(activeChannel());
+        return store.askUnlink(ch.type, ch.id, ch.name || undefined);
       case "t":
         e.preventDefault();
         e.stopPropagation();
-        return void store.doTest();
+        return void store.doTest(ch?.id || undefined);
       case "r":
         e.preventDefault();
         e.stopPropagation();
         return void store.load(false).then(() => store.flash("alerts refreshed"));
       case "x":
+        if (!store.enabledVal() || !ch || ch.type !== "telegram") return;
         e.preventDefault();
         e.stopPropagation();
-        if (!store.enabledVal()) return;
-        if (store.channelTypeVal() === "mattermost" || (store.channelTypeVal() === "both" && id === "mmToken")) {
-          return store.toggleRemoveMm();
-        }
-        return store.toggleClearToken();
+        return store.toggleClearChannelToken(ch.key);
       case "U":
         e.preventDefault();
         e.stopPropagation();
@@ -239,12 +222,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
             <Match when={store.view()}>
               <AlertsSwitchSection store={store} />
               <Show when={store.enabledVal()}>
-                <Show when={store.channelTypeVal() === "telegram" || store.channelTypeVal() === "both"}>
-                  <TelegramSection store={store} />
-                </Show>
-                <Show when={store.channelTypeVal() === "mattermost" || store.channelTypeVal() === "both"}>
-                  <MattermostSection store={store} />
-                </Show>
+                <ChannelsSection store={store} />
                 <RulesSection store={store} />
                 <LimitsSection store={store} />
                 <AssistantSection store={store} />
@@ -274,20 +252,20 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         />
       </Show>
       <Show when={store.unlinking()}>
-        {(ch) => (
+        {(u) => (
           <ConfirmDialog
-            title={ch() === "mattermost" ? "Unlink the Mattermost-compatible channel" : "Unlink the Telegram group"}
+            title={u().channel === "mattermost" ? "Unlink the Mattermost-compatible channel" : "Unlink the Telegram group"}
             confirmLabel="Unlink"
             danger
             message={
-              ch() === "mattermost" ? (
+              u().channel === "mattermost" ? (
                 <p>
                   k9w stops sending cluster alerts for <b>{props.cluster.id}</b> to{" "}
-                  <b>{store.mm().channelName || store.mm().channelId || "the channel"}</b> and switches it to direct-message-only mode.
+                  <b>{u().label}</b> and switches it to direct-message-only mode.
                 </p>
               ) : (
                 <p>
-                  k9w stops sending alerts for <b>{props.cluster.id}</b> to <b>{store.view()?.chatTitle || "the group"}</b> and deletes its group conversations.
+                  k9w stops sending alerts for <b>{props.cluster.id}</b> to <b>{u().label}</b> and deletes its group conversations.
                 </p>
               )
             }

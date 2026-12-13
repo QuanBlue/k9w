@@ -1,11 +1,11 @@
 // Mattermost-compatible alert & assistant channel e2e (ADR 0026):
 // configures the channel in Admin > Clusters > Alerts against hack/e2e/fake-mm.mjs,
-// verifies Test (bot + channel name), sets delivery to Mattermost-compatible, turns
-// alerts on, sends a Markdown test message (no HTML tags), exercises channel @bot_k9w
-// help and an AI answer via fake-llm.mjs, verifies complete silence in an unconfigured
-// channel, pairs an account via Profile > Chat apps (pair CODE in DM + Confirm) and
-// verifies DM help, and asserts the bot token never leaks into page responses, fake
-// posts or server logs.
+// via the Channels list (<Add channel> -> Mattermost-compatible),
+// verifies Test (bot + channel name), saves, turns alerts on, sends a Markdown test message
+// (no HTML tags), exercises channel @bot_k9w help and an AI answer via fake-llm.mjs,
+// verifies complete silence in an unconfigured channel, pairs an account via Profile > Chat apps
+// (pair CODE in DM + Confirm) and verifies DM help, and asserts the bot token never leaks into
+// page responses, fake posts or server logs.
 import { expect, test } from "@playwright/test";
 import { api, BASE, choose, command, enroll, expectClean, nextTotp, NS, serverLog, signIn, title, trackCsp, watch } from "./lib.mjs";
 
@@ -91,27 +91,30 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
 
   const modal = page.locator("[data-modal]").last();
   await expect(modal.locator("#al-in-enabled")).toBeVisible();
-  await expect(modal.locator("#al-in-mm-api")).toHaveCount(0);
+  await expect(modal.locator('[data-act="add-channel"]')).toHaveCount(0);
 
-  // Enable cluster alerts and set Delivery to Mattermost-compatible (reveals Mattermost-compatible fields, hides Telegram).
+  // Enable cluster alerts, click <Add channel>, and choose Mattermost-compatible (hides Telegram fields).
   const sw = modal.locator("#al-in-enabled");
   if ((await sw.getAttribute("aria-checked")) !== "true") {
     await sw.click();
     await expect(sw).toHaveAttribute("aria-checked", "true");
   }
-  await choose(modal.locator("#al-in-delivery"), "mattermost");
-  await expect(modal.locator("#al-row-token")).toHaveCount(0);
-  await expect(modal.locator("#al-in-mm-api")).toBeVisible();
+  await modal.locator('[data-act="add-channel"]').click();
+  const card = modal.locator(".al-chan").last();
+  await card.locator('[aria-label="Channel name"]').fill("Primary MM");
+  await choose(card.locator('[aria-label="Channel type"]'), "mattermost");
+  await expect(card.locator('[aria-label="Telegram bot token"]')).toHaveCount(0);
+  await expect(card.locator('[aria-label="Mattermost-compatible API URL"]')).toBeVisible();
 
   // Fill API URL, WebSocket URL, Channel ID, and write-only bot token.
-  await modal.locator("#al-in-mm-api").fill(MM_URL);
-  await modal.locator("#al-in-mm-ws").fill(MM_WS);
-  await modal.locator("#al-in-mm-channel").fill(MM_CHAN);
-  await modal.locator("#al-in-mm-token").fill(MM_TOKEN);
+  await card.locator('[aria-label="Mattermost-compatible API URL"]').fill(MM_URL);
+  await card.locator('[aria-label="Mattermost-compatible WebSocket URL"]').fill(MM_WS);
+  await card.locator('[aria-label="Mattermost-compatible channel ID"]').fill(MM_CHAN);
+  await card.locator('[aria-label="Mattermost-compatible bot token"]').fill(MM_TOKEN);
 
   // Test connection before saving: shows bot username and channel name.
-  await modal.locator(".al-mm-test").click();
-  const testState = modal.locator("[data-mm-test-state]");
+  await card.locator('[data-act="mm-test"]').click();
+  const testState = card.locator("[data-mm-test-state]");
   await expect(testState).toContainText("bot_k9w");
   await expect(testState).toContainText("Alerts");
 
@@ -120,12 +123,13 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
   await handleStepUpIfShown(admin);
   await expect(page.locator("[data-modal]")).toHaveCount(0, { timeout: 15_000 });
 
-  // Wait for the WebSocket poller to connect and report ok / @bot_k9w.
+  // Wait for the WebSocket poller to connect and report ok / @bot_k9w in channels[] and compat view.
   await expect
     .poll(
       async () => {
         const res = await api(page, "GET", "/api/admin/clusters/default/alerts");
-        return `${res.body?.mattermost?.state ?? ""}:${res.body?.mattermost?.botName ?? ""}`;
+        const ch = res.body?.channels?.[0];
+        return `${ch?.state ?? res.body?.mattermost?.state ?? ""}:${ch?.botName ?? res.body?.mattermost?.botName ?? ""}`;
       },
       { timeout: 20_000, intervals: [300, 500, 1000] },
     )
@@ -139,19 +143,23 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
   await defaultRow.click();
   await page.keyboard.press("n");
   const modal2 = page.locator("[data-modal]").last();
-  await expect(modal2.locator("[data-mm-configured-badge]")).toBeVisible();
-  await expect(modal2.locator("#al-in-mm-token")).toHaveCount(0);
-  await expect(modal2.locator("[data-mm-state-badge]")).toHaveText("ok");
-  await expect(modal2.locator("[data-mm-status-text]")).toContainText("@bot_k9w");
+  const card2 = modal2.locator(".al-chan").first();
+  await expect(card2.locator(".al-token-masked")).toBeVisible();
+  await expect(card2.locator('[aria-label="Mattermost-compatible bot token"]')).toHaveCount(0);
+  await expect(card2.locator('[data-mm-state="ok"]')).toHaveText("ok");
+  await expect(card2).toContainText("@bot_k9w");
 
-  // Send a test alert message and verify it arrives in /_fake/posts as Markdown without HTML tags.
+  // Send a test alert message from the channel card and verify it arrives in /_fake/posts as Markdown without HTML tags.
   const beforeTest = (await botPostsIn(MM_CHAN)).length;
-  await modal2.locator('[data-act="test"]').click();
+  await card2.locator('[data-act="test-channel"]').click();
   await expect.poll(async () => (await botPostsIn(MM_CHAN)).length, { timeout: 15_000 }).toBeGreaterThan(beforeTest);
   const testPost = (await botPostsIn(MM_CHAN)).at(-1);
   expect(testPost.message).toMatch(/test/i);
   expect(testPost.message).not.toMatch(HTML_TAG_RE);
   expect(testPost.message).not.toContain(MM_TOKEN);
+
+  // Verify Delivery log shows the channel label and sent result.
+  await expect(modal2.locator("table.al-log")).toContainText("Primary MM");
 
   // Close the Edit cluster modal.
   await page.keyboard.press("Escape");

@@ -18,6 +18,7 @@ import {
   listAlertsOverview,
   newClusterLinkCode,
   parseList,
+  putClusterAlertChannels,
   putClusterAlertSettings,
   putClusterAlertToken,
   putClusterMattermost,
@@ -60,7 +61,16 @@ describe("alerts api", () => {
       apiUrl: "https://chat.example.com",
       channelId: "chan000000000000000alerts0",
       token: "mm-secret",
+      alertChannelId: "mm-2",
     });
+    await putClusterAlertChannels("prod", [
+      { id: "tg-1", name: "Ops TG", type: "telegram", enabled: true, token: "123:ABC" },
+      { name: "Sec MM", type: "mattermost", enabled: true, apiUrl: "https://chat.example.com", token: "mm-tok" },
+    ]);
+    await testClusterAlertToken("prod", "", "tg-1");
+    await newClusterLinkCode("prod", "telegram", "tg-1");
+    await unlinkClusterGroup("prod", "telegram", "tg-1");
+    await sendClusterAlertTest("prod", "mm-2");
     expect(h.calls).toEqual([
       ["/api/admin/alerts", {}],
       ["/api/admin/alerts", { background: true }],
@@ -98,9 +108,26 @@ describe("alerts api", () => {
             apiUrl: "https://chat.example.com",
             channelId: "chan000000000000000alerts0",
             token: "mm-secret",
+            alertChannelId: "mm-2",
           },
         },
       ],
+      [
+        "/api/admin/clusters/prod/alerts/channels",
+        {
+          method: "PUT",
+          body: {
+            channels: [
+              { id: "tg-1", name: "Ops TG", type: "telegram", enabled: true, token: "123:ABC" },
+              { name: "Sec MM", type: "mattermost", enabled: true, apiUrl: "https://chat.example.com", token: "mm-tok" },
+            ],
+          },
+        },
+      ],
+      ["/api/admin/clusters/prod/alerts/token/test", { method: "POST", body: { token: "", channelId: "tg-1" } }],
+      ["/api/admin/clusters/prod/alerts/link-code?channel=telegram&channelId=tg-1", { method: "POST", body: {} }],
+      ["/api/admin/clusters/prod/alerts/link?channel=telegram&channelId=tg-1", { method: "DELETE" }],
+      ["/api/admin/clusters/prod/alerts/test", { method: "POST", body: { channelId: "mm-2" } }],
     ]);
   });
 

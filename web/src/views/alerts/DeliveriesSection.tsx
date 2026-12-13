@@ -1,8 +1,16 @@
 // DELIVERY LOG section of ClusterAlertsPanel.
 
 import { For, Show, type JSX } from "solid-js";
+import type { Delivery } from "./api";
 import { kindTitle, when } from "./shared";
 import type { AlertsPanelStore } from "./store";
+
+function channelLabel(d: Delivery): string {
+  if (d.channelName) return d.channelName;
+  if (d.channelType === "mattermost") return "Mattermost-compatible";
+  if (d.channelType === "telegram") return "Telegram";
+  return "—";
+}
 
 export function DeliveriesSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
@@ -15,6 +23,7 @@ export function DeliveriesSection(props: { store: AlertsPanelStore }): JSX.Eleme
           <thead>
             <tr>
               <th scope="col">Time</th>
+              <th scope="col">Channel</th>
               <th scope="col">Alert</th>
               <th scope="col">What</th>
               <th scope="col">Result</th>
@@ -23,8 +32,9 @@ export function DeliveriesSection(props: { store: AlertsPanelStore }): JSX.Eleme
           <tbody>
             <For each={v().deliveries}>
               {(d) => (
-                <tr data-delivery={d.result}>
+                <tr data-delivery={d.result} data-channel-id={d.channelId || undefined}>
                   <td>{when(d.at)}</td>
+                  <td>{channelLabel(d)}</td>
                   <td>
                     {kindTitle(d.kind)}
                     {d.state === "repeat" ? " (still open)" : d.state === "resolved" ? " (resolved)" : ""}

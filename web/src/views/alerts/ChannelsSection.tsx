@@ -677,6 +677,46 @@ function MattermostChannelFields(props: {
         </div>
       </div>
 
+      {/* Optional WebSocket URL */}
+      <div class="al-ch-row">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <label class="set-key" for={`al-ch-mm-ws-${key()}`}>
+              WebSocket URL
+            </label>
+            <InfoTip
+              id={`al-help-mmws-${key()}`}
+              for={`al-ch-mm-ws-${key()}`}
+              label="Info for Mattermost-compatible WebSocket URL"
+              text="Optional WebSocket URL override. Leave blank to derive automatically from the API URL."
+            />
+          </div>
+          <Show when={props.errs.wsUrl}>
+            <div class="set-sub">
+              <span class="set-meta al-bad">{props.errs.wsUrl}</span>
+            </div>
+          </Show>
+        </div>
+        <div class="al-ch-ctrl">
+          <input
+            id={`al-ch-mm-ws-${key()}`}
+            type="url"
+            class="set-input al-mm-in"
+            aria-label="Mattermost-compatible WebSocket URL"
+            placeholder={wsPlaceholder()}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            disabled={!props.canManage || props.mmCfgFromFile}
+            value={props.ch.wsUrl}
+            aria-invalid={Boolean(props.errs.wsUrl)}
+            onFocus={() => props.store.setSelRow(props.rowId)}
+            onInput={(e) => props.store.updateChannel(key(), { wsUrl: e.currentTarget.value })}
+            onKeyDown={props.store.inputBlurKeys}
+          />
+        </div>
+      </div>
+
       {/* Bot token */}
       <div class="al-ch-row">
         <div class="al-ch-meta">
@@ -882,45 +922,6 @@ function MattermostChannelFields(props: {
         </div>
       </div>
 
-      {/* Optional WebSocket URL */}
-      <div class="al-ch-row">
-        <div class="al-ch-meta">
-          <div class="set-head">
-            <label class="set-key" for={`al-ch-mm-ws-${key()}`}>
-              WebSocket URL
-            </label>
-            <InfoTip
-              id={`al-help-mmws-${key()}`}
-              for={`al-ch-mm-ws-${key()}`}
-              label="Info for Mattermost-compatible WebSocket URL"
-              text="Optional WebSocket URL override. Leave blank to derive automatically from the API URL."
-            />
-          </div>
-          <Show when={props.errs.wsUrl}>
-            <div class="set-sub">
-              <span class="set-meta al-bad">{props.errs.wsUrl}</span>
-            </div>
-          </Show>
-        </div>
-        <div class="al-ch-ctrl">
-          <input
-            id={`al-ch-mm-ws-${key()}`}
-            type="url"
-            class="set-input al-mm-in"
-            aria-label="Mattermost-compatible WebSocket URL"
-            placeholder={wsPlaceholder()}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck={false}
-            disabled={!props.canManage || props.mmCfgFromFile}
-            value={props.ch.wsUrl}
-            aria-invalid={Boolean(props.errs.wsUrl)}
-            onFocus={() => props.store.setSelRow(props.rowId)}
-            onInput={(e) => props.store.updateChannel(key(), { wsUrl: e.currentTarget.value })}
-            onKeyDown={props.store.inputBlurKeys}
-          />
-        </div>
-      </div>
     </div>
   );
 }

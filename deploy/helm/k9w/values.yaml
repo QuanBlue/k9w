@@ -33,7 +33,7 @@ debug:
   images:                # allowed OCI images (first = default; max 32, no duplicates; air-gap: mirror internally)
     - image: busybox:1.38
       description: basic shell tools
-    - image: nicolaka/netshoot:v0.13
+    - image: nicolaka/netshoot:v0.17
       description: network troubleshooting
     - image: alpine:3.25
       description: apk package manager

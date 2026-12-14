@@ -9,6 +9,7 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Scrollbars look like the terminal's everywhere:** thin, no track, and shown only while the pointer is over the area that scrolls.
 - **Command bar suggestions use k9s names:** `:ing` suggests `ingress`, `:dep` suggests `deployment` (the kind, as k9s names it); plurals still work.
 - **Status messages look the same at every level:** an info message ("user x deleted") is now a box with an ℹ icon inside the frame, like a warning or an error, instead of plain text in the status line.
 - **Results of actions show in the toast:** "saved", "deleted", "paired", "session ended", a metrics source test and the like (and an action's failure) now show in the message box at the bottom right instead of a line inside the form, panel or dialog. A success message is green with a ✓.

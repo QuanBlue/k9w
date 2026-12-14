@@ -94,8 +94,9 @@
   --qr-bg: #ffffff;
   --qr-fg: #000000;
 
-  /* Derived from each theme: high-contrast scrollbar thumb across dark and light schemes. */
-  --scroll-thumb: color-mix(in srgb, var(--dim) 78%, var(--text));
+  /* Derived from each theme: the scrollbar thumb, the same for the terminal and every other view. */
+  --scroll-thumb: color-mix(in srgb, var(--text) 30%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--text) 50%, transparent);
 
   --row-h: 18px;
   /* Spacing: outer margin (grows with the window), gap between stacked blocks,
@@ -138,24 +139,31 @@
 
 * {
   box-sizing: border-box;
-  /* Thin scrollbars in the theme's colours, no arrow buttons (tables, text, logs, help, editor). */
+  /* Thin scrollbars like the terminal's: no track, no arrow buttons, and the thumb shows only
+     while the pointer is over the area that scrolls (tables, text, logs, help, editor, dialogs). */
   scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*:hover {
   scrollbar-color: var(--scroll-thumb) transparent;
 }
+/* Browsers without scrollbar-color (older Safari) use these. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track,
 ::-webkit-scrollbar-corner {
-  background: color-mix(in srgb, var(--border) 35%, transparent);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+:hover::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb);
-  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--title);
+  background: var(--scroll-thumb-hover);
 }
 ::-webkit-scrollbar-button {
   display: none;
@@ -1825,6 +1833,15 @@ p.confirm-warn .btn,
 .term-host .xterm {
   height: 100%;
   padding: 2px;
+}
+/* The terminal's own scrollbar in the same colours as every other one (it already shows only
+   while the pointer is over it). */
+.term-host .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  background: var(--scroll-thumb) !important;
+}
+.term-host .xterm .xterm-scrollable-element > .scrollbar > .slider:hover,
+.term-host .xterm .xterm-scrollable-element > .scrollbar > .slider.active {
+  background: var(--scroll-thumb-hover) !important;
 }
 /* xterm.css hard-codes black here; it shows around the rows in the light theme. */
 .term-host .xterm .xterm-viewport {
@@ -4674,8 +4691,6 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   min-width: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
   background: color-mix(in srgb, var(--sep) 50%, transparent);
   border: 1px solid var(--border);
   line-height: var(--row-h);
@@ -5755,8 +5770,6 @@ mark.fh {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
   padding: 2px 6px 8px 2px;
 }
 .ce-body .cl-grid {

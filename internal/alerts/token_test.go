@@ -27,9 +27,11 @@ func webEnv(t *testing.T, change func(*Options)) *env {
 	})
 }
 
+// waitFor polls ok for up to 30s; loaded -race runs of the whole repo can
+// take over 10s to deliver a fake chat event.
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("timed out: " + what)
 		}

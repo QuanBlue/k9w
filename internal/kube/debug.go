@@ -105,6 +105,9 @@ type NodeOptions struct {
 	Command  []string
 	Username string
 	PodTTL   time.Duration
+	// ImagePullSecrets are set on the pod. CreateNodeDebugPod fills them with
+	// the image pull secrets of the namespace when nil (NodePullSecrets).
+	ImagePullSecrets []string
 	// Optional deterministic names (tests).
 	PodName       string
 	ContainerName string
@@ -350,7 +353,7 @@ func PullFailureHeadline(image, message string) string {
 	}
 	switch {
 	case has("no basic auth credentials", "401 unauthorized", ": unauthorized", "authentication required", "unauthorized:", "status 401"):
-		return fmt.Sprintf("Registry login required (401): the node has no valid credentials for %s. Add an imagePullSecret for the registry (to the pod, or to the namespace's default ServiceAccount for node debug), or use a public image.", image)
+		return fmt.Sprintf("Registry login required (401): the node has no valid credentials for %s. Add an imagePullSecret for the registry (to the pod; for node debug, a registry Secret in the node debug namespace, which k9w attaches), or use a public image.", image)
 	case has("403 forbidden", "denied: requested access", "status 403", "insufficient_scope"):
 		return fmt.Sprintf("Access denied (403): the registry credentials on the node may not pull %s.", image)
 	case has("manifest unknown", "not found: manifest", ": not found", "404 not found", "status 404", "name unknown", "manifest for") && !has("authorization failed"):
@@ -711,16 +714,60 @@ func BuildNodeDebugPod(ns, node string, o NodeOptions) (*corev1.Pod, string, err
 			},
 		},
 	}
+	for _, s := range o.ImagePullSecrets {
+		pod.Spec.ImagePullSecrets = append(pod.Spec.ImagePullSecrets, corev1.LocalObjectReference{Name: s})
+	}
 	if err := ApplyDebugProfile(pod, cname, o.Profile, DebugModeNode); err != nil {
 		return nil, "", err
 	}
 	return pod, cname, nil
 }
 
+// maxNodePullSecrets bounds the pull secrets put on one node debug pod.
+const maxNodePullSecrets = 20
+
+// NodePullSecrets names the image pull secrets a node debug pod in ns uses:
+// the namespace's registry Secrets (types kubernetes.io/dockerconfigjson and
+// kubernetes.io/dockercfg) and those its default ServiceAccount lists. Unlike
+// a workload, a node debug pod names no pull secret of its own, so a private
+// registry worked only on nodes that had the image or node-level credentials.
+// It reads names only (metadata), best effort: what cannot be read is skipped.
+func (c *Client) NodePullSecrets(ctx context.Context, ns string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(n string) {
+		if n != "" && !seen[n] && len(out) < maxNodePullSecrets {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, typ := range []string{string(corev1.SecretTypeDockerConfigJson), string(corev1.SecretTypeDockercfg)} {
+		var list metav1.PartialObjectMetadataList
+		q := url.Values{"fieldSelector": {"type=" + typ}, "limit": {"50"}}
+		if err := getJSON(ctx, c, []string{"api", "v1", "namespaces", ns, "secrets"}, q, "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1", &list); err != nil {
+			continue
+		}
+		for _, it := range list.Items {
+			add(it.Name)
+		}
+	}
+	var sa corev1.ServiceAccount
+	if err := getJSON(ctx, c, []string{"api", "v1", "namespaces", ns, "serviceaccounts", "default"}, nil, "application/json", &sa); err == nil {
+		for _, r := range sa.ImagePullSecrets {
+			add(r.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // CreateNodeDebugPod creates a node debug pod in ns targeting node.
 func (c *Client) CreateNodeDebugPod(ctx context.Context, ns, node string, o NodeOptions) (podName, container string, err error) {
 	if c.readOnly {
 		return "", "", ErrReadOnly
+	}
+	if o.ImagePullSecrets == nil {
+		o.ImagePullSecrets = c.NodePullSecrets(ctx, ns)
 	}
 	pod, cname, err := BuildNodeDebugPod(ns, node, o)
 	if err != nil {

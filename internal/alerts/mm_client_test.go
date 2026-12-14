@@ -465,7 +465,7 @@ func TestMMClientRESTStatusCodesAndScrub(t *testing.T) {
 	if mmStateOf(nil) != MMStateOK {
 		t.Fatal("mmStateOf(nil)")
 	}
-	if (&mmError{Status: http.StatusForbidden}).Error() != "mattermost: missing capability: forbidden" {
+	if !strings.Contains((&mmError{Status: http.StatusForbidden}).Error(), "proxy or web firewall") {
 		t.Fatal("403 default id")
 	}
 	if (&mmError{Status: http.StatusBadGateway}).Error() != "mattermost: HTTP 502" {

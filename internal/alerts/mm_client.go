@@ -175,11 +175,12 @@ func (e *mmError) Error() string {
 	case http.StatusUnauthorized:
 		return "mattermost: token rejected or bot disabled"
 	case http.StatusForbidden:
-		id := e.ID
-		if id == "" {
-			id = "forbidden"
+		if e.ID == "" {
+			// Mattermost-compatible servers always answer with a JSON error id;
+			// a bare 403 comes from a proxy or web firewall in front of the server.
+			return "mattermost: HTTP 403 without a server error id (a proxy or web firewall in front of the server refused the request)"
 		}
-		return "mattermost: missing capability: " + id
+		return "mattermost: missing capability: " + e.ID
 	case http.StatusTooManyRequests:
 		if e.RetryAfter > 0 {
 			return fmt.Sprintf("mattermost: rate limited (retry after %s)", e.RetryAfter.Round(time.Second))

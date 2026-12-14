@@ -22,7 +22,26 @@ const (
 	// mmMaxPostChars is Mattermost's post length limit in characters.
 	mmMaxPostChars     = 16383
 	mmDeliveryFailNote = "Could not deliver the answer. Check k9w logs or try again."
+	// mmBlockedFailNote is shown when something in front of the server refused
+	// the answer (a bare HTTP 403), which web firewalls do for Secret-like text.
+	mmBlockedFailNote = "Could not deliver the answer: a proxy or web firewall in front of the chat server refused the message (HTTP 403). " +
+		"This often happens when the answer contains Secret or credential-like text. Open it in k9w, or ask the chat server admin to allow the bot's posts."
 )
+
+// mmBlockedByProxy reports whether err is a bare HTTP 403 with no
+// Mattermost error id, which means a proxy or firewall refused the request.
+func mmBlockedByProxy(err error) bool {
+	var me *mmError
+	return errors.As(err, &me) && me.Status == http.StatusForbidden && me.ID == "" && !me.Suspended
+}
+
+// deliveryFailedNoteForErr is deliveryFailedNoteFor, naming a proxy block when err shows one.
+func deliveryFailedNoteForErr(m messenger, err error) string {
+	if m != nil && m.Kind() == ChannelMattermost && mmBlockedByProxy(err) {
+		return mmBlockedFailNote
+	}
+	return deliveryFailedNoteFor(m)
+}
 
 // messenger abstracts outbound messaging across Telegram and Mattermost-compatible
 // channels using string chat and message identifiers.

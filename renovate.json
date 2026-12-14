@@ -40,6 +40,18 @@
   ],
   "packageRules": [
     {
+      "description": "Debug images in the chart must match DefaultDebugImages in internal/config and the docs; bump them together by hand.",
+      "matchFileNames": [
+        "deploy/helm/k9w/values.yaml"
+      ],
+      "matchDepNames": [
+        "busybox",
+        "nicolaka/netshoot",
+        "alpine"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Majors that need a deliberate migration: Node stays on the 22 LTS, CI on Helm 3 until the chart is e2e-tested with Helm 4, solid-js 2 is a rewrite that vite-plugin-solid does not support yet.",
       "matchDepNames": [
         "node",

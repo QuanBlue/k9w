@@ -846,6 +846,7 @@ func (s *Service) deliverChunks(ctx context.Context, m messenger, q ask, placeho
 			return []string{id}, true
 		}
 		s.log.Warn("alerts: cannot send an answer", "cluster", q.cluster, "err", err)
+		failNote = deliveryFailedNoteForErr(m, err)
 		if err := m.EditRaw(ctx, q.chat, placeholderID, failNote, false); err != nil {
 			_, _ = m.SendPlain(ctx, q.chat, failNote, "", nil)
 		}
@@ -861,6 +862,7 @@ func (s *Service) deliverChunks(ctx context.Context, m messenger, q ask, placeho
 		id, err := s.sendChunkWithFallback(ctx, m, q.chat, chunk, replyTo, btns)
 		if err != nil {
 			s.log.Warn("alerts: cannot send an answer", "cluster", q.cluster, "err", err)
+			failNote = deliveryFailedNoteForErr(m, err)
 			break
 		}
 		sent = append(sent, id)

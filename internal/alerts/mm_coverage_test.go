@@ -61,7 +61,7 @@ func TestMMClientAndWSEdgeCases(t *testing.T) {
 	if got := (&mmError{Status: 403, ID: "cap_x"}).Error(); !strings.Contains(got, "missing capability: cap_x") {
 		t.Fatalf("403: %q", got)
 	}
-	if got := (&mmError{Status: 403}).Error(); !strings.Contains(got, "forbidden") {
+	if got := (&mmError{Status: 403}).Error(); !strings.Contains(got, "web firewall") {
 		t.Fatalf("403 bare: %q", got)
 	}
 	if got := (&mmError{Status: 429, Suspended: true, Message: "paused"}).Error(); !strings.Contains(got, "paused") {

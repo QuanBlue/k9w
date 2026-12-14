@@ -523,6 +523,9 @@ type deliveryTarget struct {
 	name   string
 	m      messenger
 	chatID string
+	// sendOnly: k9w reads no messages for this channel, so no callback
+	// buttons (another program would get the presses).
+	sendOnly bool
 }
 
 func (s *Service) deliveryTargets(ctx context.Context, cluster string, st Settings, fallbackChat int64) ([]deliveryTarget, error) {
@@ -548,10 +551,11 @@ func (s *Service) deliveryTargets(ctx context.Context, cluster string, st Settin
 			if c, cerr := newClient(s.o.APIBase, ch.tok, s.o.HTTPClient); cerr == nil {
 				hasTGTarget = true
 				targets = append(targets, deliveryTarget{
-					id:     ch.rec.ID,
-					name:   ch.displayName(),
-					m:      s.tgMessenger(c),
-					chatID: formatTGID(ch.link.ChatID),
+					id:       ch.rec.ID,
+					name:     ch.displayName(),
+					m:        s.tgMessenger(c),
+					chatID:   formatTGID(ch.link.ChatID),
+					sendOnly: !ch.receives(),
 				})
 			}
 		case ChannelMattermost:
@@ -748,7 +752,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 				defer wg.Done()
 				att := &active[idx]
 				var buttons []button
-				if att.msg.state != "resolved" && st.Chat && s.aiOnFor(cluster) {
+				if !att.tgt.sendOnly && att.msg.state != "resolved" && st.Chat && s.aiOnFor(cluster) {
 					buttons = append(buttons, button{Text: "Ask AI", Data: "ask:" + att.msg.id})
 				}
 				if u := s.pageFor(cluster, alertPath(att.msg.kind, att.msg.items)); u != "" {

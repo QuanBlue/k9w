@@ -17,8 +17,13 @@ change flags, chart values or the API.
 - **Dropdowns with explanations are as wide as their longest choice:** a long image name (with its registry) in the Debug dialog stays on one line; only the explanation under it wraps.
 - **Node debug tip:** the note above a node debug shell puts each step on its own line.
 
+### Added
+
+- **One Telegram bot for several k9w installs:** a Telegram channel has a "Receive messages" switch (Helm: `alerts.telegram.clusters.<id>.receive`). Off makes the channel send-only: k9w sends alerts to its Chat ID (now required) and never reads the bot, so another k9w or program can read it without the "409 Conflict" error. Link code, bot commands, the assistant and pairing are off for that channel. The 409 error now says this in plain English.
+
 ### Fixed
 
+- **Helm 4 upgrade failed on the view ClusterRole:** `<release>-view` aggregates the built-in view role, but the chart also set `rules: []`; Helm 4's server-side apply refused the upgrade ("conflict with clusterrole-aggregation-controller: .rules"). The chart no longer sets that field.
 - **Two settings saves within one second:** the restart time the settings page waits on had whole seconds, so a second restart in the same second looked like no restart and the page waited until it gave up. It now has sub-second precision.
 
 ## [0.8.0] - 2026-12-14

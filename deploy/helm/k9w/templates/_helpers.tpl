@@ -507,6 +507,17 @@ JSON: valueTokens, clusterSecrets, existingSecrets, legacyPrimarySecret, legacyU
 {{- if and (not $tok) (not $exSec) (not $hasChatId) -}}
 {{- fail (printf "alerts.telegram.clusters.%s: set token, existingSecret or chatId" $k) -}}
 {{- end -}}
+{{- if and (hasKey $c "receive") (not (kindIs "invalid" $c.receive)) -}}
+{{- if not (kindIs "bool" $c.receive) -}}
+{{- fail (printf "alerts.telegram.clusters.%s.receive must be true or false" $k) -}}
+{{- end -}}
+{{- if not $c.receive -}}
+{{- if not $hasChatId -}}
+{{- fail (printf "alerts.telegram.clusters.%s: receive: false (send-only) needs chatId" $k) -}}
+{{- end -}}
+{{- $_ := set $entry "receive" false -}}
+{{- end -}}
+{{- end -}}
 {{- if $name -}}
 {{- $_ := set $entry "name" $name -}}
 {{- end -}}

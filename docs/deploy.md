@@ -172,7 +172,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `metrics.clusters` / `secrets` / `existingSecrets` | `{}` / `{}` / `""` | Declarative per-cluster Prometheus-compatible metrics sources (`--metrics-config`) for Right-sizing and AI; see [Metrics (Prometheus)](#metrics-prometheus) and [Right-sizing](#right-sizing) |
 | `volumeStats.enabled` / `port` / `interval` / `insecureSkipTLSVerify` / `caConfigMap` | `false` / `10250` / `60s` / `false` / `""` | PVC/PV `USED` and `%USED` from kubelet `/stats/summary` via a dedicated minimal ServiceAccount; see [Volume statistics](#volume-statistics) |
 | `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and [Mattermost-compatible alerts](#mattermost-compatible-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`), which overrides it until it is set back to this value; remote clusters default to off |
-| `alerts.telegram.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): each entry sets `token` (moved to `<fullname>-alerts-tokens`), per-cluster `existingSecret` (+ optional `secretKey`, default `token`), and/or optional declarative group `chatId` (negative int64; rendered into `<fullname>-alerts-config`, wins over `/link`), plus optional display `name` (trimmed, max 64 chars, no control chars; rendered into `<fullname>-alerts-config`, wins over console name; cannot be set alone). Wins over legacy Telegram keys for the same cluster |
+| `alerts.telegram.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): each entry sets `token` (moved to `<fullname>-alerts-tokens`), per-cluster `existingSecret` (+ optional `secretKey`, default `token`), and/or optional declarative group `chatId` (negative int64; rendered into `<fullname>-alerts-config`, wins over `/link`), plus optional display `name` (trimmed, max 64 chars, no control chars; rendered into `<fullname>-alerts-config`, wins over console name; cannot be set alone), plus optional `receive` (default `true`; `false` = send-only: k9w never reads the bot for this channel so one bot can serve several installs, needs `chatId`). Wins over legacy Telegram keys for the same cluster |
 | `alerts.telegram.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Telegram bot tokens, mounted at `/etc/k9w/alerts/tokens/` (`--alerts-telegram-tokens-dir`). Excludes inline `clusters.<id>.token` (and legacy `token`/`tokens`) |
 | `alerts.telegram.pollTimeout` | `30s` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
 | `alerts.telegram.token` / `tokens` / `existingSecret` / `tokenKey` / `existingTokensSecret` | `""` / `{}` / `""` / `token` / `""` | Legacy Telegram token keys (deprecated; still supported for upgrades; migrate to `alerts.telegram.clusters.<id>` and `alerts.telegram.existingSecrets`) |
@@ -701,6 +701,7 @@ network, and everyone in the group reads it.
            token: ""                     # moved to <fullname>-alerts-tokens
            # name: "Ops Telegram"        # optional display name (max 64 chars; wins over console)
            # chatId: -1001234567890      # optional declarative group chat ID (wins over /link)
+           # receive: true               # false = send-only, needs chatId (one bot for several installs)
            # existingSecret: ""          # optional per-cluster Secret (excludes token)
            # secretKey: token
          prod:
@@ -719,6 +720,17 @@ network, and everyone in the group reads it.
    - **Chat ID (console):** paste the numeric chat ID directly into **Group / chat** (e.g. `-1001234567890`; find the number in the URL on `web.telegram.org` and prefix `-100` for supergroups; positive IDs work for a private chat with the bot) and save. Clearing the input on a web-linked channel unlinks it on Save.
    - **Helm:** set `alerts.telegram.clusters.<id>.chatId` in Helm (wins over console links; group title is resolved lazily via `getChat`).
    Press `t` (or the `▶` channel button) to send a test message.
+
+**One bot for several k9w installs.** Telegram lets only one program read a bot's messages
+(`getUpdates`); a second reader makes the channel show `Another program reads this bot's messages
+(Telegram allows only one) … (telegram: 409 Conflict)`. Sending has no such limit. To share one bot,
+keep **Receive messages** on in one place only and turn it off on the other channels (console: the
+**Receive messages** row of the Telegram channel; Helm: `alerts.telegram.clusters.<id>.receive: false`).
+A send-only channel needs a **Chat ID** (`chatId` in Helm; saving without one is refused) and only
+sends alerts: k9w never calls `getUpdates` for it, so the link code, bot commands, the assistant in
+Telegram (and the **Ask AI** button) and private pairing / Secret view through that bot are off for it.
+If another channel of the same k9w uses the same bot with **Receive messages** on, k9w reads that bot
+once, for that channel. Or give each k9w its own bot. Mattermost-compatible channels are not affected.
 
 **Privacy mode.** With BotFather's privacy mode on (the default), a bot in a group receives
 commands (`/ask`, `/link`) and replies to its own messages. To have plain `@botname` mentions
@@ -900,7 +912,7 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
    {
      "telegram": {
        "clusters": {
-         "default": { "name": "Ops Telegram", "chatId": -1001234567890 }
+         "default": { "name": "Ops Telegram", "chatId": -1001234567890, "receive": true }
        }
      },
      "mattermost": {

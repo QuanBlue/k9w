@@ -70,6 +70,9 @@ export interface AlertChannelView {
   lastPoll?: string;
   lastError?: string;
   lastErrorAt?: string;
+  /** Telegram "Receive messages"; false = send-only (absent = on). */
+  receive?: boolean;
+  receiveSource?: "file" | "";
   // Mattermost-compatible fields:
   configured?: boolean;
   configSource?: MattermostSource;
@@ -91,6 +94,8 @@ export interface AlertChannelInput {
   token?: string;
   clearToken?: boolean;
   chatId?: string;
+  /** Telegram "Receive messages"; omitted keeps the stored value. */
+  receive?: boolean;
   apiUrl?: string;
   wsUrl?: string;
   channelId?: string;

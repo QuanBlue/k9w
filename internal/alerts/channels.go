@@ -68,6 +68,10 @@ type ChannelRecord struct {
 	// Telegram fields:
 	Token *tokenRecord `json:"token,omitempty"`
 	Link  *Link        `json:"link,omitempty"`
+	// SendOnly is "Receive messages" off: k9w never reads this bot's updates
+	// for the channel (no getUpdates), so another program may own them. Alerts
+	// go to the channel's Chat ID only. Absent (false) keeps receiving.
+	SendOnly bool `json:"sendOnly,omitempty"`
 
 	// Mattermost-compatible fields:
 	MM          *mmConfig    `json:"mm,omitempty"`
@@ -89,9 +93,13 @@ type ChannelInput struct {
 	Token      string  `json:"token,omitempty"`
 	ClearToken bool    `json:"clearToken,omitempty"`
 	ChatID     *string `json:"chatId,omitempty"`
-	APIURL     string  `json:"apiUrl,omitempty"`
-	WSURL      string  `json:"wsUrl,omitempty"`
-	ChannelID  string  `json:"channelId,omitempty"`
+	// Receive is the Telegram "Receive messages" switch: nil keeps the stored
+	// value (on for new channels); false makes the channel send-only, which
+	// needs a Chat ID.
+	Receive   *bool  `json:"receive,omitempty"`
+	APIURL    string `json:"apiUrl,omitempty"`
+	WSURL     string `json:"wsUrl,omitempty"`
+	ChannelID string `json:"channelId,omitempty"`
 }
 
 // ChannelsInput is the request body for PUT /api/admin/clusters/{id}/alerts/channels.
@@ -124,6 +132,11 @@ type ChannelView struct {
 	LastPoll     string `json:"lastPoll,omitempty"`
 	LastError    string `json:"lastError,omitempty"`
 	LastErrorAt  string `json:"lastErrorAt,omitempty"`
+	// Receive is set for Telegram channels: false means send-only (k9w never
+	// reads this bot's messages for the channel). ReceiveSource is "file" when
+	// the deployment sets it.
+	Receive       *bool  `json:"receive,omitempty"`
+	ReceiveSource string `json:"receiveSource,omitempty"`
 
 	// Mattermost-compatible fields:
 	Configured     bool   `json:"configured,omitempty"`
@@ -162,6 +175,8 @@ type resolvedChannel struct {
 	storable      bool
 	link          Link
 	linkSrc       string
+	sendOnly      bool
+	sendOnlySrc   string
 	mmCfg         mmConfig
 	mmCfgSrc      string
 	mmChanSrc     string
@@ -242,6 +257,26 @@ func (c resolvedChannel) displayName() string {
 		return strconv.FormatInt(c.link.ChatID, 10)
 	}
 	return "Telegram"
+}
+
+// receives reports whether k9w reads incoming messages for this Telegram
+// channel (polls its bot, accepts link codes, commands and questions).
+func (c resolvedChannel) receives() bool {
+	return c.rec.Type == ChannelTelegram && !c.sendOnly
+}
+
+// recSendOnly is the effective send-only flag of a stored Telegram record:
+// the deployment file wins for the primary channel.
+func (s *Service) recSendOnly(cluster string, rec ChannelRecord) bool {
+	if rec.Type != ChannelTelegram {
+		return false
+	}
+	if rec.ID == ChannelTelegram {
+		if fc, ok := s.tgFileCluster(cluster); ok && fc.receiveSet {
+			return !fc.receive
+		}
+	}
+	return rec.SendOnly
 }
 
 func (c resolvedChannel) mmBotReady() bool {
@@ -421,6 +456,7 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 			out.tok, out.tokSrc, out.tokErr = s.openChannelTGToken(cluster, rec.ID, rec.Token)
 		}
 		out.storable = out.tokSrc != SourceFile && len(s.o.TokenKey) > 0
+		out.sendOnly = rec.SendOnly
 
 		var storedLink Link
 		if rec.Link != nil {
@@ -428,6 +464,9 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 		}
 		if isPrimary {
 			if fc, ok := s.tgFileCluster(cluster); ok {
+				if fc.receiveSet {
+					out.sendOnly, out.sendOnlySrc = !fc.receive, SourceFile
+				}
 				if fc.name != "" {
 					out.rec.Name = fc.name
 					out.nameSrc = SourceFile
@@ -722,6 +761,8 @@ func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string
 	case ChannelTelegram:
 		cv.LinkSource = ch.linkSrc
 		cv.Source = ch.tokSrc
+		receive := !ch.sendOnly
+		cv.Receive, cv.ReceiveSource = &receive, ch.sendOnlySrc
 		if ch.tokErr != nil {
 			cv.TokenProblem, cv.TokenSource = ch.tokErr.Error(), ch.tokSrc
 		} else if _, cerr := newClient(s.o.APIBase, ch.tok, s.o.HTTPClient); cerr != nil {
@@ -730,12 +771,16 @@ func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string
 			cv.TokenSet, cv.TokenSource = true, ch.tokSrc
 			if bs, berr := decode[botState](data, botKey(tokenHash(ch.tok))); berr == nil {
 				cv.BotName = bs.BotName
-				if !bs.LastPoll.IsZero() {
-					cv.LastPoll = bs.LastPoll.UTC().Format(time.RFC3339)
-				}
-				cv.LastError = bs.LastError
-				if !bs.LastErrAt.IsZero() {
-					cv.LastErrorAt = bs.LastErrAt.UTC().Format(time.RFC3339)
+				// The poll status is about reading messages: a send-only
+				// channel never polls, so an old poll error is not its own.
+				if !ch.sendOnly {
+					if !bs.LastPoll.IsZero() {
+						cv.LastPoll = bs.LastPoll.UTC().Format(time.RFC3339)
+					}
+					cv.LastError = bs.LastError
+					if !bs.LastErrAt.IsZero() {
+						cv.LastErrorAt = bs.LastErrAt.UTC().Format(time.RFC3339)
+					}
 				}
 			}
 		}
@@ -747,7 +792,7 @@ func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string
 				cv.LinkedAt = ch.link.LinkedAt.UTC().Format(time.RFC3339)
 			}
 		}
-		if ch.link.CodeHash != "" && s.now().Before(ch.link.CodeExpires) {
+		if !ch.sendOnly && ch.link.CodeHash != "" && s.now().Before(ch.link.CodeExpires) {
 			cv.CodeExpires = ch.link.CodeExpires.UTC().Format(time.RFC3339)
 		}
 
@@ -1024,6 +1069,15 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 				if fileLink && p.chatIDSet {
 					return nil, ErrConfigFromFile
 				}
+				rec.SendOnly = prev.SendOnly
+				if fc, ok := s.tgFileCluster(cluster); ok && id == ChannelTelegram && fc.receiveSet {
+					// The deployment sets the switch: keep the stored value, refuse a change.
+					if p.in.Receive != nil && *p.in.Receive != fc.receive {
+						return nil, ErrConfigFromFile
+					}
+				} else if p.in.Receive != nil {
+					rec.SendOnly = !*p.in.Receive
+				}
 				switch {
 				case !p.chatIDSet:
 					if prev.Link != nil {
@@ -1062,6 +1116,20 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 							chatID:    p.chatID,
 							title:     title,
 						})
+					}
+				}
+				if s.recSendOnly(cluster, rec) {
+					hasChat := rec.Link != nil && rec.Link.ChatID != 0
+					if fileLink {
+						fc, _ := s.tgFileCluster(cluster)
+						hasChat = fc.valid && fc.chatID != 0
+					}
+					if !hasChat {
+						return nil, invalidf("%s: a send-only channel (Receive messages off) needs a Chat ID, e.g. -1001234567890; k9w cannot link a group by code without reading messages", channelLabel(rec))
+					}
+					// A link code can never be claimed without reading messages.
+					if rec.Link != nil {
+						rec.Link.CodeHash, rec.Link.CodeExpires, rec.Link.Tries = "", time.Time{}, 0
 					}
 				}
 
@@ -1183,6 +1251,14 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 	return nil
 }
 
+// channelLabel names a channel in a validation message.
+func channelLabel(rec ChannelRecord) string {
+	if n := strings.TrimSpace(rec.Name); n != "" {
+		return fmt.Sprintf("channel %q", n)
+	}
+	return fmt.Sprintf("channel %q", rec.ID)
+}
+
 func mapsCloneKeys(m map[string]bool) map[string]bool {
 	out := make(map[string]bool, len(m))
 	for k, v := range m {
@@ -1190,6 +1266,10 @@ func mapsCloneKeys(m map[string]bool) map[string]bool {
 	}
 	return out
 }
+
+// errSendOnlyLinkCode: a send-only Telegram channel never reads messages, so
+// a /link code sent to its bot could not be seen.
+var errSendOnlyLinkCode = invalidf("this channel only sends alerts (Receive messages is off): set its Chat ID instead of a link code")
 
 // LinkCodeForChannel makes a one-time link code for a specific channel ID (if non-empty)
 // or falls back to LinkCodeFor(cluster, channelType).
@@ -1217,6 +1297,9 @@ func (s *Service) LinkCodeForChannel(ctx context.Context, cluster, channelType, 
 		case ChannelTelegram:
 			if ch.ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
 				return nil, ErrConfigFromFile
+			}
+			if s.recSendOnly(cluster, ch) {
+				return nil, errSendOnlyLinkCode
 			}
 			if ch.Link == nil {
 				ch.Link = &Link{}
@@ -1367,7 +1450,7 @@ func (s *Service) claimTGLinkCode(ctx context.Context, cluster, botTokHash, code
 				continue
 			}
 			rc := s.resolveChannel(data, cluster, *ch)
-			if rc.tokErr != nil || rc.tok == "" || tokenHash(rc.tok) != botTokHash {
+			if !rc.receives() || rc.tokErr != nil || rc.tok == "" || tokenHash(rc.tok) != botTokHash {
 				continue
 			}
 			if ch.Link.CodeHash == "" || !now.Before(ch.Link.CodeExpires) {

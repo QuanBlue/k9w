@@ -545,6 +545,7 @@
                 "properties": {
                   "token": {"description": "Inline bot token; moved into Secret <fullname>-alerts-tokens.", "type": "string"},
                   "chatId": {"description": "Optional declarative Telegram group chat ID (negative integer, e.g. -1001234567890); wins over console /link.", "type": "integer", "maximum": -1},
+                  "receive": {"description": "Receive messages (default true): k9w reads this bot's updates for link codes, commands, questions and private pairing. false = send-only: k9w never calls getUpdates for this channel, so another program may use the same bot; alerts go to chatId (required).", "type": "boolean"},
                   "name": {"description": "Optional display name for this alert channel (trimmed, max 64 characters, no control characters); wins over the console name.", "type": "string", "maxLength": 64, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"},
                   "existingSecret": {"description": "Optional per-cluster existing Secret in the release namespace.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
                   "secretKey": {"description": "Key in existingSecret holding the bot token (default: token).", "type": "string", "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]*$"}

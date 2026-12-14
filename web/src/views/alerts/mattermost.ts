@@ -99,6 +99,8 @@ export interface ChannelDraft {
   clearToken: boolean;
   /** Telegram fields: */
   chatId: string;
+  /** "Receive messages"; false = send-only (k9w never reads the bot; needs a Chat ID). */
+  receive: boolean;
   /** Mattermost-compatible fields: */
   apiUrl: string;
   wsUrl: string;
@@ -116,6 +118,7 @@ export function newChannelDraft(type: ChannelType = "telegram", key = ""): Chann
     token: "",
     clearToken: false,
     chatId: "",
+    receive: true,
     apiUrl: "",
     wsUrl: "",
     channelId: "",
@@ -211,6 +214,7 @@ export function channelViewsToDrafts(
     token: "",
     clearToken: false,
     chatId: c.chatId ?? "",
+    receive: c.receive !== false,
     apiUrl: c.apiUrl ?? "",
     wsUrl: c.wsUrl ?? "",
     channelId: c.channelId ?? "",
@@ -227,7 +231,7 @@ export function channelsDirty(drafts: readonly ChannelDraft[], saved: readonly A
     if (s.nameSource !== "file" && d.name.trim() !== (s.name ?? "").trim()) return true;
     if (d.clearToken || d.token.trim() !== "") return true;
     if (d.type === "telegram") {
-      if (d.chatId.trim() !== (s.chatId ?? "").trim()) {
+      if (d.chatId.trim() !== (s.chatId ?? "").trim() || d.receive !== (s.receive !== false)) {
         return true;
       }
     }
@@ -248,7 +252,7 @@ export function channelsDirty(drafts: readonly ChannelDraft[], saved: readonly A
 export function validateChannelDraft(d: ChannelDraft, existing?: AlertChannelView): string | null {
   if (d.type === "telegram") {
     if (existing?.linkSource === "file") return null;
-    return validateTelegramChatId(d.chatId);
+    return validateTelegramChatId(d.chatId) ?? validateSendOnlyChatId(d);
   }
   if (d.type === "mattermost") {
     const isFileCfg = Boolean(existing?.configSource === "file" || existing?.source === "file");
@@ -280,6 +284,10 @@ export function channelDraftToInput(d: ChannelDraft, existing?: AlertChannelView
     ...(d.token.trim() ? { token: d.token.trim() } : {}),
     ...(d.clearToken ? { clearToken: true } : {}),
     ...(d.type === "telegram" && !isTgFileLink && (tgChatId !== "" || clearTgChatId) ? { chatId: tgChatId } : {}),
+    // Receive messages: sent only when changed (omitted keeps the stored value; new channels default to on).
+    ...(d.type === "telegram" && existing?.receiveSource !== "file" && d.receive !== (existing ? existing.receive !== false : true)
+      ? { receive: d.receive }
+      : {}),
     ...(d.type === "mattermost"
       ? {
           apiUrl: d.apiUrl.trim(),
@@ -425,6 +433,13 @@ export function validateTelegramChatId(raw: string): string | null {
   if (n === 0n) return "Chat ID must not be 0";
   if (n < INT64_MIN || n > INT64_MAX) return "Chat ID must fit a 64-bit integer";
   return null;
+}
+
+/** A send-only Telegram channel (Receive messages off) must name its chat: k9w cannot link a group by code without reading messages. */
+export const SEND_ONLY_NEEDS_CHAT = "Receive messages is off: a send-only channel needs a Chat ID";
+
+export function validateSendOnlyChatId(d: Pick<ChannelDraft, "type" | "receive" | "chatId">): string | null {
+  return d.type === "telegram" && !d.receive && d.chatId.trim() === "" ? SEND_ONLY_NEEDS_CHAT : null;
 }
 
 /** Validate Mattermost-compatible configuration fields before PUT .../mattermost. */

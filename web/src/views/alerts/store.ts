@@ -32,6 +32,7 @@ import {
   validateChannelDraft,
   validateMattermostDraft,
   validateMattermostTest,
+  validateSendOnlyChatId,
   validateTelegramChatId,
   type ChannelDraft,
   type ChannelType,
@@ -71,7 +72,7 @@ function singleChannelChanged(d: ChannelDraft, s?: AlertChannelView): boolean {
   if (d.name.trim() !== (s.name ?? "").trim()) return true;
   if (d.clearToken || d.token.trim() !== "") return true;
   if (d.type === "telegram") {
-    return d.chatId.trim() !== (s.chatId ?? "").trim();
+    return d.chatId.trim() !== (s.chatId ?? "").trim() || d.receive !== (s.receive !== false);
   }
   if (d.type === "mattermost") {
     return (
@@ -366,6 +367,17 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     updateChannel(key, { enabled: !target.enabled });
   }
 
+  /** Telegram "Receive messages" switch; off makes the channel send-only (needs a Chat ID). */
+  function toggleChannelReceive(key: string) {
+    if (!canManageBot()) return flash(SUPER_ADMIN_ONLY, "warn");
+    const target = channels().find((c) => c.key === key);
+    if (!target || target.type !== "telegram") return;
+    if (savedChannelFor(target)?.receiveSource === "file") {
+      return flash("Configured from deployment file; change it there", "warn");
+    }
+    updateChannel(key, { receive: !target.receive });
+  }
+
   function onChannelTokenInput(key: string, value: string) {
     flags.tokenTestSeq[key] = (flags.tokenTestSeq[key] ?? 0) + 1;
     flags.mmTestSeq[key] = (flags.mmTestSeq[key] ?? 0) + 1;
@@ -421,8 +433,9 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (d.type === "telegram") {
       if (saved?.linkSource === "file") return {};
       const chatDirty = saved ? d.chatId.trim() !== (saved.chatId ?? "").trim() : d.chatId.trim() !== "";
-      if (!showAll && !chatDirty) return {};
-      const chatErr = validateTelegramChatId(d.chatId);
+      const receiveDirty = d.receive !== (saved ? saved.receive !== false : true);
+      if (!showAll && !chatDirty && !receiveDirty) return {};
+      const chatErr = validateTelegramChatId(d.chatId) ?? validateSendOnlyChatId(d);
       return chatErr ? { chatId: chatErr } : {};
     }
     if (d.type !== "mattermost") return {};
@@ -530,6 +543,10 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (channel === "telegram") {
       if ((saved?.linkSource ?? v.linkSource) === "file") {
         return flash("Telegram group is set in the deployment (Helm)", "warn");
+      }
+      const draft = channelId ? channels().find((c) => c.id === channelId) : undefined;
+      if (saved?.receive === false || draft?.receive === false) {
+        return flash("send-only channel (Receive messages off): set its Chat ID instead", "warn");
       }
     } else {
       if (saved?.channelSource === "file") return flash("Channel is set in the deployment (Helm)", "warn");
@@ -689,6 +706,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
           token: "",
           clearToken: false,
           chatId: saved.chatId ?? "",
+          receive: saved.receive !== false,
           apiUrl: saved.apiUrl ?? "",
           wsUrl: saved.wsUrl ?? "",
           channelId: saved.channelId ?? "",
@@ -761,6 +779,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     updateChannel,
     setChannelTypeForRow,
     toggleChannelEnabled,
+    toggleChannelReceive,
     onChannelTokenInput,
     canClearChannelToken,
     toggleClearChannelToken,

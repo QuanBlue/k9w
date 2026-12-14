@@ -574,6 +574,13 @@ f="$out/alerts-tg-chatid-only.yaml"
 grep -q 'resources: \[pods, nodes\]' "$f" && grep -q 'api.telegram.org' "$f" || { echo "FAIL  alerts-tg-chatid-only: RBAC or Telegram egress missing"; fail=1; }
 bad alerts-tg-chatid-positive 'chatId' "${url[@]}" --set alerts.telegram.clusters.default.chatId=12345
 bad alerts-tg-chatid-zero 'chatId' "${url[@]}" --set alerts.telegram.clusters.default.chatId=0
+# Send-only Telegram channel (receive: false) needs chatId and renders "receive": false; receive: true renders nothing.
+cm_tg_so="$(helm template k9w "$chart" -n k9w "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-TG-SO --set alerts.telegram.clusters.default.chatId=-1001234567890 --set alerts.telegram.clusters.default.receive=false --show-only templates/alerts-configmap.yaml)"
+grep -q '"receive": false' <<<"$cm_tg_so" && ! grep -q 'TEST-TG-SO' <<<"$cm_tg_so" || { echo "FAIL  alerts-tg-receive-off: ConfigMap receive missing or token leaked"; fail=1; }
+cm_tg_rcv="$(helm template k9w "$chart" -n k9w "${url[@]}" --set alerts.telegram.clusters.default.chatId=-1001234567890 --set alerts.telegram.clusters.default.receive=true --show-only templates/alerts-configmap.yaml)"
+! grep -q '"receive"' <<<"$cm_tg_rcv" || { echo "FAIL  alerts-tg-receive-on: receive: true must render nothing"; fail=1; }
+bad alerts-tg-receive-no-chat 'needs chatId' "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-TG-SO --set alerts.telegram.clusters.default.receive=false
+bad alerts-tg-receive-type 'boolean' "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-TG-SO --set-string alerts.telegram.clusters.default.receive=no
 # Declarative Telegram display name (trimmed, max 64 chars, no control chars; name alone is not a channel).
 good alerts-tg-name "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-TG-NAME --set 'alerts.telegram.clusters.default.name=  Ops Telegram  ' --set alerts.telegram.clusters.prod.chatId=-1001234567890 --set 'alerts.telegram.clusters.prod.name=Prod TG'
 cm_tg_name="$(helm template k9w "$chart" -n k9w "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-TG-NAME --set 'alerts.telegram.clusters.default.name=  Ops Telegram  ' --set alerts.telegram.clusters.prod.chatId=-1001234567890 --set 'alerts.telegram.clusters.prod.name=Prod TG' --show-only templates/alerts-configmap.yaml)"

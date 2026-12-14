@@ -36,8 +36,9 @@ type tgFileSection struct {
 }
 
 type tgFileClusterDoc struct {
-	Name   string `json:"name,omitempty"`
-	ChatID *int64 `json:"chatId,omitempty"`
+	Name    string `json:"name,omitempty"`
+	ChatID  *int64 `json:"chatId,omitempty"`
+	Receive *bool  `json:"receive,omitempty"`
 }
 
 type mmFileSection struct {
@@ -58,6 +59,10 @@ type tgFileCluster struct {
 	name      string
 	chatID    int64
 	err       string
+	// receiveSet: the file sets "receive"; receive false makes the primary
+	// Telegram channel send-only.
+	receiveSet bool
+	receive    bool
 }
 
 type mmFileCluster struct {
@@ -188,19 +193,23 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 			if nerr != nil {
 				s.log.Warn("alerts: ignoring invalid Telegram channel name in alerts config file", "cluster", id, "err", trimMMInvalid(nerr))
 			}
+			recvSet, recv := c.Receive != nil, c.Receive == nil || *c.Receive
 			if c.ChatID == nil {
-				if name != "" {
-					parsedTG[id] = tgFileCluster{name: name}
+				if recvSet && !recv {
+					s.log.Warn("alerts: Telegram channel in alerts config file has receive: false but no chatId; it cannot send alerts until a Chat ID is set", "cluster", id)
+				}
+				if name != "" || recvSet {
+					parsedTG[id] = tgFileCluster{name: name, receiveSet: recvSet, receive: recv}
 				}
 				continue
 			}
 			if *c.ChatID >= 0 {
 				const msg = "Telegram chatId must be a negative group chat ID"
 				s.log.Warn("alerts: invalid Telegram alerts config entry; cluster treated as not linked", "cluster", id, "err", msg)
-				parsedTG[id] = tgFileCluster{hasChatID: true, valid: false, name: name, err: msg}
+				parsedTG[id] = tgFileCluster{hasChatID: true, valid: false, name: name, err: msg, receiveSet: recvSet, receive: recv}
 				continue
 			}
-			parsedTG[id] = tgFileCluster{hasChatID: true, valid: true, name: name, chatID: *c.ChatID}
+			parsedTG[id] = tgFileCluster{hasChatID: true, valid: true, name: name, chatID: *c.ChatID, receiveSet: recvSet, receive: recv}
 		}
 	}
 

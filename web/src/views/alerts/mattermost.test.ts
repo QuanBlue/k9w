@@ -15,11 +15,13 @@ import {
   formatMattermostTestResult,
   newChannelDraft,
   normalizeMattermost,
+  SEND_ONLY_NEEDS_CHAT,
   validateApiUrl,
   validateChannelDraft,
   validateChannelId,
   validateMattermostDraft,
   validateMattermostTest,
+  validateSendOnlyChatId,
   validateTelegramChatId,
   validateWsUrl,
 } from "./mattermost";
@@ -329,5 +331,67 @@ describe("Mattermost-compatible helpers", () => {
       state: "err",
       error: "Mattermost-compatible test failed",
     });
+  });
+});
+
+describe("Telegram Receive messages (send-only)", () => {
+  const saved = {
+    id: "tg-1",
+    type: "telegram" as const,
+    enabled: true,
+    storable: true,
+    tokenSet: true,
+    linked: true,
+    linkSource: "web" as const,
+    chatId: "-100123",
+  };
+
+  it("defaults to on, tracks dirty, and sends receive only when it changed", () => {
+    expect(newChannelDraft("telegram", "k").receive).toBe(true);
+    const [d] = channelViewsToDrafts({ channels: [saved] });
+    expect(d!.receive).toBe(true);
+    expect(channelsDirty([d!], [saved])).toBe(false);
+    expect(channelDraftToInput(d!, saved)).not.toHaveProperty("receive");
+
+    d!.receive = false;
+    expect(channelsDirty([d!], [saved])).toBe(true);
+    expect(channelDraftToInput(d!, saved)).toMatchObject({ id: "tg-1", receive: false });
+
+    const sendOnly = { ...saved, receive: false };
+    const [s] = channelViewsToDrafts({ channels: [sendOnly] });
+    expect(s!.receive).toBe(false);
+    expect(channelsDirty([s!], [sendOnly])).toBe(false);
+    expect(channelDraftToInput(s!, sendOnly)).not.toHaveProperty("receive");
+    s!.receive = true;
+    expect(channelDraftToInput(s!, sendOnly)).toMatchObject({ receive: true });
+
+    // A deployment-set switch is never sent.
+    const fromFile = { ...sendOnly, receiveSource: "file" as const };
+    const [f] = channelViewsToDrafts({ channels: [fromFile] });
+    f!.receive = true;
+    expect(channelDraftToInput(f!, fromFile)).not.toHaveProperty("receive");
+
+    // A new send-only channel sends receive: false.
+    const fresh = newChannelDraft("telegram", "k2");
+    fresh.receive = false;
+    fresh.chatId = "-100999";
+    expect(channelDraftToInput(fresh)).toMatchObject({ type: "telegram", receive: false, chatId: "-100999" });
+  });
+
+  it("requires a Chat ID for a send-only channel", () => {
+    const d = newChannelDraft("telegram", "k");
+    d.receive = false;
+    expect(validateSendOnlyChatId(d)).toBe(SEND_ONLY_NEEDS_CHAT);
+    expect(validateChannelDraft(d)).toBe(SEND_ONLY_NEEDS_CHAT);
+    d.chatId = "-100123";
+    expect(validateChannelDraft(d)).toBeNull();
+    d.chatId = "0";
+    expect(validateChannelDraft(d)).toContain("0");
+    // A deployment-set chat satisfies it.
+    d.chatId = "";
+    expect(validateChannelDraft(d, { ...saved, id: "telegram", linkSource: "file" })).toBeNull();
+    // Receiving channels may leave it empty.
+    d.receive = true;
+    expect(validateChannelDraft(d)).toBeNull();
   });
 });

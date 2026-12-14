@@ -132,7 +132,7 @@ func (s *Service) setBotStatus(ctx context.Context, tokHash, botName string, per
 			bs.BotName = botName
 		}
 		if perr != nil {
-			bs.LastError, bs.LastErrAt = perr.Error(), now
+			bs.LastError, bs.LastErrAt = pollErrorText(perr), now
 		} else {
 			bs.LastPoll, bs.LastError, bs.LastErrAt = now, "", time.Time{}
 		}
@@ -141,6 +141,21 @@ func (s *Service) setBotStatus(ctx context.Context, tokHash, botName string, per
 	if err != nil && ctx.Err() == nil {
 		s.log.Warn("alerts: cannot write the status", "err", err)
 	}
+}
+
+// pollConflictText explains Telegram's 409 Conflict on getUpdates: only one
+// program may read a bot's updates.
+const pollConflictText = `Another program reads this bot's messages (Telegram allows only one). ` +
+	`Turn off "Receive messages" on this channel to only send alerts to its Chat ID, or give each k9w its own bot. (telegram: 409 Conflict)`
+
+// pollErrorText is the status text of a failed poll, in plain English for a
+// 409 Conflict (another getUpdates reader of the same bot).
+func pollErrorText(err error) string {
+	var ae *apiError
+	if errors.As(err, &ae) && ae.Code == http.StatusConflict {
+		return pollConflictText
+	}
+	return err.Error()
 }
 
 // pollOnce is one getUpdates for one bot token and what it brought. The offset
@@ -310,7 +325,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			continue
 		}
 		for _, ch := range chs {
-			if ch.rec.Type != ChannelTelegram || !ch.isEnabledForDelivery(st) {
+			if !ch.receives() || !ch.isEnabledForDelivery(st) {
 				continue
 			}
 			if ch.tokErr != nil || ch.tok == "" || tokenHash(ch.tok) != tokHash {
@@ -561,7 +576,7 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 		st, _ := s.settingsFromData(snap.Data, cid)
 		if chs, lerr := s.channelsFromData(snap.Data, cid); lerr == nil {
 			for _, ch := range chs {
-				if ch.rec.Type != ChannelTelegram || !ch.isEnabledForDelivery(st) {
+				if !ch.receives() || !ch.isEnabledForDelivery(st) {
 					continue
 				}
 				if ch.tokErr != nil || ch.tok == "" || tokenHash(ch.tok) != tokHash {
@@ -1211,7 +1226,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		if lerr == nil {
 			if chs, cerr := s.channelsFromData(lSnap.Data, q.cluster); cerr == nil {
 				for _, ch := range chs {
-					if ch.rec.Type != ChannelTelegram || !ch.isEnabledForDelivery(st) {
+					if !ch.receives() || !ch.isEnabledForDelivery(st) {
 						continue
 					}
 					if ch.link.ChatID == 0 || formatTGID(ch.link.ChatID) != q.chat {

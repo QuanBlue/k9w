@@ -761,6 +761,13 @@ func (s *Service) runLeader(ctx context.Context) {
 						continue
 					}
 					hasAnyReady = true
+					if !ch.receives() {
+						// Send-only: never poll this token for this channel, so
+						// another program can own its updates (no 409 Conflict).
+						// A receiving channel with the same token still polls it,
+						// once, through wantTokens.
+						continue
+					}
 					h := tokenHash(ch.tok)
 					g := wantTokens[h]
 					if g == nil {
@@ -987,7 +994,8 @@ func (s *Service) BotNames(ctx context.Context) []string {
 			continue
 		}
 		for _, ch := range chs {
-			if ch.rec.Type != ChannelTelegram || ch.tokErr != nil || ch.tok == "" {
+			// A send-only channel's bot cannot read a private chat: not offered for pairing.
+			if !ch.receives() || ch.tokErr != nil || ch.tok == "" {
 				continue
 			}
 			bs, berr := decode[botState](snap.Data, botKey(tokenHash(ch.tok)))
@@ -1157,14 +1165,14 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	}
 	v.Channels = make([]ChannelView, 0, len(chs))
 	var firstTG *ChannelView
-	var firstTGTokenHash string
+	var firstTGTokenHash string // "" when the first Telegram channel is send-only
 	var firstMM *ChannelView
 	for i := range chs {
 		cv := s.channelViewFromResolved(data, info.ID, v.Enabled, chs[i])
 		v.Channels = append(v.Channels, cv)
 		if cv.Type == ChannelTelegram && firstTG == nil {
 			firstTG = &v.Channels[len(v.Channels)-1]
-			if chs[i].tokErr == nil && chs[i].tok != "" {
+			if chs[i].tokErr == nil && chs[i].tok != "" && chs[i].receives() {
 				firstTGTokenHash = tokenHash(chs[i].tok)
 			}
 		}
@@ -1473,13 +1481,17 @@ func (s *Service) LinkCodeFor(ctx context.Context, cluster, channel string) (cod
 				}
 				return nil, chErr
 			case ChannelTelegram:
-				sawFile := false
+				sawFile, sawSendOnly := false, false
 				for i := range cur {
 					if cur[i].Type != ChannelTelegram {
 						continue
 					}
 					if cur[i].ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
 						sawFile = true
+						continue
+					}
+					if s.recSendOnly(cluster, cur[i]) {
+						sawSendOnly = true
 						continue
 					}
 					if cur[i].Link == nil {
@@ -1490,6 +1502,8 @@ func (s *Service) LinkCodeFor(ctx context.Context, cluster, channel string) (cod
 				}
 				if sawFile {
 					chErr = ErrConfigFromFile
+				} else if sawSendOnly {
+					chErr = errSendOnlyLinkCode
 				} else {
 					chErr = invalidf("no Telegram channel configured")
 				}
@@ -1504,6 +1518,9 @@ func (s *Service) LinkCodeFor(ctx context.Context, cluster, channel string) (cod
 						continue
 					}
 					if cur[i].ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+						continue
+					}
+					if s.recSendOnly(cluster, cur[i]) {
 						continue
 					}
 					if cur[i].Link == nil {
@@ -1574,6 +1591,9 @@ func (s *Service) useCode(ctx context.Context, cluster, code string, chat tgChat
 					continue
 				}
 				if ch.ID == ChannelTelegram && s.tgLinkFromFile(cluster) {
+					continue
+				}
+				if s.recSendOnly(cluster, *ch) {
 					continue
 				}
 				if ch.Link.CodeHash == "" || !now.Before(ch.Link.CodeExpires) {

@@ -119,6 +119,8 @@ vi.mock("./api", async (orig) => {
             chatTitle,
             linkedAt,
             botName: prev?.botName ?? (tokenSet ? "k9w_bot" : ""),
+            receive: c.receive ?? prev?.receive,
+            receiveSource: prev?.receiveSource,
           };
         }
         const tokenSet = Boolean(c.token || prev?.tokenSet);
@@ -873,5 +875,62 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.channelPuts[0]![1][1]).toMatchObject({ id: "mattermost", enabled: true });
     expect(h.channelPuts[0]![1][1]).not.toHaveProperty("name");
     expect(h.channelPuts[0]![1][2]).toMatchObject({ id: "tg-web", name: "Console TG", enabled: true });
+  });
+
+  it("toggles Telegram Receive messages (send-only), hides Link code, requires a Chat ID, and saves receive", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [
+        defaultTGChannel({ id: "tg-a", name: "Shared bot" }),
+        defaultTGChannel({ id: "tg-b", name: "Unlinked", linked: false, linkSource: "", chatId: undefined, chatTitle: undefined }),
+        defaultTGChannel({ id: "telegram", name: "Helm TG", linkSource: "file", receive: false, receiveSource: "file" }),
+      ],
+    });
+    const { root } = mountDialog();
+    await tick();
+    const rowA = () => one(root, "id", "al-row-channel:tg-a");
+    const rowB = () => one(root, "id", "al-row-channel:tg-b");
+    const saveBtn = findAll(one(root, "aria-label", "Save actions"), "button")[0]!;
+
+    // Default on, with an InfoTip, and Link code available.
+    const recvA = one(rowA(), "id", "al-ch-tg-recv-tg-a");
+    expect(recvA.props["aria-checked"]).toBe(true);
+    expect(plain(recvA)).toContain("[x] on");
+    expect(plain(one(rowA(), "id", "al-help-tgrecv-tg-a"))).toContain("Telegram lets only one program read a bot");
+    expect(byProp(rowA(), "data-act", "link-code")).toHaveLength(1);
+    expect(byProp(rowA(), "data-send-only-note")).toHaveLength(0);
+
+    // Off: send-only note, no Link code, dirty; Save sends receive: false only for that row.
+    click(recvA);
+    expect(one(rowA(), "id", "al-ch-tg-recv-tg-a").props["aria-checked"]).toBe(false);
+    expect(byProp(rowA(), "data-send-only-note")).toHaveLength(1);
+    expect(byProp(rowA(), "data-act", "link-code")).toHaveLength(0);
+    expect(plain(root)).toContain("1 change");
+    click(saveBtn);
+    await tick();
+    expect(h.channelPuts).toHaveLength(1);
+    expect(h.channelPuts[0]![1][0]).toMatchObject({ id: "tg-a", receive: false });
+    expect(h.channelPuts[0]![1][1]).not.toHaveProperty("receive");
+    expect(h.channelPuts[0]![1][2]).not.toHaveProperty("receive");
+
+    // Send-only without a Chat ID: validation message, the chat placeholder says required, and Save is blocked.
+    click(one(rowB(), "id", "al-ch-tg-recv-tg-b"));
+    expect(plain(rowB())).toContain("send-only: needs a Chat ID");
+    expect(one(rowB(), "id", "al-ch-tg-chat-tg-b").props.placeholder).toBe("-1001234567890 (required)");
+    expect(plain(rowB())).toContain("Receive messages is off: a send-only channel needs a Chat ID");
+    click(saveBtn);
+    await tick();
+    expect(h.channelPuts).toHaveLength(1);
+    inputVal(one(rowB(), "id", "al-ch-tg-chat-tg-b"), "-100777");
+    click(saveBtn);
+    await tick();
+    expect(h.channelPuts).toHaveLength(2);
+    expect(h.channelPuts[1]![1][1]).toMatchObject({ id: "tg-b", receive: false, chatId: "-100777" });
+
+    // Deployment-set switch is read-only with a badge.
+    const rowF = one(root, "id", "al-row-channel:telegram");
+    const recvF = one(rowF, "id", "al-ch-tg-recv-telegram");
+    expect(recvF.props.disabled).toBe(true);
+    expect(recvF.props["aria-checked"]).toBe(false);
+    expect(plain(rowF)).toContain("deployment");
   });
 });

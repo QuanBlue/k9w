@@ -344,9 +344,10 @@ function TelegramChannelFields(props: {
 
   const linkSrcLabel = () => (s()?.linkSource === "file" ? "deployment" : s()?.linked ? "web" : "not linked");
   const linkSrcCls = () => (s()?.linkSource === "web" ? "set-src-web" : s()?.linkSource === "file" ? "set-src-flag" : "");
+  const receiveFromFile = () => s()?.receiveSource === "file";
   const activeCode = () => {
     const c = props.store.code();
-    return c && c.channel === "telegram" && c.channelId === props.ch.id ? c : null;
+    return c && c.channel === "telegram" && c.channelId === props.ch.id && props.ch.receive ? c : null;
   };
 
   return (
@@ -524,6 +525,54 @@ function TelegramChannelFields(props: {
         </div>
       </div>
 
+      {/* Telegram "Receive messages" (off = send-only) */}
+      <div class="al-ch-row" data-row="receive">
+        <div class="al-ch-meta">
+          <div class="set-head">
+            <label class="set-key" for={`al-ch-tg-recv-${key()}`}>
+              Receive messages
+            </label>
+            <InfoTip
+              id={`al-help-tgrecv-${key()}`}
+              for={`al-ch-tg-recv-${key()}`}
+              label="Info for Receive messages"
+              text="On: k9w reads this bot's messages for link codes, commands, the assistant and private pairing. Telegram lets only one program read a bot, so when another k9w or project already reads it, turn this off: k9w then only sends alerts to the Chat ID and never reads the bot."
+            />
+            <Show when={receiveFromFile()}>
+              <span class="set-src set-src-flag">deployment</span>
+            </Show>
+          </div>
+          <Show when={!props.ch.receive}>
+            <div class="set-sub">
+              <span class="set-meta" data-send-only-note>
+                send-only: needs a Chat ID; no link code, commands, assistant or pairing through this bot
+              </span>
+            </div>
+          </Show>
+        </div>
+        <div class="al-ch-ctrl">
+          <button
+            id={`al-ch-tg-recv-${key()}`}
+            type="button"
+            role="checkbox"
+            aria-checked={props.ch.receive}
+            aria-label="Receive messages"
+            aria-describedby={`al-help-tgrecv-${key()}`}
+            data-act="toggle-receive"
+            disabled={!props.canManage || receiveFromFile()}
+            class={`set-bool ${props.ch.receive ? "set-bool-on" : "set-bool-off"}`}
+            tabindex="-1"
+            onMouseDown={noMouseFocus}
+            onClick={() => {
+              props.store.setSelRow(props.rowId);
+              props.store.toggleChannelReceive(key());
+            }}
+          >
+            {props.ch.receive ? "[x] on" : "[ ] off"}
+          </button>
+        </div>
+      </div>
+
       {/* Telegram Group Link / Chat ID */}
       <div class="al-ch-row">
         <div class="al-ch-meta">
@@ -543,7 +592,9 @@ function TelegramChannelFields(props: {
             <span class="set-meta">
               {s()?.linked
                 ? `linked to ${s()!.chatTitle || s()!.chatId || "group"}${s()!.linkedAt ? ` · ${when(s()!.linkedAt)}` : ""}`
-                : !props.ch.id
+                : !props.ch.receive
+                  ? "send-only: needs a Chat ID"
+                  : !props.ch.id
                   ? "paste a chat ID, or save first to generate a link code"
                   : !props.alertsEnabled
                     ? "paste a chat ID, or enable and save cluster Alerts for a link code"
@@ -559,7 +610,7 @@ function TelegramChannelFields(props: {
               type="text"
               class="set-input al-tg-chat-in"
               aria-label="Telegram chat ID"
-              placeholder="-1001234567890 (optional)"
+              placeholder={props.ch.receive ? "-1001234567890 (optional)" : "-1001234567890 (required)"}
               autocomplete="off"
               autocapitalize="off"
               spellcheck={false}
@@ -571,26 +622,28 @@ function TelegramChannelFields(props: {
               onKeyDown={props.store.inputBlurKeys}
             />
             <Show when={props.canManage && !props.tgLinkFromFile}>
-              <button
-                type="button"
-                class="btn"
-                tabindex="-1"
-                data-act="link-code"
-                disabled={!props.ch.id || !props.alertsEnabled || !s()?.tokenSet}
-                title={
-                  !props.ch.id
-                    ? "Save channel first"
-                    : !props.alertsEnabled
-                      ? "Turn Alerts on and save first"
-                      : !s()?.tokenSet
-                        ? "Save bot token first"
-                        : "Generate one-time /link code"
-                }
-                onMouseDown={noMouseFocus}
-                onClick={() => void props.store.doLinkCode("telegram", props.ch.id)}
-              >
-                {s()?.linked ? "Relink group" : "Link code"}
-              </button>
+              <Show when={props.ch.receive}>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="link-code"
+                  disabled={!props.ch.id || !props.alertsEnabled || !s()?.tokenSet}
+                  title={
+                    !props.ch.id
+                      ? "Save channel first"
+                      : !props.alertsEnabled
+                        ? "Turn Alerts on and save first"
+                        : !s()?.tokenSet
+                          ? "Save bot token first"
+                          : "Generate one-time /link code"
+                  }
+                  onMouseDown={noMouseFocus}
+                  onClick={() => void props.store.doLinkCode("telegram", props.ch.id)}
+                >
+                  {s()?.linked ? "Relink group" : "Link code"}
+                </button>
+              </Show>
               <Show when={s()?.linked}>
                 <button
                   type="button"

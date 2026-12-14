@@ -105,5 +105,34 @@ jobs:
       - name: helm lint, schema checks, kubeconform
         run: hack/helm-lint.sh
 
+  deploy-upgrade:
+    name: deploy-upgrade (${{ matrix.helm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        helm:
+          - v3.22.2
+          - v4.3.3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ matrix.helm }}
+      - name: kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
+          # renovate: datasource=docker depName=kindest/node
+          node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          kubectl_version: v1.37.4 # renovate: datasource=github-releases depName=kubernetes/kubernetes
+          cluster_name: k9w-helm-upgrade
+          wait: 120s
+      - name: helm install and upgrade
+        run: hack/helm-upgrade-check.sh
+
   # Image build, size gate, GHCR push and the release live in image.yml, which runs this file
   # first. The weekly govulncheck is vuln.yml.

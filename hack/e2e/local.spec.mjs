@@ -3008,6 +3008,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
       /^RULES \(11 ON · 0 ALERTS OPEN\)$/,
       "LIMITS",
       "ASSISTANT IN THE GROUP",
+      "MUTED (0)",
       "DELIVERY LOG (0)",
     ]);
     await expect(ce.locator(".al-chan")).toHaveCount(0);

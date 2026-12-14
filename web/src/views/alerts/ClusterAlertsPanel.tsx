@@ -232,7 +232,9 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                 <LimitsSection store={store} />
                 <AssistantSection store={store} />
               </Show>
-              <MutedSection cluster={props.cluster.id} store={store} />
+              <Show when={store.enabledVal() || (store.view()?.muted?.length ?? 0) > 0}>
+                <MutedSection cluster={props.cluster.id} store={store} />
+              </Show>
               <Show when={store.enabledVal()}>
                 <DeliveriesSection store={store} />
               </Show>

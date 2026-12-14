@@ -1343,7 +1343,7 @@ export function App(props: AppProps): JSX.Element {
                   onClick={() => openFlash(f)}
                 >
                   <span class="flash-body">
-                    {f.level === "info" ? f.text : <Message text={f.text} />}
+                    <Message text={f.text} />
                     <i class="flash-timer" style={{ "animation-duration": `${flashMs(f.level)}ms` }} aria-hidden="true" />
                   </span>
                 </span>
@@ -1361,7 +1361,7 @@ export function App(props: AppProps): JSX.Element {
             <Show when={flashOpen()}>
               {(f) => (
                 <div class={`flash-full flash-${f().level}`} role="dialog" aria-label="Message" onMouseDown={(e) => e.preventDefault()} onClick={() => setFlashOpen(null)}>
-                  <span class="flash-full-text">{f().level === "info" ? f().text : <Message text={f().text} />}</span>
+                  <span class="flash-full-text"><Message text={f().text} /></span>
                   <span class="flash-full-hint">Esc or click to close</span>
                 </div>
               )}

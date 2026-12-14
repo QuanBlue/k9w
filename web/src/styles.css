@@ -2541,8 +2541,9 @@ button.link:hover {
 .flash {
   cursor: pointer;
 }
-/* A warning or an error is a box inside the frame, clear of its bottom and right borders: all of it
-   can be read. The element itself keeps its place in the line. Offsets are from .footer. */
+/* Every message (info, warning, error) is a box inside the frame, clear of its bottom and right
+   borders: all of it can be read. The element itself keeps its place in the line. Offsets are from .footer. */
+.flash-info,
 .flash-warn,
 .flash-err {
   align-self: stretch;
@@ -2551,6 +2552,7 @@ button.link:hover {
   white-space: normal;
   text-align: left;
 }
+.flash-info > .flash-body,
 .flash-warn > .flash-body,
 .flash-err > .flash-body {
   position: absolute;
@@ -2634,6 +2636,9 @@ button.link:hover {
 .msg-subject {
   white-space: pre-wrap;
 }
+.flash-info .msg-subject {
+  color: var(--info-label);
+}
 .flash-warn .msg-subject,
 .warn .msg-subject {
   color: var(--msg-warn);
@@ -2664,6 +2669,8 @@ p.confirm-warn:not(:empty)::before {
   content: "\2716\fe0e" / "";
   color: var(--error);
 }
+.flash-info > .flash-body::before,
+.flash-full.flash-info::before,
 .banner.info::before {
   content: "\2139\fe0e" / "";
   color: var(--info-label);
@@ -2676,6 +2683,8 @@ p.confirm-warn:not(:empty)::before {
   font-weight: normal;
 }
 /* With a frame: the icon has a column of its own, so wrapped lines stay aligned. */
+.flash-info > .flash-body,
+.flash-full.flash-info,
 .flash-warn > .flash-body,
 .flash-err > .flash-body,
 .flash-full.flash-warn,
@@ -2698,6 +2707,8 @@ p.confirm-warn:not(:empty),
 .auth-err:not(:empty) {
   --msg: var(--error);
 }
+.flash-info > .flash-body,
+.flash-full.flash-info,
 .banner.info {
   --msg: var(--info-label);
 }
@@ -2708,8 +2719,10 @@ p.confirm-warn:not(:empty),
 .auth-err:not(:empty) {
   position: relative;
 }
+.flash-info > .flash-body::before,
 .flash-warn > .flash-body::before,
 .flash-err > .flash-body::before,
+.flash-full.flash-info::before,
 .flash-full.flash-warn::before,
 .flash-full.flash-err::before,
 .banner::before,

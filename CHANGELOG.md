@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Status messages look the same at every level:** an info message ("user x deleted") is now a box with an ℹ icon inside the frame, like a warning or an error, instead of plain text in the status line.
+
 ## [0.8.0] - 2026-12-14
 
 ### Security

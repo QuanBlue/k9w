@@ -109,6 +109,9 @@ protectedNamespaces: []    # extra namespaces hidden whole from everyone except 
 # Release-namespace protection for non-super-admins (docs/deploy.md, "Values").
 protect:
   releaseNamespace: auto   # auto | namespace (hide whole) | objects (shared ns: read-only, hide k9w's own objects)
+  # security: only k9w:super-admin reaches kube-system, kube-public and kube-node-lease through k9w, on every cluster
+  # (their ConfigMaps, logs and events often hold cluster tokens). false lets Kubernetes RBAC decide.
+  systemNamespaces: true
 
 # Remote cluster SSRF policy and declarative clusters (docs/deploy.md, "Declarative remote clusters").
 clusters:

@@ -168,7 +168,13 @@ func (s *Server) planDrain(r *http.Request, c *kube.Client, node string, o kube.
 	id := requestScope(r).id
 	if hidden := s.protect.HiddenIn(id); hidden != nil {
 		if slices.ContainsFunc(plan, func(p kube.PlanPod) bool {
-			return hidden(p.Namespace, p.Name) || (drain && p.Action == kube.PlanEvict && s.protect.ReadOnlyNamespace(id, p.Namespace))
+			evict := drain && p.Action == kube.PlanEvict
+			if !evict && s.protect.SystemOnly(id, p.Namespace) {
+				// Every node runs kube-system pods (DaemonSets, static pods):
+				// cordoning, or a drain that leaves them, does not touch them.
+				return false
+			}
+			return hidden(p.Namespace, p.Name) || (evict && s.protect.ReadOnlyNamespace(id, p.Namespace))
 		}) {
 			auditEvent(r).Action = audit.ProtectedNamespaceDenied
 			return nil, &refusal{status: http.StatusForbidden, code: "namespace_protected", outcome: audit.Denied,

@@ -145,6 +145,10 @@ type Config struct {
 	// k9w (reads, writes, logs, exec, Helm). In-cluster the default is k9w's
 	// own namespace; in dev and local mode it is empty.
 	ProtectedNamespaces []string
+	// ProtectSystemNamespaces refuses kube-system, kube-public and
+	// kube-node-lease to everyone but k9w:super-admin on every cluster
+	// (--protect-system-namespaces, default true).
+	ProtectSystemNamespaces bool
 	// ReleaseObjects is the --protect-release-namespace=objects mode: k9w's
 	// own namespace is shared with other software, so it stays visible and is
 	// read-only for everyone but k9w:super-admin, and only k9w's own objects
@@ -332,6 +336,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		}
 		return b, nil
 	}
+	sysNSDefault, sysNSErr := envBool("K9W_PROTECT_SYSTEM_NAMESPACES", true)
+	if sysNSErr != nil {
+		return nil, sysNSErr
+	}
 	envDur := func(k string, def time.Duration) (time.Duration, error) {
 		v := getenv(k)
 		if v == "" {
@@ -364,6 +372,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		metricsConfig  = fs.String("metrics-config", env("K9W_METRICS_CONFIG", ""), "path to per-cluster Prometheus / VictoriaMetrics metrics sources configuration (env K9W_METRICS_CONFIG)")
 		proxies        = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		protectedNS    = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w administrators may reach through k9w; in a cluster they are added to k9w's own namespace, which is always protected; '-' alone protects nothing (env K9W_PROTECTED_NAMESPACES)")
+		protectSysNS   = fs.Bool("protect-system-namespaces", sysNSDefault, "only k9w:super-admin reaches kube-system, kube-public and kube-node-lease through k9w, on every cluster (their ConfigMaps and logs often hold cluster tokens); false lets Kubernetes RBAC decide (env K9W_PROTECT_SYSTEM_NAMESPACES)")
 		relNS          = fs.String("protect-release-namespace", env("K9W_PROTECT_RELEASE_NAMESPACE", "namespace"), "in a cluster: namespace hides k9w's whole namespace from everyone but k9w administrators (the default); objects, for a namespace shared with other software, shows the namespace read-only and hides only k9w's own objects (needs --release-name and --release-fullname) (env K9W_PROTECT_RELEASE_NAMESPACE)")
 		relName        = fs.String("release-name", env("K9W_RELEASE_NAME", ""), "the Helm release name, for --protect-release-namespace=objects (env K9W_RELEASE_NAME)")
 		relFull        = fs.String("release-fullname", env("K9W_FULLNAME", ""), "the chart's fullname, the prefix of its objects' names, for --protect-release-namespace=objects (env K9W_FULLNAME)")
@@ -616,6 +625,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 			}
 		}
 	}
+	c.ProtectSystemNamespaces = *protectSysNS
 	if c.ProtectedNamespaces, err = protectedNamespaces(*protectedNS, c.Mode, !c.ReleaseObjects, getenv); err != nil {
 		return nil, fmt.Errorf("--protected-namespaces: %w", err)
 	}

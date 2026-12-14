@@ -5,9 +5,21 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// forbiddenSubject is the subject in an API server refusal
+// (`pods is forbidden: User "k9w:install:monitoring" cannot list ...`). It
+// names the identity k9w impersonates, or k9w's own credential, which the
+// person who made the request has no need to know (pentest 2026-12-14 F3).
+var forbiddenSubject = regexp.MustCompile(`\bUser "[^"]*" `)
+
+// ScrubForbidden removes the subject from an API server refusal message.
+func ScrubForbidden(msg string) string {
+	return forbiddenSubject.ReplaceAllString(msg, "")
+}
 
 // SetForbiddenNote sets fn, asked each time the API server refuses (403) a
 // request of a user client of this factory: what it returns, when not "", is
@@ -30,7 +42,8 @@ func (f *Factory) forbiddenNote() string {
 	return ""
 }
 
-// noteGuard adds the factory's note to the message of a 403 answer.
+// noteGuard rewrites the message of a 403 answer: the subject goes
+// (ScrubForbidden) and the factory's note, when there is one, is added.
 type noteGuard struct {
 	next http.RoundTripper
 	note func() string
@@ -41,9 +54,9 @@ func (g *noteGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode != http.StatusForbidden {
 		return resp, err
 	}
-	note := g.note()
-	if note == "" {
-		return resp, nil
+	note := ""
+	if g.note != nil {
+		note = g.note()
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	_ = resp.Body.Close()
@@ -53,12 +66,19 @@ func (g *noteGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		if msg == "" {
 			msg = http.StatusText(http.StatusForbidden)
 		}
-		st["message"] = strings.TrimRight(msg, ". ") + ". " + note
+		msg = ScrubForbidden(msg)
+		if note != "" {
+			msg = strings.TrimRight(msg, ". ") + ". " + note
+		}
+		st["message"] = msg
 		if b, err := json.Marshal(st); err == nil {
 			body = b
 		}
 	} else {
-		body = append(bytes.TrimRight(body, "\n"), []byte(" "+note)...)
+		body = []byte(ScrubForbidden(string(body)))
+		if note != "" {
+			body = append(bytes.TrimRight(body, "\n"), []byte(" "+note)...)
+		}
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))

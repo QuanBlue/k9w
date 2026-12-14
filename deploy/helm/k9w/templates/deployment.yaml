@@ -200,6 +200,11 @@ spec:
             - name: K9W_PROTECTED_NAMESPACES
               value: {{ include "k9w.protectedNamespaces" . | quote }}
             {{- end }}
+            {{- $prot := .Values.protect | default dict }}
+            {{- if and (hasKey $prot "systemNamespaces") (not $prot.systemNamespaces) }}
+            - name: K9W_PROTECT_SYSTEM_NAMESPACES
+              value: "false"
+            {{- end }}
             # The release namespace: hidden whole (namespace), or, when it is shared with other
             # software, shown read-only with only k9w's own objects hidden (objects: the release
             # name, the chart's fullname and the other names identify them). See protect in values.yaml.

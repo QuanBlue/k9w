@@ -392,6 +392,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "systemNamespaces": {"type": "boolean", "description": "Only k9w:super-admin reaches kube-system, kube-public and kube-node-lease through k9w (default true)."},
         "releaseNamespace": {"type": "string", "enum": ["auto", "namespace", "objects"], "description": "auto: namespace in a namespace made for k9w (named like the release, or k9w), objects in a shared one. namespace hides the whole release namespace from everyone but k9w:super-admin; objects shows it read-only and hides only k9w's own objects."}
       }
     },

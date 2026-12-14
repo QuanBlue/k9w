@@ -93,7 +93,8 @@ func (f *Factory) sharedFor(id Identity) (*Client, error) {
 		if inner != nil {
 			rt = inner(rt)
 		}
-		return &sharedGuard{next: rt, pol: pol, prefix: prefix, refused: f.refused}
+		// noteGuard without a note: it only takes the subject out of a 403.
+		return &noteGuard{next: &sharedGuard{next: rt, pol: pol, prefix: prefix, refused: f.refused}}
 	}
 	c, err := newClient(cfg)
 	if err != nil {

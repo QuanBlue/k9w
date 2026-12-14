@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Security
+
+- **Kubernetes' own namespaces are for super-admins only (`protect.systemNamespaces`, default on).** An editor could read ConfigMaps, logs and events of `kube-system` on every cluster, where cluster tokens and connection strings often sit. k9w now refuses `kube-system`, `kube-public` and `kube-node-lease` to everyone but `k9w:super-admin` (`403 namespace_protected`, hidden from lists), whatever Kubernetes RBAC allows. Cordoning a node and a drain that leaves their DaemonSet and static pods still work; evicting one of their pods is refused. `--protect-system-namespaces=false` (`K9W_PROTECT_SYSTEM_NAMESPACES`, Helm `protect.systemNamespaces: false`) restores the old behaviour.
+- **A refusal of the API server no longer names the identity k9w uses.** `403` messages showed `User "k9w:install:<name>"` (or k9w's own credential) to any signed-in person; that part is removed, the rest of the message and the stale-manifest note stay.
+
 ### Added
 
 - **Helm display name for alert channels (`alerts.telegram.clusters.<id>.name`, `alerts.mattermostCompatible.clusters.<id>.name`):** deployments can set an optional display name (trimmed, max 64 characters, no control characters; also accepted under the deprecated `alerts.mattermost` alias) for per-cluster Telegram and Mattermost-compatible alert channels instead of the default `"Telegram"` / `"Mattermost-compatible"` labels. Deployment names win over console names (`nameSource: "file"`), show as read-only with the `deployment` badge in **Admin > Clusters > Edit > Alerts > Channels**, and refuse console renames (`409 config_from_file`).

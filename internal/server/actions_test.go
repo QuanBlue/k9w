@@ -783,6 +783,23 @@ func TestDrain(t *testing.T) {
 		}
 	})
 
+	t.Run("system namespaces: kept pods pass, an eviction is refused", func(t *testing.T) {
+		// drainFixture's kube-system DaemonSet and static pods stay: allowed.
+		e, api := newActionsEnv(t, &writeAuth{stepUp: true}, rw)
+		drainFixture(api)
+		if w := e.do("POST", drain, `{"dryRun":true}`, true); w.Code != 200 {
+			t.Fatalf("kept kube-system pods refused the drain: %d %s", w.Code, w.Body)
+		}
+		// A kube-system pod the drain would evict (coredns): only a super-admin.
+		e, api = newActionsEnv(t, &writeAuth{stepUp: true}, rw)
+		api.add("default", "web-1", "ReplicaSet", "")
+		api.add("kube-system", "coredns-1", "ReplicaSet", "")
+		w := e.do("POST", drain, `{}`, true)
+		if w.Code != 403 || errorCode(t, w) != "namespace_protected" || len(api.calls()) != 0 {
+			t.Fatalf("%d %s %q", w.Code, w.Body, api.calls())
+		}
+	})
+
 	t.Run("a protected pod that arrives during the cordon stops the drain", func(t *testing.T) {
 		e, api := newActionsEnv(t, &writeAuth{stepUp: true}, rw, "--protected-namespaces=vault")
 		api.add("default", "web-1", "ReplicaSet", "")

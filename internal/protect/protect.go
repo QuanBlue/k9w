@@ -97,6 +97,9 @@ const helmSecretPrefix = "sh.helm.release.v1."
 type Policy struct {
 	list []string
 	rel  Release
+	// system refuses SystemNamespaces to every non-super-admin on every
+	// cluster (--protect-system-namespaces, on by default).
+	system bool
 	// maybeHome reports whether a stored cluster may be the one k9w runs in
 	// (clusters.Registry.MaybeHome): found to be, or not checked yet.
 	maybeHome func(cluster string) bool
@@ -113,10 +116,31 @@ func (p *Policy) WithMaybeHome(fn func(cluster string) bool) *Policy {
 	return p
 }
 
+// SystemNamespaces are Kubernetes' own namespaces. Their ConfigMaps, pod logs
+// and events often hold cluster tokens and connection strings, so with
+// --protect-system-namespaces (the default) only super-admins reach them
+// through k9w, on every cluster.
+var SystemNamespaces = []string{"kube-system", "kube-public", "kube-node-lease"}
+
+// WithSystemNamespaces turns the SystemNamespaces rule on or off. Call it
+// before the policy is used.
+func (p *Policy) WithSystemNamespaces(on bool) *Policy {
+	if p != nil {
+		p.system = on
+	}
+	return p
+}
+
+// systemOut reports whether ns is a system namespace the policy refuses.
+func (p *Policy) systemOut(ns string) bool {
+	return p != nil && p.system && slices.Contains(SystemNamespaces, ns)
+}
+
 // ForConfig returns the policy the configuration asks for: its protected
-// namespaces and, in objects mode, how k9w's own namespace is shared.
+// namespaces, the system namespaces rule and, in objects mode, how k9w's own
+// namespace is shared.
 func ForConfig(cfg *config.Config) *Policy {
-	p := New(cfg.ProtectedNamespaces)
+	p := New(cfg.ProtectedNamespaces).WithSystemNamespaces(cfg.ProtectSystemNamespaces)
 	if cfg.ReleaseObjects {
 		p.WithRelease(Release{
 			Namespace: cfg.ReleaseNamespace, Objects: true,
@@ -186,13 +210,32 @@ func ScopedAdmin(id kube.Identity) bool {
 // Applies reports whether the policy may refuse anything to id: a namespace is
 // protected and id is not a super-admin, or id is a ScopedAdmin.
 func (p *Policy) Applies(id kube.Identity) bool {
-	return !IsAdmin(id) && (p.Enabled() || ScopedAdmin(id))
+	return !IsAdmin(id) && (p.Enabled() || ScopedAdmin(id) || (p != nil && p.system))
 }
 
 // excluded reports whether ns is out of id's reach: a protected namespace of
 // the cluster k9w runs in, or, for a ScopedAdmin on any cluster, kube-system
 // and the protected namespaces.
 func (p *Policy) excluded(id kube.Identity, ns string) bool {
+	switch {
+	case ns == "" || IsAdmin(id):
+		return false
+	case p.systemOut(ns):
+		return true
+	}
+	return p.excludedBase(id, ns)
+}
+
+// SystemOnly reports whether ns is out of id's reach only because of the
+// system namespaces rule (kube-system, kube-public, kube-node-lease): every
+// node runs pods there, so cordoning a node or skipping such pods in a drain
+// is not refused for them; evicting one is.
+func (p *Policy) SystemOnly(id kube.Identity, ns string) bool {
+	return ns != "" && !IsAdmin(id) && p.systemOut(ns) && !p.excludedBase(id, ns)
+}
+
+// excludedBase is excluded without the system namespaces rule.
+func (p *Policy) excludedBase(id kube.Identity, ns string) bool {
 	switch {
 	case ns == "" || IsAdmin(id):
 		return false
@@ -249,7 +292,7 @@ func (p *Policy) ownObject(id kube.Identity, gvr kube.GVR, ns, name string) bool
 
 // hides reports whether lists may hide namespaces from id.
 func (p *Policy) hides(id kube.Identity) bool {
-	return p.Applies(id) && (ScopedAdmin(id) || p.home(id))
+	return p.Applies(id) && (ScopedAdmin(id) || p.home(id) || (p != nil && p.system))
 }
 
 // ScopedOutNamespace is out of a ScopedAdmin's reach whatever is protected.

@@ -7,7 +7,7 @@ SHELL := /usr/bin/env bash
 # renovate: datasource=go depName=honnef.co/go/tools
 STATICCHECK := go run honnef.co/go/tools/cmd/staticcheck@v0.8.2
 # renovate: datasource=go depName=golang.org/x/vuln
-GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
 # Version metadata. The date comes from the commit (or SOURCE_DATE_EPOCH), never the wall clock.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)

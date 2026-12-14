@@ -17,13 +17,41 @@ import (
 // Defaults and bounds for debug containers (ADR 0027).
 const (
 	DefaultDebugNodeNamespace = "default"
-	DefaultDebugPodTTL        = time.Hour
-	MinDebugPodTTL            = 5 * time.Minute
-	MaxDebugPodTTL            = 24 * time.Hour
-	MaxDebugImageLen          = 255
-	MaxDebugImageDescLen      = 80
-	MaxDebugImages            = 32
+	// DefaultDebugNodeRole keeps node debug for cluster-wide admins and the
+	// cluster admins of each cluster.
+	DefaultDebugNodeRole = "admin"
+	DefaultDebugPodTTL   = time.Hour
+	MinDebugPodTTL       = 5 * time.Minute
+	MaxDebugPodTTL       = 24 * time.Hour
+	MaxDebugImageLen     = 255
+	MaxDebugImageDescLen = 80
+	MaxDebugImages       = 32
 )
+
+// Who may run node debug (debug-node-role). Node debug gets a privileged
+// hostPID pod with the node's filesystem, so it can be kept to fewer people
+// than pod debug. It always needs admin rights on the cluster as well.
+const (
+	// DebugNodeRoleAdmin: cluster-wide admins (access-table role admin) and
+	// the cluster admins of that cluster.
+	DebugNodeRoleAdmin = "admin"
+	// DebugNodeRoleClusterAdmin: only the cluster admins of that cluster (and
+	// super-admins with admin rights there).
+	DebugNodeRoleClusterAdmin = "cluster-admin"
+	// DebugNodeRoleSuperAdmin: only super-admins.
+	DebugNodeRoleSuperAdmin = "super-admin"
+)
+
+// DebugNodeRoles are the values of debug-node-role, widest first.
+var DebugNodeRoles = []string{DebugNodeRoleAdmin, DebugNodeRoleClusterAdmin, DebugNodeRoleSuperAdmin}
+
+// ValidateDebugNodeRole checks a debug-node-role value.
+func ValidateDebugNodeRole(r string) error {
+	if !slices.Contains(DebugNodeRoles, r) {
+		return fmt.Errorf("--debug-node-role must be one of %s", strings.Join(DebugNodeRoles, ", "))
+	}
+	return nil
+}
 
 // DebugImage is one entry in the admin-managed debug container allowlist.
 // The first entry in Debug.Images is the default image in the debug dialog.
@@ -66,6 +94,8 @@ type ClusterDebugSettings struct {
 type Debug struct {
 	Images          []DebugImage
 	SysadminProfile bool
+	// NodeRole is who may run node debug (DebugNodeRoles).
+	NodeRole string
 	// NodeEnabled and NodeNamespace are deployment defaults for the primary
 	// cluster ("default"), kept for CLI/env/Helm compatibility and migration.
 	NodeEnabled   bool
@@ -128,6 +158,7 @@ func DefaultDebug() Debug {
 	return Debug{
 		Images:        slices.Clone(DefaultDebugImages),
 		NodeNamespace: DefaultDebugNodeNamespace,
+		NodeRole:      DefaultDebugNodeRole,
 		PodTTL:        DefaultDebugPodTTL,
 	}
 }
@@ -538,6 +569,9 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 	if s := getenv("K9W_DEBUG_NODE_NAMESPACE"); s != "" {
 		d.NodeNamespace = s
 	}
+	if s := getenv("K9W_DEBUG_NODE_ROLE"); s != "" {
+		d.NodeRole = s
+	}
 	if s := getenv("K9W_DEBUG_POD_TTL"); s != "" {
 		if d.PodTTL, err = time.ParseDuration(s); err != nil {
 			return nil, nil, nil, fmt.Errorf("K9W_DEBUG_POD_TTL: invalid duration %q", s)
@@ -546,6 +580,7 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 	fs.BoolVar(on, "feature-debug", *on, "master switch for debug containers (ephemeral, copy pod, and node); when off, debug is off on every cluster; also needs --feature-exec, per-cluster Debug enabled, and a two-factor step-up outside dev mode (env K9W_FEATURE_DEBUG)")
 	fs.StringVar(&imagesRaw, "debug-images", imagesRaw, "OCI image allowlist offered for debug containers: JSON list of {image,description} or comma-separated refs; first row is the default (env K9W_DEBUG_IMAGES)")
 	fs.BoolVar(&d.SysadminProfile, "debug-sysadmin-profile", d.SysadminProfile, "allow the privileged sysadmin profile for debug containers (env K9W_DEBUG_SYSADMIN_PROFILE)")
+	fs.StringVar(&d.NodeRole, "debug-node-role", d.NodeRole, "who may run node debug (a privileged hostPID pod with the node's filesystem): admin = cluster-wide admins and cluster admins; cluster-admin = only the cluster admins of that cluster; super-admin = only super-admins; always also needs admin rights on that cluster (env K9W_DEBUG_NODE_ROLE)")
 	fs.BoolVar(&d.NodeEnabled, "debug-node-enabled", d.NodeEnabled, "default for node debug pods on the primary cluster (administrators and cluster admins); also needs --feature-debug, --feature-exec, and cluster debug enabled (env K9W_DEBUG_NODE_ENABLED)")
 	fs.StringVar(&d.NodeNamespace, "debug-node-namespace", d.NodeNamespace, "default namespace for node debug pods on the primary cluster (env K9W_DEBUG_NODE_NAMESPACE)")
 	fs.StringVar(&clustersRaw, "debug-clusters", clustersRaw, "per-cluster debug defaults as a JSON map of cluster id to {enabled,node:{enabled,namespace}} (env K9W_DEBUG_CLUSTERS)")
@@ -559,6 +594,12 @@ func (d *Debug) validate() error {
 		// Hand-built Config in tests: fill defaults so unrelated tests pass.
 		*d = DefaultDebug()
 		return nil
+	}
+	if d.NodeRole == "" {
+		d.NodeRole = DefaultDebugNodeRole
+	}
+	if err := ValidateDebugNodeRole(d.NodeRole); err != nil {
+		return err
 	}
 	if len(d.Images) > MaxDebugImages {
 		return fmt.Errorf("--debug-images: at most %d images are allowed", MaxDebugImages)

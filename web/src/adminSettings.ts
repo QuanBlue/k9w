@@ -146,6 +146,7 @@ export const PRIMARY_KEYS: readonly string[] = ["kubeconfig", "context"];
 export const SETTING_PARENT: Readonly<Record<string, string>> = {
   "debug-images": "feature-debug",
   "debug-sysadmin-profile": "feature-debug",
+  "debug-node-role": "feature-debug",
   "debug-pod-ttl": "feature-debug",
 };
 

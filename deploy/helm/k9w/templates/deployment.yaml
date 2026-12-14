@@ -265,6 +265,10 @@ spec:
             - name: K9W_DEBUG_SYSADMIN_PROFILE
               value: "true"
             {{- end }}
+            {{- with $dbg.nodeRole }}
+            - name: K9W_DEBUG_NODE_ROLE
+              value: {{ . | quote }}
+            {{- end }}
             {{- $dbgNode := $dbg.node | default dict }}
             {{- if $dbgNode.enabled }}
             - name: K9W_DEBUG_NODE_ENABLED

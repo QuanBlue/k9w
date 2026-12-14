@@ -65,8 +65,8 @@ func TestOptionsAreTheValidValues(t *testing.T) {
 			t.Errorf("%s: a value outside the options is accepted", k.Name)
 		}
 	}
-	if n != 1 || !slices.Equal(LogLevels, []string{"debug", "info", "warn", "error"}) {
-		t.Errorf("settings with options: %d (want log-level only)", n)
+	if n != 2 || !slices.Equal(LogLevels, []string{"debug", "info", "warn", "error"}) || !slices.Equal(config.DebugNodeRoles, []string{"admin", "cluster-admin", "super-admin"}) {
+		t.Errorf("settings with options: %d (want log-level and debug-node-role)", n)
 	}
 }
 

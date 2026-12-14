@@ -375,6 +375,7 @@ describe("router leave guard", () => {
     expect(settingDepth("feature-debug")).toBe(0);
     expect(settingDepth("debug-images")).toBe(1);
     expect(settingDepth("debug-sysadmin-profile")).toBe(1);
+    expect(settingDepth("debug-node-role")).toBe(1);
     expect(settingDepth("debug-pod-ttl")).toBe(1);
     expect(settingDepth("debug-node-enabled")).toBe(0);
     expect(settingDepth("debug-node-namespace")).toBe(0);

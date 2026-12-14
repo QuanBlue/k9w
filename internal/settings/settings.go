@@ -95,6 +95,7 @@ var Keys = []Key{
 	{"feature-debug", GroupDebug, KindBool, "false", false, nil},
 	{"debug-images", GroupDebug, KindJSONList, config.MarshalDebugImages(config.DefaultDebugImages), false, nil},
 	{"debug-sysadmin-profile", GroupDebug, KindBool, "false", false, nil},
+	{"debug-node-role", GroupDebug, KindString, config.DefaultDebugNodeRole, false, config.DebugNodeRoles},
 	{"debug-pod-ttl", GroupDebug, KindDuration, config.DefaultDebugPodTTL.String(), false, nil},
 	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false, nil},
 	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false, nil},
@@ -209,6 +210,11 @@ func Value(cfg *config.Config, key string) string {
 		return config.MarshalDebugImages(cfg.Debug.Images)
 	case "debug-sysadmin-profile":
 		return strconv.FormatBool(cfg.Debug.SysadminProfile)
+	case "debug-node-role":
+		if cfg.Debug.NodeRole == "" {
+			return config.DefaultDebugNodeRole
+		}
+		return cfg.Debug.NodeRole
 	case "debug-pod-ttl":
 		return cfg.Debug.PodTTL.String()
 	case "session-idle-timeout":

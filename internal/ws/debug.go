@@ -26,18 +26,40 @@ var debugCleanupTimeout = 5 * time.Second
 
 const maxDebugSetImages = 32
 
-// IsNodeDebugAdmin reports whether id is allowed to run node debug on its
-// cluster: dev mode, cluster-wide admin (k9w:admin), or cluster admin of that
-// cluster (k9w:cluster-admin). On unresolved identities (Member == nil, e.g.
-// unit tests) k9w:super-admin is also accepted.
-func IsNodeDebugAdmin(id kube.Identity) bool {
+// IsNodeDebugAdmin reports whether id may run node debug on its cluster. It
+// always needs admin rights on that cluster — cluster-wide admin (k9w:admin) or
+// cluster admin (k9w:cluster-admin), so a super-admin whose access is lowered
+// on a cluster is refused there — and debug-node-role narrows that: "admin"
+// (the default) takes both, "cluster-admin" only cluster admins, "super-admin"
+// only super-admin accounts. Dev mode may always. On unresolved identities
+// (Member == nil, e.g. unit tests) k9w:super-admin counts as admin rights.
+func IsNodeDebugAdmin(id kube.Identity, role string) bool {
 	if id.Dev {
 		return true
 	}
-	if slices.Contains(id.Groups, "k9w:admin") || slices.Contains(id.Groups, roles.ClusterAdmin) {
-		return true
+	super := roles.IsSuperAdmin(id.AccountGroups())
+	clusterAdmin := slices.Contains(id.Groups, roles.ClusterAdmin)
+	admin := clusterAdmin || slices.Contains(id.Groups, "k9w:admin") || (id.Member == nil && super)
+	switch role {
+	case config.DebugNodeRoleSuperAdmin:
+		return admin && super
+	case config.DebugNodeRoleClusterAdmin:
+		return clusterAdmin || (admin && super)
+	default:
+		return admin
 	}
-	return id.Member == nil && roles.IsSuperAdmin(id.Groups)
+}
+
+// nodeDebugRoleText names who debug-node-role lets run node debug, for refusals.
+func nodeDebugRoleText(role string) string {
+	switch role {
+	case config.DebugNodeRoleSuperAdmin:
+		return "a super-admin"
+	case config.DebugNodeRoleClusterAdmin:
+		return "cluster-admin access on this cluster"
+	default:
+		return "administrator or cluster-admin access on this cluster"
+	}
 }
 
 func (c *conn) debugEnabled() bool {
@@ -215,12 +237,12 @@ func (c *conn) debug(m ClientMsg) {
 		return
 	}
 
-	// Gate 7: node mode requires admin or cluster-admin of this cluster.
-	if kube.DebugMode(m.Mode) == kube.DebugModeNode && !IsNodeDebugAdmin(c.id) {
+	// Gate 7: node mode requires the role debug-node-role names.
+	if nodeRole := c.debugConfig().NodeRole; kube.DebugMode(m.Mode) == kube.DebugModeNode && !IsNodeDebugAdmin(c.id, nodeRole) {
 		ev.Outcome = "denied: role_required"
 		c.audit(ev)
 		c.refusedByCluster()
-		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "role_required", "node debug requires administrator or cluster-admin access on this cluster"))
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "role_required", "node debug requires "+nodeDebugRoleText(nodeRole)+" (debug-node-role in Admin > Server > Debug)"))
 		return
 	}
 

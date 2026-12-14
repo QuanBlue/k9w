@@ -2813,7 +2813,7 @@ Running debug sessions also emit `idle_timeout` / `max_lifetime` (408) and `acce
 
 ### P.3 Global settings and sweeper status (`GET`/`PUT /api/admin/settings`)
 
-Four global settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug` (master switch), `debug-images` (`kind: "json-list"`, JSON array of `{"image":"...","description":"..."}` entries, max 32, no duplicate images after `docker.io/library/` normalisation, description ≤ 80 printable chars; legacy comma-separated lists are also accepted and migrated on read), `debug-sysadmin-profile`, and `debug-pod-ttl` (`5m`–`24h`). The former global `debug-node-enabled` and `debug-node-namespace` keys are retired (dropped from `settings.json` / `k9w-settings` after one-time migration to per-cluster settings).
+Five global settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug` (master switch), `debug-images` (`kind: "json-list"`, JSON array of `{"image":"...","description":"..."}` entries, max 32, no duplicate images after `docker.io/library/` normalisation, description ≤ 80 printable chars; legacy comma-separated lists are also accepted and migrated on read), `debug-sysadmin-profile`, `debug-node-role` (`options`: `admin`, `cluster-admin`, `super-admin`; who may run node debug, always with admin rights on the cluster), and `debug-pod-ttl` (`5m`–`24h`). The former global `debug-node-enabled` and `debug-node-namespace` keys are retired (dropped from `settings.json` / `k9w-settings` after one-time migration to per-cluster settings).
 
 `GET /api/admin/settings` also includes a read-only `debugSweeper` object (never editable via `PUT`):
 

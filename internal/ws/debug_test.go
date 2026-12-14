@@ -425,12 +425,24 @@ func TestDebugGateOrder(t *testing.T) {
 			})
 		}
 
-		// Positive check: k9w:cluster-admin and k9w:admin pass IsNodeDebugAdmin.
-		if !IsNodeDebugAdmin(kube.Identity{Groups: []string{roles.ClusterAdmin}, Member: []string{"ops"}}) {
-			t.Fatal("k9w:cluster-admin should pass IsNodeDebugAdmin")
-		}
-		if !IsNodeDebugAdmin(kube.Identity{Groups: []string{"k9w:admin"}, Member: []string{roles.SuperAdmin}}) {
-			t.Fatal("k9w:admin should pass IsNodeDebugAdmin")
+		// debug-node-role: who passes IsNodeDebugAdmin under each value.
+		clusterAdmin := kube.Identity{Groups: []string{roles.ClusterAdmin}, Member: []string{"ops"}}
+		wideAdmin := kube.Identity{Groups: []string{"k9w:admin"}, Member: []string{"ops"}}
+		super := kube.Identity{Groups: []string{"k9w:admin"}, Member: []string{roles.SuperAdmin}}
+		editor := kube.Identity{Groups: []string{"k9w:editor"}, Member: []string{"ops"}}
+		for _, tc := range []struct {
+			role                       string
+			cluster, wide, sup, editor bool
+		}{
+			{config.DebugNodeRoleAdmin, true, true, true, false},
+			{"", true, true, true, false},
+			{config.DebugNodeRoleClusterAdmin, true, false, true, false},
+			{config.DebugNodeRoleSuperAdmin, false, false, true, false},
+		} {
+			got := [4]bool{IsNodeDebugAdmin(clusterAdmin, tc.role), IsNodeDebugAdmin(wideAdmin, tc.role), IsNodeDebugAdmin(super, tc.role), IsNodeDebugAdmin(editor, tc.role)}
+			if want := [4]bool{tc.cluster, tc.wide, tc.sup, tc.editor}; got != want {
+				t.Fatalf("role %q: got %v, want %v (cluster-admin, admin, super-admin, editor)", tc.role, got, want)
+			}
 		}
 	})
 

@@ -79,7 +79,7 @@ Debug containers use a two-level model so you can keep one global image allowlis
 
 1. **Global (`Admin > Server > Debug`):**
    - `feature-debug` is the global master switch — when off, debug is off on every cluster.
-   - `debug-images`, `debug-sysadmin-profile`, and `debug-pod-ttl` apply across all clusters.
+   - `debug-images`, `debug-sysadmin-profile`, `debug-node-role`, and `debug-pod-ttl` apply across all clusters.
    - **Sweeper** is shown read-only (`on`/`off`, set by Helm `debug.sweeper.enabled`, plus last run time, pods removed in the last run, total since start, and last error when on).
 2. **Per cluster (`Admin > Clusters > Edit > Debug`):**
    - Switch-first layout with `ⓘ` option tips (hover, focus, or tap): **Debug containers** (ephemeral + copy pod) on/off first; turning it on reveals **Node debug** on/off, and turning **Node debug** on reveals **Node debug namespace**.
@@ -113,6 +113,7 @@ Four global settings live under **Admin > Server** (section **Debug**, group `de
 | Global | `feature-debug` (Admin > Server > Debug) | `--feature-debug` / `K9W_FEATURE_DEBUG` | `features.debug` | `false` |
 | Global | `debug-images` | `--debug-images` / `K9W_DEBUG_IMAGES` | `debug.images` | `busybox:1.36` ("basic shell tools"), `nicolaka/netshoot:v0.13` ("network troubleshooting"), `alpine:3.21` ("apk package manager") |
 | Global | `debug-sysadmin-profile` | `--debug-sysadmin-profile` / `K9W_DEBUG_SYSADMIN_PROFILE` | `debug.sysadminProfile` | `false` |
+| Global | `debug-node-role` | `--debug-node-role` / `K9W_DEBUG_NODE_ROLE` | `debug.nodeRole` | `admin` |
 | Global | `debug-pod-ttl` | `--debug-pod-ttl` / `K9W_DEBUG_POD_TTL` | `debug.podTTL` | `1h` (`5m`–`24h`) |
 | Global (read-only) | Sweeper block in Admin > Server > Debug | `--debug-sweeper` / `K9W_DEBUG_SWEEPER` | `debug.sweeper.enabled` | `false` |
 | Per cluster | Admin > Clusters > Edit > Debug | `--debug-clusters` / `K9W_DEBUG_CLUSTERS` | `debug.clusters.<id>` | `{enabled: true, node: {enabled: false, namespace: "default"}}` for the primary cluster, `{enabled: false, node: {enabled: false, namespace: "default"}}` for added clusters |
@@ -135,7 +136,7 @@ See [Configuration](Configuration#debug-containers-debug) for examples.
 - **Remote clusters added by kubeconfig:** the Helm chart only manages RBAC on k9w's primary cluster. Apply the generated manifest from **Admin > Clusters > Edit > Access > RBAC YAML** (which includes `pods/ephemeralcontainers` on `k9w-edit`) on each remote cluster, and use the **Test** button on the Debug tab to verify it.
 - **Pod Security Admission (PSA):** node debug pods with `general` or `sysadmin` profiles need `hostPID`/`hostNetwork`/`hostIPC` and hostPath `/`. If your node debug namespace enforces `baseline` or `restricted` (`pod-security.kubernetes.io/enforce`), Kubernetes refuses the pod; either pick a dedicated namespace labelled `pod-security.kubernetes.io/enforce=privileged` (or unlabelled) in **Admin > Clusters > Edit > Debug**, or run `kubectl label namespace <ns> pod-security.kubernetes.io/enforce=privileged --overwrite`.
 - **Viewers:** `Shift-d` is hidden in hints, and direct requests are refused by Kubernetes RBAC (`403 rbac`) for pods and by k9w (`403 role_required`) for nodes.
-- **Node debug:** restricted to cluster-wide `k9w:admin` or per-cluster `k9w:cluster-admin`; editors, viewers, and namespace-scoped admins are refused with `403 role_required`. Only `k9w:super-admin` can change per-cluster debug switches.
+- **Node debug:** restricted by `debug-node-role` (Admin > Server > Debug, Helm `debug.nodeRole`): `admin` (default: cluster-wide `k9w:admin` and per-cluster `k9w:cluster-admin`), `cluster-admin` (only the cluster admins of that cluster, and super-admins with admin rights there) or `super-admin` (only super-admins with admin rights on that cluster). Node debug runs a privileged hostPID pod with the node's filesystem, so narrow it where few people should have that. Editors, viewers, and namespace-scoped admins are always refused with `403 role_required`. Only `k9w:super-admin` can change per-cluster debug switches.
 - **Sweeper (off by default):** only when `debug.sweeper.enabled: true` does the chart grant k9w's ServiceAccount `list, delete` on `pods`, strictly filtering by both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w`. Status is shown read-only in **Admin > Server > Debug**.
 
 ## Security and threat notes

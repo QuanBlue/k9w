@@ -38,6 +38,10 @@ debug:
     - image: alpine:3.21
       description: apk package manager
   sysadminProfile: false # security: allow privileged sysadmin debug profile
+  # Who may run node debug (a privileged hostPID pod with the node's filesystem; per-cluster switch in Admin > Clusters > Edit > Debug).
+  # admin = cluster-wide admins and cluster admins; cluster-admin = only the cluster admins of that cluster; super-admin = only super-admins.
+  # Always also needs admin rights on that cluster. Live-editable as debug-node-role in Admin > Server > Debug.
+  nodeRole: admin
   node:
     enabled: false       # primary cluster default; admin / cluster-admin only (needs exec + debug)
     namespace: default   # primary cluster default namespace for node debug pods

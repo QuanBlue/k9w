@@ -210,6 +210,7 @@
           }
         },
         "sysadminProfile": {"type": "boolean"},
+        "nodeRole": {"type": "string", "enum": ["admin", "cluster-admin", "super-admin"]},
         "node": {
           "description": "Deployment defaults for node debug on the primary cluster (default). Per-cluster console overrides in Admin > Clusters > Edit > Debug win at runtime.",
           "type": ["object", "null"],

@@ -50,7 +50,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 		}
 	}
 	for _, k := range []string{
-		"feature-debug", "debug-images", "debug-sysadmin-profile", "debug-pod-ttl",
+		"feature-debug", "debug-images", "debug-sysadmin-profile", "debug-node-role", "debug-pod-ttl",
 	} {
 		if _, ok := found[k]; !ok {
 			t.Errorf("missing debug setting %q in admin settings rows", k)
@@ -204,8 +204,8 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 			}
 		}
 	}
-	if dbgCount != 4 {
-		t.Fatalf("HTTP /api/admin/settings returned %d debug rows, want 4", dbgCount)
+	if dbgCount != 5 {
+		t.Fatalf("HTTP /api/admin/settings returned %d debug rows, want 5", dbgCount)
 	}
 	if dbgImgRow.Kind != settings.KindJSONList || dbgImgRow.Value != config.MarshalDebugImages(config.DefaultDebugImages) {
 		t.Fatalf("debug-images row = %+v", dbgImgRow)

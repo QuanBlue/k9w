@@ -274,7 +274,7 @@ func (s *Server) meFeatures(f config.Features, id kube.Identity, hasAccess bool)
 		imgs = []config.DebugImage{}
 	}
 	podOn := hasAccess && f.Exec && f.Debug && cdbg.Enabled
-	nodeOn := podOn && cdbg.NodeEnabled && ws.IsNodeDebugAdmin(id)
+	nodeOn := podOn && cdbg.NodeEnabled && ws.IsNodeDebugAdmin(id, dbg.NodeRole)
 	nodeNS := ""
 	if nodeOn {
 		nodeNS = cdbg.NodeNamespace

@@ -227,7 +227,7 @@ func (s *runtimeSettings) DropRetired(ctx context.Context) {
 func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	switch key {
 	case "read-only", "feature-exec", "feature-secret-reveal", "feature-debug",
-		"debug-images", "debug-sysadmin-profile", "debug-pod-ttl",
+		"debug-images", "debug-sysadmin-profile", "debug-node-role", "debug-pod-ttl",
 		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone":
 		return true, ""
 	case "log-level":
@@ -338,6 +338,16 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 			}
 			cfg.Debug.Images = imgs
 			clean[k] = config.MarshalDebugImages(imgs)
+		case "debug-node-role":
+			r := strings.TrimSpace(v)
+			if err := config.ValidateDebugNodeRole(r); err != nil {
+				if e := dropOrFail(k, "invalid_setting", err.Error()); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.Debug.NodeRole = r
+			clean[k] = r
 		case "debug-pod-ttl":
 			d, err := time.ParseDuration(strings.TrimSpace(v))
 			if err != nil || config.ValidateDebugPodTTL(d) != nil {

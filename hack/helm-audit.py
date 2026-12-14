@@ -568,6 +568,7 @@ def main() -> int:
         ("maxShellsPerUser", "DefaultMaxShellsPerUser", "internal/config/config.go", "int"),
         ("streamRecheckInterval", "DefaultStreamRecheck", "internal/config/config.go", "dur"),
         ("debug.node.namespace", "DefaultDebugNodeNamespace", "internal/config/debug.go", "str"),
+        ("debug.nodeRole", "DefaultDebugNodeRole", "internal/config/debug.go", "str"),
         ("debug.podTTL", "DefaultDebugPodTTL", "internal/config/debug.go", "dur"),
         ("rightsizing.sampleInterval", "DefaultRightSizingInterval", "internal/config/rightsizing.go", "dur"),
         ("rightsizing.retentionDays", "DefaultRightSizingRetention", "internal/config/rightsizing.go", "int"),

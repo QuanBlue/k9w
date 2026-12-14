@@ -195,7 +195,7 @@ func TestSettingsGet(t *testing.T) {
 		t.Fatalf("log-level options %v", byKey["log-level"]["options"])
 	}
 	for k, row := range byKey {
-		if _, has := row["options"]; has != (k == "log-level") {
+		if _, has := row["options"]; has != (k == "log-level" || k == "debug-node-role") {
 			t.Fatalf("%s: options %v", k, row["options"])
 		}
 	}

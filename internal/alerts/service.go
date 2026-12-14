@@ -250,6 +250,9 @@ type Service struct {
 	asks    chan ask
 	notices *noticeRunner
 
+	questionMu sync.Mutex
+	questions  map[questionKey]*questionState
+
 	limMu sync.Mutex
 	lims  map[string]*limiter
 	// direct bounds private messages and /secret per Telegram account.

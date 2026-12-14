@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Assistant answers edited questions:** edit a Telegram message or Mattermost-compatible post within 15 minutes and the assistant updates its answer in the same chat.
+
 ## [0.9.0] - 2026-12-14
 
 ### Changed

@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -275,18 +276,31 @@ func (s *Service) onMMPosted(
 	if post.UserID == "" || (self.id != "" && post.UserID == self.id) || mmIsBotPost(post) || text == "" {
 		return
 	}
+	if post.ID != "" {
+		post.question = &questionSource{
+			key:      questionKey{channel: ChannelMattermost, server: c.apiURL, bot: tokHash, chat: post.ChannelID, message: post.ID},
+			author:   post.UserID,
+			textHash: sha256.Sum256([]byte(post.Message)),
+			edited:   ev.Edited,
+		}
+		if post.CreateAt > 0 {
+			post.question.createdAt = time.UnixMilli(post.CreateAt)
+		}
+	}
+	private := strings.EqualFold(ev.ChannelType, "D")
+	if ev.Edited {
+		originalPrivate, ok := s.editedQuestion(post.question)
+		if !ok || (ev.ChannelType != "" && private != originalPrivate) {
+			return
+		}
+		private = originalPrivate
+	}
 	m := &mmMessenger{c: c, botUserID: self.id, editInterval: s.mmEditInterval()}
 	resolveSender := func() string {
 		return cache.resolveName(ctx, c, post.UserID, ev.SenderName)
 	}
 
-	if strings.EqualFold(ev.ChannelType, "D") {
-		if ok, first := s.mmDirect.allow(post.UserID, s.now()); !ok {
-			if first {
-				s.mmReply(ctx, m, post.ChannelID, "", fmt.Sprintf("⏳ **Rate limit reached**\nYou may send %d messages a minute. Try again shortly.", directPerMinute))
-			}
-			return
-		}
+	if private {
 		var clusterIDs []string
 		if getClusters != nil {
 			clusterIDs = getClusters()
@@ -302,6 +316,9 @@ func (s *Service) onMMPosted(
 	// `@bot link <code>` claim; everything else stays completely silent.
 	if stripped, mentioned := mention(text, self.name); mentioned {
 		if cmd, rest := mmCommand(stripped); cmd == "link" && rest != "" {
+			if ev.Edited {
+				return
+			}
 			var clusterIDs []string
 			if getClusters != nil {
 				clusterIDs = getClusters()
@@ -376,9 +393,10 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	}
 	stripped, mentioned := mention(text, self.name)
 	parent := mmParentID(post)
+	edited := post.question.isEdit()
 	// Plain top-level channel chatter that neither @mentions the bot nor
 	// replies to a post is ignored before any store read or API call.
-	if !mentioned && parent == "" {
+	if !edited && !mentioned && parent == "" {
 		return
 	}
 
@@ -450,7 +468,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 
 	// In a configured channel, a post is for the bot only when it @mentions
 	// the bot or replies to a bot post.
-	if !mentioned && !toBot {
+	if !edited && !mentioned && !toBot {
 		return
 	}
 
@@ -459,6 +477,12 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		cmdSrc = stripped
 	}
 	cmd, rest := mmCommand(cmdSrc)
+	if edited {
+		switch cmd {
+		case "pair", "link", "help", "start", "secret":
+			return
+		}
+	}
 	if cmd == "pair" {
 		_ = c.deletePost(ctx, post.ID)
 		voided := false
@@ -502,18 +526,25 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 			}
 		}
 		chID := matchedChannelIDs[target]
-		if err := mutate(ctx, s.o.Backend, clusterKey(target, keyRuntime), func(rt *runtime) error {
-			return s.clearChannelActiveConv(rt, ChannelMattermost, chID)
-		}); err != nil {
-			s.log.Warn("alerts: cannot reset Mattermost-compatible conversation", "cluster", target, "err", err)
+		if !edited {
+			if err := mutate(ctx, s.o.Backend, clusterKey(target, keyRuntime), func(rt *runtime) error {
+				return s.clearChannelActiveConv(rt, ChannelMattermost, chID)
+			}); err != nil {
+				s.log.Warn("alerts: cannot reset Mattermost-compatible conversation", "cluster", target, "err", err)
+			}
 		}
 		if q == "" {
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, "🔄 **Started a new conversation**\nCluster: `"+target+"`\nYour next question starts fresh.")
+			if !edited {
+				s.mmReply(ctx, m, post.ChannelID, replyRoot, "🔄 **Started a new conversation**\nCluster: `"+target+"`\nYour next question starts fresh.")
+			}
+			return
+		}
+		if _, isOTP := otpOf(q); edited && isOTP {
 			return
 		}
 		s.enqueue(ctx, m, ask{
 			channel: ChannelMattermost, channelID: chID, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
-			text: q, mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash,
+			text: q, mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash, source: post.question,
 		})
 		return
 	case "ask":
@@ -532,7 +563,9 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 				question = rest
 			}
 		} else {
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
+			if !edited {
+				s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
+			}
 			return
 		}
 	default:
@@ -542,14 +575,18 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 			question = text
 		}
 		if question == "" {
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
+			if !edited {
+				s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
+			}
 			return
 		}
 	}
 
 	if _, isOTP := otpOf(strings.TrimSpace(question)); isOTP {
-		_ = c.deletePost(ctx, post.ID)
-		s.mmReply(ctx, m, post.ChannelID, replyRoot, "🔐 **Send codes in a direct message, not in this channel**\nWait for the next 6-digit authenticator code and send it in a direct message to this bot.")
+		if !edited {
+			_ = c.deletePost(ctx, post.ID)
+			s.mmReply(ctx, m, post.ChannelID, replyRoot, "🔐 **Send codes in a direct message, not in this channel**\nWait for the next 6-digit authenticator code and send it in a direct message to this bot.")
+		}
 		return
 	}
 
@@ -581,7 +618,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	s.enqueue(ctx, m, ask{
 		channel: ChannelMattermost, channelID: matchedChannelIDs[target], cluster: target, chat: post.ChannelID, replyTo: replyRoot,
 		conv: conv, text: question, data: data, path: path,
-		mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash,
+		mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash, source: post.question,
 	})
 }
 
@@ -697,11 +734,27 @@ func (s *Service) replyIfMMNotPaired(ctx context.Context, tokHash string, m mess
 }
 
 func (s *Service) onMMDirectMessage(ctx context.Context, c *mmClient, m messenger, tokHash string, self mmBotSelf, post mmPost, resolveSender func() string, text string, clusterIDs []string) {
-	if otp, isOTP := otpOf(text); isOTP {
+	otp, isOTP := otpOf(text)
+	cmd, rest := mmCommand(text)
+	if post.question.isEdit() {
+		if isOTP {
+			return
+		}
+		switch cmd {
+		case "pair", "link", "help", "start", "new", "reset", "lock", "unpair", "secret":
+			return
+		}
+	}
+	if ok, first := s.mmDirect.allow(post.UserID, s.now()); !ok {
+		if first {
+			s.mmReply(ctx, m, post.ChannelID, "", fmt.Sprintf("⏳ **Rate limit reached**\nYou may send %d messages a minute. Try again shortly.", directPerMinute))
+		}
+		return
+	}
+	if isOTP {
 		s.onMMDirectOTP(ctx, c, m, tokHash, post, otp, clusterIDs)
 		return
 	}
-	cmd, rest := mmCommand(text)
 	switch cmd {
 	case "pair":
 		s.onMMDirectPair(ctx, c, m, tokHash, post, resolveSender, rest)
@@ -1090,7 +1143,7 @@ func (s *Service) onMMDirectQuestion(ctx context.Context, m messenger, tokHash s
 	s.enqueue(ctx, m, ask{
 		channel: ChannelMattermost, cluster: target, chat: post.ChannelID, replyTo: replyRoot,
 		conv: conv, text: question, mmUserID: post.UserID, mmUsername: resolveSender(),
-		botName: self.name, botHash: tokHash, private: true, username: acct.Username,
+		botName: self.name, botHash: tokHash, private: true, username: acct.Username, source: post.question,
 	})
 }
 

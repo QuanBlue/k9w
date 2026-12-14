@@ -689,12 +689,14 @@ func (ch mmChannel) title() string {
 
 type mmPost struct {
 	ID        string         `json:"id"`
+	CreateAt  int64          `json:"create_at"`
 	ChannelID string         `json:"channel_id"`
 	UserID    string         `json:"user_id"`
 	RootID    string         `json:"root_id"`
 	ReplyToID string         `json:"reply_to_id"`
 	Message   string         `json:"message"`
 	Props     map[string]any `json:"props"`
+	question  *questionSource
 }
 
 func (c *mmClient) getMe(ctx context.Context) (mmUser, error) {
@@ -778,6 +780,7 @@ type mmPostedEvent struct {
 	ChannelType string
 	SenderName  string
 	Post        mmPost
+	Edited      bool
 }
 
 func parseMMPostedEvent(raw json.RawMessage) (mmPostedEvent, bool) {
@@ -1060,7 +1063,7 @@ func (c *mmClient) serveWSConn(ctx context.Context, conn *websocket.Conn, h mmWS
 					botUserID = resolved
 				}
 			}
-		case "posted":
+		case "posted", "post_edited":
 			pe, ok := parseMMPostedEvent(ev.Data)
 			if !ok {
 				continue
@@ -1069,6 +1072,7 @@ func (c *mmClient) serveWSConn(ctx context.Context, conn *websocket.Conn, h mmWS
 				continue
 			}
 			if h.OnPosted != nil {
+				pe.Edited = ev.Event == "post_edited"
 				h.OnPosted(connCtx, pe)
 			}
 		}

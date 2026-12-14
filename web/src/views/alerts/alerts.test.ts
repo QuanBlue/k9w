@@ -420,7 +420,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const { root } = mountDialog();
     await tick();
     const txt = plain(root);
-    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (2 OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
+    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (5 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
       expect(txt).toContain(hTitle);
     }
     expect(txt).not.toContain("? keys");

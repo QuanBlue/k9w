@@ -372,6 +372,11 @@ func (s *Service) dueForTargets(cluster string, rt *runtime, st Settings, target
 		}
 	}
 	for k, o := range rt.Open {
+		// A rule switched off says nothing more, not even before the next check
+		// removes its open alerts.
+		if o.Kind != KindSecurity && !st.Rules[o.Kind].Enabled {
+			continue
+		}
 		for _, tid := range targetIDs {
 			sent, resolved, fails := openChannelState(o, tid)
 			if fails >= maxDeliveryRetries {

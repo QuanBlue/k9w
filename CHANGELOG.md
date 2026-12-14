@@ -23,6 +23,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- **Alerts: a rule switched off** could still send a repeat or a resolved message until the next check removed its open alerts. Nothing is sent for a rule that is off.
+- **Alerts: the RULES heading** said "(0 OPEN)", which read like no rule was on. It now says how many rules are on and how many alerts are open: "RULES (4 ON · 0 ALERTS OPEN)".
 - **Telegram: a bare `/ask`** (picked from Telegram's command list, which sends it at once) showed the help. The bot now asks "Your question?" with the reply field open for you; your reply is the question.
 - **Telegram: `/ask @bot question` with a space** reached every bot in the group, so another k9w's bot answered. The named bot now answers and the others stay quiet, as with `/ask@bot`.
 - **Helm 4 upgrade failed on the view ClusterRole:** `<release>-view` aggregates the built-in view role, but the chart also set `rules: []`; Helm 4's server-side apply refused the upgrade ("conflict with clusterrole-aggregation-controller: .rules"). The chart no longer sets that field.

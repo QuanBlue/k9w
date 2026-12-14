@@ -76,7 +76,7 @@ type checker struct {
 func (c checker) collect(ctx context.Context, s Settings) (found []Finding, failed map[string]string) {
 	failed = map[string]string{}
 	add := func(kind, ns, name, detail string) {
-		if s.Rules[kind].matches(ns) {
+		if r := s.Rules[kind]; r.Enabled && r.matches(ns) {
 			found = append(found, Finding{Kind: kind, Namespace: ns, Name: name, Detail: clipRunes(detail, 200)})
 		}
 	}

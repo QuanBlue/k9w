@@ -14,7 +14,9 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
 
   return (
     <section class="set-group" aria-label="Rules">
-      <h3 class="set-group-title">RULES ({v().open} OPEN)</h3>
+      <h3 class="set-group-title">
+        RULES ({KINDS.filter((k) => s().rules[k]?.enabled).length} ON · {v().open} {v().open === 1 ? "ALERT" : "ALERTS"} OPEN)
+      </h3>
       <For each={KINDS}>
         {(k) => {
           const info = KIND_INFO[k];

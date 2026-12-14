@@ -132,7 +132,7 @@ alerts:
   enabled: false           # primary default switch (console wins) + primary pod/node RBAC and Telegram egress
   telegram:
     existingSecrets: ""    # existing Secret keyed by cluster id; excludes inline tokens
-    clusters: {}           # {<clusterId>: {token | existingSecret+secretKey, chatId}}; wins over console and legacy keys
+    clusters: {}           # {<clusterId>: {token | existingSecret+secretKey, chatId?, name?}}; wins over console and legacy keys
     pollTimeout: 30s       # 1s to 50s
     # Deprecated legacy Telegram keys (prefer clusters.<id> / existingSecrets):
     token: ""              # legacy shorthand for tokens.default
@@ -143,7 +143,7 @@ alerts:
   # Mattermost-compatible (API v4) chat servers / bot gateways (deprecated alias: alerts.mattermost).
   mattermostCompatible:
     existingSecrets: ""    # existing Secret keyed by cluster id; excludes inline tokens
-    clusters: {}           # {<clusterId>: {apiUrl, wsUrl?, channelId?, delivery?, token | existingSecret+secretKey}}
+    clusters: {}           # {<clusterId>: {apiUrl, wsUrl?, channelId?, delivery?, name?, token | existingSecret+secretKey}}
     requestsPerMinute: 60  # 1 to 600 REST req/min per bot token
     burst: 10              # 1 to 100 REST burst per bot token
     postsPerMinute: 20     # 1 to 300 new posts/min per bot token

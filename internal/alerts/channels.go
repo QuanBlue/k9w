@@ -102,12 +102,13 @@ type ChannelsInput struct {
 // ChannelView is the public/admin representation of one cluster alert channel.
 // It never contains plaintext tokens or link codes.
 type ChannelView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name,omitempty"`
-	Type     string `json:"type"`
-	Enabled  bool   `json:"enabled"`
-	Source   string `json:"source,omitempty"`
-	Storable bool   `json:"storable"`
+	ID         string `json:"id"`
+	Name       string `json:"name,omitempty"`
+	NameSource string `json:"nameSource,omitempty"`
+	Type       string `json:"type"`
+	Enabled    bool   `json:"enabled"`
+	Source     string `json:"source,omitempty"`
+	Storable   bool   `json:"storable"`
 
 	// Telegram fields:
 	TokenSet     bool   `json:"tokenSet,omitempty"`
@@ -154,6 +155,7 @@ type ChannelSummary struct {
 // and tokens opened for runtime use (never serialized).
 type resolvedChannel struct {
 	rec           ChannelRecord
+	nameSrc       string
 	tok           string
 	tokSrc        string
 	tokErr        error
@@ -316,7 +318,7 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 			return nil, false, err
 		}
 		_, tgFileTokOK, _ := s.readFileToken(cluster)
-		_, tgFileLinkOK := s.tgFileCluster(cluster)
+		tgFileLinkOK := s.tgLinkFromFile(cluster)
 		mmTokRec, err := decode[tokenRecord](data, clusterKey(cluster, keyMMToken))
 		if err != nil {
 			return nil, false, err
@@ -326,7 +328,7 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 			return nil, false, err
 		}
 		mmFileTokOK := s.mmTokenFromFile(cluster)
-		_, _, mmFileCfgOK := s.mmFileCluster(cluster)
+		mmFileCfgOK := s.mmConfigFromFile(cluster)
 		hasMM := mmFileTokOK || mmFileCfgOK || len(mmTokRec.Sealed) > 0 ||
 			mmCfg.APIURL != "" || mmCfg.ChannelID != "" || !mmCfg.LinkedAt.IsZero() ||
 			st.Delivery == ChannelMattermost || st.Delivery == ChannelBoth
@@ -426,28 +428,34 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 		}
 		if isPrimary {
 			if fc, ok := s.tgFileCluster(cluster); ok {
-				out.fileManagedTG = true
-				out.linkSrc = SourceFile
-				if fc.valid {
-					title, _ := s.cachedTGChatTitle(fc.chatID)
-					if title == "" {
-						title = strconv.FormatInt(fc.chatID, 10)
-					}
-					out.link = Link{
-						ChatID:      fc.chatID,
-						Title:       title,
-						CodeHash:    storedLink.CodeHash,
-						CodeExpires: storedLink.CodeExpires,
-						Tries:       storedLink.Tries,
-					}
-				} else {
-					out.link = Link{
-						CodeHash:    storedLink.CodeHash,
-						CodeExpires: storedLink.CodeExpires,
-						Tries:       storedLink.Tries,
-					}
+				if fc.name != "" {
+					out.rec.Name = fc.name
+					out.nameSrc = SourceFile
 				}
-				return out
+				if fc.hasChatID {
+					out.fileManagedTG = true
+					out.linkSrc = SourceFile
+					if fc.valid {
+						title, _ := s.cachedTGChatTitle(fc.chatID)
+						if title == "" {
+							title = strconv.FormatInt(fc.chatID, 10)
+						}
+						out.link = Link{
+							ChatID:      fc.chatID,
+							Title:       title,
+							CodeHash:    storedLink.CodeHash,
+							CodeExpires: storedLink.CodeExpires,
+							Tries:       storedLink.Tries,
+						}
+					} else {
+						out.link = Link{
+							CodeHash:    storedLink.CodeHash,
+							CodeExpires: storedLink.CodeExpires,
+							Tries:       storedLink.Tries,
+						}
+					}
+					return out
+				}
 			}
 		}
 		if storedLink.ChatID != 0 {
@@ -475,35 +483,41 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 		}
 		if isPrimary {
 			if fc, gen, ok := s.mmFileCluster(cluster); ok {
-				out.fileManagedMM = true
-				out.mmCfgSrc = SourceFile
-				if !fc.valid {
-					out.mmChanSrc = SourceFile
-					out.mmCfgErr = fc.err
-				} else {
-					cfg := mmConfig{
-						APIURL:    fc.apiURL,
-						WSURL:     fc.wsURL,
-						ChannelID: fc.channelID,
-						Gen:       gen,
-					}
-					if fc.channelID != "" {
-						out.mmCfg = cfg
-						out.mmChanSrc = SourceFile
-					} else {
-						if storedCfg.ChannelID != "" {
-							cfg.ChannelID = storedCfg.ChannelID
-							cfg.ChannelName = storedCfg.ChannelName
-							cfg.LinkedAt = storedCfg.LinkedAt
-							cfg.LinkedBy = storedCfg.LinkedBy
-							cfg.Gen = gen + storedCfg.Gen
-							out.mmChanSrc = SourceWeb
-						}
-						out.mmCfg = cfg
-					}
+				if fc.name != "" {
+					out.rec.Name = fc.name
+					out.nameSrc = SourceFile
 				}
-				out.storable = out.tokSrc != SourceFile && len(s.o.TokenKey) > 0
-				return out
+				if fc.hasConfig {
+					out.fileManagedMM = true
+					out.mmCfgSrc = SourceFile
+					if !fc.valid {
+						out.mmChanSrc = SourceFile
+						out.mmCfgErr = fc.err
+					} else {
+						cfg := mmConfig{
+							APIURL:    fc.apiURL,
+							WSURL:     fc.wsURL,
+							ChannelID: fc.channelID,
+							Gen:       gen,
+						}
+						if fc.channelID != "" {
+							out.mmCfg = cfg
+							out.mmChanSrc = SourceFile
+						} else {
+							if storedCfg.ChannelID != "" {
+								cfg.ChannelID = storedCfg.ChannelID
+								cfg.ChannelName = storedCfg.ChannelName
+								cfg.LinkedAt = storedCfg.LinkedAt
+								cfg.LinkedBy = storedCfg.LinkedBy
+								cfg.Gen = gen + storedCfg.Gen
+								out.mmChanSrc = SourceWeb
+							}
+							out.mmCfg = cfg
+						}
+					}
+					out.storable = out.tokSrc != SourceFile && len(s.o.TokenKey) > 0
+					return out
+				}
 			}
 		}
 		out.mmCfg = storedCfg
@@ -697,11 +711,12 @@ func setStoredJSON(data map[string][]byte, key string, v any) error {
 
 func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string, clusterEnabled bool, ch resolvedChannel) ChannelView {
 	cv := ChannelView{
-		ID:       ch.rec.ID,
-		Name:     ch.rec.Name,
-		Type:     ch.rec.Type,
-		Enabled:  ch.rec.Enabled,
-		Storable: ch.storable,
+		ID:         ch.rec.ID,
+		Name:       ch.rec.Name,
+		NameSource: ch.nameSrc,
+		Type:       ch.rec.Type,
+		Enabled:    ch.rec.Enabled,
+		Storable:   ch.storable,
 	}
 	switch ch.rec.Type {
 	case ChannelTelegram:
@@ -966,9 +981,19 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 				prev = ChannelRecord{ID: id, Type: p.in.Type}
 			}
 
+			fileName := s.channelFileName(cluster, id, p.in.Type)
+			inName := strings.TrimSpace(p.in.Name)
+			recName := clipRunes(inName, 64)
+			if fileName != "" {
+				if inName != "" && inName != fileName {
+					return nil, ErrConfigFromFile
+				}
+				recName = prev.Name
+			}
+
 			rec := ChannelRecord{
 				ID:      id,
-				Name:    clipRunes(strings.TrimSpace(p.in.Name), 64),
+				Name:    recName,
 				Type:    p.in.Type,
 				Enabled: p.in.Enabled,
 			}
@@ -1506,7 +1531,7 @@ func (s *Service) TestMattermostFor(ctx context.Context, cluster, alertChannelID
 	useSaved := apiIn == ""
 
 	if alertChannelID == ChannelMattermost {
-		if fc, _, ok := s.mmFileCluster(cluster); ok {
+		if fc, _, ok := s.mmFileCluster(cluster); ok && fc.hasConfig {
 			if !fc.valid {
 				return MMTestResult{}, invalidf("%s", fc.err)
 			}

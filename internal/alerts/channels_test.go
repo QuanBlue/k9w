@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -1380,5 +1381,222 @@ func TestSetChannelsTelegramManualChatID(t *testing.T) {
 	if len(vf2.Channels) != 2 || vf2.Channels[0].LinkSource != SourceFile || vf2.Channels[0].ChatID != "-100555666777" ||
 		vf2.Channels[1].LinkSource != SourceWeb || vf2.Channels[1].ChatID != "-100444555666" {
 		t.Fatalf("unexpected channels after file+extra save: %+v", vf2.Channels)
+	}
+}
+
+func TestDeploymentFileChannelName(t *testing.T) {
+	ctx := t.Context()
+	cfgPath := filepath.Join(t.TempDir(), "alerts-config.json")
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{
+					"name":   "  Prod Telegram  ",
+					"chatId": int64(-100555666777),
+				},
+			},
+		},
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{
+					"name":      "  Prod Mattermost  ",
+					"apiUrl":    "https://chat.example.com",
+					"channelId": testMMChanID,
+				},
+			},
+		},
+	})
+
+	mmTokDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mmTokDir, primaryID), []byte(testMMToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.ConfigFile = cfgPath
+		o.MMTokensDir = mmTokDir
+	})
+
+	// 1. Synthesized primary channels pick up trimmed deployment names with NameSource=SourceFile.
+	v, err := e.s.View(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("View: %v", err)
+	}
+	if len(v.Channels) != 2 {
+		t.Fatalf("expected 2 channels, got %+v", v.Channels)
+	}
+	if v.Channels[0].ID != ChannelTelegram || v.Channels[0].Name != "Prod Telegram" || v.Channels[0].NameSource != SourceFile {
+		t.Fatalf("unexpected TG channel view: %+v", v.Channels[0])
+	}
+	if v.Channels[1].ID != ChannelMattermost || v.Channels[1].Name != "Prod Mattermost" || v.Channels[1].NameSource != SourceFile {
+		t.Fatalf("unexpected MM channel view: %+v", v.Channels[1])
+	}
+	sum, err := e.s.List(ctx, []ClusterInfo{{ID: primaryID, Primary: true}})
+	if err != nil || len(sum) == 0 || len(sum[0].Channels) != 2 ||
+		sum[0].Channels[0].Name != "Prod Telegram" || sum[0].Channels[1].Name != "Prod Mattermost" {
+		t.Fatalf("unexpected List channels: %+v err=%v", sum, err)
+	}
+
+	// 2. Console rename is refused with ErrConfigFromFile for both TG and MM.
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Name: "Renamed TG", Type: ChannelTelegram, Enabled: true},
+			{ID: ChannelMattermost, Type: ChannelMattermost, Enabled: true},
+		},
+	}, "alice"); !errors.Is(err, ErrConfigFromFile) {
+		t.Fatalf("TG console rename: got %v, want ErrConfigFromFile", err)
+	}
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Type: ChannelTelegram, Enabled: true},
+			{ID: ChannelMattermost, Name: "Renamed MM", Type: ChannelMattermost, Enabled: true},
+		},
+	}, "alice"); !errors.Is(err, ErrConfigFromFile) {
+		t.Fatalf("MM console rename: got %v, want ErrConfigFromFile", err)
+	}
+
+	// 3. Omitting name or sending the matching deployment name succeeds (e.g., toggling Enabled + adding an extra channel).
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Type: ChannelTelegram, Enabled: false},
+			{ID: ChannelMattermost, Name: "Prod Mattermost", Type: ChannelMattermost, Enabled: true},
+			{ID: "tg-extra", Name: "Console TG", Type: ChannelTelegram, Enabled: true, Token: testToken2},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("SetChannels with omitted/matching deployment name: %v", err)
+	}
+	v2, _ := e.s.View(ctx, primaryID)
+	if len(v2.Channels) != 3 ||
+		v2.Channels[0].Name != "Prod Telegram" || v2.Channels[0].NameSource != SourceFile || v2.Channels[0].Enabled ||
+		v2.Channels[1].Name != "Prod Mattermost" || v2.Channels[1].NameSource != SourceFile ||
+		v2.Channels[2].Name != "Console TG" || v2.Channels[2].NameSource != "" {
+		t.Fatalf("unexpected channels after save: %+v", v2.Channels)
+	}
+
+	// 4. Removing name from deployment config restores the stored fallback name and clears NameSource.
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"chatId": int64(-100555666777)},
+			},
+		},
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"apiUrl": "https://chat.example.com", "channelId": testMMChanID},
+			},
+		},
+	})
+	v3, _ := e.s.View(ctx, primaryID)
+	if v3.Channels[0].Name != "Telegram" || v3.Channels[0].NameSource != "" ||
+		v3.Channels[1].Name != "Mattermost-compatible" || v3.Channels[1].NameSource != "" {
+		t.Fatalf("expected fallback names after removing file name, got %+v", v3.Channels)
+	}
+	// Console rename succeeds once deployment name is gone, then deployment name wins again when restored.
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Name: "Stored TG", Type: ChannelTelegram, Enabled: true},
+			{ID: ChannelMattermost, Name: "Stored MM", Type: ChannelMattermost, Enabled: true},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("console rename without file name: %v", err)
+	}
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": "Override TG", "chatId": int64(-100555666777)},
+			},
+		},
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": "Override MM", "apiUrl": "https://chat.example.com", "channelId": testMMChanID},
+			},
+		},
+	})
+	v4, _ := e.s.View(ctx, primaryID)
+	if v4.Channels[0].Name != "Override TG" || v4.Channels[0].NameSource != SourceFile ||
+		v4.Channels[1].Name != "Override MM" || v4.Channels[1].NameSource != SourceFile {
+		t.Fatalf("deployment name did not win over stored name: %+v", v4.Channels)
+	}
+
+	// 5. Token-from-file + name-only config (no chatId / no apiUrl) applies name without locking link/apiUrl.
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": "Token-Only TG"},
+			},
+		},
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": "Token-Only MM"},
+			},
+		},
+	})
+	v5, _ := e.s.View(ctx, primaryID)
+	if v5.Channels[0].Name != "Token-Only TG" || v5.Channels[0].NameSource != SourceFile || v5.Channels[0].LinkSource == SourceFile {
+		t.Fatalf("unexpected token+name TG view: %+v", v5.Channels[0])
+	}
+	if v5.Channels[1].Name != "Token-Only MM" || v5.Channels[1].NameSource != SourceFile || v5.Channels[1].ConfigSource == SourceFile {
+		t.Fatalf("unexpected token+name MM view: %+v", v5.Channels[1])
+	}
+	// Manual TG chatId and MM apiUrl remain editable in console when only name+token are from file.
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
+		Channels: []ChannelInput{
+			{ID: ChannelTelegram, Type: ChannelTelegram, Enabled: true, ChatID: strPtr("-100999888777")},
+			{ID: ChannelMattermost, Type: ChannelMattermost, Enabled: true, APIURL: "https://console.example.com"},
+		},
+	}, "alice"); err != nil {
+		t.Fatalf("console chatId/apiUrl with file name+token: %v", err)
+	}
+	v6, _ := e.s.View(ctx, primaryID)
+	if v6.Channels[0].Name != "Token-Only TG" || v6.Channels[0].LinkSource != SourceWeb || v6.Channels[0].ChatID != "-100999888777" ||
+		v6.Channels[1].Name != "Token-Only MM" || v6.Channels[1].ConfigSource != SourceWeb || v6.Channels[1].APIURL != "https://console.example.com" {
+		t.Fatalf("unexpected view after console link/apiUrl with file name: %+v", v6.Channels)
+	}
+
+	// 6. Invalid names (>64 chars or control chars) are ignored without breaking chatId/apiUrl.
+	writeAlertsConfigFile(t, cfgPath, map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": "bad\nname", "chatId": int64(-100555666777)},
+			},
+		},
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": strings.Repeat("x", 65), "apiUrl": "https://chat.example.com"},
+			},
+		},
+	})
+	v7, _ := e.s.View(ctx, primaryID)
+	if v7.Channels[0].NameSource != "" || v7.Channels[0].LinkSource != SourceFile || v7.Channels[0].ChatID != "-100555666777" ||
+		v7.Channels[1].NameSource != "" || v7.Channels[1].ConfigSource != SourceFile || v7.Channels[1].APIURL != "https://chat.example.com" {
+		t.Fatalf("invalid file names broke valid targets: %+v", v7.Channels)
+	}
+
+	// 7. Name alone (no file token, no chatId, no apiUrl) does not synthesize a channel.
+	cfgNameOnly := filepath.Join(t.TempDir(), "alerts-name-only.json")
+	writeAlertsConfigFile(t, cfgNameOnly, map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": "Orphan TG"},
+			},
+		},
+		"mattermost": map[string]any{
+			"clusters": map[string]any{
+				primaryID: map[string]any{"name": "Orphan MM"},
+			},
+		},
+	})
+	eOrphan := newEnv(t, func(o *Options) {
+		o.TokenKey = mmTestKey()
+		o.TokenFile = ""
+		o.ConfigFile = cfgNameOnly
+	})
+	vOrphan, err := eOrphan.s.View(ctx, primaryID)
+	if err != nil {
+		t.Fatalf("View orphan: %v", err)
+	}
+	if len(vOrphan.Channels) != 0 {
+		t.Fatalf("name alone synthesized channels: %+v", vOrphan.Channels)
 	}
 }

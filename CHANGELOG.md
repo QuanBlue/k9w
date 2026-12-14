@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Helm display name for alert channels (`alerts.telegram.clusters.<id>.name`, `alerts.mattermostCompatible.clusters.<id>.name`):** deployments can set an optional display name (trimmed, max 64 characters, no control characters; also accepted under the deprecated `alerts.mattermost` alias) for per-cluster Telegram and Mattermost-compatible alert channels instead of the default `"Telegram"` / `"Mattermost-compatible"` labels. Deployment names win over console names (`nameSource: "file"`), show as read-only with the `deployment` badge in **Admin > Clusters > Edit > Alerts > Channels**, and refuse console renames (`409 config_from_file`).
+
 ## [0.7.0] - 2026-12-13
 
 ### Added

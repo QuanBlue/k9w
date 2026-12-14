@@ -124,11 +124,15 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 │  Configured from deployment (read-only in Admin > Clusters):
 {{- range $id := (keys $mmClusters | sortAlpha) }}
 {{- $c := index $mmClusters $id }}
+{{- if $c.apiUrl }}
 {{- $ws := $c.wsUrl }}
 {{- if not $ws }}
 {{- $ws = printf "wss://%s/api/v4/websocket (derived)" ($c.apiUrl | trimPrefix "https://" | trimSuffix "/" | trimSuffix "/api/v4") }}
 {{- end }}
-│    • {{ $id }}: API {{ $c.apiUrl }} | WS {{ $ws }} | channel {{ $c.channelId | default "direct messages only" }}{{ if $c.delivery }} | delivery {{ $c.delivery }}{{ end }}
+│    • {{ $id }}: API {{ $c.apiUrl }} | WS {{ $ws }} | channel {{ $c.channelId | default "direct messages only" }}{{ if $c.delivery }} | delivery {{ $c.delivery }}{{ end }}{{ if $c.name }} | name {{ $c.name }}{{ end }}
+{{- else if $c.name }}
+│    • {{ $id }}: name {{ $c.name }} (API URL in Admin > Clusters)
+{{- end }}
 {{- end }}
 {{- end }}
 │

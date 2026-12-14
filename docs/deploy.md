@@ -172,11 +172,11 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `metrics.clusters` / `secrets` / `existingSecrets` | `{}` / `{}` / `""` | Declarative per-cluster Prometheus-compatible metrics sources (`--metrics-config`) for Right-sizing and AI; see [Metrics (Prometheus)](#metrics-prometheus) and [Right-sizing](#right-sizing) |
 | `volumeStats.enabled` / `port` / `interval` / `insecureSkipTLSVerify` / `caConfigMap` | `false` / `10250` / `60s` / `false` / `""` | PVC/PV `USED` and `%USED` from kubelet `/stats/summary` via a dedicated minimal ServiceAccount; see [Volume statistics](#volume-statistics) |
 | `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and [Mattermost-compatible alerts](#mattermost-compatible-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`), which overrides it until it is set back to this value; remote clusters default to off |
-| `alerts.telegram.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): each entry sets `token` (moved to `<fullname>-alerts-tokens`), per-cluster `existingSecret` (+ optional `secretKey`, default `token`), and/or optional declarative group `chatId` (negative int64; rendered into `<fullname>-alerts-config`, wins over `/link`). Wins over legacy Telegram keys for the same cluster |
+| `alerts.telegram.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): each entry sets `token` (moved to `<fullname>-alerts-tokens`), per-cluster `existingSecret` (+ optional `secretKey`, default `token`), and/or optional declarative group `chatId` (negative int64; rendered into `<fullname>-alerts-config`, wins over `/link`), plus optional display `name` (trimmed, max 64 chars, no control chars; rendered into `<fullname>-alerts-config`, wins over console name; cannot be set alone). Wins over legacy Telegram keys for the same cluster |
 | `alerts.telegram.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Telegram bot tokens, mounted at `/etc/k9w/alerts/tokens/` (`--alerts-telegram-tokens-dir`). Excludes inline `clusters.<id>.token` (and legacy `token`/`tokens`) |
 | `alerts.telegram.pollTimeout` | `30s` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
 | `alerts.telegram.token` / `tokens` / `existingSecret` / `tokenKey` / `existingTokensSecret` | `""` / `{}` / `""` / `token` / `""` | Legacy Telegram token keys (deprecated; still supported for upgrades; migrate to `alerts.telegram.clusters.<id>` and `alerts.telegram.existingSecrets`) |
-| `alerts.mattermostCompatible.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): `apiUrl` (`https://…`), optional `wsUrl` (`wss://…`; empty derives from `apiUrl`), optional `channelId` (26 chars; empty = DM-only mode or link via code), optional `delivery` (`""`, `telegram`, `mattermost`, `both`; empty sends to every configured channel), plus `token` (moved to `<fullname>-alerts-mm-tokens`) or per-cluster `existingSecret` (+ optional `secretKey`). Non-secret fields go into ConfigMap `<fullname>-alerts-config` (`--alerts-config`, read-only in Admin > Clusters). Deprecated alias `alerts.mattermost.*` still works for upgrades (cannot be combined with `alerts.mattermostCompatible.*`) |
+| `alerts.mattermostCompatible.clusters` | `{}` | Map keyed by cluster id (`default` for primary cluster, or remote cluster id): `apiUrl` (`https://…`), optional `wsUrl` (`wss://…`; empty derives from `apiUrl`), optional `channelId` (26 chars; empty = DM-only mode or link via code), optional `delivery` (`""`, `telegram`, `mattermost`, `both`; empty sends to every configured channel), optional display `name` (trimmed, max 64 chars, no control chars; wins over console name), plus `token` (moved to `<fullname>-alerts-mm-tokens`) or per-cluster `existingSecret` (+ optional `secretKey`). Non-secret fields go into ConfigMap `<fullname>-alerts-config` (`--alerts-config`, read-only in Admin > Clusters). Deprecated alias `alerts.mattermost.*` still works for upgrades (cannot be combined with `alerts.mattermostCompatible.*`) |
 | `alerts.mattermostCompatible.existingSecrets` | `""` | Existing Secret in the release namespace whose keys are cluster ids holding Mattermost-compatible bot tokens, mounted at `/etc/k9w/alerts/mm-tokens/` (`--alerts-mattermost-tokens-dir`). Excludes inline `clusters.<id>.token` |
 | `alerts.mattermostCompatible.requestsPerMinute` / `burst` / `postsPerMinute` | `60` / `10` / `20` | Per-bot-token REST request rate (`1`–`600`), burst (`1`–`100`), and new-post rate (`1`–`300`) limits for Mattermost-compatible servers/gateways |
 | `alerts.mattermostCompatible.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
@@ -697,6 +697,7 @@ network, and everyone in the group reads it.
        clusters:
          default:
            token: ""                     # moved to <fullname>-alerts-tokens
+           # name: "Ops Telegram"        # optional display name (max 64 chars; wins over console)
            # chatId: -1001234567890      # optional declarative group chat ID (wins over /link)
            # existingSecret: ""          # optional per-cluster Secret (excludes token)
            # secretKey: token
@@ -868,6 +869,7 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
        # existingSecrets: k9w-mm-tokens    # optional shared Secret (keys = cluster ids; excludes inline token)
        clusters:
          default:
+           # name: "Ops Mattermost"                # optional display name (max 64 chars; wins over console)
            apiUrl: https://bot-gateway.example.com
            wsUrl: wss://chat.example.com/api/v4/websocket
            channelId: chan000000000000000alerts0   # optional; empty = DM-only or link via @bot link <code>
@@ -896,12 +898,13 @@ to reach k9w from the chat server. Read [security.md](security.md#mattermost-com
    {
      "telegram": {
        "clusters": {
-         "default": { "chatId": -1001234567890 }
+         "default": { "name": "Ops Telegram", "chatId": -1001234567890 }
        }
      },
      "mattermost": {
        "clusters": {
          "default": {
+           "name": "Ops Mattermost",
            "apiUrl": "https://bot-gateway.example.com",
            "wsUrl": "wss://chat.example.com/api/v4/websocket",
            "channelId": "chan000000000000000alerts0"

@@ -630,7 +630,7 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 	tokIn := strings.TrimSpace(in.Token)
 	useSaved := apiIn == ""
 
-	if fc, _, ok := s.mmFileCluster(cluster); ok {
+	if fc, _, ok := s.mmFileCluster(cluster); ok && fc.hasConfig {
 		if !fc.valid {
 			return MMTestResult{}, invalidf("%s", fc.err)
 		}

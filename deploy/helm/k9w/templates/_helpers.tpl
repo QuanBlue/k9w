@@ -471,6 +471,19 @@ JSON: valueTokens, clusterSecrets, existingSecrets, legacyPrimarySecret, legacyU
 {{- $exSec := ternary "" (toString $c.existingSecret | trim) (kindIs "invalid" $c.existingSecret) -}}
 {{- $secKey := ternary "" (toString $c.secretKey | trim) (kindIs "invalid" $c.secretKey) -}}
 {{- $hasChatId := and (hasKey $c "chatId") (not (kindIs "invalid" $c.chatId)) -}}
+{{- $name := "" -}}
+{{- if and (hasKey $c "name") (not (kindIs "invalid" $c.name)) -}}
+{{- if not (kindIs "string" $c.name) -}}
+{{- fail (printf "alerts.telegram.clusters.%s.name must be a string" $k) -}}
+{{- end -}}
+{{- if regexMatch "[\\x00-\\x1f\\x7f-\\x9f]" $c.name -}}
+{{- fail (printf "alerts.telegram.clusters.%s.name must not contain control characters" $k) -}}
+{{- end -}}
+{{- $name = trim $c.name -}}
+{{- if gt (len (splitList "" $name)) 64 -}}
+{{- fail (printf "alerts.telegram.clusters.%s.name must be at most 64 characters" $k) -}}
+{{- end -}}
+{{- end -}}
 {{- if and (ne $rawTok "") (not $tok) -}}
 {{- fail (printf "alerts.telegram.clusters.%s.token is empty" $k) -}}
 {{- end -}}
@@ -480,6 +493,7 @@ JSON: valueTokens, clusterSecrets, existingSecrets, legacyPrimarySecret, legacyU
 {{- if and $secKey (not $exSec) -}}
 {{- fail (printf "alerts.telegram.clusters.%s.secretKey requires existingSecret" $k) -}}
 {{- end -}}
+{{- $entry := dict -}}
 {{- if $hasChatId -}}
 {{- if not (or (kindIs "int" $c.chatId) (kindIs "int64" $c.chatId) (kindIs "float64" $c.chatId)) -}}
 {{- fail (printf "alerts.telegram.clusters.%s.chatId must be a negative integer" $k) -}}
@@ -488,10 +502,16 @@ JSON: valueTokens, clusterSecrets, existingSecrets, legacyPrimarySecret, legacyU
 {{- if or (ne (float64 $chatId) (float64 $c.chatId)) (ge $chatId (int64 0)) -}}
 {{- fail (printf "alerts.telegram.clusters.%s.chatId must be a negative group chat ID (e.g. -1001234567890)" $k) -}}
 {{- end -}}
-{{- $_ := set $configClusters $k (dict "chatId" $chatId) -}}
+{{- $_ := set $entry "chatId" $chatId -}}
 {{- end -}}
 {{- if and (not $tok) (not $exSec) (not $hasChatId) -}}
 {{- fail (printf "alerts.telegram.clusters.%s: set token, existingSecret or chatId" $k) -}}
+{{- end -}}
+{{- if $name -}}
+{{- $_ := set $entry "name" $name -}}
+{{- end -}}
+{{- if not (empty $entry) -}}
+{{- $_ := set $configClusters $k $entry -}}
 {{- end -}}
 {{- if or $tok $exSec -}}
 {{- $_ := set $newKeys $k true -}}
@@ -598,6 +618,19 @@ postsPerMinute, editInterval, suspendDuration, tuned, legacyUsed.
 {{- $ws := ternary "" (toString $c.wsUrl | trim) (kindIs "invalid" $c.wsUrl) -}}
 {{- $chan := ternary "" (toString $c.channelId | trim) (kindIs "invalid" $c.channelId) -}}
 {{- $del := ternary "" (toString $c.delivery | trim) (kindIs "invalid" $c.delivery) -}}
+{{- $name := "" -}}
+{{- if and (hasKey $c "name") (not (kindIs "invalid" $c.name)) -}}
+{{- if not (kindIs "string" $c.name) -}}
+{{- fail (printf "%s.clusters.%s.name must be a string" $keyPrefix $k) -}}
+{{- end -}}
+{{- if regexMatch "[\\x00-\\x1f\\x7f-\\x9f]" $c.name -}}
+{{- fail (printf "%s.clusters.%s.name must not contain control characters" $keyPrefix $k) -}}
+{{- end -}}
+{{- $name = trim $c.name -}}
+{{- if gt (len (splitList "" $name)) 64 -}}
+{{- fail (printf "%s.clusters.%s.name must be at most 64 characters" $keyPrefix $k) -}}
+{{- end -}}
+{{- end -}}
 {{- $rawTok := ternary "" (toString $c.token) (kindIs "invalid" $c.token) -}}
 {{- $tok := trim $rawTok -}}
 {{- $exSec := ternary "" (toString $c.existingSecret | trim) (kindIs "invalid" $c.existingSecret) -}}
@@ -641,7 +674,10 @@ postsPerMinute, editInterval, suspendDuration, tuned, legacyUsed.
 {{- if $ws -}}{{- $_ := set $entry "wsUrl" $ws -}}{{- end -}}
 {{- if $chan -}}{{- $_ := set $entry "channelId" $chan -}}{{- end -}}
 {{- if $del -}}{{- $_ := set $entry "delivery" $del -}}{{- end -}}
+{{- if $name -}}{{- $_ := set $entry "name" $name -}}{{- end -}}
 {{- $_ := set $configClusters $k $entry -}}
+{{- else if $name -}}
+{{- $_ := set $configClusters $k (dict "name" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- if and (not (empty $valueTokens)) (ne $exSecs "") -}}
@@ -689,8 +725,8 @@ JSON: enabled, to, ports, legacyUsed.
 
 {{/*
 Unified non-secret deployment alerts config rendered into ConfigMap <fullname>-alerts-config
-(--alerts-config / K9W_ALERTS_CONFIG). Holds only Telegram group chatIds and Mattermost-compatible
-URLs / optional channelId / optional delivery — never bot tokens.
+(--alerts-config / K9W_ALERTS_CONFIG). Holds only Telegram group chatIds / optional names and
+Mattermost-compatible URLs / optional channelId / delivery / names — never bot tokens.
 */}}
 {{- define "k9w.alertsConfig" -}}
 {{- $tgPlan := include "k9w.alertsTGPlan" . | fromJson -}}

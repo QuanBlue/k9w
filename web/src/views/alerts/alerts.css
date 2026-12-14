@@ -398,6 +398,9 @@
 .al-ch-name {
   width: 22ch;
 }
+.al-chan .set-input:disabled {
+  text-decoration: none;
+}
 .al-ch-type {
   width: 28ch;
 }

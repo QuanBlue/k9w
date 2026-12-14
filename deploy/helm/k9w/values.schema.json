@@ -543,6 +543,7 @@
                 "properties": {
                   "token": {"description": "Inline bot token; moved into Secret <fullname>-alerts-tokens.", "type": "string"},
                   "chatId": {"description": "Optional declarative Telegram group chat ID (negative integer, e.g. -1001234567890); wins over console /link.", "type": "integer", "maximum": -1},
+                  "name": {"description": "Optional display name for this alert channel (trimmed, max 64 characters, no control characters); wins over the console name.", "type": "string", "maxLength": 64, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"},
                   "existingSecret": {"description": "Optional per-cluster existing Secret in the release namespace.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
                   "secretKey": {"description": "Key in existingSecret holding the bot token (default: token).", "type": "string", "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]*$"}
                 }
@@ -579,6 +580,7 @@
                   "wsUrl": {"description": "Optional WebSocket URL (wss://…); empty derives it from apiUrl (most deployments only need apiUrl).", "type": "string", "maxLength": 512, "pattern": "^(wss://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?)?$"},
                   "channelId": {"description": "Optional 26-character lowercase alphanumeric Mattermost-compatible channel ID; empty runs in direct-message-only mode (or link via code).", "type": "string", "pattern": "^([a-z0-9]{26})?$"},
                   "delivery": {"description": "Optional delivery restriction when saved settings never set delivery; empty sends alerts to every configured channel (telegram, mattermost, or both).", "type": "string", "enum": ["", "telegram", "mattermost", "both"]},
+                  "name": {"description": "Optional display name for this alert channel (trimmed, max 64 characters, no control characters); wins over the console name.", "type": "string", "maxLength": 64, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"},
                   "token": {"description": "Inline bot token; moved into Secret <fullname>-alerts-mm-tokens (never in the ConfigMap).", "type": "string"},
                   "existingSecret": {"description": "Optional per-cluster existing Secret in the release namespace.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
                   "secretKey": {"description": "Key in existingSecret holding the bot token (default: token).", "type": "string", "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]*$"}
@@ -610,6 +612,7 @@
                   "wsUrl": {"description": "Optional WebSocket URL (wss://…); empty derives it from apiUrl (most deployments only need apiUrl).", "type": "string", "maxLength": 512, "pattern": "^(wss://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.?|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#]*)?)?$"},
                   "channelId": {"description": "Optional 26-character lowercase alphanumeric Mattermost-compatible channel ID; empty runs in direct-message-only mode (or link via code).", "type": "string", "pattern": "^([a-z0-9]{26})?$"},
                   "delivery": {"description": "Optional delivery restriction when saved settings never set delivery; empty sends alerts to every configured channel (telegram, mattermost, or both).", "type": "string", "enum": ["", "telegram", "mattermost", "both"]},
+                  "name": {"description": "Optional display name for this alert channel (trimmed, max 64 characters, no control characters); wins over the console name.", "type": "string", "maxLength": 64, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"},
                   "token": {"description": "Inline bot token; moved into Secret <fullname>-alerts-mm-tokens (never in the ConfigMap).", "type": "string"},
                   "existingSecret": {"description": "Optional per-cluster existing Secret in the release namespace.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
                   "secretKey": {"description": "Key in existingSecret holding the bot token (default: token).", "type": "string", "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]*$"}

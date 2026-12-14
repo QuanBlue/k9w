@@ -812,4 +812,49 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(one(r2.root, "id", "al-ch-tg-chat-tg-ro").props.disabled).toBe(true);
   });
+
+  it("renders deployment-sourced channel names as disabled with a deployment badge and omits name on Save", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [
+        defaultTGChannel({ id: "telegram", name: "Helm Ops TG", nameSource: "file", linkSource: "file", chatId: "-100555666777" }),
+        defaultMMChannel({ id: "mattermost", name: "Helm Ops MM", nameSource: "file", configSource: "file", channelSource: "file" }),
+        defaultTGChannel({ id: "tg-web", name: "Console TG" }),
+      ],
+    });
+    const { root } = mountDialog();
+    await tick();
+
+    const rowTg = one(root, "id", "al-row-channel:telegram");
+    const rowMm = one(root, "id", "al-row-channel:mattermost");
+    const rowWeb = one(root, "id", "al-row-channel:tg-web");
+
+    // Deployment-named Telegram & Mattermost channels: Name input is disabled with value and deployment badge in label.
+    const tgName = one(rowTg, "id", "al-ch-name-telegram");
+    expect(tgName.props.disabled).toBe(true);
+    expect(tgName.props.value).toBe("Helm Ops TG");
+    expect(plain(byProp(rowTg, "class", "al-ch-fld-label")[0]!)).toContain("deployment");
+
+    const mmName = one(rowMm, "id", "al-ch-name-mattermost");
+    expect(mmName.props.disabled).toBe(true);
+    expect(mmName.props.value).toBe("Helm Ops MM");
+    expect(plain(byProp(rowMm, "class", "al-ch-fld-label")[0]!)).toContain("deployment");
+
+    // Web-named channel: Name input stays editable and label has no deployment badge.
+    const webName = one(rowWeb, "id", "al-ch-name-tg-web");
+    expect(webName.props.disabled).toBe(false);
+    expect(webName.props.value).toBe("Console TG");
+    expect(plain(byProp(rowWeb, "class", "al-ch-fld-label")[0]!)).not.toContain("deployment");
+
+    // Toggling enabled on a deployment-named channel saves cleanly and omits name for file-named rows.
+    click(one(rowTg, "data-act", "toggle-channel"));
+    const saveBtn = findAll(one(root, "aria-label", "Save actions"), "button")[0]!;
+    click(saveBtn);
+    await tick();
+    expect(h.channelPuts).toHaveLength(1);
+    expect(h.channelPuts[0]![1][0]).toMatchObject({ id: "telegram", enabled: false });
+    expect(h.channelPuts[0]![1][0]).not.toHaveProperty("name");
+    expect(h.channelPuts[0]![1][1]).toMatchObject({ id: "mattermost", enabled: true });
+    expect(h.channelPuts[0]![1][1]).not.toHaveProperty("name");
+    expect(h.channelPuts[0]![1][2]).toMatchObject({ id: "tg-web", name: "Console TG", enabled: true });
+  });
 });

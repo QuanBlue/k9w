@@ -51,6 +51,7 @@ export type MattermostSource = "web" | "file" | "";
 export interface AlertChannelView {
   id: string;
   name?: string;
+  nameSource?: "file" | "web" | "";
   type: AlertChannelType;
   enabled: boolean;
   source?: MattermostSource;

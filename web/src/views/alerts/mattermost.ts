@@ -224,7 +224,7 @@ export function channelsDirty(drafts: readonly ChannelDraft[], saved: readonly A
     const d = drafts[i]!;
     const s = saved[i]!;
     if (d.id !== s.id || d.type !== s.type || d.enabled !== s.enabled) return true;
-    if (d.name.trim() !== (s.name ?? "").trim()) return true;
+    if (s.nameSource !== "file" && d.name.trim() !== (s.name ?? "").trim()) return true;
     if (d.clearToken || d.token.trim() !== "") return true;
     if (d.type === "telegram") {
       if (d.chatId.trim() !== (s.chatId ?? "").trim()) {
@@ -268,12 +268,13 @@ export function validateChannelDraft(d: ChannelDraft, existing?: AlertChannelVie
 }
 
 export function channelDraftToInput(d: ChannelDraft, existing?: AlertChannelView): AlertChannelInput {
+  const isNameFromFile = existing?.nameSource === "file";
   const isTgFileLink = d.type === "telegram" && existing?.linkSource === "file";
   const tgChatId = d.chatId.trim();
   const clearTgChatId = d.type === "telegram" && !isTgFileLink && tgChatId === "" && Boolean(existing?.chatId?.trim());
   return {
     ...(d.id ? { id: d.id } : {}),
-    ...(d.name.trim() ? { name: d.name.trim() } : {}),
+    ...(!isNameFromFile && d.name.trim() ? { name: d.name.trim() } : {}),
     type: d.type,
     enabled: d.enabled,
     ...(d.token.trim() ? { token: d.token.trim() } : {}),

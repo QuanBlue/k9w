@@ -11,6 +11,7 @@ change flags, chart values or the API.
 
 - **Status messages look the same at every level:** an info message ("user x deleted") is now a box with an ℹ icon inside the frame, like a warning or an error, instead of plain text in the status line.
 - **Dropdowns with explanations are as wide as their longest choice:** a long image name (with its registry) in the Debug dialog stays on one line; only the explanation under it wraps.
+- **Node debug tip:** the note above a node debug shell puts each step on its own line.
 
 ### Fixed
 

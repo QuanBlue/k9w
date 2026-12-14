@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuanBlue/k9w/internal/clusters"
 )
@@ -34,6 +36,7 @@ type tgFileSection struct {
 }
 
 type tgFileClusterDoc struct {
+	Name   string `json:"name,omitempty"`
 	ChatID *int64 `json:"chatId,omitempty"`
 }
 
@@ -42,6 +45,7 @@ type mmFileSection struct {
 }
 
 type mmFileClusterDoc struct {
+	Name      string `json:"name,omitempty"`
 	APIURL    string `json:"apiUrl,omitempty"`
 	WSURL     string `json:"wsUrl,omitempty"`
 	ChannelID string `json:"channelId,omitempty"`
@@ -49,13 +53,17 @@ type mmFileClusterDoc struct {
 }
 
 type tgFileCluster struct {
-	valid  bool
-	chatID int64
-	err    string
+	hasChatID bool
+	valid     bool
+	name      string
+	chatID    int64
+	err       string
 }
 
 type mmFileCluster struct {
+	hasConfig bool
 	valid     bool
+	name      string
 	apiURL    string
 	wsURL     string
 	channelID string
@@ -82,6 +90,25 @@ func readAlertsConfigBytes(path string) ([]byte, error) {
 		return nil, errors.New("config file exceeds 256 KiB")
 	}
 	return b, nil
+}
+
+func validateFileChannelName(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return "", invalidf("channel name must not contain control characters")
+		}
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(s) > 64 {
+		return "", invalidf("channel name must be at most 64 characters")
+	}
+	return s, nil
 }
 
 func validateMMFileDelivery(raw string) (string, error) {
@@ -157,16 +184,23 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 				continue
 			}
 			c := doc.Telegram.Clusters[id]
+			name, nerr := validateFileChannelName(c.Name)
+			if nerr != nil {
+				s.log.Warn("alerts: ignoring invalid Telegram channel name in alerts config file", "cluster", id, "err", trimMMInvalid(nerr))
+			}
 			if c.ChatID == nil {
+				if name != "" {
+					parsedTG[id] = tgFileCluster{name: name}
+				}
 				continue
 			}
 			if *c.ChatID >= 0 {
 				const msg = "Telegram chatId must be a negative group chat ID"
 				s.log.Warn("alerts: invalid Telegram alerts config entry; cluster treated as not linked", "cluster", id, "err", msg)
-				parsedTG[id] = tgFileCluster{valid: false, err: msg}
+				parsedTG[id] = tgFileCluster{hasChatID: true, valid: false, name: name, err: msg}
 				continue
 			}
-			parsedTG[id] = tgFileCluster{valid: true, chatID: *c.ChatID}
+			parsedTG[id] = tgFileCluster{hasChatID: true, valid: true, name: name, chatID: *c.ChatID}
 		}
 	}
 
@@ -184,6 +218,18 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 				continue
 			}
 			c := doc.Mattermost.Clusters[id]
+			name, nerr := validateFileChannelName(c.Name)
+			if nerr != nil {
+				s.log.Warn("alerts: ignoring invalid Mattermost-compatible channel name in alerts config file", "cluster", id, "err", trimMMInvalid(nerr))
+			}
+			hasTarget := strings.TrimSpace(c.APIURL) != "" || strings.TrimSpace(c.WSURL) != "" ||
+				strings.TrimSpace(c.ChannelID) != "" || strings.TrimSpace(c.Delivery) != ""
+			if !hasTarget {
+				if name != "" {
+					parsedMM[id] = mmFileCluster{name: name}
+				}
+				continue
+			}
 			apiURL, verr := validateMMAPIURL(c.APIURL)
 			var wsURL, chanID, delivery string
 			if verr == nil {
@@ -198,11 +244,13 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 			if verr != nil {
 				msg := trimMMInvalid(verr)
 				s.log.Warn("alerts: invalid Mattermost-compatible config entry; cluster treated as not configured", "cluster", id, "err", msg)
-				parsedMM[id] = mmFileCluster{valid: false, err: msg}
+				parsedMM[id] = mmFileCluster{hasConfig: true, valid: false, name: name, err: msg}
 				continue
 			}
 			parsedMM[id] = mmFileCluster{
+				hasConfig: true,
 				valid:     true,
+				name:      name,
 				apiURL:    apiURL,
 				wsURL:     wsURL,
 				channelID: chanID,
@@ -230,8 +278,16 @@ func (s *Service) tgFileCluster(cluster string) (tgFileCluster, bool) {
 }
 
 func (s *Service) tgLinkFromFile(cluster string) bool {
-	_, ok := s.tgFileCluster(cluster)
-	return ok
+	fc, ok := s.tgFileCluster(cluster)
+	return ok && fc.hasChatID
+}
+
+func (s *Service) tgFileName(cluster string) string {
+	fc, ok := s.tgFileCluster(cluster)
+	if !ok {
+		return ""
+	}
+	return fc.name
 }
 
 func (s *Service) rememberTGChatTitle(chatID int64, title string) {
@@ -312,7 +368,7 @@ func (s *Service) tgEffectiveLink(data map[string][]byte, cluster string) (l Lin
 	if err != nil {
 		return Link{}, "", err
 	}
-	if fc, ok := s.tgFileCluster(cluster); ok {
+	if fc, ok := s.tgFileCluster(cluster); ok && fc.hasChatID {
 		if !fc.valid {
 			return Link{CodeHash: stored.CodeHash, CodeExpires: stored.CodeExpires, Tries: stored.Tries}, SourceFile, nil
 		}
@@ -344,13 +400,35 @@ func (s *Service) mmFileCluster(cluster string) (mmFileCluster, int64, bool) {
 }
 
 func (s *Service) mmConfigFromFile(cluster string) bool {
-	_, _, ok := s.mmFileCluster(cluster)
-	return ok
+	fc, _, ok := s.mmFileCluster(cluster)
+	return ok && fc.hasConfig
 }
 
 func (s *Service) mmChannelFromFile(cluster string) bool {
 	fc, _, ok := s.mmFileCluster(cluster)
-	return ok && (!fc.valid || fc.channelID != "")
+	return ok && fc.hasConfig && (!fc.valid || fc.channelID != "")
+}
+
+func (s *Service) mmFileName(cluster string) string {
+	fc, _, ok := s.mmFileCluster(cluster)
+	if !ok {
+		return ""
+	}
+	return fc.name
+}
+
+func (s *Service) channelFileName(cluster, chID, chType string) string {
+	switch chType {
+	case ChannelTelegram:
+		if chID == ChannelTelegram {
+			return s.tgFileName(cluster)
+		}
+	case ChannelMattermost:
+		if chID == ChannelMattermost {
+			return s.mmFileName(cluster)
+		}
+	}
+	return ""
 }
 
 // mmEffectiveConfig returns cluster's active Mattermost-compatible target config,
@@ -371,7 +449,7 @@ func (s *Service) mmEffectiveConfig(data map[string][]byte, cluster string) (cfg
 		}
 		return mmConfig{}, "", "", "", nil
 	}
-	if fc, gen, ok := s.mmFileCluster(cluster); ok {
+	if fc, gen, ok := s.mmFileCluster(cluster); ok && fc.hasConfig {
 		if !fc.valid {
 			return mmConfig{}, SourceFile, SourceFile, fc.err, nil
 		}
@@ -412,7 +490,7 @@ func (s *Service) mmEffectiveConfig(data map[string][]byte, cluster string) (cfg
 // when a cluster's saved settings never set delivery. Empty means automatic:
 // alerts go to every configured channel (Telegram group and/or Mattermost channel).
 func (s *Service) defaultDeliveryFromData(cluster string) string {
-	if fc, _, ok := s.mmFileCluster(cluster); ok && fc.valid && fc.delivery != "" {
+	if fc, _, ok := s.mmFileCluster(cluster); ok && fc.hasConfig && fc.valid && fc.delivery != "" {
 		return fc.delivery
 	}
 	return ""

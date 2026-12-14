@@ -574,6 +574,14 @@ f="$out/alerts-tg-chatid-only.yaml"
 grep -q 'resources: \[pods, nodes\]' "$f" && grep -q 'api.telegram.org' "$f" || { echo "FAIL  alerts-tg-chatid-only: RBAC or Telegram egress missing"; fail=1; }
 bad alerts-tg-chatid-positive 'chatId' "${url[@]}" --set alerts.telegram.clusters.default.chatId=12345
 bad alerts-tg-chatid-zero 'chatId' "${url[@]}" --set alerts.telegram.clusters.default.chatId=0
+# Declarative Telegram display name (trimmed, max 64 chars, no control chars; name alone is not a channel).
+good alerts-tg-name "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-TG-NAME --set 'alerts.telegram.clusters.default.name=  Ops Telegram  ' --set alerts.telegram.clusters.prod.chatId=-1001234567890 --set 'alerts.telegram.clusters.prod.name=Prod TG'
+cm_tg_name="$(helm template k9w "$chart" -n k9w "${url[@]}" --set alerts.telegram.clusters.default.token=123456:TEST-TG-NAME --set 'alerts.telegram.clusters.default.name=  Ops Telegram  ' --set alerts.telegram.clusters.prod.chatId=-1001234567890 --set 'alerts.telegram.clusters.prod.name=Prod TG' --show-only templates/alerts-configmap.yaml)"
+grep -q '"name": "Ops Telegram"' <<<"$cm_tg_name" && grep -q '"name": "Prod TG"' <<<"$cm_tg_name" && ! grep -q 'TEST-TG-NAME' <<<"$cm_tg_name" || { echo "FAIL  alerts-tg-name: ConfigMap name missing or token leaked"; fail=1; }
+bad alerts-tg-name-only 'set token, existingSecret or chatId' "${url[@]}" --set 'alerts.telegram.clusters.prod.name=Only Name'
+bad alerts-tg-name-too-long 'maxLength' "${url[@]}" --set alerts.telegram.clusters.default.token=123456:A --set "alerts.telegram.clusters.default.name=$(printf '%065d' 0)"
+bad alerts-tg-name-too-long-tpl 'at most 64 characters' --skip-schema-validation "${url[@]}" --set alerts.telegram.clusters.default.token=123456:A --set "alerts.telegram.clusters.default.name=$(printf '%065d' 0)"
+bad alerts-tg-name-ctrl 'control characters' --skip-schema-validation "${url[@]}" --set alerts.telegram.clusters.default.token=123456:A --set-json 'alerts.telegram.clusters.default.name="Ops\nTG"'
 
 # Mattermost-compatible alerts: off by default; canonical per-cluster `clusters:` map + `existingSecrets`,
 # ConfigMap (never tokens), Secret/projected mounts, per-bot-token rate limits, egress policy, and NOTES (never tokens).
@@ -687,6 +695,14 @@ bad alerts-mm-bad-rpm 'requestsPerMinute' "${url[@]}" --set alerts.mattermostCom
 bad alerts-mm-bad-burst 'burst' "${url[@]}" --set alerts.mattermostCompatible.burst=101
 bad alerts-mm-bad-ppm 'postsPerMinute' "${url[@]}" --set alerts.mattermostCompatible.postsPerMinute=301
 bad alerts-mm-unknown-key 'additional properties' "${url[@]}" --set alerts.mattermostCompatible.tokens.prod=mm-tok
+# Declarative Mattermost-compatible display name (trimmed, max 64 chars, no control chars; name alone fails).
+good alerts-mm-name "${url[@]}" --set alerts.mattermostCompatible.clusters.default.apiUrl=https://chat.example.com --set 'alerts.mattermostCompatible.clusters.default.name=  Ops MM  ' --set alerts.mattermostCompatible.clusters.prod.token=mm-tok-prod --set 'alerts.mattermostCompatible.clusters.prod.name=Prod MM'
+cm_mm_name="$(helm template k9w "$chart" -n k9w "${url[@]}" --set alerts.mattermostCompatible.clusters.default.apiUrl=https://chat.example.com --set 'alerts.mattermostCompatible.clusters.default.name=  Ops MM  ' --set alerts.mattermostCompatible.clusters.prod.token=mm-tok-prod --set 'alerts.mattermostCompatible.clusters.prod.name=Prod MM' --show-only templates/alerts-configmap.yaml)"
+grep -q '"name": "Ops MM"' <<<"$cm_mm_name" && grep -q '"name": "Prod MM"' <<<"$cm_mm_name" && ! grep -q 'mm-tok-prod' <<<"$cm_mm_name" || { echo "FAIL  alerts-mm-name: ConfigMap name missing or token leaked"; fail=1; }
+bad alerts-mm-name-only 'set apiUrl, or token' "${url[@]}" --set 'alerts.mattermostCompatible.clusters.prod.name=Only Name'
+bad alerts-mm-name-too-long 'maxLength' "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set "alerts.mattermostCompatible.clusters.prod.name=$(printf '%065d' 0)"
+bad alerts-mm-name-too-long-tpl 'at most 64 characters' --skip-schema-validation "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set "alerts.mattermostCompatible.clusters.prod.name=$(printf '%065d' 0)"
+bad alerts-mm-name-ctrl 'control characters' --skip-schema-validation "${url[@]}" --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com --set-json 'alerts.mattermostCompatible.clusters.prod.name="Ops\tMM"'
 
 # 6) Deprecated aliases (alerts.mattermost & networkPolicy.mattermost): identical rendered output, deprecation NOTES, and refuse when both set.
 good alerts-mm-alias-old "${url[@]}" \
@@ -694,6 +710,7 @@ good alerts-mm-alias-old "${url[@]}" \
   --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
   --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 \
   --set alerts.mattermost.clusters.default.delivery=mattermost \
+  --set 'alerts.mattermost.clusters.default.name=Primary MM' \
   --set alerts.mattermost.clusters.default.token=mm-tok-def \
   --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com \
   --set alerts.mattermost.clusters.prod.existingSecret=mm-prod-sec \
@@ -708,6 +725,7 @@ good alerts-mm-alias-new "${url[@]}" \
   --set alerts.mattermostCompatible.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
   --set alerts.mattermostCompatible.clusters.default.channelId=chan000000000000000alerts0 \
   --set alerts.mattermostCompatible.clusters.default.delivery=mattermost \
+  --set 'alerts.mattermostCompatible.clusters.default.name=Primary MM' \
   --set alerts.mattermostCompatible.clusters.default.token=mm-tok-def \
   --set alerts.mattermostCompatible.clusters.prod.apiUrl=https://chat.example.com \
   --set alerts.mattermostCompatible.clusters.prod.existingSecret=mm-prod-sec \

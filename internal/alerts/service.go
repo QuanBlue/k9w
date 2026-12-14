@@ -1248,7 +1248,7 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 }
 
 func (s *Service) resolveViewFileTitles(ctx context.Context, cluster string, v *View) {
-	if fc, ok := s.tgFileCluster(cluster); ok && fc.valid {
+	if fc, ok := s.tgFileCluster(cluster); ok && fc.hasChatID && fc.valid {
 		resolvedTitle := s.resolveTGChatTitle(ctx, cluster, fc.chatID)
 		if v.LinkSource == SourceFile && v.Linked {
 			v.ChatTitle = resolvedTitle

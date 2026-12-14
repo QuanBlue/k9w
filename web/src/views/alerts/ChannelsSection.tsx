@@ -91,6 +91,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
               const s = saved();
               return canManage() && (s ? s.storable && s.tokenSource !== "file" : v().tokenStorable);
             };
+            const nameFromFile = () => Boolean(saved()?.nameSource === "file");
             const mmCfgFromFile = () => Boolean(saved()?.configSource === "file");
             const mmChanFromFile = () => Boolean(saved()?.channelSource === "file");
             const tgLinkFromFile = () => Boolean(saved()?.linkSource === "file");
@@ -141,6 +142,9 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
                             label="Info for channel name"
                             text="Optional short label to identify this channel in the admin console and delivery log."
                           />
+                          <Show when={nameFromFile()}>
+                            <span class="set-src set-src-flag">deployment</span>
+                          </Show>
                         </div>
                         <input
                           id={`al-ch-name-${key}`}
@@ -150,7 +154,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
                           placeholder={curCh().type === "mattermost" ? "Ops channel" : "Ops group"}
                           maxLength={64}
                           autocomplete="off"
-                          disabled={!canManage()}
+                          disabled={!canManage() || nameFromFile()}
                           value={curCh().name}
                           onFocus={() => props.store.setSelRow(rowId)}
                           onInput={(e) => props.store.updateChannel(key, { name: e.currentTarget.value })}

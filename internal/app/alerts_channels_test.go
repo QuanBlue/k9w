@@ -257,4 +257,42 @@ func TestClusterAlertChannelsManualTelegramChatID(t *testing.T) {
 	if chFile["linkSource"] != "file" || chFile["chatId"] != "-100777888999" {
 		t.Fatalf("unexpected file-managed channel view: %v", chFile)
 	}
+
+	// Deployment-file display name exposes nameSource="file", refuses console rename with 409 config_from_file,
+	// and allows updates when name is omitted or matches the deployment name.
+	cfgNamed := filepath.Join(t.TempDir(), "alerts-named.json")
+	namedBytes, _ := json.Marshal(map[string]any{
+		"telegram": map[string]any{
+			"clusters": map[string]any{
+				clusters.DefaultID: map[string]any{"name": "Ops Telegram", "chatId": int64(-100777888999)},
+			},
+		},
+	})
+	if err := os.WriteFile(cfgNamed, namedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eNamed := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+	}, "--alerts", "--alerts-config="+cfgNamed, "--alerts-telegram-poll-timeout=1s")
+	eNamed.addUser("root", "k9w:super-admin")
+	nRoot := eNamed.client()
+	nRoot.enroll("root")
+
+	rView := nRoot.do(http.MethodGet, defaultAlertsPath, "")
+	if rView.status != http.StatusOK {
+		t.Fatalf("GET alerts named: %d %s", rView.status, rView.body)
+	}
+	chNamed := rView.json()["channels"].([]any)[0].(map[string]any)
+	if chNamed["name"] != "Ops Telegram" || chNamed["nameSource"] != "file" {
+		t.Fatalf("expected deployment name & nameSource=file, got %v", chNamed)
+	}
+	expect(t, nRoot.do(http.MethodPut, defaultAlertsPath+"/channels", `{"channels":[{"id":"telegram","name":"Console Rename","type":"telegram","enabled":true}]}`), http.StatusConflict, "config_from_file")
+	rToggle := nRoot.do(http.MethodPut, defaultAlertsPath+"/channels", `{"channels":[{"id":"telegram","type":"telegram","enabled":false}]}`)
+	if rToggle.status != http.StatusOK {
+		t.Fatalf("PUT file-named channel omitting name: %d %s", rToggle.status, rToggle.body)
+	}
+	chToggled := rToggle.json()["channels"].([]any)[0].(map[string]any)
+	if chToggled["name"] != "Ops Telegram" || chToggled["nameSource"] != "file" || chToggled["enabled"] != false {
+		t.Fatalf("unexpected channel after toggle: %v", chToggled)
+	}
 }

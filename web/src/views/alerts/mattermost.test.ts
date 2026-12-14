@@ -203,6 +203,15 @@ describe("Mattermost-compatible helpers", () => {
     const fileDraft = channelViewsToDrafts({ channels: [savedFile] })[0]!;
     expect(validateChannelDraft(fileDraft, savedFile)).toBeNull();
     expect(channelDraftToInput(fileDraft, savedFile)).not.toHaveProperty("chatId");
+
+    // File-managed name ignores name edits in dirty checks and omits name on Save.
+    const savedFileName = { ...savedFile, name: "Helm TG", nameSource: "file" as const };
+    const fileNameDraft = channelViewsToDrafts({ channels: [savedFileName] })[0]!;
+    expect(fileNameDraft.name).toBe("Helm TG");
+    expect(channelDraftToInput(fileNameDraft, savedFileName)).not.toHaveProperty("name");
+    fileNameDraft.name = "Attempted Rename";
+    expect(channelsDirty([fileNameDraft], [savedFileName])).toBe(false);
+    expect(channelDraftToInput(fileNameDraft, savedFileName)).not.toHaveProperty("name");
   });
 
   it("validates full drafts and test payloads (token required only when not configured)", () => {

@@ -155,8 +155,13 @@ type Settings struct {
 	// SecretsInChat sends the values in the private chat instead of a link, in
 	// a message deleted after a minute. It needs PrivateSecrets. The values then
 	// pass through Telegram. Off by default; only a super-admin may change it.
-	SecretsInChat bool          `json:"secretsInChat,omitempty"`
-	Identity      GroupIdentity `json:"identity"`
+	SecretsInChat bool `json:"secretsInChat,omitempty"`
+	// MMSecretsInChat is SecretsInChat for Mattermost-compatible direct
+	// messages, its own switch: the owner of the bot account can still read the
+	// deleted post in the server's message log, and a proxy may refuse it. It
+	// needs PrivateSecrets. Off by default; only a super-admin may change it.
+	MMSecretsInChat bool          `json:"mmSecretsInChat,omitempty"`
+	Identity        GroupIdentity `json:"identity"`
 	// Model is "<provider>/<model>"; empty uses the first usable one.
 	Model string `json:"model"`
 	// Delivery optionally restricts where cluster alerts are sent: "" (default:

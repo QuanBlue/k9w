@@ -15,6 +15,7 @@ export type RowId =
   | "chat"
   | "privateSecrets"
   | "secretsInChat"
+  | "mmSecretsInChat"
   | "role"
   | "namespaces"
   | "model";
@@ -27,6 +28,7 @@ export const ROWS: readonly RowId[] = [
   "chat",
   "privateSecrets",
   "secretsInChat",
+  "mmSecretsInChat",
   "role",
   "namespaces",
   "model",
@@ -44,6 +46,7 @@ export function visibleRows(enabled: boolean, channelKeys: readonly string[] = [
     "chat",
     "privateSecrets",
     "secretsInChat",
+    "mmSecretsInChat",
     "role",
     "namespaces",
     "model",

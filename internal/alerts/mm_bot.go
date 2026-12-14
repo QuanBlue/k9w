@@ -145,6 +145,7 @@ func (s *Service) mmRunToken(ctx context.Context, tok, tokHash, apiURL, wsURL st
 			self = mmBotSelf{id: botID, name: me.Username}
 			selfMu.Unlock()
 			s.setMMBotStatus(hctx, tokHash, botID, me.Username, nil)
+			s.resumeMMShown(ctx, c, tokHash)
 			return botID, nil
 		},
 		OnPosted: func(pctx context.Context, ev mmPostedEvent) {
@@ -923,8 +924,9 @@ func (s *Service) mmRequestSecret(ctx context.Context, m messenger, tokHash, cha
 	s.mmReply(ctx, m, post.ChannelID, "", "🔐 **Send your k9w authenticator code**\n6 digits (TOTP). It opens a private window for 30 min.\nSecret: `"+req.Namespace+"/"+req.Name+"` · cluster `"+req.Cluster+"`")
 }
 
-// sendMMSecretLink ALWAYS sends a one-time k9w link — Secret values are NEVER
-// sent to a Mattermost-compatible channel, even when SecretsInChat is enabled.
+// sendMMSecretLink sends a one-time k9w link, or, with the cluster's own
+// mmSecretsInChat switch on, the values in a post deleted after a minute.
+// Telegram's secretsInChat never applies here.
 func (s *Service) sendMMSecretLink(ctx context.Context, m messenger, channelID string, p Pairing, acct AccountInfo, req SecretRequest, prefix string) {
 	st, err := s.Settings(ctx, req.Cluster)
 	if err != nil {
@@ -933,10 +935,6 @@ func (s *Service) sendMMSecretLink(ctx context.Context, m messenger, channelID s
 	}
 	if !st.PrivateSecrets {
 		s.mmReply(ctx, m, channelID, "", prefix+"ℹ️ **Private Secret viewing is off**\nCluster: `"+req.Cluster+"`\nOpen k9w to view this Secret.")
-		return
-	}
-	if s.secretURL("x") == "" {
-		s.mmReply(ctx, m, channelID, "", prefix+"⚠️ **Cannot create one-time link**\nk9w has no public URL configured.\nOpen k9w directly to view this Secret.")
 		return
 	}
 	ticket := SecretTicket{
@@ -948,6 +946,15 @@ func (s *Service) sendMMSecretLink(ctx context.Context, m messenger, channelID s
 		Cluster:   req.Cluster,
 		Namespace: req.Namespace,
 		Name:      req.Name,
+	}
+	if st.MMSecretsInChat {
+		if mm, ok := m.(*mmMessenger); ok && s.sendMMSecretValues(ctx, mm, channelID, ticket, prefix) {
+			return
+		}
+	}
+	if s.secretURL("x") == "" {
+		s.mmReply(ctx, m, channelID, "", prefix+"⚠️ **Cannot create one-time link**\nk9w has no public URL configured.\nOpen k9w directly to view this Secret.")
+		return
 	}
 	token, _, err := s.CreateSecretTicket(ctx, ticket)
 	if err != nil {

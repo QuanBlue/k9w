@@ -43,6 +43,9 @@ type shownMessage struct {
 	Chat     int64     `json:"c"`
 	Message  int64     `json:"m"`
 	DeleteAt time.Time `json:"at"`
+	// MMPost is the post of a Mattermost-compatible direct message (Chat and
+	// Message are then 0); Bot is that bot's token hash.
+	MMPost string `json:"mp,omitempty"`
 }
 
 func (s *Service) shownFor() time.Duration {
@@ -152,7 +155,7 @@ func (s *Service) resumeShown(ctx context.Context, c *client, tokHash string) {
 		return
 	}
 	for _, m := range st.Shown {
-		if m.Bot == tokHash {
+		if m.Bot == tokHash && m.MMPost == "" {
 			s.deleteShownLater(ctx, c, m)
 		}
 	}

@@ -10,6 +10,7 @@ change flags, chart values or the API.
 ### Added
 
 - **Helm display name for alert channels (`alerts.telegram.clusters.<id>.name`, `alerts.mattermostCompatible.clusters.<id>.name`):** deployments can set an optional display name (trimmed, max 64 characters, no control characters; also accepted under the deprecated `alerts.mattermost` alias) for per-cluster Telegram and Mattermost-compatible alert channels instead of the default `"Telegram"` / `"Mattermost-compatible"` labels. Deployment names win over console names (`nameSource: "file"`), show as read-only with the `deployment` badge in **Admin > Clusters > Edit > Alerts > Channels**, and refuse console renames (`409 config_from_file`).
+- **Secrets in Mattermost DMs (`mmSecretsInChat`):** a per-cluster switch (off by default, super-admin only, needs Private Secret links) in **Admin > Clusters > Edit > Alerts > Assistant** sends the Secret values in a Mattermost-compatible direct message after TOTP verification and deletes the post after a minute, like Telegram's **Secrets in private chat**. It is separate from the Telegram switch because the bot owner can still read deleted posts in the server's message log; a proxy refusing the post is reported in the DM.
 
 ### Fixed
 

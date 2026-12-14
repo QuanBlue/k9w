@@ -171,6 +171,7 @@ vi.mock("./api", async (orig) => {
         ...(patch.chat !== undefined ? { chat: patch.chat } : {}),
         ...(patch.privateSecrets !== undefined ? { privateSecrets: patch.privateSecrets } : {}),
         ...(patch.secretsInChat !== undefined ? { secretsInChat: patch.secretsInChat } : {}),
+        ...(patch.mmSecretsInChat !== undefined ? { mmSecretsInChat: patch.mmSecretsInChat } : {}),
         ...(patch.identity !== undefined ? { identity: patch.identity } : {}),
         ...(patch.model !== undefined ? { model: patch.model } : {}),
       };
@@ -637,6 +638,22 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.channelPuts).toHaveLength(0);
     expect(h.puts).toHaveLength(1);
     expect(h.puts[0]![1].repeatHours).toBe(6);
+  });
+
+  it("has a separate Mattermost DM Secrets switch that saves as mmSecretsInChat", async () => {
+    const { root } = mountDialog();
+    await tick();
+    const txt = plain(root);
+    expect(txt).toContain("Secrets in private chat");
+    expect(txt).toContain("Secrets in Mattermost DMs");
+    const box = one(root, "id", "al-in-mmSecretsInChat");
+    (box.props.onChange as (e: unknown) => void)({ currentTarget: { checked: true } });
+    await tick();
+    click(findAll(one(root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.puts).toHaveLength(1);
+    expect(h.puts[0]![1].mmSecretsInChat).toBe(true);
+    expect(h.puts[0]![1].secretsInChat).toBe(false);
   });
 
   it("supports keyboard navigation over dynamic channel rows and undo/reset", async () => {

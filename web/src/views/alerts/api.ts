@@ -158,6 +158,8 @@ export interface AlertSettings {
   privateSecrets?: boolean;
   /** Values in the private chat, deleted after a minute, instead of links. */
   secretsInChat?: boolean;
+  /** The same for Mattermost-compatible direct messages (its own switch). */
+  mmSecretsInChat?: boolean;
   identity: { role: Role; namespaces: string[] };
   model: string;
 }
@@ -171,6 +173,8 @@ export interface AlertSettingsPatch {
   privateSecrets?: boolean;
   /** Values in the private chat, deleted after a minute, instead of links. */
   secretsInChat?: boolean;
+  /** The same for Mattermost-compatible direct messages (its own switch). */
+  mmSecretsInChat?: boolean;
   identity?: { role: Role; namespaces: string[] };
   model?: string;
 }

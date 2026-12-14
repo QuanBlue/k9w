@@ -244,6 +244,11 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     const s = settings();
     return v !== null && s !== null && Boolean(s.secretsInChat) !== Boolean(v.settings.secretsInChat);
   };
+  const mmSecretsInChatDirty = () => {
+    const v = view();
+    const s = settings();
+    return v !== null && s !== null && Boolean(s.mmSecretsInChat) !== Boolean(v.settings.mmSecretsInChat);
+  };
   const roleDirty = () => {
     const v = view();
     const s = settings();
@@ -260,7 +265,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     return v !== null && s !== null && s.model !== v.settings.model;
   };
   const settingsDirty = () =>
-    KINDS.some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
+    KINDS.some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
 
   const changeCount = createMemo(() => {
     let n = 0;
@@ -272,6 +277,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (chatDirty()) n++;
     if (privateSecretsDirty()) n++;
     if (secretsInChatDirty()) n++;
+    if (mmSecretsInChatDirty()) n++;
     if (roleDirty()) n++;
     if (nsDirty()) n++;
     if (modelDirty()) n++;
@@ -704,6 +710,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (id === "chat") return editSettings((s) => void (s.chat = v.settings.chat));
     if (id === "privateSecrets") return editSettings((s) => void (s.privateSecrets = Boolean(v.settings.privateSecrets)));
     if (id === "secretsInChat") return editSettings((s) => void (s.secretsInChat = Boolean(v.settings.secretsInChat)));
+    if (id === "mmSecretsInChat") return editSettings((s) => void (s.mmSecretsInChat = Boolean(v.settings.mmSecretsInChat)));
     if (id === "role") return editSettings((s) => void (s.identity.role = v.settings.identity.role));
     if (id === "namespaces") return editSettings((s) => void (s.identity.namespaces = [...v.settings.identity.namespaces]));
     if (id === "model") return editSettings((s) => void (s.model = v.settings.model));
@@ -723,6 +730,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (id === "chat") return editSettings((s) => void (s.chat = true));
     if (id === "privateSecrets") return editSettings((s) => void (s.privateSecrets = false));
     if (id === "secretsInChat") return editSettings((s) => void (s.secretsInChat = false));
+    if (id === "mmSecretsInChat") return editSettings((s) => void (s.mmSecretsInChat = false));
     if (id === "role") return editSettings((s) => void (s.identity.role = "viewer"));
     if (id === "namespaces") return editSettings((s) => void (s.identity.namespaces = []));
     if (id === "model") return editSettings((s) => void (s.model = ""));
@@ -806,6 +814,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     chatDirty,
     privateSecretsDirty,
     secretsInChatDirty,
+    mmSecretsInChatDirty,
     roleDirty,
     nsDirty,
     modelDirty,

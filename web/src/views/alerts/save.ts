@@ -194,6 +194,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
           patch.chat = s.chat;
           patch.privateSecrets = Boolean(s.privateSecrets);
           patch.secretsInChat = Boolean(s.secretsInChat);
+          patch.mmSecretsInChat = Boolean(s.mmSecretsInChat);
           patch.identity = s.identity;
           patch.model = s.model;
         }

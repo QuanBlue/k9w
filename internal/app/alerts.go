@@ -649,15 +649,16 @@ func (s *alertsAPI) deleteToken(w http.ResponseWriter, r *http.Request, sess aut
 }
 
 type alertSettingsInput struct {
-	Rules          map[string]alerts.Rule `json:"rules"`
-	RepeatHours    *int                   `json:"repeatHours"`
-	MaxPerHour     *int                   `json:"maxPerHour"`
-	Chat           *bool                  `json:"chat"`
-	PrivateSecrets *bool                  `json:"privateSecrets"`
-	SecretsInChat  *bool                  `json:"secretsInChat"`
-	Identity       *alerts.GroupIdentity  `json:"identity"`
-	Model          *string                `json:"model"`
-	Delivery       *string                `json:"delivery"`
+	Rules           map[string]alerts.Rule `json:"rules"`
+	RepeatHours     *int                   `json:"repeatHours"`
+	MaxPerHour      *int                   `json:"maxPerHour"`
+	Chat            *bool                  `json:"chat"`
+	PrivateSecrets  *bool                  `json:"privateSecrets"`
+	SecretsInChat   *bool                  `json:"secretsInChat"`
+	MMSecretsInChat *bool                  `json:"mmSecretsInChat"`
+	Identity        *alerts.GroupIdentity  `json:"identity"`
+	Model           *string                `json:"model"`
+	Delivery        *string                `json:"delivery"`
 }
 
 func sameGroupIdentity(a, b alerts.GroupIdentity) bool {
@@ -692,6 +693,7 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 		if (in.Chat != nil && *in.Chat != cur.Chat) ||
 			(in.PrivateSecrets != nil && *in.PrivateSecrets != cur.PrivateSecrets) ||
 			(in.SecretsInChat != nil && *in.SecretsInChat != cur.SecretsInChat) ||
+			(in.MMSecretsInChat != nil && *in.MMSecretsInChat != cur.MMSecretsInChat) ||
 			(in.Model != nil && *in.Model != cur.Model) ||
 			(in.Delivery != nil && normDelivery(*in.Delivery) != normDelivery(cur.Delivery)) ||
 			(in.Identity != nil && !sameGroupIdentity(*in.Identity, cur.Identity)) {
@@ -721,6 +723,9 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	}
 	if in.SecretsInChat != nil {
 		next.SecretsInChat = *in.SecretsInChat
+	}
+	if in.MMSecretsInChat != nil {
+		next.MMSecretsInChat = *in.MMSecretsInChat
 	}
 	if in.Identity != nil {
 		next.Identity = *in.Identity
@@ -763,6 +768,9 @@ func alertSummary(s alerts.Settings) string {
 		priv = "on"
 		if s.SecretsInChat {
 			priv = "chat"
+		}
+		if s.MMSecretsInChat {
+			priv += "+mmchat"
 		}
 	}
 	out := fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d",

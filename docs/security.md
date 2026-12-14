@@ -707,12 +707,18 @@ these channel-specific security properties:
   `mattermost`, `both`) require `k9w:super-admin` with CSRF and a second-factor step-up. A
   cluster's own `k9w:cluster-admin` may view status, toggle the alert switch, edit rules and
   limits, and send test messages, but cannot change channel endpoints, tokens, or `delivery`.
-- **Bot owner message log — Secrets by one-time link only.** On chat platforms built on the
-  Mattermost API v4, the account that owns the bot can read a log of every message the bot sends.
-  Therefore **k9w never sends Secret values, OTP seeds, or bot tokens to a Mattermost-compatible
-  channel or DM**, even when a cluster enables `secretsInChat` for Telegram. When `feature-secret-reveal`
-  and per-cluster `privateSecrets` are on, `secret [cluster] <ns>/<name>` in a TOTP-unlocked DM
-  always replies with a one-time 60-second `#tgsecret=` browser link only.
+- **Bot owner message log — Secrets by one-time link by default.** On chat platforms built on the
+  Mattermost API v4, the account that owns the bot can read a log of every message the bot sends,
+  deleted posts included. By default **k9w never sends Secret values, OTP seeds, or bot tokens to a
+  Mattermost-compatible channel or DM**; Telegram's `secretsInChat` never applies here. When
+  `feature-secret-reveal` and per-cluster `privateSecrets` are on, `secret [cluster] <ns>/<name>` in a
+  TOTP-unlocked DM replies with a one-time 60-second `#tgsecret=` browser link. A plain-language DM
+  question whose answer refused a named Secret starts the same flow.
+- **Values in Mattermost-compatible DMs (`mmSecretsInChat`, off by default).** Its own per-cluster
+  switch, super-admin only, needs `privateSecrets`. A verified DM then gets the values in a post that
+  k9w deletes after one minute (also after a restart). The bot owner can still read the deleted post in
+  the server's message log, and a proxy or web firewall in front of the server may refuse it (k9w then
+  says so in the DM). Channels never get values.
 - **Silent in unconfigured channels (except one-time `link`).** Each bot token maintains an in-memory
   set of configured channel IDs. In an unconfigured channel, an explicit `@<bot> link <CODE>`
   claiming a pending one-time link code from **Admin > Clusters > Alerts** is the only message

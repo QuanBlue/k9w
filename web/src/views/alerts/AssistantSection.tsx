@@ -188,7 +188,7 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
               id="al-help-secretsInChat"
               for="al-in-secretsInChat"
               label="Info for Secrets in private chat"
-              text="After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram or your Mattermost-compatible server, which may retain a copy."
+              text="Telegram only. After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram, which may retain a copy."
             />
             <span class={`set-src ${s().secretsInChat ? "al-badge-on" : "al-badge-off"}`}>{s().secretsInChat ? "on" : "off"}</span>
             <Show when={props.store.secretsInChatDirty()}>
@@ -233,6 +233,73 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           onUndo={() => {
             props.store.setSelRow("secretsInChat");
             props.store.undoRow("secretsInChat");
+          }}
+        />
+      </div>
+
+      {/* Secret values in Mattermost-compatible direct messages */}
+      <div
+        id="al-row-mmSecretsInChat"
+        data-setting="mmSecretsInChat"
+        class="set-row"
+        classList={{ "set-sel": props.store.isSel("mmSecretsInChat"), "set-dirty": props.store.mmSecretsInChatDirty() }}
+        onClick={props.store.rowClick("mmSecretsInChat")}
+      >
+        <span class="set-mark" aria-hidden="true">
+          {props.store.isSel("mmSecretsInChat") ? "▶" : ""}
+        </span>
+        <div class="set-id">
+          <div class="set-head">
+            <span class="set-key">Secrets in Mattermost DMs</span>
+            <InfoTip
+              id="al-help-mmSecretsInChat"
+              for="al-in-mmSecretsInChat"
+              label="Info for Secrets in Mattermost DMs"
+              text="Mattermost-compatible only. After TOTP verification, send the Secret values in the direct message and delete that post after 60 seconds, instead of a link (needs Private Secret links). The owner of the bot account can still read deleted posts in the server's message log, and a proxy or web firewall in front of the server may refuse the post (k9w then says so)."
+            />
+            <span class={`set-src ${s().mmSecretsInChat ? "al-badge-on" : "al-badge-off"}`}>{s().mmSecretsInChat ? "on" : "off"}</span>
+            <Show when={props.store.mmSecretsInChatDirty()}>
+              <span class="set-edited">● edited</span>
+            </Show>
+          </div>
+          <div class="set-sub">
+            <span class="set-meta">
+              default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
+            </span>
+          </div>
+        </div>
+        <span class="set-edit">
+          <Check
+            id="al-in-mmSecretsInChat"
+            class={`set-bool ${s().mmSecretsInChat ? "set-bool-on" : "set-bool-off"}`}
+            checked={Boolean(s().mmSecretsInChat)}
+            disabled={!v().canManageBot}
+            title={!v().canManageBot ? SUPER_ADMIN_ONLY : undefined}
+            tabIndex={-1}
+            enterToggles
+            aria-label="Secrets in Mattermost DMs enabled"
+            aria-describedby="al-help-mmSecretsInChat"
+            onMouseDown={noMouseFocus}
+            onChange={(checked) => {
+              props.store.setSelRow("mmSecretsInChat");
+              props.store.editSettings((st) => void (st.mmSecretsInChat = checked));
+              props.store.focusList();
+            }}
+          />
+        </span>
+        <RowEditIcons
+          resetDisabled={!v().canManageBot || !s().mmSecretsInChat}
+          resetTitle="Reset to default (off) (R)"
+          resetLabel="Reset Secrets in Mattermost DMs to default"
+          onReset={() => {
+            props.store.setSelRow("mmSecretsInChat");
+            props.store.resetRowToDefault("mmSecretsInChat");
+          }}
+          undoDisabled={!props.store.mmSecretsInChatDirty()}
+          undoLabel="Undo Secrets in Mattermost DMs change"
+          onUndo={() => {
+            props.store.setSelRow("mmSecretsInChat");
+            props.store.undoRow("mmSecretsInChat");
           }}
         />
       </div>

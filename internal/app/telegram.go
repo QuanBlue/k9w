@@ -430,7 +430,16 @@ func (r *chatResponse) Write(b []byte) (int, error) {
 // in the chat, and is audited as secret_reveal with via=telegram-chat.
 func (s *telegramAPI) revealForChat(ctx context.Context, t alerts.SecretTicket) (map[string][]byte, error) {
 	detail := fmt.Sprintf("via=telegram-chat tg_user=%d", t.TGUserID)
-	acct, valid, err := s.alerts.ValidateWindow(ctx, t.Username, t.TGUserID, t.UserID, t.Epoch, t.TOTPHash)
+	mm := t.MMUserID != ""
+	var acct alerts.AccountInfo
+	var valid bool
+	var err error
+	if mm {
+		detail = "via=mattermost-chat mm_user=" + t.MMUserID
+		acct, valid, err = s.alerts.ValidateMMWindow(ctx, t.Username, t.MMUserID, t.UserID, t.Epoch, t.TOTPHash)
+	} else {
+		acct, valid, err = s.alerts.ValidateWindow(ctx, t.Username, t.TGUserID, t.UserID, t.Epoch, t.TOTPHash)
+	}
 	if err != nil || !valid {
 		ev := audit.Event{
 			Time: s.now(), User: t.Username, Action: audit.SecretReveal, Resource: "v1/secrets",
@@ -452,7 +461,7 @@ func (s *telegramAPI) revealForChat(ctx context.Context, t alerts.SecretTicket) 
 		Identity: acct.Identity(), Cluster: t.Cluster, Namespace: t.Namespace, Name: t.Name, Detail: detail,
 		ExtraGate: func(ctx context.Context) error {
 			st, serr := s.alerts.Settings(ctx, t.Cluster)
-			if serr != nil || !st.PrivateSecrets || !st.SecretsInChat {
+			if serr != nil || !st.PrivateSecrets || (!mm && !st.SecretsInChat) || (mm && !st.MMSecretsInChat) {
 				return errors.New("showing Secrets in the private chat is disabled for this cluster")
 			}
 			return nil

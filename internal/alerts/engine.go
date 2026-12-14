@@ -309,6 +309,8 @@ type message struct {
 	lines       []string
 	// base is the address of the cluster in k9w; "" when there is none to link to.
 	base string
+	// host is the host of k9w's public/external URL for the footer; "" when unknown.
+	host string
 }
 
 const (
@@ -354,6 +356,7 @@ func (m message) subset(id string, tKeys []string) message {
 		state:       m.state,
 		keys:        tKeys,
 		base:        m.base,
+		host:        m.host,
 	}
 	for i, k := range m.keys {
 		if !want[k] {
@@ -443,7 +446,7 @@ func (s *Service) dueForTargets(cluster string, rt *runtime, st Settings, target
 			for tid := range g.byTarget {
 				slices.Sort(g.byTarget[tid])
 			}
-			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, keys: g.keys, byTarget: g.byTarget, base: s.linkFor(cluster)}
+			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, keys: g.keys, byTarget: g.byTarget, base: s.linkFor(cluster), host: s.publicHost()}
 			for _, k := range g.keys {
 				o := rt.Open[k]
 				target := o.Name
@@ -497,8 +500,12 @@ func (m message) render(links bool) (text string, shown int) {
 	if len(m.items) > 1 {
 		head += fmt.Sprintf(" · <code>%d</code>", len(m.items))
 	}
+	host := m.host
+	if host == "" && m.cluster != "" && m.base != "" {
+		host = urlHost(m.base)
+	}
 	var tail string
-	if footer := formatFooter("", m.cluster, m.displayName); footer != "" {
+	if footer := formatFooter("", m.cluster, m.displayName, host); footer != "" {
 		tail = "\n\n" + footer
 	}
 	expand := len(m.items) > expandAlertItems

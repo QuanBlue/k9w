@@ -2,7 +2,7 @@
 
 import { Show, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
-import { noMouseFocus, RowEditIcons } from "./shared";
+import { DEFAULT_DISPLAY_NAME_WARN, noMouseFocus, RowEditIcons } from "./shared";
 import type { AlertsPanelStore } from "./store";
 
 export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Element {
@@ -90,6 +90,9 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
           }}
         />
       </div>
+      <Show when={props.store.defaultNameWarn()}>
+        <p class="set-note set-note-warn">⚠ {DEFAULT_DISPLAY_NAME_WARN}</p>
+      </Show>
     </section>
   );
 }

@@ -2,6 +2,7 @@
 // Covers multi-channel CRUD (Telegram & Mattermost-compatible), Save/Discard with step-up,
 // write-only per-channel secrets, linking, unlinking, per-channel tests, validation,
 // super-admin vs cluster-admin permissions, keyboard navigation, and delivery logs.
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
@@ -1044,5 +1045,56 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(recvF.props.disabled).toBe(true);
     expect(recvF.props["aria-checked"]).toBe(false);
     expect(plain(rowF)).toContain("deployment");
+  });
+
+  it("shows a warn note when alerts are on and the cluster still has a default display name", async () => {
+    const warnText =
+      "Set a display name for this cluster (General tab) so alert messages say which cluster they come from; the footer also shows this k9w's address.";
+
+    for (const [cid, dn] of [
+      ["default", "in-cluster"],
+      ["prod", ""],
+      ["prod", undefined],
+      ["prod", "prod"],
+    ] as const) {
+      h.views[cid] = makeView(cid, { displayName: dn, enabled: true });
+      const { root } = mountDialog({ id: cid, displayName: dn, primary: cid === "default" });
+      await tick();
+      const notes = byProp(root, "class", "set-note set-note-warn").map(plain);
+      expect(notes.some((n) => n.includes(warnText))).toBe(true);
+
+      // Toggling alerts off hides the warning; toggling back on shows it again.
+      click(one(root, "id", "al-in-enabled"));
+      expect(plain(root)).not.toContain(warnText);
+      click(one(root, "id", "al-in-enabled"));
+      expect(plain(root)).toContain(warnText);
+    }
+
+    // A distinct display name does not show the warning.
+    h.views.prod = makeView("prod", { displayName: "Production EU", enabled: true });
+    const { root: namedRoot } = mountDialog({ id: "prod", displayName: "Production EU", primary: false });
+    await tick();
+    expect(plain(namedRoot)).not.toContain(warnText);
+
+    // Renaming the cluster on the General tab while ClusterAlertsPanel stays mounted clears the warning immediately.
+    dispose();
+    h.views.prod = makeView("prod", { displayName: "prod", enabled: true });
+    const [liveCluster, setLiveCluster] = createSignal({ id: "prod", displayName: "prod", primary: false });
+    const liveRoot = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          get cluster() {
+            return liveCluster();
+          },
+          embedded: true,
+          onFlash: flash,
+        }),
+      liveRoot,
+    );
+    await tick();
+    expect(plain(liveRoot)).toContain(warnText);
+    setLiveCluster({ id: "prod", displayName: "Production EU", primary: false });
+    expect(plain(liveRoot)).not.toContain(warnText);
   });
 });

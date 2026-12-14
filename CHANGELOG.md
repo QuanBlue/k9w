@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
 ### Changed
 
 - **Admin > Clusters:** the last error of a cluster that answers again is shown dim, as "reachable again; the last error was (18m ago): …", instead of a red error line.
@@ -1766,7 +1768,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/QuanBlue/k9w/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/QuanBlue/k9w/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/QuanBlue/k9w/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/QuanBlue/k9w/compare/v0.5.0...v0.6.0

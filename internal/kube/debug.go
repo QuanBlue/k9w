@@ -30,6 +30,11 @@ const (
 	DebugWaitTimeout = 2 * time.Minute
 
 	ephemeralConflictRetries = 3
+
+	// DebugPullPolicy keeps a debug image on the node once pulled: without it a
+	// ":latest" (or untagged) image defaults to Always and is pulled again on
+	// every debug session.
+	DebugPullPolicy = corev1.PullIfNotPresent
 )
 
 // debugWaitTimeout is DebugWaitTimeout; tests shorten it.
@@ -180,6 +185,7 @@ func (c *Client) AddEphemeralContainer(ctx context.Context, ns, pod string, spec
 			Stdin:                    true,
 			TTY:                      true,
 			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
+			ImagePullPolicy:          DebugPullPolicy,
 		},
 		TargetContainerName: spec.Target,
 	}
@@ -327,6 +333,38 @@ func (c *Client) watchPodUntilRunning(ctx context.Context, listPath []string, po
 	}
 }
 
+// PullFailureHeadline names the cause of an image pull failure from the
+// kubelet message: the registry refused the credentials (401/403), the image
+// or tag does not exist (404), or the registry could not be reached. The
+// runtime's own wording varies (containerd, CRI-O, Docker), so it matches the
+// usual phrases and returns "" when none fits.
+func PullFailureHeadline(image, message string) string {
+	m := strings.ToLower(message)
+	has := func(subs ...string) bool {
+		for _, s := range subs {
+			if strings.Contains(m, s) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("no basic auth credentials", "401 unauthorized", ": unauthorized", "authentication required", "unauthorized:", "status 401"):
+		return fmt.Sprintf("Registry login required (401): the node has no valid credentials for %s. Add an imagePullSecret for the registry (to the pod, or to the namespace's default ServiceAccount for node debug), or use a public image.", image)
+	case has("403 forbidden", "denied: requested access", "status 403", "insufficient_scope"):
+		return fmt.Sprintf("Access denied (403): the registry credentials on the node may not pull %s.", image)
+	case has("manifest unknown", "not found: manifest", ": not found", "404 not found", "status 404", "name unknown", "manifest for") && !has("authorization failed"):
+		return fmt.Sprintf("Image not found (404): %s does not exist in the registry (check the name and tag).", image)
+	case has("pull access denied", "repository does not exist or may require authorization", "authorization failed"):
+		return fmt.Sprintf("Registry refused the pull: %s does not exist, or the registry requires a login the node does not have.", image)
+	case has("no such host", "i/o timeout", "connection refused", "tls: ", "x509:", "dial tcp"):
+		return fmt.Sprintf("Registry unreachable: the node could not connect to the registry for %s.", image)
+	case has("invalidimagename", "invalid reference format"):
+		return fmt.Sprintf("Invalid image name: %s.", image)
+	}
+	return ""
+}
+
 func podContainerImage(p *corev1.Pod, container string, kind ContainerKind) string {
 	if kind == ContainerEphemeral {
 		for _, ec := range p.Spec.EphemeralContainers {
@@ -366,6 +404,9 @@ func inspectPodContainer(p *corev1.Pod, container string, kind ContainerKind) (r
 				msg := w.Reason
 				if w.Message != "" {
 					msg += ": " + w.Message
+				}
+				if head := PullFailureHeadline(img, w.Message); head != "" {
+					msg = head + "\n" + msg
 				}
 				return false, "", &DebugWaitError{Reason: "pull_failed", Message: msg}
 			case "CreateContainerError", "CreateContainerConfigError", "RunContainerError":
@@ -576,6 +617,7 @@ func BuildDebugCopy(src *corev1.Pod, o CopyOptions) (*corev1.Pod, string, error)
 			Stdin:                    true,
 			TTY:                      true,
 			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
+			ImagePullPolicy:          DebugPullPolicy,
 		})
 		if err := ApplyDebugProfile(dst, cname, o.Profile, DebugModeCopy); err != nil {
 			return nil, "", err
@@ -664,6 +706,7 @@ func BuildNodeDebugPod(ns, node string, o NodeOptions) (*corev1.Pod, string, err
 					Stdin:                    true,
 					TTY:                      true,
 					TerminationMessagePolicy: corev1.TerminationMessageReadFile,
+					ImagePullPolicy:          DebugPullPolicy,
 				},
 			},
 		},

@@ -11,7 +11,7 @@ import { PasswordInput } from "../../components/PasswordInput";
 import { RecoveryCodesDialog } from "../RecoveryCodesDialog";
 import { withStepUp } from "../stepup";
 import { beginRegistration, createCredential, deletePasskey, finishRegistration, labelProblem, listPasskeys, MAX_LABEL, passkeyError, passkeysSupported, renamePasskey, type Passkey, type PasskeyList } from "../webauthn";
-import { keyAction, nextName, whenText } from "./rows";
+import { ageText, keyAction, nextName, whenText } from "./rows";
 import "./passkeys.css";
 
 export interface PasskeysPanelProps {
@@ -178,8 +178,8 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
           <div class="passkeys-list" role="listbox" aria-label="Your passkeys" tabindex="0" aria-activedescendant={`passkey-row-${sel()}`}>
             <div class="passkeys-row passkeys-head" aria-hidden="true">
               <span>NAME</span>
-              <span>ADDED</span>
-              <span>LAST USED</span>
+              <span>AGE</span>
+              <span>USED</span>
             </div>
             <For each={keys()}>
               {(k, i) => (
@@ -202,8 +202,8 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
                       <span class="passkeys-tag"> (no PIN: cannot confirm actions)</span>
                     </Show>
                   </span>
-                  <span>{whenText(k.createdAt)}</span>
-                  <span>{whenText(k.lastUsedAt, "never")}</span>
+                  <span title={whenText(k.createdAt)}>{ageText(k.createdAt)}</span>
+                  <span title={whenText(k.lastUsedAt, "never")}>{ageText(k.lastUsedAt, "never")}</span>
                 </div>
               )}
             </For>

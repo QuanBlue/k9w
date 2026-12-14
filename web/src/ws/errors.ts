@@ -70,8 +70,13 @@ export function debugErrorText(code: number, message: string, reason?: string, n
       return msg || `Node debug namespace "${ns}" does not exist on this cluster. Fix: create it (kubectl create namespace ${ns}) or choose an existing namespace in Admin > Clusters > Edit > Debug.`;
     case "too_many_shells":
       return msg || "too many shell or debug sessions are open; close one first";
-    case "pull_failed":
-      return msg ? `failed to pull debug image: ${msg}` : "failed to pull the debug image";
+    case "pull_failed": {
+      if (!msg) return "failed to pull the debug image";
+      // The server puts its reading of the cause (401, 404, unreachable) on the first line.
+      const nl = msg.indexOf("\n");
+      if (nl > 0) return `${msg.slice(0, nl)}\nfailed to pull debug image: ${msg.slice(nl + 1)}`;
+      return `failed to pull debug image: ${msg}`;
+    }
     case "start_timeout":
       return msg ? `debug container did not start in time: ${msg}` : "debug container did not start in time";
     case "rbac":

@@ -76,7 +76,7 @@ afterEach(() => {
 });
 
 describe("ProfileStatsPanel", () => {
-  it("renders tiles, charts, writes breakdown, range switcher, refresh, timezone toggle, and background poll", async () => {
+  it("renders tiles, charts, writes breakdown, range switcher, refresh, timezone note, and background poll", async () => {
     h.getUserStats.mockResolvedValueOnce(makeUserStats());
     const [range, setRange] = createSignal<Range>("7d");
     const onOpenPreferences = vi.fn();
@@ -120,14 +120,12 @@ describe("ProfileStatsPanel", () => {
     // PreventDefault on toolbar buttons
     const rangeBtns = findAll(root, "button").filter((b) => String(b.props.class ?? "").includes("st-range"));
     const refreshBtn = findAll(root, "button").find((b) => String(b.props.class ?? "").includes("st-refresh"))!;
-    const tzToggle = findAll(root, "button").find((b) => String(b.props.class ?? "").includes("st-tz-toggle"))!;
     const tzLink = findAll(root, "button").find((b) => String(b.props.class ?? "").includes("st-utc"))!;
     const pd = vi.fn();
     rangeBtns[0]!.props.onMouseDown({ preventDefault: pd });
     refreshBtn.props.onMouseDown({ preventDefault: pd });
-    tzToggle.props.onMouseDown({ preventDefault: pd });
     tzLink.props.onMouseDown({ preventDefault: pd });
-    expect(pd).toHaveBeenCalledTimes(4);
+    expect(pd).toHaveBeenCalledTimes(3);
 
     // Switch to 24h (hourly step, warn login ratio, single write kind, refused tile)
     h.getUserStats.mockResolvedValueOnce(
@@ -148,9 +146,8 @@ describe("ProfileStatsPanel", () => {
     // Timezone override and configured timezone note
     setPersonalTimezone("Asia/Tokyo");
     expect(textOf(root)).toContain("Asia/Tokyo");
-    tzToggle.props.onClick();
-    expect(textOf(root)).toContain("UTC (override)");
-    tzToggle.props.onClick();
+    // No UTC toggle here: the timezone is set in Profile > Preferences.
+    expect(findAll(root, "button").some((b) => String(b.props.class ?? "").includes("st-tz-toggle"))).toBe(false);
     tzLink.props.onClick();
     expect(onOpenPreferences).toHaveBeenCalledTimes(1);
 

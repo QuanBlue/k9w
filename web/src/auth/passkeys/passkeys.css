@@ -4,6 +4,7 @@
 }
 .passkeys-list {
   display: flex;
+  max-width: 80ch;
   flex-direction: column;
   max-height: 40vh;
   overflow: auto;
@@ -17,7 +18,7 @@
 }
 .passkeys-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 17ch 17ch;
+  grid-template-columns: minmax(0, 1fr) 7ch 7ch;
   gap: 0 1.5ch;
   padding: 0 8px;
   line-height: var(--row-h);
@@ -74,7 +75,7 @@
 }
 @media (max-width: 600px) {
   .passkeys-row {
-    grid-template-columns: minmax(0, 1fr) 17ch;
+    grid-template-columns: minmax(0, 1fr) 7ch;
   }
   .passkeys-row > :nth-child(2) {
     display: none;

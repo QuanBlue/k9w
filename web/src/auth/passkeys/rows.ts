@@ -46,3 +46,14 @@ export function whenText(iso: string | undefined, none = "-"): string {
   if (!d || Number.isNaN(d.getTime()) || d.getUTCFullYear() < 2000) return none;
   return formatYMDHM(d);
 }
+
+/** k9s AGE style for the Profile lists: "3m", "5h", "2d" since the time; `none` when there is none. Pair with whenText in a title. */
+export function ageText(iso: string | undefined, none = "-", now = Date.now()): string {
+  const d = iso ? new Date(iso) : undefined;
+  if (!d || Number.isNaN(d.getTime()) || d.getUTCFullYear() < 2000) return none;
+  const s = Math.max(0, Math.round((now - d.getTime()) / 1000));
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}

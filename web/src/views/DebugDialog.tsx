@@ -17,7 +17,6 @@ import {
   DEBUG_PROFILE_HELP,
   debugAttachHelp,
   debugFormError,
-  debugImageLabel,
   debugReplaceCommandHelp,
   debugReplaceContainerHelp,
   debugTargetHelp,
@@ -131,7 +130,9 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
   const imageOptions = () =>
     props.features.images.map((entry) => ({
       value: entry.image,
-      label: debugImageLabel(entry),
+      label: entry.image,
+      // As the profile list: the image on the first line, what it is for under it.
+      desc: entry.description || undefined,
     }));
 
   const targetOptions = () => [

@@ -545,7 +545,7 @@ describe("ShellView full coverage", () => {
     // Normal motion: spinner animates, elapsed ticks, earlier lines get ✓, hint is shown
     const t = setup("/ns/default/pods/web-0/debug", { debugFeatures, debugSpec });
     await vi.advanceTimersByTimeAsync(20);
-    expect(textOf(t.root)).toContain("This can take a minute while the image is pulled, please wait…");
+    expect(textOf(t.root)).toContain("Press Esc or Ctrl+C to cancel.");
 
     t.cbs().onFrame({ id: "1", t: "debugStatus", text: "adding ephemeral container" });
     t.cbs().onFrame({ id: "1", t: "debugStatus", text: "pulling image nicolaka/netshoot:v0.13" });

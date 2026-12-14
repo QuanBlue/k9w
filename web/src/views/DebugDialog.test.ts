@@ -256,17 +256,17 @@ describe("DebugDialog", () => {
     // Title in k9s border, ephemeral persistence note, no copy options yet
     expect(textOf(root)).toContain("Debug pod prod/api-0");
     expect(byId(root, "dbg-mode")?.props["data-value"]).toBe("ephemeral");
-    // Allowlist-only -> Select button showing "image — description" for the default first image
+    // Allowlist-only -> Select button showing the default first image; options show the description under it
     const imgBtn = byId(root, "dbg-image")!;
     expect(imgBtn.tag).toBe("button");
     expect(imgBtn.props["data-value"]).toBe("busybox:1.36");
-    expect(textOf(imgBtn)).toContain("busybox:1.36 — basic shell tools");
+    expect(textOf(imgBtn)).toContain("busybox:1.36");
     // Opening image dropdown shows descriptions when present and plain image when empty
     imgBtn.props.onClick({ detail: 1 });
     const imgOptTexts = findAll(root, "li").map((li) => textOf(li));
-    expect(imgOptTexts.some((t) => t.includes("busybox:1.36 — basic shell tools"))).toBe(true);
-    expect(imgOptTexts.some((t) => t.includes("nicolaka/netshoot:v0.13 — network troubleshooting"))).toBe(true);
-    expect(imgOptTexts.some((t) => t.includes("alpine:3.21") && !t.includes("alpine:3.21 —"))).toBe(true);
+    expect(imgOptTexts.some((t) => t.includes("busybox:1.36") && t.includes("basic shell tools"))).toBe(true);
+    expect(imgOptTexts.some((t) => t.includes("nicolaka/netshoot:v0.13") && t.includes("network troubleshooting"))).toBe(true);
+    expect(imgOptTexts.some((t) => t.includes("alpine:3.21") && !t.includes("—"))).toBe(true);
     findAll(root, "li").find((li) => li.props["data-value"] === "busybox:1.36")!.props.onClick({ preventDefault() {} });
     // Default target container = first running ("web")
     expect(byId(root, "dbg-target")?.props["data-value"]).toBe("web");
@@ -387,9 +387,9 @@ describe("DebugDialog", () => {
     pickSelect(root, "dbg-replace-c", "app");
     expect(byId(root, "dbg-replace-cmd")?.props.value).toBe("sleep infinity");
     pickSelect(root, "dbg-attach", "app");
-    // Set image override for sidecar also shows "image — description"
+    // Set image override for sidecar also shows the image with its description
     byId(root, "dbg-img-sidecar")!.props.onClick({ detail: 1 });
-    expect(findAll(root, "li").some((li) => textOf(li).includes("busybox:1.36 — basic shell tools"))).toBe(true);
+    expect(findAll(root, "li").some((li) => textOf(li).includes("busybox:1.36") && textOf(li).includes("basic shell tools"))).toBe(true);
     findAll(root, "li").find((li) => li.props["data-value"] === "alpine:3.21")!.props.onClick({ preventDefault() {} });
 
     findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });

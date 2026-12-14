@@ -159,6 +159,7 @@ export function ShellView(props: { route: Route }): JSX.Element {
       setCleanupText("");
       setPhase("starting");
       t.term.options.disableStdin = true;
+      queueMicrotask(() => frameEl?.focus({ preventScroll: true }));
       handle = env.ws.openStream(
         { ...dbg, cols: t.term.cols, rows: t.term.rows },
         { onFrame, onData: writeOut, onReconnect: () => null },
@@ -289,6 +290,30 @@ export function ShellView(props: { route: Route }): JSX.Element {
     ),
   );
 
+  // Keys the view itself answers while no shell runs: Esc or Ctrl+C cancels a debug
+  // session that is still starting (the server then deletes what it created), and
+  // Esc or Enter leaves the end screen. Listened on the document so they work wherever
+  // the focus came back to after switching apps (the terminal, the page body), but not
+  // inside another control such as the command prompt or a menu.
+  function onViewKey(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.isComposing) return;
+    const p = phase();
+    if (p !== "starting" && p !== "ended") return;
+    const t = e.target as Node | null;
+    const own = !t || t === document.body || t === document.documentElement || t === frameEl || host.contains(t);
+    if (!own) return;
+    const ctrlC = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "c";
+    const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+    const hit = p === "starting" ? (plain && e.key === "Escape") || ctrlC : plain && (e.key === "Escape" || e.key === "Enter");
+    if (!hit) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (p === "starting") env.flash("debug session cancelled", "info");
+    env.back();
+  }
+  document.addEventListener("keydown", onViewKey, true);
+  onCleanup(() => document.removeEventListener("keydown", onViewKey, true));
+
   // Live theme switch while the terminal is open.
   createEffect(on(activeTheme, () => term?.retheme(), { defer: true }));
 
@@ -312,7 +337,8 @@ export function ShellView(props: { route: Route }): JSX.Element {
   const scope = () => `${ns() ? ns() + "/" : ""}${pod()}${container() ? ":" + container() : ""}`;
   const frameTitle = () => {
     const count = phase() === "running" ? "live" : phase();
-    const hint = phase() === "ended" || phase() === "disabled" ? undefined : `<${displayKey(SHELL_EXIT)}> close`;
+    const hint =
+      phase() === "ended" || phase() === "disabled" ? undefined : phase() === "starting" ? "<esc>/<ctrl-c> cancel" : `<${displayKey(SHELL_EXIT)}> close`;
     if (!isDebug()) return { name: "Shell", scope: scope(), count, hint };
     const r = readyTarget();
     if (r) return { name: `debug ${r.pod}/${r.container}`, scope: r.ns || undefined, count, hint };
@@ -352,7 +378,10 @@ export function ShellView(props: { route: Route }): JSX.Element {
             {endLevel() === "info" ? "✔︎" : endLevel() === "warn" ? "⚠︎" : "✖︎"}
           </span>
           <div class="shell-end-body">
-            <div class="shell-end-title">{endText()}</div>
+            <div class="shell-end-title">{endText().split("\n")[0]}</div>
+            <Show when={endText().includes("\n")}>
+              <div class="shell-end-detail">{endText().slice(endText().indexOf("\n") + 1)}</div>
+            </Show>
             <Show when={cleanupText()}>
               <div class="shell-end-text">{cleanupText()}</div>
             </Show>
@@ -482,7 +511,7 @@ function DebugStartStatus(props: { lines: readonly string[] }): JSX.Element {
         }}
       </Index>
       <div class="debug-status-hint" data-debug-hint="">
-        This can take a minute while the image is pulled, please wait…
+        This can take a minute the first time the image is pulled to the node (later sessions reuse it). Press Esc or Ctrl+C to cancel.
       </div>
     </div>
   );

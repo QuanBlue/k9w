@@ -5,7 +5,7 @@ import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { ApiError, endSession, errorText, listSessions, type LoginSession } from "../../api";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Hints } from "../../components/MenuBox";
-import { keyAction, whenText } from "../passkeys/rows";
+import { ageText, keyAction, whenText } from "../passkeys/rows";
 import "../passkeys/passkeys.css";
 
 export interface SessionsPanelProps {
@@ -158,8 +158,8 @@ export default function SessionsPanel(props: SessionsPanelProps): JSX.Element {
           <div class="passkeys-list" role="listbox" aria-label="Your sessions" tabindex="0" aria-activedescendant={`session-row-${sel()}`}>
             <div class="passkeys-row passkeys-head" aria-hidden="true">
               <span>FROM</span>
-              <span>SIGNED IN</span>
-              <span>LAST ACTIVE</span>
+              <span>AGE</span>
+              <span>ACTIVE</span>
             </div>
             <For each={rows()}>
               {(s, i) => (
@@ -178,8 +178,8 @@ export default function SessionsPanel(props: SessionsPanelProps): JSX.Element {
                       <span class="passkeys-tag"> (this session)</span>
                     </Show>
                   </span>
-                  <span>{whenText(s.createdAt)}</span>
-                  <span>{whenText(s.lastSeenAt)}</span>
+                  <span title={whenText(s.createdAt)}>{ageText(s.createdAt)}</span>
+                  <span title={whenText(s.lastSeenAt)}>{ageText(s.lastSeenAt)}</span>
                 </div>
               )}
             </For>

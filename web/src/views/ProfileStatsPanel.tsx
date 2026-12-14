@@ -9,7 +9,7 @@ import { RANGES, type Range } from "../stats/api";
 import { fmtCount } from "../stats/chart";
 import { BarChart, BarList } from "../stats/charts";
 import { getUserStats, isUserStatsEmpty, userStatsNote, type UserStatPoint, type UserStatsView } from "../stats/userApi";
-import { currentTimezone, isUtcOverride, timezoneBadgeLabel, timezoneOffsetLabel, toggleUtcOverride } from "../timezone";
+import { currentTimezone, isUtcOverride, timezoneOffsetLabel } from "../timezone";
 import "../stats/stats.css";
 
 const REFRESH_MS = 30_000;
@@ -155,17 +155,6 @@ export default function ProfileStatsPanel(props: ProfileStatsPanelProps): JSX.El
             title="Read the numbers again (r)"
           >
             refresh (r)
-          </button>
-          <button
-            type="button"
-            class="tool st-tz-toggle"
-            classList={{ active: isUtcOverride() }}
-            aria-pressed={isUtcOverride()}
-            title={isUtcOverride() ? "Temporary UTC override active — click to restore configured timezone" : "Click to toggle temporary UTC comparison"}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleUtcOverride()}
-          >
-            tz: {timezoneBadgeLabel()}
           </button>
           <Show when={props.onOpenPreferences}>
             <button

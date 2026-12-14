@@ -184,6 +184,10 @@
   border: 1px solid var(--input-border);
   border-radius: 0;
 }
+/* A pick list first: the hand until it has the focus, then the text caret for typing a filter. */
+.k-cmb > input:not(:focus):not(:disabled) {
+  cursor: pointer;
+}
 .k-cmb > input:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--title) 65%, var(--input-border));
   background: color-mix(in srgb, var(--title) 6%, var(--input-bg));

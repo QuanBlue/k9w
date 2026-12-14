@@ -508,6 +508,11 @@ body.splitting .admin-main {
   margin: 0;
   transition: color 0.3s;
 }
+/* The logo, the usage alert and the session line (6 x 16.2 + 2 x 18 px) overran the 7-row
+   header and cut the session line: with the alert shown, tighten the logo (6 x 14.85 + 36 = 125 px). */
+.logo-col:has(> .usage-alert) > .logo {
+  line-height: 1.1;
+}
 .logo.logo-crit {
   color: var(--error);
 }
@@ -1723,6 +1728,13 @@ p.confirm-warn .btn,
 .shell-end-title {
   color: var(--end);
   font-weight: bold;
+}
+.shell-end-detail {
+  margin-top: 2px;
+  color: var(--end);
+  opacity: 0.8;
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
 }
 .shell-end-text {
   margin-top: 2px;
@@ -3974,9 +3986,11 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   border-color: var(--title);
   box-shadow: 0 0 0 1px var(--title);
 }
+/* A setting that cannot be changed here (fixed by the deployment, or by the type) is greyed out,
+   not struck through: the value still holds. */
 .set-input:disabled {
   opacity: 0.5;
-  text-decoration: line-through;
+  cursor: not-allowed;
 }
 .set-bool {
   font: inherit;
@@ -4093,8 +4107,13 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   gap: 4px 0.75ch;
   padding: 2px 8px;
 }
+/* `.set-edit .k-select` fixes the height of a one-line pick list; a chip list grows with its rows. */
+.set-edit .set-multi-btn {
+  height: auto;
+}
 .set-multi-btn:disabled {
-  text-decoration: line-through;
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .set-chip {
   color: var(--std);
@@ -4106,6 +4125,11 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .set-chip-req,
 .set-chip-none {
   color: var(--dim);
+}
+/* The empty list's placeholder is text, not a chip. */
+.set-chip-none {
+  border-color: transparent;
+  padding: 0;
 }
 .set-chip-x {
   color: var(--menu-key);

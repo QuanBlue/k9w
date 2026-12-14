@@ -100,19 +100,18 @@
   margin-left: 2ch;
   color: var(--dim);
 }
-/* A list whose choices carry an explanation stays a readable width; the text wraps. */
-.k-pop:has(.k-opt-has-desc) {
-  /* the inline max-width is the window; min-width (inline) keeps it at least as wide as the field */
-  width: min(64ch, calc(100vw - 2rem));
-}
+/* A list whose choices carry an explanation is as wide as its longest choice, so a long name (an
+   image with its registry) stays on one line; only the explanation wraps, at a readable width.
+   The inline max-width is the window; min-width (inline) keeps it at least as wide as the field. */
 .k-opt-has-desc {
   height: auto;
   padding-top: 0.25rem;
   padding-bottom: 0.3rem;
-  white-space: normal;
 }
 .k-opt-desc {
   display: block;
+  max-width: 64ch;
+  white-space: normal;
   padding-left: 2ch;
   color: var(--dim);
   font-size: 0.92em;

@@ -790,12 +790,17 @@ func TestDrain(t *testing.T) {
 		if w := e.do("POST", drain, `{"dryRun":true}`, true); w.Code != 200 {
 			t.Fatalf("kept kube-system pods refused the drain: %d %s", w.Code, w.Body)
 		}
-		// A kube-system pod the drain would evict (coredns): only a super-admin.
+		// A kube-system pod the drain would evict (coredns): the plan refuses
+		// it, and only a super-admin may drain.
 		e, api = newActionsEnv(t, &writeAuth{stepUp: true}, rw)
 		api.add("default", "web-1", "ReplicaSet", "")
 		api.add("kube-system", "coredns-1", "ReplicaSet", "")
-		w := e.do("POST", drain, `{}`, true)
-		if w.Code != 403 || errorCode(t, w) != "namespace_protected" || len(api.calls()) != 0 {
+		w := e.do("POST", drain, `{"dryRun":true}`, true)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"coredns-1","owner":"ReplicaSet/coredns-1","action":"refuse"`) && !strings.Contains(w.Body.String(), "only k9w:super-admin may evict pods of kube-system") {
+			t.Fatalf("plan: %d %s", w.Code, w.Body)
+		}
+		w = e.do("POST", drain, `{}`, true)
+		if w.Code != 409 || len(api.calls()) != 0 {
 			t.Fatalf("%d %s %q", w.Code, w.Body, api.calls())
 		}
 	})

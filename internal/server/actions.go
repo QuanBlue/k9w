@@ -166,14 +166,20 @@ func (s *Server) planDrain(r *http.Request, c *kube.Client, node string, o kube.
 	}
 	plan := kube.PlanDrain(pods, o)
 	id := requestScope(r).id
+	// Every node runs pods of Kubernetes' own namespaces (kube-system): they do
+	// not stop a cordon or a drain that leaves them, but outside k9w:super-admin
+	// the drain may not evict one, so the plan refuses it (and a drain answers 409).
+	for i := range plan {
+		if plan[i].Action == kube.PlanEvict && s.protect.SystemOnly(id, plan[i].Namespace) {
+			plan[i].Action, plan[i].Reason = kube.PlanRefuse, "only k9w:super-admin may evict pods of "+plan[i].Namespace
+		}
+	}
 	if hidden := s.protect.HiddenIn(id); hidden != nil {
 		if slices.ContainsFunc(plan, func(p kube.PlanPod) bool {
-			evict := drain && p.Action == kube.PlanEvict
-			if !evict && s.protect.SystemOnly(id, p.Namespace) {
-				// Every node runs kube-system pods (DaemonSets, static pods):
-				// cordoning, or a drain that leaves them, does not touch them.
+			if s.protect.SystemOnly(id, p.Namespace) {
 				return false
 			}
+			evict := drain && p.Action == kube.PlanEvict
 			return hidden(p.Namespace, p.Name) || (evict && s.protect.ReadOnlyNamespace(id, p.Namespace))
 		}) {
 			auditEvent(r).Action = audit.ProtectedNamespaceDenied

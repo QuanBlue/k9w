@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -1061,5 +1062,158 @@ func TestTurnRawPromQLIsAuditedAndAdminOnly(t *testing.T) {
 	}
 	if ev := e.auditOf(audit.AIMetricsRaw); len(ev) != 2 || ev[1].Outcome != audit.Success || ev[1].User != "root" {
 		t.Fatalf("audit: %+v", ev)
+	}
+}
+
+func TestMetricsCallTimeoutRespectsPromTimeout(t *testing.T) {
+	prom := newFakeProm(t)
+	var seenRem time.Duration
+	fr := &fakeReader{canList: func(ctx context.Context, _ kube.GVR, _ string) error {
+		dl, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("missing deadline on query_metrics context")
+		}
+		seenRem = time.Until(dl)
+		return nil
+	}}
+	pc := testPromConfig(prom.srv.URL)
+	pc.Timeout = "45s"
+	if err := pc.check(); err != nil {
+		t.Fatal(err)
+	}
+	tb, _ := metricsBox(t, fr, prom, false, false, "", pc)
+	res, _ := runMetrics(tb, mq("pod_oom_kills", "shop", "", "", "", "1h"))
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", res.Content)
+	}
+	// pod_oom_kills runs 2 queries with a 45s per-query timeout -> needs > 90s,
+	// must NOT be cut off at callTimeout (20s).
+	if seenRem < 85*time.Second || seenRem > 3*time.Minute+time.Second {
+		t.Fatalf("query_metrics context deadline = %s, want ~95s (bounded at <= 3m)", seenRem)
+	}
+
+	// Table check for computed deadline across query counts and bounds.
+	for _, tc := range []struct {
+		name        string
+		base, promT time.Duration
+		queries     int
+		want        time.Duration
+	}{
+		{"default 10s x1 keeps callTimeout", callTimeout, 10 * time.Second, 1, callTimeout},
+		{"default 10s x2 exceeds callTimeout", callTimeout, 10 * time.Second, 2, 25 * time.Second},
+		{"45s x1", callTimeout, 45 * time.Second, 1, 50 * time.Second},
+		{"45s x2", callTimeout, 45 * time.Second, 2, 95 * time.Second},
+		{"60s x2", callTimeout, 60 * time.Second, 2, 125 * time.Second},
+		{"60s x3 capped at 3m", callTimeout, 60 * time.Second, 3, maxMetricsCallTimeout},
+		{"zero promTimeout defaults to 10s", callTimeout, 0, 2, 25 * time.Second},
+	} {
+		if got := metricsCallTimeout(tc.base, tc.promT, tc.queries); got != tc.want {
+			t.Errorf("%s: metricsCallTimeout = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	// Non-metrics tool keeps base timeout; raw PromQL uses 1 query.
+	if got := tb.callTimeoutFor(ToolList, args{}); got != callTimeout {
+		t.Errorf("non-metrics callTimeoutFor = %s, want %s", got, callTimeout)
+	}
+	if got := tb.callTimeoutFor(ToolQueryMetrics, args{Template: metricsRaw}); got != 50*time.Second {
+		t.Errorf("raw query_metrics callTimeoutFor = %s, want 50s", got)
+	}
+}
+
+func TestBrokenMetricsSourceNotifiesModel(t *testing.T) {
+	cfg := &Config{
+		Providers: []ProviderConfig{{
+			ID: "p", Type: "openai", BaseURL: "http://127.0.0.1",
+			Models: []ModelConfig{{ID: "m"}},
+		}},
+		Metrics: MetricsConfig{Prometheus: &PrometheusConfig{
+			URL:   "http://127.0.0.1:9090",
+			Auth:  PrometheusAuth{Type: PromAuthNone},
+			CAPEM: "not-a-pem",
+		}},
+	}
+	prov := &fakeProv{t: t, steps: []provStep{stepText("metrics are unavailable"), stepText("web ok")}}
+	svc, err := NewService(Options{
+		Config:      cfg,
+		Reader:      func(kube.Identity) (Reader, error) { return &fakeReader{}, nil },
+		NewProvider: func(*ProviderConfig) (Provider, error) { return prov, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	// 1. Service chat turn: query_metrics omitted, system note includes scrubbed reason.
+	ans := svc.AskService(context.Background(), ServiceQuestion{
+		Identity: idAlice, Reader: &fakeReader{}, Model: "p/m", Text: "show memory trend",
+	})
+	if ans.Text != "metrics are unavailable" {
+		t.Fatalf("answer: %+v", ans)
+	}
+	req := prov.req(0)
+	if slices.ContainsFunc(req.Tools, func(d ToolDef) bool { return d.Name == ToolQueryMetrics }) {
+		t.Error("query_metrics must not be offered when the client cannot be built")
+	}
+	combined := strings.ToLower(req.System + "\n" + req.Messages[0].Text)
+	if !strings.Contains(combined, "unavailable") || !strings.Contains(combined, "not valid pem") {
+		t.Fatalf("model was not told that the metrics source is configured but unavailable:\nsystem=%q\nmsg=%q", req.System, req.Messages[0].Text)
+	}
+
+	// 2. Web UI turn: same unavailable note, query_metrics still omitted.
+	raw, _ := json.Marshal(ClientTurn{Model: "p/m", Kind: TurnAsk, Text: "check cpu trend"})
+	svc.Turn(context.Background(), idAlice, netip.Addr{}, raw, func(Event) bool { return true })
+	reqWeb := prov.req(1)
+	if slices.ContainsFunc(reqWeb.Tools, func(d ToolDef) bool { return d.Name == ToolQueryMetrics }) {
+		t.Error("web turn offered query_metrics for broken source")
+	}
+	if !strings.Contains(strings.ToLower(reqWeb.System), "unavailable") || !strings.Contains(strings.ToLower(reqWeb.System), "not valid pem") {
+		t.Fatalf("web turn missing unavailable note: %q", reqWeb.System)
+	}
+
+	// 3. Per-cluster broken source via SetPromSourceStatus scrubs URLs with credentials;
+	//    unconfigured remote cluster adds no note at all.
+	prov2 := &fakeProv{t: t, steps: []provStep{stepText("remote broken"), stepText("remote none")}}
+	svc2, err := NewService(Options{
+		Config: &Config{Providers: cfg.Providers},
+		Reader: func(kube.Identity) (Reader, error) { return &fakeReader{}, nil },
+		NewProvider: func(*ProviderConfig) (Provider, error) {
+			return prov2, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc2.Close()
+	svc2.SetPromSourceStatus(func(cluster string) (*PromEndpoint, string) {
+		if cluster == "prod" {
+			return nil, "cannot connect to https://ops:s3cr3tpass@prom.internal:9090/api?token=tok1234567890123456: no secret is stored"
+		}
+		return nil, ""
+	})
+	prodID := idAlice
+	prodID.Cluster = "prod"
+	svc2.AskService(context.Background(), ServiceQuestion{
+		Identity: prodID, Reader: &fakeReader{}, Model: "p/m", Text: "why slow?",
+	})
+	reqProd := prov2.req(0)
+	if slices.ContainsFunc(reqProd.Tools, func(d ToolDef) bool { return d.Name == ToolQueryMetrics }) {
+		t.Error("query_metrics offered for broken per-cluster source")
+	}
+	for _, leak := range []string{"s3cr3tpass", "ops:", "tok1234567890123456", "prom.internal"} {
+		if strings.Contains(reqProd.System, leak) {
+			t.Errorf("credential/URL leaked in unavailable note (%q): %q", leak, reqProd.System)
+		}
+	}
+	if !strings.Contains(reqProd.System, "no secret is stored") || !strings.Contains(strings.ToLower(reqProd.System), "unavailable") {
+		t.Errorf("missing scrubbed reason in system prompt: %q", reqProd.System)
+	}
+
+	otherID := idAlice
+	otherID.Cluster = "unconfigured"
+	svc2.AskService(context.Background(), ServiceQuestion{
+		Identity: otherID, Reader: &fakeReader{}, Model: "p/m", Text: "hello",
+	})
+	if got := prov2.req(1).System; got != SystemPrompt {
+		t.Errorf("unconfigured cluster modified system prompt: %q", got)
 	}
 }

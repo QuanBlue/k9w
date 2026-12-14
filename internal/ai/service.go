@@ -109,6 +109,9 @@ type Service struct {
 	st atomic.Pointer[state]
 	// promFor is the per-cluster metrics source (SetPromSource); nil: none.
 	promFor atomic.Pointer[func(cluster string) *PromEndpoint]
+	// promStatusFor is SetPromSourceStatus: returns the endpoint or a reason
+	// when a source is configured for the cluster but cannot be built.
+	promStatusFor atomic.Pointer[func(cluster string) (*PromEndpoint, string)]
 	// promRawFor reports whether raw PromQL is enabled via deployment metrics config.
 	promRawFor atomic.Pointer[func(cluster string) bool]
 	// rightSizingFor overrides RightSizing + RightSizingOn per cluster when set.

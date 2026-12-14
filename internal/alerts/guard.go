@@ -267,3 +267,17 @@ func (g *groupReader) CanList(ctx context.Context, gvr kube.GVR, ns string) erro
 	}
 	return g.r.CanList(ctx, gvr, ns)
 }
+
+// HidesObject reports whether an object is outside the group's namespace scope
+// or hidden by the wrapped reader (for example protect in a shared namespace).
+func (g *groupReader) HidesObject(kind, ns, name string) bool {
+	if ns != "" && !g.in(ns) {
+		return true
+	}
+	if h, ok := g.r.(interface {
+		HidesObject(kind, ns, name string) bool
+	}); ok {
+		return h.HidesObject(kind, ns, name)
+	}
+	return false
+}

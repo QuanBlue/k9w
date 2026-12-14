@@ -138,11 +138,28 @@ func (s *Service) PromEndpoint() *PromEndpoint {
 // (nil: the assistant's own Prometheus applies, on the primary cluster only).
 // f is asked on every use, so a changed source applies at once.
 func (s *Service) SetPromSource(f func(cluster string) *PromEndpoint) {
+	s.promStatusFor.Store(nil)
 	if f == nil {
 		s.promFor.Store(nil)
 		return
 	}
 	s.promFor.Store(&f)
+}
+
+// SetPromSourceStatus is SetPromSource that also reports a reason when a
+// cluster has a configured metrics source that cannot currently be built.
+func (s *Service) SetPromSourceStatus(f func(cluster string) (*PromEndpoint, string)) {
+	if f == nil {
+		s.promStatusFor.Store(nil)
+		s.promFor.Store(nil)
+		return
+	}
+	s.promStatusFor.Store(&f)
+	plain := func(cluster string) *PromEndpoint {
+		ep, _ := f(cluster)
+		return ep
+	}
+	s.promFor.Store(&plain)
 }
 
 // SetPromRawAllowed lets per-cluster deployment metrics configuration opt in to

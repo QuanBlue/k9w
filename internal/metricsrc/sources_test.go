@@ -552,3 +552,34 @@ func TestTestRejectsCorruptStoredSecret(t *testing.T) {
 		t.Fatalf("got %v, want ErrInvalid", err)
 	}
 }
+
+func TestAssistantEndpointStatusReportsBrokenSource(t *testing.T) {
+	ctx := context.Background()
+	s, b := newSources(t)
+	// Store a bearer-auth override with no secret: configured, but cannot build.
+	cfg := Config{Kind: KindPrometheus, URL: "http://prom:9090", AuthType: AuthBearer}
+	norm, err := cfg.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(record{V: recordVersion, Config: norm, FP: norm.fingerprint()})
+	snap, err := b.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Save(ctx, snap, map[string][]byte{entryOf("prod"): raw}); err != nil {
+		t.Fatal(err)
+	}
+	ep, reason := s.AssistantEndpointStatus("prod")
+	if ep != nil || reason == "" {
+		t.Fatalf("broken override: ep=%v reason=%q, want nil and non-empty reason", ep, reason)
+	}
+	// Cached hit returns the same reason.
+	if ep2, reason2 := s.AssistantEndpointStatus("prod"); ep2 != nil || reason2 != reason {
+		t.Fatalf("cached broken override: ep=%v reason=%q, want nil and %q", ep2, reason2, reason)
+	}
+	// Unconfigured cluster returns nil and empty reason.
+	if ep, reason := s.AssistantEndpointStatus("none"); ep != nil || reason != "" {
+		t.Fatalf("unconfigured cluster: ep=%v reason=%q, want nil and empty", ep, reason)
+	}
+}

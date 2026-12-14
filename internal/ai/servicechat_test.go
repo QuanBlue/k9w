@@ -310,3 +310,20 @@ func TestServiceTurnAnswerLanguage(t *testing.T) {
 		t.Fatalf("unknown explicit lang system prompt = %q, want default English", got)
 	}
 }
+
+func TestChatRulesSteerToQueryMetrics(t *testing.T) {
+	// The investigation-leads paragraph in chatRules must steer the model to
+	// query_metrics when offered, not only the node-refused fallback line.
+	const anchor = "Investigate to the end in this one turn."
+	i := strings.Index(chatRules, anchor)
+	if i < 0 {
+		t.Fatal("missing investigation paragraph in chatRules")
+	}
+	para := chatRules[i:]
+	if j := strings.Index(para, "\n\n"); j >= 0 {
+		para = para[:j]
+	}
+	if !strings.Contains(para, ToolQueryMetrics) {
+		t.Fatalf("chatRules investigation paragraph does not mention %s: %q", ToolQueryMetrics, para)
+	}
+}

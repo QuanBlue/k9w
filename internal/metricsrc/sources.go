@@ -117,6 +117,7 @@ type Sources struct {
 type cachedEndpoint struct {
 	raw []byte
 	ep  *ai.PromEndpoint
+	err string
 }
 
 // New builds the sources.
@@ -283,38 +284,45 @@ func (s *Sources) Override(cluster string) *ai.PromEndpoint {
 }
 
 func (s *Sources) override(cluster string) (*ai.PromEndpoint, string) {
+	ep, sc, _ := s.overrideStatus(cluster)
+	return ep, sc
+}
+
+func (s *Sources) overrideStatus(cluster string) (*ai.PromEndpoint, string, string) {
 	if s == nil || s.o.Backend == nil {
-		return nil, ""
+		return nil, "", ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
 	data, err := s.entries(ctx)
 	if err != nil {
 		s.o.Log.Warn("metrics sources: cannot read the store", "err", err)
-		return nil, ""
+		return nil, "", ""
 	}
 	raw := data[entryOf(cluster)]
 	if len(raw) == 0 {
-		return nil, ""
+		return nil, "", ""
 	}
 	s.mu.Lock()
 	if c, ok := s.eps[cluster]; ok && bytes.Equal(c.raw, raw) {
 		s.mu.Unlock()
-		return c.ep, scopeOf(raw)
+		return c.ep, scopeOf(raw), c.err
 	}
 	s.mu.Unlock()
 	ep, viaProxy, err := s.endpoint(cluster, raw)
+	var reason string
 	if err != nil {
-		s.o.Log.Warn("metrics sources: the source of a cluster cannot be used", "cluster", cluster, "reason", err.Error())
+		reason = err.Error()
+		s.o.Log.Warn("metrics sources: the source of a cluster cannot be used", "cluster", cluster, "reason", reason)
 		if viaProxy {
 			// Do not permanently cache transient proxy/readiness errors.
-			return nil, ""
+			return nil, "", reason
 		}
 	}
 	s.mu.Lock()
-	s.eps[cluster] = cachedEndpoint{raw: raw, ep: ep}
+	s.eps[cluster] = cachedEndpoint{raw: raw, ep: ep, err: reason}
 	s.mu.Unlock()
-	return ep, scopeOf(raw)
+	return ep, scopeOf(raw), reason
 }
 
 func scopeOf(raw []byte) string {
@@ -349,16 +357,31 @@ func (s *Sources) Effective(cluster string) (ep *ai.PromEndpoint, scope string, 
 // AssistantEndpoint returns the endpoint the assistant should use for cluster:
 // a console override, else the cluster's deployment metrics source.
 func (s *Sources) AssistantEndpoint(cluster string) *ai.PromEndpoint {
+	ep, _ := s.AssistantEndpointStatus(cluster)
+	return ep
+}
+
+// AssistantEndpointStatus is AssistantEndpoint along with a reason when a
+// source is configured for cluster but cannot currently be built.
+func (s *Sources) AssistantEndpointStatus(cluster string) (*ai.PromEndpoint, string) {
 	if cluster == "" {
 		cluster = clusters.DefaultID
 	}
-	if ep := s.Override(cluster); ep != nil {
-		return ep
+	ep, _, overrideErr := s.overrideStatus(cluster)
+	if ep != nil {
+		return ep, ""
 	}
+	var deployErr string
 	if s != nil && s.o.Deployment != nil {
-		return s.o.Deployment.endpoint(cluster, s.o.Net, s.o.HTTP, s.o.Proxy)
+		ep, deployErr = s.o.Deployment.endpointStatus(cluster, s.o.Net, s.o.HTTP, s.o.Proxy)
+		if ep != nil {
+			return ep, ""
+		}
 	}
-	return nil
+	if overrideErr != "" {
+		return nil, overrideErr
+	}
+	return nil, deployErr
 }
 
 // InClusterProxyTarget reports whether cluster's active metrics configuration

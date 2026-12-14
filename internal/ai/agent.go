@@ -63,6 +63,9 @@ type turn struct {
 	kind  string    // the kind of the client turn
 	lang  string    // allow-listed answer language (LangEnglish, LangVietnamese, LangAuto)
 	tools []ToolDef // the tools offered to the model
+	// metricsUnavailable is a scrubbed one-line system note when a metrics
+	// source is configured for the cluster but cannot be built.
+	metricsUnavailable string
 	// compactFailed: a compaction failed in this turn; it is not tried again.
 	compactFailed bool
 
@@ -315,11 +318,12 @@ func (t *turn) prepare() *endInfo {
 	if t.svc != nil {
 		// What is read here leaves the cluster for a chat: redacted always.
 		t.tb = NewToolbox(r, true)
-		ms := t.s.metricsFor(t.st, t.id)
+		ms, unavail := t.s.metricsForStatus(t.st, t.id)
 		if ms != nil {
 			ms.Raw, ms.NodesWithoutRBAC = false, t.svc.nodeMetrics
 			t.tb.EnableMetrics(ms)
 		}
+		t.metricsUnavailable = unavail
 		t.tools = t.svc.toolDefs(ms != nil)
 		return nil
 	}
@@ -329,11 +333,12 @@ func (t *turn) prepare() *endInfo {
 	if secretReveal {
 		t.tb.EnableHelmValues(t.auditHelmValues)
 	}
-	ms := t.s.metricsFor(t.st, t.id)
+	ms, unavail := t.s.metricsForStatus(t.st, t.id)
 	if ms != nil {
 		ms.OnRaw = t.auditRawMetrics
 		t.tb.EnableMetrics(ms)
 	}
+	t.metricsUnavailable = unavail
 	t.tools = ToolDefsFor(secretReveal, ms != nil, ms != nil && ms.Raw)
 	if fp := t.s.rightSizingFor.Load(); fp != nil && *fp != nil {
 		if fn := (*fp)(normClusterID(t.id.Cluster)); fn != nil {

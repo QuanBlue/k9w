@@ -2,12 +2,16 @@ package protect
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
@@ -360,4 +364,122 @@ func (s *objReader) PodMetrics(_ context.Context, ns string, _ kube.Selectors) (
 func (s *objReader) Describe(_ context.Context, _ kube.GVR, ns, name string) (string, error) {
 	s.calls = append(s.calls, "describe "+ns+"/"+name)
 	return "described", nil
+}
+
+type scriptProvider struct {
+	calls int
+	seen  []ai.Request
+	steps []ai.Response
+}
+
+func (p *scriptProvider) Complete(_ context.Context, req ai.Request, onText func(string)) (*ai.Response, error) {
+	p.seen = append(p.seen, req)
+	r := p.steps[p.calls]
+	p.calls++
+	if onText != nil && r.Message.Text != "" {
+		onText(r.Message.Text)
+	}
+	return &r, nil
+}
+
+func TestObjectsModeQueryMetricsHidesOwnSeries(t *testing.T) {
+	now := time.Now().Unix()
+	promSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		type row struct {
+			Metric map[string]string `json:"metric"`
+			Values [][2]any          `json:"values"`
+		}
+		var rows []row
+		if strings.Contains(q, "kubelet_volume_stats") {
+			rows = []row{
+				{Metric: map[string]string{"persistentvolumeclaim": "k9w-data"}, Values: [][2]any{{now - 60, "0.5"}, {now, "0.6"}}},
+				{Metric: map[string]string{"persistentvolumeclaim": "my-claim"}, Values: [][2]any{{now - 60, "0.4"}, {now, "0.5"}}},
+				{Metric: map[string]string{"persistentvolumeclaim": "prom-data"}, Values: [][2]any{{now - 60, "0.2"}, {now, "0.3"}}},
+			}
+		} else {
+			rows = []row{
+				{Metric: map[string]string{"pod": "k9w-5d8c-xyz"}, Values: [][2]any{{now - 60, "0.1"}, {now, "0.2"}}},
+				{Metric: map[string]string{"pod": "prometheus-0"}, Values: [][2]any{{now - 60, "0.3"}, {now, "0.4"}}},
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data":   map[string]any{"resultType": "matrix", "result": rows},
+		})
+	}))
+	defer promSrv.Close()
+
+	ep, err := ai.NewPromEndpoint(nil, ai.PromSpec{URL: promSrv.URL, AuthType: ai.PromAuthNone}, promSrv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := policyFor("objects")
+	runFor := func(id kube.Identity, tpl string) string {
+		t.Helper()
+		prov := &scriptProvider{steps: []ai.Response{
+			{Message: ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{
+				ID:    "m1",
+				Name:  ai.ToolQueryMetrics,
+				Input: json.RawMessage(`{"template":"` + tpl + `","namespace":"monitoring","pod":"","container":"","node":"","range":"1h"}`),
+			}}}},
+			{Message: ai.Message{Role: ai.RoleAssistant, Text: "done"}},
+		}}
+		cfg := &ai.Config{Providers: []ai.ProviderConfig{{
+			ID: "p", Type: "openai", BaseURL: "http://127.0.0.1",
+			Models: []ai.ModelConfig{{ID: "m"}},
+		}}}
+		svc, err := ai.NewService(ai.Options{
+			Config:      cfg,
+			Reader:      func(kube.Identity) (ai.Reader, error) { return &objReader{}, nil },
+			NewProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return prov, nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+		svc.SetPromSource(func(string) *ai.PromEndpoint { return ep })
+
+		guarded := p.GuardReader(id, &objReader{})
+		ans := svc.AskService(context.Background(), ai.ServiceQuestion{
+			Identity: id, Reader: guarded, Model: "p/m", Text: "check metrics in monitoring",
+		})
+		if ans.Text != "done" || len(prov.seen) < 2 {
+			t.Fatalf("unexpected answer=%+v seen=%d", ans, len(prov.seen))
+		}
+		msgs := prov.seen[1].Messages
+		res := msgs[len(msgs)-1].ToolResults[0]
+		if res.IsError {
+			t.Fatalf("tool error: %s", res.Content)
+		}
+		return res.Content
+	}
+
+	// Non-admin in shared namespace: k9w's own pod and PVC series must be dropped.
+	podOut := runFor(editor, "pod_cpu")
+	if strings.Contains(podOut, "k9w-5d8c-xyz") {
+		t.Errorf("k9w pod leaked in query_metrics for editor: %s", podOut)
+	}
+	if !strings.Contains(podOut, "prometheus-0") {
+		t.Errorf("non-k9w pod missing in query_metrics for editor: %s", podOut)
+	}
+	pvcOut := runFor(editor, "pvc_usage")
+	if strings.Contains(pvcOut, "k9w-data") || strings.Contains(pvcOut, "my-claim") {
+		t.Errorf("k9w PVC leaked in query_metrics for editor: %s", pvcOut)
+	}
+	if !strings.Contains(pvcOut, "prom-data") {
+		t.Errorf("non-k9w PVC missing in query_metrics for editor: %s", pvcOut)
+	}
+
+	// Super-admin sees everything unchanged.
+	adminPodOut := runFor(admin, "pod_cpu")
+	if !strings.Contains(adminPodOut, "k9w-5d8c-xyz") || !strings.Contains(adminPodOut, "prometheus-0") {
+		t.Errorf("super-admin pod metrics missing series: %s", adminPodOut)
+	}
+	adminPVCOut := runFor(admin, "pvc_usage")
+	if !strings.Contains(adminPVCOut, "k9w-data") || !strings.Contains(adminPVCOut, "prom-data") {
+		t.Errorf("super-admin pvc metrics missing series: %s", adminPVCOut)
+	}
 }

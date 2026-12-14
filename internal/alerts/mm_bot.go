@@ -518,15 +518,13 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		// "ask" as a reply to an alert post analyses that alert.
 		if rest == "" && alertHit != nil {
 			target = alertCluster
-			question = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
-			data = kindTitles[alertHit.Kind] + " alert:\n" + strings.Join(alertHit.Items, "\n")
+			question, data = alertAnalysisPrompt(alertHit.Kind, alertHit.Items)
 			path = alertHit.Path
 		} else if rest != "" {
 			// Check if rest matches a delivery ID in any linked cluster (replacement for Ask AI button).
 			if cid, d, ok := s.findDeliveryByID(snap.Data, activeClusters, rest); ok {
 				target = cid
-				question = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
-				data = kindTitles[d.Kind] + " alert:\n" + strings.Join(d.Items, "\n")
+				question, data = alertAnalysisPrompt(d.Kind, d.Items)
 				path = d.Path
 			} else {
 				question = rest
@@ -559,7 +557,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 			target, conv = threadCluster, threadConv
 		case alertHit != nil:
 			target = alertCluster
-			data = kindTitles[alertHit.Kind] + " alert:\n" + strings.Join(alertHit.Items, "\n")
+			data = alertData(alertHit.Kind, alertHit.Items)
 			path = alertHit.Path
 		case toBot && rpText != "":
 			if tagged := alertClusterFromText(rpText); tagged != "" && slices.Contains(activeClusters, tagged) {

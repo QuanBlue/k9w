@@ -27,9 +27,11 @@ import (
 )
 
 const (
-	callTimeout     = 20 * time.Second
-	maxSelectorLen  = 1024
-	maxLogLineBytes = 4 << 10
+	callTimeout           = 20 * time.Second
+	maxMetricsCallTimeout = 3 * time.Minute
+	metricsTimeoutMargin  = 5 * time.Second
+	maxSelectorLen        = 1024
+	maxLogLineBytes       = 4 << 10
 	// maxLogReadBytes is the most of a log stream the logs tool reads.
 	maxLogReadBytes = 1 << 20
 	maxCellRunes    = 160
@@ -608,9 +610,41 @@ func (t *Toolbox) run(ctx context.Context, call ToolCall) outcome {
 		return bad("input", "is not a JSON object that matches the tool schema")
 	}
 	a = t.scoped(call.Name, a)
-	ctx, cancel := context.WithTimeout(ctx, t.timeout)
+	ctx, cancel := context.WithTimeout(ctx, t.callTimeoutFor(call.Name, a))
 	defer cancel()
 	return h(ctx, a)
+}
+
+// callTimeoutFor returns the deadline for one tool call. query_metrics can run
+// up to maxMetricQueries Prometheus queries, each with its own configured
+// timeout (up to 60s), so it gets max(t.timeout, promTimeout*queries + margin),
+// bounded at maxMetricsCallTimeout.
+func (t *Toolbox) callTimeoutFor(name string, a args) time.Duration {
+	if name != ToolQueryMetrics || t.metrics == nil || t.metrics.client == nil {
+		return t.timeout
+	}
+	queries := 1
+	if a.Template != metricsRaw {
+		if tpl := findMetricTemplate(a.Template); tpl != nil {
+			if n := len(tpl.build(metricParams{ns: "x", win: "120s"})); n > 0 {
+				queries = min(n, maxMetricQueries)
+			}
+		}
+	}
+	return metricsCallTimeout(t.timeout, t.metrics.client.timeout, queries)
+}
+
+func metricsCallTimeout(base, promTimeout time.Duration, queries int) time.Duration {
+	if promTimeout <= 0 {
+		promTimeout = DefaultPromTimeout
+	}
+	if queries < 1 {
+		queries = 1
+	} else if queries > maxMetricQueries {
+		queries = maxMetricQueries
+	}
+	need := min(promTimeout*time.Duration(queries)+metricsTimeoutMargin, maxMetricsCallTimeout)
+	return max(base, need)
 }
 
 // capResult cuts s to MaxToolResultBytes on a UTF-8 boundary and says how much

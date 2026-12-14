@@ -11,6 +11,10 @@ change flags, chart values or the API.
 
 - **Helm display name for alert channels (`alerts.telegram.clusters.<id>.name`, `alerts.mattermostCompatible.clusters.<id>.name`):** deployments can set an optional display name (trimmed, max 64 characters, no control characters; also accepted under the deprecated `alerts.mattermost` alias) for per-cluster Telegram and Mattermost-compatible alert channels instead of the default `"Telegram"` / `"Mattermost-compatible"` labels. Deployment names win over console names (`nameSource: "file"`), show as read-only with the `deployment` badge in **Admin > Clusters > Edit > Alerts > Channels**, and refuse console renames (`409 config_from_file`).
 
+### Fixed
+
+- **AI assistant Prometheus metrics (`query_metrics`):** chat investigation rules and alert analysis prompts (Telegram and Mattermost-compatible) now steer the model to `query_metrics` for OOMKilled, CrashLoop, NodeNotReady, and PVC usage alerts when offered; series for k9w's own pods and PVCs in a shared release namespace (`protect.releaseNamespace=objects`) are dropped for non-super-admins; `query_metrics` tool deadlines now honor configured Prometheus timeouts across multi-query templates (capped at 3 minutes); and a configured metrics source that cannot be built adds a scrubbed system note so the assistant can explain why metrics are unavailable.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added

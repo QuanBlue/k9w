@@ -546,7 +546,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		svc := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, nil, nil, a.runtime)
 		a.ai = svc
 		opts.AI = svc
-		svc.SetPromSource(a.sources.AssistantEndpoint)
+		svc.SetPromSourceStatus(a.sources.AssistantEndpointStatus)
 		svc.SetPromRawAllowed(a.sources.AllowRawPromQL)
 		svc.SetRightSizingFor(a.rightSizingForCluster(cfg))
 		svc.SetClusterPolicy(func(c string) (string, []string) {

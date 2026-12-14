@@ -142,3 +142,32 @@ func TestGroupReaderNamespaceScope(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+type hidingReader struct {
+	openReader
+	hide func(kind, ns, name string) bool
+}
+
+func (h *hidingReader) HidesObject(kind, ns, name string) bool { return h.hide(kind, ns, name) }
+
+func TestGroupReaderHidesObject(t *testing.T) {
+	inner := &hidingReader{hide: func(kind, ns, name string) bool {
+		return kind == "pods" && ns == "monitoring" && strings.HasPrefix(name, "k9w-")
+	}}
+	r := GuardReader(inner, []string{"monitoring"})
+	h, ok := r.(interface {
+		HidesObject(kind, ns, name string) bool
+	})
+	if !ok {
+		t.Fatal("groupReader does not implement HidesObject")
+	}
+	if !h.HidesObject("pods", "monitoring", "k9w-abc") {
+		t.Error("expected inner hidden pod to remain hidden")
+	}
+	if h.HidesObject("pods", "monitoring", "prometheus-0") {
+		t.Error("expected non-hidden pod in allowed namespace to be visible")
+	}
+	if !h.HidesObject("pods", "kube-system", "coredns-1") {
+		t.Error("expected pod outside group namespace scope to be hidden")
+	}
+}

@@ -34,6 +34,37 @@ var kindTitles = map[string]string{
 	KindSecurity:     "Suspected attack",
 }
 
+const alertAnalyseQuestion = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
+
+// alertAnalysisPrompt builds the assistant question and untrusted alert data
+// for alert analysis actions (Telegram Ask AI button, Mattermost "ask" reply
+// and "ask <id>").
+func alertAnalysisPrompt(kind string, items []string) (question, data string) {
+	question = alertAnalyseQuestion
+	if hint := alertMetricsHint(kind); hint != "" {
+		question += " " + hint
+	}
+	return question, alertData(kind, items)
+}
+
+func alertData(kind string, items []string) string {
+	return kindTitles[kind] + " alert:\n" + strings.Join(items, "\n")
+}
+
+func alertMetricsHint(kind string) string {
+	switch kind {
+	case KindOOM:
+		return "If query_metrics is offered, check the memory trend and OOM kills (pod_memory, pod_oom_kills)."
+	case KindCrashLoop:
+		return "If query_metrics is offered, check the restarts and memory/CPU before the restarts (pod_restarts, pod_memory, pod_cpu)."
+	case KindNodeNotReady:
+		return "If query_metrics is offered, check node resource pressure (node_cpu, node_memory, node_disk)."
+	case KindPVCUsage:
+		return "If query_metrics is offered, check the volume usage trend (pvc_usage)."
+	}
+	return ""
+}
+
 // thresholds of the kinds that have one: default, minimum, maximum.
 var thresholds = map[string][3]int{
 	KindPodFailed:    {10, 1, 1440}, // minutes

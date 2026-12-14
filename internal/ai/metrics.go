@@ -482,6 +482,7 @@ func (t *Toolbox) queryMetrics(ctx context.Context, a args) outcome {
 			}
 			return fail("metrics "+perr.Kind, "the metrics query failed: "+perr.Msg)
 		}
+		series = t.filterMetricSeries(a.Namespace, series)
 		total += len(series)
 		b.WriteString(summarizeMetric(q, series))
 	}
@@ -591,6 +592,35 @@ func (t *Toolbox) authorizeMetrics(ctx context.Context, tpl *metricTemplate, p m
 		return &o
 	}
 	return nil
+}
+
+type objectHider interface {
+	HidesObject(kind, ns, name string) bool
+}
+
+// filterMetricSeries drops result series whose pod or persistentvolumeclaim
+// label names an object hidden by the reader (such as k9w's own pods or PVCs
+// in a shared release namespace).
+func (t *Toolbox) filterMetricSeries(ns string, series []promSeries) []promSeries {
+	h, ok := t.r.(objectHider)
+	if !ok || len(series) == 0 {
+		return series
+	}
+	out := make([]promSeries, 0, len(series))
+	for _, s := range series {
+		sns := s.Labels["namespace"]
+		if sns == "" {
+			sns = ns
+		}
+		if pod := s.Labels["pod"]; pod != "" && h.HidesObject("pods", sns, pod) {
+			continue
+		}
+		if pvc := s.Labels["persistentvolumeclaim"]; pvc != "" && h.HidesObject("persistentvolumeclaims", sns, pvc) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // ---- summary ----

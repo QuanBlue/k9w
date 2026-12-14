@@ -612,10 +612,11 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 		if i := slices.IndexFunc(rt.Deliveries, func(d Delivery) bool { return d.ID == id }); i >= 0 {
 			d := rt.Deliveries[i]
 			answer("Looking into it…")
+			text, data := alertAnalysisPrompt(d.Kind, d.Items)
 			s.enqueue(ctx, s.tgMessenger(c), ask{
 				cluster: cid, channelID: matchedChannelIDs[cid], chat: formatTGID(cb.Message.Chat.ID), replyTo: formatTGID(cb.Message.MessageID), user: cb.From,
-				text: "Analyse this alert: what is wrong, the likely cause, and what to do about it.",
-				data: kindTitles[d.Kind] + " alert:\n" + strings.Join(d.Items, "\n"),
+				text: text,
+				data: data,
 				path: d.Path, botName: self.name, botHash: tokHash,
 			})
 			return

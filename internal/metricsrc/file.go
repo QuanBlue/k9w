@@ -380,9 +380,14 @@ func (d *Deployment) Endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 }
 
 func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Client, proxy ProxyFunc) *ai.PromEndpoint {
+	ep, _ := d.endpointStatus(cluster, net, hc, proxy)
+	return ep
+}
+
+func (d *Deployment) endpointStatus(cluster string, net *netguard.Policy, hc *http.Client, proxy ProxyFunc) (*ai.PromEndpoint, string) {
 	e, log, nowFn := d.entryFor(cluster)
 	if e == nil {
-		return nil
+		return nil, ""
 	}
 	now := time.Now
 	if nowFn != nil {
@@ -394,7 +399,7 @@ func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ep != nil && now().Sub(e.checkedAt) < snapshotTTL {
-		return e.ep
+		return e.ep, ""
 	}
 	if useProxy {
 		e.checkedAt = now()
@@ -407,7 +412,7 @@ func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 				}
 			}
 			e.ep = nil
-			return nil
+			return nil, e.lastErr
 		}
 		phc, pbase, err := proxy(cluster, target.Namespace, target.ServiceSegment(), target.SubPath)
 		if err != nil {
@@ -418,11 +423,11 @@ func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 				}
 			}
 			e.ep = nil
-			return nil
+			return nil, e.lastErr
 		}
 		if e.ep != nil && pbase == e.lastProxyBase {
 			e.lastErr = ""
-			return e.ep
+			return e.ep, ""
 		}
 		spec := ai.PromSpec{
 			URL:      pbase,
@@ -439,10 +444,10 @@ func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 				}
 			}
 			e.ep = nil
-			return nil
+			return nil, e.lastErr
 		}
 		e.lastProxyBase, e.ep, e.lastErr = pbase, ep, ""
-		return ep
+		return ep, ""
 	}
 
 	sec := e.lastSec
@@ -456,7 +461,10 @@ func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 					log.Warn("metrics deployment: secret cannot be read", "cluster", cluster, "reason", err.Error())
 				}
 			}
-			return e.ep
+			if e.ep != nil {
+				return e.ep, ""
+			}
+			return nil, e.lastErr
 		}
 		sec = s
 	}
@@ -471,14 +479,17 @@ func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 					log.Warn("metrics deployment: CA bundle cannot be read", "cluster", cluster, "reason", err.Error())
 				}
 			}
-			return e.ep
+			if e.ep != nil {
+				return e.ep, ""
+			}
+			return nil, e.lastErr
 		}
 		ca = p
 	}
 	e.checkedAt = now()
 	if e.ep != nil && sec == e.lastSec && ca == e.lastCA {
 		e.lastErr = ""
-		return e.ep
+		return e.ep, ""
 	}
 	cfg := e.cfg
 	cfg.CAPEM = ca
@@ -490,8 +501,11 @@ func (d *Deployment) endpoint(cluster string, net *netguard.Policy, hc *http.Cli
 				log.Warn("metrics deployment: client cannot be built", "cluster", cluster, "reason", err.Error())
 			}
 		}
-		return e.ep
+		if e.ep != nil {
+			return e.ep, ""
+		}
+		return nil, e.lastErr
 	}
 	e.lastSec, e.lastCA, e.ep, e.lastErr = sec, ca, ep, ""
-	return ep
+	return ep, ""
 }

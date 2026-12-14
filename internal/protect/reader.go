@@ -83,6 +83,16 @@ func (g *guardedReader) CanList(ctx context.Context, gvr kube.GVR, ns string) er
 	return g.Reader.CanList(ctx, gvr, ns)
 }
 
+// HidesObject reports whether an object of kind ("pods", "persistentvolumeclaims")
+// in ns with name is hidden from this identity (protected namespace or k9w's
+// own object in a shared release namespace).
+func (g *guardedReader) HidesObject(kind, ns, name string) bool {
+	if g.p.excluded(g.id, ns) {
+		return true
+	}
+	return g.p.ownObject(g.id, kube.GVR{Version: "v1", Resource: kind}, ns, name)
+}
+
 func (g *guardedReader) GetObject(ctx context.Context, gvr kube.GVR, ns, name string) (kube.Object, error) {
 	if msg, notFound := g.p.Refusal(g.id, gvr, ns, name, false); msg != "" {
 		if notFound {

@@ -29,7 +29,11 @@ func (t *turn) messagesLocked() []Message {
 }
 
 func (t *turn) systemPrompt() string {
-	return SystemPromptFor(t.lang)
+	s := SystemPromptFor(t.lang)
+	if t.metricsUnavailable != "" {
+		s += "\n\n" + t.metricsUnavailable
+	}
+	return s
 }
 
 // buildRequest is the next model call of the turn.

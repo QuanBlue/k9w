@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
 ### Security
 
 - **Kubernetes' own namespaces are for super-admins only (`protect.systemNamespaces`, default on).** An editor could read ConfigMaps, logs and events of `kube-system` on every cluster, where cluster tokens and connection strings often sit. k9w now refuses `kube-system`, `kube-public` and `kube-node-lease` to everyone but `k9w:super-admin` (`403 namespace_protected`, hidden from lists), whatever Kubernetes RBAC allows. Cordoning a node and a drain that leaves their DaemonSet and static pods still work; evicting one of their pods is refused. `--protect-system-namespaces=false` (`K9W_PROTECT_SYSTEM_NAMESPACES`, Helm `protect.systemNamespaces: false`) restores the old behaviour.
@@ -15,8 +17,20 @@ change flags, chart values or the API.
 ### Added
 
 - **Helm display name for alert channels (`alerts.telegram.clusters.<id>.name`, `alerts.mattermostCompatible.clusters.<id>.name`):** deployments can set an optional display name (trimmed, max 64 characters, no control characters; also accepted under the deprecated `alerts.mattermost` alias) for per-cluster Telegram and Mattermost-compatible alert channels instead of the default `"Telegram"` / `"Mattermost-compatible"` labels. Deployment names win over console names (`nameSource: "file"`), show as read-only with the `deployment` badge in **Admin > Clusters > Edit > Alerts > Channels**, and refuse console renames (`409 config_from_file`).
+- **Debug containers keep the image:** ephemeral, copy and node debug containers use `imagePullPolicy: IfNotPresent`, so a `:latest` debug image is pulled once per node instead of every session.
+- **Cancel a starting debug session:** Esc or Ctrl+C while the image is pulling closes the session (the server deletes what it created); Esc and Enter on the end card work again after switching apps.
+- **Image pull failures name their cause:** registry login required (401), access denied (403), image not found (404) or registry unreachable, above the kubelet's own message.
+- **Helm `values.yaml` how-to comments** for `ai`, `metrics` and `alerts`, with examples.
 - **Secrets in Mattermost DMs (`mmSecretsInChat`):** a per-cluster switch (off by default, super-admin only, needs Private Secret links) in **Admin > Clusters > Edit > Alerts > Assistant** sends the Secret values in a Mattermost-compatible direct message after TOTP verification and deletes the post after a minute, like Telegram's **Secrets in private chat**. It is separate from the Telegram switch because the bot owner can still read deleted posts in the server's message log; a proxy refusing the post is reported in the DM.
 - **Who may run node debug (`debug-node-role`):** node debug runs a privileged hostPID pod with the node's filesystem, so a new setting in **Admin > Server > Debug** (Helm `debug.nodeRole`, `--debug-node-role`, `K9W_DEBUG_NODE_ROLE`) narrows it: `admin` (default, as before: cluster-wide admins and cluster admins), `cluster-admin` (only the cluster admins of that cluster) or `super-admin` (only super-admins). Admin rights on the cluster are always needed too, and a refused request names the setting.
+
+### Changed
+
+- **Debug dialog:** the image list shows each image's description under it, like the profile list.
+- **Settings:** a setting that cannot be changed is greyed out instead of struck through; chip lists (Allowed namespaces) grow with their rows; pick lists show the hand cursor until focused.
+- **Profile:** passkey and session lists use short AGE columns (the full time on hover); Statistics no longer has the UTC toggle (the timezone is set in Preferences).
+- **Header:** the logo tightens when the usage alert shows, so the session line is not cut.
+- **Dependencies:** Kubernetes client libraries 0.37.4 (k8s.io/streaming 0.37.4), e2e cluster v1.37.4, node 22 alpine digest, @codemirror/view 6.44.3, ws 8.23.2, @types/node 26.6.12.
 
 ### Fixed
 
@@ -1729,7 +1743,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/QuanBlue/k9w/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/QuanBlue/k9w/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/QuanBlue/k9w/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/QuanBlue/k9w/compare/v0.4.2...v0.5.0

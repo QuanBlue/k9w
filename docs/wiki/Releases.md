@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,18 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.8.0 (2026-12-14)
+
+- Debug containers keep the pulled image on the node, can be cancelled with Esc or Ctrl+C while the image is pulling, and name the cause of an image pull failure (401, 403, 404, unreachable).
+- Helm can name alert channels (`alerts.telegram.clusters.<id>.name`, `alerts.mattermostCompatible.clusters.<id>.name`); `values.yaml` has how-to comments for AI, metrics and alerts.
+- The assistant uses Prometheus history for alert analysis, hides k9w's own series in a shared namespace, waits for slow metrics sources, and says when a configured source is unavailable.
+- The metrics source Test checks kube-state-metrics too and names what is missing.
+- Security: `kube-system`, `kube-public` and `kube-node-lease` are for super-admins only by default (`protect.systemNamespaces`); API server refusals no longer name the identity k9w uses.
+- Node debug: choose who may run it (`debug-node-role`: admin, cluster-admin or super-admin); node debug pods use the image pull secrets of their namespace, so private registries work on control-plane nodes too.
+- Mattermost-compatible: optional Secret values in direct messages (`mmSecretsInChat`, off by default); a plain-language Secret question in a DM gets the one-time link at once; a proxy that blocks an answer is named; long answers are posted in parts a 4000-character server accepts.
+- UI: disabled settings are greyed out instead of struck through, chip lists grow, shorter Profile passkey and session lists, the Statistics UTC toggle is gone.
+- Dependencies: Kubernetes client libraries 0.37.4, CodeMirror, ws, Node types.
 
 ## v0.7.0 (2026-12-13)
 

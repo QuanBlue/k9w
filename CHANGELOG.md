@@ -13,6 +13,7 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- **Mattermost-compatible answers over 4000 characters:** a server or gateway that keeps the old 4000-character post size refused long answers (such as a list of Secrets) and the bot only said "Could not deliver the answer". k9w now posts such an answer in 4000-character parts and keeps that size for the server.
 - **Metrics source Test (Admin > Clusters > Edit > Metrics source):** also checks kube-state-metrics (restarts, OOM kills for the assistant) and names each exporter with what is lost when it is missing.
 - **AI assistant Prometheus metrics (`query_metrics`):** chat investigation rules and alert analysis prompts (Telegram and Mattermost-compatible) now steer the model to `query_metrics` for OOMKilled, CrashLoop, NodeNotReady, and PVC usage alerts when offered; series for k9w's own pods and PVCs in a shared release namespace (`protect.releaseNamespace=objects`) are dropped for non-super-admins; `query_metrics` tool deadlines now honor configured Prometheus timeouts across multi-query templates (capped at 3 minutes); and a configured metrics source that cannot be built adds a scrubbed system note so the assistant can explain why metrics are unavailable.
 

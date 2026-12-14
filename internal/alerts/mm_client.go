@@ -16,7 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -462,6 +464,30 @@ type mmClient struct {
 	gate    *mmTokenGate
 	now     func() time.Time
 	pingInt time.Duration
+	// postLimit is a smaller post size learnt from a server that refused a
+	// longer post (0: mmMaxPostChars). Some servers and gateways keep 4000.
+	postLimit atomic.Int32
+}
+
+// mmSafePostChars is the post size of servers that keep the old 4000 limit.
+const mmSafePostChars = 4000
+
+// limit is the post size to split at.
+func (c *mmClient) limit() int {
+	if c == nil {
+		return mmMaxPostChars
+	}
+	if n := int(c.postLimit.Load()); n > 0 {
+		return n
+	}
+	return mmMaxPostChars
+}
+
+// tooLong reports whether err refused a post of n characters for its size:
+// a 400 or 413 for a post longer than the 4000 a server may still keep.
+func tooLong(err error, n int) bool {
+	var me *mmError
+	return n > mmSafePostChars && errors.As(err, &me) && (me.Status == http.StatusBadRequest || me.Status == http.StatusRequestEntityTooLarge)
 }
 
 func newMMClient(apiURL, wsURL, token string, hc *http.Client, gate *mmTokenGate) (*mmClient, error) {
@@ -1059,7 +1085,7 @@ type mmMessenger struct {
 func (m *mmMessenger) Kind() string { return ChannelMattermost }
 
 func (m *mmMessenger) Send(ctx context.Context, chatID, body, replyTo string, buttons []button) (string, error) {
-	chunks := splitMMMarkdown(body, mmMaxPostChars)
+	chunks := splitMMMarkdown(body, m.c.limit())
 	if len(chunks) == 0 {
 		chunks = []string{body}
 	}
@@ -1067,6 +1093,18 @@ func (m *mmMessenger) Send(ctx context.Context, chatID, body, replyTo string, bu
 	var lastID string
 	for _, ch := range chunks {
 		p, err := m.c.createPost(ctx, chatID, ch, replyTo, nil)
+		if err != nil && tooLong(err, utf8.RuneCountInString(ch)) {
+			// The server keeps a smaller post size: post this part in pieces of
+			// that size, and split at it from now on.
+			m.c.postLimit.Store(mmSafePostChars)
+			for _, part := range splitMMMarkdown(ch, mmSafePostChars) {
+				if p, err = m.c.createPost(ctx, chatID, part, replyTo, nil); err != nil {
+					return lastID, err
+				}
+				lastID = p.ID
+			}
+			continue
+		}
 		if err != nil {
 			return lastID, err
 		}
@@ -1080,13 +1118,20 @@ func (m *mmMessenger) SendPlain(ctx context.Context, chatID, text, replyTo strin
 }
 
 func (m *mmMessenger) Edit(ctx context.Context, _, msgID, body string, buttons []button) error {
-	text := clipRunes(appendMMButtons(body, buttons), mmMaxPostChars)
+	text := appendMMButtons(body, buttons)
+	if n := utf8.RuneCountInString(text); n > m.c.limit() {
+		// Too long for one post here: the caller sends it with Send, which splits.
+		return fmt.Errorf("mattermost: answer of %d characters is over the post size %d", n, m.c.limit())
+	}
 	_, err := m.c.updatePost(ctx, msgID, text, nil)
+	if err != nil && tooLong(err, utf8.RuneCountInString(text)) {
+		m.c.postLimit.Store(mmSafePostChars)
+	}
 	return err
 }
 
 func (m *mmMessenger) EditRaw(ctx context.Context, _, msgID, text string, _ bool) error {
-	_, err := m.c.updatePost(ctx, msgID, clipRunes(text, mmMaxPostChars), nil)
+	_, err := m.c.updatePost(ctx, msgID, clipRunes(text, m.c.limit()), nil)
 	return err
 }
 
@@ -1105,7 +1150,7 @@ func (m *mmMessenger) Typing(ctx context.Context, chatID, parentID string) {
 }
 
 func (m *mmMessenger) RenderAnswer(md string) []string {
-	chunks := splitMMMarkdown(md, mmMaxPostChars-240)
+	chunks := splitMMMarkdown(md, m.c.limit()-240)
 	if len(chunks) > maxChunks {
 		chunks = chunks[:maxChunks]
 		chunks[maxChunks-1] = appendMMTail(chunks[maxChunks-1], "\n\n*… the answer was cut. Open k9w for the rest.*")

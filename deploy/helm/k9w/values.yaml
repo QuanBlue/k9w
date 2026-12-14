@@ -55,6 +55,25 @@ streamRecheckInterval: 60s   # 5s to 10m
 
 # AI assistant: sends cluster data the user can read to the model provider (docs/deploy.md, "AI assistant").
 # Must be enabled at pod start before toggling live in Admin > Security (else needs helm upgrade).
+# AI assistant (docs/deploy.md, "AI assistant"). Read-only: it reads the cluster as the asking user.
+# How to use:
+#   1. kubectl -n <ns> create secret generic k9w-ai-keys --from-literal=anthropic=<api key>
+#   2. set enabled: true, existingSecret: k9w-ai-keys, and the providers below (or leave config
+#      empty and add providers in Admin > AI)
+#   3. with networkPolicy.apiServer.cidrs set, also set networkPolicy.ai.enabled: true
+#   4. CPU/memory history in answers needs a metrics source: see `metrics` below
+#   config:
+#     providers:
+#       - id: claude
+#         type: anthropic                  # anthropic | openai | openai-compatible
+#         apiKeyFile: /etc/k9w/ai/keys/anthropic
+#         models: [{id: claude-sonnet-5-5, label: Claude Sonnet 5.5}]
+#       - id: local                        # local model server, no key
+#         type: openai-compatible
+#         baseURL: http://ollama.ai:11434/v1
+#         allowInsecure: true              # needed for http://
+#         models: [{id: qwen3}]
+#     allowedGroups: [k9w:editor, k9w:super-admin]
 ai:
   enabled: false
   config: {}             # optional providers/models/allowedGroups; empty = configure in Admin > AI
@@ -113,6 +132,20 @@ rightsizing:
 
 # Declarative per-cluster Prometheus-compatible metrics sources for Right-sizing and AI (docs/deploy.md, "Metrics (Prometheus)").
 # Console overrides in Admin > Clusters win; keep inline secrets out of git or use existingSecrets.
+# The server should scrape cAdvisor, kube-state-metrics and node-exporter (kube-prometheus-stack does).
+# The AI never writes PromQL: it fills fixed templates checked against the user's RBAC.
+# How to use (one entry per cluster id from Admin > Clusters; "default" = the primary):
+#   clusters:
+#     default:
+#       url: http://prometheus-server.monitoring.svc:9090
+#       auth: {type: bearer, existingSecret: prom-token}   # none | bearer | basic; Secret key `token`
+#     prod:
+#       url: http://prometheus.monitoring.svc:9090         # remote *.svc goes through prod's API server
+#     staging:
+#       url: https://mimir.example.com/prometheus
+#       direct: true                                       # dial directly, not via the API server proxy
+#       filter: 'cluster="staging"'                        # added to every selector on a shared server
+# then set networkPolicy.metrics.enabled: true (and .to/.ports) when NetworkPolicies are on.
 metrics:
   secrets: {}              # {<clusterId>: token/password} moved to <fullname>-metrics-secrets; excludes existingSecrets
   existingSecrets: ""      # existing Secret keyed by cluster id
@@ -128,6 +161,23 @@ volumeStats:
 
 # Per-cluster alerts and read-only chat assistant (docs/deploy.md, "Telegram alerts" / "Mattermost-compatible alerts").
 # Keep inline tokens out of git or use existingSecrets / per-cluster existingSecret.
+# How to use (one entry per cluster id; channels can also be set in Admin > Clusters > Alerts):
+#   enabled: true
+#   telegram:
+#     clusters:
+#       default:
+#         existingSecret: k9w-tg-bot        # key `token` (or secretKey); or token: "<bot token>"
+#         chatId: -1001234567890            # optional: group chat ID; else link the group from the console
+#         name: Ops Telegram                # optional display name (locks the name in the console)
+#   mattermostCompatible:
+#     clusters:
+#       default:
+#         apiUrl: https://chat.example.com  # https only
+#         channelId: <26-char channel id>   # optional: else link the channel from the console
+#         existingSecret: k9w-mm-bot        # key `token`; or token: "<bot token>"
+#         name: Ops chat
+# In a Mattermost-compatible channel ask "@<bot> ask <question>" or reply to an alert; "/ask" is taken by
+# the chat server as its own slash command and never reaches the bot. AI answers need `ai` set up.
 alerts:
   enabled: false           # primary default switch (console wins) + primary pod/node RBAC and Telegram egress
   telegram:

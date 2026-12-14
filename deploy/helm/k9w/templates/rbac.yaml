@@ -125,8 +125,8 @@ subjects:
 {{- $mmCfgClusters := ($mmPlan.config | default dict).clusters | default dict }}
 {{- if or (.Values.alerts).enabled (.Values.alerts).certificateExpiry $tgPlan.legacyPrimarySecret (ne ($tgPlan.existingSecrets | default "") "") (hasKey $tgPlan.valueTokens "default") (hasKey $tgPlan.clusterSecrets "default") (hasKey $tgCfgClusters "default") (ne ($mmPlan.existingSecrets | default "") "") (hasKey $mmPlan.valueTokens "default") (hasKey $mmPlan.clusterSecrets "default") (hasKey $mmCfgClusters "default") }}
 ---
-# The alert rules (alerts.enabled, or the primary cluster's bot token): k9w watches pods and nodes with its own account,
-# not as a user. Read-only. With alerts.certificateExpiry it also lists Secrets in
+# The alert rules (alerts.enabled, or the primary cluster's bot token) read
+# resource status with k9w's own account. With alerts.certificateExpiry it also lists Secrets in
 # every namespace, for the end dates of the TLS certificates.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -137,6 +137,18 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods, nodes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
     verbs: [get, list]
   {{- if (.Values.alerts).certificateExpiry }}
   - apiGroups: [""]

@@ -3,7 +3,7 @@
 
 import { For, Show, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
-import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, KINDS } from "./api";
+import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, KINDS, ruleThresholdError, THRESHOLD_BOUNDS } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
 import { noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
 import type { AlertsPanelStore } from "./store";
@@ -80,20 +80,24 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                     {rule().enabled ? "[x] on" : "[ ] off"}
                   </button>
                   <Show when={info.unit}>
-                    <label class="al-rule-th">
-                      <input
-                        id={`al-th-${k}`}
-                        type="number"
-                        min="1"
-                        class="set-input set-num al-num-in"
-                        aria-label={`${info.title} threshold in ${info.unit}`}
-                        value={rule().threshold ?? ""}
-                        onFocus={() => props.store.setSelRow(rid)}
-                        onInput={(e) => props.store.editRule(k, { threshold: Number(e.currentTarget.value) || 0 })}
-                        onKeyDown={props.store.inputBlurKeys}
-                      />
-                      <span class="set-dur-unit">{info.unit}</span>
-                    </label>
+                    {(unit) => (
+                      <label class="al-rule-th">
+                        <input
+                          id={`al-th-${k}`}
+                          type="number"
+                          min={THRESHOLD_BOUNDS[unit()].min}
+                          max={THRESHOLD_BOUNDS[unit()].max}
+                          class="set-input set-num al-num-in"
+                          aria-label={`${info.title} threshold in ${unit()}`}
+                          aria-invalid={!!ruleThresholdError(k, rule().threshold)}
+                          value={rule().threshold ?? ""}
+                          onFocus={() => props.store.setSelRow(rid)}
+                          onInput={(e) => props.store.editRule(k, { threshold: Number(e.currentTarget.value) || 0 })}
+                          onKeyDown={props.store.inputBlurKeys}
+                        />
+                        <span class="set-dur-unit">{unit()}</span>
+                      </label>
+                    )}
                   </Show>
                 </span>
                 <Show when={info.scoped}>

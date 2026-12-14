@@ -2705,14 +2705,18 @@ Settings:
 ```json
 {"rules":{"crashloop":{"enabled":true,"include":[],"exclude":["dev"]},
           "oomkilled":{"enabled":true},"podfailed":{"enabled":true,"threshold":10},
-          "nodenotready":{"enabled":true,"threshold":5},"pvcusage":{"enabled":false,"threshold":90},
+          "image-pull":{"enabled":true,"threshold":5},"pod-pending":{"enabled":true,"threshold":15},
+          "workload-unavailable":{"enabled":true,"threshold":10},"hpa-maxed":{"enabled":false,"threshold":30},
+          "job-failed":{"enabled":true},"cronjob-missed":{"enabled":false,"threshold":30},
+          "nodenotready":{"enabled":true,"threshold":5},"node-pressure":{"enabled":true},
+          "pvcusage":{"enabled":false,"threshold":90},"pvc-pending":{"enabled":true,"threshold":10},
           "certexpiry":{"enabled":false,"threshold":14},"security":{"enabled":true}},
  "repeatHours":4,"maxPerHour":20,"chat":true,"privateSecrets":false,"secretsInChat":false,"mmSecretsInChat":false,
  "delivery":"|telegram|mattermost|both",
  "identity":{"role":"viewer","namespaces":[]},"model":""}
 ```
 
-Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. Every alert is delivered to every enabled channel in `channels`; legacy `delivery` (superseded by per-channel `enabled` flags in `PUT .../alerts/channels`) remains accepted for backward compatibility (`""` or `"both"` enables configured channels; `"telegram"` or `"mattermost"` maps when no explicit `channels` list has replaced it). `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed. `secretsInChat` (also super-admin only, default `false`) needs `privateSecrets`: the Telegram bot then sends the values in the private chat and deletes the message after a minute; the Mattermost-compatible channel ignores `secretsInChat`; its own `mmSecretsInChat` (super-admin only, default `false`, needs `privateSecrets`) sends the values in a direct message deleted after a minute instead of a one-time link.
+Thresholds are minutes (`podfailed`, `image-pull`, `pod-pending`, `workload-unavailable`, `hpa-maxed`, `cronjob-missed`, `nodenotready`, `pvc-pending`), percent (`pvcusage`) and days (`certexpiry`). The CronJob threshold adds extra grace to two expected starts plus `startingDeadlineSeconds`. The Job rule checks failures from the past 24 hours. Namespaced rules accept `include` and `exclude` lists. Omitted rules use their built-in defaults. `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. Every alert is delivered to every enabled channel in `channels`; legacy `delivery` (superseded by per-channel `enabled` flags in `PUT .../alerts/channels`) remains accepted for backward compatibility (`""` or `"both"` enables configured channels; `"telegram"` or `"mattermost"` maps when no explicit `channels` list has replaced it). `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed. `secretsInChat` (also super-admin only, default `false`) needs `privateSecrets`: the Telegram bot then sends the values in the private chat and deletes the message after a minute; the Mattermost-compatible channel ignores `secretsInChat`; its own `mmSecretsInChat` (super-admin only, default `false`, needs `privateSecrets`) sends the values in a direct message deleted after a minute instead of a one-time link.
 
 ### Chat pairing and one-time Secret links
 

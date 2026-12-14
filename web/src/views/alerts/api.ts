@@ -4,14 +4,24 @@
 
 import { request } from "../../api";
 
-export const KINDS = ["crashloop", "oomkilled", "podfailed", "nodenotready", "pvcusage", "certexpiry", "security"] as const;
+export const KINDS = [
+  "crashloop", "oomkilled", "podfailed", "image-pull", "pod-pending",
+  "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
+  "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
+] as const;
 export type Kind = (typeof KINDS)[number];
+
+export const THRESHOLD_BOUNDS = {
+  minutes: { min: 1, max: 1440 },
+  percent: { min: 1, max: 100 },
+  days: { min: 1, max: 365 },
+} as const;
 
 export interface KindInfo {
   title: string;
   help: string;
   /** What the threshold counts; absent for a rule without one. */
-  unit?: string;
+  unit?: keyof typeof THRESHOLD_BOUNDS;
   /** Built-in default values, for reset-to-default and meta lines. */
   defaultEnabled: boolean;
   defaultThreshold?: number;
@@ -22,8 +32,16 @@ export const KIND_INFO: Record<Kind, KindInfo> = {
   crashloop: { title: "Crash loop", help: "A container restarts again and again.", defaultEnabled: true, scoped: true },
   oomkilled: { title: "OOM killed", help: "A container ran out of memory within the last hour.", defaultEnabled: true, scoped: true },
   podfailed: { title: "Pod failed", help: "A pod has been in phase Failed for longer than this.", unit: "minutes", defaultEnabled: true, defaultThreshold: 10, scoped: true },
+  "image-pull": { title: "Image pull failing", help: "A container has been waiting this long because Kubernetes could not pull its image.", unit: "minutes", defaultEnabled: true, defaultThreshold: 5, scoped: true },
+  "pod-pending": { title: "Pod pending", help: "A pod has been Pending for this long without an image pull error.", unit: "minutes", defaultEnabled: true, defaultThreshold: 15, scoped: true },
+  "workload-unavailable": { title: "Workload unavailable", help: "A Deployment, StatefulSet or DaemonSet has been short of available replicas for this long.", unit: "minutes", defaultEnabled: true, defaultThreshold: 10, scoped: true },
+  "hpa-maxed": { title: "Autoscaler at maximum", help: "A HorizontalPodAutoscaler has been at or above its maximum replica count for this long.", unit: "minutes", defaultEnabled: false, defaultThreshold: 30, scoped: true },
+  "job-failed": { title: "Job failed", help: "A Job finished with a Failed condition in the last 24 hours.", defaultEnabled: true, scoped: true },
+  "cronjob-missed": { title: "CronJob not running", help: "Extra grace after two expected starts and the starting deadline for a CronJob that is not suspended.", unit: "minutes", defaultEnabled: false, defaultThreshold: 30, scoped: true },
   nodenotready: { title: "Node not ready", help: "A node has not been Ready for longer than this.", unit: "minutes", defaultEnabled: true, defaultThreshold: 5, scoped: false },
+  "node-pressure": { title: "Node under pressure", help: "A node reports memory, disk or PID pressure.", defaultEnabled: true, scoped: false },
   pvcusage: { title: "Volume almost full", help: "A volume claim is used above this share. Primary cluster only; needs volumeStats.enabled.", unit: "percent", defaultEnabled: false, defaultThreshold: 90, scoped: true },
+  "pvc-pending": { title: "Volume claim pending", help: "A persistent volume claim has been waiting this long to bind to a volume.", unit: "minutes", defaultEnabled: true, defaultThreshold: 10, scoped: true },
   certexpiry: { title: "Certificate expiring", help: "A TLS Secret's certificate ends within this time. Needs alerts.certificateExpiry in the chart.", unit: "days", defaultEnabled: false, defaultThreshold: 14, scoped: true },
   security: { title: "Suspected attack", help: "k9w flagged sign-in guessing, probing or a burst of deletions for this cluster.", defaultEnabled: true, scoped: false },
 };
@@ -314,4 +332,13 @@ export function defaultRule(k: Kind): Rule {
     include: [],
     exclude: [],
   };
+}
+
+export function ruleThresholdError(k: Kind, threshold: number | undefined): string {
+  const { title, unit } = KIND_INFO[k];
+  if (!unit || threshold === undefined) return "";
+  const { min, max } = THRESHOLD_BOUNDS[unit];
+  return Number.isInteger(threshold) && threshold >= min && threshold <= max
+    ? ""
+    : `${title} threshold must be a whole number from ${min} to ${max} ${unit}.`;
 }

@@ -581,6 +581,34 @@ func formatAlertDetail(detail string) string {
 	return b.String()
 }
 
+func alertMetricsHint(kind string) string {
+	switch kind {
+	case KindOOM:
+		return "If query_metrics is offered, check the memory trend and OOM kills (pod_memory, pod_oom_kills)."
+	case KindCrashLoop:
+		return "If query_metrics is offered, check the restarts and memory/CPU before the restarts (pod_restarts, pod_memory, pod_cpu)."
+	case KindNodeNotReady, KindNodePressure:
+		return "If query_metrics is offered, check node resource pressure (node_cpu, node_memory, node_disk)."
+	case KindPVCUsage:
+		return "If query_metrics is offered, check the volume usage trend (pvc_usage)."
+	case KindImagePull:
+		return "Check pod events for the image name, registry access, and pull credential errors."
+	case KindPodPending:
+		return "Check scheduler events for unmet resource, placement, or storage requirements."
+	case KindWorkloadUnavailable:
+		return "Check the controller's rollout status, pod readiness and events."
+	case KindHPAMaxed:
+		return "Check the autoscaler's metric targets and scaling conditions. If query_metrics is offered, compare the target pods' demand over time (pod_cpu, pod_memory)."
+	case KindJobFailed:
+		return "Check the Job's conditions, pod events and logs, and the owning CronJob if present."
+	case KindCronJobMissed:
+		return "Check the schedule and time zone, starting deadline, concurrency policy, active Jobs and controller events."
+	case KindPVCPending:
+		return "Check claim events, the StorageClass provisioner and binding mode, and matching volumes."
+	}
+	return ""
+}
+
 func severityEmoji(kind, state string) string {
 	switch state {
 	case "repeat":
@@ -589,7 +617,7 @@ func severityEmoji(kind, state string) string {
 		return "✅"
 	}
 	switch kind {
-	case KindPVCUsage, KindCertExpiry:
+	case KindPVCUsage, KindCertExpiry, KindHPAMaxed, KindNodePressure:
 		return "🟡"
 	case KindSecurity:
 		return "🚨"

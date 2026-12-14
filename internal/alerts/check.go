@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -32,9 +33,21 @@ type VolumeStats interface {
 // Finding is one condition that is true now.
 type Finding struct {
 	Kind, Namespace, Name, Detail string
+	// Resource distinguishes workload types that can have the same name.
+	Resource string
+	// Wait is the required age when Kubernetes has no timestamp for the condition.
+	// Instance distinguishes successive conditions on the same object.
+	Wait     time.Duration
+	Instance string
 }
 
-func (f Finding) key() string { return f.Kind + "|" + f.Namespace + "|" + f.Name }
+func (f Finding) key() string {
+	key := f.Kind + "|" + f.Namespace + "|" + f.Name
+	if f.Resource != "" {
+		key += "|" + f.Resource
+	}
+	return key
+}
 
 const (
 	listPage     = 500
@@ -75,22 +88,36 @@ type checker struct {
 // is open of it stays as it is.
 func (c checker) collect(ctx context.Context, s Settings) (found []Finding, failed map[string]string) {
 	failed = map[string]string{}
-	add := func(kind, ns, name, detail string) {
-		if r := s.Rules[kind]; r.Enabled && r.matches(ns) {
-			found = append(found, Finding{Kind: kind, Namespace: ns, Name: name, Detail: clipRunes(detail, 200)})
+	record := func(f Finding) {
+		if r := s.Rules[f.Kind]; r.Enabled && r.matches(f.Namespace) {
+			f.Detail = clipRunes(f.Detail, 200)
+			found = append(found, f)
 		}
+	}
+	add := func(kind, ns, name, detail string) {
+		record(Finding{Kind: kind, Namespace: ns, Name: name, Detail: detail})
+	}
+	after := func(kind string) time.Duration { return time.Duration(s.Rules[kind].Threshold) * time.Minute }
+	addTimed := func(f Finding, since time.Time) {
+		if since.IsZero() {
+			f.Wait = after(f.Kind)
+		} else if c.now.Sub(since) < after(f.Kind) {
+			return
+		}
+		record(f)
 	}
 	on := func(kind string) bool { return s.Rules[kind].Enabled }
 	fail := func(err error, kinds ...string) {
 		for _, k := range kinds {
-			if on(k) {
+			if on(k) && (failed[k] == "" || apierrors.IsForbidden(err)) {
 				failed[k] = readError(err)
 			}
 		}
 	}
 
-	if on(KindCrashLoop) || on(KindOOM) || on(KindPodFailed) {
-		after := time.Duration(s.Rules[KindPodFailed].Threshold) * time.Minute
+	checkSignals := on(KindCrashLoop) || on(KindOOM)
+	checkPodWaiting := on(KindImagePull) || on(KindPodPending)
+	if checkSignals || on(KindPodFailed) || checkPodWaiting {
 		err := pages(func(o metav1.ListOptions) (string, error) {
 			l, err := c.cs.CoreV1().Pods("").List(ctx, o)
 			if err != nil {
@@ -98,38 +125,60 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 			}
 			for i := range l.Items {
 				p := &l.Items[i]
-				raw, err := json.Marshal(p)
-				if err != nil {
+				if checkSignals {
+					raw, err := json.Marshal(p)
+					if err == nil {
+						sig := diag.Signals(raw, c.now)
+						if sig.CrashContainer != "" {
+							add(KindCrashLoop, p.Namespace, p.Name, fmt.Sprintf("container %s restarts in a loop (%d restarts)", sig.CrashContainer, sig.CrashRestarts))
+						}
+						if sig.OOMContainer != "" {
+							add(KindOOM, p.Namespace, p.Name, fmt.Sprintf("container %s was OOM killed at %s", sig.OOMContainer, sig.OOMAt.UTC().Format("15:04 MST")))
+						}
+					}
+				}
+				if p.DeletionTimestamp != nil {
 					continue
 				}
-				sig := diag.Signals(raw, c.now)
-				if on(KindCrashLoop) && sig.CrashContainer != "" {
-					add(KindCrashLoop, p.Namespace, p.Name, fmt.Sprintf("container %s restarts in a loop (%d restarts)", sig.CrashContainer, sig.CrashRestarts))
-				}
-				if on(KindOOM) && sig.OOMContainer != "" {
-					add(KindOOM, p.Namespace, p.Name, fmt.Sprintf("container %s was OOM killed at %s", sig.OOMContainer, sig.OOMAt.UTC().Format("15:04 MST")))
-				}
-				if on(KindPodFailed) && p.Status.Phase == corev1.PodFailed && p.DeletionTimestamp == nil {
-					// Without a time in the status, the engine waits from the first sight.
-					since := failedSince(p)
-					if since.IsZero() || c.now.Sub(since) >= after {
-						reason := p.Status.Reason
-						if reason == "" {
-							reason = "phase Failed"
-						}
-						add(KindPodFailed, p.Namespace, p.Name, reason)
+				if on(KindPodFailed) && p.Status.Phase == corev1.PodFailed {
+					reason := p.Status.Reason
+					if reason == "" {
+						reason = "phase Failed"
 					}
+					addTimed(Finding{Kind: KindPodFailed, Namespace: p.Namespace, Name: p.Name, Detail: reason, Instance: string(p.UID)}, failedSince(p))
+				}
+				if checkPodWaiting {
+					checkWaitingPod(p, addTimed)
 				}
 			}
 			return l.Continue, nil
 		})
 		if err != nil {
-			fail(err, KindCrashLoop, KindOOM, KindPodFailed)
+			fail(err, KindCrashLoop, KindOOM, KindPodFailed, KindImagePull, KindPodPending)
 		}
 	}
 
-	if on(KindNodeNotReady) {
-		after := time.Duration(s.Rules[KindNodeNotReady].Threshold) * time.Minute
+	if on(KindWorkloadUnavailable) {
+		c.collectWorkloads(ctx, addTimed, fail)
+	}
+	if on(KindHPAMaxed) {
+		if err := c.collectAutoscalers(ctx, addTimed); err != nil {
+			fail(err, KindHPAMaxed)
+		}
+	}
+	if on(KindJobFailed) {
+		if err := c.collectFailedJobs(ctx, add); err != nil {
+			fail(err, KindJobFailed)
+		}
+	}
+	if on(KindCronJobMissed) {
+		if err := c.collectMissedCronJobs(ctx, after(KindCronJobMissed), add); err != nil {
+			fail(err, KindCronJobMissed)
+		}
+	}
+
+	if on(KindNodeNotReady) || on(KindNodePressure) {
+		readyAfter := after(KindNodeNotReady)
 		err := pages(func(o metav1.ListOptions) (string, error) {
 			l, err := c.cs.CoreV1().Nodes().List(ctx, o)
 			if err != nil {
@@ -137,16 +186,32 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 			}
 			for i := range l.Items {
 				n := &l.Items[i]
+				var pressure []string
 				for _, cond := range n.Status.Conditions {
-					if cond.Type == corev1.NodeReady && cond.Status != corev1.ConditionTrue && c.now.Sub(cond.LastTransitionTime.Time) >= after {
-						add(KindNodeNotReady, "", n.Name, fmt.Sprintf("not ready since %s (%s)", cond.LastTransitionTime.UTC().Format("2006-01-02 15:04 MST"), cond.Reason))
+					switch cond.Type {
+					case corev1.NodeReady:
+						if on(KindNodeNotReady) && cond.Status != corev1.ConditionTrue && c.now.Sub(cond.LastTransitionTime.Time) >= readyAfter {
+							add(KindNodeNotReady, "", n.Name, fmt.Sprintf("not ready since %s (%s)", cond.LastTransitionTime.UTC().Format("2006-01-02 15:04 MST"), cond.Reason))
+						}
+					case corev1.NodeMemoryPressure, corev1.NodeDiskPressure, corev1.NodePIDPressure:
+						if on(KindNodePressure) && cond.Status == corev1.ConditionTrue {
+							pressure = append(pressure, string(cond.Type))
+						}
 					}
+				}
+				if len(pressure) != 0 {
+					add(KindNodePressure, "", n.Name, strings.Join(pressure, ", "))
 				}
 			}
 			return l.Continue, nil
 		})
 		if err != nil {
-			fail(err, KindNodeNotReady)
+			fail(err, KindNodeNotReady, KindNodePressure)
+		}
+	}
+	if on(KindPVCPending) {
+		if err := c.collectPendingClaims(ctx, addTimed); err != nil {
+			fail(err, KindPVCPending)
 		}
 	}
 

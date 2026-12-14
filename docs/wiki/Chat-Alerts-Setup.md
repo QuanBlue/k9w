@@ -6,7 +6,7 @@
 
 ## Overview
 
-k9w sends per-cluster Kubernetes alerts (crash loops, OOM kills, failed pods, NotReady nodes, full volumes, expiring TLS certificates and suspected attacks) and runs an optional read-only Kubernetes AI assistant directly in chat.
+k9w sends per-cluster Kubernetes alerts and runs an optional read-only Kubernetes AI assistant directly in chat. The [alert rules](#alert-rules) have separate switches and thresholds for each cluster.
 Each cluster can have **many alert channels** (up to 16 per cluster): **Telegram**, **Mattermost-compatible** (Mattermost and chat platforms built on the Mattermost API v4), or several channels of the same type side by side.
 Every alert goes to every enabled channel on the cluster, and one failing channel does not block delivery to the others.
 All connections are outbound from k9w (HTTPS plus Telegram long polling or a Mattermost WebSocket) — nothing has to reach k9w from the chat server.
@@ -45,6 +45,28 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
   - In a TOTP-unlocked private DM — when both `features.secretReveal` (`--feature-secret-reveal`) and per-cluster **Private Secret links** (`privateSecrets`, off by default) are enabled — requesting a Secret returns a **one-time 60-second `#tgsecret=<token>` browser link**. Opening it and pressing **Show Secret** re-checks your pairing, open 30-minute window, cluster access, Kubernetes RBAC and live switches before showing the values in your browser.
   - **Why Mattermost-compatible channels send a link by default:** On chat platforms built on the Mattermost API v4, the platform account that owns the bot can read a log of every message the bot ever sent, deleted posts included. k9w therefore posts no Secret values, OTP seeds or bot tokens to a Mattermost-compatible channel or DM by default — it ignores the Telegram-only **Secrets in private chat** (`secretsInChat`) switch and sends a one-time k9w link. A super-admin can turn on **Secrets in Mattermost DMs** (`mmSecretsInChat`) per cluster to send the values in a DM post deleted after a minute, accepting that the bot owner can still read it and that a proxy or web firewall may refuse it.
 
+## Alert rules
+
+| Rule | Default | When it fires |
+|---|---|---|
+| Crash loop | On | A container keeps restarting. |
+| OOM killed | On | A container ran out of memory in the last hour. |
+| Pod failed | On, 10 minutes | A pod stays in phase Failed. |
+| Image pull failing | On, 5 minutes | A container keeps waiting with an image pull error. |
+| Pod pending | On, 15 minutes | A pod stays Pending without an image pull error. |
+| Workload unavailable | On, 10 minutes | A Deployment, StatefulSet or DaemonSet stays short of ready or available replicas. Paused Deployments are skipped. |
+| Autoscaler at maximum | Off, 30 minutes | A HorizontalPodAutoscaler stays at or above its maximum replica count. |
+| Job failed | On | A Job finished with a Failed condition in the last 24 hours. |
+| CronJob not running | Off, 30 minutes of extra grace | An active CronJob misses two scheduled starts plus its starting deadline and the configured grace. |
+| Node not ready | On, 5 minutes | A node stays NotReady. |
+| Node under pressure | On | A node reports memory, disk or PID pressure. |
+| Volume almost full | Off, 90% | A volume reaches the usage threshold. Requires `volumeStats.enabled` on the primary cluster. |
+| Volume claim pending | On, 10 minutes | A persistent volume claim stays Pending. |
+| Certificate expiring | Off, 14 days | A TLS certificate is about to expire or has expired. Requires permission to list Secrets. |
+| Suspected attack | On | k9w flags suspicious activity in the cluster. |
+
+Namespace include and exclude filters apply to namespaced rules. For time thresholds, k9w uses the Kubernetes timestamp when available and otherwise measures from the first check that saw the condition.
+
 ## Telegram, step by step
 
 ### 1. Create the bot in Telegram
@@ -57,7 +79,7 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 ### 2. Configure in the Admin console
 
 > [!NOTE]
-> Inside a Kubernetes cluster, set `alerts.enabled: true` in Helm (even if you store the bot token in the console) so the chart creates the primary cluster's read-only ClusterRole (`pods`/`nodes` `get, list`) and opens `networkPolicy.telegram` egress on port `443`.
+> Inside a Kubernetes cluster, set `alerts.enabled: true` in Helm (even if you store the bot token in the console) so the chart creates the primary cluster's read-only ClusterRole for alert checks and opens `networkPolicy.telegram` egress on port `443`.
 
 1. Sign in as a `k9w:super-admin` and open **Admin > Clusters** (`:admin clusters`).
 2. Select a cluster and press <kbd>n</kbd> (or click **edit** → **Alerts** tab).
@@ -227,7 +249,7 @@ Every example below is complete and validated against `deploy/helm/k9w/values.sc
 externalURL: https://k9w.example.com   # or set ingress.host / httpRoute.hostname
 
 alerts:
-  enabled: true                        # default switch for primary cluster + pods/nodes RBAC
+  enabled: true                        # default switch for primary cluster and read-only alert RBAC
   telegram:
     clusters:
       default:

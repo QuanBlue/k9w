@@ -420,7 +420,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const { root } = mountDialog();
     await tick();
     const txt = plain(root);
-    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (5 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
+    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (11 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
       expect(txt).toContain(hTitle);
     }
     expect(txt).not.toContain("? keys");
@@ -437,6 +437,59 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
 
     const saveBtns = findAll(one(root, "aria-label", "Save actions"), "button");
     expect(saveBtns.map((b) => plain(b))).toEqual(["<s> Save", "<d> Discard"]);
+  });
+
+  it("renders the new rules with default states, thresholds, help and namespace controls", async () => {
+    h.views.prod = makeView("prod", { status: { ruleErrors: { "job-failed": "k9w's ServiceAccount may not list these objects" } } });
+    const { root } = mountDialog();
+    await tick();
+    expect(byProp(root, "data-rule").map((row) => row.props["data-rule"])).toEqual([
+      "crashloop", "oomkilled", "podfailed", "image-pull", "pod-pending",
+      "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
+      "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
+    ]);
+    for (const [kind, title, enabled, threshold] of [
+      ["image-pull", "Image pull failing", true, 5],
+      ["pod-pending", "Pod pending", true, 15],
+      ["workload-unavailable", "Workload unavailable", true, 10],
+      ["hpa-maxed", "Autoscaler at maximum", false, 30],
+      ["job-failed", "Job failed", true, undefined],
+      ["cronjob-missed", "CronJob not running", false, 30],
+      ["node-pressure", "Node under pressure", true, undefined],
+      ["pvc-pending", "Volume claim pending", true, 10],
+    ] as const) {
+      const row = one(root, "data-rule", kind);
+      const toggle = one(row, "aria-label", `${title} enabled`);
+      expect(toggle.props["aria-checked"]).toBe(enabled);
+      expect(plain(one(row, "id", toggle.props["aria-describedby"]))).not.toBe("");
+      expect(byProp(row, "aria-label", `Edit ${title} namespaces`)).toHaveLength(kind === "node-pressure" ? 0 : 1);
+      const inputs = byProp(row, "id", `al-th-${kind}`);
+      expect(inputs).toHaveLength(threshold === undefined ? 0 : 1);
+      if (threshold !== undefined) {
+        expect(inputs[0]!.props).toMatchObject({ min: 1, max: 1440, value: threshold, "aria-label": `${title} threshold in minutes` });
+      }
+    }
+    expect(plain(one(root, "data-rule", "job-failed"))).toContain("may not list these objects");
+  });
+
+  it("validates a new threshold before saving rule changes", async () => {
+    const { root } = mountDialog();
+    await tick();
+    const threshold = () => one(root, "id", "al-th-image-pull");
+    const save = findAll(one(root, "aria-label", "Save actions"), "button")[0]!;
+    for (const invalid of ["0", "1.5", "1441"]) {
+      inputVal(threshold(), invalid);
+      expect(threshold().props["aria-invalid"]).toBe(true);
+      click(save);
+      await tick();
+      expect(h.puts).toHaveLength(0);
+      expect(flash).toHaveBeenCalledWith("Image pull failing threshold must be a whole number from 1 to 1440 minutes.", "err");
+    }
+    inputVal(threshold(), "7");
+    expect(threshold().props["aria-invalid"]).toBe(false);
+    click(save);
+    await tick();
+    expect(h.puts[0]?.[1].rules?.["image-pull"]).toMatchObject({ enabled: true, threshold: 7 });
   });
 
   it("hides Channels and settings when Alerts is off, reveals them when toggled on", async () => {

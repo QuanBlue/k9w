@@ -6,8 +6,10 @@ import type { Accessor, Setter } from "solid-js";
 import { ApiError, errorText } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import {
+  KINDS,
   putClusterAlertChannels,
   putClusterAlertSettings,
+  ruleThresholdError,
   setClusterAlertsEnabled,
   testClusterAlertToken,
   type AlertChannelView,
@@ -62,6 +64,17 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
   if (ctx.changeCount() === 0) {
     if (!ctx.props.embedded) ctx.flash("nothing to save", "warn");
     return null;
+  }
+
+  if (ctx.settingsDirty()) {
+    const rules = ctx.settings()!.rules;
+    for (const kind of KINDS) {
+      const msg = ruleThresholdError(kind, rules[kind]?.threshold);
+      if (msg) {
+        if (!ctx.props.embedded) ctx.flash(msg, "err");
+        return msg;
+      }
+    }
   }
 
   const drafts = ctx.channels();

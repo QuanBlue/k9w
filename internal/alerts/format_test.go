@@ -91,6 +91,8 @@ func TestAlertPaths(t *testing.T) {
 		{KindNodeNotReady, []alertItem{item("", "n1"), item("", "n2")}, "ns/_/nodes?filter=n1%7Cn2"},
 		{KindPVCUsage, []alertItem{item("a", "d")}, "ns/a/persistentvolumeclaims/d/describe"},
 		{KindCertExpiry, []alertItem{item("a", "tls")}, "ns/a/secrets/tls/describe"},
+		{KindWorkloadUnavailable, []alertItem{{ns: "a", name: "app", resource: "deployments"}}, "ns/a/deployments/app/describe"},
+		{KindWorkloadUnavailable, []alertItem{{ns: "a", name: "app", resource: "deployments"}, {ns: "a", name: "app", resource: "statefulsets"}}, ""},
 		{KindOOM, []alertItem{item("a", "one"), item("b", "two")}, "ns/_all/pods?filter=one%7Ctwo"},
 		{KindPodFailed, long, "ns/a/pods"},
 		{KindSecurity, []alertItem{item("", "credential guessing")}, ""},

@@ -2017,6 +2017,13 @@ p.confirm-warn .btn,
 .set-list code {
   color: var(--yaml-val);
 }
+/* Highlighted chat bot handles (e.g. @k9w_bot) in Profile > Chat apps. */
+.bot-name {
+  color: var(--title);
+  font-family: "K9w Mono", "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  font-weight: 500;
+  white-space: nowrap;
+}
 .dialog-title {
   color: var(--title);
   font-weight: bold;

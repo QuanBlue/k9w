@@ -97,13 +97,14 @@ describe("TelegramPanel", () => {
     h.getTelegramPairing.mockResolvedValueOnce(pairedWith({ security: true, available: true })).mockResolvedValue(pairedWith({ security: false, available: true }));
     const t = mount();
     await flush();
-    expect(textOf(t.root)).toContain("Security messages: on");
+    expect(textOf(t.root)).toContain("Security messages");
+    expect(textOf(t.root)).toContain("Status: on");
     h.setTelegramNotices.mockResolvedValueOnce({ security: false, available: true });
     t.btn("Turn off").props.onClick();
     await flush();
     expect(h.withStepUp).toHaveBeenCalledOnce();
     expect(h.setTelegramNotices).toHaveBeenLastCalledWith(false);
-    expect(textOf(t.root)).toContain("Security messages: off");
+    expect(textOf(t.root)).toContain("Status: off");
 
     h.testTelegramNotice.mockResolvedValueOnce(undefined);
     t.btn("Send a test message").props.onClick();
@@ -120,7 +121,7 @@ describe("TelegramPanel", () => {
     t.btn("Turn on").props.onClick();
     await flush();
     expect(h.setTelegramNotices).toHaveBeenLastCalledWith(true);
-    expect(textOf(t.root)).toContain("Security messages: on");
+    expect(textOf(t.root)).toContain("Status: on");
     t.dispose();
   });
 
@@ -133,7 +134,7 @@ describe("TelegramPanel", () => {
     h.withStepUp.mockRejectedValueOnce(new ApiError(401, "stepup_required", "verify again"));
     t.btn("Turn off").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("Security messages: on");
+    expect(textOf(t.root)).toContain("Status: on");
     expect(textOf(t.root)).not.toContain("verify again");
     t.dispose();
   });
@@ -191,17 +192,27 @@ describe("TelegramPanel", () => {
     await pGen;
     await flush();
 
-    expect(textOf(t.root)).toContain("/pair ABCD-1234");
+    expect(textOf(t.root)).toContain("ABCD-1234");
     expect(textOf(t.root)).toContain("@k9w_bot");
-    expect(textOf(t.root)).toContain("Waiting for Telegram confirmation");
+    expect(textOf(t.root)).toContain("Waiting for pairing confirmation");
 
-    // Copy success then copy failure
-    await t.btn("Copy").props.onClick();
-    expect(clipboardWrite).toHaveBeenCalledWith("/pair ABCD-1234");
-    expect(textOf(t.root)).toContain("<Copied>");
+    // Copy bare code from Pairing code block, then copy failure
+    const copyCodeBtn = () => findAll(t.root, "button").find((b) => b.props["data-act"] === "copy-code")!;
+    await copyCodeBtn().props.onClick();
+    expect(clipboardWrite).toHaveBeenCalledWith("ABCD-1234");
+    expect(textOf(copyCodeBtn())).toContain("<Copied>");
     clipboardWrite.mockRejectedValueOnce(new Error("no clipboard"));
-    await t.btn("Copied").props.onClick();
-    expect(textOf(t.root)).toContain("<Copy>");
+    await copyCodeBtn().props.onClick();
+    expect(textOf(copyCodeBtn())).toContain("<Copy>");
+
+    // Copy Telegram /pair command from Telegram card, then copy failure
+    const copyTgBtn = () => findAll(t.root, "button").find((b) => b.props["data-act"] === "copy-tg")!;
+    await copyTgBtn().props.onClick();
+    expect(clipboardWrite).toHaveBeenCalledWith("/pair ABCD-1234");
+    expect(textOf(copyTgBtn())).toContain("<Copied command>");
+    clipboardWrite.mockRejectedValueOnce(new Error("no clipboard"));
+    await copyTgBtn().props.onClick();
+    expect(textOf(copyTgBtn())).toContain("<Copy /pair command>");
 
     // Background poll fails quietly, then next poll sees claimed by Telegram user
     h.getTelegramPairing.mockRejectedValueOnce(new Error("transient"));
@@ -296,7 +307,7 @@ describe("TelegramPanel", () => {
     });
     await t.btn("New code").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("/pair NEW-9999");
+    expect(textOf(t.root)).toContain("NEW-9999");
 
     // Cancel pending error, then cancel pending success
     h.cancelTelegramPairCode.mockRejectedValueOnce(new Error("cancel failed"));
@@ -461,14 +472,14 @@ describe("TelegramPanel", () => {
     });
     await t.btn("Generate pairing code").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("pair MMCD-5678");
-    const copyMmBtn = findAll(t.root, "button").find((b) => b.props["data-act"] === "copy-mm")!;
-    await copyMmBtn.props.onClick();
+    expect(textOf(t.root)).toContain("MMCD-5678");
+    const copyMmBtn = () => findAll(t.root, "button").find((b) => b.props["data-act"] === "copy-mm")!;
+    await copyMmBtn().props.onClick();
     expect(clipboardWrite).toHaveBeenCalledWith("pair MMCD-5678");
-    expect(textOf(t.root)).toContain("<Copied DM>");
+    expect(textOf(copyMmBtn())).toContain("<Copied command>");
     clipboardWrite.mockRejectedValueOnce(new Error("no clipboard"));
-    await copyMmBtn.props.onClick();
-    expect(textOf(t.root)).toContain("<Copy DM>");
+    await copyMmBtn().props.onClick();
+    expect(textOf(copyMmBtn())).toContain("<Copy pair command>");
     t.dispose();
 
     // 2) Telegram already paired, Mattermost unpaired -> generate code, poll until paired, then unpair Mattermost-compatible.
@@ -495,8 +506,8 @@ describe("TelegramPanel", () => {
     });
     await genMm.props.onClick();
     await flush();
-    expect(textOf(t2.root)).toContain("pair PAIR-MM01");
-    expect(textOf(t2.root)).toContain("Waiting for Mattermost-compatible pairing");
+    expect(textOf(t2.root)).toContain("PAIR-MM01");
+    expect(textOf(t2.root)).toContain("Waiting for pairing confirmation");
 
     // Next 2 s poll sees Mattermost paired -> stops polling and shows username + Unpair button.
     h.getTelegramPairing.mockResolvedValueOnce({
@@ -587,9 +598,9 @@ describe("TelegramPanel", () => {
     });
     await genMmOnly.props.onClick();
     await flush();
-    expect(textOf(t4.root)).toContain("pair ONLY-MM01");
+    expect(textOf(t4.root)).toContain("ONLY-MM01");
     expect(textOf(t4.root)).not.toContain("/pair ONLY-MM01");
-    expect(textOf(t4.root)).toContain("Waiting for Mattermost-compatible pairing");
+    expect(textOf(t4.root)).toContain("Waiting for pairing confirmation");
 
     // Poll sees Mattermost claim -> shows claimed account & Confirm button (not Telegram claim box).
     h.getTelegramPairing.mockResolvedValueOnce({
@@ -637,7 +648,8 @@ describe("TelegramPanel", () => {
     expect(h.confirmMattermostPairing).toHaveBeenCalledWith("mmuser00000000000000000001");
     expect(t4.onFlash).toHaveBeenCalledWith("Mattermost-compatible account paired", "ok");
     expect(textOf(t4.root)).toContain("mmuser00000000000000000001");
-    expect(textOf(t4.root)).toContain("Security messages: on");
+    expect(textOf(t4.root)).toContain("Security messages");
+    expect(textOf(t4.root)).toContain("Status: on");
     t4.dispose();
 
     // 5) MM claim without username + Cancel + unmount during confirmMmClaim
@@ -663,5 +675,178 @@ describe("TelegramPanel", () => {
     t5.dispose();
     resConfirm({});
     await pC;
+  });
+
+  it("orders Pairing code -> Telegram -> Mattermost-compatible -> Security messages, shows the code once, and highlights bot names", async () => {
+    // 1) Active pairing code with Telegram paired and Mattermost-compatible unpaired:
+    //    section order is Pairing code -> Apps (Telegram, then Mattermost-compatible) -> Security messages.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: ["tg_ops_bot"],
+      mmBots: ["mm_ops_bot"],
+      pairing: { username: "alice", tgUserId: 700, tgUsername: "alice_tg", tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      mattermost: { paired: false },
+      notices: { security: true, available: true },
+    });
+    const t = mount();
+    await flush();
+
+    // Generate a pairing code while Telegram is paired and Mattermost-compatible is unpaired.
+    h.createTelegramPairCode.mockResolvedValueOnce({ code: "ONCE-4242", expiresAt: "2030-01-01T00:10:00Z" });
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: ["tg_ops_bot"],
+      mmBots: ["mm_ops_bot"],
+      pairing: { username: "alice", tgUserId: 700, tgUsername: "alice_tg", tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: false },
+      mattermost: { paired: false },
+      notices: { security: true, available: true },
+    });
+    await findAll(t.root, "button")
+      .find((b) => b.props["data-act"] === "gen-mm-code")!
+      .props.onClick();
+    await flush();
+
+    // Intro sits at the top, followed by Pairing code -> Apps (Telegram, then Mattermost-compatible) -> Security messages
+    const intro = findAll(t.root, "p").find((p) => String(p.props.class ?? "").includes("tgpair-intro"))!;
+    expect(textOf(intro)).toContain("Telegram");
+    const sections = findAll(t.root, "section").map((s) => s.props.id);
+    expect(sections).toEqual(["profile-chat-code", "profile-chat-apps", "profile-chat-security"]);
+
+    // Inside Apps: Telegram card comes before Mattermost-compatible card
+    const cards = findAll(t.root, "div").filter((d) => d.props["data-channel"]);
+    expect(cards.map((c) => c.props["data-channel"])).toEqual(["telegram", "mattermost"]);
+    expect(findAll(t.root, "h3").map((h3) => textOf(h3))).toEqual(["Telegram", "Mattermost-compatible"]);
+
+    // In document order after the intro line: code -> Telegram card -> Mattermost-compatible card -> Security messages
+    const fullText = textOf(t.root);
+    const afterIntro = fullText.slice(textOf(intro).length);
+    const codePos = afterIntro.indexOf("ONCE-4242");
+    const tgPos = afterIntro.indexOf("Telegram");
+    const mmPos = afterIntro.indexOf("Mattermost-compatible");
+    const secPos = afterIntro.indexOf("Security messages");
+    expect(codePos).toBeGreaterThan(-1);
+    expect(codePos).toBeLessThan(tgPos);
+    expect(tgPos).toBeLessThan(mmPos);
+    expect(mmPos).toBeLessThan(secPos);
+
+    // Code appears ONCE in the entire panel (only in [data-pair-code]), and no cross-references like "code above"
+    expect(fullText.split("ONCE-4242").length - 1).toBe(1);
+    expect(fullText.toLowerCase()).not.toContain("code above");
+    const pairCodes = findAll(t.root, "code").filter((c) => c.props["data-pair-code"] !== undefined);
+    expect(pairCodes).toHaveLength(1);
+    expect(textOf(pairCodes[0]!)).toBe("ONCE-4242");
+
+    // Both cards use the shared .tgpair-dl label column layout
+    const tgCard = cards[0]!;
+    const mmCard = cards[1]!;
+    expect(findAll(tgCard, "dl").some((d) => d.props.class === "tgpair-dl")).toBe(true);
+    expect(findAll(mmCard, "dl").some((d) => d.props.class === "tgpair-dl")).toBe(true);
+    expect(textOf(tgCard)).toContain("Status:");
+    expect(textOf(tgCard)).toContain("Linked:");
+    expect(findAll(tgCard, "button").some((b) => b.props["data-act"] === "unpair-tg")).toBe(true);
+    expect(textOf(mmCard)).toContain("Status:");
+    expect(textOf(mmCard)).toContain("Not paired");
+    expect(textOf(mmCard)).toContain("direct message");
+    expect(textOf(mmCard)).not.toContain("/pair");
+
+    // Security messages says which bot it uses (Telegram only here) with .bot-name
+    const secSection = findAll(t.root, "section").find((s) => s.props.id === "profile-chat-security")!;
+    expect(textOf(secSection)).toContain("Sent via @tg_ops_bot (Telegram)");
+    expect(textOf(secSection)).not.toContain("@mm_ops_bot");
+
+    // Every bot handle uses .bot-name; user handles (@alice_tg) do NOT
+    const botSpans = findAll(t.root, "span").filter((s) => s.props.class === "bot-name");
+    expect(botSpans.length).toBeGreaterThanOrEqual(3);
+    expect(botSpans.map((s) => textOf(s))).toContain("@tg_ops_bot");
+    expect(botSpans.map((s) => textOf(s))).toContain("@mm_ops_bot");
+    expect(botSpans.map((s) => textOf(s))).not.toContain("@alice_tg");
+    t.dispose();
+
+    // 2) Both apps unpaired with an active pairing code:
+    //    code appears once above both cards, each card shows only its own step.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: ["tg_a", "@tg_b"],
+      mmBots: ["mm_a"],
+      mattermost: { paired: false },
+    });
+    const t2 = mount();
+    await flush();
+    h.createTelegramPairCode.mockResolvedValueOnce({ code: "BOTH-7777", expiresAt: "2030-01-01T00:10:00Z" });
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: ["tg_a", "@tg_b"],
+      mmBots: ["mm_a"],
+      pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: false },
+      mattermost: { paired: false },
+    });
+    await findAll(t2.root, "button")
+      .find((b) => b.props["data-act"] === "gen-tg-code")!
+      .props.onClick();
+    await flush();
+
+    const bothText = textOf(t2.root);
+    expect(bothText.split("BOTH-7777").length - 1).toBe(1);
+    expect(bothText.toLowerCase()).not.toContain("code above");
+    const cards2 = findAll(t2.root, "div").filter((d) => d.props["data-channel"]);
+    expect(textOf(cards2[0]!)).toContain("/pair &lt;code&gt;");
+    expect(textOf(cards2[0]!)).toContain("@tg_a");
+    expect(textOf(cards2[0]!)).toContain("@tg_b");
+    expect(textOf(cards2[0]!)).not.toContain("@mm_a");
+    expect(textOf(cards2[1]!)).toContain("pair &lt;code&gt;");
+    expect(textOf(cards2[1]!)).toContain("@mm_a");
+    expect(textOf(cards2[1]!)).not.toContain("@tg_a");
+    t2.dispose();
+
+    // 3) Both apps paired: Security messages lists both bots with .bot-name, and both cards have their own Unpair button.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: ["tg_bot"],
+      mmBots: ["mm_bot"],
+      pairing: { username: "alice", tgUserId: 700, tgUsername: "alice_tg", tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      mattermost: { paired: true, userId: "mm1", username: "alice_mm", pairedAt: "2030-01-01T00:02:00Z" },
+      notices: { security: true, available: true },
+    });
+    const t3 = mount();
+    await flush();
+    expect(findAll(t3.root, "section").map((s) => s.props.id)).toEqual(["profile-chat-apps", "profile-chat-security"]);
+    const sec3 = findAll(t3.root, "section").find((s) => s.props.id === "profile-chat-security")!;
+    expect(textOf(sec3)).toContain("Sent via @tg_bot (Telegram) and @mm_bot (Mattermost-compatible)");
+    const secBotSpans = findAll(sec3, "span").filter((s) => s.props.class === "bot-name");
+    expect(secBotSpans.map((s) => textOf(s))).toEqual(["@tg_bot", "@mm_bot"]);
+    const cards3 = findAll(t3.root, "div").filter((d) => d.props["data-channel"]);
+    expect(findAll(cards3[0]!, "button").some((b) => b.props["data-act"] === "unpair-tg")).toBe(true);
+    expect(findAll(cards3[1]!, "button").some((b) => b.props["data-act"] === "unpair-mm")).toBe(true);
+    t3.dispose();
+
+    // 4) Paired without configured bot names: Security messages uses clean fallback wording without repeating the app name.
+    h.getTelegramPairing.mockResolvedValueOnce({
+      available: true,
+      paired: true,
+      totpEnabled: true,
+      bots: [],
+      mmBots: [],
+      pairing: { username: "alice", tgUserId: 700, tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+      mattermost: { paired: true, userId: "mm1", username: "alice_mm", pairedAt: "2030-01-01T00:02:00Z" },
+      notices: { security: true, available: false, reason: "no bot is configured" },
+    });
+    const t4 = mount();
+    await flush();
+    const sec4 = findAll(t4.root, "section").find((s) => s.props.id === "profile-chat-security")!;
+    expect(textOf(sec4)).toContain("Sent via the Telegram bot and the Mattermost-compatible bot");
+    expect(textOf(sec4)).not.toContain("(Telegram)");
+    expect(textOf(sec4)).not.toContain("(Mattermost-compatible)");
+    t4.dispose();
   });
 });

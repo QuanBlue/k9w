@@ -13,6 +13,9 @@ change flags, chart values or the API.
 - **Mute individual alerts:** silence an object for an hour, a day, or until it resolves from Telegram, a Mattermost-compatible alert thread, or Admin > Alerts. Admins can review and remove mutes per cluster.
 - **Assistant answers edited questions:** edit a Telegram message or Mattermost-compatible post within 15 minutes and the assistant updates its answer in the same chat.
 - **Alert messages name which k9w sent them:** alert and test footers in Telegram and Mattermost-compatible channels now append the host of k9w's external URL (for example `in-cluster (default) · k9w.example.com`) when one is configured, so two k9w installs sharing a chat are easy to tell apart. When alerts are on and a cluster still has its default display name (empty, `in-cluster` or equal to its ID), the per-cluster Alerts panel warns to set a display name on the General tab.
+### Changed
+
+- **Profile > Chat apps:** Telegram and Mattermost-compatible now appear as uniform app cards with matching label columns, an active pairing code is shown once above both cards with each app's own step inside its card, Security messages is its own section after both cards listing which bot(s) it uses, and bot names are highlighted.
 
 ## [0.9.0] - 2026-12-14
 

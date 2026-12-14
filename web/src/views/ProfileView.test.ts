@@ -560,7 +560,7 @@ describe("ProfileView", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const t = mountProfile({ initialSection: "telegram", clusters: () => [] });
-    await vi.waitFor(() => expect(textOf(t.root)).toContain("Waiting for Telegram confirmation"));
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Waiting for pairing confirmation"));
     const tgCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/auth/telegram")).length;
     expect(tgCalls()).toBe(1);
 

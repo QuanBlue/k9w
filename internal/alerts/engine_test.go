@@ -139,7 +139,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	e.clock.add(61 * time.Second)
 	run()
 	m := e.tg.messages()
-	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "<b>a/one</b></a>") || !strings.Contains(m[0].Text, "<b>a/two</b></a>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default</i>") || strings.Contains(m[0].Text, "own") {
+	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "<b>a/one</b></a>") || !strings.Contains(m[0].Text, "<b>a/two</b></a>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default · k9w.example.com</i>") || strings.Contains(m[0].Text, "own") {
 		t.Fatalf("grouped: %+v", m)
 	}
 	if len(m[0].Buttons) != 2 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/ns/a/pods?filter=one%7Ctwo" {
@@ -307,5 +307,58 @@ func TestSettingsValidation(t *testing.T) {
 	}
 	if id := (GroupIdentity{Role: RoleEditor}).KubeFor("prod"); id.Groups[0] != "k9w:editor" || id.Username != "_telegram-prod" {
 		t.Fatalf("remote identity: %+v", id)
+	}
+}
+
+func TestInClusterInstallSourceFooterAcrossTelegramAndMattermost(t *testing.T) {
+	cs := fake.NewClientset(crashPod("app", "api-0"))
+	for _, tc := range []struct {
+		pubURL string
+		wantTG string
+		wantMM string
+	}{
+		{"https://k9w-a.example.com/", "<i>in-cluster (default) · k9w-a.example.com</i>", "*in-cluster (default) · k9w-a.example.com*"},
+		{"https://k9w-b.example.com:8443/k9w/", "<i>in-cluster (default) · k9w-b.example.com:8443</i>", "*in-cluster (default) · k9w-b.example.com:8443*"},
+		{"", "<i>in-cluster (default)</i>", "*in-cluster (default)*"},
+	} {
+		e, fm, _ := newMMEnv(t, func(o *Options) {
+			o.PublicURL = tc.pubURL
+			o.Clusters = func() []ClusterInfo {
+				return []ClusterInfo{{ID: primaryID, DisplayName: "in-cluster", Primary: true}}
+			}
+			o.Client = func(string) (kubernetes.Interface, error) { return cs, nil }
+		})
+		ctx := t.Context()
+		e.linkGroup(t)
+		if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID, Token: testMMToken}, "root"); err != nil {
+			t.Fatal(err)
+		}
+		st := DefaultSettings()
+		st.Delivery = ChannelBoth
+		if _, err := e.s.PutSettings(ctx, primaryID, st); err != nil {
+			t.Fatal(err)
+		}
+
+		// Test message includes the source footer on both channels.
+		if err := e.s.SendTest(ctx, primaryID); err != nil {
+			t.Fatalf("SendTest(%q): %v", tc.pubURL, err)
+		}
+		if tg := last(t, e); !strings.Contains(tg.Text, tc.wantTG) {
+			t.Fatalf("Telegram test footer for %q:\ngot:  %s\nwant: %s", tc.pubURL, tg.Text, tc.wantTG)
+		}
+		if posts := fm.allPosts(); len(posts) == 0 || !strings.Contains(posts[len(posts)-1].Message, tc.wantMM) {
+			t.Fatalf("Mattermost test footer for %q: %+v", tc.pubURL, posts)
+		}
+
+		// Fired alert includes the source footer on both channels.
+		e.s.check(ctx, primaryID, st)
+		e.clock.add(3 * time.Minute)
+		e.s.flush(ctx, primaryID, st, 0)
+		if tg := last(t, e); !strings.Contains(tg.Text, tc.wantTG) {
+			t.Fatalf("Telegram alert footer for %q:\ngot:  %s\nwant: %s", tc.pubURL, tg.Text, tc.wantTG)
+		}
+		if posts := fm.allPosts(); len(posts) < 2 || !strings.Contains(posts[len(posts)-1].Message, tc.wantMM) {
+			t.Fatalf("Mattermost alert footer for %q: %+v", tc.pubURL, posts)
+		}
 	}
 }

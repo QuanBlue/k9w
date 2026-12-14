@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Alert messages name which k9w sent them:** alert and test footers in Telegram and Mattermost-compatible channels now append the host of k9w's external URL (for example `in-cluster (default) · k9w.example.com`) when one is configured, so two k9w installs sharing a chat are easy to tell apart. When alerts are on and a cluster still has its default display name (empty, `in-cluster` or equal to its ID), the per-cluster Alerts panel warns to set a display name on the General tab.
+
 ## [0.9.0] - 2026-12-14
 
 ### Changed

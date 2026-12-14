@@ -942,6 +942,12 @@ func (s *Service) baseURL() string {
 	return strings.TrimRight(raw, "/")
 }
 
+// publicHost is the host (with any non-default port) of PublicURL for message
+// footers; "" when PublicURL is empty or invalid.
+func (s *Service) publicHost() string {
+	return urlHost(s.o.PublicURL)
+}
+
 // link is the address of k9w to put on an inline keyboard URL button; "" when
 // Telegram would reject the host (dotless hostnames such as localhost, or bare
 // IP addresses).
@@ -1868,7 +1874,7 @@ func (s *Service) SendTestChannel(ctx context.Context, cluster, channelID string
 		buttons = []button{{Text: "Open in k9w", URL: u}}
 	}
 	info := s.clusterInfo(cluster)
-	text := formatTestMessage(cluster, info.DisplayName)
+	text := formatTestMessage(cluster, info.DisplayName, s.publicHost())
 	type testOutcome struct {
 		tgt target
 		err error

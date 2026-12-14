@@ -42,6 +42,7 @@ import {
 import { saveClusterAlerts, type AlertsPanelFlags } from "./save";
 import {
   fitTokenError,
+  hasDefaultDisplayName,
   sameList,
   sameRule,
   SUPER_ADMIN_ONLY,
@@ -169,6 +170,12 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const savedChannelFor = (d: ChannelDraft): AlertChannelView | undefined => (d.id ? savedById().get(d.id) : undefined);
 
   const enabledVal = () => draftEnabled() ?? view()?.enabled ?? false;
+  const defaultNameWarn = createMemo(() => {
+    if (!enabledVal()) return false;
+    const v = view();
+    const dn = props.cluster.displayName !== undefined ? props.cluster.displayName : v?.displayName;
+    return hasDefaultDisplayName(props.cluster.id || v?.cluster || "", dn);
+  });
   const settings = (): AlertSettings | null => draftSettings() ?? view()?.settings ?? null;
 
   const rows = createMemo(() => visibleRows(enabledVal(), channels().map((c) => c.key)));
@@ -823,6 +830,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     canManageBot,
     canSendTest,
     enabledVal,
+    defaultNameWarn,
     settings,
     editSettings,
     editRule,

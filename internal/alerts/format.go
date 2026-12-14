@@ -3,6 +3,7 @@ package alerts
 import (
 	"fmt"
 	"html"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf16"
@@ -517,6 +518,31 @@ func splitLong(s string, n int) []string {
 
 // ---- shared message formatting helpers ----
 
+// urlHost extracts the host (and any non-default port) from k9w's public or
+// external http(s) URL for footers; "" when raw is empty or invalid.
+func urlHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Hostname() == "" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	port := u.Port()
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return clipRunes(host, 128)
+}
+
 // clusterLabel formats a cluster for footers: "DisplayName (id)" when a
 // distinct display name is known, otherwise just id.
 func clusterLabel(id, displayName string) string {
@@ -528,13 +554,18 @@ func clusterLabel(id, displayName string) string {
 
 // formatFooter builds the dim italic footer line used at the bottom of alerts,
 // test messages, link confirmations, and AI answers.
-func formatFooter(prefix, cluster, displayName string) string {
+func formatFooter(prefix, cluster, displayName string, extra ...string) string {
 	var parts []string
 	if prefix != "" {
 		parts = append(parts, escape(prefix))
 	}
 	if label := clusterLabel(cluster, displayName); label != "" {
 		parts = append(parts, escape(label))
+	}
+	for _, s := range extra {
+		if s != "" {
+			parts = append(parts, escape(s))
+		}
 	}
 	if len(parts) == 0 {
 		return ""
@@ -598,10 +629,10 @@ func severityEmoji(kind, state string) string {
 	}
 }
 
-func formatTestMessage(cluster, displayName string) string {
+func formatTestMessage(cluster, displayName, host string) string {
 	out := "🔔 <b>[" + escape(cluster) + "] k9w test message</b>\n\n" +
 		"Alerts for cluster <code>" + escape(cluster) + "</code> will arrive here."
-	if footer := formatFooter("", cluster, displayName); footer != "" {
+	if footer := formatFooter("", cluster, displayName, host); footer != "" {
 		out += "\n\n" + footer
 	}
 	return out

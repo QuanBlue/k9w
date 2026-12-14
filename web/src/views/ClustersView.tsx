@@ -283,7 +283,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       render: () => (
         <Suspense fallback={<div class="cl-note">Loading alert settings…</div>}>
           <LazyClusterAlertsPanel
-            cluster={cluster}
+            cluster={list().find((x) => x.id === cluster.id) ?? cluster}
             embedded
             onChanged={() => load(false)}
             onFlash={env.flash}

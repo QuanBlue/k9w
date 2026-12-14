@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestRenderRichMarkdown(t *testing.T) {
@@ -287,13 +288,19 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 			detail: strings.Repeat("reason <&> ", 30),
 		})
 	}
-	big := message{cluster: "default", kind: KindPodFailed, state: "firing", items: bigItems}
+	big := message{cluster: "default", displayName: "in-cluster", host: "k9w-prod-eu-west-1.internal.example.com:8443", kind: KindPodFailed, state: "firing", items: bigItems}
 	bigHTML := big.html()
-	if !strings.Contains(bigHTML, expandQuoteOpen) || !strings.Contains(bigHTML, quoteClose) || !strings.Contains(bigHTML, "… and ") {
+	if !strings.Contains(bigHTML, expandQuoteOpen) || !strings.Contains(bigHTML, quoteClose) || !strings.Contains(bigHTML, "… and ") ||
+		!strings.Contains(bigHTML, "<i>in-cluster (default) · k9w-prod-eu-west-1.internal.example.com:8443</i>") {
 		t.Fatalf("big expandable alert: %s", bigHTML)
 	}
 	if units(bigHTML) > maxMessage {
 		t.Fatalf("big alert exceeded maxMessage: %d", units(bigHTML))
+	}
+	bigMM := HTMLToMarkdown(bigHTML)
+	if utf8.RuneCountInString(bigMM) > maxMessage ||
+		!strings.HasSuffix(bigMM, "\n\n*in-cluster (default) · k9w-prod-eu-west-1.internal.example.com:8443*") {
+		t.Fatalf("big Mattermost-compatible alert exceeded limit or lost footer (%d runes):\n%s", utf8.RuneCountInString(bigMM), bigMM)
 	}
 
 	// Empty cluster and zero time produce no footer; empty/whitespace detail produces no detail line;
@@ -305,15 +312,65 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 	if f := formatFooter("", "", ""); f != "" {
 		t.Fatalf("empty footer: %q", f)
 	}
+
+	// Source identification in Telegram HTML and Mattermost-compatible Markdown when external URL is known vs unknown.
+	inClusterWithHost := message{
+		cluster:     "default",
+		displayName: "in-cluster",
+		host:        "k9w.example.com",
+		kind:        KindCrashLoop,
+		state:       "firing",
+		items:       []alertItem{{target: "app/api-0", detail: "container api restarts in a loop (4 restarts)"}},
+	}
+	tgWithHost := inClusterWithHost.html()
+	if !strings.HasSuffix(tgWithHost, "\n\n<i>in-cluster (default) · k9w.example.com</i>") {
+		t.Fatalf("expected host in Telegram footer:\n%s", tgWithHost)
+	}
+	mmWithHost := HTMLToMarkdown(tgWithHost)
+	if !strings.HasSuffix(mmWithHost, "\n\n*in-cluster (default) · k9w.example.com*") {
+		t.Fatalf("expected host in Mattermost-compatible footer:\n%s", mmWithHost)
+	}
+	inClusterNoHost := inClusterWithHost
+	inClusterNoHost.host = ""
+	if tgNoHost := inClusterNoHost.html(); !strings.HasSuffix(tgNoHost, "\n\n<i>in-cluster (default)</i>") {
+		t.Fatalf("expected fallback Telegram footer without host:\n%s", tgNoHost)
+	} else if mmNoHost := HTMLToMarkdown(tgNoHost); !strings.HasSuffix(mmNoHost, "\n\n*in-cluster (default)*") {
+		t.Fatalf("expected fallback Mattermost-compatible footer without host:\n%s", mmNoHost)
+	}
+
+	for _, tc := range []struct {
+		raw, want string
+	}{
+		{"", ""},
+		{"   ", ""},
+		{"ftp://k9w.example.com", ""},
+		{"://bad", ""},
+		{"https://k9w.example.com/", "k9w.example.com"},
+		{"https://K9W.Example.COM:443/sub/path/", "k9w.example.com"},
+		{"http://k9w.example.com:80/", "k9w.example.com"},
+		{"https://k9w-b.example.com:8443/k9w/", "k9w-b.example.com:8443"},
+		{"http://localhost:8080", "localhost:8080"},
+		{"http://10.0.0.5:8080/", "10.0.0.5:8080"},
+		{"https://[2001:db8::1]:8443/", "[2001:db8::1]:8443"},
+		{"https://[2001:db8::1]/", "[2001:db8::1]"},
+	} {
+		if got := urlHost(tc.raw); got != tc.want {
+			t.Errorf("urlHost(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
 }
 
 func TestBotAndTestMessageFormatters(t *testing.T) {
 
-	testMsg := formatTestMessage("prod", "Prod <EU>")
+	testMsg := formatTestMessage("prod", "Prod <EU>", "")
 	if !strings.Contains(testMsg, "🔔 <b>[prod] k9w test message</b>") ||
 		!strings.Contains(testMsg, "<code>prod</code>") ||
 		!strings.Contains(testMsg, "<i>Prod &lt;EU&gt; (prod)</i>") {
 		t.Fatalf("test message: %s", testMsg)
+	}
+	if testWithHost := formatTestMessage("default", "in-cluster", "k9w.example.com"); !strings.Contains(testWithHost, "<i>in-cluster (default) · k9w.example.com</i>") ||
+		!strings.Contains(HTMLToMarkdown(testWithHost), "*in-cluster (default) · k9w.example.com*") {
+		t.Fatalf("test message with host: %s", testWithHost)
 	}
 	if cid := alertCluster(plain(testMsg)); cid != "prod" {
 		t.Fatalf("alertCluster(testMsg) = %q", cid)

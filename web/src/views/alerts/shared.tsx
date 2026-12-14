@@ -6,6 +6,15 @@ import { KIND_INFO, KINDS, type Delivery, type Kind, type Rule } from "./api";
 
 export const SUPER_ADMIN_ONLY = "Only members of k9w:super-admin can change this.";
 
+export const DEFAULT_DISPLAY_NAME_WARN =
+  "Set a display name for this cluster (General tab) so alert messages say which cluster they come from; the footer also shows this k9w's address.";
+
+/** True when a cluster still has the default display name (empty, "in-cluster", or equal to its id). */
+export function hasDefaultDisplayName(clusterId: string, displayName?: string): boolean {
+  const dn = (displayName ?? "").trim();
+  return dn === "" || dn === "in-cluster" || dn === clusterId;
+}
+
 export type RowId =
   | "enabled"
   | `channel:${string}`

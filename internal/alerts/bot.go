@@ -1369,8 +1369,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	chunks[len(chunks)-1] = m.AppendTail(chunks[len(chunks)-1], "\n\n"+footer)
 
 	var secretBtn *button
+	mmOfferSecret := false
 	if a.RefusedSecret != nil && st.PrivateSecrets {
-		if q.isMM() {
+		if q.isMM() && q.private {
+			mmOfferSecret = true
+		} else if q.isMM() {
 			hint := "\n\n🔐 To view `" + a.RefusedSecret.Namespace + "/" + a.RefusedSecret.Name + "` privately via a one-time k9w link, send `secret " + q.cluster + " " + a.RefusedSecret.Namespace + "/" + a.RefusedSecret.Name + "` in a direct message to this bot."
 			chunks[len(chunks)-1] = appendMMTail(chunks[len(chunks)-1], hint)
 		} else if q.botName != "" && !q.user.IsBot {
@@ -1391,6 +1394,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	}
 
 	sent, delivered := s.deliverChunks(sendCtx, m, q, placeholderID, chunks, buttons)
+	if mmOfferSecret {
+		// Also when the answer itself was refused (a proxy blocking Secret-like
+		// text): the short link message still gets the person to the Secret.
+		s.offerMMSecretAfterRefusal(sendCtx, m, q, *a.RefusedSecret)
+	}
 	if !delivered {
 		s.record(q, audit.Failure, a.Tools, "send_failed")
 		return

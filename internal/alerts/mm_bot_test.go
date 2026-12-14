@@ -716,6 +716,30 @@ func TestMMDirectMessagesPairingSecretsAndProposals(t *testing.T) {
 		t.Fatalf("expected proposal summary + k9w link: %+v", fm.allPosts())
 	}
 
+	// 4b. Plain-language DM question whose answer refused a Secret: the bot
+	// sends the one-time link right away (Telegram shows a button), no retyping.
+	before := len(fm.allPosts())
+	e.ai.answer = Answer{Conv: "conv-priv-mm", Text: "Secrets cannot be read here.", RefusedSecret: &SecretRef{Namespace: "app", Name: "api-key"}}
+	sendDM(testMMUserID, "alice_mm", "tôi muốn xem secret api-key")
+	var offerToken string
+	for _, p := range fm.allPosts()[before:] {
+		if strings.Contains(p.Message, "send `secret ") {
+			t.Fatalf("DM answer should not ask to retype the secret command: %s", p.Message)
+		}
+		if _, after, ok := strings.Cut(p.Message, "/#tgsecret="); ok {
+			offerToken, _, _ = strings.Cut(after, ")")
+		}
+	}
+	if offerToken == "" {
+		t.Fatalf("expected one-time link after refused Secret in DM: %+v", fm.allPosts()[before:])
+	}
+	if tk, err := e.s.ConsumeSecretTicket(ctx, offerToken); err != nil || tk.Namespace != "app" || tk.Name != "api-key" || tk.MMUserID != testMMUserID {
+		t.Fatalf("offer ticket: %+v %v", tk, err)
+	}
+	if revealCalled.Load() != 0 {
+		t.Fatal("Secret values must never be read for a Mattermost-compatible channel")
+	}
+
 	// 5. DM new, lock, unpair (preserves Telegram pairing!).
 	sendDM(testMMUserID, "alice_mm", "new")
 	sendDM(testMMUserID, "alice_mm", "lock")

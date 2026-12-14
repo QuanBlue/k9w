@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // Incoming Mattermost-compatible bot: one WebSocket loop per distinct bot token
@@ -848,6 +849,32 @@ func (s *Service) onMMDirectSecret(ctx context.Context, m messenger, tokHash str
 		s.mmReply(ctx, m, post.ChannelID, "", fmt.Sprintf("🔐 **Choose a cluster**\nClusters: `%s`\nSend `secret %s %s/%s`", strings.Join(clusterIDs, "`, `"), clusterIDs[0], ns, name))
 		return
 	}
+	s.mmRequestSecret(ctx, m, tokHash, post.ChannelID, post.UserID, p, acct, cluster, ns, name, "")
+}
+
+// offerMMSecretAfterRefusal follows an assistant answer in a direct message
+// that refused a named Secret: like Telegram's "View Secret privately" button,
+// it starts the one-time link flow right away instead of asking the person to
+// retype `secret <cluster> <namespace>/<name>`.
+func (s *Service) offerMMSecretAfterRefusal(ctx context.Context, m messenger, q ask, ref SecretRef) {
+	if !kube.ValidNamespace(ref.Namespace) || !kube.ValidName(ref.Name) || q.mmUserID == "" {
+		return
+	}
+	p, acct, state, _ := s.checkPairedMMAccount(ctx, q.mmUserID)
+	if state != pairOK {
+		return
+	}
+	s.mmRequestSecret(ctx, m, q.botHash, q.chat, q.mmUserID, p, acct, q.cluster, ref.Namespace, ref.Name, "assistant")
+}
+
+// mmRequestSecret checks the cluster switch and TOTP, stores a Secret request,
+// and sends the one-time link (window open) or asks for the TOTP code.
+func (s *Service) mmRequestSecret(ctx context.Context, m messenger, tokHash, channelID, mmUserID string, p Pairing, acct AccountInfo, cluster, ns, name, via string) {
+	post := mmPost{ChannelID: channelID, UserID: mmUserID}
+	viaDetail := ""
+	if via != "" {
+		viaDetail = " via=" + via
+	}
 	st, err := s.Settings(ctx, cluster)
 	if err != nil {
 		s.mmReply(ctx, m, post.ChannelID, "", mmUnavailableText)
@@ -880,7 +907,7 @@ func (s *Service) onMMDirectSecret(ctx context.Context, m messenger, tokHash str
 	s.o.Audit.Record(audit.Event{
 		Time: s.now(), User: acct.Username, Action: audit.TelegramSecretRequest, Resource: "v1/secrets",
 		Namespace: ns, Name: name, Outcome: audit.Success,
-		Detail: fmt.Sprintf("channel=mattermost mm_user=%s cluster=%s", post.UserID, cluster),
+		Detail: fmt.Sprintf("channel=mattermost mm_user=%s cluster=%s%s", post.UserID, cluster, viaDetail),
 	})
 	if _, ok, werr := s.mmWindowValid(ctx, p, acct); werr != nil {
 		s.mmReply(ctx, m, post.ChannelID, "", mmUnavailableText)

@@ -28,7 +28,9 @@ k9w.editorSecrets).
 {{- end }}
 ---
 # What "view" grants (Secrets excluded by the built-in role), kept up to date by
-# the control plane through the aggregation labels.
+# the control plane through the aggregation labels. No "rules:" here: the
+# clusterrole-aggregation-controller owns that field, and Helm 4's server-side apply
+# refuses an upgrade whose manifest sets it ("conflict with clusterrole-aggregation-controller").
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -39,7 +41,6 @@ aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
         rbac.authorization.k8s.io/aggregate-to-view: "true"
-rules: []
 ---
 # The built-in "edit" without Secrets. Exec stays: features.exec has its own gate.
 apiVersion: rbac.authorization.k8s.io/v1

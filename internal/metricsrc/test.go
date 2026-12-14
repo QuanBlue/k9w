@@ -26,6 +26,9 @@ type Has struct {
 	NodeExporter bool `json:"nodeExporter"`
 	// Containers: the kubelet's cadvisor metrics, for the workloads' use.
 	Containers bool `json:"containers"`
+	// KubeState: kube-state-metrics (kube_pod_container_status_restarts_total),
+	// for restarts and OOM kills in the assistant.
+	KubeState bool `json:"kubeState"`
 }
 
 // TestResult is the answer of a test. It never carries the URL or a secret.
@@ -127,6 +130,7 @@ func runTest(ctx context.Context, ep *ai.PromEndpoint, source string) TestResult
 		Volumes:      count("kubelet_volume_stats_used_bytes") > 0,
 		NodeExporter: count("node_uname_info") > 0,
 		Containers:   count("container_memory_working_set_bytes") > 0,
+		KubeState:    count("kube_pod_container_status_restarts_total") > 0,
 	}
 	res.TookMS = time.Since(start).Milliseconds()
 	return res

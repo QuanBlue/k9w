@@ -13,6 +13,7 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- **Metrics source Test (Admin > Clusters > Edit > Metrics source):** also checks kube-state-metrics (restarts, OOM kills for the assistant) and names each exporter with what is lost when it is missing.
 - **AI assistant Prometheus metrics (`query_metrics`):** chat investigation rules and alert analysis prompts (Telegram and Mattermost-compatible) now steer the model to `query_metrics` for OOMKilled, CrashLoop, NodeNotReady, and PVC usage alerts when offered; series for k9w's own pods and PVCs in a shared release namespace (`protect.releaseNamespace=objects`) are dropped for non-super-admins; `query_metrics` tool deadlines now honor configured Prometheus timeouts across multi-query templates (capped at 3 minutes); and a configured metrics source that cannot be built adds a scrubbed system note so the assistant can explain why metrics are unavailable.
 
 ## [0.7.0] - 2026-12-13

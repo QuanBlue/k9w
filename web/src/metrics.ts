@@ -131,12 +131,22 @@ export function metricsBody(f: MetricsForm): MetricsBody {
   return b;
 }
 
-/** One line: whether the server answered and which metrics the sizing report finds. */
+/** One line: whether the server answered, which exporters' metrics it holds, and what the missing ones cost. */
 export function metricsTestSummary(t: MetricsTest): string {
   if (!t.ok) return `failed: ${t.error || "no answer"}`;
   const yes = (b: boolean) => (b ? "yes" : "no");
   const v = t.version ? ` ${t.version}` : "";
-  return `ok${v} in ${t.tookMs} ms, ${t.targets} targets; volumes ${yes(t.has.volumes)}, nodes ${yes(t.has.nodeExporter)}, containers ${yes(t.has.containers)}`;
+  const checks: [string, boolean | undefined, string][] = [
+    ["containers (cAdvisor)", t.has.containers, "pod CPU/memory"],
+    ["pod state (kube-state-metrics)", t.has.kubeState, "restarts, OOM kills"],
+    ["nodes (node-exporter)", t.has.nodeExporter, "node CPU/memory/disk"],
+    ["volumes (kubelet)", t.has.volumes, "PVC usage"],
+  ];
+  // An older server does not report kube-state-metrics: leave it out.
+  const shown = checks.filter(([, has]) => has !== undefined);
+  const missing = shown.filter(([, has]) => !has).map(([name, , needs]) => `${name.replace(/ \(.*/, "")}: ${needs}`);
+  const tail = missing.length > 0 ? `. Missing, so no ${missing.join("; ")}` : ". Everything k9w reads is there";
+  return `ok${v} in ${t.tookMs} ms, ${t.targets} targets; ${shown.map(([name, has]) => `${name} ${yes(!!has)}`).join(", ")}${tail}`;
 }
 
 /** The one-line description of where the cluster's metrics come from. */

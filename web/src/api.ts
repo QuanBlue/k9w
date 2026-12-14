@@ -1300,7 +1300,7 @@ export interface MetricsTest {
   tookMs: number;
   version?: string;
   targets: number;
-  has: { volumes: boolean; nodeExporter: boolean; containers: boolean };
+  has: { volumes: boolean; nodeExporter: boolean; containers: boolean; kubeState?: boolean };
   source: string;
 }
 

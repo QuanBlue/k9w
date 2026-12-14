@@ -423,10 +423,10 @@ test("unlisted image refused; dialog explains options; sysadmin hidden and refus
 
   await page.keyboard.press("Shift+D");
   await expect(dialog()).toBeVisible();
-  // Image control is always an allowlist Select button showing "image — description", never a free-text input.
+  // Image control is always an allowlist Select button showing the image (its description sits under it in the list), never a free-text input.
   await expect(dialog().locator("button#dbg-image")).toBeVisible();
   await expect(dialog().locator("button#dbg-image")).toHaveAttribute("data-value", "busybox:1.36");
-  await expect(dialog().locator("button#dbg-image")).toContainText("busybox:1.36 — basic shell tools");
+  await expect(dialog().locator("button#dbg-image")).toContainText("busybox:1.36");
   await expect(dialog().locator("input#dbg-image")).toHaveCount(0);
   // A dropdown explains each of its choices inside the open list (no ⓘ next to it); other fields keep the ⓘ.
   const optDesc = async (sel, value, re) => {

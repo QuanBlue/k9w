@@ -35,7 +35,7 @@ type promServer struct {
 }
 
 func newPromServer(t *testing.T) *promServer {
-	p := &promServer{metrics: map[string]int{"up": 7, "kubelet_volume_stats_used_bytes": 3, "node_uname_info": 0, "container_memory_working_set_bytes": 40}}
+	p := &promServer{metrics: map[string]int{"up": 7, "kubelet_volume_stats_used_bytes": 3, "node_uname_info": 0, "container_memory_working_set_bytes": 40, "kube_pod_container_status_restarts_total": 12}}
 	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.paths = append(p.paths, r.URL.Path)
@@ -426,7 +426,7 @@ func TestTestAction(t *testing.T) {
 	cfg := Config{Kind: KindPrometheus, URL: srv.URL, AuthType: AuthBearer}
 	// An unsaved configuration with a typed secret.
 	res, err := s.Test(ctx, "prod", TestInput{Config: &cfg, Secret: token})
-	if err != nil || !res.OK || res.Version != "2.51.0" || res.Targets != 7 || !res.Has.Volumes || res.Has.NodeExporter || !res.Has.Containers {
+	if err != nil || !res.OK || res.Version != "2.51.0" || res.Targets != 7 || !res.Has.Volumes || res.Has.NodeExporter || !res.Has.Containers || !res.Has.KubeState {
 		t.Fatalf("%v %+v", err, res)
 	}
 	// A wrong secret: the server refused it; the answer does not carry it or the URL.

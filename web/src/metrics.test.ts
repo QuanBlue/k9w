@@ -103,7 +103,13 @@ describe("metrics source form", () => {
 
   it("summarises a test and the source in use", () => {
     const t: MetricsTest = { ok: true, tookMs: 12, version: "v2.50", targets: 14, has: { volumes: true, nodeExporter: false, containers: true }, source: "override" };
-    expect(metricsTestSummary(t)).toBe("ok v2.50 in 12 ms, 14 targets; volumes yes, nodes no, containers yes");
+    expect(metricsTestSummary(t)).toBe(
+      "ok v2.50 in 12 ms, 14 targets; containers (cAdvisor) yes, nodes (node-exporter) no, volumes (kubelet) yes. Missing, so no nodes: node CPU/memory/disk",
+    );
+    expect(metricsTestSummary({ ...t, has: { ...t.has, nodeExporter: true, kubeState: true } })).toBe(
+      "ok v2.50 in 12 ms, 14 targets; containers (cAdvisor) yes, pod state (kube-state-metrics) yes, nodes (node-exporter) yes, volumes (kubelet) yes. Everything k9w reads is there",
+    );
+    expect(metricsTestSummary({ ...t, has: { ...t.has, kubeState: false } })).toContain("pod state: restarts, OOM kills");
     expect(metricsTestSummary({ ...t, version: undefined })).toContain("ok in 12 ms");
     expect(metricsTestSummary({ ...t, ok: false, error: "401" })).toBe("failed: 401");
     expect(metricsTestSummary({ ...t, ok: false })).toBe("failed: no answer");

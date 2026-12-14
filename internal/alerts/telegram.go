@@ -175,6 +175,25 @@ type button struct {
 	URL  string `json:"url,omitempty"`
 }
 
+func inlineKeyboard(buttons []button) [][]button {
+	var actions, mutes []button
+	for _, b := range buttons {
+		if strings.HasPrefix(b.Data, "mute:") {
+			mutes = append(mutes, b)
+		} else {
+			actions = append(actions, b)
+		}
+	}
+	var rows [][]button
+	if len(actions) > 0 {
+		rows = append(rows, actions)
+	}
+	if len(mutes) > 0 {
+		rows = append(rows, mutes)
+	}
+	return rows
+}
+
 type tgCommand struct {
 	Command     string `json:"command"`
 	Description string `json:"description"`
@@ -265,7 +284,7 @@ func (c *client) sendPlain(ctx context.Context, chat int64, text string, replyTo
 		p["allow_sending_without_reply"] = true
 	}
 	if len(buttons) > 0 {
-		p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
+		p["reply_markup"] = map[string]any{"inline_keyboard": inlineKeyboard(buttons)}
 	}
 	return c.sendParams(ctx, p, "", buttons)
 }
@@ -293,7 +312,7 @@ func (c *client) sendAs(ctx context.Context, chat int64, html string, replyTo in
 		p["allow_sending_without_reply"] = true
 	}
 	if len(buttons) > 0 {
-		p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
+		p["reply_markup"] = map[string]any{"inline_keyboard": inlineKeyboard(buttons)}
 	}
 	return c.sendParams(ctx, p, html, buttons)
 }
@@ -330,7 +349,7 @@ func (c *client) sendParams(ctx context.Context, p map[string]any, html string, 
 			keep := nonURLButtons(buttons)
 			delete(p, "reply_markup")
 			if len(keep) > 0 {
-				p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{keep}}
+				p["reply_markup"] = map[string]any{"inline_keyboard": inlineKeyboard(keep)}
 			}
 		case ae.Code == http.StatusBadRequest && isReplyError(ae.Desc) && p["reply_to_message_id"] != nil:
 			delete(p, "reply_to_message_id")

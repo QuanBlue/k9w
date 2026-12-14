@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Mute individual alerts:** silence an object for an hour, a day, or until it resolves from Telegram, a Mattermost-compatible alert thread, or Admin > Alerts. Admins can review and remove mutes per cluster.
+
 ## [0.9.0] - 2026-12-14
 
 ### Changed

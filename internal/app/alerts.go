@@ -333,6 +333,12 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 			fn := prot.HiddenIn(alerts.GroupIdentity{}.KubeFor(cluster))
 			return fn != nil && fn(ns, name)
 		},
+		CanMute: func(account alerts.AccountInfo, cluster, ns string) bool {
+			id := account.Identity()
+			id.Cluster = cluster
+			res, err := reg.Resolve(id)
+			return err == nil && canMuteAlert(prot, res, ns)
+		},
 		Audit: al, Logger: log, Now: now, Replica: cfg.ReplicaName, Paused: a.restore.Paused,
 	}
 	if a.ai != nil {
@@ -397,6 +403,9 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/clusters/{id}/alerts", s.svc.Scoped(false, s.get))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/enabled", s.svc.Scoped(true, s.putEnabled))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/settings", s.svc.Scoped(true, s.putSettings))
+	adm.Handle("GET /api/admin/clusters/{id}/alerts/mutes", s.svc.Scoped(false, s.listMutes))
+	adm.Handle("POST /api/admin/clusters/{id}/alerts/mutes", s.svc.Scoped(true, s.muteOpen))
+	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/mutes", s.svc.Scoped(true, s.unmute))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/token", s.svc.AdminOnly(true, s.putToken))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/token/test", s.svc.AdminAction(s.testToken))
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/token", s.svc.AdminOnly(true, s.deleteToken))

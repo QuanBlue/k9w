@@ -389,6 +389,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	}
 	var activeClusters []string
 	matchedChannelIDs := map[string]string{}
+	muteChannels := map[string][]string{}
 	for _, cid := range linkedClusters {
 		st, _ := s.settingsFromData(snap.Data, cid)
 		if chs, cerr := s.channelsFromData(snap.Data, cid); cerr == nil {
@@ -400,9 +401,11 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 					continue
 				}
 				if ch.mmCfg.ChannelID != "" && ch.mmCfg.ChannelID == post.ChannelID {
-					matchedChannelIDs[cid] = ch.rec.ID
-					activeClusters = append(activeClusters, cid)
-					break
+					if _, matched := matchedChannelIDs[cid]; !matched {
+						matchedChannelIDs[cid] = ch.rec.ID
+						activeClusters = append(activeClusters, cid)
+					}
+					muteChannels[cid] = append(muteChannels[cid], ch.rec.ID)
 				}
 			}
 		}
@@ -486,6 +489,16 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	var conv string
 
 	switch cmd {
+	case "mute":
+		if alertHit == nil || !slices.Contains(muteChannels[alertCluster], alertHit.ChannelID) {
+			s.mmReply(ctx, m, post.ChannelID, replyRoot, "Reply to a recent firing or repeat alert to mute it.")
+			return
+		}
+		_, d, _ := s.findDeliveryByID(snap.Data, []string{alertCluster}, alertHit.DeliveryID)
+		_, acct, state, _ := s.checkPairedMMAccount(ctx, post.UserID)
+		reply, _ := s.chatMute(ctx, alertCluster, d, strings.ToLower(rest), acct, state == pairOK, ChannelMattermost)
+		s.mmReply(ctx, m, post.ChannelID, replyRoot, escapeMDText(reply, false))
+		return
 	case "help", "start":
 		s.mmReply(ctx, m, post.ChannelID, replyRoot, formatMMChannelHelp(self.name, activeClusters))
 		return

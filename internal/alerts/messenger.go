@@ -792,6 +792,8 @@ func appendMMButtons(body string, buttons []button) string {
 		case strings.HasPrefix(b.Data, "ask:"):
 			id := strings.TrimPrefix(b.Data, "ask:")
 			hints = append(hints, "Reply `ask` (or `ask "+id+"`) to analyse with AI")
+		case strings.HasPrefix(b.Data, "mute:1h:"):
+			hints = append(hints, "Reply `mute 1h` to mute")
 		case strings.HasPrefix(b.Data, "new:"):
 			hints = append(hints, "Reply `new` for a fresh conversation")
 		case strings.HasPrefix(b.Data, "pnew:"):

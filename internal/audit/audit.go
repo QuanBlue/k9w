@@ -238,6 +238,8 @@ var (
 	// display name, Detail "tg_user=.. group=.. len=.. tools=.."). Neither a
 	// question, an answer nor the bot token is ever logged.
 	AlertSettings  = Action{"alert_settings"}
+	AlertMute      = Action{"alert_mute"}
+	AlertUnmute    = Action{"alert_unmute"}
 	AlertCode      = Action{"telegram_link_code"}
 	TelegramLink   = Action{"telegram_link"}
 	TelegramUnlink = Action{"telegram_unlink"}
@@ -291,7 +293,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest}
+		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

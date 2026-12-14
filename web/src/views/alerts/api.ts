@@ -198,6 +198,20 @@ export interface Delivery {
   channelType?: AlertChannelType | string;
 }
 
+export interface AlertObject {
+  kind: Kind;
+  namespace?: string;
+  name: string;
+}
+
+export interface AlertMute extends AlertObject {
+  until?: string;
+  by: string;
+  at: string;
+}
+
+export type MuteDuration = "1h" | "1d" | "resolved";
+
 /** One row in the Admin > Alerts overview (GET /api/admin/alerts). */
 export interface ClusterAlertSummary {
   cluster: string;
@@ -257,6 +271,8 @@ export interface AlertsView {
   status: { replica?: string; botName?: string; lastPoll?: string; lastError?: string; lastErrorAt?: string; ruleErrors?: Partial<Record<Kind, string>> };
   deliveries: Delivery[];
   open: number;
+  openObjects?: AlertObject[];
+  muted?: AlertMute[];
   ai: boolean;
   models: string[];
   publicURL: string;
@@ -289,6 +305,10 @@ export const testClusterAlertToken = (cluster: string, token: string, channelId?
   request<TokenTestResult>(`${clusterBase(cluster)}/token/test`, { method: "POST", body: { token, ...(channelId ? { channelId } : {}) } });
 export const deleteClusterAlertToken = (cluster: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "DELETE" });
 export const putClusterAlertSettings = (cluster: string, s: AlertSettingsPatch) => request<AlertSettings>(`${clusterBase(cluster)}/settings`, { method: "PUT", body: s });
+export const muteClusterAlert = (cluster: string, body: AlertObject & { duration: MuteDuration }) =>
+  request<void>(`${clusterBase(cluster)}/mutes`, { method: "POST", body });
+export const unmuteClusterAlert = (cluster: string, body: AlertObject) =>
+  request<void>(`${clusterBase(cluster)}/mutes`, { method: "DELETE", body });
 export const newClusterLinkCode = (cluster: string, channel?: AlertChannelType, channelId?: string) =>
   request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code${linkQuery(channel, channelId)}`, { method: "POST", body: {} });
 export const unlinkClusterGroup = (cluster: string, channel?: AlertChannelType, channelId?: string) =>

@@ -16,6 +16,7 @@ import {
   getClusterAlerts,
   KINDS,
   listAlertsOverview,
+  muteClusterAlert,
   newClusterLinkCode,
   parseList,
   putClusterAlertChannels,
@@ -27,12 +28,24 @@ import {
   testClusterAlertToken,
   testClusterMattermost,
   unlinkClusterGroup,
+  unmuteClusterAlert,
   type AlertSettingsPatch,
 } from "./api";
 
 beforeEach(() => (h.calls.length = 0));
 
 describe("alerts api", () => {
+  it("sends mute and unmute to the cluster's mutes endpoint", async () => {
+    const object = { kind: "crashloop", namespace: "web", name: "api" } as const;
+    const mute = { ...object, duration: "resolved" } as const;
+    await muteClusterAlert("prod/a", mute);
+    await unmuteClusterAlert("prod/a", object);
+    expect(h.calls).toEqual([
+      ["/api/admin/clusters/prod%2Fa/alerts/mutes", { method: "POST", body: mute }],
+      ["/api/admin/clusters/prod%2Fa/alerts/mutes", { method: "DELETE", body: object }],
+    ]);
+  });
+
   it("calls overview and every per-cluster endpoint with its method and body", async () => {
     const s: AlertSettingsPatch = { repeatHours: 4, maxPerHour: 15 };
     await listAlertsOverview();

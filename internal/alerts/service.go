@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -198,6 +199,8 @@ type Options struct {
 	// Auth verifies local accounts and TOTP codes for Telegram private chat.
 	// Nil disables private-chat authentication (e.g. dev mode without accounts).
 	Auth PrivateAuth
+	// CanMute checks the paired account's role for an object's namespace.
+	CanMute func(account AccountInfo, cluster, namespace string) bool
 	// UserTimezone, when set, returns the IANA timezone name for a k9w account
 	// (e.g. "Asia/Ho_Chi_Minh"), or "" to fall back to UTC. Used when formatting
 	// timestamps in account security notices.
@@ -1075,6 +1078,8 @@ type View struct {
 	Channels    []ChannelView `json:"channels"`
 	Deliveries  []Delivery    `json:"deliveries"` // newest first
 	Open        int           `json:"open"`
+	OpenObjects []AlertObject `json:"openObjects"`
+	Muted       []Mute        `json:"muted"`
 	AI          bool          `json:"ai"`
 	Models      []string      `json:"models"`
 	PublicURL   string        `json:"publicURL"`
@@ -1239,9 +1244,14 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 
 	v.Deliveries = make([]Delivery, 0, len(rt.Deliveries))
 	for i := len(rt.Deliveries) - 1; i >= 0; i-- {
-		v.Deliveries = append(v.Deliveries, rt.Deliveries[i])
+		d := rt.Deliveries[i]
+		d.MuteKeys, d.TelegramChat, d.TelegramMessage = nil, "", ""
+		v.Deliveries = append(v.Deliveries, d)
 	}
 	v.Open = countOpen(rt)
+	now := s.now()
+	v.Muted = activeMutes(rt, now)
+	v.OpenObjects = openMuteTargets(rt, now)
 	v.Models = []string{}
 	if s.aiOnFor(info.ID) {
 		v.AI = true
@@ -1648,7 +1658,15 @@ func (s *Service) useCode(ctx context.Context, cluster, code string, chat tgChat
 // forget drops what belonged to the group that was linked to cluster.
 func (s *Service) forget(ctx context.Context, cluster string) {
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
-		rt.Open, rt.Threads, rt.Sent, rt.Inbox = nil, nil, nil, nil
+		rt.pruneMutes(s.now())
+		maps.DeleteFunc(rt.Open, func(key string, o *Open) bool {
+			if _, muted := rt.Mutes[key]; muted {
+				o.Sent, o.Channels = time.Time{}, nil
+				return false
+			}
+			return true
+		})
+		rt.Threads, rt.Sent, rt.Inbox = nil, nil, nil
 		rt.ActiveConv, rt.ActiveAt, rt.ActiveChannels = "", time.Time{}, nil
 		return nil
 	}); err != nil {
@@ -1932,6 +1950,17 @@ func (s *Service) logDelivery(rt *runtime, d Delivery) string {
 	rt.Deliveries = append(rt.Deliveries, d)
 	if n := len(rt.Deliveries) - maxDeliveries; n > 0 {
 		rt.Deliveries = rt.Deliveries[n:]
+	}
+	if len(d.MuteKeys) > 0 {
+		// Keep complete groups for recent mute actions within a fixed reference budget.
+		budget := 2 * maxOpen
+		for i := len(rt.Deliveries) - 1; i >= 0; i-- {
+			budget -= len(rt.Deliveries[i].MuteKeys)
+			if budget < 0 {
+				rt.Deliveries[i].MuteKeys = nil
+				rt.Deliveries[i].TelegramChat, rt.Deliveries[i].TelegramMessage = "", ""
+			}
+		}
 	}
 	return d.ID
 }

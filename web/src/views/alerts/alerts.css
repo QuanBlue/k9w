@@ -463,3 +463,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.al-mute-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.al-mute-controls select {
+  max-width: 100%;
+}
+.al-mute-controls .btn {
+  margin-top: 0;
+}

@@ -3005,7 +3005,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([
       "ALERTS",
       "CHANNELS (0)",
-      "RULES (0 OPEN)",
+      /^RULES \(5 ON · 0 ALERTS OPEN\)$/,
       "LIMITS",
       "ASSISTANT IN THE GROUP",
       "DELIVERY LOG (0)",

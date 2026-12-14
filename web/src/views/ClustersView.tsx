@@ -57,7 +57,7 @@ import { CLUSTER_EDIT_TABS, generalBody, saveFlashText, type ClusterEditExtraTab
 import { ConfirmDialog } from "../components/Dialogs";
 import type { PrimaryValues } from "../components/PrimaryDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, alertClass, clusterBody, clusterRows, errorDetail, lookClass, modeClass, rbacClass, statusClass, takeClusterEditPreset, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, alertClass, clusterBody, clusterRows, errorDetail, errorRecovered, lookClass, modeClass, rbacClass, statusClass, takeClusterEditPreset, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
 import { columnUnderMouse, GlossaryDialog } from "../components/GlossaryDialog";
 import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
@@ -671,7 +671,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
           <>
             <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
               {(d) => (
-                <div class="cl-lasterr" role="status">
+                <div class="cl-lasterr" classList={{ "cl-lasterr-old": errorRecovered(list().find((x) => x.id === m.selectedKey())) }} role="status">
                   {d}
                 </div>
               )}

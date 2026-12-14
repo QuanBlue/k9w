@@ -9,6 +9,7 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Admin > Clusters:** the last error of a cluster that answers again is shown dim, as "reachable again; the last error was (18m ago): …", instead of a red error line.
 - **Scrollbars look like the terminal's everywhere:** thin, no track, and shown only while the pointer is over the area that scrolls.
 - **Command bar suggestions use k9s names:** `:ing` suggests `ingress`, `:dep` suggests `deployment` (the kind, as k9s names it); plurals still work.
 - **Status messages look the same at every level:** an info message ("user x deleted") is now a box with an ℹ icon inside the frame, like a warning or an error, instead of plain text in the status line.

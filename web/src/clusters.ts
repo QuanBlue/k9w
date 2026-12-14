@@ -68,10 +68,18 @@ export function errorText(c: AdminCluster, max = 48): string {
   return e.length > max ? `${e.slice(0, max - 1)}…` : e;
 }
 
-/** The detail line of a hovered or selected row: the full last error with its age. */
+/** True when the cluster has answered since its last error: the error is history, not the state. */
+export function errorRecovered(c: AdminCluster | undefined): boolean {
+  if (!c?.lastError || !c.lastErrorAt || !c.checkedAt || c.status !== "ok") return false;
+  return Date.parse(c.checkedAt) > Date.parse(c.lastErrorAt);
+}
+
+/** The detail line of a hovered or selected row: the full last error with its age, said to be
+ * past when the cluster has answered since. */
 export function errorDetail(c: AdminCluster | undefined, now = Date.now()): string {
   if (!c || !c.lastError) return "";
   const at = c.lastErrorAt ? ` (${ago(c.lastErrorAt, now)} ago)` : "";
+  if (errorRecovered(c)) return `${c.id}: reachable again; the last error was${at}: ${c.lastError}`;
   return `${c.id}: ${c.lastError}${at}`;
 }
 

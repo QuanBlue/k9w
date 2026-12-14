@@ -2697,6 +2697,14 @@ p.confirm-warn:not(:empty)::before {
   content: "\2716\fe0e" / "";
   color: var(--error);
 }
+/* A past error of a cluster that answers again: history, not an alarm. */
+.cl-lasterr.cl-lasterr-old {
+  color: var(--dim);
+}
+.cl-lasterr.cl-lasterr-old::before {
+  content: "\2139\fe0e" / "";
+  color: var(--dim);
+}
 .flash-info > .flash-body::before,
 .flash-full.flash-info::before,
 .banner.info::before {

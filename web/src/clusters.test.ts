@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { alertCell, alertClass, ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
+import { alertCell, alertClass, ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorRecovered, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "", "server", "auth", "mode", status]);
 
@@ -189,6 +189,12 @@ second line`, lastErrorAt: "2026-01-01T00:00:00Z" };
     expect(d.endsWith("(5m ago)")).toBe(true);
     expect(errorDetail(prod)).toBe("");
     expect(errorDetail(undefined)).toBe("");
+    // Answered since the error: said to be past.
+    const back = { ...long, status: "ok" as const, checkedAt: "2026-01-01T00:04:00Z" };
+    expect(errorRecovered(back)).toBe(true);
+    expect(errorDetail(back, Date.parse("2026-01-01T00:05:00Z")).startsWith("prod: reachable again; the last error was (5m ago): dial tcp: ")).toBe(true);
+    expect(errorRecovered({ ...back, status: "unreachable" as const })).toBe(false);
+    expect(errorRecovered({ ...back, checkedAt: "2025-12-31T23:59:00Z" })).toBe(false);
   });
 });
 

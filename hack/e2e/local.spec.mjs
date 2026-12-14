@@ -864,7 +864,7 @@ test("admin creates a user with a link; session list; a temporary password must 
       await expect(list.getByRole("option")).toHaveCount(2);
       await expect(list.getByRole("option").first()).toContainText("this session");
       await p2.keyboard.press("d");
-      await expect(p2.locator("#profile-sessions")).toContainText("the session you are using");
+      await expect(p2.locator(".flash-warn")).toContainText("the session you are using");
       await p2.keyboard.press("j");
       await p2.keyboard.press("d");
       await shot(p2, "sessions-end");

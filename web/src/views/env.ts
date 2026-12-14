@@ -8,7 +8,8 @@ import type { Registry } from "../resources";
 import type { Router } from "../router";
 import type { WsClient } from "../ws/client";
 
-export type FlashLevel = "info" | "warn" | "err";
+/** "ok": an action succeeded (green, ✓); "info": neutral news; "warn" and "err" stay longer. */
+export type FlashLevel = "info" | "ok" | "warn" | "err";
 
 export interface FilterTarget {
   value(): string;

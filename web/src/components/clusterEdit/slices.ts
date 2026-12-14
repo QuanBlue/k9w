@@ -35,6 +35,7 @@ import {
   metricsBody,
   metricsViewForm,
   metricsProblem,
+  metricsTestLevel,
   metricsTestSummary,
   type MetricsForm,
 } from "../../metrics";
@@ -356,7 +357,6 @@ export function createMetricsSlice(
   const [metricsF, setMetricsF] = createSignal<MetricsForm>(emptyMetricsForm());
   const [metricsRemoving, setMetricsRemoving] = createSignal(false);
   const [metricsErr, setMetricsErr] = createSignal("");
-  const [metricsNote, setMetricsNote] = createSignal("");
   const [metricsTesting, setMetricsTesting] = createSignal(false);
   const [metricsTestedKey, setMetricsTestedKey] = createSignal("");
   const [editingMetricsSecret, setEditingMetricsSecret] = createSignal(false);
@@ -374,7 +374,6 @@ export function createMetricsSlice(
     if (k === "authType" || next.authType !== prevAuth) setEditingMetricsSecret(false);
     setMetricsTestedKey("");
     setMetricsErr("");
-    setMetricsNote("");
     setSaveSummary("");
   };
 
@@ -409,23 +408,19 @@ export function createMetricsSlice(
     const body = isDeploymentSource() ? null : metricsBody(metricsF());
     const key = JSON.stringify(body);
     setMetricsErr("");
-    setMetricsNote("testing…");
+    // The result is a one-shot message: it goes to the toast, not into the form.
     try {
       const res = await props.onTestMetrics(body);
-      const summary = metricsTestSummary(res);
+      props.onFlash?.(`metrics source ${metricsTestSummary(res)}`, metricsTestLevel(res));
       if (!res.ok) {
         setMetricsTestedKey("");
-        setMetricsNote("");
-        setMetricsErr(summary);
         return false;
       }
       setMetricsTestedKey(key);
-      setMetricsNote(summary);
       return true;
     } catch (e) {
       setMetricsTestedKey("");
-      setMetricsNote("");
-      setMetricsErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
+      props.onFlash?.(`metrics source test failed: ${e instanceof Error ? e.message.replace(/^\d+ /, "") : "no answer"}`, "err");
       return false;
     }
   }
@@ -454,7 +449,6 @@ export function createMetricsSlice(
     setMetricsRemoving,
     metricsErr,
     setMetricsErr,
-    metricsNote,
     metricsTesting,
     setMetricsTesting,
     metricsTestedKey,
@@ -483,7 +477,6 @@ export function createMetricsSlice(
       setMetricsRemoving(false);
       setMetricsTestedKey("");
       setMetricsErr("");
-      setMetricsNote("");
     },
   };
 }

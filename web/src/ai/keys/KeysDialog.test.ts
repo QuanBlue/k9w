@@ -141,6 +141,40 @@ describe("KeysDialog", () => {
     dispose();
   });
 
+  it("sends the results of the key calls to the toast when it has one", async () => {
+    let putFail = true;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const m = init?.method ?? "GET";
+      if (m === "GET" && url.includes("/api/ai/keys")) {
+        return new Response(JSON.stringify({ providers: [{ id: "openai", label: "OpenAI", type: "openai", allowUserKeys: true, hasOwnKey: false, hasSharedKey: true }] }), { status: 200 });
+      }
+      if (m === "PUT" && putFail) return new Response(JSON.stringify({ error: { code: "bad", message: "save failed" } }), { status: 400 });
+      return new Response("{}", { status: 200 });
+    });
+    const onFlash = vi.fn();
+    const root = createNode("root");
+    const dispose = render(() => createComponent(KeysDialog as any, { onClose: vi.fn(), onFlash }) as any, root);
+    patchDom(root);
+    await vi.waitFor(() => expect(textOf(root)).toContain("OpenAI"));
+    patchDom(root);
+    const form = findAll(root, "form")[0]!;
+    const input = findAll(form, "input")[0]! as any;
+
+    input.value = "   ";
+    form.props.onSubmit({ preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(onFlash).toHaveBeenLastCalledWith("OpenAI: enter the key", "warn"));
+    input.value = "sk-bad";
+    form.props.onSubmit({ preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(onFlash).toHaveBeenLastCalledWith(expect.stringMatching(/^OpenAI: .*save failed/), "err"));
+    putFail = false;
+    input.value = "sk-good";
+    form.props.onSubmit({ preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(onFlash).toHaveBeenLastCalledWith("OpenAI: key saved", "ok"));
+    expect(textOf(root)).not.toContain("key saved");
+    expect(JSON.stringify(onFlash.mock.calls)).not.toContain("sk-");
+    dispose();
+  });
+
   it("shows load error and empty user-keys message", async () => {
     // load error
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "err", message: "cannot load" } }), { status: 500 }));

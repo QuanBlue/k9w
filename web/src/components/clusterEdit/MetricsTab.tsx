@@ -214,11 +214,6 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               </div>
             </fieldset>
           </div>
-          <Show when={props.store.metricsNote()}>
-            <div class="cl-hint" role="status">
-              {props.store.metricsNote()}
-            </div>
-          </Show>
           <Show when={props.store.metricsErr()}>
             <div class="cl-err" role="alert">
               {props.store.metricsErr()}

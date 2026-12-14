@@ -130,7 +130,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
         try {
           const res = await withStepUp(() => applyYaml(path, text), `apply ${props.res.kind} ${scope}`);
           if (!alive) return;
-          env.flash(`applied ${props.res.kind} ${scope}`);
+          env.flash(`applied ${props.res.kind} ${scope}`, "ok");
           if (then) {
             original = text;
             setDirty(false);

@@ -51,7 +51,7 @@ export interface AlertsSaveCtx {
   enabledDirty: () => boolean;
   channelsDirty: () => boolean;
   settingsDirty: () => boolean;
-  flash: (msg: string, level?: "info" | "warn" | "err") => void;
+  flash: (msg: string, level?: "info" | "ok" | "warn" | "err") => void;
   load: (background?: boolean, keepErr?: boolean) => Promise<void>;
 }
 
@@ -206,7 +206,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
     });
     await ctx.load(false);
     ctx.props.onChanged?.();
-    if (!ctx.props.embedded) ctx.flash(`alert settings saved for ${ctx.props.cluster.id}`);
+    if (!ctx.props.embedded) ctx.flash(`alert settings saved for ${ctx.props.cluster.id}`, "ok");
     return null;
   } catch (e) {
     const tokenRejected =

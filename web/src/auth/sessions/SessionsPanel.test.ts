@@ -36,7 +36,7 @@ describe("SessionsPanel", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  function mount(opts: { autoFocus?: boolean } = {}) {
+  function mount(opts: { autoFocus?: boolean; onFlash?: (m: string, l?: string) => void } = {}) {
     const root = createNode("root");
     let focusPanel: (() => void) | undefined;
     let reloadPanel: (() => void) | undefined;
@@ -46,6 +46,7 @@ describe("SessionsPanel", () => {
           autoFocus: opts.autoFocus ?? true,
           focusRef: (fn: () => void) => (focusPanel = fn),
           reloadRef: (fn: () => void) => (reloadPanel = fn),
+          onFlash: opts.onFlash,
         }) as any,
       root,
     );
@@ -297,6 +298,47 @@ describe("SessionsPanel", () => {
     holdReload!(jsonRes(listPayload()));
     await flush();
     tAllErr.dispose();
+  });
+
+  it("sends the results to the toast when it has one", async () => {
+    let deleteCall = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/sessions" && (!init?.method || init.method === "GET")) {
+          return jsonRes({ idleSeconds: 600, sessions: [session({ id: "cur", current: true }), session({ id: "s2", agent: "Chrome" })] });
+        }
+        deleteCall++;
+        if (deleteCall === 1) return jsonRes({});
+        if (deleteCall === 2) return errRes("session_not_found", "gone", 404);
+        return errRes("internal", "boom", 500);
+      }),
+    );
+    const onFlash = vi.fn();
+    const t = mount({ onFlash });
+    await flush();
+
+    t.key("d");
+    expect(onFlash).toHaveBeenLastCalledWith("this is the session you are using: sign out instead (:logout)", "warn");
+    expect(textOf(t.root)).not.toContain("this is the session you are using");
+
+    t.key("j");
+    const endBtn = () => findAll(t.root, "button").find((b) => textOf(b).includes("End session"))!;
+    const submitConfirm = () => findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    endBtn().props.onClick();
+    submitConfirm();
+    await flush();
+    expect(onFlash).toHaveBeenLastCalledWith("session ended", "ok");
+    endBtn().props.onClick();
+    submitConfirm();
+    await flush();
+    expect(onFlash).toHaveBeenLastCalledWith("that session had ended already", "warn");
+    endBtn().props.onClick();
+    submitConfirm();
+    await flush();
+    expect(onFlash).toHaveBeenLastCalledWith("500 boom", "err");
+    expect(textOf(t.root)).not.toContain("boom");
+    t.dispose();
   });
 
   it("handles initial load failure, empty list focus fallback, and unmount while loading", async () => {

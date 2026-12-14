@@ -2544,9 +2544,10 @@ button.link:hover {
 .flash {
   cursor: pointer;
 }
-/* Every message (info, warning, error) is a box inside the frame, clear of its bottom and right
+/* Every message (info, success, warning, error) is a box inside the frame, clear of its bottom and right
    borders: all of it can be read. The element itself keeps its place in the line. Offsets are from .footer. */
 .flash-info,
+.flash-ok,
 .flash-warn,
 .flash-err {
   align-self: stretch;
@@ -2556,6 +2557,7 @@ button.link:hover {
   text-align: left;
 }
 .flash-info > .flash-body,
+.flash-ok > .flash-body,
 .flash-warn > .flash-body,
 .flash-err > .flash-body {
   position: absolute;
@@ -2621,6 +2623,9 @@ button.link:hover {
 .flash-info {
   color: var(--std);
 }
+.flash-ok {
+  color: var(--on);
+}
 .flash-warn {
   color: var(--msg-warn);
 }
@@ -2641,6 +2646,9 @@ button.link:hover {
 }
 .flash-info .msg-subject {
   color: var(--info-label);
+}
+.flash-ok .msg-subject {
+  color: var(--on);
 }
 .flash-warn .msg-subject,
 .warn .msg-subject {
@@ -2678,6 +2686,11 @@ p.confirm-warn:not(:empty)::before {
   content: "\2139\fe0e" / "";
   color: var(--info-label);
 }
+.flash-ok > .flash-body::before,
+.flash-full.flash-ok::before {
+  content: "\2713\fe0e" / "";
+  color: var(--on);
+}
 .cl-err:not(.cl-hint)::before,
 .cl-test-warn::before,
 .set-problem::before,
@@ -2688,6 +2701,8 @@ p.confirm-warn:not(:empty)::before {
 /* With a frame: the icon has a column of its own, so wrapped lines stay aligned. */
 .flash-info > .flash-body,
 .flash-full.flash-info,
+.flash-ok > .flash-body,
+.flash-full.flash-ok,
 .flash-warn > .flash-body,
 .flash-err > .flash-body,
 .flash-full.flash-warn,
@@ -2715,6 +2730,10 @@ p.confirm-warn:not(:empty),
 .banner.info {
   --msg: var(--info-label);
 }
+.flash-ok > .flash-body,
+.flash-full.flash-ok {
+  --msg: var(--on);
+}
 .banner,
 .cl-warn:not(.cl-note),
 .us-warn,
@@ -2723,9 +2742,11 @@ p.confirm-warn:not(:empty),
   position: relative;
 }
 .flash-info > .flash-body::before,
+.flash-ok > .flash-body::before,
 .flash-warn > .flash-body::before,
 .flash-err > .flash-body::before,
 .flash-full.flash-info::before,
+.flash-full.flash-ok::before,
 .flash-full.flash-warn::before,
 .flash-full.flash-err::before,
 .banner::before,

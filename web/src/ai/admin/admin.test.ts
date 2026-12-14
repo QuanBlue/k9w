@@ -438,7 +438,10 @@ describe("the store", () => {
       checkMetrics: async () => ({ ok: true, ms: 1 }),
       ...over,
     };
-    return { calls, api, st: createRoot(() => createAiAdminStore(api)) };
+    const st = createRoot(() => createAiAdminStore(api));
+    const flash = vi.fn();
+    st.flashTo(flash);
+    return { calls, api, st, flash };
   }
 
   it("loads, tracks edits, discards", async () => {
@@ -525,20 +528,21 @@ describe("the store", () => {
   });
 
   it("sends a shared key at once, keeps the form's edits, and wipes the field", async () => {
-    const { st, calls } = setup(view({ keys: { claude: "none" } }));
+    const { st, calls, flash } = setup(view({ keys: { claude: "none" } }));
     await st.reload();
     st.edit((f) => editLimits(f, { requestsPerMinute: "10" }));
     const field = { value: " sk-ant-xyz " };
     expect(await st.setKey("claude", field)).toBe(true);
     expect(calls).toContain("setKey claude sk-ant-xyz");
     expect(field.value).toBe("");
-    expect(st.keyNote().claude).toBe("key saved");
+    // The page says "saved" in the toast; the store only reports problems.
+    expect(flash).not.toHaveBeenCalled();
     expect(st.form().limits.requestsPerMinute).toBe("10");
-    expect(JSON.stringify([st.keyNote(), st.error(), st.view()])).not.toContain("sk-ant-xyz");
+    expect(JSON.stringify([st.error(), st.view()])).not.toContain("sk-ant-xyz");
   });
 
   it("wipes the field when the key call fails, and says why without the key", async () => {
-    const { st } = setup(view(), {
+    const { st, flash } = setup(view(), {
       setKey: async () => {
         throw new ApiError(400, "invalid_key", "not accepted");
       },
@@ -547,27 +551,27 @@ describe("the store", () => {
     const field = { value: "sk-ant-xyz" };
     expect(await st.setKey("claude", field)).toBe(false);
     expect(field.value).toBe("");
-    expect(st.keyNote().claude).toBe("the key was refused: not accepted");
-    expect(JSON.stringify(st.keyNote())).not.toContain("sk-ant-xyz");
+    expect(flash).toHaveBeenLastCalledWith("key of claude not saved: the key was refused: not accepted", "err");
+    expect(JSON.stringify(flash.mock.calls)).not.toContain("sk-ant-xyz");
   });
 
   it("does not send a key for a provider that is not saved yet", async () => {
-    const { st, calls } = setup();
+    const { st, calls, flash } = setup();
     await st.reload();
     const field = { value: "sk-ant-xyz" };
     expect(await st.setKey("new-one", field)).toBe(false);
-    expect(st.keyNote()["new-one"]).toMatch(/not saved/);
+    expect(flash).toHaveBeenLastCalledWith(expect.stringMatching(/new-one is not saved/), "warn");
     expect(calls).toEqual(["get"]);
     expect(field.value).toBe("sk-ant-xyz"); // nothing was sent: the person may still save and retry
   });
 
   it("deletes a key and refreshes the states", async () => {
     let keys = { claude: "web" } as AdminAIView["keys"];
-    const { st, calls } = setup(view(), { get: async () => view({ keys }), deleteKey: async () => void (keys = { claude: "none" }) });
+    const { st, calls, flash } = setup(view(), { get: async () => view({ keys }), deleteKey: async () => void (keys = { claude: "none" }) });
     await st.reload();
     expect(await st.deleteKey("claude")).toBe(true);
     expect(st.view()?.keys.claude).toBe("none");
-    expect(st.keyNote().claude).toBe("key deleted");
+    expect(flash).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
   });
 

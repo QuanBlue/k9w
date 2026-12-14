@@ -108,11 +108,12 @@ describe("TelegramPanel", () => {
     h.testTelegramNotice.mockResolvedValueOnce(undefined);
     t.btn("Send a test message").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("Test message sent");
+    expect(t.onFlash).toHaveBeenLastCalledWith("Test message sent: look at your private chat with the bot", "ok");
+    expect(textOf(t.root)).not.toContain("Test message sent");
     h.testTelegramNotice.mockRejectedValueOnce(new ApiError(429, "rate_limited", "too many test messages; wait a minute"));
     t.btn("Send a test message").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("too many test messages");
+    expect(t.onFlash).toHaveBeenLastCalledWith("too many test messages: wait a minute, then try again", "err");
 
     h.getTelegramPairing.mockResolvedValue(pairedWith({ security: true, available: true }));
     h.setTelegramNotices.mockResolvedValueOnce({ security: true, available: true });
@@ -172,7 +173,7 @@ describe("TelegramPanel", () => {
       .props.onInput({ currentTarget: { value: "123456" } });
     await vi.waitFor(() => expect(h.finishTotpChange).toHaveBeenCalledWith("v1:tg-totp", "123456", false));
     await flush();
-    expect(t.onFlash).toHaveBeenCalledWith("Authenticator app set up");
+    expect(t.onFlash).toHaveBeenCalledWith("Authenticator app set up", "ok");
     expect(textOf(t.root)).not.toContain("Set up authenticator");
 
     h.createTelegramPairCode.mockResolvedValueOnce({ code: "ABCD-1234", expiresAt: "2030-01-01T00:10:00Z" });
@@ -234,7 +235,7 @@ describe("TelegramPanel", () => {
     await t.btn("Confirm pairing").props.onClick();
     await flush();
     expect(h.confirmTelegramPairing).toHaveBeenCalledWith(700);
-    expect(t.onFlash).toHaveBeenCalledWith("Telegram account paired");
+    expect(t.onFlash).toHaveBeenCalledWith("Telegram account paired", "ok");
     expect(textOf(t.root)).toContain("700");
 
     // Unpair: open confirm, cancel, open again, confirm
@@ -249,7 +250,7 @@ describe("TelegramPanel", () => {
     await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
     expect(h.unpairTelegram).toHaveBeenCalledTimes(1);
-    expect(t.onFlash).toHaveBeenCalledWith("Telegram account unpaired");
+    expect(t.onFlash).toHaveBeenCalledWith("Telegram account unpaired", "ok");
     t.dispose();
   });
 
@@ -301,13 +302,13 @@ describe("TelegramPanel", () => {
     h.cancelTelegramPairCode.mockRejectedValueOnce(new Error("cancel failed"));
     await t.btn("Cancel").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("cancel failed");
+    expect(t.onFlash).toHaveBeenLastCalledWith("cancel failed", "err");
 
     h.cancelTelegramPairCode.mockResolvedValueOnce(undefined);
     h.getTelegramPairing.mockResolvedValueOnce({ available: true, paired: false, totpEnabled: true, bots: [] });
     await t.btn("Cancel").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("Pairing cancelled");
+    expect(t.onFlash).toHaveBeenLastCalledWith("Pairing cancelled", "info");
 
     // Step-up cancelled silently on generateCode, then real error shown
     h.withStepUp.mockRejectedValueOnce(new ApiError(401, "stepup_required", "cancelled"));
@@ -318,7 +319,7 @@ describe("TelegramPanel", () => {
     h.withStepUp.mockRejectedValueOnce(new Error("store full"));
     await t.btn("Generate pairing code").props.onClick();
     await flush();
-    expect(textOf(t.root)).toContain("store full");
+    expect(t.onFlash).toHaveBeenLastCalledWith("store full", "err");
     t.dispose();
 
     // Claimed without tgName/tgUsername -> confirm step-up cancel & error, plus cancel button on claimed
@@ -338,7 +339,7 @@ describe("TelegramPanel", () => {
     h.withStepUp.mockRejectedValueOnce(new Error("mismatch"));
     await t2.btn("Confirm pairing").props.onClick();
     await flush();
-    expect(textOf(t2.root)).toContain("mismatch");
+    expect(t2.onFlash).toHaveBeenLastCalledWith("mismatch", "err");
     h.cancelTelegramPairCode.mockResolvedValueOnce(undefined);
     h.getTelegramPairing.mockResolvedValueOnce({ available: true, paired: false, totpEnabled: true, bots: [] });
     await t2.btn("Cancel").props.onClick();
@@ -359,7 +360,7 @@ describe("TelegramPanel", () => {
     h.unpairTelegram.mockRejectedValueOnce(new Error("unpair boom"));
     await findAll(t3.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
-    expect(textOf(t3.root)).toContain("unpair boom");
+    expect(t3.onFlash).toHaveBeenLastCalledWith("unpair boom", "err");
     t3.dispose();
 
     // Initial load failure & unmount during pending async calls
@@ -537,7 +538,7 @@ describe("TelegramPanel", () => {
     await findAll(t2.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
     expect(h.unpairMattermost).toHaveBeenCalledTimes(1);
-    expect(t2.onFlash).toHaveBeenCalledWith("Mattermost-compatible account unpaired");
+    expect(t2.onFlash).toHaveBeenCalledWith("Mattermost-compatible account unpaired", "ok");
     t2.dispose();
 
     // 3) Mattermost paired without username while Telegram unavailable + unmount during unpair
@@ -634,7 +635,7 @@ describe("TelegramPanel", () => {
     await confirmMmBtn.props.onClick();
     await flush();
     expect(h.confirmMattermostPairing).toHaveBeenCalledWith("mmuser00000000000000000001");
-    expect(t4.onFlash).toHaveBeenCalledWith("Mattermost-compatible account paired");
+    expect(t4.onFlash).toHaveBeenCalledWith("Mattermost-compatible account paired", "ok");
     expect(textOf(t4.root)).toContain("mmuser00000000000000000001");
     expect(textOf(t4.root)).toContain("Security messages: on");
     t4.dispose();

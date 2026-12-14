@@ -17,6 +17,7 @@ import type {
   SizingSwitch,
 } from "../../api";
 import { ADMIN_GROUP, cleanTable } from "../../access";
+import type { FlashLevel } from "../../views/env";
 import type { AuthMode, ClusterForm } from "../../clusters";
 import type { Look } from "../../clusters";
 import type { SaveFailure } from "../ClusterDialog";
@@ -114,6 +115,6 @@ export interface ClusterEditModalProps {
   onOpenSetting?: (key: string) => void;
   onMarkRbacApplied: () => Promise<boolean>;
   onSaved: (ev: ClusterEditSavedEvent) => void;
-  onFlash?: (text: string, kind?: "info" | "warn" | "err") => void;
+  onFlash?: (text: string, kind?: FlashLevel) => void;
   onClose: () => void;
 }

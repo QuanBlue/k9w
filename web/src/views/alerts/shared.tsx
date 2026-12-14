@@ -103,7 +103,7 @@ export interface ClusterAlertsPanelProps {
   /** True when mounted as a tab inside ClusterEditModal (uses the modal's shared Save/Discard bar). */
   embedded?: boolean;
   onChanged?: () => void;
-  onFlash?: (msg: string, level?: "info" | "warn" | "err") => void;
+  onFlash?: (msg: string, level?: "info" | "ok" | "warn" | "err") => void;
   onDirtyChange?: (dirty: boolean) => void;
   onDisplayName?: (name: string) => void;
   onOpenSetting?: (key: string) => void;

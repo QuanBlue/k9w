@@ -7,6 +7,7 @@
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { ApiError, getMe } from "../../api";
 import { checkDraft, checkMetrics, checkModel, deleteAiConfig, deleteMetricsSecret, deleteSharedKey, getAdminAi, listModels, putAiConfig, putMetricsSecret, putSharedKey, type DraftCheckRequest, type ListedModel, type MetricsCheckRequest, type ModelsRequest } from "../adminApi";
+import type { FlashLevel } from "../../views/env";
 import { sendKey, takeKey, type KeyField } from "../keyinput";
 import { aiErrorText, changeSummary, fromDoc, parseCount, sameForm, toDoc, validate, type AdminAIView, type CheckResult, type DraftCheckResult, type FForm, type MetricsCheckResult, type Problem } from "./form";
 
@@ -61,8 +62,11 @@ export interface AiAdminStore {
   save(): Promise<boolean>;
   reset(): Promise<boolean>;
   reload(): Promise<void>;
-  /** Messages of the key calls, by provider id. */
-  keyNote: Accessor<Record<string, string>>;
+  /**
+   * Where the one-shot results of the key and secret calls go: the toast (env.flash). The page
+   * sets it when it mounts; until then they are dropped.
+   */
+  flashTo(fn: (text: string, level?: FlashLevel) => void): void;
   keyBusy: Accessor<string | null>;
   setKey(provider: string, field: KeyField): Promise<boolean>;
   deleteKey(provider: string): Promise<boolean>;
@@ -78,8 +82,7 @@ export interface AiAdminStore {
   listModels(req: Omit<ModelsRequest, "apiKey">, field?: KeyField | null): Promise<ListedModel[]>;
   /** Read-only: the assistant is off (feature-ai) or the settings cannot be stored. */
   readOnly: Accessor<boolean>;
-  /** The Prometheus: message of the last secret call, whether one runs, the last test. */
-  metricsNote: Accessor<string>;
+  /** The Prometheus: whether a secret call runs, the last test. */
   metricsBusy: Accessor<boolean>;
   metricsCheck: Accessor<MetricsCheckState | null>;
   /** Stores the secret typed in `field` (read once, then cleared). */
@@ -96,10 +99,8 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
   const [error, setError] = createSignal<string | null>(null);
   const [conflict, setConflict] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
-  const [keyNote, setKeyNote] = createSignal<Record<string, string>>({});
   const [keyBusy, setKeyBusy] = createSignal<string | null>(null);
   const [checks, setChecks] = createSignal<Record<string, CheckState>>({});
-  const [metricsNote, setMetricsNote] = createSignal("");
   const [metricsBusy, setMetricsBusy] = createSignal(false);
   const [metricsCheck, setMetricsCheck] = createSignal<MetricsCheckState | null>(null);
 
@@ -132,7 +133,7 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
     }
   }
 
-  const note = (provider: string, text: string) => setKeyNote((n) => ({ ...n, [provider]: text }));
+  let flash: (text: string, level?: FlashLevel) => void = () => undefined;
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     setBusy(true);
@@ -206,23 +207,24 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
       return true;
     },
     reload,
-    keyNote,
+    flashTo(fn) {
+      flash = fn;
+    },
     keyBusy,
     async setKey(provider, field) {
       if (keyBusy() || readOnly()) return false;
       if (!(view()?.config.providers ?? []).some((p) => p.id === provider)) {
-        note(provider, "save the configuration first: this provider is not saved yet");
+        flash(`save the configuration first: the provider ${provider || "(no id)"} is not saved yet`, "warn");
         return false;
       }
       setKeyBusy(provider);
-      note(provider, "");
       try {
         const r = await sendKey(field, (key) => api.setKey(provider, key));
         if (r.problem) {
-          note(provider, r.problem);
+          flash(`key of ${provider}: ${r.problem}`, "warn");
           return false;
         }
-        note(provider, "key saved");
+        // The page says "saved" in the toast (it knows how the key was typed).
         try {
           takeAside(await api.get({ background: true }));
         } catch {
@@ -230,7 +232,7 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
         }
         return true;
       } catch (e) {
-        note(provider, aiErrorText(e));
+        flash(`key of ${provider} not saved: ${aiErrorText(e)}`, "err");
         return false;
       } finally {
         setKeyBusy(null);
@@ -239,10 +241,9 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
     async deleteKey(provider) {
       if (keyBusy() || readOnly()) return false;
       setKeyBusy(provider);
-      note(provider, "");
       try {
         await api.deleteKey(provider);
-        note(provider, "key deleted");
+        // The page says "deleted" in the toast.
         try {
           takeAside(await api.get({ background: true }));
         } catch {
@@ -250,31 +251,29 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
         }
         return true;
       } catch (e) {
-        note(provider, aiErrorText(e));
+        flash(`key of ${provider} not deleted: ${aiErrorText(e)}`, "err");
         return false;
       } finally {
         setKeyBusy(null);
       }
     },
-    metricsNote,
     metricsBusy,
     metricsCheck,
     async setMetricsSecret(field) {
       if (metricsBusy() || readOnly()) return false;
       const saved = view()?.config.metrics?.prometheus;
       if (!saved || saved.authType === "none") {
-        setMetricsNote("save the configuration first: the Prometheus is not saved with authentication yet");
+        flash("save the configuration first: the Prometheus is not saved with authentication yet", "warn");
         return false;
       }
       setMetricsBusy(true);
-      setMetricsNote("");
       try {
         const r = await sendKey(field, (secret) => api.setMetricsSecret(secret));
         if (r.problem) {
-          setMetricsNote(r.problem);
+          flash(`Prometheus secret: ${r.problem}`, "warn");
           return false;
         }
-        setMetricsNote("secret saved");
+        flash("Prometheus secret saved: it is never shown again", "ok");
         try {
           takeAside(await api.get({ background: true }));
         } catch {
@@ -282,7 +281,7 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
         }
         return true;
       } catch (e) {
-        setMetricsNote(aiErrorText(e));
+        flash(`Prometheus secret not saved: ${aiErrorText(e)}`, "err");
         return false;
       } finally {
         setMetricsBusy(false);
@@ -291,10 +290,9 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
     async deleteMetricsSecret() {
       if (metricsBusy() || readOnly()) return false;
       setMetricsBusy(true);
-      setMetricsNote("");
       try {
         await api.deleteMetricsSecret();
-        setMetricsNote("secret deleted");
+        flash("Prometheus secret deleted", "ok");
         try {
           takeAside(await api.get({ background: true }));
         } catch {
@@ -302,7 +300,7 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
         }
         return true;
       } catch (e) {
-        setMetricsNote(aiErrorText(e));
+        flash(`Prometheus secret not deleted: ${aiErrorText(e)}`, "err");
         return false;
       } finally {
         setMetricsBusy(false);

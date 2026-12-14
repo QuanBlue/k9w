@@ -379,7 +379,7 @@ describe("ProfileView", () => {
     expect(store.get("k9w.timezone")).toBe("browser");
     expect(readStartPath()).toBe("/ns/team-a/pods");
     expect(store.get("k9w.start")).toBe("/ns/team-a/pods");
-    expect(t.flash).toHaveBeenLastCalledWith("preferences saved");
+    expect(t.flash).toHaveBeenLastCalledWith("preferences saved", "ok");
 
     startBtn.props.onClick({ detail: 1 });
     findAll(t.root, "li")
@@ -633,7 +633,7 @@ describe("ProfileView", () => {
       .find((b) => textOf(b).includes("Delete all my conversations"))!
       .props.onClick();
     await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
-    await vi.waitFor(() => expect(t.flash).toHaveBeenCalledWith("Deleted 1 saved conversation."));
+    await vi.waitFor(() => expect(t.flash).toHaveBeenCalledWith("Deleted 1 saved conversation.", "ok"));
     t.dispose();
   });
 });

@@ -8,6 +8,7 @@ import { ConfirmDialog, Modal, useDiscardGuard } from "../../components/Dialogs"
 import { InfoTip, suppressFocusTip } from "../../components/InfoTip";
 import { Hints } from "../../components/MenuBox";
 import { PasswordInput } from "../../components/PasswordInput";
+import type { FlashLevel } from "../../views/env";
 import { RecoveryCodesDialog } from "../RecoveryCodesDialog";
 import { withStepUp } from "../stepup";
 import { beginRegistration, createCredential, deletePasskey, finishRegistration, labelProblem, listPasskeys, MAX_LABEL, passkeyError, passkeysSupported, renamePasskey, type Passkey, type PasskeyList } from "../webauthn";
@@ -15,8 +16,8 @@ import { ageText, keyAction, nextName, whenText } from "./rows";
 import "./passkeys.css";
 
 export interface PasskeysPanelProps {
-  /** A change worth telling the person in the status line. */
-  onFlash?: (msg: string) => void;
+  /** The toast: results of actions go there. Without it they show in the panel. */
+  onFlash?: (msg: string, level?: FlashLevel) => void;
   /** Called after a passkey is deleted (other sessions end, so a sibling Sessions panel can refresh). */
   onChanged?: () => void;
   /** Called whenever the passkey/factor list is loaded so sibling Authenticator/Recovery blocks stay in sync. */
@@ -46,6 +47,13 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
     alive = false;
     setSub(undefined);
   });
+
+  /** The one-shot result of an action: the toast, or the panel's line without one. */
+  function say(text: string, level: FlashLevel = "ok") {
+    if (props.onFlash) return props.onFlash(text, level);
+    if (level === "err") setErr(text);
+    else setNote(text);
+  }
 
   const keys = () => data()?.credentials ?? [];
   const selected = () => keys()[Math.min(sel(), keys().length - 1)];
@@ -117,7 +125,7 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
     if (busy()) return;
     if (a === "add") {
       const why = cannotAdd();
-      if (why) return setNote(why);
+      if (why) return say(why, "warn");
       return open({ kind: "add" });
     }
     const key = selected();
@@ -129,12 +137,12 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
     setBusy(true);
     try {
       await withStepUp(() => deletePasskey(key.id));
-      setNote(`passkey "${key.label}" deleted; your other sessions have ended`);
+      say(`passkey "${key.label}" deleted; your other sessions have ended`);
       props.onChanged?.();
       await load();
     } catch (e) {
       // A cancelled step-up is not an error.
-      if (!(e instanceof ApiError && e.code === "stepup_required")) setErr(passkeyError(e, "get"));
+      if (!(e instanceof ApiError && e.code === "stepup_required")) say(passkeyError(e, "get"), "err");
     } finally {
       setBusy(false);
       focusList();
@@ -240,8 +248,7 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
           initial={nextName(keys().map((k) => k.label))}
           onCancel={closeSub}
           onAdded={(label, codes) => {
-            setNote(`passkey "${label}" added`);
-            props.onFlash?.(`passkey "${label}" added`);
+            say(`passkey "${label}" added`);
             if (codes.length) setSub({ kind: "codes", codes });
             else closeSub();
             void load().then(focusList);
@@ -255,7 +262,7 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
             id={key().id}
             onCancel={closeSub}
             onRenamed={(label) => {
-              setNote(`renamed to "${label}"`);
+              say(`passkey renamed to "${label}"`);
               closeSub();
               void load().then(focusList);
             }}

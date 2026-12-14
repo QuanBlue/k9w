@@ -537,7 +537,7 @@ describe("ClustersView", () => {
     expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, false)).toEqual({ text: "oops" });
     h.addCluster.mockResolvedValueOnce({ cluster: makeCluster({ id: "stage" }) });
     expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, true)).toBeNull();
-    expect(t.flash).toHaveBeenLastCalledWith("cluster stage added: :ctx stage opens it");
+    expect(t.flash).toHaveBeenLastCalledWith("cluster stage added: :ctx stage opens it", "ok");
 
     // Shortcuts open the modal on each corresponding tab
     for (const [action, tab] of [
@@ -651,7 +651,7 @@ describe("ClustersView", () => {
     // RBAC mark applied: success and failure
     h.markRbacApplied.mockResolvedValueOnce({});
     expect(await em.onMarkRbacApplied()).toBe(true);
-    expect(t.flash).toHaveBeenLastCalledWith("prod: the RBAC manifest is recorded as applied");
+    expect(t.flash).toHaveBeenLastCalledWith("prod: the RBAC manifest is recorded as applied", "ok");
 
     h.markRbacApplied.mockRejectedValueOnce(new Error("denied"));
     expect(await em.onMarkRbacApplied()).toBe(false);
@@ -690,7 +690,7 @@ describe("ClustersView", () => {
     t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
     h.confirmDlgProps.onConfirm();
     await vi.advanceTimersByTimeAsync(10);
-    expect(t.flash).toHaveBeenLastCalledWith("cluster prod deleted");
+    expect(t.flash).toHaveBeenLastCalledWith("cluster prod deleted", "ok");
 
     h.deleteCluster.mockRejectedValueOnce(new Error("cannot delete"));
     t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);

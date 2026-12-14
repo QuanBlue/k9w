@@ -52,7 +52,7 @@ export function StoredConvs(props: { disabled?: boolean }): JSX.Element {
     setBusy(true);
     try {
       await deleteStoredConversations(user);
-      env.flash(`conversations of ${user} deleted`);
+      env.flash(`conversations of ${user} deleted`, "ok");
     } catch (e) {
       env.flash(e instanceof ApiError ? e.message : "not deleted", "err");
     } finally {

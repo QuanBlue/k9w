@@ -872,13 +872,16 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(textOf(m.root)).toContain("Warning: the answers and the credential");
 
     // Test ok, Error, non-Error
+    // The results are one-shot messages: they go to the toast, not into the form.
     await m.btn("Test")!.props.onClick();
-    expect(textOf(m.root)).toContain("2.0");
+    expect(m.props.onFlash).toHaveBeenLastCalledWith(expect.stringMatching(/^metrics source ok 2\.0 in 10 ms.*Everything k9w reads is there$/), "ok");
+    expect(textOf(m.root)).not.toContain("Everything k9w reads");
     (m.props.onTestMetrics as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("429 slow down")).mockRejectedValueOnce("raw");
     await m.btn("Test")!.props.onClick();
-    expect(textOf(m.root)).toContain("slow down");
+    expect(m.props.onFlash).toHaveBeenLastCalledWith("metrics source test failed: slow down", "err");
+    expect(textOf(m.root)).not.toContain("slow down");
     await m.btn("Test")!.props.onClick();
-    expect(textOf(m.root)).toContain("the test failed");
+    expect(m.props.onFlash).toHaveBeenLastCalledWith("metrics source test failed: no answer", "err");
 
     // Save error then success; editing URL resets verified test and blocks Save if unreachable
     (m.props.onSaveMetrics as ReturnType<typeof vi.fn>).mockResolvedValueOnce("bad upstream").mockResolvedValueOnce(null);
@@ -898,7 +901,8 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
       source: "override",
     });
     await m.btn("Save")!.props.onClick();
-    expect(textOf(m.root)).toContain("refused");
+    expect(m.props.onFlash).toHaveBeenLastCalledWith("metrics source failed: dial tcp: refused", "err");
+    expect(textOf(m.root)).toContain("Metrics source connection test failed");
     expect(m.props.onSaveMetrics).toHaveBeenCalledTimes(2);
 
     // Staged Remove -> Undo -> Remove -> Save (clear error then clear ok)

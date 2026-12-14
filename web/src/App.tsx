@@ -148,7 +148,7 @@ type Flash = { text: string; level: FlashLevel };
 const FLASH_MS = 5_000;
 /** Warnings and errors say more, and matter more: they stay longer. */
 const FLASH_ALERT_MS = 10_000;
-const flashMs = (l: FlashLevel) => (l === "info" ? FLASH_MS : FLASH_ALERT_MS);
+const flashMs = (l: FlashLevel) => (l === "info" || l === "ok" ? FLASH_MS : FLASH_ALERT_MS);
 
 type ViewSpec =
   | { kind: "loading" }
@@ -1418,6 +1418,7 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <Show when={keysOpen()}>
           <KeysDialog
+            onFlash={setFlash}
             onClose={(changed) => {
               setKeysOpen(false);
               if (changed) setAiKeysSeq((n) => n + 1);

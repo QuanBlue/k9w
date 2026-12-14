@@ -91,7 +91,7 @@ describe("stored conversations in the admin console", () => {
     submitConfirm();
     await flush();
     expect(delSpy).toHaveBeenCalledWith("alice");
-    expect(s.flash).toHaveBeenCalledWith("conversations of alice deleted");
+    expect(s.flash).toHaveBeenCalledWith("conversations of alice deleted", "ok");
     expect(getSpy).toHaveBeenCalledTimes(2);
 
     // Delete failure with ApiError and non-ApiError.

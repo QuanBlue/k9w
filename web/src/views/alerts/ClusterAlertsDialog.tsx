@@ -11,7 +11,7 @@ export interface ClusterAlertsDialogProps {
   cluster: { id: string; displayName?: string; primary?: boolean };
   onCancel: () => void;
   onChanged?: () => void;
-  onFlash?: (msg: string, level?: "info" | "warn" | "err") => void;
+  onFlash?: (msg: string, level?: "info" | "ok" | "warn" | "err") => void;
 }
 
 export function ClusterAlertsDialog(props: ClusterAlertsDialogProps): JSX.Element {

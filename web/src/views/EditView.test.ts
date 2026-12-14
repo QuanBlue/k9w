@@ -384,7 +384,7 @@ describe("EditView", () => {
     h.editorCallbacks.onSave();
     await flush();
     expect(h.editorSetValue).toHaveBeenCalledWith("rebased");
-    expect(t.flash).toHaveBeenCalledWith("applied Pod default/web-0");
+    expect(t.flash).toHaveBeenCalledWith("applied Pod default/web-0", "ok");
 
     // Conflict after 3 rebase attempts -> opens ConflictDialog
     h.applyYaml.mockRejectedValue(new ApiError(409, "edit_conflict", "still conflicting"));

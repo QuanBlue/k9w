@@ -362,25 +362,27 @@ describe("store.ts edge cases", () => {
     });
 
     const store = createRoot(() => createAiAdminStore(api));
+    const flash = vi.fn();
+    store.flashTo(flash);
     await store.reload();
 
     // setKey when providers is undefined -> "not saved yet".
     expect(await store.setKey("p1", { value: "sk-123" })).toBe(false);
-    expect(store.keyNote().p1).toContain("not saved yet");
+    expect(flash).toHaveBeenLastCalledWith(expect.stringContaining("not saved yet"), "warn");
 
-    // deleteKey failure sets keyNote.
+    // deleteKey failure goes to the toast.
     expect(await store.deleteKey("p1")).toBe(false);
-    expect(store.keyNote().p1).toBe("cannot delete key");
+    expect(flash).toHaveBeenLastCalledWith("key of p1 not deleted: cannot delete key", "err");
 
-    // deleteMetricsSecret failure sets metricsNote.
+    // deleteMetricsSecret failure goes to the toast.
     expect(await store.deleteMetricsSecret()).toBe(false);
-    expect(store.metricsNote()).toBe("cannot delete secret");
+    expect(flash).toHaveBeenLastCalledWith("Prometheus secret not deleted: cannot delete secret", "err");
 
-    // setKey with invalid/empty key field sets problem from sendKey.
+    // setKey with invalid/empty key field reports the problem from sendKey.
     (api.get as any).mockResolvedValueOnce(baseView());
     await store.reload();
     expect(await store.setKey("p1", { value: "   " })).toBe(false);
-    expect(store.keyNote().p1).toBeTruthy();
+    expect(flash).toHaveBeenLastCalledWith(expect.stringMatching(/^key of p1: ./), "warn");
 
     // checkDraft with non-numeric maxTokens falls back to 0 (omitted).
     await store.checkDraft({

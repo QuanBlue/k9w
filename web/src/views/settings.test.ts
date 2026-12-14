@@ -1595,7 +1595,7 @@ describe("SettingsSection: the last rows", () => {
 
     expect(st.restart()).toBeNull();
     expect(h.getMe).toHaveBeenCalledWith({ background: true });
-    expect(flash).toHaveBeenCalledWith("settings saved: applied live");
+    expect(flash).toHaveBeenCalledWith("settings saved: applied live", "ok");
     expect(st.state()?.settings[0]?.value).toBe("false");
     dispose();
   });

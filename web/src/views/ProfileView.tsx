@@ -549,7 +549,7 @@ function SecuritySection(props: {
         <TotpPanel
           data={factors}
           error={factorsErr}
-          onFlash={(m) => env.flash(m)}
+          onFlash={(m, lvl) => env.flash(m, lvl)}
           onFocusBlock={(b) => setBlock(blockIndex(b))}
           focusAuthRef={(fn) => {
             focusAuth = fn;
@@ -585,7 +585,7 @@ function SecuritySection(props: {
             reloadRef={(fn) => {
               reloadPasskeys = fn;
             }}
-            onFlash={(m) => env.flash(m)}
+            onFlash={(m, lvl) => env.flash(m, lvl)}
             onChanged={() => reloadSessions?.()}
           />
         </ProfileGroup>
@@ -602,6 +602,7 @@ function SecuritySection(props: {
             reloadRef={(fn) => {
               reloadSessions = fn;
             }}
+            onFlash={(m, lvl) => env.flash(m, lvl)}
           />
         </ProfileGroup>
       </div>
@@ -619,7 +620,7 @@ function TelegramSection(): JSX.Element {
   return (
     <Frame title={{ name: "Chat apps" }}>
       <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Chat apps">
-        <TelegramPanel autoFocus onFlash={(m) => env.flash(m)} />
+        <TelegramPanel autoFocus onFlash={(m, lvl) => env.flash(m, lvl)} />
       </div>
     </Frame>
   );
@@ -743,7 +744,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
       setDraftWrap(cur);
     }
     void flushPrefs();
-    env.flash("preferences saved");
+    env.flash("preferences saved", "ok");
     after?.();
   }
 

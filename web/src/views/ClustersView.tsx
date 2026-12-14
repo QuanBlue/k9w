@@ -389,7 +389,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     try {
       const r = await withStepUp(() => addCluster(body));
       close();
-      env.flash(`cluster ${r.cluster.id} added: :ctx ${r.cluster.id} opens it`);
+      env.flash(`cluster ${r.cluster.id} added: :ctx ${r.cluster.id} opens it`, "ok");
       load(false);
       return null;
     } catch (e) {
@@ -541,7 +541,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   async function onApplied(id: string): Promise<boolean> {
     try {
       await withStepUp(() => markRbacApplied(id));
-      env.flash(`${id}: the RBAC manifest is recorded as applied`);
+      env.flash(`${id}: the RBAC manifest is recorded as applied`, "ok");
       load(false);
       return true;
     } catch (e) {
@@ -553,7 +553,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   async function doDelete(id: string) {
     try {
       await withStepUp(() => deleteCluster(id));
-      env.flash(`cluster ${id} deleted`);
+      env.flash(`cluster ${id} deleted`, "ok");
     } catch (e) {
       env.flash(adminError("delete", e), "err");
     }

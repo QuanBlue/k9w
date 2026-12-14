@@ -5,6 +5,7 @@ import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { ApiError, endSession, errorText, listSessions, type LoginSession } from "../../api";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Hints } from "../../components/MenuBox";
+import type { FlashLevel } from "../../views/env";
 import { ageText, keyAction, whenText } from "../passkeys/rows";
 import "../passkeys/passkeys.css";
 
@@ -15,6 +16,8 @@ export interface SessionsPanelProps {
   focusRef?: (fn: () => void) => void;
   /** Exposes a reload handle so a sibling panel (e.g. Passkeys deletion) can refresh the list. */
   reloadRef?: (fn: () => void) => void;
+  /** The toast: results of actions go there. Without it they show in the panel. */
+  onFlash?: (msg: string, level?: FlashLevel) => void;
 }
 
 export default function SessionsPanel(props: SessionsPanelProps): JSX.Element {
@@ -28,6 +31,13 @@ export default function SessionsPanel(props: SessionsPanelProps): JSX.Element {
   let body!: HTMLDivElement;
   let alive = true;
   onCleanup(() => (alive = false));
+
+  /** The one-shot result of an action: the toast, or the panel's line without one. */
+  function say(text: string, level: FlashLevel = "ok") {
+    if (props.onFlash) return props.onFlash(text, level);
+    if (level === "err") setErr(text);
+    else setNote(text);
+  }
 
   const rows = () => data()?.sessions ?? [];
   const otherRows = () => rows().filter((s) => !s.current);
@@ -76,7 +86,7 @@ export default function SessionsPanel(props: SessionsPanelProps): JSX.Element {
     const s = selected();
     if (!s || busy()) return;
     setNote("");
-    if (s.current) return setNote("this is the session you are using: sign out instead (:logout)");
+    if (s.current) return say("this is the session you are using: sign out instead (:logout)", "warn");
     setEnding(s);
   }
   function closeConfirm() {
@@ -98,10 +108,10 @@ export default function SessionsPanel(props: SessionsPanelProps): JSX.Element {
           if (!(e instanceof ApiError && e.code === "session_not_found")) throw e;
         }
       }
-      setNote(`ended ${list.length} other ${list.length === 1 ? "session" : "sessions"}`);
+      say(`ended ${list.length} other ${list.length === 1 ? "session" : "sessions"}`);
       await load();
     } catch (e) {
-      setErr(errorText(e));
+      say(errorText(e), "err");
       await load();
     } finally {
       setBusy(false);
@@ -114,12 +124,13 @@ export default function SessionsPanel(props: SessionsPanelProps): JSX.Element {
     setBusy(true);
     try {
       await endSession(s.id);
-      setNote("session ended");
+      say("session ended");
       await load();
     } catch (e) {
       const gone = e instanceof ApiError && e.code === "session_not_found";
       if (gone) await load();
-      setErr(gone ? "that session had ended already" : errorText(e));
+      if (gone) say("that session had ended already", "warn");
+      else say(errorText(e), "err");
     } finally {
       setBusy(false);
       focusList();

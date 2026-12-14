@@ -161,33 +161,33 @@ export function saveFlashText(
   savedIds: readonly ClusterEditTabId[],
   tabLabels: Partial<Record<ClusterEditTabId, string>>,
   opts: { rbacStale?: boolean; sizingEnabled?: boolean; metricsCleared?: boolean } = {},
-): { text: string; kind: "info" | "warn" } {
+): { text: string; kind: "ok" | "warn" } {
   if (savedIds.length === 1) {
     switch (savedIds[0]) {
       case "general":
-        return { text: `cluster ${clusterId} saved`, kind: "info" };
+        return { text: `cluster ${clusterId} saved`, kind: "ok" };
       case "access":
         return opts.rbacStale
           ? { text: `access to ${clusterId} saved; its RBAC manifest is out of date: apply it on the cluster`, kind: "warn" }
-          : { text: `access to ${clusterId} saved`, kind: "info" };
+          : { text: `access to ${clusterId} saved`, kind: "ok" };
       case "look":
-        return { text: `header label of ${clusterId} saved: it shows in the header within a minute`, kind: "info" };
+        return { text: `header label of ${clusterId} saved: it shows in the header within a minute`, kind: "ok" };
       case "metrics":
-        return { text: opts.metricsCleared ? `metrics source of ${clusterId} removed` : `metrics source of ${clusterId} saved`, kind: "info" };
+        return { text: opts.metricsCleared ? `metrics source of ${clusterId} removed` : `metrics source of ${clusterId} saved`, kind: "ok" };
       case "rightsizing":
         return {
           text: `right-sizing for ${clusterId} is ${opts.sizingEnabled ? "on" : "off"}; reload the page if this is the active cluster`,
-          kind: "info",
+          kind: "ok",
         };
       case "ai":
         return {
           text: `AI assistant models of ${clusterId} saved`,
-          kind: "info",
+          kind: "ok",
         };
       case "debug":
         return {
           text: `debug settings of ${clusterId} saved`,
-          kind: "info",
+          kind: "ok",
         };
     }
   }
@@ -195,5 +195,5 @@ export function saveFlashText(
   const parts = [`cluster ${clusterId} saved (${names.join(", ")})`];
   if (opts.rbacStale) parts.push("its RBAC manifest is out of date: apply it on the cluster");
   if (savedIds.includes("rightsizing")) parts.push(`right-sizing is ${opts.sizingEnabled ? "on" : "off"}`);
-  return { text: parts.join("; "), kind: opts.rbacStale ? "warn" : "info" };
+  return { text: parts.join("; "), kind: opts.rbacStale ? "warn" : "ok" };
 }

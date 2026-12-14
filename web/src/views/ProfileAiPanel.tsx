@@ -16,6 +16,7 @@ import { Select } from "../components/Select";
 import type { Opt } from "../listbox";
 import { flushPrefs } from "../prefs";
 import { onPrefsApplied, prefChanged } from "../prefsBus";
+import type { FlashLevel } from "./env";
 import { ProfileGroup, ProfileRow } from "./ProfileParts";
 import { LANGUAGE_OPTIONS, validLanguage } from "../ai/languages";
 
@@ -107,7 +108,8 @@ export interface ProfileAiFormHandle {
 
 export interface ProfileAiPanelProps {
   onApiKeys: () => void;
-  onFlash?: (msg: string, level?: "info" | "warn" | "err") => void;
+  /** The toast: results of actions go there. Without it they show in the panel. */
+  onFlash?: (msg: string, level?: FlashLevel) => void;
   /** Called when at least one conversation was deleted, so the open assistant lets go of it. */
   onConversationsDeleted?: () => void;
   /** Incremented when KeysDialog closes after a change so model and key availability refresh. */
@@ -223,7 +225,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
     } else {
       void flushPrefs();
     }
-    props.onFlash?.("AI preferences saved");
+    props.onFlash?.("AI preferences saved", "ok");
     after?.();
     return true;
   }
@@ -313,15 +315,19 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
       if (!alive) return;
       if (res.error) {
         const msg = `Stopped after error (${res.error}): ${res.left} ${res.left === 1 ? "conversation" : "conversations"} left.`;
-        setDeleteErr(msg);
-        if (res.deleted > 0) setDeleteNote(`Deleted ${res.deleted} before stopping.`);
+        const done = res.deleted > 0 ? `Deleted ${res.deleted} before stopping.` : "";
+        if (props.onFlash) props.onFlash(done ? `${msg} ${done}` : msg, "err");
+        else {
+          setDeleteErr(msg);
+          if (done) setDeleteNote(done);
+        }
       } else {
         const msg =
           res.deleted > 0
             ? `Deleted ${res.deleted} saved ${res.deleted === 1 ? "conversation" : "conversations"}.`
             : "All saved conversations were already gone.";
-        setDeleteNote(msg);
-        props.onFlash?.(msg);
+        if (props.onFlash) props.onFlash(msg, res.deleted > 0 ? "ok" : "warn");
+        else setDeleteNote(msg);
       }
       await loadConvs();
     } finally {

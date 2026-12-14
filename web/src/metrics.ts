@@ -149,6 +149,12 @@ export function metricsTestSummary(t: MetricsTest): string {
   return `ok${v} in ${t.tookMs} ms, ${t.targets} targets; ${shown.map(([name, has]) => `${name} ${yes(!!has)}`).join(", ")}${tail}`;
 }
 
+/** The toast level of a test: "ok" with everything there, "warn" with something missing, "err" on a failure. */
+export function metricsTestLevel(t: MetricsTest): "ok" | "warn" | "err" {
+  if (!t.ok) return "err";
+  return metricsTestSummary(t).includes(". Missing, so no") ? "warn" : "ok";
+}
+
 /** The one-line description of where the cluster's metrics come from. */
 export function metricsSourceText(v: MetricsView | undefined): string {
   if (!v) return "";

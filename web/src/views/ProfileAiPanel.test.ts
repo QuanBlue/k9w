@@ -257,7 +257,7 @@ describe("ProfileAiPanel", () => {
     expect(h.deleteConversation).toHaveBeenCalledWith("c1");
     expect(h.deleteConversation).toHaveBeenCalledWith("c2");
     expect(onConversationsDeleted).toHaveBeenCalledTimes(1);
-    expect(onFlash).toHaveBeenCalledWith("Deleted 1 saved conversation.");
+    expect(onFlash).toHaveBeenCalledWith("Deleted 1 saved conversation.", "ok");
     expect(textOf(root)).toContain("No saved conversations.");
 
     dispose();

@@ -301,9 +301,6 @@
   width: 28ch;
   flex: none;
 }
-.aia-keynote {
-  color: var(--on);
-}
 .aia-key-test-state {
   color: var(--dim);
   min-width: 0;

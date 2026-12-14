@@ -4,8 +4,9 @@
 
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 import type { AdminCluster, MetricsBody, MetricsStored, MetricsTest, MetricsView } from "../api";
-import { emptyMetricsForm, isInClusterSvcUrl, METRICS_AUTHS, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestSummary, type MetricsForm } from "../metrics";
+import { emptyMetricsForm, isInClusterSvcUrl, METRICS_AUTHS, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestLevel, metricsTestSummary, type MetricsForm } from "../metrics";
 import { isDirty } from "../dirty";
+import type { FlashLevel } from "../views/env";
 import { Check } from "./Check";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { InfoTip } from "./InfoTip";
@@ -22,13 +23,15 @@ export function MetricsDialog(props: {
   /** Removes the source set here; resolves with an error text, or null. */
   onClear: () => Promise<string | null>;
   onCancel: () => void;
+  /** The toast: a test's result is a one-shot message, not a line in the form. */
+  onFlash: (text: string, level?: FlashLevel) => void;
 }): JSX.Element {
   const [view, setView] = createSignal<MetricsView | undefined>();
   const [initial, setInitial] = createSignal<MetricsForm>(emptyMetricsForm());
   const [f, setF] = createSignal<MetricsForm>(emptyMetricsForm());
   const [err, setErr] = createSignal("");
-  const [note, setNote] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [testing, setTesting] = createSignal(false);
   const [testedKey, setTestedKey] = createSignal("");
   const [editingSecret, setEditingSecret] = createSignal(false);
   const guard = useDiscardGuard(() => isDirty(initial(), f()), () => props.onCancel());
@@ -46,7 +49,6 @@ export function MetricsDialog(props: {
     if (k === "authType" || next.authType !== prevAuth) setEditingSecret(false);
     setTestedKey("");
     setErr("");
-    setNote("");
   }
 
   onMount(async () => {
@@ -66,24 +68,22 @@ export function MetricsDialog(props: {
   async function runTest(): Promise<boolean> {
     const body = metricsBody(f());
     const key = JSON.stringify(body);
-    setNote("testing...");
+    setTesting(true);
     try {
       const res = await props.onTest(body);
-      const summary = metricsTestSummary(res);
+      props.onFlash(`metrics source ${metricsTestSummary(res)}`, metricsTestLevel(res));
       if (!res.ok) {
         setTestedKey("");
-        setNote("");
-        setErr(summary);
         return false;
       }
       setTestedKey(key);
-      setNote(summary);
       return true;
     } catch (e) {
       setTestedKey("");
-      setNote("");
-      setErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
+      props.onFlash(`metrics source test failed: ${e instanceof Error ? e.message.replace(/^\d+ /, "") : "no answer"}`, "err");
       return false;
+    } finally {
+      setTesting(false);
     }
   }
 
@@ -304,11 +304,6 @@ export function MetricsDialog(props: {
               </Show>
             </div>
           </div>
-          <Show when={note()}>
-            <div class="cl-hint" role="status">
-              {note()}
-            </div>
-          </Show>
           <Show when={err()}>
             <div class="cl-err" role="alert">
               {err()}
@@ -319,7 +314,7 @@ export function MetricsDialog(props: {
               &lt;OK&gt;
             </button>
             <button type="button" class="btn btn-dim" disabled={busy()} onClick={() => test()}>
-              &lt;Test&gt;
+              &lt;{testing() ? "Testing…" : "Test"}&gt;
             </button>
             <Show when={view()?.source === "override"}>
               <button type="button" class="btn btn-danger" disabled={busy()} title="Go back to the deployment's Prometheus, or to none" onClick={() => clear()}>

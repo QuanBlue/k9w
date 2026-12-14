@@ -73,8 +73,9 @@ describe("MetricsDialog", () => {
     });
     const onClear = vi.fn<() => Promise<string | null>>();
     const onCancel = vi.fn();
+    const onFlash = vi.fn();
 
-    const { root, dispose } = mount({ cluster: cluster("default"), load, onSave, onTest, onClear, onCancel });
+    const { root, dispose } = mount({ cluster: cluster("default"), load, onSave, onTest, onClear, onCancel, onFlash });
     await flush();
 
     const byId = (id: string) => [...findAll(root, "input"), ...findAll(root, "textarea")].find((n) => n.props.id === id)!;
@@ -124,22 +125,24 @@ describe("MetricsDialog", () => {
     let resolveTest!: (v: MetricsTest) => void;
     onTest.mockImplementationOnce(() => new Promise<MetricsTest>((r) => (resolveTest = r)));
     const testPromise = btn("Test").props.onClick();
-    expect(textOf(root)).toContain("testing...");
+    expect(textOf(btn("Test"))).toContain("Testing…");
     await btn("Test").props.onClick();
     await form.props.onSubmit({ preventDefault: vi.fn() });
     expect(onTest).toHaveBeenCalledTimes(1);
     expect(onSave).not.toHaveBeenCalled();
     resolveTest({ ok: true, tookMs: 12, version: "1.99.0", targets: 4, has: { volumes: true, nodeExporter: true, containers: true }, source: "override" });
     await testPromise;
-    expect(textOf(root)).toContain("1.99.0");
+    expect(onFlash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source ok 1.99.0"), "ok");
+    expect(textOf(root)).not.toContain("1.99.0");
+    expect(textOf(btn("Test"))).not.toContain("Testing…");
 
     // Test: Error rejection strips HTTP status prefix; non-Error uses fallback.
     onTest.mockRejectedValueOnce(new Error("429 too many tests"));
     await btn("Test").props.onClick();
-    expect(textOf(root)).toContain("too many tests");
+    expect(onFlash).toHaveBeenLastCalledWith("metrics source test failed: too many tests", "err");
     onTest.mockRejectedValueOnce("boom");
     await btn("Test").props.onClick();
-    expect(textOf(root)).toContain("the test failed");
+    expect(onFlash).toHaveBeenLastCalledWith("metrics source test failed: no answer", "err");
 
     // Save: server returns an error message, then succeeds with null.
     onSave.mockResolvedValueOnce("bad upstream");
@@ -161,7 +164,8 @@ describe("MetricsDialog", () => {
     byId("ms-url").props.onInput({ currentTarget: { value: "https://vmselect2.internal:8481" } });
     onTest.mockResolvedValueOnce({ ok: false, error: "dial tcp: refused", tookMs: 2, targets: 0, has: { volumes: false, nodeExporter: false, containers: false }, source: "override" });
     await form.props.onSubmit({ preventDefault: vi.fn() });
-    expect(textOf(root)).toContain("refused");
+    expect(onFlash).toHaveBeenLastCalledWith("metrics source failed: dial tcp: refused", "err");
+    expect(textOf(root)).not.toContain("refused");
     expect(onSave).toHaveBeenCalledTimes(2);
     onSave.mockResolvedValueOnce(null);
     await form.props.onSubmit({ preventDefault: vi.fn() });
@@ -192,7 +196,7 @@ describe("MetricsDialog", () => {
     const onClear = vi.fn<() => Promise<string | null>>();
     const onCancel = vi.fn();
 
-    const { root, dispose } = mount({ cluster: cluster("prod"), load, onSave, onTest, onClear, onCancel });
+    const { root, dispose } = mount({ cluster: cluster("prod"), load, onSave, onTest, onClear, onCancel, onFlash: vi.fn() });
     await flush();
 
     expect(textOf(root)).toContain("••••••••••••");
@@ -228,6 +232,7 @@ describe("MetricsDialog", () => {
       onTest,
       onClear,
       onCancel,
+      onFlash: vi.fn(),
     });
     await flush();
     expect(textOf(mErr.root)).toContain("unavailable");
@@ -241,6 +246,7 @@ describe("MetricsDialog", () => {
       onTest,
       onClear,
       onCancel,
+      onFlash: vi.fn(),
     });
     await flush();
     expect(textOf(mRaw.root)).toContain("cannot read the source");
@@ -261,7 +267,8 @@ describe("MetricsDialog", () => {
       has: { volumes: false, nodeExporter: true, containers: true },
       source: "override",
     });
-    const { root, dispose } = mount({ cluster: cluster("prod"), load, onSave, onTest, onClear: vi.fn(), onCancel: vi.fn() });
+    const onFlash = vi.fn();
+    const { root, dispose } = mount({ cluster: cluster("prod"), load, onSave, onTest, onClear: vi.fn(), onCancel: vi.fn(), onFlash });
     await flush();
 
     const byId = (id: string) => findAll(root, "input").find((n) => n.props.id === id)!;
@@ -278,6 +285,8 @@ describe("MetricsDialog", () => {
     selects.findLast((s) => s.id === "ms-auth")!.onChange("bearer");
     byId("ms-secret").props.onInput({ currentTarget: { value: "tok" } });
     await findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    // Volumes missing: the test passes with a warning toast.
+    expect(onFlash).toHaveBeenLastCalledWith(expect.stringContaining(". Missing, so no volumes"), "warn");
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ url: "http://prometheus.monitoring.svc:9090", direct: true, authType: "bearer", secret: "tok" }));
     dispose();
   });

@@ -206,7 +206,7 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
     closeDlg();
     try {
       await withStepUp(() => restoreVersion(path(), to.id, current));
-      env.flash(`restored ${what()} to the version of ${timeText(to.time)}`);
+      env.flash(`restored ${what()} to the version of ${timeText(to.time)}`, "ok");
     } catch (e) {
       env.flash(writeErrorText("restore", e), "err");
     }

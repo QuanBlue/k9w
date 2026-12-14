@@ -298,7 +298,7 @@ describe("RightSizingView", () => {
     h.confirmProps.onConfirm();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.objectAction.mock.calls[0]![2].containers.map((c: { name: string }) => c.name)).toEqual(["app", "proxy"]);
-    expect(t.flash).toHaveBeenCalledWith("applied the suggested resources to Deployment shop/web");
+    expect(t.flash).toHaveBeenCalledWith("applied the suggested resources to Deployment shop/web", "ok");
 
     h.objectAction.mockRejectedValueOnce(new ApiError(403, "forbidden", "no"));
     t.act("select");

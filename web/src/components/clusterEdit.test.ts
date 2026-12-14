@@ -129,33 +129,33 @@ describe("clusterEdit pure helpers", () => {
     expect(partialSaveSummary([], [])).toBe("");
 
     const labels = { ...Object.fromEntries(CLUSTER_EDIT_TABS.map((t) => [t.id, t.label])), look: "Label & colour", rightsizing: "Right-sizing", ai: "AI models" };
-    expect(saveFlashText("prod", ["general"], labels)).toEqual({ text: "cluster prod saved", kind: "info" });
-    expect(saveFlashText("prod", ["access"], labels, { rbacStale: false })).toEqual({ text: "access to prod saved", kind: "info" });
+    expect(saveFlashText("prod", ["general"], labels)).toEqual({ text: "cluster prod saved", kind: "ok" });
+    expect(saveFlashText("prod", ["access"], labels, { rbacStale: false })).toEqual({ text: "access to prod saved", kind: "ok" });
     expect(saveFlashText("prod", ["access"], labels, { rbacStale: true })).toEqual({
       text: "access to prod saved; its RBAC manifest is out of date: apply it on the cluster",
       kind: "warn",
     });
     expect(saveFlashText("prod", ["look"], labels)).toEqual({
       text: "header label of prod saved: it shows in the header within a minute",
-      kind: "info",
+      kind: "ok",
     });
-    expect(saveFlashText("prod", ["metrics"], labels)).toEqual({ text: "metrics source of prod saved", kind: "info" });
+    expect(saveFlashText("prod", ["metrics"], labels)).toEqual({ text: "metrics source of prod saved", kind: "ok" });
     expect(saveFlashText("prod", ["metrics"], labels, { metricsCleared: true })).toEqual({
       text: "metrics source of prod removed",
-      kind: "info",
+      kind: "ok",
     });
     expect(saveFlashText("prod", ["rightsizing"], labels, { sizingEnabled: true })).toEqual({
       text: "right-sizing for prod is on; reload the page if this is the active cluster",
-      kind: "info",
+      kind: "ok",
     });
     expect(saveFlashText("prod", ["rightsizing"], labels, { sizingEnabled: false }).text).toContain("right-sizing for prod is off");
     expect(saveFlashText("prod", ["ai"], labels)).toEqual({
       text: "AI assistant models of prod saved",
-      kind: "info",
+      kind: "ok",
     });
     expect(saveFlashText("prod", ["debug"], labels)).toEqual({
       text: "debug settings of prod saved",
-      kind: "info",
+      kind: "ok",
     });
 
     // Multi-tab flash and unknown label fallback
@@ -163,10 +163,10 @@ describe("clusterEdit pure helpers", () => {
       text: "cluster prod saved (General, Access, Right-sizing); its RBAC manifest is out of date: apply it on the cluster; right-sizing is on",
       kind: "warn",
     });
-    expect(saveFlashText("prod", ["alerts"], {})).toEqual({ text: "cluster prod saved (alerts)", kind: "info" });
+    expect(saveFlashText("prod", ["alerts"], {})).toEqual({ text: "cluster prod saved (alerts)", kind: "ok" });
     expect(saveFlashText("prod", ["general", "rightsizing"], labels, { sizingEnabled: false })).toEqual({
       text: "cluster prod saved (General, Right-sizing); right-sizing is off",
-      kind: "info",
+      kind: "ok",
     });
   });
 });

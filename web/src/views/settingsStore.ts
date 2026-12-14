@@ -174,7 +174,7 @@ export function createSettingsStore(env: Env, api: SettingsApi = SERVER_SETTINGS
         setBusy(false);
         await reload();
         void getMe({ background: true }).catch(() => undefined);
-        env.flash("settings saved: applied live");
+        env.flash("settings saved: applied live", "ok");
         after?.();
         return;
       }

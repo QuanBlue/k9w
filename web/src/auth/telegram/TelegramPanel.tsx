@@ -20,6 +20,7 @@ import {
 import { chunkText, orElse } from "../../components/ChunkFailed";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { formatLocaleDateTime } from "../../timezone";
+import type { FlashLevel } from "../../views/env";
 import { withStepUp } from "../stepup";
 import "./telegram.css";
 
@@ -35,7 +36,8 @@ const TotpSetupDialog = lazy(
 );
 
 export interface TelegramPanelProps {
-  onFlash?: (msg: string) => void;
+  /** The toast: results of actions go there. Without it they show in the panel. */
+  onFlash?: (msg: string, level?: FlashLevel) => void;
   autoFocus?: boolean;
 }
 
@@ -55,6 +57,13 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
   let body!: HTMLDivElement;
   let alive = true;
   onCleanup(() => (alive = false));
+
+  /** The one-shot result of an action: the toast, or the panel's line without one. */
+  function say(text: string, level: FlashLevel = "ok") {
+    if (props.onFlash) return props.onFlash(text, level);
+    if (level === "err") setErr(text);
+    else setNote(text);
+  }
 
   const needsPairing = (s: TelegramPairingStatus) =>
     !s.paired || (s.mattermost !== undefined && !s.mattermost.paired) || ((s.mmBots?.length ?? 0) > 0 && !s.mattermost?.paired);
@@ -95,7 +104,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
     try {
       await fn();
     } catch (e) {
-      if (alive && !(quietStepUp && e instanceof ApiError && e.code === "stepup_required")) setErr(errorText(e));
+      if (alive && !(quietStepUp && e instanceof ApiError && e.code === "stepup_required")) say(errorText(e), "err");
     } finally {
       if (alive) setBusy(false);
     }
@@ -135,7 +144,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
       await cancelTelegramPairCode();
       if (!alive) return;
       setCode("");
-      setNote("Pairing cancelled.");
+      say("Pairing cancelled", "info");
       await load(false);
     });
   }
@@ -145,8 +154,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
       await withStepUp(() => confirmTelegramPairing(tgUserId));
       if (!alive) return;
       setCode("");
-      setNote("Telegram account paired.");
-      props.onFlash?.("Telegram account paired");
+      say("Telegram account paired");
       await load(false);
     }, true);
   }
@@ -156,8 +164,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
       await withStepUp(() => confirmMattermostPairing(mmUserId));
       if (!alive) return;
       setCode("");
-      setNote("Mattermost-compatible account paired.");
-      props.onFlash?.("Mattermost-compatible account paired");
+      say("Mattermost-compatible account paired");
       await load(false);
     }, true);
   }
@@ -168,8 +175,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
       await unpairTelegram();
       if (!alive) return;
       setCode("");
-      setNote("Telegram account unpaired.");
-      props.onFlash?.("Telegram account unpaired");
+      say("Telegram account unpaired");
       await load(false);
     });
   }
@@ -180,8 +186,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
       await withStepUp(() => unpairMattermost());
       if (!alive) return;
       setCode("");
-      setNote("Mattermost-compatible account unpaired.");
-      props.onFlash?.("Mattermost-compatible account unpaired");
+      say("Mattermost-compatible account unpaired");
       await load(false);
     }, true);
   }
@@ -191,7 +196,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
       const n = await withStepUp(() => setTelegramNotices(on));
       if (!alive) return;
       setStatus((s) => (s ? { ...s, notices: n } : s));
-      setNote(on ? "Security messages are on." : "Security messages are off.");
+      say(on ? "Security messages are on" : "Security messages are off");
       void load(true);
     }, true);
   }
@@ -204,7 +209,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
         if (e instanceof ApiError && e.code === "rate_limited") throw new Error("too many test messages: wait a minute, then try again");
         throw e;
       }
-      if (alive) setNote("Test message sent: look at your private chat with the bot.");
+      if (alive) say("Test message sent: look at your private chat with the bot");
     });
   }
 
@@ -524,8 +529,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
             onCancel={() => setSettingUpTotp(false)}
             onDone={() => {
               setSettingUpTotp(false);
-              setNote("Authenticator app set up.");
-              props.onFlash?.("Authenticator app set up");
+              say("Authenticator app set up");
               void load(false).then(() => {
                 if (alive && !document.querySelector("[data-modal]")) body?.focus?.({ preventScroll: true });
               });

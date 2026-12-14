@@ -94,7 +94,7 @@ async function addPasskey(name) {
   await page.keyboard.type(name);
   await page.keyboard.press("Enter");
   await expect(page.locator(".passkey-add")).toHaveCount(0);
-  await expect(passkeys()).toContainText(`passkey "${name}" added`);
+  await expect(page.locator(".flash")).toContainText(`passkey "${name}" added`);
 }
 
 test("an account with an authenticator app adds a passkey from :passkeys and renames it", async () => {
@@ -275,7 +275,7 @@ test("deleting a passkey takes it off the sign-in; the session goes on", async (
   await expect(keyRows()).toHaveCount(1);
   await page.keyboard.press("Control+d");
   await topModal().getByRole("button", { name: "<Delete>" }).click();
-  await expect(passkeys()).toContainText("deleted; your other sessions have ended");
+  await expect(page.locator(".flash")).toContainText("deleted; your other sessions have ended");
   await expect(keyRows()).toHaveCount(0);
   await page.keyboard.press("Escape");
   // The replaced session still works.
@@ -328,7 +328,7 @@ test("the last second factor stays; a new device is added, then the old passkey 
   await expect(passkeys()).toContainText("This is your only second factor");
   await page.keyboard.press("d");
   await topModal().getByRole("button", { name: "<Delete>" }).click();
-  await expect(passkeys().locator(".auth-err")).toContainText("only second factor");
+  await expect(page.locator(".flash-err")).toContainText("only second factor");
   await expect(keyRows()).toHaveCount(1);
 
   // Another device.
@@ -379,13 +379,13 @@ test("passkey-only account adds an authenticator, moves it to a new device, and 
   await authGroup.getByRole("button", { name: "<Set up>" }).click();
   const secret1 = await completeTotpSetup();
   await expect(authGroup).toContainText("Set up");
-  await expect(authGroup).toContainText("Authenticator app set up");
+  await expect(page.locator(".flash")).toContainText("Authenticator app set up");
 
   // Move authenticator to a new device (rotates session and replaces secret1).
   await authGroup.getByRole("button", { name: "<Move to a new device>" }).click();
   const secret2 = await completeTotpSetup();
   expect(secret2).not.toBe(secret1);
-  await expect(authGroup).toContainText("moved to a new device");
+  await expect(page.locator(".flash")).toContainText("moved to a new device");
 
   // Sign out and verify the old device's code is refused while the new device's code signs in.
   await page.keyboard.press("Escape");
@@ -437,7 +437,7 @@ test("a viewer looks after the own account from the profile page, and the choice
   const secret = (await page.locator(".totp-setup .secret").innerText()).replace(/\s/g, "");
   secrets.add(secret);
   await page.fill("#totp-change-code", await nextTotp(secret));
-  await expect(auth).toContainText("Authenticator app set up");
+  await expect(page.locator(".flash")).toContainText("Authenticator app set up");
 
   // New recovery codes are shown once; leaving without saving them asks first.
   await page.locator("#profile-sec-recovery").getByRole("button", { name: "<Make new codes>" }).click();

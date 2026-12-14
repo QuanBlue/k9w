@@ -136,7 +136,7 @@ describe("ChangeHistory", () => {
     h.confirmProps.onConfirm();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.restoreVersion).toHaveBeenCalledWith("_/v1/configmaps/default/cm", "old", "h2");
-    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("restored ConfigMap default/cm"));
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("restored ConfigMap default/cm"), "ok");
 
     h.restoreVersion.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "ConfigMap cm changed since you looked; nothing was written, try again"));
     t.press("restore");

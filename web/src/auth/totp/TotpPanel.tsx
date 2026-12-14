@@ -5,6 +5,7 @@
 import { createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, errorText, removeTotp, renewRecoveryCodes } from "../../api";
 import { ConfirmDialog } from "../../components/Dialogs";
+import type { FlashLevel } from "../../views/env";
 import { ProfileGroup, ProfileRow } from "../../views/ProfileParts";
 import { RecoveryCodesDialog } from "../RecoveryCodesDialog";
 import { withStepUp } from "../stepup";
@@ -18,8 +19,8 @@ export interface TotpPanelProps {
   data?: () => PasskeyList | undefined;
   /** Shared load error from SecuritySection. */
   error?: () => string;
-  /** Reports a status message to the app status bar. */
-  onFlash?: (msg: string) => void;
+  /** The toast: results of actions go there. Without it they show in the block. */
+  onFlash?: (msg: string, level?: FlashLevel) => void;
   /** Called after any authenticator or recovery-code change so Passkeys, Sessions and Overview refresh. */
   onChanged?: (opts: { sessionsEnded: boolean }) => void;
   /** Reports focus on Authenticator (0) or Recovery codes (1) to parent Tab pane cycling. */
@@ -49,6 +50,13 @@ export default function TotpPanel(props: TotpPanelProps): JSX.Element {
     alive = false;
     setNewCodes(undefined);
   });
+
+  /** The one-shot result of an action: the toast, or the block's line without one. */
+  function say(block: "auth" | "rec", text: string, level: FlashLevel = "ok") {
+    if (props.onFlash) return props.onFlash(text, level);
+    if (level === "err") (block === "auth" ? setAuthErr : setRecErr)(text);
+    else (block === "auth" ? setAuthNote : setRecNote)(text);
+  }
 
   const data = () => (props.data ? props.data() : ownData());
   const loadErr = () => (props.error ? props.error() : ownErr());
@@ -94,9 +102,7 @@ export default function TotpPanel(props: TotpPanelProps): JSX.Element {
     try {
       await withStepUp(() => removeTotp(), "Remove authenticator app");
       if (!alive) return;
-      const msg = "Authenticator app removed; your other sessions have ended.";
-      setAuthNote(msg);
-      props.onFlash?.("Authenticator app removed; your other sessions have ended");
+      say("auth", "Authenticator app removed; your other sessions have ended");
       await afterChange(true);
       queueMicrotask(() => alive && authPrimaryBtn?.focus?.({ preventScroll: true }));
     } catch (e) {
@@ -104,15 +110,15 @@ export default function TotpPanel(props: TotpPanelProps): JSX.Element {
       if (e instanceof ApiError && e.code === "stepup_required") return;
       if (e instanceof ApiError && e.status === 401 && e.code === "unauthenticated") return;
       if (e instanceof ApiError && e.code === "last_factor") {
-        setAuthErr(e.message || "Cannot remove your only second factor; add a usable passkey first.");
+        say("auth", e.message || "Cannot remove your only second factor; add a usable passkey first.", "err");
         return;
       }
       if (e instanceof ApiError && e.code === "totp_not_enrolled") {
-        setAuthNote("Authenticator app is already removed.");
+        say("auth", "Authenticator app is already removed", "info");
         await afterChange(false);
         return;
       }
-      setAuthErr(errorText(e));
+      say("auth", errorText(e), "err");
     } finally {
       if (alive) setBusy(false);
     }
@@ -129,14 +135,14 @@ export default function TotpPanel(props: TotpPanelProps): JSX.Element {
       if (!alive) return;
       const codes = res.recoveryCodes ?? [];
       setNewCodes(codes);
-      setRecNote("Generated 10 new recovery codes. Previous recovery codes no longer work.");
-      props.onFlash?.("New recovery codes generated");
+      // The codes dialog says the old codes no longer work too; the toast stays a little longer as a warning.
+      say("rec", "Generated 10 new recovery codes. Previous recovery codes no longer work.", "warn");
       await afterChange(false);
     } catch (e) {
       if (!alive) return;
       if (e instanceof ApiError && e.code === "stepup_required") return;
       if (e instanceof ApiError && e.status === 401 && e.code === "unauthenticated") return;
-      setRecErr(errorText(e));
+      say("rec", errorText(e), "err");
     } finally {
       if (alive) setBusy(false);
     }
@@ -289,11 +295,7 @@ export default function TotpPanel(props: TotpPanelProps): JSX.Element {
             }}
             onDone={(replaced) => {
               setSetupMode(null);
-              const msg = replaced
-                ? "Authenticator app moved to a new device; your other sessions have ended."
-                : "Authenticator app set up.";
-              setAuthNote(msg);
-              props.onFlash?.(replaced ? "Authenticator app moved; your other sessions have ended" : "Authenticator app set up");
+              say("auth", replaced ? "Authenticator app moved to a new device; your other sessions have ended" : "Authenticator app set up");
               void afterChange(replaced);
               queueMicrotask(() => alive && authPrimaryBtn?.focus?.({ preventScroll: true }));
             }}

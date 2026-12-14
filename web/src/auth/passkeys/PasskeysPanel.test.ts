@@ -320,7 +320,7 @@ describe("PasskeysPanel", () => {
     (passInput() as any).value = "my-password";
     await addForm().props.onSubmit({ preventDefault: vi.fn() });
     await flush();
-    expect(onFlash).toHaveBeenCalledWith('passkey "Work key" added');
+    expect(onFlash).toHaveBeenCalledWith('passkey "Work key" added', "ok");
     expect(textOf(t.root)).toContain("Save your recovery codes");
     expect(textOf(t.root)).toContain("r1");
     expect(textOf(t.root)).toContain("r2");

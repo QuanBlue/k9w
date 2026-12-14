@@ -427,7 +427,7 @@ describe("AdminAI", () => {
     find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
     expect(api.deleteKey).toHaveBeenCalledWith("claude");
-    expect(m.flash).toHaveBeenCalledWith("shared key of claude deleted");
+    expect(m.flash).toHaveBeenCalledWith("shared key of claude deleted", "ok");
 
     // Load models & addAll via act().
     m.act("aiaLoad");
@@ -446,7 +446,7 @@ describe("AdminAI", () => {
     m.act("aiaSave");
     await flush();
     expect(api.put).toHaveBeenCalled();
-    expect(m.flash).toHaveBeenCalledWith("AI configuration saved: it applies now, no restart");
+    expect(m.flash).toHaveBeenCalledWith("AI configuration saved: it applies now, no restart", "ok");
 
     // Edit and discard.
     m.act("aiaAdd");
@@ -628,7 +628,7 @@ describe("AdminAI", () => {
     (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 25 });
     addBtn.props.onClick();
     await flush();
-    expect(m.flash).toHaveBeenCalledWith("new-model checked (25 ms) and added");
+    expect(m.flash).toHaveBeenCalledWith("new-model checked (25 ms) and added", "ok");
     expect(find(provCard, (n) => hasClass(n, "aia-addmrow"))).toBeUndefined();
 
     // on:mousedown and on:keydown on #aiadmin-list.

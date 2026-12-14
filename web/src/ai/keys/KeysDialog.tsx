@@ -7,6 +7,7 @@ import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { Modal } from "../../components/Dialogs";
 import { deleteUserKey, getUserKeys, putUserKey, type UserKeyProvider } from "../adminApi";
 import { aiErrorText } from "../admin/form";
+import type { FlashLevel } from "../../views/env";
 import { sendKey } from "../keyinput";
 import { anyUserKeys, keyRows, type KeyRow } from "./rows";
 import "./keys.css";
@@ -14,6 +15,8 @@ import "./keys.css";
 export interface KeysDialogProps {
   /** changed: a key was set or deleted, so the model list should be read again. */
   onClose: (changed: boolean) => void;
+  /** The toast: results of the key calls go there. Without it they show in the provider's row. */
+  onFlash?: (text: string, level?: FlashLevel) => void;
 }
 
 export default function KeysDialog(props: KeysDialogProps): JSX.Element {
@@ -26,6 +29,11 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
   let root!: HTMLDivElement;
 
   const say = (id: string, text: string, bad = false) => setMsgs((m) => ({ ...m, [id]: { text, bad } }));
+  /** The one-shot result of a key call: the toast, or the provider's row without one. */
+  function result(r: KeyRow, text: string, level: FlashLevel) {
+    if (props.onFlash) props.onFlash(`${r.label}: ${text}`, level);
+    else say(r.id, text, level === "err" || level === "warn");
+  }
 
   async function load() {
     try {
@@ -51,14 +59,14 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
     say(r.id, "");
     try {
       const out = await sendKey(input, (key) => putUserKey(r.id, key));
-      if (out.problem) return say(r.id, out.problem, true);
+      if (out.problem) return result(r, out.problem, "warn");
       changed = true;
       setEditingKeys((m) => ({ ...m, [r.id]: false }));
-      say(r.id, "key saved");
+      result(r, "key saved", "ok");
       await load();
       refocus(r.id);
     } catch (e) {
-      say(r.id, aiErrorText(e), true);
+      result(r, aiErrorText(e), "err");
     } finally {
       setBusy("");
     }
@@ -72,11 +80,11 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
       await deleteUserKey(r.id);
       changed = true;
       setEditingKeys((m) => ({ ...m, [r.id]: false }));
-      say(r.id, "key deleted");
+      result(r, "key deleted", "ok");
       await load();
       refocus(r.id);
     } catch (e) {
-      say(r.id, aiErrorText(e), true);
+      result(r, aiErrorText(e), "err");
     } finally {
       setBusy("");
     }

@@ -150,7 +150,7 @@ describe("TotpPanel and self-service factor flows", () => {
     await vi.waitFor(() => expect(onChanged).toHaveBeenCalledWith({ sessionsEnded: false }));
     expect(rotated).not.toHaveBeenCalled();
     expect(meCalls).toBe(0);
-    expect(onFlash).toHaveBeenCalledWith("Authenticator app set up");
+    expect(onFlash).toHaveBeenCalledWith("Authenticator app set up", "ok");
     // Secrets/pending dropped from DOM and never written to storage
     expect(textOf(root)).not.toContain("MFRG GZDF MZTW Q2LK");
     expect(localMap.size).toBe(0);
@@ -296,8 +296,9 @@ describe("TotpPanel and self-service factor flows", () => {
     );
 
     const onChanged = vi.fn();
+    const onFlash = vi.fn();
     const root = createNode("root");
-    const dispose = render(() => createComponent(TotpPanel as any, { onChanged }) as any, root);
+    const dispose = render(() => createComponent(TotpPanel as any, { onChanged, onFlash }) as any, root);
     await flush();
 
     expect(textOf(root)).toContain("2 of 10 left");
@@ -316,6 +317,8 @@ describe("TotpPanel and self-service factor flows", () => {
     expect(onChanged).toHaveBeenCalledWith({ sessionsEnded: false });
     expect(textOf(root)).toContain("AAAA-1111");
     expect(textOf(root)).toContain("BBBB-2222");
+    // The codes dialog shows; the toast warns that the old codes no longer work.
+    expect(onFlash).toHaveBeenCalledWith("Generated 10 new recovery codes. Previous recovery codes no longer work.", "warn");
 
     // Trying to close via backdrop before checking "saved" asks for confirmation (does not lose codes silently)
     const backdrops = () => findAll(root, "div").filter((d) => String(d.props.class).includes("menu-backdrop"));

@@ -105,7 +105,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   let listEl: HTMLDivElement | undefined;
   const flags: AlertsPanelFlags = { alive: true, tokenTestSeq: {}, mmTestSeq: {}, storedTokenTested: false };
 
-  const flash = (msg: string, level: "info" | "warn" | "err" = "info") => props.onFlash?.(msg, level);
+  const flash = (msg: string, level: "info" | "ok" | "warn" | "err" = "info") => props.onFlash?.(msg, level);
   const focusList = () => queueMicrotask(() => listEl?.focus({ preventScroll: true }));
 
   async function load(background = false, keepErr = false) {
@@ -618,7 +618,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       await sendClusterAlertTest(props.cluster.id, channelId);
       await load(false);
       props.onChanged?.();
-      flash(`test message sent for ${props.cluster.id}`);
+      flash(`test message sent for ${props.cluster.id}`, "ok");
     } catch (e) {
       const msg = errorText(e);
       setErr(msg);

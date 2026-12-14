@@ -252,7 +252,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     close();
     try {
       await withStepUp(() => applyRightSize(r, applyBody(list)));
-      env.flash(`applied the suggested resources to ${r.kind} ${r.namespace}/${r.name}`);
+      env.flash(`applied the suggested resources to ${r.kind} ${r.namespace}/${r.name}`, "ok");
     } catch (e) {
       env.flash(writeErrorText("applying the suggestion", e), "err");
     }

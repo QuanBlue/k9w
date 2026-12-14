@@ -92,6 +92,8 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       keep.dispose = dispose;
       return (keep.store = createAiAdminStore());
     });
+  // The results of the key and secret calls go to the toast.
+  st.flashTo((text, level) => env.flash(text, level));
   const ownSettings = !props.settingsStore;
   const sst: SettingsStore = props.settingsStore ?? createSettingsStore(env);
   let list: HTMLDivElement | undefined;
@@ -362,7 +364,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       }
     }
     if (wasDirty && savedKeys === 0) {
-      env.flash("AI configuration saved: it applies now, no restart");
+      env.flash("AI configuration saved: it applies now, no restart", "ok");
     }
     after?.();
     return true;
@@ -537,7 +539,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   async function submitKey(p: number, input: HTMLInputElement): Promise<boolean> {
     const id = st.form().providers[p]?.id.trim() ?? "";
     const ok = await st.setKey(id, input);
-    if (ok) env.flash(`key of ${id} saved: it is never shown again`);
+    if (ok) env.flash(`key of ${id} saved: it is never shown again`, "ok");
     return ok;
   }
 
@@ -570,7 +572,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       }
     } else if (await st.deleteKey(a.id)) {
       for (const kc of keyControls.values()) kc.cancel();
-      env.flash(`shared key of ${a.id} deleted`);
+      env.flash(`shared key of ${a.id} deleted`, "ok");
     }
     focusList();
   }
@@ -931,7 +933,6 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
             <Index each={st.form().providers}>
               {(p, i) => {
                 const rid = `aia-row-p${i}`;
-                const note = () => st.keyNote()[p().id.trim()] ?? "";
                 const savedProvObj = () => (v()?.config.providers ?? []).find((x) => x.id === p().id.trim());
                 const savedProv = () => !!savedProvObj();
                 const hasConfiguredKey = () => savedProv() && (keyOf(p().id) === "web" || keyOf(p().id) === "file") && !endpointChanged(p(), savedProvObj());
@@ -1110,7 +1111,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                     st.edit((f) => appendModel(f, i, d));
                     setDraft(emptyModel());
                     setAddingModelOpen(false);
-                    env.flash(`${d.id.trim()} checked (${r.latencyMs} ms) and added`);
+                    env.flash(`${d.id.trim()} checked (${r.latencyMs} ms) and added`, "ok");
                     focusList();
                   } catch (e) {
                     setAddErr(aiErrorText(e));
@@ -1345,12 +1346,6 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         <span class="aia-dim">
                           {" "}
                           · {nUser()} personal {nUser() === 1 ? "key" : "keys"}
-                        </span>
-                      </Show>
-                      <Show when={note()}>
-                        <span class="aia-keynote" role="status">
-                          {" "}
-                          {note()}
                         </span>
                       </Show>
                     </div>

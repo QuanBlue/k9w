@@ -177,7 +177,8 @@ async function setSharedKey(s, id, key) {
     await expect(card.locator(".aia-key-set")).toBeEnabled();
   }
   await card.locator(".aia-key-set").click();
-  await settle(s, card.locator(".aia-keynote", { hasText: "key saved" }));
+  // The result is a toast (the flash box in the status line), not a line in the card.
+  await settle(s, s.page.locator(".flash-ok", { hasText: `key of ${id} saved` }));
   await expect(card.locator(".aia-key-masked")).toBeVisible();
   await expect(card.locator(".aia-key-input")).toHaveCount(0);
 }
@@ -358,7 +359,7 @@ test("c: personal keys: an editor sets one in :aikeys and the model says own key
   await expect(row.locator(".aikeys-masked")).toBeVisible();
   await expect(row.locator(".aikeys-edit")).toBeVisible();
   await expect(row.locator(".aikeys-input")).toHaveCount(0);
-  await expect(row.locator(".aikeys-msg")).toHaveText("key saved");
+  await expect(p1.locator(".flash-ok")).toContainText("key saved");
   await xshot(p1, "ai-keys-dialog");
   await noLeak(ed1, [UKEY]);
   await p1.keyboard.press("Escape");
@@ -922,12 +923,13 @@ test("m: metrics: the AI page points to the metrics source of the cluster, which
   // Test: asks the Prometheus for its version with what is typed.
   await url.fill(prom.url);
   await run.click();
-  await expect(ce.locator('.cl-hint[role="status"]')).toContainText("2.54.1");
+  // The result is a toast (the flash box in the status line), not a line in the form.
+  await expect(page.locator(".flash")).toContainText("2.54.1");
   expect((await prom.requests()).map((r) => r.path)).toContain("/api/v1/status/buildinfo");
   // A cloud metadata address is always refused, and the refusal says so.
   await url.fill("http://169.254.169.254");
   await run.click();
-  await expect(ce.locator('.cl-err[role="alert"]')).toContainText("network policy");
+  await expect(page.locator(".flash-err")).toContainText("network policy");
   // The warning of the form, and the secret of a source with a sign-in.
   await page.locator("#ms-insecure").check();
   await expect(ce.locator('.cl-warn[role="alert"]')).toBeVisible();

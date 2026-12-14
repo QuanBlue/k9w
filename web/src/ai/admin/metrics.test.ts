@@ -142,37 +142,40 @@ describe("the store: the secret and the test", () => {
       checkMetrics: async (r) => (calls.push("checkMetrics"), reqs.push(r), { ok: true, ms: 12, version: "2.54.1" }),
       ...over,
     };
-    return { calls, secrets, reqs, st: createRoot(() => createAiAdminStore(api)) };
+    const st = createRoot(() => createAiAdminStore(api));
+    const flash = vi.fn();
+    st.flashTo(flash);
+    return { calls, secrets, reqs, st, flash };
   }
 
   it("sends the secret once, clears the field, and keeps it nowhere", async () => {
-    const { st, calls, secrets } = setup(view(prom({ authType: "bearer" }), "none"));
+    const { st, calls, secrets, flash } = setup(view(prom({ authType: "bearer" }), "none"));
     await st.reload();
     const field = { value: "  s3cr3t-token  " };
     expect(await st.setMetricsSecret(field)).toBe(true);
     expect(secrets).toEqual(["s3cr3t-token"]);
     expect(field.value).toBe("");
-    expect(st.metricsNote()).toBe("secret saved");
+    expect(flash).toHaveBeenLastCalledWith("Prometheus secret saved: it is never shown again", "ok");
     expect(calls).toContain("get"); // the state is read again
-    expect(JSON.stringify([st.view(), st.form(), st.metricsNote()])).not.toContain("s3cr3t");
+    expect(JSON.stringify([st.view(), st.form(), flash.mock.calls])).not.toContain("s3cr3t");
   });
 
   it("refuses an empty or odd secret without a request, and a secret for a Prometheus that is not saved with authentication", async () => {
-    const { st, secrets } = setup(view(prom({ authType: "bearer" })));
+    const { st, secrets, flash } = setup(view(prom({ authType: "bearer" })));
     await st.reload();
     expect(await st.setMetricsSecret({ value: "  " })).toBe(false);
-    expect(st.metricsNote()).toBe("enter the key");
+    expect(flash).toHaveBeenLastCalledWith("Prometheus secret: enter the key", "warn");
     expect(await st.setMetricsSecret({ value: "bad\u0001secret" })).toBe(false);
     expect(secrets).toEqual([]);
     const none = setup(view(prom({ authType: "none" })));
     await none.st.reload();
     expect(await none.st.setMetricsSecret({ value: "abc" })).toBe(false);
-    expect(none.st.metricsNote()).toMatch(/save the configuration first/);
+    expect(none.flash).toHaveBeenLastCalledWith(expect.stringMatching(/save the configuration first/), "warn");
     expect(none.secrets).toEqual([]);
   });
 
   it("says what the server refused", async () => {
-    const { st } = setup(view(prom({ authType: "bearer" })), {
+    const { st, flash } = setup(view(prom({ authType: "bearer" })), {
       setMetricsSecret: async () => {
         throw new ApiError(403, "admin_required", "x");
       },
@@ -180,16 +183,16 @@ describe("the store: the secret and the test", () => {
     await st.reload();
     const field = { value: "tok" };
     expect(await st.setMetricsSecret(field)).toBe(false);
-    expect(st.metricsNote()).toMatch(/k9w:super-admin/);
+    expect(flash).toHaveBeenLastCalledWith(expect.stringMatching(/^Prometheus secret not saved: .*k9w:super-admin/), "err");
     expect(field.value).toBe("");
   });
 
   it("deletes the secret", async () => {
-    const { st, calls } = setup(view(prom({ authType: "bearer" }), "web"));
+    const { st, calls, flash } = setup(view(prom({ authType: "bearer" }), "web"));
     await st.reload();
     expect(await st.deleteMetricsSecret()).toBe(true);
     expect(calls).toContain("deleteMetricsSecret");
-    expect(st.metricsNote()).toBe("secret deleted");
+    expect(flash).toHaveBeenLastCalledWith("Prometheus secret deleted", "ok");
   });
 
   it("tests the Prometheus as typed; a typed secret goes in that one request and the field is not kept", async () => {

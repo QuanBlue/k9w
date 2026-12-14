@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MetricsStored, MetricsTest, MetricsView } from "./api";
-import { emptyMetricsForm, isInClusterSvcUrl, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestSummary } from "./metrics";
+import { emptyMetricsForm, isInClusterSvcUrl, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestLevel, metricsTestSummary } from "./metrics";
 
 const stored: MetricsStored = { url: "http://prom:9090", authType: "bearer", insecureSkipTLSVerify: false, secret: "set" };
 
@@ -113,6 +113,10 @@ describe("metrics source form", () => {
     expect(metricsTestSummary({ ...t, version: undefined })).toContain("ok in 12 ms");
     expect(metricsTestSummary({ ...t, ok: false, error: "401" })).toBe("failed: 401");
     expect(metricsTestSummary({ ...t, ok: false })).toBe("failed: no answer");
+    // The toast level: something missing is a warning, a failure an error.
+    expect(metricsTestLevel(t)).toBe("warn");
+    expect(metricsTestLevel({ ...t, has: { ...t.has, nodeExporter: true } })).toBe("ok");
+    expect(metricsTestLevel({ ...t, ok: false })).toBe("err");
 
     const v = (o: Partial<MetricsView>): MetricsView => ({ cluster: "default", source: "none", writable: true, ...o });
     expect(metricsSourceText(undefined)).toBe("");

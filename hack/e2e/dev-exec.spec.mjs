@@ -129,10 +129,10 @@ test("command prompt autocompletes kinds and namespaces", async () => {
   await openPods();
   await page.keyboard.press(":");
   await page.keyboard.type("dep");
-  await expect(page.locator(".ghost-rest")).toHaveText("loyments");
+  await expect(page.locator(".ghost-rest")).toHaveText("loyment");
   await shot(page, "prompt");
   await page.keyboard.press("Tab");
-  await expect(page.locator(".prompt input")).toHaveValue("deployments");
+  await expect(page.locator(".prompt input")).toHaveValue("deployment");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/deployments$`));
   await page.keyboard.press(":");
@@ -698,7 +698,7 @@ test("prompts: Esc closes; clicking away closes the command bar and keeps a filt
   await openPods();
   await page.keyboard.press(":");
   await page.keyboard.type("dep");
-  await expect(page.locator(".ghost-rest")).toHaveText("loyments");
+  await expect(page.locator(".ghost-rest")).toHaveText("loyment");
   await page.keyboard.press("Escape");
   await expect(page.locator(".prompt")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));

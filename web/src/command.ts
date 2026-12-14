@@ -225,11 +225,18 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   const sp = body.indexOf(" ");
   if (sp < 0) {
     const p = body.toLowerCase();
-    // Full names (resource plurals and commands) before short aliases, and among each the
-    // shortest that fits first: "clu" -> cluster, not clusterrolebindings.
+    // Full names (resources and commands) before short aliases, and among each the shortest
+    // that fits first: "clu" -> cluster, not clusterrolebindings. A resource is offered by its
+    // kind, as k9s names it (ingress, ingressclass), when that name leads to it; the plural
+    // stays accepted.
     const short = (a: string, b: string) => a.length - b.length || (a < b ? -1 : 1);
     const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : []), ...(opts.rightSizing ? RIGHTSIZING_WORDS : [])];
-    const full = [...reg.list.map((r) => r.urlName), "ns", ...BUILTINS, ...features].sort(short);
+    const kindName = (r: Registry["list"][number]) => {
+      const k = r.kind.toLowerCase();
+      const hit = reg.resolve(k);
+      return hit && "ok" in hit && hit.ok === r ? k : r.urlName;
+    };
+    const full = [...reg.list.map(kindName), "ns", ...BUILTINS, ...features].sort(short);
     const all = [...new Set([...full, ...reg.names().sort(short)])];
     return all.filter((c) => c.startsWith(p) && c !== p).map((c) => lead + c);
   }

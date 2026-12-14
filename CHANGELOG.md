@@ -11,6 +11,7 @@ change flags, chart values or the API.
 
 - **Per-cluster alerts:** workload unavailability, failed Jobs, missed CronJob starts, image pull failures, Pending pods, node pressure, autoscalers at maximum and Pending volume claims. Missed CronJobs and autoscalers at maximum are off by default.
 - **Mute individual alerts:** silence an object for an hour, a day, or until it resolves from Telegram, a Mattermost-compatible alert thread, or Admin > Alerts. Admins can review and remove mutes per cluster.
+- **Assistant answers edited questions:** edit a Telegram message or Mattermost-compatible post within 15 minutes and the assistant updates its answer in the same chat.
 
 ## [0.9.0] - 2026-12-14
 

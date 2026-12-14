@@ -479,6 +479,15 @@ func (s *Service) onPrivateMessage(ctx context.Context, c *client, tokHash strin
 	text := strings.TrimSpace(m.Text)
 	cmd, rest, isCmd := command(text, self.name)
 	otp, isOTP := otpOf(text)
+	if m.edited && (isOTP || strings.HasPrefix(text, "/")) {
+		return
+	}
+	if ok, first := s.direct.allow(m.From.ID, s.now()); !ok {
+		if first {
+			s.reply(ctx, c, m.Chat.ID, m.MessageID, formatRateLimited(fmt.Sprintf("You may send %d messages a minute. Try again shortly.", directPerMinute)))
+		}
+		return
+	}
 	switch {
 	case isCmd && cmd == "/pair":
 		s.onPrivatePair(ctx, c, tokHash, m, rest)
@@ -866,6 +875,6 @@ func (s *Service) onPrivateQuestion(ctx context.Context, c *client, tokHash stri
 	}
 	s.enqueue(ctx, s.tgMessenger(c), ask{
 		cluster: target, chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID), conv: conv, text: question,
-		user: *m.From, botName: self.name, botHash: tokHash, private: true, username: acct.Username,
+		user: *m.From, botName: self.name, botHash: tokHash, private: true, username: acct.Username, source: m.questionSource(tokHash),
 	})
 }

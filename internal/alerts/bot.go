@@ -55,6 +55,7 @@ type ask struct {
 	private    bool
 	username   string
 	msg        messenger
+	source     *questionSource
 }
 
 func (q ask) isMM() bool { return q.channel == ChannelMattermost }
@@ -185,6 +186,10 @@ func (s *Service) pollOnce(ctx context.Context, c *client, tokHash string, self 
 		switch {
 		case u.Message != nil:
 			s.onMessage(ctx, c, tokHash, self, u.Message, clusterIDs)
+		case u.EditedMessage != nil:
+			m := *u.EditedMessage
+			m.edited = true
+			s.onMessage(ctx, c, tokHash, self, &m, clusterIDs)
 		case u.Callback != nil:
 			s.onCallback(ctx, c, tokHash, self, u.Callback, clusterIDs)
 		}
@@ -335,6 +340,12 @@ func alertCluster(text string) string {
 }
 
 func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, clusterIDs []string) {
+	if m.edited {
+		private, ok := s.editedQuestion(m.questionSource(tokHash))
+		if !ok || private != (m.Chat.Type == "private") || m.MigrateToChatID != 0 {
+			return
+		}
+	}
 	snap, err := s.loadSnap(ctx)
 	if err != nil {
 		s.log.Warn("alerts: cannot read the linked groups", "err", err)
@@ -414,12 +425,6 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		if m.From.IsBot || m.Chat.ID != m.From.ID {
 			return
 		}
-		if ok, first := s.direct.allow(m.From.ID, s.now()); !ok {
-			if first {
-				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatRateLimited(fmt.Sprintf("You may send %d messages a minute. Try again shortly.", directPerMinute)))
-			}
-			return
-		}
 		s.onPrivateMessage(ctx, c, tokHash, self, m, clusterIDs)
 		return
 	}
@@ -427,6 +432,10 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		return
 	}
 	cmd, rest, isCmd := command(strings.TrimSpace(m.Text), self.name)
+	if m.edited && strings.HasPrefix(strings.TrimSpace(m.Text), "/") &&
+		(!isCmd || rest == "" || (cmd != "/ask" && cmd != "/new" && cmd != "/reset")) {
+		return
+	}
 	if isCmd && cmd == "/pair" {
 		// Never accept /pair in a group: the code was shown to everyone there.
 		s.onGroupPair(ctx, c, self, m, rest, len(linkedClusters) > 0)
@@ -464,19 +473,17 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		}
 	}
 	if len(linkedClusters) == 0 {
-		s.notLinked(ctx, tokHash, c, m.Chat.ID)
+		if !m.edited {
+			s.notLinked(ctx, tokHash, c, m.Chat.ID)
+		}
 		return
 	}
 
 	toBot := m.ReplyTo != nil && m.ReplyTo.From != nil && m.ReplyTo.From.ID == self.id
 	// A reply to "Your question?" is a plain question: no thread, and the prompt is no context.
-	if toBot && isAskPrompt(m.ReplyTo.Text) {
+	toPrompt := toBot && isAskPrompt(m.ReplyTo.Text)
+	if toPrompt {
 		toBot = false
-		if !isCmd {
-			if _, mentioned := mention(m.Text, self.name); !mentioned {
-				m.Text = "@" + self.name + " " + m.Text
-			}
-		}
 	}
 	var text string
 	switch {
@@ -501,16 +508,23 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			}
 		}
 		chID := matchedChannelIDs[target]
-		if err := mutate(ctx, s.o.Backend, clusterKey(target, keyRuntime), func(rt *runtime) error {
-			return s.clearChannelActiveConv(rt, ChannelTelegram, chID)
-		}); err != nil {
-			s.log.Warn("alerts: cannot reset the conversation", "cluster", target, "err", err)
+		if !m.edited {
+			if err := mutate(ctx, s.o.Backend, clusterKey(target, keyRuntime), func(rt *runtime) error {
+				return s.clearChannelActiveConv(rt, ChannelTelegram, chID)
+			}); err != nil {
+				s.log.Warn("alerts: cannot reset the conversation", "cluster", target, "err", err)
+			}
 		}
 		if question == "" {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 <b>Started a new conversation</b>\nCluster: <code>"+escape(target)+"</code>\nYour next question starts fresh.")
+			if !m.edited {
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 <b>Started a new conversation</b>\nCluster: <code>"+escape(target)+"</code>\nYour next question starts fresh.")
+			}
 			return
 		}
-		s.enqueue(ctx, s.tgMessenger(c), ask{cluster: target, channelID: chID, chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID), text: question, user: *m.From, botName: self.name, botHash: tokHash})
+		if _, isOTP := otpOf(question); m.edited && isOTP {
+			return
+		}
+		s.enqueue(ctx, s.tgMessenger(c), ask{cluster: target, channelID: chID, chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID), text: question, user: *m.From, botName: self.name, botHash: tokHash, source: m.questionSource(tokHash)})
 		return
 	case isCmd && cmd == "/secret":
 		if ok, first := s.direct.allow(m.From.ID, s.now()); !ok {
@@ -528,18 +542,22 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		return
 	default:
 		t, mentioned := mention(m.Text, self.name)
-		if !mentioned && !toBot {
+		if !mentioned && !toBot && !toPrompt && !m.edited {
 			return
 		}
 		text = t
 		if strings.TrimSpace(text) == "" {
-			s.sendHelp(ctx, c, self, m, linkedClusters)
+			if !m.edited {
+				s.sendHelp(ctx, c, self, m, linkedClusters)
+			}
 			return
 		}
 	}
 	if _, isOTP := otpOf(strings.TrimSpace(text)); isOTP {
 		// A sign-in code meant for the private chat: it never reaches the assistant.
-		s.onGroupCode(ctx, c, self, m)
+		if !m.edited {
+			s.onGroupCode(ctx, c, self, m)
+		}
 		return
 	}
 	target := linkedClusters[0]
@@ -572,7 +590,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			conv = activeConvFor(rt, matchedChannelIDs[target], rt.ActiveConv, rt.ActiveAt, s.now())
 		}
 	}
-	s.enqueue(ctx, s.tgMessenger(c), ask{cluster: target, channelID: matchedChannelIDs[target], chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID), conv: conv, text: text, data: data, user: *m.From, botName: self.name, botHash: tokHash})
+	s.enqueue(ctx, s.tgMessenger(c), ask{cluster: target, channelID: matchedChannelIDs[target], chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID), conv: conv, text: text, data: data, user: *m.From, botName: self.name, botHash: tokHash, source: m.questionSource(tokHash)})
 }
 
 func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, self botSelf, cb *tgCallback, clusterIDs []string) {
@@ -801,9 +819,7 @@ func (s *Service) enqueue(ctx context.Context, m messenger, q ask) {
 		}
 		return
 	}
-	select {
-	case s.asks <- q:
-	default:
+	if !s.queueAsk(q) {
 		s.record(q, audit.Denied, nil, "busy")
 		s.replyMsg(ctx, m, q.chat, q.replyTo, busyHTML)
 	}
@@ -830,6 +846,10 @@ func (s *Service) drainAsks() {
 	for {
 		select {
 		case q := <-s.asks:
+			if !s.currentQuestion(q.source) {
+				continue
+			}
+			s.finishQuestion(q.source)
 			s.log.Warn("alerts: queued question interrupted by shutdown or leader handoff", "cluster", q.cluster)
 			s.record(q, audit.Failure, nil, "interrupted")
 			m := q.msg
@@ -864,19 +884,29 @@ func (s *Service) sendChunkWithFallback(ctx context.Context, m messenger, chat, 
 // deliverError replaces placeholderID (if any) or sends a new message with
 // html; if that fails, it falls back to plain text, then to a minimal error note.
 func (s *Service) deliverError(ctx context.Context, m messenger, q ask, placeholderID, html string) bool {
+	if q.source.isEdit() {
+		html = editedAnswerMarker + html
+	}
 	body := m.FromHTML(html)
 	if placeholderID != "" {
 		if err := m.Edit(ctx, q.chat, placeholderID, body, nil); err == nil {
+			q.rememberAnswer(ctx, m, []string{placeholderID})
 			return true
 		}
 		if m.Kind() != ChannelMattermost {
 			if err := m.EditRaw(ctx, q.chat, placeholderID, clipUnits(plain(html), maxMessage), false); err == nil {
+				q.rememberAnswer(ctx, m, []string{placeholderID})
 				return true
 			}
 		}
-		m.Delete(ctx, q.chat, placeholderID)
 	}
-	if _, err := s.sendChunkWithFallback(ctx, m, q.chat, body, q.replyTo, nil); err == nil {
+	if id, err := s.sendChunkWithFallback(ctx, m, q.chat, body, q.replyTo, nil); err == nil {
+		if placeholderID != "" {
+			m.Delete(ctx, q.chat, placeholderID)
+		}
+		if q.source != nil && q.source.answering {
+			q.rememberAnswer(ctx, m, []string{id})
+		}
 		return true
 	}
 	if m.Kind() != ChannelMattermost {
@@ -913,8 +943,17 @@ func (s *Service) deliverChunks(ctx context.Context, m messenger, q ask, placeho
 		return nil, false
 	}
 
-	replyTo := q.replyTo
-	for i, chunk := range chunks {
+	replyTo, start := q.replyTo, 0
+	if q.source.isEdit() && placeholderID != "" && len(chunks) > 1 {
+		if err := m.Edit(ctx, q.chat, placeholderID, chunks[0], nil); err == nil {
+			sent, start = append(sent, placeholderID), 1
+			if m.Kind() != ChannelMattermost {
+				replyTo = ""
+			}
+		}
+	}
+	for i := start; i < len(chunks); i++ {
+		chunk := chunks[i]
 		var btns []button
 		if i == len(chunks)-1 {
 			btns = buttons
@@ -931,7 +970,7 @@ func (s *Service) deliverChunks(ctx context.Context, m messenger, q ask, placeho
 		}
 	}
 	if len(sent) > 0 {
-		if placeholderID != "" {
+		if placeholderID != "" && placeholderID != sent[0] {
 			m.Delete(ctx, q.chat, placeholderID)
 		}
 		return sent, true
@@ -1018,7 +1057,7 @@ func (s *Service) resolveAskMessengerFromData(data map[string][]byte, q ask) (me
 		return nil, ErrNotLinked
 	}
 	for _, ch := range chs {
-		if ch.rec.Type != ChannelTelegram || !ch.isEnabledForDelivery(st) || ch.tokErr != nil || ch.tok == "" {
+		if !ch.receives() || !ch.isEnabledForDelivery(st) || ch.tokErr != nil || ch.tok == "" {
 			continue
 		}
 		if q.channelID != "" && ch.rec.ID != q.channelID {
@@ -1052,6 +1091,10 @@ func (s *Service) resolveAskMessenger(ctx context.Context, q ask) (messenger, er
 }
 
 func (s *Service) answerOne(ctx context.Context, q ask) {
+	if !s.currentQuestion(q.source) {
+		return
+	}
+	defer s.finishQuestion(q.source)
 	var (
 		m             messenger
 		placeholderID string
@@ -1073,7 +1116,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 				typing.Wait()
 			}
 			s.record(q, audit.Failure, nil, "panic")
-			if m != nil {
+			if m != nil && s.currentQuestion(q.source) {
 				sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(ctx), finalSendTimeout)
 				defer sendCancel()
 				s.deliverError(sendCtx, m, q, placeholderID, formatAskError("Something went wrong inside the assistant. Try again.", footer))
@@ -1223,7 +1266,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		if terr == nil {
 			if chs, cerr := s.channelsFromData(snap.Data, q.cluster); cerr == nil {
 				for _, ch := range chs {
-					if ch.rec.Type == ChannelTelegram && ch.isEnabledForDelivery(st) && ch.tokErr == nil && ch.tok != "" && tokenHash(ch.tok) == q.botHash {
+					if ch.receives() && ch.isEnabledForDelivery(st) && ch.tokErr == nil && ch.tok != "" && tokenHash(ch.tok) == q.botHash {
 						botMatched = true
 						break
 					}
@@ -1311,12 +1354,29 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	actx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// Send one placeholder right away and edit it in place as tool steps run.
-	if pid, perr := m.Send(actx, q.chat, m.FromHTML(thinkingHTML), q.replyTo, nil); perr == nil {
-		placeholderID = pid
-		prog = newProgressTracker(actx, m, q.chat, placeholderID, m.EditInterval(), s.log)
-	} else if actx.Err() == nil {
-		s.log.Warn("alerts: cannot send thinking placeholder", "cluster", q.cluster, "err", perr)
+	// Keep a previous answer visible while its replacement is being prepared.
+	// A new question shows progress in its placeholder as tool steps run.
+	placeholderID = q.previousAnswer()
+	if placeholderID == "" {
+		body := thinkingHTML
+		if q.source.isEdit() {
+			body = editedAnswerMarker + body
+		}
+		if pid, perr := m.Send(actx, q.chat, m.FromHTML(body), q.replyTo, nil); perr == nil {
+			placeholderID = pid
+			q.rememberAnswer(actx, m, []string{pid})
+			if !q.source.isEdit() {
+				prog = newProgressTracker(actx, m, q.chat, placeholderID, m.EditInterval(), s.log)
+			}
+		} else if actx.Err() == nil {
+			s.log.Warn("alerts: cannot send thinking placeholder", "cluster", q.cluster, "err", perr)
+		}
+	}
+	if !s.startQuestion(q.source, cancel) {
+		if prog != nil {
+			prog.stop()
+		}
+		return
 	}
 
 	typing.Add(1)
@@ -1372,6 +1432,9 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	stopTyping()
 	typing.Wait()
 	stopTyping = nil
+	if !s.currentQuestion(q.source) {
+		return
+	}
 
 	sendCtx, sendCancel := context.WithTimeout(context.WithoutCancel(ctx), finalSendTimeout)
 	defer sendCancel()
@@ -1426,6 +1489,9 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 			chunks = []string{m.FromHTML(formatAskError("The assistant returned an empty response. Try again.", ""))}
 		}
 	}
+	if q.source.isEdit() {
+		chunks[0] = editedAnswerMarker + chunks[0]
+	}
 	chunks[len(chunks)-1] = m.AppendTail(chunks[len(chunks)-1], "\n\n"+footer)
 
 	var secretBtn *button
@@ -1463,6 +1529,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		s.record(q, audit.Failure, a.Tools, "send_failed")
 		return
 	}
+	q.rememberAnswer(sendCtx, m, sent)
 	if emptyErr {
 		s.record(q, audit.Failure, a.Tools, "empty_answer")
 	} else {

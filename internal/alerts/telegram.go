@@ -149,11 +149,13 @@ type tgChat struct {
 
 type tgMessage struct {
 	MessageID       int64      `json:"message_id"`
+	Date            int64      `json:"date"`
 	From            *tgUser    `json:"from"`
 	Chat            tgChat     `json:"chat"`
 	Text            string     `json:"text"`
 	ReplyTo         *tgMessage `json:"reply_to_message"`
 	MigrateToChatID int64      `json:"migrate_to_chat_id"`
+	edited          bool
 }
 
 type tgCallback struct {
@@ -164,9 +166,10 @@ type tgCallback struct {
 }
 
 type tgUpdate struct {
-	UpdateID int64       `json:"update_id"`
-	Message  *tgMessage  `json:"message"`
-	Callback *tgCallback `json:"callback_query"`
+	UpdateID      int64       `json:"update_id"`
+	Message       *tgMessage  `json:"message"`
+	EditedMessage *tgMessage  `json:"edited_message"`
+	Callback      *tgCallback `json:"callback_query"`
 }
 
 type button struct {
@@ -231,7 +234,7 @@ func (c *client) getUpdates(ctx context.Context, offset int64, wait time.Duratio
 	defer cancel()
 	var out []tgUpdate
 	err := c.call(ctx, "getUpdates", map[string]any{
-		"offset": offset, "timeout": int(wait / time.Second), "allowed_updates": []string{"message", "callback_query"},
+		"offset": offset, "timeout": int(wait / time.Second), "allowed_updates": []string{"message", "edited_message", "callback_query"},
 	}, &out)
 	return out, err
 }

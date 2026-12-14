@@ -198,6 +198,7 @@ func (s *Service) check(ctx context.Context, cluster string, st Settings) {
 // reconcile applies one check to the open alerts.
 func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed map[string]string) {
 	now := s.now()
+	rt.pruneMutes(now)
 	if rt.Open == nil {
 		rt.Open = map[string]*Open{}
 	}
@@ -252,12 +253,21 @@ func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed ma
 		if o.Kind == KindSecurity {
 			continue
 		}
+		m, muted := rt.Mutes[k]
 		switch {
 		case !st.Rules[o.Kind].Enabled || !st.Rules[o.Kind].matches(o.Namespace):
-			delete(rt.Open, k) // the admin stopped asking: not a resolution
+			// Keep tracking a mute until the rule can confirm resolution.
+			if !muted || !m.Until.IsZero() {
+				delete(rt.Open, k)
+			}
 		case seen[k] || failed[o.Kind] != "":
 		case now.Sub(o.LastSeen) < s.o.ResolveAfter:
 			// A looping container is briefly well between two starts.
+		case muted:
+			delete(rt.Open, k)
+			if m.Until.IsZero() {
+				delete(rt.Mutes, k)
+			}
 		case o.Sent.IsZero():
 			delete(rt.Open, k) // gone before anyone was told
 		default:
@@ -397,9 +407,12 @@ func (s *Service) dueForTargets(cluster string, rt *runtime, st Settings, target
 		}
 	}
 	for k, o := range rt.Open {
+		if rt.Mutes[k].active(now) {
+			continue
+		}
 		// A rule switched off says nothing more, not even before the next check
 		// removes its open alerts.
-		if o.Kind != KindSecurity && !st.Rules[o.Kind].Enabled {
+		if o.Kind != KindSecurity && (!st.Rules[o.Kind].Enabled || !st.Rules[o.Kind].matches(o.Namespace)) {
 			continue
 		}
 		for _, tid := range targetIDs {
@@ -688,6 +701,9 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 	err = mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
 		due = nil
 		changed := s.takeInbox(rt, st)
+		if rt.pruneMutes(s.now()) {
+			changed = true
+		}
 		if len(targets) == 0 {
 			if !changed {
 				return errKeep
@@ -723,17 +739,27 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 	timeout := s.sendTimeout()
 	deadTargets := map[string]bool{}
 	for _, m := range due {
+		// A chat or web action may have muted an object since this batch was planned.
+		current, err := read[runtime](ctx, s.o.Backend, rk)
+		if err != nil {
+			s.log.Warn("alerts: cannot recheck pending delivery", "cluster", cluster, "err", err)
+			return
+		}
+		now := s.now()
 		type chAttempt struct {
-			tgt    deliveryTarget
-			tKeys  []string
-			msg    message
-			postID string
-			err    error
+			tgt      deliveryTarget
+			tKeys    []string
+			msg      message
+			postID   string
+			muteKeys []string
+			err      error
 		}
 		var active []chAttempt
 		var skipped []deliveryTarget
 		for _, tgt := range targets {
-			tKeys := m.byTarget[tgt.id]
+			tKeys := slices.DeleteFunc(slices.Clone(m.byTarget[tgt.id]), func(key string) bool {
+				return current.Open[key] == nil || current.Mutes[key].active(now)
+			})
 			if len(tKeys) == 0 {
 				continue
 			}
@@ -790,6 +816,10 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 				}
 				if u := s.pageFor(cluster, alertPath(att.msg.kind, att.msg.items)); u != "" {
 					buttons = append(buttons, button{Text: "Open in k9w", URL: u})
+				}
+				if !att.tgt.sendOnly && att.msg.state != "resolved" {
+					att.muteKeys = att.msg.keys
+					buttons = append(buttons, muteButtons(att.msg.id, att.msg.kind)...)
 				}
 				sctx, cancel := context.WithTimeout(ctx, timeout)
 				defer cancel()
@@ -857,7 +887,12 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 					}
 					continue
 				}
-				s.logDelivery(rt, att.msg.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "sent", ""))
+				d := att.msg.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "sent", "")
+				d.MuteKeys = att.muteKeys
+				if len(d.MuteKeys) > 0 && att.tgt.m.Kind() == ChannelTelegram {
+					d.TelegramChat, d.TelegramMessage = att.tgt.chatID, att.postID
+				}
+				s.logDelivery(rt, d)
 				mutated = true
 				if att.tgt.m.Kind() == ChannelMattermost && att.postID != "" {
 					items := att.msg.lines
@@ -931,6 +966,9 @@ func (s *Service) takeInbox(rt *runtime, st Settings) bool {
 			continue
 		}
 		k := e.Kind + "||" + e.Name
+		if rt.Mutes[k].active(s.now()) {
+			continue
+		}
 		o := rt.Open[k]
 		if o == nil {
 			o = &Open{Kind: e.Kind, Name: e.Name, FirstSeen: e.At}

@@ -142,7 +142,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "<b>a/one</b></a>") || !strings.Contains(m[0].Text, "<b>a/two</b></a>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default</i>") || strings.Contains(m[0].Text, "own") {
 		t.Fatalf("grouped: %+v", m)
 	}
-	if len(m[0].Buttons) != 2 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/ns/a/pods?filter=one%7Ctwo" {
+	if len(m[0].Buttons) != 5 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/ns/a/pods?filter=one%7Ctwo" {
 		t.Fatalf("buttons: %+v", m[0].Buttons)
 	}
 

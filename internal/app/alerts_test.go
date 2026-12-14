@@ -19,6 +19,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -320,6 +321,8 @@ func TestAlertsPerClusterPermissions(t *testing.T) {
 		vic.do("GET", prodAlertsPath, ""),
 		vic.do("PUT", prodAlertsPath+"/enabled", `{"enabled":true}`),
 		vic.do("PUT", prodAlertsPath+"/settings", `{"repeatHours":2}`),
+		vic.do("GET", prodAlertsPath+"/mutes", ""),
+		vic.do("DELETE", prodAlertsPath+"/mutes", `{"kind":"crashloop","namespace":"web","name":"pod"}`),
 		vic.post(prodAlertsPath+"/test", `{}`),
 	} {
 		expect(t, r, 403, "admin_required")
@@ -354,6 +357,8 @@ func TestAlertsPerClusterPermissions(t *testing.T) {
 	expect(t, pat.do("GET", defaultAlertsPath, ""), 403, "cluster_admin_required")
 	expect(t, pat.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":true}`), 403, "cluster_admin_required")
 	expect(t, pat.do("PUT", defaultAlertsPath+"/settings", `{"repeatHours":2}`), 403, "cluster_admin_required")
+	expect(t, pat.do("GET", defaultAlertsPath+"/mutes", ""), 403, "cluster_admin_required")
+	expect(t, pat.do("GET", prodAlertsPath+"/mutes", ""), 200, "")
 	expect(t, pat.post(defaultAlertsPath+"/test", `{}`), 403, "cluster_admin_required")
 
 	// 3) Pat CANNOT set/clear prod's bot token or link/unlink prod's group (super-admin only).
@@ -697,6 +702,22 @@ func TestAlertsWatchWithProtectionOffDeliversPodFinding(t *testing.T) {
 	}
 	e.clock.Advance(2 * time.Minute)
 	tg.waitFor(t, "loop-pod")
+
+	mutesPath := defaultAlertsPath + "/mutes"
+	expect(t, root.post(mutesPath, `{"kind":"crashloop","namespace":"app","name":"loop-pod","duration":"resolved"}`), 204, "")
+	list := root.do("GET", mutesPath, "")
+	var mutes []alerts.Mute
+	if err := json.Unmarshal(list.body, &mutes); list.status != 200 || err != nil || len(mutes) != 1 ||
+		mutes[0].Name != "loop-pod" || mutes[0].By != "root" || !mutes[0].Until.IsZero() {
+		t.Fatalf("list mute: %d %s, %v", list.status, list.body, err)
+	}
+	const object = `{"kind":"crashloop","namespace":"app","name":"loop-pod"}`
+	expect(t, root.do("DELETE", mutesPath, object, auth.CSRFHeader, ""), 403, "csrf_failed")
+	expect(t, root.do("DELETE", mutesPath, object), 204, "")
+	list = root.do("GET", mutesPath, "")
+	if list.status != 200 || strings.TrimSpace(string(list.body)) != "[]" {
+		t.Fatalf("list after unmute: %d %s", list.status, list.body)
+	}
 }
 
 func TestAlertsTestTokenRoute(t *testing.T) {

@@ -611,6 +611,7 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 	}
 	var linkedClusters []string
 	matchedChannelIDs := map[string]string{}
+	muteChannels := map[string][]string{}
 	for _, cid := range clusterIDs {
 		st, _ := s.settingsFromData(snap.Data, cid)
 		if chs, lerr := s.channelsFromData(snap.Data, cid); lerr == nil {
@@ -622,6 +623,7 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 					continue
 				}
 				if ch.link.ChatID != 0 && cb.Message.Chat.ID == ch.link.ChatID {
+					muteChannels[cid] = append(muteChannels[cid], ch.rec.ID)
 					if _, seen := matchedChannelIDs[cid]; !seen {
 						matchedChannelIDs[cid] = ch.rec.ID
 					}
@@ -634,6 +636,10 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 	}
 	if len(linkedClusters) == 0 {
 		answer(notLinkedText)
+		return
+	}
+	if args, ok := strings.CutPrefix(cb.Data, "mute:"); ok {
+		s.onMuteCallback(ctx, c, cb, snap.Data, linkedClusters, muteChannels, args, answer)
 		return
 	}
 	if strings.HasPrefix(cb.Data, "secpick:") {

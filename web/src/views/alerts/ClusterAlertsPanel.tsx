@@ -18,6 +18,7 @@ import type { Kind } from "./api";
 import { AssistantSection } from "./AssistantSection";
 import { ChannelsSection } from "./ChannelsSection";
 import { DeliveriesSection } from "./DeliveriesSection";
+import { MutedSection } from "./MutedSection";
 import { LimitsSection, RulesSection } from "./RulesSection";
 import {
   DIALOG_KEYS,
@@ -230,6 +231,9 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                 <RulesSection store={store} />
                 <LimitsSection store={store} />
                 <AssistantSection store={store} />
+              </Show>
+              <MutedSection cluster={props.cluster.id} store={store} />
+              <Show when={store.enabledVal()}>
                 <DeliveriesSection store={store} />
               </Show>
             </Match>

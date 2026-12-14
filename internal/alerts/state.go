@@ -152,6 +152,10 @@ type Delivery struct {
 	// Result is sent, failed or held (the hourly limit).
 	Result string `json:"result"`
 	Error  string `json:"error,omitempty"`
+	// Delivery metadata ties mute actions to the objects grouped in the post.
+	MuteKeys        []string `json:"muteKeys,omitempty"`
+	TelegramChat    string   `json:"telegramChat,omitempty"`
+	TelegramMessage string   `json:"telegramMessage,omitempty"`
 }
 
 // thread ties a message of the bot to the conversation it belongs to.
@@ -188,6 +192,7 @@ type runtime struct {
 	Offset int64            `json:"offset,omitempty"`
 	Status Status           `json:"status"`
 	Open   map[string]*Open `json:"open,omitempty"`
+	Mutes  map[string]Mute  `json:"mutes,omitempty"`
 	// Pending keeps first observations for timed conditions with no Kubernetes timestamp.
 	Pending        map[string]time.Time  `json:"pending,omitempty"`
 	Sent           []time.Time           `json:"sent,omitempty"`

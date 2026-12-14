@@ -10,11 +10,13 @@ import {
   KINDS,
   type AlertChannelInput,
   type AlertChannelView,
+  type AlertObject,
   type AlertSettings,
   type AlertSettingsPatch,
   type AlertsView,
   type MattermostTestInput,
   type MattermostTestResult,
+  type MuteDuration,
   type TokenTestResult,
 } from "./api";
 import { CHANNEL_TYPE_OPTIONS } from "./mattermost";
@@ -37,6 +39,8 @@ const h = vi.hoisted(() => ({
   codes: [] as [string, string | undefined, string | undefined][],
   unlinks: [] as [string, string | undefined, string | undefined][],
   tests: [] as [string, string | undefined][],
+  mutes: [] as [string, AlertObject & { duration: MuteDuration }][],
+  unmutes: [] as [string, AlertObject][],
   stepUps: 0,
   refuseStepUp: null as Error | null,
   refuseCall: null as { fn: string; err: Error } | null,
@@ -64,6 +68,15 @@ vi.mock("./api", async (orig) => {
       const v = h.views[cluster];
       if (v instanceof Error) throw v;
       return structuredClone(v);
+    },
+    muteClusterAlert: async (cluster: string, body: AlertObject & { duration: MuteDuration }) => {
+      h.mutes.push([cluster, body]);
+    },
+    unmuteClusterAlert: async (cluster: string, body: AlertObject) => {
+      if (h.refuseCall?.fn === "unmute") throw h.refuseCall.err;
+      h.unmutes.push([cluster, body]);
+      const v = h.views[cluster] as AlertsView;
+      v.muted = v.muted?.filter((m) => m.kind !== body.kind || m.namespace !== body.namespace || m.name !== body.name);
     },
     setClusterAlertsEnabled: async (cluster: string, on: boolean) => {
       if (h.refuseCall?.fn === "enabled") throw h.refuseCall.err;
@@ -388,6 +401,8 @@ beforeEach(() => {
   h.codes.length = 0;
   h.unlinks.length = 0;
   h.tests.length = 0;
+  h.mutes.length = 0;
+  h.unmutes.length = 0;
   h.stepUps = 0;
   h.refuseStepUp = null;
   h.refuseCall = null;
@@ -420,7 +435,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const { root } = mountDialog();
     await tick();
     const txt = plain(root);
-    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (11 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
+    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (11 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)", "MUTED (0)"]) {
       expect(txt).toContain(hTitle);
     }
     expect(txt).not.toContain("? keys");
@@ -490,6 +505,50 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     click(save);
     await tick();
     expect(h.puts[0]?.[1].rules?.["image-pull"]).toMatchObject({ enabled: true, threshold: 7 });
+  });
+
+  it("lists mutes while alerts are off and reports unmute results in the toast", async () => {
+    h.views.prod = makeView("prod", {
+      enabled: false,
+      canManageBot: false,
+      muted: [
+        { kind: "crashloop", namespace: "web", name: "api", by: "alice", at: "2026-12-07T09:25:00Z" },
+        { kind: "nodenotready", name: "worker", by: "bob", at: "2026-12-07T09:25:00Z", until: "2026-12-08T09:25:00Z" },
+      ],
+    });
+    const { root } = mountDialog();
+    await tick();
+    const section = one(root, "aria-label", "Muted alerts");
+    for (const label of ["MUTED (2)", "web/api", "Crash loop", "Until resolved", "alice", "worker", "Node not ready", "bob"]) {
+      expect(plain(section)).toContain(label);
+    }
+    const unmute = findAll(section, "button")[0]!;
+    h.refuseCall = { fn: "unmute", err: new Error("Could not unmute") };
+    click(unmute);
+    await tick();
+    expect(flash).toHaveBeenLastCalledWith("Could not unmute", "err");
+    expect(plain(section)).toContain("MUTED (2)");
+    h.refuseCall = null;
+    click(unmute);
+    await tick();
+    expect(h.unmutes).toEqual([["prod", { kind: "crashloop", namespace: "web", name: "api" }]]);
+    expect(plain(section)).toContain("MUTED (1)");
+    expect(plain(section)).not.toContain("web/api");
+    expect(flash).toHaveBeenLastCalledWith("Unmuted web/api", "ok");
+  });
+
+  it("mutes a selected open alert for the chosen duration", async () => {
+    h.views.prod = makeView("prod", { openObjects: [{ kind: "crashloop", namespace: "web", name: "api" }] });
+    const { root } = mountDialog();
+    await tick();
+    const change = (label: string, value: string) =>
+      (one(root, "aria-label", label).props.onChange as (e: unknown) => void)({ currentTarget: { value } });
+    change("Alert to mute", "crashloop|web/api");
+    change("Mute duration", "resolved");
+    click(findAll(one(root, "aria-label", "Muted alerts"), "button")[0]!);
+    await tick();
+    expect(h.mutes).toEqual([["prod", { kind: "crashloop", namespace: "web", name: "api", duration: "resolved" }]]);
+    expect(flash).toHaveBeenLastCalledWith("Muted web/api", "ok");
   });
 
   it("hides Channels and settings when Alerts is off, reveals them when toggled on", async () => {

@@ -203,7 +203,7 @@ const liveClusterHint = "Runtime settings (features, session/exec timeouts, log 
 func (s *settingsAPI) getManaged(w http.ResponseWriter) {
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
 		"settings": s.rows(nil), "pending": nil, "file": "",
-		"restartedAt": s.started.UTC().Format(time.RFC3339),
+		"restartedAt": s.started.UTC().Format(time.RFC3339Nano),
 		"readOnly":    true, "hint": managedHint,
 		"debugSweeper": s.sweeper(),
 	})
@@ -214,7 +214,7 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 		writeSettingsJSON(w, http.StatusOK, map[string]any{
 			"settings": s.rows(nil), "pending": nil,
 			"file":        "Secret " + store.SettingsSecretName,
-			"restartedAt": s.started.UTC().Format(time.RFC3339),
+			"restartedAt": s.started.UTC().Format(time.RFC3339Nano),
 			"readOnly":    false, "live": true, "hint": liveClusterHint,
 			"debugSweeper": s.sweeper(),
 		})
@@ -239,7 +239,7 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	path := absPath(s.sup.Store().Path())
 	out := map[string]any{
 		"settings": rows, "pending": pending, "file": path,
-		"restartedAt":  s.sup.RestartedAt().UTC().Format(time.RFC3339),
+		"restartedAt":  s.sup.RestartedAt().UTC().Format(time.RFC3339Nano),
 		"debugSweeper": s.sweeper(),
 	}
 	// What a downgrade or an unusable file left behind, for the console to say.

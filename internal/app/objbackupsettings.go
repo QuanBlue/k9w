@@ -183,7 +183,7 @@ func (b *backupSettingsAPI) get(w http.ResponseWriter, r *http.Request, sess aut
 	if b.managed {
 		writeSettingsJSON(w, http.StatusOK, map[string]any{
 			"settings": b.rows(nil, nil, false), "pending": nil, "file": "",
-			"restartedAt": b.started.UTC().Format(time.RFC3339),
+			"restartedAt": b.started.UTC().Format(time.RFC3339Nano),
 			"readOnly":    true, "hint": backupManagedHint, "helm": helmSnippet(b.cfg.ObjectBackup),
 		})
 		return nil
@@ -203,7 +203,7 @@ func (b *backupSettingsAPI) get(w http.ResponseWriter, r *http.Request, sess aut
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
 		"settings": b.rows(f.Values, wc, cerr != nil), "pending": nil, "file": path,
 		"credentialsFile": b.creds.path,
-		"restartedAt":     b.sup.RestartedAt().UTC().Format(time.RFC3339),
+		"restartedAt":     b.sup.RestartedAt().UTC().Format(time.RFC3339Nano),
 	})
 	return nil
 }

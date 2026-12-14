@@ -216,12 +216,10 @@ test("personal DM pairing via Profile > Chat apps, DM help reply, and zero token
   await genBtn.click();
   await handleStepUpIfShown(admin);
 
-  const codeEl = page.locator("[data-mm-code]");
+  const codeEl = page.locator("[data-pair-code]");
   await expect(codeEl).toBeVisible();
-  const codeText = (await codeEl.innerText()).trim();
-  const m = /^pair\s+(\S+)$/i.exec(codeText);
-  expect(m, `unexpected DM pair text: ${codeText}`).toBeTruthy();
-  const pairCode = m[1];
+  const pairCode = (await codeEl.innerText()).trim();
+  expect(pairCode, `unexpected pairing code text: ${pairCode}`).toMatch(/^\S+$/);
 
   // Inject DM `pair CODE` from alice.
   await mmSay({

@@ -1,5 +1,5 @@
 // :profile (:me) — the personal profile page: a sidebar of sections (Overview, Security,
-// Telegram, Preferences, AI when enabled for this account, Activity and Statistics) and the
+// Chat apps, Preferences, AI when enabled for this account, Activity and Statistics) and the
 // section on the right, inside the main frame. Any role (viewer included) may open every
 // section; dev mode shows Preferences only with an explanatory note. Routes: /ns/_/k9w-profile/<section>.
 

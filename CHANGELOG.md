@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Profile > Chat apps:** Telegram and Mattermost-compatible now appear as uniform app cards with matching label columns, an active pairing code is shown once above both cards with each app's own step inside its card, Security messages is its own section after both cards listing which bot(s) it uses, and bot names are highlighted.
+
 ## [0.9.0] - 2026-12-14
 
 ### Changed

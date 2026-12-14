@@ -270,6 +270,18 @@ func (c *client) sendPlain(ctx context.Context, chat int64, text string, replyTo
 	return c.sendParams(ctx, p, "", buttons)
 }
 
+// sendForceReply posts html as a reply to replyTo and opens the reply field for the
+// sender of replyTo only (selective), with placeholder in it.
+func (c *client) sendForceReply(ctx context.Context, chat int64, html string, replyTo int64, placeholder string) (int64, error) {
+	p := map[string]any{"chat_id": chat, "text": html, "parse_mode": "HTML", "disable_web_page_preview": true,
+		"reply_markup": map[string]any{"force_reply": true, "selective": true, "input_field_placeholder": placeholder}}
+	if replyTo != 0 {
+		p["reply_to_message_id"] = replyTo
+		p["allow_sending_without_reply"] = true
+	}
+	return c.sendParams(ctx, p, html, nil)
+}
+
 // sendAs is send; guarded keeps Telegram apps from forwarding or saving it.
 func (c *client) sendAs(ctx context.Context, chat int64, html string, replyTo int64, buttons []button, guarded bool) (int64, error) {
 	p := map[string]any{"chat_id": chat, "text": html, "parse_mode": "HTML", "disable_web_page_preview": true}

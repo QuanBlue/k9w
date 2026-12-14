@@ -23,6 +23,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- **Telegram: a bare `/ask`** (picked from Telegram's command list, which sends it at once) showed the help. The bot now asks "Your question?" with the reply field open for you; your reply is the question.
+- **Telegram: `/ask @bot question` with a space** reached every bot in the group, so another k9w's bot answered. The named bot now answers and the others stay quiet, as with `/ask@bot`.
 - **Helm 4 upgrade failed on the view ClusterRole:** `<release>-view` aggregates the built-in view role, but the chart also set `rules: []`; Helm 4's server-side apply refused the upgrade ("conflict with clusterrole-aggregation-controller: .rules"). The chart no longer sets that field.
 - **Two settings saves within one second:** the restart time the settings page waits on had whole seconds, so a second restart in the same second looked like no restart and the page waited until it gave up. It now has sub-second precision.
 

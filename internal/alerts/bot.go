@@ -261,6 +261,15 @@ func (s *Service) notLinked(ctx context.Context, tokHash string, c *client, chat
 	}
 }
 
+// askPromptHTML answers a bare "/ask"; a reply to it is the question.
+const (
+	askPromptHTML        = "💬 <b>Your question?</b>\nReply to this message with it."
+	askPromptPlaceholder = "Ask about the cluster"
+)
+
+// isAskPrompt reports whether text (a message's plain text) is askPromptHTML.
+func isAskPrompt(text string) bool { return strings.HasPrefix(text, "💬 Your question?") }
+
 // command splits "/cmd@bot rest". ok is false for a command of another bot.
 func command(text, botName string) (cmd, rest string, ok bool) {
 	if !strings.HasPrefix(text, "/") {
@@ -274,7 +283,24 @@ func command(text, botName string) (cmd, rest string, ok bool) {
 	if has && !strings.EqualFold(at, botName) {
 		return "", "", false
 	}
-	return strings.ToLower(head), strings.TrimSpace(rest), true
+	rest = strings.TrimSpace(rest)
+	if !has {
+		// "/ask @bot question" with a space: Telegram sends the command to every bot
+		// in the group, and "@bot" is only text. Read it as "/ask@bot": the named bot
+		// answers without its name in the question, and other bots stay quiet. Only
+		// a bot username (Telegram ends them in "bot") counts, not a person's.
+		first, after, _ := strings.Cut(rest, " ")
+		if name, ok := strings.CutPrefix(first, "@"); ok {
+			name = strings.TrimRight(name, ",.:;!?")
+			switch {
+			case strings.EqualFold(name, botName):
+				rest = strings.TrimSpace(after)
+			case strings.HasSuffix(strings.ToLower(name), "bot"):
+				return "", "", false
+			}
+		}
+	}
+	return strings.ToLower(head), rest, true
 }
 
 // mention removes "@bot" from text and reports whether it was there.
@@ -443,12 +469,25 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	}
 
 	toBot := m.ReplyTo != nil && m.ReplyTo.From != nil && m.ReplyTo.From.ID == self.id
+	// A reply to "Your question?" is a plain question: no thread, and the prompt is no context.
+	if toBot && isAskPrompt(m.ReplyTo.Text) {
+		toBot = false
+		if !isCmd {
+			if _, mentioned := mention(m.Text, self.name); !mentioned {
+				m.Text = "@" + self.name + " " + m.Text
+			}
+		}
+	}
 	var text string
 	switch {
 	case isCmd && cmd == "/ask":
 		text = rest
 		if text == "" {
-			s.sendHelp(ctx, c, self, m, linkedClusters)
+			// "/ask" picked from Telegram's command list is sent at once, before any question:
+			// ask for it, with the reply field open for this user.
+			if _, err := c.sendForceReply(ctx, m.Chat.ID, askPromptHTML, m.MessageID, askPromptPlaceholder); err != nil && ctx.Err() == nil {
+				s.log.Warn("alerts: cannot ask for the question", "err", err)
+			}
 			return
 		}
 	case isCmd && (cmd == "/new" || cmd == "/reset"):

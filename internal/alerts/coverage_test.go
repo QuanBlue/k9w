@@ -1411,7 +1411,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		t.Fatalf("wrong code in linked group: %+v", m)
 	}
 
-	// /ask empty, /help, /start, bare @mention -> formatted help.
+	// /ask empty -> asks for the question; /help, /start, bare @mention -> formatted help.
 	before := len(e.tg.messages())
 	e.deliver(t,
 		update(groupID, 1, "/ask"),
@@ -1423,9 +1423,12 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	if got := e.tg.messages()[before:]; len(got) != 4 {
 		t.Fatalf("help replies: %d", len(got))
 	} else {
-		for i, m := range got {
+		if got[0].Text != askPromptHTML {
+			t.Errorf("bare /ask: %q", got[0].Text)
+		}
+		for i, m := range got[1:] {
 			if m.Text != wantHelp {
-				t.Errorf("help reply %d: %q", i, m.Text)
+				t.Errorf("help reply %d: %q", i+1, m.Text)
 			}
 		}
 	}

@@ -116,6 +116,7 @@ type Open struct {
 	Kind      string    `json:"kind"`
 	Namespace string    `json:"ns,omitempty"`
 	Name      string    `json:"name"`
+	Resource  string    `json:"resource,omitempty"`
 	Detail    string    `json:"detail,omitempty"`
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
@@ -184,9 +185,11 @@ type activeConv struct {
 }
 
 type runtime struct {
-	Offset         int64                 `json:"offset,omitempty"`
-	Status         Status                `json:"status"`
-	Open           map[string]*Open      `json:"open,omitempty"`
+	Offset int64            `json:"offset,omitempty"`
+	Status Status           `json:"status"`
+	Open   map[string]*Open `json:"open,omitempty"`
+	// Pending keeps first observations for timed conditions with no Kubernetes timestamp.
+	Pending        map[string]time.Time  `json:"pending,omitempty"`
 	Sent           []time.Time           `json:"sent,omitempty"`
 	Deliveries     []Delivery            `json:"deliveries,omitempty"`
 	Threads        []thread              `json:"threads,omitempty"`

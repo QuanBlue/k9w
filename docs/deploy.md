@@ -751,8 +751,11 @@ with a one-time link, and `Secrets in private chat` with the values, in a messag
 
 **The rules** are configured per cluster and run an independent watcher for every cluster whose
 switch is on (nothing runs for clusters with alerts off). On the primary cluster, the chart gives
-k9w's own ServiceAccount `get` and `list` on pods and nodes (ClusterRole `<cluster>-alerts`); on
-remote clusters, alerts use that cluster's configured client. Two rules need more:
+k9w's own ServiceAccount `get` and `list` on pods, nodes, persistent volume claims, Deployments,
+StatefulSets, DaemonSets, Jobs, CronJobs and HorizontalPodAutoscalers (ClusterRole
+`<cluster>-alerts`). Remote clusters use their configured client, which needs `list` on the
+resources checked by its enabled rules. See [Alerts settings](api.md#appendix-o-alerts) for rule defaults.
+Two rules need more:
 
 - *Volume almost full* (`pvcusage`) needs `volumeStats.enabled` ([Volume statistics](#volume-statistics)),
   available on the primary cluster only.

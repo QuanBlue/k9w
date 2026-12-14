@@ -202,16 +202,39 @@ func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed ma
 		rt.Open = map[string]*Open{}
 	}
 	rt.Status.RuleErrors = failed
+	pending := make(map[string]time.Time)
+	for key, first := range rt.Pending {
+		kind, _, _ := strings.Cut(key, "|")
+		if failed[kind] != "" {
+			pending[key] = first
+		}
+	}
 	seen := map[string]bool{}
 	for _, f := range found {
 		k := f.key()
+		if f.Wait > 0 {
+			key := k + "|" + f.Instance
+			first := rt.Pending[key]
+			if first.IsZero() {
+				first = now
+			}
+			if len(pending) < maxOpen {
+				pending[key] = first
+			}
+			if now.Sub(first) < f.Wait {
+				continue
+			}
+		}
+		if seen[k] {
+			continue
+		}
 		seen[k] = true
 		o := rt.Open[k]
 		if o == nil {
 			if len(rt.Open) >= maxOpen {
 				continue
 			}
-			o = &Open{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, FirstSeen: now}
+			o = &Open{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, Resource: f.Resource, FirstSeen: now}
 			rt.Open[k] = o
 		}
 		if o.Resolved {
@@ -224,6 +247,7 @@ func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed ma
 		}
 		o.Detail, o.LastSeen, o.Resolved = f.Detail, now, false
 	}
+	rt.Pending = pending
 	for k, o := range rt.Open {
 		if o.Kind == KindSecurity {
 			continue
@@ -259,6 +283,7 @@ type alertItem struct {
 	detail string
 	// ns and name are the object, for the links.
 	ns, name string
+	resource string
 }
 
 // message is one grouped message about to be sent.
@@ -412,13 +437,16 @@ func (s *Service) dueForTargets(cluster string, rt *runtime, st Settings, target
 				if o.Namespace != "" {
 					target = o.Namespace + "/" + o.Name
 				}
+				if o.Resource != "" {
+					target += " (" + strings.TrimSuffix(o.Resource, "s") + ")"
+				}
 				detail := ""
 				line := target
 				if o.Detail != "" && state != "resolved" {
 					detail = o.Detail
 					line += ": " + o.Detail
 				}
-				m.items = append(m.items, alertItem{target: target, detail: detail, ns: o.Namespace, name: o.Name})
+				m.items = append(m.items, alertItem{target: target, detail: detail, ns: o.Namespace, name: o.Name, resource: o.Resource})
 				m.lines = append(m.lines, line)
 			}
 			out = append(out, m)
@@ -474,7 +502,7 @@ func (m message) render(links bool) (text string, shown int) {
 			item.WriteByte('\n')
 		}
 		name := "<b>" + escape(clipRunes(strings.Join(strings.Fields(it.target), " "), 150)) + "</b>"
-		if p := objectPath(m.kind, it.ns, it.name); links && p != "" {
+		if p := it.objectPath(m.kind); links && p != "" {
 			name = `<a href="` + escape(strings.TrimRight(m.base, "/")+"/"+p) + `">` + name + "</a>"
 		}
 		item.WriteString("• ")

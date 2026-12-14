@@ -16,40 +16,60 @@ const maxLinkFilter = 900
 // kindResource is the resource the objects of an alert kind are. A suspected
 // attack is not about an object.
 var kindResource = map[string]string{
-	KindCrashLoop:    "pods",
-	KindOOM:          "pods",
-	KindPodFailed:    "pods",
-	KindNodeNotReady: "nodes",
-	KindPVCUsage:     "persistentvolumeclaims",
-	KindCertExpiry:   "secrets",
+	KindCrashLoop:     "pods",
+	KindOOM:           "pods",
+	KindPodFailed:     "pods",
+	KindImagePull:     "pods",
+	KindPodPending:    "pods",
+	KindHPAMaxed:      "horizontalpodautoscalers",
+	KindJobFailed:     "jobs",
+	KindCronJobMissed: "cronjobs",
+	KindNodeNotReady:  "nodes",
+	KindNodePressure:  "nodes",
+	KindPVCUsage:      "persistentvolumeclaims",
+	KindPVCPending:    "persistentvolumeclaims",
+	KindCertExpiry:    "secrets",
 }
 
-// objectPath is the page of one object, relative to its cluster; "" when the
-// alert has none.
-func objectPath(kind, ns, name string) string {
-	res := kindResource[kind]
-	if res == "" || name == "" {
+func (it alertItem) resourceFor(kind string) string {
+	if it.resource != "" {
+		return it.resource
+	}
+	return kindResource[kind]
+}
+
+// objectPath is the page of this alert item, relative to its cluster.
+func (it alertItem) objectPath(kind string) string {
+	res := it.resourceFor(kind)
+	if res == "" || it.name == "" {
 		return ""
 	}
+	ns := it.ns
 	if ns == "" {
 		ns = "_"
 	}
-	return "ns/" + url.PathEscape(ns) + "/" + res + "/" + url.PathEscape(name) + "/describe"
+	return "ns/" + url.PathEscape(ns) + "/" + res + "/" + url.PathEscape(it.name) + "/describe"
 }
 
 // alertPath is the page of everything in one message: the object itself, or
 // the list of its resource filtered to the names.
 func alertPath(kind string, items []alertItem) string {
-	res := kindResource[kind]
-	if res == "" || len(items) == 0 {
+	if len(items) == 0 {
 		return ""
 	}
 	if len(items) == 1 {
-		return objectPath(kind, items[0].ns, items[0].name)
+		return items[0].objectPath(kind)
+	}
+	res := items[0].resourceFor(kind)
+	if res == "" {
+		return ""
 	}
 	ns := items[0].ns
 	names := make([]string, len(items))
 	for i, it := range items {
+		if it.resourceFor(kind) != res {
+			return ""
+		}
 		names[i] = it.name
 		if it.ns != ns {
 			ns = "_all"

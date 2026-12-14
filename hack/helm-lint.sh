@@ -466,6 +466,11 @@ grep -q 'resources: \[pods, nodes\]' "$out/alerts-primary-token.yaml" || { echo 
 good alerts-web "${url[@]}" --set alerts.enabled=true
 f="$out/alerts-web.yaml"
 grep -q 'name: K9W_ALERTS$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-web: alerts are not on"; fail=1; }
+alert_role=$(awk -v RS='---\n' '/kind: ClusterRole\n/ && /name: k9w-k9w-alerts\n/' "$f")
+for resources in 'persistentvolumeclaims' 'deployments, statefulsets, daemonsets' 'jobs, cronjobs' 'horizontalpodautoscalers'; do
+  grep -FA1 "resources: [$resources]" <<<"$alert_role" | grep -Fxq '    verbs: [get, list]' ||
+    { echo "FAIL  alerts-web: missing read permissions for $resources"; fail=1; }
+done
 ! grep -qE 'K9W_ALERTS_TELEGRAM_TOKEN_FILE|K9W_ALERTS_TELEGRAM_TOKENS_DIR|name: alerts-token' "$f" || { echo "FAIL  alerts-web: a token file or dir is mounted without a Secret"; fail=1; }
 # Legacy existingSecret for primary cluster.
 good alerts "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set alerts.publicURL=https://k9w.example.com

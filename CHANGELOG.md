@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Per-cluster alerts:** workload unavailability, failed Jobs, missed CronJob starts, image pull failures, Pending pods, node pressure, autoscalers at maximum and Pending volume claims. Missed CronJobs and autoscalers at maximum are off by default.
+
 ## [0.9.0] - 2026-12-14
 
 ### Changed

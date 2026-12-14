@@ -12,26 +12,46 @@ import (
 
 // The kinds of alert, which are also the keys of Settings.Rules.
 const (
-	KindCrashLoop    = "crashloop"
-	KindOOM          = "oomkilled"
-	KindPodFailed    = "podfailed"
-	KindNodeNotReady = "nodenotready"
-	KindPVCUsage     = "pvcusage"
-	KindCertExpiry   = "certexpiry"
-	KindSecurity     = "security"
+	KindCrashLoop           = "crashloop"
+	KindOOM                 = "oomkilled"
+	KindPodFailed           = "podfailed"
+	KindImagePull           = "image-pull"
+	KindPodPending          = "pod-pending"
+	KindWorkloadUnavailable = "workload-unavailable"
+	KindJobFailed           = "job-failed"
+	KindCronJobMissed       = "cronjob-missed"
+	KindNodeNotReady        = "nodenotready"
+	KindNodePressure        = "node-pressure"
+	KindPVCUsage            = "pvcusage"
+	KindPVCPending          = "pvc-pending"
+	KindCertExpiry          = "certexpiry"
+	KindHPAMaxed            = "hpa-maxed"
+	KindSecurity            = "security"
 )
 
 // Kinds is every kind, in the order of the admin console.
-var Kinds = []string{KindCrashLoop, KindOOM, KindPodFailed, KindNodeNotReady, KindPVCUsage, KindCertExpiry, KindSecurity}
+var Kinds = []string{
+	KindCrashLoop, KindOOM, KindPodFailed, KindImagePull, KindPodPending,
+	KindWorkloadUnavailable, KindHPAMaxed, KindJobFailed, KindCronJobMissed,
+	KindNodeNotReady, KindNodePressure, KindPVCUsage, KindPVCPending, KindCertExpiry, KindSecurity,
+}
 
 var kindTitles = map[string]string{
-	KindCrashLoop:    "Crash loop",
-	KindOOM:          "OOM killed",
-	KindPodFailed:    "Pod failed",
-	KindNodeNotReady: "Node not ready",
-	KindPVCUsage:     "Volume almost full",
-	KindCertExpiry:   "Certificate expiring",
-	KindSecurity:     "Suspected attack",
+	KindCrashLoop:           "Crash loop",
+	KindOOM:                 "OOM killed",
+	KindPodFailed:           "Pod failed",
+	KindImagePull:           "Image pull failing",
+	KindPodPending:          "Pod pending",
+	KindWorkloadUnavailable: "Workload unavailable",
+	KindHPAMaxed:            "Autoscaler at maximum",
+	KindJobFailed:           "Job failed",
+	KindCronJobMissed:       "CronJob not running",
+	KindNodeNotReady:        "Node not ready",
+	KindNodePressure:        "Node under pressure",
+	KindPVCUsage:            "Volume almost full",
+	KindPVCPending:          "Volume claim pending",
+	KindCertExpiry:          "Certificate expiring",
+	KindSecurity:            "Suspected attack",
 }
 
 const alertAnalyseQuestion = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
@@ -51,26 +71,18 @@ func alertData(kind string, items []string) string {
 	return kindTitles[kind] + " alert:\n" + strings.Join(items, "\n")
 }
 
-func alertMetricsHint(kind string) string {
-	switch kind {
-	case KindOOM:
-		return "If query_metrics is offered, check the memory trend and OOM kills (pod_memory, pod_oom_kills)."
-	case KindCrashLoop:
-		return "If query_metrics is offered, check the restarts and memory/CPU before the restarts (pod_restarts, pod_memory, pod_cpu)."
-	case KindNodeNotReady:
-		return "If query_metrics is offered, check node resource pressure (node_cpu, node_memory, node_disk)."
-	case KindPVCUsage:
-		return "If query_metrics is offered, check the volume usage trend (pvc_usage)."
-	}
-	return ""
-}
-
 // thresholds of the kinds that have one: default, minimum, maximum.
 var thresholds = map[string][3]int{
-	KindPodFailed:    {10, 1, 1440}, // minutes
-	KindNodeNotReady: {5, 1, 1440},  // minutes
-	KindPVCUsage:     {90, 1, 100},  // percent
-	KindCertExpiry:   {14, 1, 365},  // days
+	KindPodFailed:           {10, 1, 1440}, // minutes
+	KindImagePull:           {5, 1, 1440},  // minutes
+	KindPodPending:          {15, 1, 1440}, // minutes
+	KindWorkloadUnavailable: {10, 1, 1440}, // minutes
+	KindHPAMaxed:            {30, 1, 1440}, // minutes
+	KindCronJobMissed:       {30, 1, 1440}, // minutes of extra grace
+	KindNodeNotReady:        {5, 1, 1440},  // minutes
+	KindPVCUsage:            {90, 1, 100},  // percent
+	KindPVCPending:          {10, 1, 1440}, // minutes
+	KindCertExpiry:          {14, 1, 365},  // days
 }
 
 // Rule is one alert rule.
@@ -169,15 +181,19 @@ type Settings struct {
 	Delivery string `json:"delivery,omitempty"`
 }
 
-// DefaultSettings is what applies until the admin saves. The two rules that
-// need something more of the installation are off.
+// DefaultSettings is what applies until the admin saves.
 func DefaultSettings() Settings {
 	s := Settings{
 		Rules: map[string]Rule{}, RepeatHours: 4, MaxPerHour: 20, Chat: true,
 		Identity: GroupIdentity{Role: RoleViewer, Namespaces: []string{}},
 	}
 	for _, k := range Kinds {
-		s.Rules[k] = Rule{Enabled: k != KindPVCUsage && k != KindCertExpiry, Threshold: thresholds[k][0]}
+		r := Rule{Enabled: true, Threshold: thresholds[k][0]}
+		switch k {
+		case KindPVCUsage, KindCertExpiry, KindCronJobMissed, KindHPAMaxed:
+			r.Enabled = false
+		}
+		s.Rules[k] = r
 	}
 	return s
 }

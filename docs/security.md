@@ -604,9 +604,10 @@ Secret the primary token comes from is hidden like k9w's own. Whoever holds a bo
 the group's questions to the bot and write as the bot: revoke it with BotFather (`/revoke`) if in
 doubt.
 
-**Rules.** On the primary cluster they read pods and nodes with k9w's own ServiceAccount (and with
-`alerts.certificateExpiry`, list every Secret, which widens what a compromise of the k9w pod reads
-directly). On remote clusters they use that cluster's stored credential. Protected namespaces and
+**Rules.** On the primary cluster they read resource status with k9w's own ServiceAccount. See
+[Telegram alerts](deploy.md#telegram-alerts) for the read permissions. With
+`alerts.certificateExpiry`, they also list every Secret, which widens what a compromise of the k9w
+pod reads directly. On remote clusters they use that cluster's stored credential. Protected namespaces and
 k9w's own objects are left out of the alerts.
 
 **Audit.** `alert_settings`, `alert_switch`, `alert_token`, `telegram_link_code`, `telegram_link`,

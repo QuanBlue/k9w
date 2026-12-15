@@ -294,10 +294,10 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 			detail: strings.Repeat("reason <&> ", 30),
 		})
 	}
-	big := message{cluster: "default", displayName: "in-cluster", host: "k9w-prod-eu-west-1.internal.example.com:8443", kind: KindPodFailed, state: "firing", items: bigItems}
+	big := message{cluster: "default", displayName: "in-cluster", publicURL: "https://k9w-prod-eu-west-1.internal.example.com:8443/k9w/", kind: KindPodFailed, state: "firing", items: bigItems}
 	bigHTML := big.html()
 	if !strings.Contains(bigHTML, expandQuoteOpen) || !strings.Contains(bigHTML, quoteClose) || !strings.Contains(bigHTML, "… and ") ||
-		!strings.Contains(bigHTML, "<i>in-cluster (default) · k9w-prod-eu-west-1.internal.example.com:8443</i>") {
+		!strings.Contains(bigHTML, `<i>in-cluster (default) · <a href="https://k9w-prod-eu-west-1.internal.example.com:8443/k9w/">k9w-prod-eu-west-1.internal.example.com:8443/k9w</a></i>`) {
 		t.Fatalf("big expandable alert: %s", bigHTML)
 	}
 	if units(bigHTML) > maxMessage {
@@ -305,7 +305,7 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 	}
 	bigMM := HTMLToMarkdown(bigHTML)
 	if utf8.RuneCountInString(bigMM) > maxMessage ||
-		!strings.HasSuffix(bigMM, "\n\n*in-cluster (default) · k9w-prod-eu-west-1.internal.example.com:8443*") {
+		!strings.HasSuffix(bigMM, "\n\n*in-cluster (default) · [k9w-prod-eu-west-1.internal.example.com:8443/k9w](https://k9w-prod-eu-west-1.internal.example.com:8443/k9w/)*") {
 		t.Fatalf("big Mattermost-compatible alert exceeded limit or lost footer (%d runes):\n%s", utf8.RuneCountInString(bigMM), bigMM)
 	}
 
@@ -318,50 +318,91 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 	if f := formatFooter("", "", ""); f != "" {
 		t.Fatalf("empty footer: %q", f)
 	}
+}
 
-	// Source identification in Telegram HTML and Mattermost-compatible Markdown when external URL is known vs unknown.
-	inClusterWithHost := message{
-		cluster:     "default",
-		displayName: "in-cluster",
-		host:        "k9w.example.com",
-		kind:        KindCrashLoop,
-		state:       "firing",
-		items:       []alertItem{{target: "app/api-0", detail: "container api restarts in a loop (4 restarts)"}},
-	}
-	tgWithHost := inClusterWithHost.html()
-	if !strings.HasSuffix(tgWithHost, "\n\n<i>in-cluster (default) · k9w.example.com</i>") {
-		t.Fatalf("expected host in Telegram footer:\n%s", tgWithHost)
-	}
-	mmWithHost := HTMLToMarkdown(tgWithHost)
-	if !strings.HasSuffix(mmWithHost, "\n\n*in-cluster (default) · k9w.example.com*") {
-		t.Fatalf("expected host in Mattermost-compatible footer:\n%s", mmWithHost)
-	}
-	inClusterNoHost := inClusterWithHost
-	inClusterNoHost.host = ""
-	if tgNoHost := inClusterNoHost.html(); !strings.HasSuffix(tgNoHost, "\n\n<i>in-cluster (default)</i>") {
-		t.Fatalf("expected fallback Telegram footer without host:\n%s", tgNoHost)
-	} else if mmNoHost := HTMLToMarkdown(tgNoHost); !strings.HasSuffix(mmNoHost, "\n\n*in-cluster (default)*") {
-		t.Fatalf("expected fallback Mattermost-compatible footer without host:\n%s", mmNoHost)
-	}
-
+func TestFooterLink(t *testing.T) {
 	for _, tc := range []struct {
-		raw, want string
+		raw, label, href string
 	}{
-		{"", ""},
-		{"   ", ""},
-		{"ftp://k9w.example.com", ""},
-		{"://bad", ""},
-		{"https://k9w.example.com/", "k9w.example.com"},
-		{"https://K9W.Example.COM:443/sub/path/", "k9w.example.com"},
-		{"http://k9w.example.com:80/", "k9w.example.com"},
-		{"https://k9w-b.example.com:8443/k9w/", "k9w-b.example.com:8443"},
-		{"http://localhost:8080", "localhost:8080"},
-		{"http://10.0.0.5:8080/", "10.0.0.5:8080"},
-		{"https://[2001:db8::1]:8443/", "[2001:db8::1]:8443"},
-		{"https://[2001:db8::1]/", "[2001:db8::1]"},
+		{"", "", ""},
+		{"   ", "", ""},
+		{"ftp://k9w.example.com", "", ""},
+		{"://bad", "", ""},
+		{"https:///k9w", "", ""},
+		{"https://k9w.example.com:99999", "", ""},
+		{"https://user:pass@k9w.example.com/", "", ""},
+		{"https://k9w.example.com/%xx", "", ""},
+		{"https://k9w.example.com", "k9w.example.com", "https://k9w.example.com/"},
+		{"https://k9w.example.com/k9w", "k9w.example.com/k9w", "https://k9w.example.com/k9w/"},
+		{"  https://k9w.example.com/k9w/  ", "k9w.example.com/k9w", "https://k9w.example.com/k9w/"},
+		{"https://K9W.Example.COM:443/a/b/", "k9w.example.com/a/b", "https://k9w.example.com/a/b/"},
+		{"http://k9w.example.com:80/", "k9w.example.com", "http://k9w.example.com/"},
+		{"https://k9w.example.com:8443/k9w/", "k9w.example.com:8443/k9w", "https://k9w.example.com:8443/k9w/"},
+		{"http://localhost:8080", "localhost:8080", "http://localhost:8080/"},
+		{"http://10.0.0.5:8080/", "10.0.0.5:8080", "http://10.0.0.5:8080/"},
+		{"https://[2001:db8::1]:8443/k9w/", "[2001:db8::1]:8443/k9w", "https://[2001:db8::1]:8443/k9w/"},
+		{"https://[2001:db8::1]/", "[2001:db8::1]", "https://[2001:db8::1]/"},
+		{"https://example.com/a%2Fb/x y", "example.com/a%2Fb/x%20y", "https://example.com/a%2Fb/x%20y/"},
+		{"https://example.com/a&b/", "example.com/a&amp;b", "https://example.com/a&amp;b/"},
 	} {
-		if got := urlHost(tc.raw); got != tc.want {
-			t.Errorf("urlHost(%q) = %q, want %q", tc.raw, got, tc.want)
+		want := ""
+		if tc.href != "" {
+			want = `<a href="` + tc.href + `">` + tc.label + "</a>"
+		}
+		if got := footerLink(tc.raw); got != want {
+			t.Errorf("footerLink(%q) = %q, want %q", tc.raw, got, want)
+		}
+	}
+	raw := "https://example.com/" + strings.Repeat("a", 127) + "/"
+	if got := footerLink(raw); got != `<a href="`+raw+`">example.com/`+strings.Repeat("a", 116)+"…</a>" {
+		t.Errorf("clipped footer link: %s", got)
+	}
+}
+
+func TestOversizedAlertLinks(t *testing.T) {
+	m := message{
+		cluster: "prod", kind: KindCrashLoop,
+		items: []alertItem{{target: "app/one", name: "one"}, {target: "app/two", name: "two"}},
+	}
+	for _, size := range []int{maxMessage / 2, maxMessage} {
+		m.publicURL = "https://example.com/" + strings.Repeat("a", size) + "/"
+		m.base = m.publicURL + "c/prod/"
+		alert := m.html()
+		if !strings.Contains(alert, "app/one") || strings.Contains(alert, "/c/prod/") {
+			t.Fatalf("expected the first alert item without oversized object links: %s", alert)
+		}
+		for _, h := range []string{alert, formatTestMessage(m.cluster, "", m.publicURL)} {
+			if units(h) > maxMessage || !strings.Contains(h, "<i>prod") {
+				t.Fatalf("message lost cluster label or exceeded limit: %d units", units(h))
+			}
+			if size == maxMessage && strings.Contains(h, "<a ") ||
+				size < maxMessage && !strings.Contains(h, `href="`+m.publicURL+`"`) {
+				t.Fatalf("expected either a complete link or none if it could not fit: %s", h)
+			}
+		}
+	}
+}
+
+func TestAppLinksKeepBasePath(t *testing.T) {
+	const base = "https://monitoring.example.com/k9w"
+	for _, raw := range []string{base, base + "/"} {
+		s := &Service{o: Options{PublicURL: raw}}
+		profile, buttonOK := s.appPageURL(pathProfileTelegram)
+		if !buttonOK {
+			t.Fatal("expected Telegram button for public hostname")
+		}
+		for _, tc := range []struct{ name, got, want string }{
+			{"baseURL", s.baseURL(), base},
+			{"link", s.link(), raw},
+			{"default", s.linkFor(primaryID), raw},
+			{"remote", s.linkFor("prod"), base + "/c/prod/"},
+			{"secret", s.secretURL("token"), base + "/#tgsecret=token"},
+			{"profile", profile, base + "/ns/_/k9w-profile/telegram"},
+			{"proposal", s.proposalURL("prod", "conv"), base + "/c/prod/#ai=conv"},
+		} {
+			if tc.got != tc.want {
+				t.Errorf("%s for %q = %q, want %q", tc.name, raw, tc.got, tc.want)
+			}
 		}
 	}
 }
@@ -374,8 +415,8 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 		!strings.Contains(testMsg, "<i>Prod &lt;EU&gt; (prod)</i>") {
 		t.Fatalf("test message: %s", testMsg)
 	}
-	if testWithHost := formatTestMessage("default", "in-cluster", "k9w.example.com"); !strings.Contains(testWithHost, "<i>in-cluster (default) · k9w.example.com</i>") ||
-		!strings.Contains(HTMLToMarkdown(testWithHost), "*in-cluster (default) · k9w.example.com*") {
+	if testWithHost := formatTestMessage("default", "in-cluster", "https://k9w.example.com/k9w"); !strings.Contains(testWithHost, `<i>in-cluster (default) · <a href="https://k9w.example.com/k9w/">k9w.example.com/k9w</a></i>`) ||
+		!strings.Contains(HTMLToMarkdown(testWithHost), "*in-cluster (default) · [k9w.example.com/k9w](https://k9w.example.com/k9w/)*") {
 		t.Fatalf("test message with host: %s", testWithHost)
 	}
 	if cid := alertCluster(plain(testMsg)); cid != "prod" {

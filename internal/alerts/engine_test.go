@@ -143,7 +143,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	e.clock.add(61 * time.Second)
 	run()
 	m := e.tg.messages()
-	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "<b>a/one</b></a>") || !strings.Contains(m[0].Text, "<b>a/two</b></a>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default · k9w.example.com</i>") || strings.Contains(m[0].Text, "own") {
+	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "<b>a/one</b></a>") || !strings.Contains(m[0].Text, "<b>a/two</b></a>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, `<i>default · <a href="https://k9w.example.com/">k9w.example.com</a></i>`) || strings.Contains(m[0].Text, "own") {
 		t.Fatalf("grouped: %+v", m)
 	}
 	if len(m[0].Buttons) != 5 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/ns/a/pods?filter=one%7Ctwo" {
@@ -321,8 +321,16 @@ func TestInClusterInstallSourceFooterAcrossTelegramAndMattermost(t *testing.T) {
 		wantTG string
 		wantMM string
 	}{
-		{"https://k9w-a.example.com/", "<i>in-cluster (default) · k9w-a.example.com</i>", "*in-cluster (default) · k9w-a.example.com*"},
-		{"https://k9w-b.example.com:8443/k9w/", "<i>in-cluster (default) · k9w-b.example.com:8443</i>", "*in-cluster (default) · k9w-b.example.com:8443*"},
+		{
+			"https://k9w-a.example.com/",
+			`<i>in-cluster (default) · <a href="https://k9w-a.example.com/">k9w-a.example.com</a></i>`,
+			"*in-cluster (default) · [k9w-a.example.com](https://k9w-a.example.com/)*",
+		},
+		{
+			"https://k9w-b.example.com:8443/k9w/",
+			`<i>in-cluster (default) · <a href="https://k9w-b.example.com:8443/k9w/">k9w-b.example.com:8443/k9w</a></i>`,
+			"*in-cluster (default) · [k9w-b.example.com:8443/k9w](https://k9w-b.example.com:8443/k9w/)*",
+		},
 		{"", "<i>in-cluster (default)</i>", "*in-cluster (default)*"},
 	} {
 		e, fm, _ := newMMEnv(t, func(o *Options) {
@@ -363,6 +371,31 @@ func TestInClusterInstallSourceFooterAcrossTelegramAndMattermost(t *testing.T) {
 		}
 		if posts := fm.allPosts(); len(posts) < 2 || !strings.Contains(posts[len(posts)-1].Message, tc.wantMM) {
 			t.Fatalf("Mattermost alert footer for %q: %+v", tc.pubURL, posts)
+		}
+	}
+}
+
+func TestRemoteClusterFooterLinksToInstallation(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.PublicURL = "https://monitoring.example.com/k9w/" })
+	rt := &runtime{Open: map[string]*Open{
+		"one": {Kind: KindCrashLoop, Namespace: "app", Name: "one"},
+		"two": {Kind: KindCrashLoop, Namespace: "app", Name: "two"},
+	}}
+	msgs := e.s.due("prod", rt, DefaultSettings())
+	if len(msgs) != 1 {
+		t.Fatalf("expected one alert, got %d", len(msgs))
+	}
+	m := msgs[0]
+	for _, publicURL := range []string{m.publicURL, ""} {
+		// Also exercise the fallback for messages with only the cluster base.
+		m.publicURL = publicURL
+		h := m.html()
+		if !strings.Contains(h, `href="https://monitoring.example.com/k9w/c/prod/ns/app/pods/one/describe"`) ||
+			!strings.HasSuffix(h, `<i>prod · <a href="https://monitoring.example.com/k9w/">monitoring.example.com/k9w</a></i>`) {
+			t.Fatalf("Telegram alert with PublicURL %q: %s", publicURL, h)
+		}
+		if md := HTMLToMarkdown(h); !strings.HasSuffix(md, "*prod · [monitoring.example.com/k9w](https://monitoring.example.com/k9w/)*") {
+			t.Fatalf("Mattermost alert with PublicURL %q: %s", publicURL, md)
 		}
 	}
 }

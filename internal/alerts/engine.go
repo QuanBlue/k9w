@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -345,8 +346,8 @@ type message struct {
 	lines       []string
 	// base is the address of the cluster in k9w; "" when there is none to link to.
 	base string
-	// host is the host of k9w's public/external URL for the footer; "" when unknown.
-	host string
+	// publicURL points to the installation, independent of the cluster route.
+	publicURL string
 }
 
 const (
@@ -392,7 +393,7 @@ func (m message) subset(id string, tKeys []string) message {
 		state:       m.state,
 		keys:        tKeys,
 		base:        m.base,
-		host:        m.host,
+		publicURL:   m.publicURL,
 	}
 	for i, k := range m.keys {
 		if !want[k] {
@@ -493,7 +494,7 @@ func (s *Service) dueForScopedTargets(cluster string, rt *runtime, st Settings, 
 			for tid := range g.byTarget {
 				slices.Sort(g.byTarget[tid])
 			}
-			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, keys: g.keys, byTarget: g.byTarget, base: s.linkFor(cluster), host: s.publicHost()}
+			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, keys: g.keys, byTarget: g.byTarget, base: s.linkFor(cluster), publicURL: s.o.PublicURL}
 			for _, k := range g.keys {
 				o := rt.Open[k]
 				target := o.Name
@@ -522,8 +523,15 @@ func (s *Service) dueForScopedTargets(cluster string, rt *runtime, st Settings, 
 // (the button can open only one), unless the links would push objects out.
 func (m message) html() string {
 	out, shown := m.render(false)
+	// render always keeps the first item. If an oversized URL crowds it
+	// out, keep the alert and cluster label without a broken, clipped link.
+	if units(out) > maxMessage {
+		m.publicURL, m.base = "", ""
+		out, _ = m.render(false)
+		return out
+	}
 	if m.base != "" && len(m.items) > 1 {
-		if linked, n := m.render(true); n == shown {
+		if linked, n := m.render(true); n == shown && units(linked) <= maxMessage {
 			return linked
 		}
 	}
@@ -547,12 +555,15 @@ func (m message) render(links bool) (text string, shown int) {
 	if len(m.items) > 1 {
 		head += fmt.Sprintf(" · <code>%d</code>", len(m.items))
 	}
-	host := m.host
-	if host == "" && m.cluster != "" && m.base != "" {
-		host = urlHost(m.base)
+	publicURL := m.publicURL
+	if publicURL == "" && m.cluster != "" && m.base != "" {
+		publicURL = strings.TrimRight(m.base, "/")
+		if m.cluster != clusters.DefaultID {
+			publicURL = strings.TrimSuffix(publicURL, "/c/"+url.PathEscape(m.cluster))
+		}
 	}
 	var tail string
-	if footer := formatFooter("", m.cluster, m.displayName, host); footer != "" {
+	if footer := formatFooter("", m.cluster, m.displayName, publicURL); footer != "" {
 		tail = "\n\n" + footer
 	}
 	expand := len(m.items) > expandAlertItems

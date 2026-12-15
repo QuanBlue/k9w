@@ -181,6 +181,8 @@
   pointer-events: none;
   color: var(--text);
   line-height: var(--row-h);
+  /* Above the textarea: its selection is painted under this text, not over it. */
+  z-index: 1;
 }
 .ai-mention {
   color: var(--filter);

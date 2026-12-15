@@ -69,7 +69,7 @@ type turn struct {
 	// compactFailed: a compaction failed in this turn; it is not tried again.
 	compactFailed bool
 
-	vi        bool // the person writes Vietnamese: fixed notes are too
+	vi        bool // use Vietnamese for fixed notes
 	usage     Usage
 	toolCalls int // every tool call of the turn, answered or not
 	// heard: the model sent something (text, or a whole answer).

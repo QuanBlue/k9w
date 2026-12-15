@@ -29,7 +29,8 @@ func (t *turn) messagesLocked() []Message {
 }
 
 func (t *turn) systemPrompt() string {
-	s := SystemPromptFor(t.lang)
+	askUser := slices.ContainsFunc(t.tools, func(d ToolDef) bool { return d.Name == ToolAskUser })
+	s := systemPromptFor(t.lang, askUser)
 	if t.metricsUnavailable != "" {
 		s += "\n\n" + t.metricsUnavailable
 	}

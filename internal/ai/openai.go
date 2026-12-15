@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -19,6 +20,7 @@ type openAI struct {
 	base string
 	key  string
 	hc   *http.Client
+	log  *slog.Logger
 	// compat is the "openai-compatible" type: a server of unknown make, so the
 	// request carries only fields every such server knows (max_tokens rather
 	// than max_completion_tokens).
@@ -31,9 +33,7 @@ type openAI struct {
 // token cap is sent as max_tokens, and reasoning_effort only when the model
 // configures an effort.
 func NewOpenAICompatible(baseURL, apiKey string, hc *http.Client) Provider {
-	p := NewOpenAI(baseURL, apiKey, hc).(*openAI)
-	p.compat = true
-	return p
+	return newOpenAI(baseURL, apiKey, hc, true, slog.Default())
 }
 
 // NewOpenAI returns a Provider for the Chat Completions API. baseURL "" means
@@ -41,6 +41,10 @@ func NewOpenAICompatible(baseURL, apiKey string, hc *http.Client) Provider {
 // /v1. apiKey may be empty (local servers). hc nil means a client with dial,
 // TLS and response-header timeouts but no overall timeout.
 func NewOpenAI(baseURL, apiKey string, hc *http.Client) Provider {
+	return newOpenAI(baseURL, apiKey, hc, false, slog.Default())
+}
+
+func newOpenAI(baseURL, apiKey string, hc *http.Client, compat bool, log *slog.Logger) *openAI {
 	if baseURL == "" {
 		baseURL = openAIDefaultBase
 	}
@@ -49,7 +53,7 @@ func NewOpenAI(baseURL, apiKey string, hc *http.Client) Provider {
 	} else {
 		hc = noRedirects(hc)
 	}
-	return &openAI{base: strings.TrimRight(baseURL, "/"), key: apiKey, hc: hc}
+	return &openAI{base: strings.TrimRight(baseURL, "/"), key: apiKey, hc: hc, compat: compat, log: log}
 }
 
 // ---- request ----
@@ -190,7 +194,7 @@ func (o *openAI) Complete(ctx context.Context, req Request, onText func(string))
 	}
 	ib := newIdleBody(resp.Body, sseIdleTimeout, idle)
 	defer ib.Close()
-	out, err := o.readStream(rctx, ib, onText)
+	out, err := o.readStream(rctx, ib, req.Tools, onText)
 	if err != nil && ib.fired.Load() && ctx.Err() == nil {
 		return nil, idleError()
 	}
@@ -241,7 +245,7 @@ func openAIStopReason(s string) StopReason {
 	}
 }
 
-func (o *openAI) readStream(ctx context.Context, body io.Reader, onText func(string)) (*Response, error) {
+func (o *openAI) readStream(ctx context.Context, body io.Reader, tools []ToolDef, onText func(string)) (*Response, error) {
 	var (
 		calls    []*oCall
 		byIndex  = map[int]*oCall{}
@@ -249,8 +253,18 @@ func (o *openAI) readStream(ctx context.Context, body io.Reader, onText func(str
 		usage    Usage
 		finish   string
 		finished bool
+		hasText  bool
+		inline   = inlineCallStream{log: o.log}
 		sse      = newSSEReader(body)
 	)
+	emit := func(delta string) {
+		if delta != "" {
+			text.WriteString(delta)
+			if onText != nil {
+				onText(delta)
+			}
+		}
+	}
 loop:
 	for {
 		_, data, err := sse.Next()
@@ -286,10 +300,8 @@ loop:
 		}
 		c := ch.Choices[0]
 		if c.Delta.Content != "" {
-			text.WriteString(c.Delta.Content)
-			if onText != nil {
-				onText(c.Delta.Content)
-			}
+			hasText = true
+			emit(inline.add(c.Delta.Content))
 		}
 		for _, tc := range c.Delta.ToolCalls {
 			var call *oCall
@@ -326,10 +338,12 @@ loop:
 			finish, finished = c.FinishReason, true
 		}
 	}
-	if !finished && len(calls) == 0 && text.Len() == 0 {
+	if !finished && len(calls) == 0 && !hasText {
 		return nil, &ProviderError{Code: "protocol", Message: "model stream ended before it finished", Retryable: true}
 	}
 
+	tail, inlineCalls := inline.finish(ctx, tools)
+	emit(tail)
 	msg := Message{Role: RoleAssistant, Text: text.String()}
 	for i, c := range calls {
 		args := strings.TrimSpace(c.args.String())
@@ -344,6 +358,10 @@ loop:
 			id = fmt.Sprintf("call_%d", i+1)
 		}
 		msg.ToolCalls = append(msg.ToolCalls, ToolCall{ID: id, Name: c.name, Input: json.RawMessage(args)})
+	}
+	for i, c := range inlineCalls {
+		c.ID = fmt.Sprintf("call_inline_%d", i+1)
+		msg.ToolCalls = append(msg.ToolCalls, c)
 	}
 	stop := openAIStopReason(finish)
 	if len(msg.ToolCalls) > 0 {

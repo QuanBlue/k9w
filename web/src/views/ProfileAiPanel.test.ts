@@ -168,9 +168,9 @@ describe("ProfileAiPanel", () => {
     expect(aiForm!.save()).toBe(true);
     expect(store.has(AI_MODEL_KEY)).toBe(false);
 
-    // Answer language defaults to English, saves Vietnamese and Same as the question, and clears back to English
+    // Answer language defaults to auto, saves Vietnamese and English, and clears back to auto.
     const langBtn = findAll(root, "button").find((b) => b.props.id === "profile-ai-language-select")!;
-    expect(langBtn.props["data-value"]).toBe("en");
+    expect(langBtn.props["data-value"]).toBe("auto");
     langBtn.props.onClick({ detail: 1 });
     findAll(root, "li")
       .find((li) => li.props["data-value"] === "vi")!
@@ -183,19 +183,19 @@ describe("ProfileAiPanel", () => {
 
     langBtn.props.onClick({ detail: 1 });
     findAll(root, "li")
-      .find((li) => li.props["data-value"] === "auto")!
-      .props.onClick({ preventDefault: vi.fn() });
-    expect(aiForm!.save()).toBe(true);
-    expect(store.get(AI_LANGUAGE_KEY)).toBe("auto");
-    expect(langBtn.props["data-value"]).toBe("auto");
-
-    langBtn.props.onClick({ detail: 1 });
-    findAll(root, "li")
       .find((li) => li.props["data-value"] === "en")!
       .props.onClick({ preventDefault: vi.fn() });
     expect(aiForm!.save()).toBe(true);
-    expect(store.has(AI_LANGUAGE_KEY)).toBe(false);
+    expect(store.get(AI_LANGUAGE_KEY)).toBe("en");
     expect(langBtn.props["data-value"]).toBe("en");
+
+    langBtn.props.onClick({ detail: 1 });
+    findAll(root, "li")
+      .find((li) => li.props["data-value"] === "auto")!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(aiForm!.save()).toBe(true);
+    expect(store.has(AI_LANGUAGE_KEY)).toBe(false);
+    expect(langBtn.props["data-value"]).toBe("auto");
 
     // Synced prefs update refreshes both model and language
     store.delete(AI_MODEL_KEY);
@@ -335,9 +335,9 @@ describe("ProfileAiPanel", () => {
         throw new Error("blocked");
       },
     });
-    expect(readSavedLanguage()).toBe("en");
+    expect(readSavedLanguage()).toBe("auto");
     expect(writeSavedLanguage("vi")).toBe("vi");
-    expect(writeSavedLanguage("bogus")).toBe("en");
+    expect(writeSavedLanguage("bogus")).toBe("auto");
 
     // Rendering with throwing localStorage exercises readSavedModel/writeSavedModel catch paths
     h.getAiInfo.mockResolvedValueOnce({ models: [{ ref: "a/m", label: "M", provider: "a" }], readOnly: true, toolCallsPerTurn: 1, userKeys: false });
@@ -357,7 +357,7 @@ describe("ProfileAiPanel", () => {
 
     const store = setupStorage();
     store.set(AI_LANGUAGE_KEY, "klingon");
-    expect(readSavedLanguage()).toBe("en");
+    expect(readSavedLanguage()).toBe("auto");
     store.set(AI_MODEL_KEY, "custom/missing-model");
 
     h.getAiInfo.mockRejectedValueOnce(new ApiError(500, "err", "models down"));

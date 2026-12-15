@@ -87,7 +87,7 @@ type Options struct {
 	UsageKind string
 	Replicas  int
 	// UserLanguage returns the answer language preference (k9w.ai.language) of
-	// user ("en", "vi", "auto", or "" when unset). nil defaults to English.
+	// user ("en", "vi", "auto", or "" when unset). nil defaults to LangAuto.
 	UserLanguage func(ctx context.Context, user string) string
 }
 
@@ -229,16 +229,9 @@ func (s *Service) resolveLanguage(ctx context.Context, id kube.Identity, explici
 		return NormalizeLanguage(explicit)
 	}
 	if id.Dev || id.Username == "" {
-		return LangEnglish
+		return LangAuto
 	}
-	fn := s.opt.UserLanguage
-	if fp := s.userLanguage.Load(); fp != nil {
-		fn = *fp
-	}
-	if fn == nil {
-		return LangEnglish
-	}
-	return NormalizeLanguage(fn(ctx, id.Username))
+	return NormalizeLanguage(s.LanguageOf(ctx, id.Username))
 }
 
 // Usage is the usage of every person today, most tokens first, at most 200
@@ -309,7 +302,7 @@ func (s *Service) build(pc *ProviderConfig, key string) (Provider, error) {
 	if s.opt.NewProvider != nil {
 		p, err = s.opt.NewProvider(&withKey)
 	} else {
-		p, err = withKey.NewProvider(s.opt.HTTPClient)
+		p, err = withKey.newProvider(s.opt.HTTPClient, s.log)
 	}
 	if err != nil {
 		return nil, err
@@ -916,16 +909,16 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 			return false
 		}
 	}
-	if rej := t.screen(parent, ct, now); rej != nil {
-		t.reject(rej.code, rej.note)
-		return false
-	}
-	t.kind = ct.Kind
 	explicitLang := ""
 	if t.svc != nil {
 		explicitLang = t.svc.lang
 	}
 	t.lang = s.resolveLanguage(parent, t.id, explicitLang)
+	if rej := t.screen(parent, ct, now); rej != nil {
+		t.reject(rej.code, rej.note)
+		return false
+	}
+	t.kind = ct.Kind
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
 	t.ask, t.t0 = ct.Kind == TurnAsk, now

@@ -6,6 +6,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import { confirmSettings, errorText, getMe, getSettings, putSettings, type SettingInfo, type SettingsState } from "../api";
 import { changes as diff, isReadOnly, MANAGED_SETTINGS_TEXT, movedTo, putValues, secondsUntil, settingsErrorText, withEdit, withoutEdit, type Change, type Edits } from "../adminSettings";
+import { BASE } from "../base";
 import { withStepUp } from "../auth/stepup";
 import type { Env } from "./env";
 
@@ -178,7 +179,7 @@ export function createSettingsStore(env: Env, api: SettingsApi = SERVER_SETTINGS
         after?.();
         return;
       }
-      const moved = movedTo(r.url, location.origin);
+      const moved = movedTo(r.url, location.origin, BASE);
       const info = {
         text: r.confirmBy ? "k9w is restarting with the new settings…" : "k9w is restarting…",
         url: r.url,

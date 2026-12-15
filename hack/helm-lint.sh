@@ -603,6 +603,13 @@ cp -r "$chart" "$notes_chart"
 { echo '{{- define "k9w.testNotes" -}}'; cat "$notes_chart/templates/NOTES.txt"; echo '{{- end -}}'; } > "$notes_chart/templates/_notes_test.tpl"
 printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: notes\ndata:\n  notes: |\n{{- include "k9w.testNotes" . | nindent 4 }}\n' > "$notes_chart/templates/notes-render.yaml"
 ! helm template k9w "$notes_chart" -n k9w "${url[@]}" --show-only templates/notes-render.yaml | grep -q 'MATTERMOST-COMPATIBLE ALERTS' || { echo "FAIL  defaults: Mattermost NOTES shown when off"; fail=1; }
+# Sub-path installs: K9W_EXTERNAL_URL and NOTES keep ingress.path / httpRoute.path.
+notes_ing_sub="$(helm template k9w "$notes_chart" -n k9w --set ingress.host=a.com,ingress.path=/k9w --show-only templates/notes-render.yaml)"
+grep -q 'sign in at https://a.com/k9w' <<<"$notes_ing_sub" && grep -q 'route a.com/k9w ' <<<"$notes_ing_sub" || { echo "FAIL  ingress-subpath-notes: NOTES missing https://a.com/k9w"; fail=1; }
+grep -A1 'name: K9W_EXTERNAL_URL$' "$out/ingress-host-path.yaml" | grep -q 'value: "https://admin.example.com/a/k9w"' || { echo "FAIL  ingress-host-path: K9W_EXTERNAL_URL missing subpath"; fail=1; }
+notes_rt_sub="$(helm template k9w "$notes_chart" -n k9w --set httpRoute.hostname=a.com,httpRoute.path=/k9w --show-only templates/notes-render.yaml)"
+grep -q 'sign in at https://a.com/k9w' <<<"$notes_rt_sub" && grep -q 'route a.com/k9w ' <<<"$notes_rt_sub" || { echo "FAIL  httproute-subpath-notes: NOTES missing https://a.com/k9w"; fail=1; }
+grep -A1 'name: K9W_EXTERNAL_URL$' "$out/httproute-hostname.yaml" | grep -q 'value: "https://admin.example.com/m/k9w"' || { echo "FAIL  httproute-hostname: K9W_EXTERNAL_URL missing subpath"; fail=1; }
 
 # 1) Default (gateway + separate WS URL + delivery) and remote cluster (plain Mattermost, derived WS, DM-only without channelId).
 good alerts-mm-clusters "${url[@]}" \

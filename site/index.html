@@ -658,7 +658,7 @@ kubectl -n k9w rollout status deploy/k9w
 <span class="c"># Create the first user, alice, as super-admin: prints a one-time sign-in link</span>
 kubectl -n k9w exec deploy/k9w -- \
   k9w user add alice --group k9w:super-admin</code></pre>
-        <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code>, or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
+        <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code> (plus <code>--set ingress.path=/k9w</code> for a sub path), or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
       <div role="tabpanel" id="i-local">
 <pre><code><span class="c"># Needs Go 1.27.5+, Node 22+ and a kubeconfig that may impersonate users</span>

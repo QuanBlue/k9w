@@ -208,11 +208,12 @@ export function valueProblem(s: SettingInfo, v: string): string {
 /** Seconds until a deadline, never negative. */
 export const secondsUntil = (deadlineMs: number, nowMs: number): number => Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
 
-/** Whether a URL is served from another origin than the page: the admin has to go there. */
-export function movedTo(url: string | undefined, here: string): boolean {
+/** Whether a URL is served from another origin or base path than the page: the admin has to go there. */
+export function movedTo(url: string | undefined, here: string, base = ""): boolean {
   if (!url) return false;
   try {
-    return new URL(url).origin !== here;
+    const u = new URL(url);
+    return u.origin !== here || u.pathname.replace(/\/+$/, "") !== base.replace(/\/+$/, "");
   } catch {
     return false;
   }

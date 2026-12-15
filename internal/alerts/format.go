@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -518,15 +519,12 @@ func splitLong(s string, n int) []string {
 
 // ---- shared message formatting helpers ----
 
-// urlHost extracts the host (and any non-default port) from k9w's public or
-// external http(s) URL for footers; "" when raw is empty or invalid.
-func urlHost(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Hostname() == "" {
+// footerLink links the visible app address to the full installation URL.
+// Keep escaped path segments intact and clip only the label, never the href.
+func footerLink(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
@@ -538,9 +536,21 @@ func urlHost(raw string) string {
 		port = ""
 	}
 	if port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return ""
+		}
 		host += ":" + port
 	}
-	return clipRunes(host, 128)
+	u.Host = host
+	if u.RawPath != "" && u.RawPath != u.EscapedPath() {
+		// A literal space or non-ASCII byte makes EscapedPath discard the
+		// entire RawPath, including encoded slashes. Keep the percent escapes
+		// already validated by url.Parse while encoding the other bytes.
+		u.RawPath = strings.ReplaceAll((&url.URL{Path: u.RawPath}).EscapedPath(), "%25", "%")
+	}
+	label := host + strings.TrimRight(u.EscapedPath(), "/")
+	href := strings.TrimRight(u.String(), "/") + "/"
+	return `<a href="` + escape(href) + `">` + escape(clipRunes(label, 128)) + "</a>"
 }
 
 // clusterLabel formats a cluster for footers: "DisplayName (id)" when a
@@ -554,7 +564,7 @@ func clusterLabel(id, displayName string) string {
 
 // formatFooter builds the dim italic footer line used at the bottom of alerts,
 // test messages, link confirmations, and AI answers.
-func formatFooter(prefix, cluster, displayName string, extra ...string) string {
+func formatFooter(prefix, cluster, displayName string, publicURLs ...string) string {
 	var parts []string
 	if prefix != "" {
 		parts = append(parts, escape(prefix))
@@ -562,9 +572,9 @@ func formatFooter(prefix, cluster, displayName string, extra ...string) string {
 	if label := clusterLabel(cluster, displayName); label != "" {
 		parts = append(parts, escape(label))
 	}
-	for _, s := range extra {
-		if s != "" {
-			parts = append(parts, escape(s))
+	for _, raw := range publicURLs {
+		if link := footerLink(raw); link != "" {
+			parts = append(parts, link)
 		}
 	}
 	if len(parts) == 0 {
@@ -667,10 +677,14 @@ func severityEmoji(kind, state string) string {
 	}
 }
 
-func formatTestMessage(cluster, displayName, host string) string {
+func formatTestMessage(cluster, displayName, publicURL string) string {
 	out := "🔔 <b>[" + escape(cluster) + "] k9w test message</b>\n\n" +
 		"Alerts for cluster <code>" + escape(cluster) + "</code> will arrive here."
-	if footer := formatFooter("", cluster, displayName, host); footer != "" {
+	footer := formatFooter("", cluster, displayName, publicURL)
+	if units(out)+2+units(footer) > maxMessage {
+		footer = formatFooter("", cluster, displayName)
+	}
+	if footer != "" {
 		out += "\n\n" + footer
 	}
 	return out

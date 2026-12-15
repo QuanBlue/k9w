@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- Telegram and Mattermost alert and test message footers now link to the full k9w address, including the configured base path (for example, `monitoring.example.com/k9w`).
+
 ## [0.11.0] - 2026-12-15
 
 ### Added

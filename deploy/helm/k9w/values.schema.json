@@ -259,6 +259,14 @@
     "execMaxLifetime": {"$ref": "#/definitions/duration"},
     "maxShellsPerUser": {"type": "integer", "minimum": 1, "maximum": 100},
     "streamRecheckInterval": {"$ref": "#/definitions/duration"},
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "readTimeout": {"$ref": "#/definitions/duration"},
+        "unreadableAfter": {"$ref": "#/definitions/duration"}
+      }
+    },
     "terminationGracePeriodSeconds": {"description": "k9w waits up to 35 s when it stops.", "type": "integer", "minimum": 35, "maximum": 3600},
     "extraEnv": {
       "type": "array",

@@ -567,6 +567,8 @@ def main() -> int:
         ("execMaxLifetime", "DefaultExecMaxLifetime", "internal/config/config.go", "dur"),
         ("maxShellsPerUser", "DefaultMaxShellsPerUser", "internal/config/config.go", "int"),
         ("streamRecheckInterval", "DefaultStreamRecheck", "internal/config/config.go", "dur"),
+        ("state.readTimeout", "DefaultStateReadTimeout", "internal/config/config.go", "dur"),
+        ("state.unreadableAfter", "DefaultStateUnreadableAfter", "internal/config/config.go", "dur"),
         ("debug.node.namespace", "DefaultDebugNodeNamespace", "internal/config/debug.go", "str"),
         ("debug.nodeRole", "DefaultDebugNodeRole", "internal/config/debug.go", "str"),
         ("debug.podTTL", "DefaultDebugPodTTL", "internal/config/debug.go", "dur"),

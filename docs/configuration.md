@@ -36,6 +36,8 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--debug-clusters` | none | JSON map of per-cluster deployment defaults keyed by cluster id (`default` or remote id): `{"default":{"enabled":true,"node":{"enabled":true,"namespace":"ops"}},"prod":{"enabled":true}}` (`K9W_DEBUG_CLUSTERS`; Helm `debug.clusters`). Console overrides in **Admin > Clusters > Edit > Debug** win per cluster |
 | `--debug-pod-ttl` | `1h` | `activeDeadlineSeconds` safety-net TTL for copy and node debug pods, `5m` to `24h` (`K9W_DEBUG_POD_TTL`; setting `debug-pod-ttl`, Helm `debug.podTTL`) |
 | `--debug-sweeper` | `false` | Deployment-only (shown read-only in **Admin > Server > Debug** with last run, pods removed, total since start, and last error): every 10 min delete finished or expired (`> 2×TTL`) pods carrying both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` using k9w's own ServiceAccount (`K9W_DEBUG_SWEEPER`; Helm `debug.sweeper.enabled`) |
+| `--state-read-timeout` | `20s` | Allow 5s to 2m to read the keys for each restore check (`K9W_STATE_READ_TIMEOUT`) |
+| `--state-unreadable-after` | `2m` | Pause new requests after continuous keys read failures, 30s to 15m and at least the read timeout (`K9W_STATE_UNREADABLE_AFTER`) |
 | `--stream-recheck-interval` | `60s` | How often open shells, log follows and watches are checked against RBAC again |
 | `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
 | `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |

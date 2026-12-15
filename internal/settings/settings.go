@@ -57,6 +57,7 @@ const (
 const (
 	GroupFeatures = "features"
 	GroupDebug    = "debug"
+	GroupState    = "state"
 	GroupSessions = "sessions"
 	GroupAccess   = "access"
 	GroupNetwork  = "network"
@@ -100,6 +101,8 @@ var Keys = []Key{
 	{"session-idle-timeout", GroupSessions, KindDuration, config.DefaultSessionIdle.String(), false, nil},
 	{"session-absolute-timeout", GroupSessions, KindDuration, config.DefaultSessionAbsolute.String(), false, nil},
 	{"exec-idle-timeout", GroupSessions, KindDuration, config.DefaultExecIdle.String(), false, nil},
+	{"state-read-timeout", GroupState, KindDuration, config.DefaultStateReadTimeout.String(), false, nil},
+	{"state-unreadable-after", GroupState, KindDuration, config.DefaultStateUnreadableAfter.String(), false, nil},
 	{"groups", GroupAccess, KindList, strings.Join(config.DefaultGroups, ","), false, nil},
 	{"listen", GroupNetwork, KindString, config.DefaultListen, true, nil},
 	{"external-url", GroupNetwork, KindString, "", true, nil},
@@ -223,6 +226,10 @@ func Value(cfg *config.Config, key string) string {
 		return cfg.SessionMax.String()
 	case "exec-idle-timeout":
 		return cfg.ExecIdleTimeout.String()
+	case "state-read-timeout":
+		return cfg.StateReadTimeout.String()
+	case "state-unreadable-after":
+		return cfg.StateUnreadableAfter.String()
 	case "groups":
 		return strings.Join(cfg.Groups, ",")
 	case "listen":

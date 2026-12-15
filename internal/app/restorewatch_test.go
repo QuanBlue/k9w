@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -73,7 +74,7 @@ func TestRestoreWatchPausesAndReloads(t *testing.T) {
 	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreID] = []byte("first") })
 	var reloads, pauses atomic.Int32
 	var reason atomic.Value
-	w := newRestoreWatch(context.Background(), b, "first", func(r string) { reason.Store(r); reloads.Add(1) }, func() { pauses.Add(1) }, quiet, time.Now)
+	w := newRestoreWatch(context.Background(), b, "first", func(r string) { reason.Store(r); reloads.Add(1) }, func() { pauses.Add(1) }, quiet, time.Now, stateTimeouts{})
 	w.start(10 * time.Millisecond)
 	defer w.stop()
 	if w.Paused() {
@@ -114,7 +115,7 @@ func TestRestoreWatchIsStaleWhileTheReloadRuns(t *testing.T) {
 	var w *restoreWatch
 	var staleAtReload atomic.Bool
 	var reloads atomic.Int32
-	w = newRestoreWatch(context.Background(), b, "first", func(string) { staleAtReload.Store(w.Paused()); reloads.Add(1) }, nil, quiet, time.Now)
+	w = newRestoreWatch(context.Background(), b, "first", func(string) { staleAtReload.Store(w.Paused()); reloads.Add(1) }, nil, quiet, time.Now, stateTimeouts{})
 	w.start(10 * time.Millisecond)
 	defer w.stop()
 	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreID] = []byte("r1") }) // no lock left
@@ -133,7 +134,7 @@ func TestRestoreWatchLockExpiresByItsOwnClock(t *testing.T) {
 	clock := func() time.Time { return now }
 	// Written by a host far ahead: an absolute expiry would hold for hours.
 	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreLock] = lockJSON(t, "r", now.Add(5*time.Hour)) })
-	w := newRestoreWatch(context.Background(), b, "", nil, nil, quiet, clock)
+	w := newRestoreWatch(context.Background(), b, "", nil, nil, quiet, clock, stateTimeouts{})
 	if !w.Paused() {
 		t.Fatal("a fresh lock does not pause")
 	}
@@ -151,7 +152,7 @@ func TestRestoreWatchKeysOutage(t *testing.T) {
 	var log bytes.Buffer
 	var pauses, reloads int
 	w := newRestoreWatch(ctx, b, "", func(string) { reloads++ }, func() { pauses++ },
-		slog.New(slog.NewTextHandler(&log, nil)), func() time.Time { return now })
+		slog.New(slog.NewTextHandler(&log, nil)), func() time.Time { return now }, stateTimeouts{})
 	b.fail.Store(true)
 	for i := 0; i < 2; i++ {
 		w.check(ctx)
@@ -161,7 +162,7 @@ func TestRestoreWatchKeysOutage(t *testing.T) {
 		t.Fatal("paused after two failed reads")
 	}
 	// Many failures still leave reads and existing sessions alone.
-	for elapsed := 2 * restorePoll; elapsed < restoreUnreadableAfter; elapsed += restorePoll {
+	for elapsed := 2 * restorePoll; elapsed < config.DefaultStateUnreadableAfter; elapsed += restorePoll {
 		w.check(ctx)
 		if w.Paused() || pauses != 0 || !errors.Is(w.allowWrite(ctx), store.ErrRestoring) {
 			t.Fatalf("short outage: reason %q, pauses %d", w.pauseReason(), pauses)
@@ -183,7 +184,7 @@ func TestRestoreWatchKeysOutage(t *testing.T) {
 		t.Fatalf("recovery: reason %q, reloads %d, pauses %d", w.pauseReason(), reloads, pauses)
 	}
 	b.fail.Store(true)
-	now = now.Add(restoreUnreadableAfter)
+	now = now.Add(config.DefaultStateUnreadableAfter)
 	w.check(ctx)
 	if w.Paused() {
 		t.Fatal("a good read did not reset the outage window")
@@ -195,10 +196,10 @@ func TestRestoreWatchLockTakesPrecedenceOverOutage(t *testing.T) {
 	b := &flaky{MemoryBackend: store.NewMemoryBackend()}
 	now := time.Now()
 	var pauses, reloads int
-	w := newRestoreWatch(ctx, b, "", func(string) { reloads++ }, func() { pauses++ }, quiet, func() time.Time { return now })
+	w := newRestoreWatch(ctx, b, "", func(string) { reloads++ }, func() { pauses++ }, quiet, func() time.Time { return now }, stateTimeouts{})
 	b.fail.Store(true)
 	w.check(ctx)
-	now = now.Add(restoreUnreadableAfter)
+	now = now.Add(config.DefaultStateUnreadableAfter)
 	w.check(ctx)
 	if w.pauseReason() != server.StateUnreadable || pauses != 0 {
 		t.Fatal("unreadable keys treated as a restore")
@@ -212,7 +213,7 @@ func TestRestoreWatchLockTakesPrecedenceOverOutage(t *testing.T) {
 	}
 	b.fail.Store(true)
 	w.check(ctx)
-	now = now.Add(restoreUnreadableAfter)
+	now = now.Add(config.DefaultStateUnreadableAfter)
 	w.check(ctx)
 	if w.pauseReason() != server.RestoreInProgress || pauses != 1 {
 		t.Fatal("lost or repeated a known restore during an outage")
@@ -237,7 +238,7 @@ func TestRestoreWatchNoSpuriousReload(t *testing.T) {
 	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreID] = []byte("r0") })
 	b.fail.Store(true)
 	var reloads atomic.Int32
-	w := newRestoreWatch(context.Background(), b, "r0", func(string) { reloads.Add(1) }, nil, quiet, time.Now)
+	w := newRestoreWatch(context.Background(), b, "r0", func(string) { reloads.Add(1) }, nil, quiet, time.Now, stateTimeouts{})
 	b.fail.Store(false)
 	w.check(context.Background())
 	if reloads.Load() != 0 {
@@ -261,7 +262,7 @@ func TestFencedBackendRefusesWritesAcrossARestore(t *testing.T) {
 	if err := write(); err != nil {
 		t.Fatalf("an unarmed guard refused: %v", err)
 	}
-	w := newRestoreWatch(ctx, keys, "r0", nil, nil, quiet, time.Now)
+	w := newRestoreWatch(ctx, keys, "r0", nil, nil, quiet, time.Now, stateTimeouts{})
 	g.arm(w)
 	if err := write(); err != nil {
 		t.Fatalf("refused without a restore: %v", err)
@@ -280,7 +281,7 @@ func TestFencedBackendRefusesWritesAcrossARestore(t *testing.T) {
 		t.Fatalf("after the restore: %v", err)
 	}
 	// A generation built after the restore writes again.
-	w2 := newRestoreWatch(ctx, keys, "r1", nil, nil, quiet, time.Now)
+	w2 := newRestoreWatch(ctx, keys, "r1", nil, nil, quiet, time.Now, stateTimeouts{})
 	g.arm(w2)
 	if err := write(); err != nil {
 		t.Fatalf("the new generation: %v", err)
@@ -291,5 +292,75 @@ func TestFencedBackendRefusesWritesAcrossARestore(t *testing.T) {
 	}
 	if g.wrap(users) != users {
 		t.Fatal("wrapped twice")
+	}
+}
+
+type deadlineKeys struct {
+	*flaky
+	deadline time.Time
+}
+
+func (b *deadlineKeys) Load(ctx context.Context) (store.Snapshot, error) {
+	b.deadline, _ = ctx.Deadline()
+	if err := ctx.Err(); err != nil {
+		return store.Snapshot{}, err
+	}
+	return b.flaky.Load(ctx)
+}
+
+func TestRestoreWatchStateTimeouts(t *testing.T) {
+	ctx := context.Background()
+	base := config.Config{
+		SessionIdle: config.DefaultSessionIdle, SessionMax: config.DefaultSessionAbsolute,
+		StateReadTimeout: 45 * time.Second, StateUnreadableAfter: 3 * time.Minute,
+	}
+	settings := store.NewMemoryBackend()
+	rs := mustRuntimeSettings(t, settings, &base, nil, false, false, quiet)
+	keys := &deadlineKeys{flaky: &flaky{MemoryBackend: store.NewMemoryBackend()}}
+	now := time.Now()
+	start := time.Now()
+	w := newRestoreWatch(ctx, keys, "", nil, nil, quiet, func() time.Time { return now }, stateTimeouts{&base, rs})
+	checkDeadline := func(start time.Time, want time.Duration) {
+		t.Helper()
+		if keys.deadline.Before(start.Add(want)) || keys.deadline.After(time.Now().Add(want)) {
+			t.Fatalf("keys deadline %v, want %v after start", keys.deadline, want)
+		}
+	}
+	checkDeadline(start, 45*time.Second)
+	start = time.Now()
+	if err := w.allowWrite(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkDeadline(start, 45*time.Second)
+	short, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	deadline, _ := short.Deadline()
+	if err := w.allowWrite(short); err != nil || !keys.deadline.Equal(deadline) {
+		t.Fatalf("shorter caller deadline: got %v, want %v, err %v", keys.deadline, deadline, err)
+	}
+	cancel()
+	if !errors.Is(w.allowWrite(short), store.ErrRestoring) {
+		t.Fatal("allowed a write after caller cancellation")
+	}
+
+	// A save takes effect on the next poll and write, with no new watcher.
+	if _, err := rs.Update(ctx, map[string]*string{"state-read-timeout": new("35s"), "state-unreadable-after": new("40s")}); err != nil {
+		t.Fatal(err)
+	}
+	keys.fail.Store(true)
+	start = time.Now()
+	w.check(ctx)
+	checkDeadline(start, 35*time.Second)
+	now = now.Add(40*time.Second - time.Nanosecond)
+	w.check(ctx)
+	start = time.Now()
+	if w.Paused() || !errors.Is(w.allowWrite(ctx), store.ErrRestoring) {
+		t.Fatal("a brief outage must block writes only")
+	}
+	checkDeadline(start, 35*time.Second)
+	now = now.Add(time.Nanosecond)
+	w.check(ctx)
+	if w.pauseReason() != server.StateUnreadable {
+		t.Fatal("did not pause at the configured window")
 	}
 }

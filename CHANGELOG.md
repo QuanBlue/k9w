@@ -9,12 +9,13 @@ change flags, chart values or the API.
 
 ### Added
 
+- Tune restore checks for slow API servers with `--state-read-timeout` (default `20s`) and `--state-unreadable-after` (default `2m`). Set them in Helm with `state.readTimeout` and `state.unreadableAfter` or change them live in **Admin > Server > State**.
 - Helm NOTES list the commands to reset an admin's password or two-factor (OTP, passkeys) and to clear sign-in waits.
 - Ask about another user's message or a monitoring bot's alert by replying with `/ask …` in Telegram or `@<botname> ask …` in a Mattermost-compatible thread.
 
 ### Fixed
 
-- The restore watcher no longer disconnects shells and port forwards or shows a false restore notice when it cannot read k9w's keys. After a minute of failed reads, the page shows a retry notice and recovers without reloading.
+- The restore watcher no longer disconnects shells and port forwards or shows a false restore notice when it cannot read k9w's keys. After the configured window of failed reads, the page shows a retry notice and recovers without reloading.
 - Web: selected text in the AI input stays readable (the selection is drawn under the text, not over it).
 - Web: a label, colour or name saved in Admin > Clusters shows in the header and the cluster picker at once, not after the next 30 s refresh.
 - Telegram and Mattermost alert and test message footers now link to the full k9w address, including the configured base path (for example, `monitoring.example.com/k9w`).

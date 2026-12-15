@@ -129,6 +129,12 @@ func (s *runtimeSettings) ExecIdle() time.Duration {
 	return s.effective.ExecIdleTimeout
 }
 
+func (s *runtimeSettings) StateTimeouts() (read, unreadableAfter time.Duration) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effective.StateReadTimeout, s.effective.StateUnreadableAfter
+}
+
 func (s *runtimeSettings) Effective() config.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -228,6 +234,7 @@ func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	switch key {
 	case "read-only", "feature-exec", "feature-secret-reveal", "feature-debug",
 		"debug-images", "debug-sysadmin-profile", "debug-node-role", "debug-pod-ttl",
+		"state-read-timeout", "state-unreadable-after",
 		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone":
 		return true, ""
 	case "log-level":
@@ -358,7 +365,7 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 			}
 			cfg.Debug.PodTTL = d
 			clean[k] = d.String()
-		case "session-idle-timeout":
+		case "state-read-timeout", "state-unreadable-after", "session-idle-timeout", "session-absolute-timeout":
 			d, err := time.ParseDuration(strings.TrimSpace(v))
 			if err != nil {
 				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: %v", k, err)); e != nil {
@@ -366,17 +373,16 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 				}
 				continue
 			}
-			cfg.SessionIdle = d
-			clean[k] = d.String()
-		case "session-absolute-timeout":
-			d, err := time.ParseDuration(strings.TrimSpace(v))
-			if err != nil {
-				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: %v", k, err)); e != nil {
-					return cfg, nil, e
-				}
-				continue
+			switch k {
+			case "state-read-timeout":
+				cfg.StateReadTimeout = d
+			case "state-unreadable-after":
+				cfg.StateUnreadableAfter = d
+			case "session-idle-timeout":
+				cfg.SessionIdle = d
+			case "session-absolute-timeout":
+				cfg.SessionMax = d
 			}
-			cfg.SessionMax = d
 			clean[k] = d.String()
 		case "exec-idle-timeout":
 			d, err := time.ParseDuration(strings.TrimSpace(v))
@@ -413,6 +419,19 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 		}
 	}
 
+	if clean["state-read-timeout"] != "" || clean["state-unreadable-after"] != "" {
+		if err := cfg.ValidateStateTimeouts(); err != nil {
+			if strict {
+				return cfg, nil, settingsErr(http.StatusBadRequest, "invalid_setting", err.Error())
+			}
+			if s.log != nil {
+				s.log.Warn("settings: ignoring invalid stored state timeouts", "reason", err)
+			}
+			delete(clean, "state-read-timeout")
+			delete(clean, "state-unreadable-after")
+			cfg.StateReadTimeout, cfg.StateUnreadableAfter = base.StateReadTimeout, base.StateUnreadableAfter
+		}
+	}
 	if cfg.SessionIdle < auth.MinIdleTimeout || cfg.SessionMax < auth.MinIdleTimeout || cfg.SessionIdle > cfg.SessionMax {
 		msg := fmt.Sprintf("session timeouts: need %s <= --session-idle-timeout <= --session-absolute-timeout", auth.MinIdleTimeout)
 		if strict {

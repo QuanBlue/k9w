@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -17,11 +18,21 @@ import (
 // dependencies flat).
 const restorePoll = 2 * time.Second
 
-const (
-	restoreReadTimeout = 10 * time.Second
-	// Writes always need a fresh read. Keep serving reads through short outages.
-	restoreUnreadableAfter = time.Minute
-)
+// stateTimeouts reads both values together so each check uses one revision.
+type stateTimeouts struct {
+	base    *config.Config
+	runtime *runtimeSettings
+}
+
+func (s stateTimeouts) current() (read, unreadableAfter time.Duration) {
+	if s.runtime != nil {
+		return s.runtime.StateTimeouts()
+	}
+	if s.base != nil && s.base.StateReadTimeout != 0 {
+		return s.base.StateReadTimeout, s.base.StateUnreadableAfter
+	}
+	return config.DefaultStateReadTimeout, config.DefaultStateUnreadableAfter
+}
 
 // RestoreReason is the reason of the reload a restore causes; the supervisor
 // treats it apart (it retries, then exits, but never keeps the old state).
@@ -41,11 +52,12 @@ const RestoreReason = "state restored from a backup"
 //     changed, so nothing sealed with the replaced keys lands in the restored
 //     state.
 type restoreWatch struct {
-	b       store.Backend
-	log     *slog.Logger
-	now     func() time.Time
-	reload  func(reason string)
-	onPause func()
+	b        store.Backend
+	log      *slog.Logger
+	now      func() time.Time
+	reload   func(reason string)
+	onPause  func()
+	timeouts stateTimeouts
 
 	// id is the restore ID this generation started with.
 	id string
@@ -70,8 +82,8 @@ type restoreWatch struct {
 
 // newRestoreWatch reads the keys once; start polls them. id is the restore ID
 // of the keys this generation was built from.
-func newRestoreWatch(ctx context.Context, b store.Backend, id string, reload func(string), onPause func(), log *slog.Logger, now func() time.Time) *restoreWatch {
-	w := &restoreWatch{b: b, id: id, log: log, now: now, reload: reload, onPause: onPause, done: make(chan struct{})}
+func newRestoreWatch(ctx context.Context, b store.Backend, id string, reload func(string), onPause func(), log *slog.Logger, now func() time.Time, timeouts stateTimeouts) *restoreWatch {
+	w := &restoreWatch{b: b, timeouts: timeouts, id: id, log: log, now: now, reload: reload, onPause: onPause, done: make(chan struct{})}
 	w.check(ctx)
 	return w
 }
@@ -101,11 +113,23 @@ func (w *restoreWatch) run(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// timedKeys bounds each read separately, including retries during startup.
+// Saves keep the caller's original context.
+type timedKeys struct {
+	store.Backend
+	timeout time.Duration
+}
+
+func (b timedKeys) Load(ctx context.Context) (store.Snapshot, error) {
+	ctx, cancel := store.WithKeysReadTimeout(ctx, b.timeout)
+	defer cancel()
+	return b.Backend.Load(ctx)
+}
+
 // check reads the keys once.
 func (w *restoreWatch) check(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, restoreReadTimeout)
-	snap, err := w.b.Load(ctx)
-	cancel()
+	read, unreadableAfter := w.timeouts.current()
+	snap, err := timedKeys{w.b, read}.Load(ctx)
 
 	w.mu.Lock()
 	now := w.now()
@@ -116,7 +140,7 @@ func (w *restoreWatch) check(ctx context.Context) {
 		if w.failedSince.IsZero() {
 			w.failedSince = now
 		}
-		if w.reason == "" && now.Sub(w.failedSince) >= restoreUnreadableAfter {
+		if w.reason == "" && now.Sub(w.failedSince) >= unreadableAfter {
 			w.reason = server.StateUnreadable
 		}
 	} else {
@@ -210,7 +234,8 @@ func (w *restoreWatch) Paused() bool { return w.pauseReason() != "" }
 // lock, after a restore (the ID changed: this generation's keys are the
 // replaced ones), or when the keys cannot be read.
 func (w *restoreWatch) allowWrite(ctx context.Context) error {
-	snap, err := w.b.Load(ctx)
+	read, _ := w.timeouts.current()
+	snap, err := timedKeys{w.b, read}.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("%w (the keys cannot be read to rule a restore out: %v)", store.ErrRestoring, err)
 	}

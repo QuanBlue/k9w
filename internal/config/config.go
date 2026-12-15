@@ -88,6 +88,12 @@ const (
 	DefaultStreamRecheck = 60 * time.Second
 )
 
+// Defaults for the restore fence and the outage window (ADR 0016).
+const (
+	DefaultStateReadTimeout     = 20 * time.Second
+	DefaultStateUnreadableAfter = 2 * time.Minute
+)
+
 // DefaultGroups is the default impersonation group allowlist.
 var DefaultGroups = []string{"k9w:viewer", "k9w:editor", roles.SuperAdmin}
 
@@ -222,6 +228,9 @@ type Config struct {
 	MaxShellsPerUser int
 	// StreamRecheckInterval is how often open streams are checked against RBAC.
 	StreamRecheckInterval time.Duration
+
+	StateReadTimeout     time.Duration
+	StateUnreadableAfter time.Duration
 
 	LogLevel slog.Level
 	Timezone string
@@ -463,6 +472,14 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	stateRead, err := envDur("K9W_STATE_READ_TIMEOUT", DefaultStateReadTimeout)
+	if err != nil {
+		return nil, err
+	}
+	stateUnreadable, err := envDur("K9W_STATE_UNREADABLE_AFTER", DefaultStateUnreadableAfter)
+	if err != nil {
+		return nil, err
+	}
 	shells := DefaultMaxShellsPerUser
 	if v := getenv("K9W_MAX_SHELLS_PER_USER"); v != "" {
 		if shells, err = strconv.Atoi(v); err != nil {
@@ -484,6 +501,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env K9W_EXEC_IDLE_TIMEOUT)")
 	fs.DurationVar(&execLife, "exec-max-lifetime", execLife, "close a shell that has been open this long, busy or not (env K9W_EXEC_MAX_LIFETIME)")
 	fs.IntVar(&shells, "max-shells-per-user", shells, "how many shells one user may have open at once, on each replica (env K9W_MAX_SHELLS_PER_USER)")
+	fs.DurationVar(&stateRead, "state-read-timeout", stateRead, "time allowed to read the keys for each restore check, 5s to 2m (env K9W_STATE_READ_TIMEOUT)")
+	fs.DurationVar(&stateUnreadable, "state-unreadable-after", stateUnreadable, "pause new requests after continuous keys read failures, 30s to 15m and at least the read timeout (env K9W_STATE_UNREADABLE_AFTER)")
 	fs.DurationVar(&streamRecheck, "stream-recheck-interval", streamRecheck, "how often open shells, log follows and watches are checked against the cluster's RBAC again (env K9W_STREAM_RECHECK_INTERVAL)")
 
 	if err := fs.Parse(args); err != nil {
@@ -532,6 +551,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		MaxShellsPerUser: shells,
 
 		StreamRecheckInterval: streamRecheck,
+		StateReadTimeout:      stateRead,
+		StateUnreadableAfter:  stateUnreadable,
 		Features:              f,
 		HistoryRetention:      time.Duration(historyDays) * 24 * time.Hour,
 		HistoryMaxVersions:    historyVersions,
@@ -668,6 +689,20 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 // ErrNoMode is returned when no mode can be determined.
 var ErrNoMode = errors.New("no mode: use --dev-kubeconfig for local development, --kubeconfig=PATH --users-file=PATH for local accounts, or run inside a cluster")
 
+// ValidateStateTimeouts checks the pair after all deployment or live overrides.
+func (c *Config) ValidateStateTimeouts() error {
+	if c.StateReadTimeout < 5*time.Second || c.StateReadTimeout > 2*time.Minute {
+		return errors.New("--state-read-timeout must be between 5s and 2m")
+	}
+	if c.StateUnreadableAfter < 30*time.Second || c.StateUnreadableAfter > 15*time.Minute {
+		return errors.New("--state-unreadable-after must be between 30s and 15m")
+	}
+	if c.StateUnreadableAfter < c.StateReadTimeout {
+		return errors.New("--state-unreadable-after must be at least --state-read-timeout")
+	}
+	return nil
+}
+
 // Validate checks the configuration. It is called by Load.
 func (c *Config) Validate() error {
 	switch c.Mode {
@@ -735,6 +770,9 @@ func (c *Config) Validate() error {
 	}
 	if len(c.TOTPIssuer) > 64 || strings.ContainsAny(c.TOTPIssuer, ":\x00\r\n") {
 		return errors.New("--totp-issuer must have at most 64 characters, without ':' or control characters")
+	}
+	if err := c.ValidateStateTimeouts(); err != nil {
+		return err
 	}
 	if c.ExecIdleTimeout < time.Second || c.ExecIdleTimeout > 24*time.Hour {
 		return errors.New("--exec-idle-timeout must be between 1s and 24h")

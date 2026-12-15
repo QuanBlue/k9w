@@ -161,7 +161,7 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 		return out
 	}
 	byKey := indexByKey(rows)
-	for _, k := range []string{"read-only", "feature-exec", "feature-secret-reveal", "session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "feature-port-forward", "timezone"} {
+	for _, k := range []string{"read-only", "feature-exec", "feature-secret-reveal", "session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "state-read-timeout", "state-unreadable-after", "feature-port-forward", "timezone"} {
 		row := byKey[k]
 		if row == nil || row["readOnly"] == true || row["readOnlyReason"] != nil {
 			t.Fatalf("%s should be live-editable: %v", k, row)
@@ -362,5 +362,32 @@ func TestMeSaysInCluster(t *testing.T) {
 	lc := adminClient(t, l)
 	if m := lc.me().json(); m["inCluster"] != nil {
 		t.Fatalf("local me has inCluster: %v", m)
+	}
+}
+
+func TestClusterStateTimeoutsApplyLive(t *testing.T) {
+	e := newClusterEnv(t, "--state-read-timeout=25s")
+	c := adminClient(t, e)
+	for _, diff := range []string{
+		`{"state-read-timeout":"bad"}`,
+		`{"state-unreadable-after":"16m"}`,
+		`{"state-read-timeout":"1m","state-unreadable-after":"30s"}`,
+	} {
+		expect(t, put(c, `{"values":`+diff+`}`), 400, "invalid_setting")
+	}
+	for _, tc := range []struct {
+		diff        string
+		read, after time.Duration
+	}{
+		{`{"state-read-timeout":"1m","state-unreadable-after":"1m"}`, time.Minute, time.Minute},
+		{`{"state-read-timeout":null,"state-unreadable-after":null}`, 25 * time.Second, 2 * time.Minute},
+	} {
+		resp := put(c, `{"values":`+tc.diff+`}`)
+		if resp.status != 200 || resp.json()["restarting"] != false {
+			t.Fatalf("save: %d %s", resp.status, resp.body)
+		}
+		if read, after := e.app.restore.timeouts.current(); read != tc.read || after != tc.after {
+			t.Fatalf("watcher has %s/%s, want %s/%s", read, after, tc.read, tc.after)
+		}
 	}
 }

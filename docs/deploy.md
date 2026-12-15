@@ -139,11 +139,10 @@ encrypted), read the usage charts, and export or restore the whole state ([Backu
   They are one set of totals for the whole install, kept for 90 days in the Secret `k9w-stats`,
   so restarts, upgrades and new pods keep them. A pod writes what it counted every 30 seconds
   and when it stops; a pod that dies without a shutdown loses at most that.
-- **Security** and **Server.** They show the values the pod runs with (value, default, and
-  where it comes from: flag, environment or default), **read-only**. They come from the chart
-  values, so change them with `helm upgrade <release> <chart> --reuse-values --set ...` (for
-  example `auth.sessionIdleTimeout`, `auth.groups`, `externalURL`) and the pod restarts.
-  Nothing there is a secret.
+- **Security** and **Server.** Super-admins can change runtime settings, including
+  session and state timeouts, without restarting pods. The overrides in `k9w-settings`
+  take precedence over Helm values until reset. Change deployment settings such as
+  `auth.groups` and `externalURL` with `helm upgrade`.
 - **Groups.** Creating or deleting groups, and changing their members, is for local mode.
   In a cluster the console says so (`409 groups_managed`): set the allowlist with
   `auth.groups` and make your own RBAC bindings. A user's groups can still be edited in
@@ -213,6 +212,8 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `execIdleTimeout` | `15m` | Close a shell without input |
 | `execMaxLifetime` | `4h` | Close a shell that has been open this long, busy or not (`K9W_EXEC_MAX_LIFETIME`; 1s to 24h) |
 | `maxShellsPerUser` | `8` | Shells one user may have open at once, on each replica (`K9W_MAX_SHELLS_PER_USER`; 1 to 100) |
+| `state.readTimeout` | `20s` | Time allowed for each restore check to read `k9w-keys` (5s to 2m, `K9W_STATE_READ_TIMEOUT`) |
+| `state.unreadableAfter` | `2m` | Continuous failed polls before new requests get `503 state_unreadable` (30s to 15m, at least `state.readTimeout`, `K9W_STATE_UNREADABLE_AFTER`) |
 | `streamRecheckInterval` | `60s` | How often open shells, log follows and watches are checked against RBAC again (`K9W_STREAM_RECHECK_INTERVAL`; 5s to 10m) |
 | `ai.enabled` | `false` | The AI assistant (`K9W_FEATURE_AI`, `K9W_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
 | `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
@@ -1328,7 +1329,7 @@ several, and needs no database and no volume.
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | no |
 | `k9w-alerts` | Per-cluster alert switches, rules, linked Telegram groups, poller offsets and open alerts (up to 50 deliveries per cluster). Per-cluster bot tokens when set in the console, sealed with cluster-bound AAD | yes |
-| `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session/exec timeouts, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
+| `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session, exec and state timeouts, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each). Without them the history is off | no |
 
@@ -1708,6 +1709,25 @@ usual states; raise it if your state nears the 64 MiB upload limit.
 Store backups with the same care as cluster credentials: a backup and its passphrase give every
 key k9w has (sessions, TOTP secrets, API keys, cluster credentials, and the conversations when
 included).
+
+### Troubleshooting slow reads of k9w-keys
+
+If the log shows `restore: the keys cannot be read ... context deadline exceeded`
+or `restore: cannot read the keys` with a timed-out `GET secret <namespace>/k9w-keys`,
+check API server latency and connectivity from the pod. A timeout alone does not mean
+a restore is running.
+
+For a slow API server, raise `state.readTimeout` (for example, to `45s`). To keep serving
+reads through longer outages, raise `state.unreadableAfter` (for example, to `3m`).
+A super-admin can change both in **Admin > Server > State** and save without restarting
+pods. The equivalent Helm options are `--set state.readTimeout=45s --set state.unreadableAfter=3m`.
+
+Each write still requires a fresh successful keys read, even during a brief outage.
+A shorter request deadline still applies. If slow reads also delay pod startup, check
+that `startupProbe.failureThreshold` and `startupProbe.periodSeconds` allow time for
+multiple keys reads. The first failed poll starts the outage window.
+Once it expires, failed polls trigger `503 state_unreadable` on all routes except
+`/healthz`. A successful poll clears the outage unless a restore is in progress.
 
 ## Scheduled backups to object storage
 

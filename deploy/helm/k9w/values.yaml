@@ -57,6 +57,11 @@ execMaxLifetime: 4h      # 1s to 24h
 maxShellsPerUser: 8      # 1 to 100 per replica
 streamRecheckInterval: 60s   # 5s to 10m
 
+# Raise these when the API server is slow (log "the keys cannot be read ... context deadline exceeded").
+state:
+  readTimeout: 20s       # 5s to 2m, live in Admin > Server > State
+  unreadableAfter: 2m    # 30s to 15m, at least readTimeout
+
 # AI assistant: sends cluster data the user can read to the model provider (docs/deploy.md, "AI assistant").
 # Must be enabled at pod start before toggling live in Admin > Security (else needs helm upgrade).
 # AI assistant (docs/deploy.md, "AI assistant"). Read-only: it reads the cluster as the asking user.

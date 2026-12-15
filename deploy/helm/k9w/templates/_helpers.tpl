@@ -1110,3 +1110,14 @@ into a compact JSON object for K9W_DEBUG_CLUSTERS. Empty when debug.clusters is 
 {{- end -}}
 {{- if gt (len $out) 0 -}}{{- toJson $out -}}{{- end -}}
 {{- end -}}
+
+{{/* Convert a schema-validated duration to nanoseconds for range and ordering checks. */}}
+{{- define "k9w.durationNanos" -}}
+{{- $units := dict "ns" 1 "us" 1000 "ms" 1000000 "s" 1000000000 "m" 60000000000 "h" 3600000000000 -}}
+{{- $total := int64 0 -}}
+{{- range regexFindAll "[0-9.]+[a-z]+" . -1 -}}
+  {{- $unit := regexFind "[a-z]+" . -}}
+  {{- $total = add $total (int64 (mulf (trimSuffix $unit .) (get $units $unit))) -}}
+{{- end -}}
+{{- $total -}}
+{{- end -}}

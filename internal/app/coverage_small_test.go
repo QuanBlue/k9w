@@ -375,7 +375,7 @@ func TestWSAuditorAndRestoreWatchAndReplicasAndAuthEdgeCases(t *testing.T) {
 	nilRW.hold()()
 	mb := store.NewMemoryBackend()
 	_ = mb.Save(context.Background(), store.Snapshot{}, map[string][]byte{store.KeyRestoreID: []byte("new-id")})
-	rw := newRestoreWatch(context.Background(), mb, "old-id", nil, nil, slog.New(slog.DiscardHandler), time.Now)
+	rw := newRestoreWatch(context.Background(), mb, "old-id", nil, nil, slog.New(slog.DiscardHandler), time.Now, stateTimeouts{})
 	rw.check(context.Background())
 
 	// replicas: centralState without UsersBackend in non-cluster env fails InClusterSecretBackend.

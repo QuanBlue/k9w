@@ -599,7 +599,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		svc.WarnOrphanedPasskeys(ctx)
 		// A restore pauses this server, cuts what runs, fences its writes, then
 		// makes it reload (ADR 0016).
-		a.restore = newRestoreWatch(ctx, a.keysBackend, a.restoreID, d.Reload, a.pauseForRestore(log), log, now)
+		a.restore = newRestoreWatch(ctx, a.keysBackend, a.restoreID, d.Reload, a.pauseForRestore(log), log, now, stateTimeouts{cfg, a.runtime})
 		d.guard.arm(a.restore)
 		opts.PauseReason = a.restore.pauseReason
 		// The group allowlist is live: the groups API changes it without a restart.
@@ -1229,7 +1229,9 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		return nil, err
 	}
 	ub, kb = d.guard.wrap(ub), d.guard.wrap(kb)
-	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	// Allow for the two initial keys reads as well as the users and migrations.
+	read, _ := (stateTimeouts{cfg, a.runtime}).current()
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout+2*read)
 	defer cancel()
 	// Read the users once now, so a missing Secret, a bad file mode or a
 	// corrupt record stops the start instead of failing every login.
@@ -1239,12 +1241,13 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	// The restore this generation starts after: a later one makes it reload.
 	// Read before the keys: a restore in between then makes it reload (with
 	// the old ID and the new keys), never the reverse.
-	ks, err := kb.Load(ctx)
+	startupKeys := timedKeys{kb, read}
+	ks, err := startupKeys.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading keys: %w", err)
 	}
 	a.restoreID = string(ks.Data[store.KeyRestoreID])
-	keys, err := store.LoadOrCreateKeys(ctx, kb)
+	keys, err := store.LoadOrCreateKeys(ctx, startupKeys)
 	if err != nil {
 		return nil, fmt.Errorf("loading keys: %w", err)
 	}
@@ -1273,7 +1276,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		if err != nil {
 			return nil, fmt.Errorf("signing the user records: %w", err)
 		}
-		if err := users.FinishIntegrityMigration(ctx, kb); err != nil {
+		if err := users.FinishIntegrityMigration(ctx, startupKeys); err != nil {
 			return nil, fmt.Errorf("recording the end of the integrity migration: %w", err)
 		}
 		// A new install has nothing to sign and nothing to report.

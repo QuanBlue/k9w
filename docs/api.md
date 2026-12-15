@@ -11,7 +11,7 @@ an `X-CSRF-Token` header. Errors use `{ "error": { "code": "...", "message": "..
 While `k9w restore` writes the state ([ADR 0016](decisions/0016-backup-restore.md)), every request but
 `/healthz` (`/readyz` included) is answered `503 restore_in_progress` with `Retry-After: 5`, for about 15 seconds;
 afterwards every session has ended and the client signs in again.
-If a server cannot read its keys for a minute, the same routes return `503 state_unreadable`
+If a server cannot read its keys for `--state-unreadable-after` (default 2 minutes), the same routes return `503 state_unreadable`
 with `Retry-After: 5`. Retry without reloading the page or signing in again.
 Kubernetes errors are passed through with their HTTP status (403 stays 403).
 

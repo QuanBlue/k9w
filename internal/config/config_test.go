@@ -894,3 +894,43 @@ func TestInstallName(t *testing.T) {
 		}
 	}
 }
+
+func TestStateTimeouts(t *testing.T) {
+	overrides := map[string]string{"K9W_STATE_READ_TIMEOUT": "45s", "K9W_STATE_UNREADABLE_AFTER": "3m"}
+	for _, tc := range []struct {
+		name        string
+		env         map[string]string
+		flags       []string
+		read, after time.Duration
+		wantErr     string
+	}{
+		{"defaults", nil, nil, 20 * time.Second, 2 * time.Minute, ""},
+		{"environment", overrides, nil, 45 * time.Second, 3 * time.Minute, ""},
+		{"flags override environment", overrides, []string{"--state-read-timeout=5s", "--state-unreadable-after=30s"}, 5 * time.Second, 30 * time.Second, ""},
+		{"upper bounds", nil, []string{"--state-read-timeout=2m", "--state-unreadable-after=15m"}, 2 * time.Minute, 15 * time.Minute, ""},
+		{"equal", nil, []string{"--state-read-timeout=120s"}, 2 * time.Minute, 2 * time.Minute, ""},
+		{"invalid read", map[string]string{"K9W_STATE_READ_TIMEOUT": "slow"}, nil, 0, 0, "K9W_STATE_READ_TIMEOUT: invalid duration"},
+		{"invalid window", map[string]string{"K9W_STATE_UNREADABLE_AFTER": "later"}, nil, 0, 0, "K9W_STATE_UNREADABLE_AFTER: invalid duration"},
+		{"short read", nil, []string{"--state-read-timeout=4999ms"}, 0, 0, "--state-read-timeout must be between 5s and 2m"},
+		{"long read", nil, []string{"--state-read-timeout=2m1s"}, 0, 0, "--state-read-timeout must be between 5s and 2m"},
+		{"short window", nil, []string{"--state-unreadable-after=29s"}, 0, 0, "--state-unreadable-after must be between 30s and 15m"},
+		{"long window", nil, []string{"--state-unreadable-after=15m1s"}, 0, 0, "--state-unreadable-after must be between 30s and 15m"},
+		{"window below read", overrides, []string{"--state-unreadable-after=44s"}, 0, 0, "--state-unreadable-after must be at least --state-read-timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(append([]string{"--dev-kubeconfig"}, tc.flags...), env(tc.env), io.Discard)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.StateReadTimeout != tc.read || cfg.StateUnreadableAfter != tc.after {
+				t.Fatalf("got %s/%s, want %s/%s", cfg.StateReadTimeout, cfg.StateUnreadableAfter, tc.read, tc.after)
+			}
+		})
+	}
+}

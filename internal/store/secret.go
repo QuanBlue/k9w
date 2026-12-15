@@ -319,9 +319,20 @@ type apiStatus struct {
 	Message string `json:"message"`
 }
 
+type keysReadDeadline struct{}
+
+// WithKeysReadTimeout gives a keys read its own deadline, in place of the
+// general Secret request timeout. A shorter caller deadline still wins.
+func WithKeysReadTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithValue(ctx, keysReadDeadline{}, true), timeout)
+}
+
 func (s *SecretBackend) do(ctx context.Context, method string, body []byte) ([]byte, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, secretRequestTimeout)
-	defer cancel()
+	if method != http.MethodGet || s.name != KeysSecretName || ctx.Value(keysReadDeadline{}) != true {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, secretRequestTimeout)
+		defer cancel()
+	}
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)

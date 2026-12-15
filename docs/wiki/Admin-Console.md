@@ -71,6 +71,8 @@ Session timeouts, the `groups` allowlist, and **Record Secret history** (<kbd>h<
 
 Feature switches, display `timezone`, and network settings (`listen`, `external-url`, `trusted-proxies`, `log-level`). In local mode a save with network changes restarts k9w in the process (confirm within 60 seconds or rolled back). Inside a cluster, runtime-safe switches, `exec-idle-timeout`, `log-level`, and `timezone` apply live via Secret `k9w-settings`.
 
+Under **State**, a super-admin can change `state-read-timeout` (default `20s`) and `state-unreadable-after` (default `2m`). The first limits each restore check. The second controls how long failed polls can continue before k9w pauses new requests. Both apply live in a cluster. Writes always require a fresh successful keys read.
+
 Locked out in local mode:
 
 ```sh

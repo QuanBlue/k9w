@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
@@ -391,5 +392,44 @@ func TestSecretBackendForbiddenError(t *testing.T) {
 	f.mu.Unlock()
 	if _, err := b.Load(ctx); !errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
 		t.Fatalf("GET 404 = %v, want ErrNotFound and not ErrForbidden", err)
+	}
+}
+
+type deadlineTransport struct {
+	deadline time.Time
+}
+
+func (tr *deadlineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	tr.deadline, _ = r.Context().Deadline()
+	return nil, errors.New("stop after inspecting the deadline")
+}
+
+func TestKeysReadDeadlineReplacesOnlyKeysGETTimeout(t *testing.T) {
+	tr := &deadlineTransport{}
+	b, err := NewSecretBackend(&rest.Config{Host: "https://example.test", Transport: tr}, "test", KeysSecretName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := WithKeysReadTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	want, _ := ctx.Deadline()
+	_, _ = b.Load(ctx)
+	if !tr.deadline.Equal(want) {
+		t.Fatalf("keys GET deadline = %v, want %v", tr.deadline, want)
+	}
+	for _, tc := range []struct {
+		name, method string
+		ctx          context.Context
+	}{
+		{KeysSecretName, http.MethodPut, ctx},
+		{UsersSecretName, http.MethodGet, ctx},
+		{KeysSecretName, http.MethodGet, context.Background()},
+	} {
+		b.name = tc.name
+		start := time.Now()
+		_, _, _ = b.do(tc.ctx, tc.method, nil)
+		if tr.deadline.Before(start.Add(secretRequestTimeout)) || tr.deadline.After(time.Now().Add(secretRequestTimeout)) {
+			t.Errorf("%s %s deadline = %v, want general timeout", tc.method, tc.name, tr.deadline)
+		}
 	}
 }

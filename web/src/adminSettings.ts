@@ -7,10 +7,10 @@ import { debugImageDescriptionProblem, debugImageProblem, MAX_DEBUG_IMAGES, norm
 
 export type SettingsSection = "security" | "server" | "backup";
 
-/** Security = sessions + access; Server = features + debug + network, in this order; Backup's object storage = backup. */
+/** Security = sessions + access; Server = features + debug + state + network, in this order; Backup's object storage = backup. */
 export const SECTION_GROUPS: Record<SettingsSection, readonly SettingGroup[]> = {
   security: ["sessions", "access"],
-  server: ["features", "debug", "network"],
+  server: ["features", "debug", "state", "network"],
   backup: ["backup"],
 };
 
@@ -19,6 +19,7 @@ export const GROUP_TITLES: Record<SettingGroup, string> = {
   access: "Access",
   features: "Features",
   debug: "Debug",
+  state: "State",
   network: "Network",
   backup: "Object storage",
 };
@@ -344,6 +345,16 @@ export function durationProblem(key: string, secs: number, other: (key: string) 
       const min = other("session-idle-timeout");
       return min !== null && secs < min ? `not shorter than the idle timeout (${humanDuration(min)})` : "";
     }
+    case "state-read-timeout": {
+      if (secs < 5 || secs > 120) return "between 5 s and 2 min";
+      const max = other("state-unreadable-after");
+      return max !== null && secs > max ? `at most the unreadable window (${humanDuration(max)})` : "";
+    }
+    case "state-unreadable-after": {
+      if (secs < 30 || secs > 900) return "between 30 s and 15 min";
+      const min = other("state-read-timeout");
+      return min !== null && secs < min ? `at least the read timeout (${humanDuration(min)})` : "";
+    }
     case "exec-idle-timeout":
       return secs < 1 || secs > 86400 ? "between 1 s and 24 h" : "";
     case "debug-pod-ttl":
@@ -358,7 +369,7 @@ export function durationProblems(settings: readonly SettingInfo[], edits: Edits)
   const byKey = new Map(settings.filter((s) => s.kind === "duration").map((s) => [s.key, s] as const));
   const secsOf = (s: SettingInfo): number | null => {
     const e = edits[s.key];
-    return parseDuration(e === undefined || e === null ? s.value : e);
+    return parseDuration(e === null ? s.default : e ?? s.value);
   };
   const other = (k: string) => {
     const s = byKey.get(k);

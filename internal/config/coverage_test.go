@@ -91,6 +91,8 @@ func validDevConfig() *Config {
 		ExecMaxLifetime:       DefaultExecMaxLifetime,
 		MaxShellsPerUser:      DefaultMaxShellsPerUser,
 		StreamRecheckInterval: DefaultStreamRecheck,
+		StateReadTimeout:      DefaultStateReadTimeout,
+		StateUnreadableAfter:  DefaultStateUnreadableAfter,
 		Groups:                []string{"devs"},
 		MaxSubscriptions:      8,
 		MaxExecSessions:       4,

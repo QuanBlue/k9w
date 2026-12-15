@@ -45,6 +45,19 @@
 {{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
 {{- end -}}
 {{- $startup := .Values.startupProbe | default dict -}}
+{{- $readTimeout := (.Values.state).readTimeout | default "20s" -}}
+{{- $unreadableAfter := (.Values.state).unreadableAfter | default "2m" -}}
+{{- $readNs := include "k9w.durationNanos" $readTimeout | int64 -}}
+{{- $afterNs := include "k9w.durationNanos" $unreadableAfter | int64 -}}
+{{- if or (lt $readNs 5000000000) (gt $readNs 120000000000) -}}
+{{- fail "state.readTimeout must be between 5s and 2m" -}}
+{{- end -}}
+{{- if or (lt $afterNs 30000000000) (gt $afterNs 900000000000) -}}
+{{- fail "state.unreadableAfter must be between 30s and 15m" -}}
+{{- end -}}
+{{- if lt $afterNs $readNs -}}
+{{- fail "state.unreadableAfter must be at least state.readTimeout" -}}
+{{- end -}}
 {{- /* Alerts (Telegram & Mattermost-compatible): canonical per-cluster `clusters:` map + top-level `existingSecrets` (plus legacy Telegram keys). Without a deployment token/config for a cluster, its settings are configured in Admin > Clusters (n) and tokens stay sealed in Secret k9w-alerts. */ -}}
 {{- $alerts := .Values.alerts | default dict -}}
 {{- $tg := $alerts.telegram | default dict -}}
@@ -313,6 +326,14 @@ spec:
             {{- with .Values.streamRecheckInterval }}
             - name: K9W_STREAM_RECHECK_INTERVAL
               value: {{ . | quote }}
+            {{- end }}
+            {{- if ne $readNs 20000000000 }}
+            - name: K9W_STATE_READ_TIMEOUT
+              value: {{ $readTimeout | quote }}
+            {{- end }}
+            {{- if ne $afterNs 120000000000 }}
+            - name: K9W_STATE_UNREADABLE_AFTER
+              value: {{ $unreadableAfter | quote }}
             {{- end }}
             - name: K9W_TRUSTED_PROXIES
               value: {{ join "," .Values.trustedProxies | quote }}

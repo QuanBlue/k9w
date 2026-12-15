@@ -8,6 +8,7 @@ import {
   durationProblems,
   formatDuration,
   groupOptions,
+  groupsOf,
   humanDuration,
   parseDuration,
   parseParts,
@@ -105,6 +106,22 @@ describe("durations as days, hours, minutes and seconds", () => {
     expect(durationProblem("exec-idle-timeout", 86401)).toBe("between 1 s and 24 h");
     expect(durationProblem("exec-idle-timeout", 900)).toBe("");
     expect(durationProblem("anything", 0)).toBe("");
+  });
+
+  it("checks both state timeouts in Server against edits and resets", () => {
+    const state: SettingInfo[] = [
+      { ...dur("state-read-timeout", "1m"), group: "state", source: "web", default: "20s" },
+      { ...dur("state-unreadable-after", "2m"), group: "state" },
+    ];
+    expect(groupsOf("server", state)).toEqual([{ group: "state", items: state }]);
+    expect(durationProblem("state-read-timeout", 4)).toContain("5 s");
+    expect(durationProblem("state-read-timeout", 121)).toContain("2 min");
+    expect(durationProblem("state-unreadable-after", 29)).toContain("30 s");
+    expect(durationProblem("state-unreadable-after", 901)).toContain("15 min");
+    expect(durationProblems(state, { "state-unreadable-after": "30s" })["state-unreadable-after"]).toContain("read timeout");
+    expect(durationProblems(state, { "state-read-timeout": "2m", "state-unreadable-after": "1m" })["state-read-timeout"]).toContain("unreadable");
+    expect(durationProblems(state, { "state-read-timeout": null, "state-unreadable-after": "30s" })).toEqual({});
+    expect(durationProblems(state, { "state-read-timeout": "2m" })).toEqual({});
   });
 
   it("flags the edited durations that the server would refuse, using the other edits", () => {

@@ -260,6 +260,14 @@ export interface Look {
 export const labelProblem = (label: string): string =>
   /^[A-Za-z0-9._ -]{0,16}$/.test(label) ? "" : "at most 16 of the characters A-Z, a-z, 0-9, space, '.', '_' and '-'";
 
+/** The window event Admin > Clusters sends after a change, so the header and the picker read the clusters again at once. */
+export const CLUSTERS_CHANGED = "k9w:clusters-changed";
+
+/** Tells the rest of the page that the clusters changed (label, colour, name, added, deleted). */
+export const notifyClustersChanged = (): void => {
+  window.dispatchEvent(new Event(CLUSTERS_CHANGED));
+};
+
 /** The class of a colour name; a name this page does not know gives none. */
 export const lookClass = (color: string | undefined): string => (color && (LOOK_COLORS as readonly string[]).includes(color) ? `look-${color}` : "");
 

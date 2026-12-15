@@ -57,7 +57,7 @@ import { CLUSTER_EDIT_TABS, generalBody, saveFlashText, type ClusterEditExtraTab
 import { ConfirmDialog } from "../components/Dialogs";
 import type { PrimaryValues } from "../components/PrimaryDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, alertClass, clusterBody, clusterRows, errorDetail, errorRecovered, lookClass, modeClass, rbacClass, statusClass, takeClusterEditPreset, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, alertClass, clusterBody, clusterRows, errorDetail, errorRecovered, lookClass, modeClass, notifyClustersChanged, rbacClass, statusClass, takeClusterEditPreset, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
 import { columnUnderMouse, GlossaryDialog } from "../components/GlossaryDialog";
 import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
@@ -151,6 +151,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         setProblem(r.storeProblem ?? "");
         setErr(null);
         rebuild();
+        // A reload asked for after a change: the header and the picker read the clusters too.
+        if (!background && !first) notifyClustersChanged();
         first = false;
         const preset = takeClusterEditPreset();
         if (preset) {

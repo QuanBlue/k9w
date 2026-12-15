@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- Web: a label, colour or name saved in Admin > Clusters shows in the header and the cluster picker at once, not after the next 30 s refresh.
+
 ## [0.11.0] - 2026-12-15
 
 ### Added

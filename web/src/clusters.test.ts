@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { alertCell, alertClass, ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorRecovered, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
+import { alertCell, alertClass, ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorRecovered, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass, CLUSTERS_CHANGED, notifyClustersChanged } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "", "server", "auth", "mode", status]);
 
@@ -437,5 +437,24 @@ describe("the MARK column", () => {
     presetClusterEdit({ clusterId: "prod", tab: "alerts" });
     expect(takeClusterEditPreset()).toEqual({ clusterId: "prod", tab: "alerts" });
     expect(takeClusterEditPreset()).toBeNull();
+  });
+});
+
+describe("notifyClustersChanged", () => {
+  it("sends the clusters-changed window event the header listens for", () => {
+    const target = new EventTarget();
+    const g = globalThis as { window?: unknown };
+    const had = "window" in g;
+    const prev = g.window;
+    g.window = target;
+    let seen = 0;
+    target.addEventListener(CLUSTERS_CHANGED, () => seen++);
+    try {
+      notifyClustersChanged();
+    } finally {
+      if (had) g.window = prev;
+      else delete g.window;
+    }
+    expect(seen).toBe(1);
   });
 });

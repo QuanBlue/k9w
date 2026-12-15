@@ -1,6 +1,7 @@
 // The app shell once signed in: header, prompt, the active view, crumbs and
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
+import { CLUSTERS_CHANGED } from "./clusters";
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
 import { ApiError, changePassword, errorText, featuresFor, featuresOf, getCanI, getNamespaces, getResources, adminDenied, isAdmin, isSuperAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
@@ -314,6 +315,10 @@ export function App(props: AppProps): JSX.Element {
   }
   const clusterTimer = setInterval(() => void loadClusters(), 30_000);
   onCleanup(() => clearInterval(clusterTimer));
+  // An administrator changed a cluster in Admin > Clusters: show the new label, colour or name now.
+  const onClustersChanged = () => void loadClusters(false);
+  window.addEventListener(CLUSTERS_CHANGED, onClustersChanged);
+  onCleanup(() => window.removeEventListener(CLUSTERS_CHANGED, onClustersChanged));
   // The server checks a cluster as soon as it starts; until that first answer the status is
   // "unknown". Ask again soon (not after 30 s) so the header leaves "checking…" quickly.
   let recheck: ReturnType<typeof setTimeout> | undefined;

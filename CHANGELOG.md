@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-15
+
 ### Added
 
 - Tune restore checks for slow API servers with `--state-read-timeout` (default `20s`) and `--state-unreadable-after` (default `2m`). Set them in Helm with `state.readTimeout` and `state.unreadableAfter` or change them live in **Admin > Server > State**.
@@ -1813,7 +1815,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/QuanBlue/k9w/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/QuanBlue/k9w/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/QuanBlue/k9w/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/QuanBlue/k9w/compare/v0.9.0...v0.10.0

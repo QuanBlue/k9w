@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
 ### Added
 
 - Per-cluster alerts for stuck Deployment rollouts, Services without ready endpoints, and volumes or node filesystems forecast to fill soon.
@@ -1791,7 +1793,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/QuanBlue/k9w/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/QuanBlue/k9w/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/QuanBlue/k9w/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/QuanBlue/k9w/compare/v0.8.0...v0.9.0

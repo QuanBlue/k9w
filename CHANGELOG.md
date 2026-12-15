@@ -7,17 +7,17 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
-### Fixed
-
-- **AI answer language:** the assistant now follows the question's language by default in k9w and chat apps. A saved language choice still takes priority.
-- **MiniMax tool calls:** the OpenAI-compatible provider now turns inline calls into tool calls when the tool is available and keeps raw tool markup out of answers. Chat prompts ask for a plain-text follow-up when question cards are unavailable.
-
 ## [0.11.0] - 2026-12-15
 
 ### Added
 
 - Per-cluster alerts for stuck Deployment rollouts, Services without ready endpoints, and volumes or node filesystems forecast to fill soon.
 - **k9w self-monitoring alert rules (primary cluster):** two new rules in the primary cluster's Alerts panel — **Cluster unreachable** (`cluster-unreachable`, default on, 5 minutes) alerts when a managed cluster stops answering k9w's health check (sent through both the primary cluster's channels and the unreachable cluster's own channels if it has any, resolving when it answers again) and links to **Admin > Clusters**; **k9w backup failed** (`backup-failed`, default on, 26 hours) alerts on the primary cluster's channels when the last scheduled object-storage backup fails or the newest successful backup is older than the threshold (and notes when backups are not configured) and links to **Admin > Backup**.
+
+### Fixed
+
+- **AI answer language:** the assistant now follows the question's language by default in k9w and chat apps. A saved language choice still takes priority.
+- **MiniMax tool calls:** the OpenAI-compatible provider now turns inline calls into tool calls when the tool is available and keeps raw tool markup out of answers. Chat prompts ask for a plain-text follow-up when question cards are unavailable.
 
 ## [0.10.1] - 2026-12-15
 

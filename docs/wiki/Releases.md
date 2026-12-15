@@ -18,6 +18,7 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 - Five more alert rules: rollout stuck (ProgressDeadlineExceeded), Service without ready endpoints, volume filling up (forecast from the cluster's metrics source), and, on the primary cluster, cluster unreachable and k9w backup failed.
 - "Cluster unreachable" is also sent to the unreachable cluster's own alert channels; error texts are stripped of credentials and k9w's identity.
 - The chart grants the alerts identity read access to Services and EndpointSlices.
+- The assistant answers in the language of the question unless a language is chosen in Profile (English when it cannot tell), and MiniMax models no longer leave raw tool-call markup in answers.
 
 ## v0.10.1 (2026-12-15)
 

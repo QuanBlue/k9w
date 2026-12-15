@@ -17,7 +17,7 @@ const (
 	LangVietnamese = "vi"
 	LangAuto       = langs.Auto
 
-	langInstructionAuto = "Answer in the language the person writes in. Keep Kubernetes terms, object names, commands and code in English."
+	langInstructionAuto = "Answer in the language the person writes in. If you cannot tell which language that is (only commands, object names or code), answer in English. Keep Kubernetes terms, object names, commands and code in English."
 )
 
 // NormalizeLanguage validates a language preference against the allow-list

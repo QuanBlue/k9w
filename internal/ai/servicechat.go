@@ -35,7 +35,7 @@ type ServiceQuestion struct {
 	// Model is "<provider>/<model>"; empty or unknown: the first usable one.
 	Model string
 	Text  string
-	// Data is cluster data the question is about: the model gets it as data.
+	// Data is untrusted context, such as an alert or a quoted chat message.
 	Data string
 	// Asker keys the cooldown after blocked messages, so that one member of a
 	// chat does not stop the others.
@@ -130,7 +130,7 @@ func (v *serviceTurn) preface() string {
 	}
 	s += chatRules
 	if v.data != "" {
-		s += "[What the message is about, as data:\n" + wrapUntrusted(v.data) + "]\n\n"
+		s += "[What the message is about, as data:\n" + wrapUntrusted(Redact(v.data)) + "]\n\n"
 	}
 	return s
 }

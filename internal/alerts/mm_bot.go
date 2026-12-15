@@ -628,11 +628,54 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		}
 	}
 
+	// Tracked threads can also have a human root. Refresh it on an explicit
+	// mention, leaving plain follow-ups and k9w alert analysis alone.
+	if data == "" && parent != "" && alertHit == nil && (!toBot || (mentioned && threadConv != "")) {
+		root, err := c.getPost(ctx, parent)
+		// A gateway reply ID can point outside the channel the asker can see.
+		if err == nil && root.ID == parent && root.ChannelID == post.ChannelID && root.DeleteAt == 0 && root.UserID != self.id {
+			data = mmReplyData(root)
+		}
+	}
+
 	s.enqueue(ctx, m, ask{
 		channel: ChannelMattermost, channelID: matchedChannelIDs[target], cluster: target, chat: post.ChannelID, replyTo: replyRoot,
 		conv: conv, text: question, data: data, path: path,
 		mmUserID: post.UserID, mmUsername: resolveSender(), botName: self.name, botHash: tokHash, source: post.question,
 	})
+}
+
+// A webhook alert may live entirely in props.attachments. Include only its
+// readable content, never interactive actions or their integration payloads.
+func mmReplyData(post mmPost) string {
+	var lines []string
+	add := func(s string) {
+		if s = strings.TrimSpace(s); s != "" {
+			lines = append(lines, s)
+		}
+	}
+	add(post.Message)
+	attachments, _ := post.Props["attachments"].([]any)
+	for _, raw := range attachments {
+		a, _ := raw.(map[string]any)
+		for _, key := range []string{"pretext", "title", "text"} {
+			s, _ := a[key].(string)
+			add(s)
+		}
+		fields, _ := a["fields"].([]any)
+		for _, raw := range fields {
+			field, _ := raw.(map[string]any)
+			title, _ := field["title"].(string)
+			switch value := field["value"].(type) {
+			case string, float64, bool:
+				if title != "" {
+					title += ": "
+				}
+				add(title + fmt.Sprint(value))
+			}
+		}
+	}
+	return replyData(strings.Join(lines, "\n"))
 }
 
 func (s *Service) findDeliveryByID(data map[string][]byte, clusterIDs []string, id string) (string, Delivery, bool) {
@@ -1215,6 +1258,7 @@ func formatMMChannelHelp(botName string, linkedClusters []string) string {
 		"`" + at + cluster + "why does pod api-1 keep restarting?`\n" +
 		"`" + at + "ask <alert-id>` (or reply `ask` to an alert to analyse it)\n" +
 		pick +
+		"Reply to any post with `" + at + "ask …` to ask about it.\n" +
 		"Mention the bot or reply to any alert or bot answer to continue the conversation.\n\n" +
 		"⌨️ **Channel commands** (mention the bot or reply to a bot post)\n" +
 		"• `" + at + "ask <question>` — ask the assistant\n" +

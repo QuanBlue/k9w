@@ -690,6 +690,7 @@ func (ch mmChannel) title() string {
 type mmPost struct {
 	ID        string         `json:"id"`
 	CreateAt  int64          `json:"create_at"`
+	DeleteAt  int64          `json:"delete_at"`
 	ChannelID string         `json:"channel_id"`
 	UserID    string         `json:"user_id"`
 	RootID    string         `json:"root_id"`
@@ -715,6 +716,12 @@ func (c *mmClient) getChannel(ctx context.Context, id string) (mmChannel, error)
 	var ch mmChannel
 	err := c.call(ctx, http.MethodGet, "/api/v4/channels/"+url.PathEscape(id), nil, &ch, false)
 	return ch, err
+}
+
+func (c *mmClient) getPost(ctx context.Context, id string) (mmPost, error) {
+	var p mmPost
+	err := c.call(ctx, http.MethodGet, "/api/v4/posts/"+url.PathEscape(id), nil, &p, false)
+	return p, err
 }
 
 func (c *mmClient) createPost(ctx context.Context, channelID, message, rootID string, props map[string]any) (mmPost, error) {

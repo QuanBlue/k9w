@@ -1266,6 +1266,7 @@ export const en: Section[] = [
           {
             list: [
               "Each cluster can deliver alerts to Telegram, a Mattermost-compatible channel, or both, with per-kind rules and hourly limits.",
+              "In a linked Telegram group, reply to any message with `/ask …` to ask about it. In a Mattermost-compatible channel, reply in the thread with `@<botname> ask …`.",
             ],
           },
           {

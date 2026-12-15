@@ -454,8 +454,8 @@ networkPolicy:
 ### Commands in a group or channel
 
 - **How to trigger the bot:**
-  - **Telegram:** Send `/ask <question>`, reply to any alert or bot message, tap **Ask AI** under an alert, or `@mention` the bot (with privacy mode off or bot as group admin).
-  - **Mattermost-compatible:** `@<botname> <question>` or reply directly to a bot post or alert. Plain channel messages without a mention or reply are ignored. In any unconfigured channel, `@<botname> link <CODE>` is the only message handled; everything else stays completely silent.
+  - **Telegram:** Send `/ask <question>`, reply to a k9w alert or answer, tap **Ask AI** under an alert, or `@mention` the bot (with privacy mode off or bot as group admin). Reply to any message with `/ask …` to ask about it.
+  - **Mattermost-compatible:** `@<botname> <question>` or reply directly to a bot post or alert. To ask about another post, reply in its thread with `@<botname> ask …`. Plain channel messages without a mention or reply are ignored. In any unconfigured channel, `@<botname> link <CODE>` is the only message handled; everything else stays completely silent.
 - **Multiple clusters in one group/channel:** Replying to an alert or answer routes automatically to that cluster. For a new question, put the cluster ID first: `/ask prod why is api crashing?` or `@<botname> prod why is api crashing?`.
 
 | Action | Telegram group | Mattermost-compatible channel |

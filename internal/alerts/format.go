@@ -688,6 +688,7 @@ func formatUsage(linkedClusters []string) string {
 	return "💬 <b>Ask a question</b>\n" +
 		"<code>/ask " + escape(cluster) + "why does pod api-1 keep restarting?</code>\n" +
 		pick +
+		"Reply to any message with <code>/ask …</code> to ask about it.\n" +
 		"To continue, reply to any alert or answer.\n\n" +
 		"🔑 <b>See a Secret</b>\n" +
 		"<code>/secret " + escape(cluster) + "my-namespace/my-secret</code>\n" +

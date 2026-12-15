@@ -147,12 +147,20 @@ type tgChat struct {
 	Title string `json:"title"`
 }
 
+type tgEntity struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
 type tgMessage struct {
 	MessageID       int64      `json:"message_id"`
 	Date            int64      `json:"date"`
 	From            *tgUser    `json:"from"`
 	Chat            tgChat     `json:"chat"`
 	Text            string     `json:"text"`
+	Entities        []tgEntity `json:"entities"`
+	Caption         string     `json:"caption"`
+	CaptionEntities []tgEntity `json:"caption_entities"`
 	ReplyTo         *tgMessage `json:"reply_to_message"`
 	MigrateToChatID int64      `json:"migrate_to_chat_id"`
 	edited          bool

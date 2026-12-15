@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -351,6 +352,59 @@ func TestMMDeliveryModesAndSendTest(t *testing.T) {
 	_, _ = e.s.PutSettings(ctx, primaryID, st)
 	if err := e.s.SendTest(ctx, primaryID); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("SendTest unconfigured MM: %v", err)
+	}
+}
+
+func TestMMAskAboutThreadRoot(t *testing.T) {
+	ctx := t.Context()
+	e, fm, _ := newMMEnv(t, nil)
+	if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, ChannelID: testMMChanID, Token: testMMToken}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	st := DefaultSettings()
+	st.Delivery = ChannelMattermost
+	if _, err := e.s.PutSettings(ctx, primaryID, st); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := e.s.o.Backend.Load(ctx)
+	c, _, th, _, err := e.s.mmClientFromData(snap.Data, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}
+	getChannelClusters := func(string) []string { return []string{primaryID} }
+	for _, tc := range []struct {
+		id, channel, author string
+		status              int
+		want                string
+	}{
+		{"human", testMMChanID, "bob", http.StatusOK, "Disk alert\nHigh IO\nNode: worker-02\nPercent: 88"},
+		{"other-channel", testMMChanID2, "bob", http.StatusOK, ""},
+		{"bot", testMMChanID, testMMBotID, http.StatusOK, ""},
+		{"missing", testMMChanID, "bob", http.StatusNotFound, ""},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			body := `{"id":"` + tc.id + `","channel_id":"` + tc.channel + `","user_id":"` + tc.author + `","message":"Disk alert",
+				"props":{"attachments":[{"text":"High IO","fields":[{"title":"Node","value":"worker-02"},{"title":"Percent","value":88}],
+				"actions":[{"integration":{"context":"private"}}]}]}}`
+			path := "/api/v4/posts/" + tc.id
+			setFakeMMStatus(fm, path, tc.status, body)
+			fm.resetReqs()
+			post := mmPost{ID: "ask-" + tc.id, ChannelID: testMMChanID, UserID: testMMUserID, RootID: tc.id, Message: "@k9w_mm_bot ask why?"}
+			before := len(e.ai.questions)
+			e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{ChannelType: "O", SenderName: "alice_mm", Post: post}, nil, getChannelClusters, &mmUserCache{})
+			if reqs := fm.allReqs(); len(reqs) != 1 || reqs[0] != "GET "+path {
+				t.Fatalf("parent lookup: %v", reqs)
+			}
+			drainAsksInTest(t, e)
+			if len(e.ai.questions) != before+1 {
+				t.Fatalf("questions: %+v", e.ai.questions)
+			}
+			q := e.ai.questions[before]
+			if q.Text != "why?" || q.Data != tc.want || q.Cluster != primaryID || q.Channel != ChannelMattermost || q.Identity.Role != RoleViewer {
+				t.Fatalf("unexpected question: %+v", q)
+			}
+		})
 	}
 }
 

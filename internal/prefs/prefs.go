@@ -79,7 +79,7 @@ var keys = map[string]func(string) bool{
 	"k9w.overview.sizes": overviewSizes,
 	// The assistant model last chosen.
 	"k9w.ai.model": modelRef,
-	// Answer language of the AI assistant: "en" (default), "vi", or "auto" (same as question).
+	// Answer language of the AI assistant: "auto" (default) or a language code.
 	"k9w.ai.language": aiLanguage,
 	// Display timezone override: "browser" or an IANA timezone name (absent: server default).
 	"k9w.timezone": timezone,

@@ -114,6 +114,79 @@ func TestOpenAIToolCallQuirks(t *testing.T) {
 	}
 }
 
+func TestOpenAIInlineMiniMaxToolCalls(t *testing.T) {
+	const garbled = `]<]minimax[>[<invoke name="ask_user">]<]minimax[>[<question>Bạn đang thấy lỗi ở đâu?]<]minimax[>[</question>]<]minimax[>[<options>]<]minimax[>[<item>Từ HTTP API (response 4xx/5xx khi gọi service)]<]minimax[>[</item>]<]minimax[>[</options>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>`
+	const clean = `<minimax:tool_call><invoke name="ask_user"><parameter name="question">Which app &amp; namespace?</parameter><parameter name="options">["api", "web"]</parameter></invoke></minimax:tool_call>`
+	const read = `<minimax:tool_call><invoke name="logs"><parameter name="pod">help-center</parameter><parameter name="previous">true</parameter><parameter name="tail_lines">20</parameter></invoke></minimax:tool_call>`
+	for _, tc := range []struct {
+		name, markup, tool, args, tail string
+		withoutTools, split            bool
+	}{
+		{name: "garbled", markup: garbled, tool: ToolAskUser, args: `{"options":["Từ HTTP API (response 4xx/5xx khi gọi service)"],"question":"Bạn đang thấy lỗi ở đâu?"}`},
+		{name: "clean", markup: clean, tool: ToolAskUser, args: `{"options":["api","web"],"question":"Which app & namespace?"}`, tail: " Next sentence."},
+		{name: "typed arguments", markup: read, tool: ToolLogs, args: `{"pod":"help-center","previous":true,"tail_lines":20}`},
+		{name: "unoffered", markup: garbled, withoutTools: true},
+		{name: "malformed", markup: `<minimax:tool_call><invoke name="ask_user"><question>never display</invoke></minimax:tool_call>`, tail: " Next sentence."},
+		{name: "partial tag", markup: `<minimax:tool_`, split: true},
+		{name: "partial call", markup: `]<]minimax[>[<invoke name="ask_user"><question>never display`, split: true},
+		{name: "split garbled", markup: garbled, tool: ToolAskUser, args: `{"options":["Từ HTTP API (response 4xx/5xx khi gọi service)"],"question":"Bạn đang thấy lỗi ở đâu?"}`, split: true},
+		{name: "split clean", markup: clean, tool: ToolAskUser, args: `{"options":["api","web"],"question":"Which app & namespace?"}`, split: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const prose = "I checked the Deployment."
+			chunk := func(content string) string {
+				encoded, err := json.Marshal(content)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return `{"choices":[{"delta":{"content":` + string(encoded) + `}}]}`
+			}
+			var chunks []string
+			if tc.split {
+				// Put the first byte of the marker in the prose chunk, then send
+				// each character separately so both delimiters can span chunks.
+				chunks = append(chunks, chunk(prose+tc.markup[:1]))
+				for _, r := range tc.markup[1:] + tc.tail {
+					chunks = append(chunks, chunk(string(r)))
+				}
+			} else {
+				chunks = append(chunks, chunk(prose+tc.markup+tc.tail))
+			}
+			srv := openAIStream(t, append(chunks, `{"choices":[{"finish_reason":"stop"}]}`, `[DONE]`)...)
+			req := simpleRequest()
+			if !tc.withoutTools {
+				req.Tools = ToolDefs()
+			}
+			var streamed []string
+			resp, err := NewOpenAICompatible(srv.URL, "", nil).Complete(t.Context(), req, func(s string) { streamed = append(streamed, s) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := prose + tc.tail; resp.Message.Text != want || strings.Join(streamed, "") != want {
+				t.Errorf("text = %q, streamed = %q, want %q", resp.Message.Text, streamed, want)
+			}
+			if tc.split && (len(streamed) == 0 || streamed[0] != prose) {
+				t.Errorf("prose was not delivered separately from tool markup: %q", streamed)
+			}
+			calls := resp.Message.ToolCalls
+			if tc.tool == "" {
+				if len(calls) != 0 || resp.Stop != StopEnd {
+					t.Fatalf("unexpected tool use: %+v", resp)
+				}
+				return
+			}
+			// Marshal the expected args to match JSON escaping on the wire.
+			wantArgs, err := json.Marshal(json.RawMessage(tc.args))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Stop != StopToolUse || len(calls) != 1 || calls[0].Name != tc.tool || calls[0].ID == "" || string(calls[0].Input) != string(wantArgs) {
+				t.Fatalf("stop = %s, calls = %+v, want %s with %s", resp.Stop, calls, tc.tool, wantArgs)
+			}
+		})
+	}
+}
+
 func TestOpenAIStopReasons(t *testing.T) {
 	tests := map[string]StopReason{"stop": StopEnd, "length": StopMaxTokens, "content_filter": StopRefusal, "tool_calls": StopToolUse}
 	for reason, want := range tests {

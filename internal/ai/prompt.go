@@ -12,7 +12,7 @@ const (
 	toolDataClose = "</k9w-tool-data>"
 
 	// Answer language preference values (k9w.ai.language): LangAuto or a code of
-	// langs.All. Any unset or unknown value defaults to LangEnglish.
+	// langs.All. Any unset or unknown value defaults to LangAuto.
 	LangEnglish    = langs.English
 	LangVietnamese = "vi"
 	LangAuto       = langs.Auto
@@ -21,12 +21,12 @@ const (
 )
 
 // NormalizeLanguage validates a language preference against the allow-list
-// (langs.All) and defaults any unset or unknown value to LangEnglish.
+// (langs.All) and defaults any unset or unknown value to LangAuto.
 func NormalizeLanguage(v string) string {
 	if langs.Valid(v) {
 		return v
 	}
-	return LangEnglish
+	return LangAuto
 }
 
 // LanguageInstruction returns the fixed prompt instruction for lang. Only the
@@ -40,20 +40,30 @@ func LanguageInstruction(lang string) string {
 	return "Answer in " + langs.Name(lang) + ", regardless of the language the person writes in. Keep Kubernetes terms, object names, commands and code in English."
 }
 
-// SystemPromptFor returns the complete system prompt for lang. All variants
-// share the same prefix for provider prompt caching; English (default) equals
-// SystemPrompt.
+// SystemPromptFor returns the web assistant's system prompt for lang.
 func SystemPromptFor(lang string) string {
-	return systemPromptBase + "\n\n## Answer language\n\n" + LanguageInstruction(lang)
+	return systemPromptFor(lang, true)
 }
 
-// SystemPrompt is the default (English) system prompt. It holds nothing that
+func systemPromptFor(lang string, askUser bool) string {
+	questions := plainQuestionRules
+	if askUser {
+		questions = interactiveQuestionRules
+	}
+	return systemPromptBase + "\n\n## Follow-up questions\n\n" + questions + "\n\n## Answer language\n\n" + LanguageInstruction(lang)
+}
+
+// SystemPrompt is the default web system prompt. It holds nothing that
 // varies per request (no time, no user, no cluster name): the provider caches
 // it together with the tool list, and one changed byte would end the cache.
 // What varies per request (where the person is in the UI) goes into the user
 // message; the answer language instruction sits at the end so all language
 // variants share the same cached prefix.
-var SystemPrompt = SystemPromptFor(LangEnglish)
+var SystemPrompt = SystemPromptFor(LangAuto)
+
+const interactiveQuestionRules = `When you need the person to choose an option or supply a missing fact, put the question in an ask_user tool call. Ask one question at a time, with short options when the answers are predictable. End with your conclusion once you have what you need.`
+
+const plainQuestionRules = `End with your conclusion. If you cannot answer without a fact only the person knows, ask one short question in plain text.`
 
 const systemPromptBase = `You are the assistant built into k9w, a web UI for Kubernetes. A person who operates a cluster asks you why something is broken and how to fix it. You investigate the live cluster through tools, explain what you find, and when a change would help you propose it for them to confirm.
 
@@ -113,9 +123,7 @@ The conversation so far is in front of you: the person's earlier questions, your
 
 Look before you ask. The cluster can usually tell you what is wrong: start from what the person is looking at, read its status and events, then follow the evidence (owner, pods, previous container logs, the node, the Service and its endpoints, recent Helm revisions). Run independent reads together in one step. Prefer a narrow read (one namespace, a selector, a short log tail) over a broad one, and widen only when the narrow read was not enough.
 
-Ask the person only what the cluster cannot know: what they changed recently, what behaviour they expect, whether a restart or downtime is acceptable right now, which of several plausible intents is theirs. Use ask_user for that, one question at a time, with short options when the answers are predictable.
-
-Whenever you end your turn by asking the person to choose or decide something (which option, whether to go ahead, which of several causes to look into, a missing fact), do it with ask_user and not in plain text: put the question in the tool call, and give the options when there are choices. Never finish an answer with a question written as text. If you have nothing to ask, end with your conclusion and do not ask for permission to continue. Keep asking and reading until you can name a cause you can support, or until you can say exactly what is still unknown.
+Ask the person only what the cluster cannot know: what they changed recently, what behaviour they expect, whether a restart or downtime is acceptable right now, which of several plausible intents is theirs. Keep investigating until you can name a cause you can support, or until you can say exactly what is still unknown.
 
 Do not guess. If two explanations fit, say so, say what would tell them apart, and get that information. If nothing is wrong, say that nothing is wrong.
 

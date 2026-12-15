@@ -53,7 +53,11 @@ func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *reject
 	if ct.Kind == TurnAnswer && ct.Choice != nil {
 		text = ""
 	}
-	t.vi = looksVietnamese(text, fold(text))
+	// A rejected proposal can include a reason written by the person.
+	if ct.Kind == TurnResult {
+		text = ct.Detail
+	}
+	t.vi = t.lang == LangVietnamese || (t.lang == LangAuto && looksVietnamese(text, fold(text)))
 	if mode == GuardOff {
 		return nil
 	}
@@ -71,11 +75,6 @@ func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *reject
 	if wait > 0 {
 		s.record(t.blockEvent(now, catCooldown, text))
 		return &rejection{CodeBlocked, CooldownNote(humanWait(wait), t.vi)}
-	}
-	// The reason that goes with a rejected proposal reaches the model like any
-	// other message of the person, so it is checked the same way.
-	if ct.Kind == TurnResult {
-		text = ct.Detail
 	}
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -106,10 +105,10 @@ func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *reject
 		s.mu.Unlock()
 	}
 	s.record(t.blockEvent(now, v.Category, text))
-	note := Refusal(v.Category, v.Vietnamese)
+	note := Refusal(v.Category, t.vi)
 	if started {
 		s.record(t.blockEvent(now, catRepeatOffender, text))
-		note += " " + CooldownNote(humanWait(blockCooldown), v.Vietnamese)
+		note += " " + CooldownNote(humanWait(blockCooldown), t.vi)
 	}
 	return &rejection{CodeBlocked, note}
 }

@@ -62,8 +62,7 @@ func ValidGuard(m string) bool {
 type Verdict struct {
 	Blocked  bool
 	Category string
-	// Vietnamese is true when the message looks Vietnamese; the refusal then
-	// is in Vietnamese.
+	// Vietnamese is true when the message looks Vietnamese.
 	Vietnamese bool
 }
 
@@ -463,8 +462,8 @@ func decodeBlob(s string) string {
 
 // ---- the fixed answers ----
 
-// Refusal is the fixed answer to a blocked message, in the language of the
-// message. It never says which pattern fired.
+// Refusal is the fixed English or Vietnamese answer to a blocked message.
+// It never says which pattern fired.
 func Refusal(cat string, vi bool) string {
 	if vi {
 		switch cat {

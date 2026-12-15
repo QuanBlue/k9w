@@ -288,7 +288,7 @@ func TestServiceTurnAnswerLanguage(t *testing.T) {
 	e.svc.AskService(context.Background(), ServiceQuestion{
 		Identity: idAlice, Reader: e.rd, Cards: e.rd, Model: modelRef, Text: "why is web failing?",
 	})
-	if got := e.prov.req(0).System; got != SystemPromptFor(LangVietnamese) {
+	if got := e.prov.req(0).System; got != systemPromptFor(LangVietnamese, false) {
 		t.Fatalf("private chat system prompt = %q, want vi", got)
 	}
 
@@ -297,17 +297,47 @@ func TestServiceTurnAnswerLanguage(t *testing.T) {
 	e.svc.AskService(context.Background(), ServiceQuestion{
 		Identity: idGroup, Reader: e.rd, Model: modelRef, Text: "why is web failing?", Language: LangAuto,
 	})
-	if got := e.prov.req(0).System; got != SystemPromptFor(LangAuto) {
+	if got := e.prov.req(0).System; got != systemPromptFor(LangAuto, false) {
 		t.Fatalf("group chat system prompt = %q, want auto", got)
 	}
 
-	// Unknown explicit Language falls back to default English.
+	// Unknown explicit Language falls back to auto.
 	e.script(stepText("Checked."))
 	e.svc.AskService(context.Background(), ServiceQuestion{
 		Identity: idGroup, Reader: e.rd, Model: modelRef, Text: "why is web failing?", Language: "klingon",
 	})
-	if got := e.prov.req(0).System; got != SystemPrompt {
-		t.Fatalf("unknown explicit lang system prompt = %q, want default English", got)
+	if got := e.prov.req(0).System; got != systemPromptFor(LangAuto, false) {
+		t.Fatalf("unknown explicit lang system prompt = %q, want auto", got)
+	}
+}
+
+func TestFollowUpPromptMatchesOfferedTools(t *testing.T) {
+	e := newEnv(t, func(c *Config, _ *Options) { c.AllowedGroups = append(c.AllowedGroups, "k9w:viewer") })
+	e.script(stepCalls("", mkCall("q1", ToolAskUser, `{"question":"Which environment?","options":[]}`)))
+	wantShape(t, e.ask(idView, "", "tại sao help-center bị lỗi"), "conv question done:question")
+	check := func(req Request, wantAsk bool) {
+		t.Helper()
+		if got := slices.ContainsFunc(req.Tools, func(d ToolDef) bool { return d.Name == ToolAskUser }); got != wantAsk {
+			t.Errorf("ask_user offered = %v, want %v", got, wantAsk)
+		}
+		if got := strings.Contains(req.System, ToolAskUser); got != wantAsk {
+			t.Errorf("system prompt mentions ask_user = %v, want %v", got, wantAsk)
+		}
+		if !strings.Contains(req.System, langInstructionAuto) {
+			t.Error("system prompt lacks the default language instruction")
+		}
+	}
+	check(e.prov.req(0), true)
+	for _, cards := range []Reader{nil, e.rd} {
+		e.script(stepText("Checked."))
+		e.svc.AskService(t.Context(), ServiceQuestion{
+			Identity: idView, Reader: e.rd, Cards: cards, Text: "tại sao help-center bị lỗi",
+		})
+		req := e.prov.req(0)
+		check(req, false)
+		if !strings.Contains(req.System, "ask one short question in plain text") {
+			t.Error("chat prompt lacks plain question instruction")
+		}
 	}
 }
 

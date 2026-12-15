@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -498,13 +499,15 @@ func (p *ProviderConfig) RedactOn() bool { return p.Redact == nil || *p.Redact }
 
 // NewProvider builds the adapter for p with its resolved key. hc may be nil.
 func (p *ProviderConfig) NewProvider(hc *http.Client) (Provider, error) {
+	return p.newProvider(hc, slog.Default())
+}
+
+func (p *ProviderConfig) newProvider(hc *http.Client, log *slog.Logger) (Provider, error) {
 	switch p.Type {
 	case "anthropic":
 		return NewAnthropic(p.BaseURL, p.key, hc), nil
-	case "openai":
-		return NewOpenAI(p.BaseURL, p.key, hc), nil
-	case TypeOpenAICompatible:
-		return NewOpenAICompatible(p.BaseURL, p.key, hc), nil
+	case "openai", TypeOpenAICompatible:
+		return newOpenAI(p.BaseURL, p.key, hc, p.Type == TypeOpenAICompatible, log), nil
 	}
 	return nil, fmt.Errorf("provider %q: unknown type %q", p.ID, p.Type)
 }

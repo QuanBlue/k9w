@@ -1213,7 +1213,7 @@ func TestBrokenMetricsSourceNotifiesModel(t *testing.T) {
 	svc2.AskService(context.Background(), ServiceQuestion{
 		Identity: otherID, Reader: &fakeReader{}, Model: "p/m", Text: "hello",
 	})
-	if got := prov2.req(1).System; got != SystemPrompt {
+	if got := prov2.req(1).System; got != systemPromptFor(LangAuto, false) {
 		t.Errorf("unconfigured cluster modified system prompt: %q", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -132,56 +133,45 @@ func TestAppWiresAILanguagePrefForPrivateAndGroupTelegram(t *testing.T) {
 	ga := groupAssistant{cfg: cfg, reg: a.Clusters, ai: a.ai}
 	alice := kube.Identity{Username: "alice", Groups: []string{"k9w:super-admin"}}
 
-	// 1. Unset pref -> default English in private chat.
-	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, PrivateUser: &alice, Text: "status?"})
-	if got := prov.lastSystem(); got != ai.SystemPrompt {
-		t.Fatalf("unset private chat prompt = %q, want default English", got)
+	checkLanguage := func(lang string) {
+		t.Helper()
+		if got := prov.lastSystem(); !strings.HasSuffix(got, ai.LanguageInstruction(lang)) {
+			t.Fatalf("chat prompt = %q, want %s instruction", got, lang)
+		}
 	}
+
+	// 1. Unset preference defaults to auto in private chat.
+	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, PrivateUser: &alice, Text: "status?"})
+	checkLanguage(ai.LangAuto)
 
 	// 2. Synced pref "vi" -> Vietnamese instruction in private chat.
 	if err := a.prefs.Put(ctx, "alice", prefs.Prefs{prefs.KeyAILanguage: ai.LangVietnamese}); err != nil {
 		t.Fatal(err)
 	}
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, PrivateUser: &alice, Text: "status?"})
-	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangVietnamese) {
-		t.Fatalf("vi private chat prompt = %q, want Vietnamese", got)
-	}
+	checkLanguage(ai.LangVietnamese)
 
 	// 3. Group chat, asker not paired -> same-as-question (auto).
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?"})
-	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangAuto) {
-		t.Fatalf("group chat prompt = %q, want auto", got)
-	}
+	checkLanguage(ai.LangAuto)
 	// 3b. Group chat, asker paired with alice (pref vi) -> Vietnamese, e.g. for an "Ask AI" button.
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?", LanguageUser: "alice"})
-	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangVietnamese) {
-		t.Fatalf("paired group asker prompt = %q, want Vietnamese", got)
-	}
+	checkLanguage(ai.LangVietnamese)
 	// 3c. Paired asker without a pref -> still auto.
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?", LanguageUser: "bob"})
-	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangAuto) {
-		t.Fatalf("paired group asker without pref prompt = %q, want auto", got)
-	}
+	checkLanguage(ai.LangAuto)
 	// 3d. Mattermost-compatible channel and private DM follow the exact same language rules.
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Channel: alerts.ChannelMattermost, PrivateUser: &alice, Text: "status?"})
-	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangVietnamese) {
-		t.Fatalf("MM private chat prompt = %q, want Vietnamese", got)
-	}
+	checkLanguage(ai.LangVietnamese)
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Channel: alerts.ChannelMattermost, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?", LanguageUser: "alice"})
-	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangVietnamese) {
-		t.Fatalf("MM paired channel asker prompt = %q, want Vietnamese", got)
-	}
+	checkLanguage(ai.LangVietnamese)
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Channel: alerts.ChannelMattermost, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?"})
-	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangAuto) {
-		t.Fatalf("MM unpaired channel asker prompt = %q, want auto", got)
-	}
+	checkLanguage(ai.LangAuto)
 
-	// 4. Prefs store read error -> logs warning and falls back cleanly to default English.
+	// 4. Prefs store read error -> logs warning and falls back to auto.
 	pb.mu.Lock()
 	pb.err = errors.New("prefs store unavailable")
 	pb.mu.Unlock()
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, PrivateUser: &alice, Text: "status?"})
-	if got := prov.lastSystem(); got != ai.SystemPrompt {
-		t.Fatalf("prefs error fallback prompt = %q, want default English", got)
-	}
+	checkLanguage(ai.LangAuto)
 }

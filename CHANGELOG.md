@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **AI answer language:** the assistant now follows the question's language by default in k9w and chat apps. A saved language choice still takes priority.
+- **MiniMax tool calls:** the OpenAI-compatible provider now turns inline calls into tool calls when the tool is available and keeps raw tool markup out of answers. Chat prompts ask for a plain-text follow-up when question cards are unavailable.
+
 ## [0.11.0] - 2026-12-15
 
 ### Added

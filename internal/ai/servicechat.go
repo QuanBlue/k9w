@@ -51,7 +51,7 @@ type ServiceQuestion struct {
 	// the read data itself) while the turn runs.
 	OnTool func(ToolEvent)
 	// Language optionally overrides the answer language ("en", "vi", "auto").
-	// Empty uses the account's synced preference (default English).
+	// Empty uses the account's synced preference (default LangAuto).
 	Language string
 }
 

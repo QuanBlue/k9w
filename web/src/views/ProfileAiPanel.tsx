@@ -22,6 +22,7 @@ import { LANGUAGE_OPTIONS, validLanguage } from "../ai/languages";
 
 export const AI_MODEL_KEY = "k9w.ai.model";
 export const AI_LANGUAGE_KEY = "k9w.ai.language";
+const DEFAULT_LANGUAGE = "auto";
 
 /** "auto" or a code of LANGUAGES (ai/languages.ts). */
 export type AiLanguage = string;
@@ -31,16 +32,16 @@ export const AI_LANGUAGE_OPTIONS: readonly Opt[] = LANGUAGE_OPTIONS;
 export function readSavedLanguage(): AiLanguage {
   try {
     const v = localStorage.getItem(AI_LANGUAGE_KEY);
-    return validLanguage(v) ? v : "en";
+    return validLanguage(v) ? v : DEFAULT_LANGUAGE;
   } catch {
-    return "en";
+    return DEFAULT_LANGUAGE;
   }
 }
 
 export function writeSavedLanguage(lang: string): AiLanguage {
-  const next: AiLanguage = validLanguage(lang) ? lang : "en";
+  const next: AiLanguage = validLanguage(lang) ? lang : DEFAULT_LANGUAGE;
   try {
-    if (next === "en") localStorage.removeItem(AI_LANGUAGE_KEY);
+    if (next === DEFAULT_LANGUAGE) localStorage.removeItem(AI_LANGUAGE_KEY);
     else localStorage.setItem(AI_LANGUAGE_KEY, next);
   } catch {
     // storage disabled or unavailable: keep in component state
@@ -383,7 +384,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
           id="profile-ai-language"
           name="Answer language"
           controlId="profile-ai-language-select"
-          help="Language used by the web assistant and your private Telegram chat (Kubernetes terms, object names, commands and code stay in English). Telegram group chats always follow the question's language."
+          help="The assistant defaults to Same as the question in k9w and chat apps. Kubernetes terms, object names, commands and code stay in English."
           onFocusIn={() => props.onFocusIndex?.(1)}
           control={
             <Select

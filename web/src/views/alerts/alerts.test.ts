@@ -341,7 +341,7 @@ const tick = async () => {
 };
 
 function mountDialog(
-  cluster: { id: string; displayName?: string; primary?: boolean } = { id: "prod", displayName: "Production", primary: false },
+  cluster: { id: string; displayName?: string; label?: string; primary?: boolean } = { id: "prod", displayName: "Production", primary: false },
   onCancel = vi.fn(),
   onChanged = vi.fn(),
 ): { root: Node; onCancel: ReturnType<typeof vi.fn>; onChanged: ReturnType<typeof vi.fn> } {
@@ -1049,7 +1049,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
 
   it("shows a warn note when alerts are on and the cluster still has a default display name", async () => {
     const warnText =
-      "Set a display name for this cluster (General tab) so alert messages say which cluster they come from; the footer also shows this k9w's address.";
+      "Give this cluster a name or label (General tab) so alert messages say which cluster they come from; the footer also shows this k9w's address.";
 
     for (const [cid, dn] of [
       ["default", "in-cluster"],
@@ -1069,6 +1069,12 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       click(one(root, "id", "al-in-enabled"));
       expect(plain(root)).toContain(warnText);
     }
+
+    // The primary cluster's name cannot be edited: a label clears the warning.
+    h.views.default = makeView("default", { displayName: "in-cluster", enabled: true });
+    const { root: labelled } = mountDialog({ id: "default", displayName: "in-cluster", label: "DMS4 VN", primary: true });
+    await tick();
+    expect(plain(labelled)).not.toContain(warnText);
 
     // A distinct display name does not show the warning.
     h.views.prod = makeView("prod", { displayName: "Production EU", enabled: true });

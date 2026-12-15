@@ -173,7 +173,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const defaultNameWarn = createMemo(() => {
     if (!enabledVal()) return false;
     const v = view();
-    const dn = props.cluster.displayName !== undefined ? props.cluster.displayName : v?.displayName;
+    const dn = props.cluster.label || (props.cluster.displayName !== undefined ? props.cluster.displayName : v?.displayName);
     return hasDefaultDisplayName(props.cluster.id || v?.cluster || "", dn);
   });
   const settings = (): AlertSettings | null => draftSettings() ?? view()?.settings ?? null;

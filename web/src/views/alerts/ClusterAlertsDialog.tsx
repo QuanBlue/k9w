@@ -8,7 +8,7 @@ import { Modal, useDiscardGuard } from "../../components/Dialogs";
 import { ClusterAlertsPanel, type ClusterAlertsPanelHandle, type ClusterAlertsPanelProps } from "./ClusterAlertsPanel";
 
 export interface ClusterAlertsDialogProps {
-  cluster: { id: string; displayName?: string; primary?: boolean };
+  cluster: { id: string; displayName?: string; label?: string; primary?: boolean };
   onCancel: () => void;
   onChanged?: () => void;
   onFlash?: (msg: string, level?: "info" | "ok" | "warn" | "err") => void;

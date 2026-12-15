@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Alerts: the primary cluster could not get rid of the "default display name" warning:** its name comes from the install and cannot be edited. Alert messages now use the cluster's label (General tab) when it has one, and the warning goes away once a label is set.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added

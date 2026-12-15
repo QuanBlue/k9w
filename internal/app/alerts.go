@@ -316,7 +316,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 			all := reg.Known()
 			out := make([]alerts.ClusterInfo, 0, len(all))
 			for _, c := range all {
-				out = append(out, alerts.ClusterInfo{ID: c.ID, DisplayName: c.DisplayName, Primary: c.Primary})
+				out = append(out, alerts.ClusterInfo{ID: c.ID, DisplayName: alertName(c), Primary: c.Primary})
 			}
 			return out
 		},
@@ -483,7 +483,7 @@ func (s *alertsAPI) list(w http.ResponseWriter, r *http.Request, _ auth.Session)
 	shown := make([]alerts.ClusterInfo, 0, len(all))
 	for _, c := range all {
 		if sc.Has(c.ID) {
-			shown = append(shown, alerts.ClusterInfo{ID: c.ID, DisplayName: c.DisplayName, Primary: c.Primary})
+			shown = append(shown, alerts.ClusterInfo{ID: c.ID, DisplayName: alertName(c), Primary: c.Primary})
 		}
 	}
 	if s.alerts == nil {
@@ -942,4 +942,13 @@ func (s *alertsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	s.record(r, sess, audit.AlertTest, id, audit.Success, detail)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// alertName is how alert messages name a cluster: the label an administrator
+// gave it (the only name the primary cluster can be given), else its display name.
+func alertName(c clusters.Info) string {
+	if c.Label != "" {
+		return c.Label
+	}
+	return c.DisplayName
 }

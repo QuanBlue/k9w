@@ -7,7 +7,7 @@ import { KIND_INFO, KINDS, type Delivery, type Kind, type Rule } from "./api";
 export const SUPER_ADMIN_ONLY = "Only members of k9w:super-admin can change this.";
 
 export const DEFAULT_DISPLAY_NAME_WARN =
-  "Set a display name for this cluster (General tab) so alert messages say which cluster they come from; the footer also shows this k9w's address.";
+  "Give this cluster a name or label (General tab) so alert messages say which cluster they come from; the footer also shows this k9w's address.";
 
 /** True when a cluster still has the default display name (empty, "in-cluster", or equal to its id). */
 export function hasDefaultDisplayName(clusterId: string, displayName?: string): boolean {
@@ -108,7 +108,7 @@ export interface ClusterAlertsPanelHandle {
 }
 
 export interface ClusterAlertsPanelProps {
-  cluster: { id: string; displayName?: string; primary?: boolean };
+  cluster: { id: string; displayName?: string; label?: string; primary?: boolean };
   /** True when mounted as a tab inside ClusterEditModal (uses the modal's shared Save/Discard bar). */
   embedded?: boolean;
   onChanged?: () => void;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readBase, stripBase, withBase } from "./base";
+import { appHost, readBase, stripBase, withBase } from "./base";
 
 const doc = (baseURI: string, hasBase = true) => ({ baseURI, querySelector: () => (hasBase ? {} : null) });
 
@@ -21,5 +21,10 @@ describe("base path", () => {
     expect(stripBase("/a/k9w", "/a/k9w")).toBe("/");
     expect(stripBase("/a/k9wX/ns", "/a/k9w")).toBeNull();
     expect(stripBase("/ns/x/pods", "/a/k9w")).toBeNull();
+  });
+  it("appends base path to host display", () => {
+    expect(appHost("k9w.example.com", "")).toBe("k9w.example.com");
+    expect(appHost("monitoring.example.com", "/k9w")).toBe("monitoring.example.com/k9w");
+    expect(appHost("monitoring.example.com:8443", "/a/k9w")).toBe("monitoring.example.com:8443/a/k9w");
   });
 });

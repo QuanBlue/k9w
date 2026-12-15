@@ -14,6 +14,7 @@ change flags, chart values or the API.
 ### Added
 
 - Ask about another user's message or a monitoring bot's alert by replying with `/ask …` in Telegram or `@<botname> ask …` in a Mattermost-compatible thread.
+- **Sub-path addresses across UI and CLI:** the sign-in window bar now shows `<host><basePath>`, `k9w port-forward` prints `<host><basePath>` in its forwarding line, and changing `external-url` to another sub path on the same host in local-mode settings now prompts to open the new address instead of polling the old path.
 
 ## [0.11.0] - 2026-12-15
 

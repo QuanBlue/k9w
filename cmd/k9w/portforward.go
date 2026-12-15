@@ -48,6 +48,7 @@ Flags:
 // forwardLink is the server and token of a forward's link.
 type forwardLink struct {
 	tunnel *url.URL
+	base   string
 	token  string
 }
 
@@ -78,7 +79,7 @@ func parseForwardLink(s string, allowHTTP bool) (forwardLink, error) {
 	default:
 		return forwardLink{}, bad
 	}
-	return forwardLink{tunnel: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: base + portforward.TunnelPath}, token: token}, nil
+	return forwardLink{tunnel: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: base + portforward.TunnelPath}, base: base, token: token}, nil
 }
 
 func isLoopbackHost(h string) bool {
@@ -148,7 +149,7 @@ func runPortForward(ctx context.Context, args []string, stdin io.Reader, stdout,
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(stdout, "Forwarding from %s through %s\n", ln.Addr(), link.tunnel.Host)
+	fmt.Fprintf(stdout, "Forwarding from %s through %s\n", ln.Addr(), link.tunnel.Host+link.base)
 	fmt.Fprintln(stderr, "Any program on this machine can use that port. Ctrl-C stops listening; stop the forward itself in k9w (:pf).")
 	if err := t.serve(ctx, ln, stderr); err != nil {
 		return fail(err)

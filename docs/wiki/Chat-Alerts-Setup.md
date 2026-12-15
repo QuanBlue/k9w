@@ -251,7 +251,7 @@ Every example below is complete and validated against `deploy/helm/k9w/values.sc
 ### a) Telegram only, primary cluster
 
 ```yaml
-externalURL: https://k9w.example.com   # or set ingress.host / httpRoute.hostname
+externalURL: https://k9w.example.com   # or set ingress.host (+ ingress.path: /k9w) / httpRoute.hostname (+ httpRoute.path)
 
 alerts:
   enabled: true                        # default switch for primary cluster and read-only alert RBAC

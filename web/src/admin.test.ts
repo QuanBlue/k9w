@@ -261,7 +261,13 @@ describe("settings edits", () => {
     expect(secondsUntil(10_500, 9_000)).toBe(2);
     expect(secondsUntil(1000, 9_000)).toBe(0);
     expect(movedTo("https://k9w.example.com/", "https://k9w.example.com")).toBe(false);
+    expect(movedTo("https://k9w.example.com/k9w/", "https://k9w.example.com", "/k9w")).toBe(false);
+    expect(movedTo("https://k9w.example.com/k9w", "https://k9w.example.com", "/k9w")).toBe(false);
+    expect(movedTo("https://k9w.example.com/k9w/", "https://k9w.example.com", "")).toBe(true);
+    expect(movedTo("https://k9w.example.com/", "https://k9w.example.com", "/k9w")).toBe(true);
+    expect(movedTo("https://k9w.example.com/ops/k9w/", "https://k9w.example.com", "/k9w")).toBe(true);
     expect(movedTo("https://other.example.com", "https://k9w.example.com")).toBe(true);
+    expect(movedTo("https://other.example.com/k9w/", "https://k9w.example.com", "/k9w")).toBe(true);
     expect(movedTo(undefined, "https://k9w.example.com")).toBe(false);
     expect(movedTo("::bad", "https://k9w.example.com")).toBe(false);
   });

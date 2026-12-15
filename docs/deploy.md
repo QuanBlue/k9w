@@ -16,7 +16,7 @@ render it with `helm template`.
 - Kubernetes 1.28 or later (the state guard policy needs 1.30).
 - TLS in front of k9w: an Ingress controller or a Gateway API implementation that ends
   TLS and forwards the request **path unchanged** (no prefix stripping, no rewrite).
-- An external URL that browsers use, for example `https://k9w.example.com`. It is
+- An external URL that browsers use, for example `https://k9w.example.com` (or `https://monitoring.example.com/k9w` under a sub path). It is
   required: the `Origin` check, the cookie and the routes are derived from it.
 - Optional: metrics-server, for the CPU and memory columns.
 

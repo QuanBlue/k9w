@@ -520,3 +520,46 @@ func TestPortForwardConnectLocalWriteError(t *testing.T) {
 		t.Fatalf("connect returned %v, want nil on local write failure", err)
 	}
 }
+
+func TestPortForwardCommandSubPathOutput(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/k9w"+portforward.TunnelPath {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	token := strings.Repeat("B", 43)
+	link := srv.URL + "/k9w/_pf/" + token + "/"
+	fl, err := parseForwardLink(link, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fl.base != "/k9w" {
+		t.Fatalf("base = %q, want /k9w", fl.base)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var out, errs syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- runPortForward(ctx, nil, strings.NewReader(link), &out, &errs, func(string) string { return "" })
+	}()
+	wantHost := strings.TrimPrefix(srv.URL, "http://") + "/k9w"
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(out.String(), "through "+wantHost+"\n") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, out.String(), errs.String())
+	}
+	if !strings.Contains(out.String(), "through "+wantHost+"\n") {
+		t.Fatalf("stdout = %q, want substring %q", out.String(), "through "+wantHost)
+	}
+}

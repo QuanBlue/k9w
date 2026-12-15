@@ -8,6 +8,7 @@ import { chunkText, orElse } from "../components/ChunkFailed";
 import { moveBetweenButtons } from "../components/Dialogs";
 import { DialogBox, Hints } from "../components/MenuBox";
 import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, waitText, type AuthMethods } from "../api";
+import { appHost, readBase } from "../base";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
 import { Message } from "../components/Message";
@@ -145,7 +146,7 @@ export function AuthBox(props: { title: string; children: JSX.Element; wide?: bo
               {props.title}
             </h1>
             <span class="auth-host" aria-hidden="true">
-              {location.host}
+              {appHost(location.host, readBase(typeof document === "undefined" ? undefined : document))}
             </span>
           </header>
           <div class="auth-body">

@@ -71,6 +71,8 @@ helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.11.0 \
   --set ingress.className=<class> --set ingress.tls.secretName=k9w-tls
 ```
 
+To share a domain, add `--set ingress.path=/k9w` to serve k9w at `https://<host>/k9w` (forward the path unchanged; no rewrite or strip-prefix rule).
+
 No Ingress yet? For a quick trial:
 
 ```sh

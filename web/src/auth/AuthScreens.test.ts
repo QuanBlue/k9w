@@ -88,6 +88,7 @@ describe("AuthScreens helpers", () => {
       }) as any;
     }, root);
     expect(textOf(root)).toContain("oops");
+    expect(textOf(root)).toContain("k9w.local");
     expect(textOf(root)).not.toContain("k9w --help");
 
     rl.note(new ApiError(429, "busy", "b"));
@@ -99,6 +100,18 @@ describe("AuthScreens helpers", () => {
 
     rl.note(new ApiError(429, "locked", "l"));
     expect(rl.wait()).toBe(30);
+    dispose();
+  });
+
+  it("shows the configured sub path in the AuthBox host bar", () => {
+    vi.stubGlobal("location", { host: "monitoring.example.com" });
+    vi.stubGlobal("document", {
+      baseURI: "https://monitoring.example.com/k9w/",
+      querySelector: (s: string) => (s === "base[href]" ? {} : null),
+    });
+    const root = createNode("root");
+    const dispose = render(() => createComponent(AuthBox as any, { title: "Sign in", children: null }) as any, root);
+    expect(textOf(root)).toContain("monitoring.example.com/k9w");
     dispose();
   });
 });

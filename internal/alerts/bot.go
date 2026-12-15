@@ -284,6 +284,11 @@ func command(text, botName string) (cmd, rest string, ok bool) {
 	if i := strings.IndexByte(head, '\n'); i >= 0 {
 		head, rest = head[:i], head[i+1:]+" "+rest
 	}
+	// "/ask: question" and "/ask:question": a colon after the command is
+	// punctuation, not part of the command name.
+	if i := strings.IndexByte(head, ':'); i > 0 {
+		head, rest = head[:i], head[i+1:]+" "+rest
+	}
 	head, at, has := strings.Cut(head, "@")
 	if has && !strings.EqualFold(at, botName) {
 		return "", "", false

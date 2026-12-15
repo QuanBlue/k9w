@@ -15,6 +15,10 @@ func TestCommandBotNamedAfterSpace(t *testing.T) {
 		{"/ask how many", "vts_dms_vn_bot", "/ask", "how many", true},
 		{"/ask @quannt39 what is wrong", "vts_dms_vn_bot", "/ask", "@quannt39 what is wrong", true},
 		{"/ask @vts_dms_global_bot", "vts_dms_global_bot", "/ask", "", true},
+		{"/ask: how many", "vts_dms_vn_bot", "/ask", "how many", true},
+		{"/ask:how many", "vts_dms_vn_bot", "/ask", "how many", true},
+		{"/ask@vts_dms_vn_bot: how many", "vts_dms_vn_bot", "/ask", "how many", true},
+		{"/ask:", "vts_dms_vn_bot", "/ask", "", true},
 	}
 	for _, c := range cases {
 		cmd, rest, ok := command(c.text, c.bot)

@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Per-cluster alerts for stuck Deployment rollouts, Services without ready endpoints, and volumes or node filesystems forecast to fill soon.
+
 ## [0.10.1] - 2026-12-15
 
 ### Fixed

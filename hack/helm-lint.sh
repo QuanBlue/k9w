@@ -467,7 +467,7 @@ good alerts-web "${url[@]}" --set alerts.enabled=true
 f="$out/alerts-web.yaml"
 grep -q 'name: K9W_ALERTS$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-web: alerts are not on"; fail=1; }
 alert_role=$(awk -v RS='---\n' '/kind: ClusterRole\n/ && /name: k9w-k9w-alerts\n/' "$f")
-for resources in 'persistentvolumeclaims' 'deployments, statefulsets, daemonsets' 'jobs, cronjobs' 'horizontalpodautoscalers'; do
+for resources in 'persistentvolumeclaims' 'deployments, statefulsets, daemonsets' 'jobs, cronjobs' 'horizontalpodautoscalers' 'services' 'endpointslices'; do
   grep -FA1 "resources: [$resources]" <<<"$alert_role" | grep -Fxq '    verbs: [get, list]' ||
     { echo "FAIL  alerts-web: missing read permissions for $resources"; fail=1; }
 done

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -28,6 +27,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/protect"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/QuanBlue/k9w/internal/ws"
 )
@@ -328,6 +328,19 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 				return vs
 			}
 			return nil
+		},
+		ForecastMetrics: func(id string) (rightsizing.Query, error) {
+			if a.sources == nil {
+				return nil, nil
+			}
+			if q, _ := a.sources.Query(id); q != nil {
+				return q, nil
+			}
+			v, _ := a.sources.View(context.Background(), id)
+			if v.Source != "" && v.Source != "none" {
+				return nil, errors.New("the metrics source is unavailable")
+			}
+			return nil, nil
 		},
 		Hidden: func(cluster, ns, name string) bool {
 			fn := prot.HiddenIn(alerts.GroupIdentity{}.KubeFor(cluster))
@@ -710,14 +723,7 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 			return errBotSettingsAdminOnly
 		}
 	}
-	next := cur
-	if in.Rules != nil {
-		rules := maps.Clone(cur.Rules)
-		for k, v := range in.Rules {
-			rules[k] = v
-		}
-		next.Rules = rules
-	}
+	next := cur.WithRuleOverrides(in.Rules)
 	if in.RepeatHours != nil {
 		next.RepeatHours = *in.RepeatHours
 	}

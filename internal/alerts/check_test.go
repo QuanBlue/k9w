@@ -349,6 +349,7 @@ func TestNormaliseOldAlertRules(t *testing.T) {
 		{KindWorkloadUnavailable, true, 10}, {KindJobFailed, true, 0}, {KindCronJobMissed, false, 30},
 		{KindImagePull, true, 5}, {KindPodPending, true, 15}, {KindNodePressure, true, 0},
 		{KindHPAMaxed, false, 30}, {KindPVCPending, true, 10},
+		{KindRolloutStuck, true, 0}, {KindServiceNoEndpoints, true, 5}, {KindDiskFillForecast, false, 24},
 	} {
 		r := got.Rules[tc.kind]
 		if r.Enabled != tc.enabled || r.Threshold != tc.threshold {

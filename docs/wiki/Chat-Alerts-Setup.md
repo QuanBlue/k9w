@@ -64,6 +64,9 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 | Volume claim pending | On, 10 minutes | A persistent volume claim stays Pending. |
 | Certificate expiring | Off, 14 days | A TLS certificate is about to expire or has expired. Requires permission to list Secrets. |
 | Suspected attack | On | k9w flags suspicious activity in the cluster. |
+| Rollout stuck | On | A Deployment reports that its rollout exceeded its progress deadline. |
+| Service has no endpoints | On, 5 minutes | A Service with a pod selector has no ready endpoints. ExternalName Services and Services without selectors are skipped. |
+| Volume filling up | On with a metrics source, 24 hours | A six-hour trend predicts a volume claim or node filesystem will fill within the configured window. If Volume almost full is enabled, a claim already at that rule's usage threshold is skipped. For nodes, the alert shows the soonest-filling filesystem. |
 
 Namespace include and exclude filters apply to namespaced rules. For time thresholds, k9w uses the Kubernetes timestamp when available and otherwise measures from the first check that saw the condition.
 

@@ -436,7 +436,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const { root } = mountDialog();
     await tick();
     const txt = plain(root);
-    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (11 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)", "MUTED (0)"]) {
+    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (13 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)", "MUTED (0)"]) {
       expect(txt).toContain(hTitle);
     }
     expect(txt).not.toContain("? keys");
@@ -456,13 +456,19 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
   });
 
   it("renders the new rules with default states, thresholds, help and namespace controls", async () => {
-    h.views.prod = makeView("prod", { status: { ruleErrors: { "job-failed": "k9w's ServiceAccount may not list these objects" } } });
+    h.views.prod = makeView("prod", {
+      status: { ruleErrors: {
+        "job-failed": "k9w's ServiceAccount may not list these objects",
+        "disk-fill-forecast": "needs a metrics source",
+      } },
+    });
     const { root } = mountDialog();
     await tick();
     expect(byProp(root, "data-rule").map((row) => row.props["data-rule"])).toEqual([
       "crashloop", "oomkilled", "podfailed", "image-pull", "pod-pending",
       "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
       "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
+      "rollout-stuck", "service-no-endpoints", "disk-fill-forecast",
     ]);
     for (const [kind, title, enabled, threshold] of [
       ["image-pull", "Image pull failing", true, 5],
@@ -473,6 +479,9 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       ["cronjob-missed", "CronJob not running", false, 30],
       ["node-pressure", "Node under pressure", true, undefined],
       ["pvc-pending", "Volume claim pending", true, 10],
+      ["rollout-stuck", "Rollout stuck", true, undefined],
+      ["service-no-endpoints", "Service has no endpoints", true, 5],
+      ["disk-fill-forecast", "Volume filling up", false, 24],
     ] as const) {
       const row = one(root, "data-rule", kind);
       const toggle = one(row, "aria-label", `${title} enabled`);
@@ -482,10 +491,26 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       const inputs = byProp(row, "id", `al-th-${kind}`);
       expect(inputs).toHaveLength(threshold === undefined ? 0 : 1);
       if (threshold !== undefined) {
-        expect(inputs[0]!.props).toMatchObject({ min: 1, max: 1440, value: threshold, "aria-label": `${title} threshold in minutes` });
+        const hours = kind === "disk-fill-forecast";
+        expect(inputs[0]!.props).toMatchObject({
+          min: 1, max: hours ? 168 : 1440, value: threshold, "aria-label": `${title} threshold in ${hours ? "hours" : "minutes"}`,
+        });
       }
     }
     expect(plain(one(root, "data-rule", "job-failed"))).toContain("may not list these objects");
+    expect(plain(one(root, "data-rule", "disk-fill-forecast"))).toContain("needs a metrics source");
+  });
+
+  it("resets the forecast rule to on when the cluster has a metrics source", async () => {
+    h.views.prod = makeView("prod", { forecastMetricsConfigured: true });
+    const { root } = mountDialog();
+    await tick();
+    const row = one(root, "data-rule", "disk-fill-forecast");
+    expect(plain(row)).toContain("default on");
+    click(one(row, "aria-label", "Reset Volume filling up to default"));
+    expect(one(row, "aria-label", "Volume filling up enabled").props["aria-checked"]).toBe(true);
+    inputVal(one(row, "id", "al-th-disk-fill-forecast"), "169");
+    expect(one(row, "id", "al-th-disk-fill-forecast").props["aria-invalid"]).toBe(true);
   });
 
   it("validates a new threshold before saving rule changes", async () => {

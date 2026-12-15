@@ -22,9 +22,9 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
           const info = KIND_INFO[k];
           const rid: RowId = `rule:${k}`;
           const rule = () => s().rules[k];
-          const def = defaultRule(k);
+          const def = () => defaultRule(k, v().forecastMetricsConfigured);
           const dirty = () => props.store.ruleDirty(k);
-          const atDef = () => sameRule(rule(), def, k);
+          const atDef = () => sameRule(rule(), def(), k);
           return (
             <div
               id={`al-row-${rid}`}
@@ -47,7 +47,7 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                 </div>
                 <div class="set-sub">
                   <span class="set-meta">
-                    default {info.defaultEnabled ? "on" : "off"}
+                    default {def().enabled ? "on" : "off"}
                     {info.unit ? ` · ${info.defaultThreshold} ${info.unit}` : ""}
                   </span>
                   <Show when={v().status.ruleErrors?.[k]}>

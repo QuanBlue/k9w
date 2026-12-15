@@ -3,6 +3,7 @@ package alerts
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -27,6 +28,9 @@ const (
 	KindCertExpiry          = "certexpiry"
 	KindHPAMaxed            = "hpa-maxed"
 	KindSecurity            = "security"
+	KindRolloutStuck        = "rollout-stuck"
+	KindServiceNoEndpoints  = "service-no-endpoints"
+	KindDiskFillForecast    = "disk-fill-forecast"
 )
 
 // Kinds is every kind, in the order of the admin console.
@@ -34,6 +38,7 @@ var Kinds = []string{
 	KindCrashLoop, KindOOM, KindPodFailed, KindImagePull, KindPodPending,
 	KindWorkloadUnavailable, KindHPAMaxed, KindJobFailed, KindCronJobMissed,
 	KindNodeNotReady, KindNodePressure, KindPVCUsage, KindPVCPending, KindCertExpiry, KindSecurity,
+	KindRolloutStuck, KindServiceNoEndpoints, KindDiskFillForecast,
 }
 
 var kindTitles = map[string]string{
@@ -52,6 +57,9 @@ var kindTitles = map[string]string{
 	KindPVCPending:          "Volume claim pending",
 	KindCertExpiry:          "Certificate expiring",
 	KindSecurity:            "Suspected attack",
+	KindRolloutStuck:        "Rollout stuck",
+	KindServiceNoEndpoints:  "Service has no endpoints",
+	KindDiskFillForecast:    "Volume filling up",
 }
 
 const alertAnalyseQuestion = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
@@ -83,6 +91,8 @@ var thresholds = map[string][3]int{
 	KindPVCUsage:            {90, 1, 100},  // percent
 	KindPVCPending:          {10, 1, 1440}, // minutes
 	KindCertExpiry:          {14, 1, 365},  // days
+	KindServiceNoEndpoints:  {5, 1, 1440},  // minutes
+	KindDiskFillForecast:    {24, 1, 168},  // hours
 }
 
 // Rule is one alert rule.
@@ -179,6 +189,8 @@ type Settings struct {
 	// Delivery optionally restricts where cluster alerts are sent: "" (default:
 	// every configured channel), "telegram", "mattermost", or "both".
 	Delivery string `json:"delivery,omitempty"`
+	// The effective forecast default in a read of settings with no stored rule.
+	forecastDefault *Rule
 }
 
 // DefaultSettings is what applies until the admin saves.
@@ -190,11 +202,40 @@ func DefaultSettings() Settings {
 	for _, k := range Kinds {
 		r := Rule{Enabled: true, Threshold: thresholds[k][0]}
 		switch k {
-		case KindPVCUsage, KindCertExpiry, KindCronJobMissed, KindHPAMaxed:
+		case KindPVCUsage, KindCertExpiry, KindCronJobMissed, KindHPAMaxed, KindDiskFillForecast:
 			r.Enabled = false
 		}
 		s.Rules[k] = r
 	}
+	return s
+}
+
+// WithRuleOverrides applies a settings patch, including an explicit forecast
+// choice that happens to equal the current default.
+func (s Settings) WithRuleOverrides(rules map[string]Rule) Settings {
+	if len(rules) == 0 {
+		return s
+	}
+	merged := make(map[string]Rule, len(s.Rules)+len(rules))
+	maps.Copy(merged, s.Rules)
+	maps.Copy(merged, rules)
+	s.Rules = merged
+	if _, ok := rules[KindDiskFillForecast]; ok {
+		s.forecastDefault = nil
+	}
+	return s
+}
+
+// forStorage keeps an inherited forecast default responsive to source changes.
+func (s Settings) forStorage() Settings {
+	if def := s.forecastDefault; def != nil {
+		r := s.Rules[KindDiskFillForecast]
+		if r.Enabled == def.Enabled && r.Threshold == def.Threshold && len(r.Include) == 0 && len(r.Exclude) == 0 {
+			s.Rules = maps.Clone(s.Rules)
+			delete(s.Rules, KindDiskFillForecast)
+		}
+	}
+	s.forecastDefault = nil
 	return s
 }
 
@@ -265,7 +306,12 @@ func (s Settings) Validate() (Settings, error) {
 			return s, invalidf("unknown rule %q", clipRunes(k, 32))
 		}
 	}
+	_, hasForecast := s.Rules[KindDiskFillForecast]
 	s = s.normalise()
+	if !hasForecast {
+		r := s.Rules[KindDiskFillForecast]
+		s.forecastDefault = &r
+	}
 	for k, r := range s.Rules {
 		if t, has := thresholds[k]; has && (r.Threshold < t[1] || r.Threshold > t[2]) {
 			return s, invalidf("%s: the threshold must be %d to %d", k, t[1], t[2])

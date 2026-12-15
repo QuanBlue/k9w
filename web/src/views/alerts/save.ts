@@ -18,7 +18,7 @@ import {
   type AlertsView,
 } from "./api";
 import { channelDraftToInput, validateChannelDraft, type ChannelDraft } from "./mattermost";
-import { fitTokenError, type ClusterAlertsPanelProps, type TokenTestState } from "./shared";
+import { fitTokenError, sameRule, type ClusterAlertsPanelProps, type TokenTestState } from "./shared";
 
 export interface AlertsPanelFlags {
   alive: boolean;
@@ -199,7 +199,9 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
       if (ctx.settingsDirty()) {
         const s = ctx.settings()!;
         const patch: AlertSettingsPatch = {
-          rules: s.rules,
+          rules: Object.fromEntries(
+            KINDS.filter((k) => !sameRule(s.rules[k], v.settings.rules[k], k)).map((k) => [k, s.rules[k]]),
+          ),
           repeatHours: s.repeatHours,
           maxPerHour: s.maxPerHour,
         };

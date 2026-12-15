@@ -17,6 +17,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/volstats"
 )
 
@@ -78,10 +79,12 @@ func pages(list func(metav1.ListOptions) (string, error)) error {
 }
 
 type checker struct {
-	cluster string
-	cs      kubernetes.Interface
-	volumes VolumeStats
-	now     time.Time
+	cluster    string
+	cs         kubernetes.Interface
+	volumes    VolumeStats
+	metrics    rightsizing.Query
+	metricsErr error
+	now        time.Time
 }
 
 // collect checks every enabled rule. A kind in failed could not be read: what
@@ -113,6 +116,19 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 				failed[k] = readError(err)
 			}
 		}
+	}
+
+	if on(KindDiskFillForecast) {
+		findings, err := c.collectDiskForecast(ctx, s.Rules[KindDiskFillForecast], s.Rules[KindPVCUsage])
+		if err != nil {
+			fail(err, KindDiskFillForecast)
+		}
+		for _, f := range findings {
+			record(f)
+		}
+	}
+	if c.cs == nil {
+		return
 	}
 
 	checkSignals := on(KindCrashLoop) || on(KindOOM)
@@ -158,8 +174,13 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 		}
 	}
 
-	if on(KindWorkloadUnavailable) {
-		c.collectWorkloads(ctx, addTimed, fail)
+	if on(KindWorkloadUnavailable) || on(KindRolloutStuck) {
+		c.collectWorkloads(ctx, on, add, addTimed, fail)
+	}
+	if on(KindServiceNoEndpoints) {
+		if err := c.collectServicesWithoutEndpoints(ctx, s.Rules[KindServiceNoEndpoints], addTimed); err != nil {
+			fail(err, KindServiceNoEndpoints)
+		}
 	}
 	if on(KindHPAMaxed) {
 		if err := c.collectAutoscalers(ctx, addTimed); err != nil {

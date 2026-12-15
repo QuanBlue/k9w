@@ -39,6 +39,21 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- end }}
 │
 ╰────────────────────────────────────────────────────────────────
+
+╭─ ADMIN PASSWORD / TWO-FACTOR ───────────────────────────────────
+│  Replace admin with the account name. link, passwd and reset-2fa end its sessions.
+│
+│  • Forgot the password: print a new one-time link (72 h) to choose one:
+│       kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user link admin
+│  • Set a password now (asked twice, no echo):
+│       kubectl -n {{ $ns }} exec -it {{ $deploy }} -- k9w user passwd admin
+│  • Lost the authenticator app (OTP) or passkey: remove the second factor,
+│    then send a new link to set the password and two-factor again:
+│       kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user reset-2fa admin
+│       kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user link admin
+│  • Too many failed sign-ins: kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user unlock admin
+│  • List accounts:            kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user list
+╰────────────────────────────────────────────────────────────────
 {{- $w := list }}
 {{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}
 {{- $w = append $w (printf "No Ingress/HTTPRoute: route %s%s to Service %s:%v over TLS yourself." $u.host ($u.path | default "/") (include "k9w.fullname" .) .Values.service.port) }}

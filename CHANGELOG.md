@@ -7,14 +7,15 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Ask about another user's message or a monitoring bot's alert by replying with `/ask …` in Telegram or `@<botname> ask …` in a Mattermost-compatible thread.
+
 ### Fixed
 
 - Web: a label, colour or name saved in Admin > Clusters shows in the header and the cluster picker at once, not after the next 30 s refresh.
 - Telegram and Mattermost alert and test message footers now link to the full k9w address, including the configured base path (for example, `monitoring.example.com/k9w`).
-### Added
-
-- Ask about another user's message or a monitoring bot's alert by replying with `/ask …` in Telegram or `@<botname> ask …` in a Mattermost-compatible thread.
-- **Sub-path addresses across UI and CLI:** the sign-in window bar now shows `<host><basePath>`, `k9w port-forward` prints `<host><basePath>` in its forwarding line, and changing `external-url` to another sub path on the same host in local-mode settings now prompts to open the new address instead of polling the old path.
+- Sub-path installs: the sign-in window bar shows `<host><basePath>`, `k9w port-forward` prints `<host><basePath>`, and changing `external-url` to another sub path on the same host prompts to open the new address instead of polling the old path.
 
 ## [0.11.0] - 2026-12-15
 

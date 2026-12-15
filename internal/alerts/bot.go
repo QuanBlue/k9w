@@ -39,13 +39,14 @@ type botSelf struct {
 
 // ask is a question waiting for the assistant.
 type ask struct {
-	cluster    string
-	channel    string // "" or ChannelTelegram; ChannelMattermost
-	channelID  string // alert channel ID that received the question
-	chat       string
-	replyTo    string
-	conv       string
-	text, data string
+	cluster      string
+	channel      string // "" or ChannelTelegram; ChannelMattermost
+	channelID    string // alert channel ID that received the question
+	chat         string
+	replyTo      string
+	conv         string
+	text, data   string
+	missingQuote bool // Telegram sent an external reply without its text.
 	// path is the page of the alert the question is about ("": the start page).
 	path       string
 	user       tgUser
@@ -271,6 +272,7 @@ func (s *Service) notLinked(ctx context.Context, tokHash string, c *client, chat
 const (
 	askPromptHTML        = "💬 <b>Your question?</b>\nReply to this message with it."
 	askPromptPlaceholder = "Ask about the cluster"
+	missingQuoteHTML     = "I can’t read the original message from another chat. Select the text and use <b>Reply in another chat</b> to quote it, or forward the message here."
 )
 
 // isAskPrompt reports whether text (a message's plain text) is askPromptHTML.
@@ -354,23 +356,46 @@ func replyData(text string) string {
 	return text
 }
 
-// Telegram embeds the original in the command update even when we never
-// received it separately. Only the visible first line can supply a cluster tag.
+// Telegram embeds same-chat originals but only supplies the selected text for
+// external replies. Only the first line of the chosen excerpt can supply a tag.
 func telegramReplyContext(m *tgMessage) (tag, data string) {
-	text, entities := m.Text, m.Entities
-	if strings.TrimSpace(text) == "" {
-		text, entities = m.Caption, m.CaptionEntities
+	var text, sender, chat string
+	var entities []tgEntity
+	var date int64
+	var b strings.Builder
+	b.WriteString("Replied message")
+	if m.hasQuote() {
+		b.WriteString(" (quoted part)")
+		text, entities = m.Quote.Text, m.Quote.Entities
+		if ext := m.ExternalReply; ext != nil {
+			sender, chat = ext.Origin.sender(), ext.Chat.Title
+		} else {
+			chat = m.Chat.Title
+			if m.ReplyTo != nil && m.ReplyTo.From != nil {
+				sender = m.ReplyTo.From.display()
+			}
+		}
+	} else if original := m.ReplyTo; original != nil {
+		text, entities = original.Text, original.Entities
+		if strings.TrimSpace(text) == "" {
+			text, entities = original.Caption, original.CaptionEntities
+		}
+		if original.From != nil {
+			sender = original.From.display()
+		}
+		date = original.Date
 	}
 	if strings.TrimSpace(text) == "" {
 		return "", ""
 	}
-	var b strings.Builder
-	b.WriteString("Replied message")
-	if m.From != nil && m.From.display() != "" {
-		b.WriteString(" from " + clipRunes(strings.Join(strings.Fields(m.From.display()), " "), 128))
+	if sender != "" {
+		b.WriteString(" from " + clipRunes(strings.Join(strings.Fields(sender), " "), 128))
 	}
-	if m.Date > 0 {
-		b.WriteString(" at " + time.Unix(m.Date, 0).UTC().Format(time.RFC3339))
+	if chat != "" && chat != sender {
+		b.WriteString(" in " + clipRunes(strings.Join(strings.Fields(chat), " "), 128))
+	}
+	if date > 0 {
+		b.WriteString(" at " + time.Unix(date, 0).UTC().Format(time.RFC3339))
 	}
 	b.WriteString(":\n")
 	b.WriteString(text)
@@ -528,11 +553,17 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	if toPrompt {
 		toBot = false
 	}
+	quoted := m.hasQuote()
+	missingQuote := m.ExternalReply != nil && !quoted
 	var text string
 	switch {
 	case isCmd && cmd == "/ask":
 		text = rest
 		if text == "" {
+			if missingQuote {
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, missingQuoteHTML)
+				return
+			}
 			// "/ask" picked from Telegram's command list is sent at once, before any question:
 			// ask for it, with the reply field open for this user.
 			if _, err := c.sendForceReply(ctx, m.Chat.ID, askPromptHTML, m.MessageID, askPromptPlaceholder); err != nil && ctx.Err() == nil {
@@ -604,7 +635,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		return
 	}
 	target := linkedClusters[0]
-	var conv, data string
+	var conv, tagged, data string
 	if toBot {
 		for _, cid := range linkedClusters {
 			rt, rerr := decode[runtime](snap.Data, clusterKey(cid, keyRuntime))
@@ -617,29 +648,33 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 				}
 			}
 		}
-		if conv == "" {
-			if tagged := alertCluster(m.ReplyTo.Text); tagged != "" && slices.Contains(linkedClusters, tagged) {
-				target = tagged
-			}
-			data = clipRunes(m.ReplyTo.Text, 3000)
+	}
+	switch {
+	case toPrompt:
+		// The question prompt is never context.
+	case quoted || (!toBot && m.ReplyTo != nil):
+		tagged, data = telegramReplyContext(m)
+	case toBot && conv == "":
+		tagged, data = alertCluster(m.ReplyTo.Text), clipRunes(m.ReplyTo.Text, 3000)
+	}
+	// A known bot thread takes precedence over a tag in the selected text.
+	if conv == "" && tagged != "" && slices.Contains(linkedClusters, tagged) {
+		target = tagged
+	} else if !toBot && len(linkedClusters) > 1 {
+		if head, tail, ok := strings.Cut(strings.TrimSpace(text), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(linkedClusters, head) {
+			target, text = head, strings.TrimSpace(tail)
 		}
-	} else {
-		var tagged string
-		if m.ReplyTo != nil && !toPrompt {
-			tagged, data = telegramReplyContext(m.ReplyTo)
-		}
-		if tagged != "" && slices.Contains(linkedClusters, tagged) {
-			target = tagged
-		} else if len(linkedClusters) > 1 {
-			if head, tail, ok := strings.Cut(strings.TrimSpace(text), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(linkedClusters, head) {
-				target, text = head, strings.TrimSpace(tail)
-			}
-		}
+	}
+	if !toBot {
 		if rt, rerr := decode[runtime](snap.Data, clusterKey(target, keyRuntime)); rerr == nil {
 			conv = activeConvFor(rt, matchedChannelIDs[target], rt.ActiveConv, rt.ActiveAt, s.now())
 		}
 	}
-	s.enqueue(ctx, s.tgMessenger(c), ask{cluster: target, channelID: matchedChannelIDs[target], chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID), conv: conv, text: text, data: data, user: *m.From, botName: self.name, botHash: tokHash, source: m.questionSource(tokHash)})
+	s.enqueue(ctx, s.tgMessenger(c), ask{
+		cluster: target, channelID: matchedChannelIDs[target], chat: formatTGID(m.Chat.ID), replyTo: formatTGID(m.MessageID),
+		conv: conv, text: text, data: data, missingQuote: missingQuote,
+		user: *m.From, botName: self.name, botHash: tokHash, source: m.questionSource(tokHash),
+	})
 }
 
 func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, self botSelf, cb *tgCallback, clusterIDs []string) {
@@ -1153,6 +1188,9 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	)
 	info := s.clusterInfo(q.cluster)
 	footer := formatFooter("k9w AI", q.cluster, info.DisplayName)
+	if q.missingQuote {
+		footer = missingQuoteHTML + "\n\n" + footer
+	}
 
 	defer func() {
 		if r := recover(); r != nil {

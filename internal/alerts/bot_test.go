@@ -171,7 +171,76 @@ func TestTelegramAskAboutReply(t *testing.T) {
 			if q.Text != "why?" || q.Data != tc.want || q.Cluster != primaryID || q.Asker != "telegram-7" || q.Identity.Role != RoleViewer || q.PrivateUser != nil {
 				t.Fatalf("unexpected question: %+v", q)
 			}
+			if got := last(t, e); got.Text != "All pods are fine.\n\n<i>k9w AI · default</i>" {
+				t.Fatalf("unexpected answer to a plain reply: %+v", got)
+			}
 		})
+	}
+}
+
+func TestTelegramQuotedReply(t *testing.T) {
+	const header = "Replied message (quoted part)"
+	for _, tc := range []struct {
+		name, reply, want string
+	}{
+		{"same chat", `{"reply_to_message":{"from":{"id":8,"first_name":"Ada"},"text":"Disk IO and CPU","entities":[{"type":"text_link","url":"https://example/cpu"}]},"quote":{"text":"Disk IO","entities":[{"type":"text_link","url":"https://example/io"}]}}`,
+			header + " from Ada in Ops team:\nDisk IO\nhttps://example/io"},
+		{"own alert", `{"reply_to_message":{"from":{"id":42,"is_bot":true,"first_name":"k9w"},"text":"[default] Alert\napi failing"},"quote":{"text":"api failing"}}`,
+			header + " from k9w in Ops team:\napi failing"},
+		{"external bot", `{"external_reply":{"origin":{"type":"user","sender_user":{"id":99,"is_bot":true,"first_name":"Grafana"}},"chat":{"id":-123,"title":"Other\nOps"},"message_id":17},"quote":{"text":"Pods failing","entities":[{"type":"text_link","url":"https://example/pods"}]}}`,
+			header + " from Grafana in Other Ops:\nPods failing\nhttps://example/pods"},
+		{"hidden user", `{"external_reply":{"origin":{"type":"hidden_user","sender_user_name":"Ada\nLee"}},"quote":{"text":"Disk IO"}}`,
+			header + " from Ada Lee:\nDisk IO"},
+		{"sender chat", `{"external_reply":{"origin":{"type":"chat","sender_chat":{"title":"Monitoring"}}},"quote":{"text":"Disk IO"}}`,
+			header + " from Monitoring:\nDisk IO"},
+		{"channel", `{"external_reply":{"origin":{"type":"channel","chat":{"title":"Alerts"}},"chat":{"title":"Alerts"}},"quote":{"text":"Disk IO"}}`,
+			header + " from Alerts:\nDisk IO"},
+		{"long quote", `{"external_reply":{},"quote":{"text":"` + strings.Repeat("盤", 3100) + `"}}`,
+			header + ":\n" + strings.Repeat("盤", 2999-len(header+":\n")) + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.linkGroup(t)
+			u := update(groupID, 7, "/ask@k9w_test_bot why?")
+			if err := json.Unmarshal([]byte(tc.reply), u.Message); err != nil {
+				t.Fatal(err)
+			}
+			e.deliver(t, u)
+			if len(e.ai.questions) != 1 || e.ai.questions[0].Text != "why?" || e.ai.questions[0].Data != tc.want {
+				t.Fatalf("quoted question: %+v", e.ai.questions)
+			}
+			if got := last(t, e); strings.Contains(got.Text, "Reply in another chat") {
+				t.Fatalf("unexpected missing quote note: %+v", got)
+			}
+		})
+	}
+}
+
+func TestTelegramExternalReplyWithoutQuote(t *testing.T) {
+	e := newEnv(t, nil)
+	e.linkGroup(t)
+	u := update(groupID, 7, "/ask@k9w_test_bot why are these pods failing?")
+	if err := json.Unmarshal([]byte(`{"external_reply":{"origin":{"type":"user","sender_user":{"first_name":"Grafana"}},"chat":{"id":-123,"title":"Alerts"},"message_id":17}}`), u.Message); err != nil {
+		t.Fatal(err)
+	}
+	ext := u.Message.ExternalReply
+	if ext == nil || ext.Chat.ID != -123 || ext.MessageID != 17 {
+		t.Fatalf("external reply: %+v", ext)
+	}
+	e.deliver(t, u)
+	if len(e.ai.questions) != 1 || e.ai.questions[0].Text != "why are these pods failing?" || e.ai.questions[0].Data != "" {
+		t.Fatalf("question without original: %+v", e.ai.questions)
+	}
+	if got := e.tg.messages(); len(got) != 1 || got[0].ReplyTo != u.Message.MessageID || got[0].Mode != "HTML" ||
+		!strings.Contains(got[0].Text, "All pods are fine.") || strings.Count(got[0].Text, "Reply in another chat") != 1 {
+		t.Fatalf("expected one answer with a quote hint: %+v", got)
+	}
+
+	bare := update(groupID, 7, "/ask")
+	bare.Message.ExternalReply = ext
+	e.deliver(t, bare)
+	if got := e.tg.messages(); len(e.ai.questions) != 1 || len(got) != 2 || got[1].ReplyTo != bare.Message.MessageID || got[1].Text != missingQuoteHTML {
+		t.Fatalf("bare /ask should only give the quote hint: %+v", got)
 	}
 }
 
@@ -234,6 +303,32 @@ func TestSharedGroupRoutingAcrossClusters(t *testing.T) {
 	for _, q := range e.ai.questions[3:] {
 		if q.Cluster != "prod" || q.Text != "why?" || !strings.Contains(q.Data, "Disk IO") || q.Conv != "conv-1" {
 			t.Fatalf("third-party reply routing: %+v", q)
+		}
+	}
+
+	// A quote adds context without moving a follow-up out of its known thread.
+	follow := update(groupID, 10, "what about this part?")
+	follow.Message.ReplyTo = &tgMessage{MessageID: e.tg.nextID, From: &tgUser{ID: 42}, Text: "[default] api and worker"}
+	follow.Message.Quote = &tgTextQuote{Text: "[default] api"}
+	e.deliverClusters(t, primaryID, []string{primaryID, "prod"}, follow)
+	if got := e.ai.questions[5:]; len(got) != 1 || got[0].Cluster != "prod" || got[0].Conv != "conv-1" ||
+		got[0].Data != "Replied message (quoted part) in Ops team:\n[default] api" {
+		t.Fatalf("quoted follow-up: %+v", got)
+	}
+
+	// Only a linked tag on the quote's first line can steer a new question.
+	for _, tc := range []struct{ quote, want string }{
+		{"[prod] Disk IO", "prod"},
+		{"[unlinked] Disk IO", primaryID},
+		{"Disk IO\n[prod] details", primaryID},
+	} {
+		u := update(groupID, 9, "/ask why?")
+		u.Message.ExternalReply = &tgExternalReply{Chat: tgChat{Title: "[prod] Alerts"}}
+		u.Message.Quote = &tgTextQuote{Text: tc.quote}
+		before := len(e.ai.questions)
+		e.deliverClusters(t, primaryID, []string{primaryID, "prod"}, u)
+		if got := e.ai.questions[before:]; len(got) != 1 || got[0].Cluster != tc.want {
+			t.Fatalf("routing quote %q: %+v", tc.quote, got)
 		}
 	}
 }

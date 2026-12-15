@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- Telegram `/ask` uses the text you quote, including with **Reply in another chat**, and explains how to share the text if the quote is missing.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added

@@ -734,8 +734,9 @@ If another channel of the same k9w uses the same bot with **Receive messages** o
 once, for that channel. Or give each k9w its own bot. Mattermost-compatible channels are not affected.
 
 **Privacy mode.** With BotFather's privacy mode on (the default), a bot in a group receives
-commands (`/ask`, `/link`) and replies to its own messages. Reply to any message with `/ask@botname …`
-to ask about it. k9w reads the original from the reply even if it never received it separately.
+commands (`/ask`, `/link`) and replies to its own messages. Reply to any message in the group with
+`/ask@botname …` to ask about it, even if k9w never received the original separately.
+With **Reply in another chat**, select the text to quote first because Telegram only sends k9w the quoted part.
 To have plain `@botname` mentions
 answered too, turn privacy mode off (`/setprivacy`) or make the bot a group admin, then remove
 it from the group and add it again. When several clusters share a group, replying to a cluster's

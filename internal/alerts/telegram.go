@@ -152,18 +152,57 @@ type tgEntity struct {
 	URL  string `json:"url"`
 }
 
+type tgTextQuote struct {
+	Text     string     `json:"text"`
+	Entities []tgEntity `json:"entities"`
+}
+
+type tgMessageOrigin struct {
+	Type           string `json:"type"`
+	SenderUser     tgUser `json:"sender_user"`
+	SenderUserName string `json:"sender_user_name"`
+	SenderChat     tgChat `json:"sender_chat"`
+	Chat           tgChat `json:"chat"`
+}
+
+func (o tgMessageOrigin) sender() string {
+	switch o.Type {
+	case "user":
+		return o.SenderUser.display()
+	case "hidden_user":
+		return o.SenderUserName
+	case "chat":
+		return o.SenderChat.Title
+	case "channel":
+		return o.Chat.Title
+	}
+	return ""
+}
+
+type tgExternalReply struct {
+	Origin    tgMessageOrigin `json:"origin"`
+	Chat      tgChat          `json:"chat"`
+	MessageID int64           `json:"message_id"`
+}
+
 type tgMessage struct {
-	MessageID       int64      `json:"message_id"`
-	Date            int64      `json:"date"`
-	From            *tgUser    `json:"from"`
-	Chat            tgChat     `json:"chat"`
-	Text            string     `json:"text"`
-	Entities        []tgEntity `json:"entities"`
-	Caption         string     `json:"caption"`
-	CaptionEntities []tgEntity `json:"caption_entities"`
-	ReplyTo         *tgMessage `json:"reply_to_message"`
-	MigrateToChatID int64      `json:"migrate_to_chat_id"`
+	MessageID       int64            `json:"message_id"`
+	Date            int64            `json:"date"`
+	From            *tgUser          `json:"from"`
+	Chat            tgChat           `json:"chat"`
+	Text            string           `json:"text"`
+	Entities        []tgEntity       `json:"entities"`
+	Caption         string           `json:"caption"`
+	CaptionEntities []tgEntity       `json:"caption_entities"`
+	ReplyTo         *tgMessage       `json:"reply_to_message"`
+	Quote           *tgTextQuote     `json:"quote"`
+	ExternalReply   *tgExternalReply `json:"external_reply"`
+	MigrateToChatID int64            `json:"migrate_to_chat_id"`
 	edited          bool
+}
+
+func (m *tgMessage) hasQuote() bool {
+	return m.Quote != nil && strings.TrimSpace(m.Quote.Text) != ""
 }
 
 type tgCallback struct {

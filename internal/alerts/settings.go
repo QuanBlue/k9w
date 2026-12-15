@@ -27,6 +27,8 @@ const (
 	KindCertExpiry          = "certexpiry"
 	KindHPAMaxed            = "hpa-maxed"
 	KindSecurity            = "security"
+	KindClusterUnreachable  = "cluster-unreachable"
+	KindBackupFailed        = "backup-failed"
 )
 
 // Kinds is every kind, in the order of the admin console.
@@ -34,6 +36,7 @@ var Kinds = []string{
 	KindCrashLoop, KindOOM, KindPodFailed, KindImagePull, KindPodPending,
 	KindWorkloadUnavailable, KindHPAMaxed, KindJobFailed, KindCronJobMissed,
 	KindNodeNotReady, KindNodePressure, KindPVCUsage, KindPVCPending, KindCertExpiry, KindSecurity,
+	KindClusterUnreachable, KindBackupFailed,
 }
 
 var kindTitles = map[string]string{
@@ -52,6 +55,8 @@ var kindTitles = map[string]string{
 	KindPVCPending:          "Volume claim pending",
 	KindCertExpiry:          "Certificate expiring",
 	KindSecurity:            "Suspected attack",
+	KindClusterUnreachable:  "Cluster unreachable",
+	KindBackupFailed:        "k9w backup failed",
 }
 
 const alertAnalyseQuestion = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
@@ -83,6 +88,12 @@ var thresholds = map[string][3]int{
 	KindPVCUsage:            {90, 1, 100},  // percent
 	KindPVCPending:          {10, 1, 1440}, // minutes
 	KindCertExpiry:          {14, 1, 365},  // days
+	KindClusterUnreachable:  {5, 1, 1440},  // minutes
+	KindBackupFailed:        {26, 1, 8760}, // hours
+}
+
+func isPrimaryOnlyKind(kind string) bool {
+	return kind == KindClusterUnreachable || kind == KindBackupFailed
 }
 
 // Rule is one alert rule.

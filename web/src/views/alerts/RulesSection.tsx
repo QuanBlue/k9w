@@ -3,7 +3,7 @@
 
 import { For, Show, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
-import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, KINDS, ruleThresholdError, THRESHOLD_BOUNDS } from "./api";
+import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, ruleThresholdError, THRESHOLD_BOUNDS } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
 import { noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
 import type { AlertsPanelStore } from "./store";
@@ -11,13 +11,14 @@ import type { AlertsPanelStore } from "./store";
 export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
   const s = () => props.store.settings()!;
+  const kinds = () => props.store.visibleKinds();
 
   return (
     <section class="set-group" aria-label="Rules">
       <h3 class="set-group-title">
-        RULES ({KINDS.filter((k) => s().rules[k]?.enabled).length} ON · {v().open} {v().open === 1 ? "ALERT" : "ALERTS"} OPEN)
+        RULES ({kinds().filter((k) => s().rules[k]?.enabled).length} ON · {v().open} {v().open === 1 ? "ALERT" : "ALERTS"} OPEN)
       </h3>
-      <For each={KINDS}>
+      <For each={kinds()}>
         {(k) => {
           const info = KIND_INFO[k];
           const rid: RowId = `rule:${k}`;

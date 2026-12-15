@@ -174,6 +174,8 @@ type entry struct {
 	// a newer one is dropped.
 	started, published uint64
 	health             Health
+	// downSince is when the current StatusUnreachable run began (zero when up).
+	downSince time.Time
 
 	// shared is the mode and ceiling (ceiling.go); nil until the first reading.
 	shared atomic.Pointer[sharedState]
@@ -744,6 +746,49 @@ func (r *Registry) Known() []Info {
 	out := []Info{r.info(r.primary, false)}
 	for _, e := range r.sorted() {
 		out = append(out, r.info(e, false))
+	}
+	return out
+}
+
+// HealthSnapshot is a lightweight read-only view of one cluster's latest
+// monitor state, for internal consumers such as alerts (triggers no probes).
+type HealthSnapshot struct {
+	ID          string
+	DisplayName string
+	Primary     bool
+	Status      string
+	LastError   string
+	LastErrorAt time.Time
+	CheckedAt   time.Time
+	DownSince   time.Time
+}
+
+// HealthSnapshots returns the latest monitor state of every registered cluster
+// (primary first) without triggering background health probes.
+func (r *Registry) HealthSnapshots() []HealthSnapshot {
+	all := append([]*entry{r.primary}, r.sorted()...)
+	out := make([]HealthSnapshot, 0, len(all))
+	for _, e := range all {
+		e.mu.Lock()
+		s := HealthSnapshot{
+			ID:          e.id,
+			DisplayName: e.display(),
+			Primary:     e.primary,
+			Status:      e.status,
+			LastError:   e.health.LastError,
+			DownSince:   e.downSince,
+		}
+		if e.health.LastErrorAt != nil {
+			s.LastErrorAt = *e.health.LastErrorAt
+		}
+		if e.health.CheckedAt != nil {
+			s.CheckedAt = *e.health.CheckedAt
+		}
+		e.mu.Unlock()
+		if l := e.lookNow(); l.Label != "" {
+			s.DisplayName = l.Label
+		}
+		out = append(out, s)
 	}
 	return out
 }

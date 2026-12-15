@@ -329,6 +329,23 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 			}
 			return nil
 		},
+		ClusterHealth: func() []alerts.ClusterHealth {
+			all := reg.HealthSnapshots()
+			out := make([]alerts.ClusterHealth, 0, len(all))
+			for _, h := range all {
+				out = append(out, alerts.ClusterHealth{
+					ID:               h.ID,
+					DisplayName:      h.DisplayName,
+					Primary:          h.Primary,
+					Status:           h.Status,
+					LastError:        h.LastError,
+					LastErrorAt:      h.LastErrorAt,
+					CheckedAt:        h.CheckedAt,
+					UnreachableSince: h.DownSince,
+				})
+			}
+			return out
+		},
 		Hidden: func(cluster, ns, name string) bool {
 			fn := prot.HiddenIn(alerts.GroupIdentity{}.KubeFor(cluster))
 			return fn != nil && fn(ns, name)
@@ -340,6 +357,30 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 			return err == nil && canMuteAlert(prot, res, ns)
 		},
 		Audit: al, Logger: log, Now: now, Replica: cfg.ReplicaName, Paused: a.restore.Paused,
+	}
+	if a.objBackup != nil {
+		ob := a.objBackup
+		o.BackupStatus = func(ctx context.Context) (alerts.BackupStatus, error) {
+			st, err := ob.sched.Status(ctx, ob.endpoint, ob.creds)
+			if err != nil {
+				return alerts.BackupStatus{}, err
+			}
+			bs := alerts.BackupStatus{
+				Configured: true,
+				Scheduled:  st.Schedule != "",
+			}
+			if st.Last != nil {
+				bs.LastAt = st.Last.Finished
+				if !st.Last.OK {
+					bs.LastFailed = true
+					bs.LastError = st.Last.Error
+				}
+			}
+			if st.LastOK != nil {
+				bs.LastOKAt = st.LastOK.Finished
+			}
+			return bs, nil
+		}
 	}
 	if a.ai != nil {
 		o.AI = groupAssistant{cfg: cfg, reg: reg, ai: a.ai}

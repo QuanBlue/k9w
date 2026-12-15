@@ -1103,4 +1103,56 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     setLiveCluster({ id: "prod", displayName: "Production EU", primary: false });
     expect(plain(liveRoot)).not.toContain(warnText);
   });
+
+  it("shows k9w self-alert rules (cluster-unreachable, backup-failed) only on the primary cluster", async () => {
+    // Non-primary cluster ("prod"): hidden from Rules list and visibleRows.
+    const sec = mountDialog({ id: "prod", displayName: "Production", primary: false });
+    await tick();
+    expect(byProp(sec.root, "data-rule", "cluster-unreachable")).toHaveLength(0);
+    expect(byProp(sec.root, "data-rule", "backup-failed")).toHaveLength(0);
+    expect(visibleRows(true, [], false)).not.toContain("rule:cluster-unreachable");
+    expect(visibleRows(true, [], false)).not.toContain("rule:backup-failed");
+    dispose();
+
+    // Primary cluster ("default"): both rules appear with their defaults, thresholds, and rule errors.
+    h.views.default = makeView("default", {
+      status: { ruleErrors: { "backup-failed": "backups are not configured" } },
+    });
+    const pri = mountDialog({ id: "default", displayName: "Primary", primary: true });
+    await tick();
+    expect(plain(pri.root)).toContain("RULES (13 ON · 2 ALERTS OPEN)");
+    expect(visibleRows(true, [], true)).toContain("rule:cluster-unreachable");
+    expect(visibleRows(true, [], true)).toContain("rule:backup-failed");
+
+    const unreachRow = one(pri.root, "data-rule", "cluster-unreachable");
+    expect(one(unreachRow, "aria-label", "Cluster unreachable enabled").props["aria-checked"]).toBe(true);
+    expect(byProp(unreachRow, "aria-label", "Edit Cluster unreachable namespaces")).toHaveLength(0);
+    expect(one(unreachRow, "id", "al-th-cluster-unreachable").props).toMatchObject({
+      min: 1,
+      max: 1440,
+      value: 5,
+      "aria-label": "Cluster unreachable threshold in minutes",
+    });
+
+    const backupRow = one(pri.root, "data-rule", "backup-failed");
+    expect(one(backupRow, "aria-label", "k9w backup failed enabled").props["aria-checked"]).toBe(true);
+    expect(byProp(backupRow, "aria-label", "Edit k9w backup failed namespaces")).toHaveLength(0);
+    expect(one(backupRow, "id", "al-th-backup-failed").props).toMatchObject({
+      min: 1,
+      max: 8760,
+      value: 26,
+      "aria-label": "k9w backup failed threshold in hours",
+    });
+    expect(plain(backupRow)).toContain("backups are not configured");
+
+    // Threshold validation for hours unit on backup-failed.
+    const backupTh = one(pri.root, "id", "al-th-backup-failed");
+    const saveBtn = findAll(one(pri.root, "aria-label", "Save actions"), "button")[0]!;
+    inputVal(backupTh, "9000");
+    expect(backupTh.props["aria-invalid"]).toBe(true);
+    click(saveBtn);
+    await tick();
+    expect(h.puts).toHaveLength(0);
+    expect(flash).toHaveBeenCalledWith("k9w backup failed threshold must be a whole number from 1 to 8760 hours.", "err");
+  });
 });

@@ -419,3 +419,52 @@ func TestMonitorChecksAtOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthSnapshotsTracksDownSinceAndRecovery(t *testing.T) {
+	api := newMonitorAPI(t)
+	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{NoBackgroundChecks: true})
+	ctx := context.Background()
+	if _, err := r.Add(ctx, api.spec("prod"), false); err != nil {
+		t.Fatal(err)
+	}
+	e := r.lookup("prod")
+	find := func(id string) HealthSnapshot {
+		t.Helper()
+		for _, s := range r.HealthSnapshots() {
+			if s.ID == id {
+				return s
+			}
+		}
+		t.Fatalf("missing snapshot for %s", id)
+		return HealthSnapshot{}
+	}
+
+	r.probe(ctx, e)
+	if s := find("prod"); s.Status != StatusOK || !s.DownSince.IsZero() {
+		t.Fatalf("healthy snapshot: %+v", s)
+	}
+
+	api.down.Store(true)
+	r.probe(ctx, e)
+	first := find("prod")
+	if first.Status != StatusUnreachable || first.DownSince.IsZero() || first.LastError == "" {
+		t.Fatalf("first failure snapshot: %+v", first)
+	}
+
+	time.Sleep(5 * time.Millisecond)
+	r.probe(ctx, e)
+	second := find("prod")
+	if second.Status != StatusUnreachable || !second.DownSince.Equal(first.DownSince) {
+		t.Fatalf("DownSince changed across consecutive failures: %v -> %v", first.DownSince, second.DownSince)
+	}
+	if !second.LastErrorAt.After(first.LastErrorAt) {
+		t.Fatalf("LastErrorAt did not advance: %v -> %v", first.LastErrorAt, second.LastErrorAt)
+	}
+
+	api.down.Store(false)
+	r.probe(ctx, e)
+	recovered := find("prod")
+	if recovered.Status != StatusOK || !recovered.DownSince.IsZero() || recovered.LastError == "" {
+		t.Fatalf("recovered snapshot: %+v", recovered)
+	}
+}

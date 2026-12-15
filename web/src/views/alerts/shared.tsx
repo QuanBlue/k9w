@@ -2,7 +2,7 @@
 
 import type { JSX } from "solid-js";
 import { formatLocaleDateTime } from "../../timezone";
-import { KIND_INFO, KINDS, type Delivery, type Kind, type Rule } from "./api";
+import { KIND_INFO, KINDS, kindsForCluster, type Delivery, type Kind, type Rule } from "./api";
 
 export const SUPER_ADMIN_ONLY = "Only members of k9w:super-admin can change this.";
 
@@ -44,12 +44,12 @@ export const ROWS: readonly RowId[] = [
 ];
 
 /** Returns only the rows currently visible in the panel for keyboard cursor navigation. */
-export function visibleRows(enabled: boolean, channelKeys: readonly string[] = []): RowId[] {
+export function visibleRows(enabled: boolean, channelKeys: readonly string[] = [], primary = false): RowId[] {
   if (!enabled) return ["enabled"];
   const out: RowId[] = [
     "enabled",
     ...channelKeys.map((k): RowId => `channel:${k}`),
-    ...KINDS.map((k): RowId => `rule:${k}`),
+    ...kindsForCluster(primary).map((k): RowId => `rule:${k}`),
     "repeatHours",
     "maxPerHour",
     "chat",

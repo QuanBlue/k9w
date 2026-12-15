@@ -636,6 +636,10 @@ func alertMetricsHint(kind string) string {
 		return "Check the schedule and time zone, starting deadline, concurrency policy, active Jobs and controller events."
 	case KindPVCPending:
 		return "Check claim events, the StorageClass provisioner and binding mode, and matching volumes."
+	case KindClusterUnreachable:
+		return "This alert is from k9w's cluster health monitor; the unreachable cluster cannot be queried right now. Explain likely connectivity, TLS, DNS, or credential causes from the error text and what to check in Admin > Clusters."
+	case KindBackupFailed:
+		return "This alert is from k9w's scheduled backup to object storage. Explain likely object-storage, permission, encryption, or schedule causes from the error text and what to check in Admin > Backup."
 	}
 	return ""
 }

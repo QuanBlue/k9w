@@ -78,10 +78,12 @@ func pages(list func(metav1.ListOptions) (string, error)) error {
 }
 
 type checker struct {
-	cluster string
-	cs      kubernetes.Interface
-	volumes VolumeStats
-	now     time.Time
+	cluster       string
+	cs            kubernetes.Interface
+	volumes       VolumeStats
+	clusterHealth func() []ClusterHealth
+	backupStatus  func(ctx context.Context) (BackupStatus, error)
+	now           time.Time
 }
 
 // collect checks every enabled rule. A kind in failed could not be read: what
@@ -113,6 +115,11 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 				failed[k] = readError(err)
 			}
 		}
+	}
+
+	c.collectSelf(ctx, s, record, addTimed, failed)
+	if c.cs == nil {
+		return found, failed
 	}
 
 	checkSignals := on(KindCrashLoop) || on(KindOOM)

@@ -64,6 +64,8 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 | Volume claim pending | On, 10 minutes | A persistent volume claim stays Pending. |
 | Certificate expiring | Off, 14 days | A TLS certificate is about to expire or has expired. Requires permission to list Secrets. |
 | Suspected attack | On | k9w flags suspicious activity in the cluster. |
+| Cluster unreachable | On, 5 minutes | A managed cluster has not answered k9w's health check. Configured on the primary cluster; sent through the primary cluster's channels and through the unreachable cluster's own channels if it has any. |
+| k9w backup failed | On, 26 hours | The last scheduled k9w state backup to object storage failed, or the newest successful backup is older than the threshold when a schedule is set. Configured on the primary cluster and sent through the primary cluster's channels only. |
 
 Namespace include and exclude filters apply to namespaced rules. For time thresholds, k9w uses the Kubernetes timestamp when available and otherwise measures from the first check that saw the condition.
 

@@ -103,6 +103,14 @@ func (r *Registry) probeAs(parent context.Context, e *entry, seq uint64) {
 	if h.LastError == "" { // keep the last error across successes
 		h.LastError, h.LastErrorAt = e.health.LastError, e.health.LastErrorAt
 	}
+	switch status {
+	case StatusUnreachable:
+		if prev != StatusUnreachable || e.downSince.IsZero() {
+			e.downSince = now
+		}
+	case StatusOK:
+		e.downSince = time.Time{}
+	}
 	e.status, e.version, e.checkedAt, e.checking, e.health = status, version, time.Now(), false, h
 	e.mu.Unlock()
 

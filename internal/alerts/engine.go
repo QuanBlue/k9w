@@ -7,6 +7,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/QuanBlue/k9w/internal/clusters"
 )
 
 // Event is something that happened once and is told once: a suspected attack.
@@ -91,6 +95,29 @@ func (s *Service) hasEnabledAlertTarget(data map[string][]byte, cluster string, 
 	return false
 }
 
+func (s *Service) hasEngineAlertTarget(data map[string][]byte, cluster string, st Settings) bool {
+	if s.hasEnabledAlertTarget(data, cluster, st) {
+		return true
+	}
+	if !isPrimaryCluster(cluster) || !st.Rules[KindClusterUnreachable].Enabled {
+		return false
+	}
+	for _, c := range s.clusters() {
+		if c.Primary || c.ID == clusters.DefaultID {
+			continue
+		}
+		on, _, err := s.enabledFromData(data, c.ID)
+		if err != nil || !on {
+			continue
+		}
+		cst, err := s.settingsFromData(data, c.ID)
+		if err == nil && s.hasEnabledAlertTarget(data, c.ID, cst) {
+			return true
+		}
+	}
+	return false
+}
+
 // collectEvents writes what Notify took into each cluster's runtime inbox,
 // where the leader replica reads and sends it.
 func (s *Service) collectEvents(ctx context.Context) {
@@ -135,7 +162,7 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 			s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", err)
 		} else {
 			st, serr := s.settingsFromData(snap.Data, cluster)
-			if serr == nil && s.hasEnabledAlertTarget(snap.Data, cluster, st) {
+			if serr == nil && s.hasEngineAlertTarget(snap.Data, cluster, st) {
 				vols := s.volumesFor(cluster)
 				// The kubelets are polled only while the volume rule needs it.
 				want := st.Rules[KindPVCUsage].Enabled && vols != nil
@@ -167,18 +194,35 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 func (s *Service) check(ctx context.Context, cluster string, st Settings) {
 	var found []Finding
 	failed := map[string]string{}
+	var cs kubernetes.Interface
 	if s.o.Client != nil {
-		cs, err := s.o.Client(cluster)
+		var err error
+		cs, err = s.o.Client(cluster)
 		if err != nil {
 			for _, k := range Kinds {
-				if k != KindSecurity && st.Rules[k].Enabled {
+				if k != KindSecurity && !isPrimaryOnlyKind(k) && st.Rules[k].Enabled {
 					failed[k] = "no Kubernetes client"
 				}
 			}
-		} else {
-			cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-			defer cancel()
-			found, failed = checker{cluster: cluster, cs: cs, volumes: s.volumesFor(cluster), now: s.now()}.collect(cctx, st)
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if cs != nil || isPrimaryCluster(cluster) {
+		cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+		defer cancel()
+		cFound, cFailed := checker{
+			cluster:       cluster,
+			cs:            cs,
+			volumes:       s.volumesFor(cluster),
+			clusterHealth: s.o.ClusterHealth,
+			backupStatus:  s.o.BackupStatus,
+			now:           s.now(),
+		}.collect(cctx, st)
+		found = append(found, cFound...)
+		for k, v := range cFailed {
+			failed[k] = v
 		}
 	}
 	if ctx.Err() != nil {
@@ -380,6 +424,14 @@ func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 // per kind, new alerts once the window of the first one has passed, reminders,
 // and resolutions, while avoiding duplicates to channels that already succeeded.
 func (s *Service) dueForTargets(cluster string, rt *runtime, st Settings, targetIDs []string) []message {
+	targets := make([]deliveryTarget, len(targetIDs))
+	for i, id := range targetIDs {
+		targets[i] = deliveryTarget{id: id}
+	}
+	return s.dueForScopedTargets(cluster, rt, st, targets)
+}
+
+func (s *Service) dueForScopedTargets(cluster string, rt *runtime, st Settings, targets []deliveryTarget) []message {
 	now := s.now()
 	info := s.clusterInfo(cluster)
 	repeat := time.Duration(st.RepeatHours) * time.Hour
@@ -418,20 +470,23 @@ func (s *Service) dueForTargets(cluster string, rt *runtime, st Settings, target
 		if o.Kind != KindSecurity && (!st.Rules[o.Kind].Enabled || !st.Rules[o.Kind].matches(o.Namespace)) {
 			continue
 		}
-		for _, tid := range targetIDs {
-			sent, resolved, fails := openChannelState(o, tid)
+		for _, tgt := range targets {
+			if !targetAppliesTo(tgt, o) {
+				continue
+			}
+			sent, resolved, fails := openChannelState(o, tgt.id)
 			if fails >= maxDeliveryRetries {
 				continue
 			}
 			switch {
 			case o.Resolved:
 				if !resolved {
-					add(o.Kind, "resolved", k, tid, now)
+					add(o.Kind, "resolved", k, tgt.id, now)
 				}
 			case sent.IsZero():
-				add(o.Kind, "firing", k, tid, o.FirstSeen)
+				add(o.Kind, "firing", k, tgt.id, o.FirstSeen)
 			case o.Kind != KindSecurity && now.Sub(sent) >= repeat:
-				add(o.Kind, "repeat", k, tid, sent)
+				add(o.Kind, "repeat", k, tgt.id, sent)
 			}
 		}
 	}
@@ -579,6 +634,17 @@ type deliveryTarget struct {
 	// sendOnly: k9w reads no messages for this channel, so no callback
 	// buttons (another program would get the presses).
 	sendOnly bool
+	// forCluster, when non-empty, scopes this target to KindClusterUnreachable
+	// alerts for that secondary cluster; origID is its channel ID on that cluster.
+	forCluster string
+	origID     string
+}
+
+func targetAppliesTo(tgt deliveryTarget, o *Open) bool {
+	if tgt.forCluster == "" {
+		return true
+	}
+	return o.Kind == KindClusterUnreachable && o.Name == tgt.forCluster
 }
 
 func (s *Service) deliveryTargets(ctx context.Context, cluster string, st Settings, fallbackChat int64) ([]deliveryTarget, error) {
@@ -586,7 +652,11 @@ func (s *Service) deliveryTargets(ctx context.Context, cluster string, st Settin
 	if err != nil {
 		return nil, err
 	}
-	chs, err := s.channelsFromData(snap.Data, cluster)
+	return s.deliveryTargetsFromData(ctx, snap.Data, cluster, st, fallbackChat)
+}
+
+func (s *Service) deliveryTargetsFromData(ctx context.Context, data map[string][]byte, cluster string, st Settings, fallbackChat int64) ([]deliveryTarget, error) {
+	chs, err := s.channelsFromData(data, cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -615,7 +685,7 @@ func (s *Service) deliveryTargets(ctx context.Context, cluster string, st Settin
 			if !ch.mmAlertReady() {
 				continue
 			}
-			if mc, _, botID, merr := s.mmClientForChannel(snap.Data, ch); merr == nil {
+			if mc, _, botID, merr := s.mmClientForChannel(data, ch); merr == nil {
 				targets = append(targets, deliveryTarget{
 					id:     ch.rec.ID,
 					name:   ch.displayName(),
@@ -638,6 +708,43 @@ func (s *Service) deliveryTargets(ctx context.Context, cluster string, st Settin
 	return targets, nil
 }
 
+func (s *Service) secondaryUnreachableTargets(ctx context.Context, data map[string][]byte, primary []deliveryTarget) []deliveryTarget {
+	seenDest := make(map[[2]string]bool, len(primary))
+	for _, tgt := range primary {
+		if tgt.m != nil && tgt.chatID != "" {
+			seenDest[[2]string{tgt.m.Kind(), tgt.chatID}] = true
+		}
+	}
+	var extra []deliveryTarget
+	for _, c := range s.clusters() {
+		if c.Primary || c.ID == clusters.DefaultID {
+			continue
+		}
+		on, _, err := s.enabledFromData(data, c.ID)
+		if err != nil || !on {
+			continue
+		}
+		cst, err := s.settingsFromData(data, c.ID)
+		if err != nil {
+			continue
+		}
+		ctargets, err := s.deliveryTargetsFromData(ctx, data, c.ID, cst, 0)
+		if err != nil {
+			continue
+		}
+		for _, ct := range ctargets {
+			if ct.m != nil && ct.chatID != "" && seenDest[[2]string{ct.m.Kind(), ct.chatID}] {
+				continue
+			}
+			ct.origID = ct.id
+			ct.id = "cluster:" + c.ID + ":" + ct.id
+			ct.forCluster = c.ID
+			extra = append(extra, ct)
+		}
+	}
+	return extra
+}
+
 func ensureOpenChannels(o *Open, targets []deliveryTarget) {
 	if o.Channels != nil {
 		return
@@ -645,6 +752,9 @@ func ensureOpenChannels(o *Open, targets []deliveryTarget) {
 	o.Channels = map[string]*openChannel{}
 	if !o.Sent.IsZero() {
 		for _, tgt := range targets {
+			if !targetAppliesTo(tgt, o) {
+				continue
+			}
 			o.Channels[tgt.id] = &openChannel{Sent: o.Sent, Resolved: o.Resolved}
 		}
 	}
@@ -664,6 +774,9 @@ func ensureOpenChannelEntry(o *Open, tid string) *openChannel {
 
 func allTargetsDone(o *Open, targets []deliveryTarget, resolvedPhase bool) bool {
 	for _, tgt := range targets {
+		if !targetAppliesTo(tgt, o) {
+			continue
+		}
 		sent, resolved, fails := openChannelState(o, tgt.id)
 		if fails >= maxDeliveryRetries {
 			continue
@@ -693,14 +806,18 @@ func isDupChannelFailure(rt *runtime, chID, kind, state, errMsg string) bool {
 // due within cluster's hourly limit across every enabled alert channel.
 // fallbackChat is used only by internal unit tests that invoke flush directly without linking.
 func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallbackChat int64) {
-	targets, err := s.deliveryTargets(ctx, cluster, st, fallbackChat)
+	snap, err := s.loadSnap(ctx)
 	if err != nil {
 		s.log.Warn("alerts: cannot read channels for delivery", "cluster", cluster, "err", err)
 		return
 	}
-	targetIDs := make([]string, len(targets))
-	for i, tgt := range targets {
-		targetIDs[i] = tgt.id
+	targets, err := s.deliveryTargetsFromData(ctx, snap.Data, cluster, st, fallbackChat)
+	if err != nil {
+		s.log.Warn("alerts: cannot read channels for delivery", "cluster", cluster, "err", err)
+		return
+	}
+	if isPrimaryCluster(cluster) && st.Rules[KindClusterUnreachable].Enabled {
+		targets = append(targets, s.secondaryUnreachableTargets(ctx, snap.Data, targets)...)
 	}
 
 	var due []message
@@ -719,7 +836,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 		}
 		now := s.now()
 		rt.Sent = slices.DeleteFunc(rt.Sent, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
-		all := s.dueForTargets(cluster, rt, st, targetIDs)
+		all := s.dueForScopedTargets(cluster, rt, st, targets)
 		room := max(st.MaxPerHour-len(rt.Sent), 0)
 		if len(all) > room {
 			// Said once, not at every tick: until something is sent again.
@@ -778,10 +895,17 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 			if len(active) > 0 {
 				did = randomText(8)
 			}
+			msg := m.subset(did, tKeys)
+			if tgt.forCluster != "" {
+				cinfo := s.clusterInfo(tgt.forCluster)
+				msg.cluster = tgt.forCluster
+				msg.displayName = cinfo.DisplayName
+				msg.base = s.linkFor(tgt.forCluster)
+			}
 			active = append(active, chAttempt{
 				tgt:   tgt,
 				tKeys: tKeys,
-				msg:   m.subset(did, tKeys),
+				msg:   msg,
 			})
 		}
 		if len(active) == 0 {
@@ -818,13 +942,13 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 				defer wg.Done()
 				att := &active[idx]
 				var buttons []button
-				if !att.tgt.sendOnly && att.msg.state != "resolved" && st.Chat && s.aiOnFor(cluster) {
+				if att.tgt.forCluster == "" && !att.tgt.sendOnly && att.msg.state != "resolved" && st.Chat && s.aiOnFor(cluster) {
 					buttons = append(buttons, button{Text: "Ask AI", Data: "ask:" + att.msg.id})
 				}
 				if u := s.pageFor(cluster, alertPath(att.msg.kind, att.msg.items)); u != "" {
 					buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 				}
-				if !att.tgt.sendOnly && att.msg.state != "resolved" {
+				if att.tgt.forCluster == "" && !att.tgt.sendOnly && att.msg.state != "resolved" {
 					att.muteKeys = att.msg.keys
 					buttons = append(buttons, muteButtons(att.msg.id, att.msg.kind)...)
 				}
@@ -876,7 +1000,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 				if att.err != nil {
 					errMsg := att.err.Error()
 					// The same failure on the same channel/alert at every tick is one line of the log.
-					if !isDupChannelFailure(rt, att.tgt.id, att.msg.kind, att.msg.state, errMsg) {
+					if att.tgt.forCluster == "" && !isDupChannelFailure(rt, att.tgt.id, att.msg.kind, att.msg.state, errMsg) {
 						s.logDelivery(rt, att.msg.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "failed", errMsg))
 						mutated = true
 					}
@@ -894,23 +1018,25 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 					}
 					continue
 				}
-				d := att.msg.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "sent", "")
-				d.MuteKeys = att.muteKeys
-				if len(d.MuteKeys) > 0 && att.tgt.m.Kind() == ChannelTelegram {
-					d.TelegramChat, d.TelegramMessage = att.tgt.chatID, att.postID
-				}
-				s.logDelivery(rt, d)
-				mutated = true
-				if att.tgt.m.Kind() == ChannelMattermost && att.postID != "" {
-					items := att.msg.lines
-					if len(items) > 10 {
-						items = items[:10]
+				if att.tgt.forCluster == "" {
+					d := att.msg.deliveryFor(att.tgt.id, att.tgt.name, att.tgt.m.Kind(), "sent", "")
+					d.MuteKeys = att.muteKeys
+					if len(d.MuteKeys) > 0 && att.tgt.m.Kind() == ChannelTelegram {
+						d.TelegramChat, d.TelegramMessage = att.tgt.chatID, att.postID
 					}
-					rt.MMAlerts = append(rt.MMAlerts, mmAlertPost{
-						PostID: att.postID, ChannelID: att.tgt.id, DeliveryID: att.msg.id, Kind: att.msg.kind, Items: slices.Clone(items), Path: alertPath(att.msg.kind, att.msg.items),
-					})
-					if n := len(rt.MMAlerts) - maxDeliveries; n > 0 {
-						rt.MMAlerts = rt.MMAlerts[n:]
+					s.logDelivery(rt, d)
+					mutated = true
+					if att.tgt.m.Kind() == ChannelMattermost && att.postID != "" {
+						items := att.msg.lines
+						if len(items) > 10 {
+							items = items[:10]
+						}
+						rt.MMAlerts = append(rt.MMAlerts, mmAlertPost{
+							PostID: att.postID, ChannelID: att.tgt.id, DeliveryID: att.msg.id, Kind: att.msg.kind, Items: slices.Clone(items), Path: alertPath(att.msg.kind, att.msg.items),
+						})
+						if n := len(rt.MMAlerts) - maxDeliveries; n > 0 {
+							rt.MMAlerts = rt.MMAlerts[n:]
+						}
 					}
 				}
 				for _, k := range att.tKeys {
@@ -927,6 +1053,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 						oc.Sent = now
 						o.Sent = now
 					}
+					mutated = true
 				}
 			}
 			for _, k := range m.keys {
@@ -953,6 +1080,26 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 		})
 		if serr != nil {
 			s.log.Warn("alerts: cannot record a sent message", "cluster", cluster, "err", serr)
+		}
+		// Record deliveries sent through a secondary cluster's own channels in
+		// that cluster's delivery log.
+		for _, att := range active {
+			if att.tgt.forCluster == "" {
+				continue
+			}
+			secKey := clusterKey(att.tgt.forCluster, keyRuntime)
+			_ = mutate(ctx, s.o.Backend, secKey, func(rt *runtime) error {
+				if att.err != nil {
+					errMsg := att.err.Error()
+					if isDupChannelFailure(rt, att.tgt.origID, att.msg.kind, att.msg.state, errMsg) {
+						return errKeep
+					}
+					s.logDelivery(rt, att.msg.deliveryFor(att.tgt.origID, att.tgt.name, att.tgt.m.Kind(), "failed", errMsg))
+					return nil
+				}
+				s.logDelivery(rt, att.msg.deliveryFor(att.tgt.origID, att.tgt.name, att.tgt.m.Kind(), "sent", ""))
+				return nil
+			})
 		}
 		if len(deadTargets) == len(targets) {
 			return

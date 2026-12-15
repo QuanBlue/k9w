@@ -6,7 +6,7 @@ import type { Accessor, Setter } from "solid-js";
 import { ApiError, errorText } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import {
-  KINDS,
+  kindsForCluster,
   putClusterAlertChannels,
   putClusterAlertSettings,
   ruleThresholdError,
@@ -68,7 +68,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
 
   if (ctx.settingsDirty()) {
     const rules = ctx.settings()!.rules;
-    for (const kind of KINDS) {
+    for (const kind of kindsForCluster(Boolean(v.primary))) {
       const msg = ruleThresholdError(kind, rules[kind]?.threshold);
       if (msg) {
         if (!ctx.props.embedded) ctx.flash(msg, "err");

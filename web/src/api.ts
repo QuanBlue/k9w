@@ -182,7 +182,8 @@ export function setSessionLostHandler(fn: ((code: string) => void) | undefined) 
 
 let lossHeld = 0;
 let heldCode: string | undefined;
-let onRestoreRunning: (() => void) | undefined;
+export type StatePause = "restore_in_progress" | "state_unreadable";
+let onStatePause: ((reason: StatePause) => void) | undefined;
 
 /** While a restore made from this page shows its result, the end of the session (a restore signs
  * everyone out) must not replace the page: the result and the safety backup are on it. The loss is
@@ -210,10 +211,9 @@ export function reportSessionLost(code: string) {
   else onSessionLost?.(code);
 }
 
-/** Installed by the app: a call was answered 503 restore_in_progress (a restore of the state is
- * writing; not called while this page's own restore holds the session). */
-export function setRestoreRunningHandler(fn: (() => void) | undefined) {
-  onRestoreRunning = fn;
+/** A state-related 503, suppressed while this page's own restore holds the session. */
+export function setStatePauseHandler(fn: ((reason: StatePause) => void) | undefined) {
+  onStatePause = fn;
 }
 
 /** Installed by the app: a cluster-scoped call was answered 404 unknown_cluster (removed, or hidden from this user). */
@@ -301,7 +301,7 @@ export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
     }
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && !o.auth && SESSION_CODES.has(e.code)) reportSessionLost(e.code);
-    if (e instanceof ApiError && e.status === 503 && e.code === "restore_in_progress" && lossHeld === 0) onRestoreRunning?.();
+    if (e instanceof ApiError && e.status === 503 && (e.code === "restore_in_progress" || e.code === "state_unreadable") && lossHeld === 0) onStatePause?.(e.code);
     if (e instanceof ApiError && ((e.status === 404 && e.code === "unknown_cluster") || (e.status === 403 && e.code === "cluster_forbidden")) && isClusterScoped(path)) onClusterGone?.(currentCluster());
     throw e;
   }

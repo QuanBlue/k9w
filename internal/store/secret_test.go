@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/flowcontrol"
 )
 
 // fakeAPI serves one Secret with resourceVersion semantics.
@@ -114,6 +115,21 @@ func newFake(t *testing.T, prefix string) (*fakeAPI, *SecretBackend) {
 		t.Fatal(err)
 	}
 	return f, b
+}
+
+func TestKeysReadsBypassRESTRateLimiter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"name":"k9w-keys","namespace":"k9w","resourceVersion":"1"}}`)
+	}))
+	defer srv.Close()
+	cfg := &rest.Config{Host: srv.URL, RateLimiter: flowcontrol.NewFakeNeverRateLimiter()}
+	b, err := NewSecretBackend(cfg, "k9w", KeysSecretName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSecretBackendCRUDAndConflict(t *testing.T) {

@@ -619,7 +619,7 @@ func TestGroupsAPIRemainingBranches(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := persistGroups(st, []string{auth.AdminGroup, "team:ops"}); err != nil {
+	if err := g.persistGroups(ctx, st, []string{auth.AdminGroup, "team:ops"}); err != nil {
 		t.Fatalf("persistGroups with pending: %v", err)
 	}
 	fLoaded, err := st.Load()

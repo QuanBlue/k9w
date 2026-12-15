@@ -193,6 +193,8 @@ func NewSecretBackend(cfg *rest.Config, namespace, name string) (*SecretBackend,
 	}
 	c := rest.CopyConfig(cfg)
 	c.Impersonate = rest.ImpersonationConfig{}
+	// Each backend uses its own HTTP client directly. This keeps keys reads
+	// (restore polls and write checks) outside the Kubernetes REST rate limiter.
 	shared, err := rest.HTTPClientFor(c)
 	if err != nil {
 		return nil, err

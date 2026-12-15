@@ -276,7 +276,7 @@ func (a *App) Flush() {
 // it ends the WebSocket streams (shells, logs, watches) and the port forwards
 // here, cancels the assistant's turns and forgets its unsaved conversations,
 // which were made with the keys being replaced (the stores refuse their
-// writes anyway). The new requests get 503 meanwhile (server.Options.Paused).
+// writes anyway). The new requests get 503 meanwhile (server.Options.PauseReason).
 func (a *App) pauseForRestore(log *slog.Logger) func() {
 	return func() {
 		if a.Server != nil {
@@ -601,7 +601,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// makes it reload (ADR 0016).
 		a.restore = newRestoreWatch(ctx, a.keysBackend, a.restoreID, d.Reload, a.pauseForRestore(log), log, now)
 		d.guard.arm(a.restore)
-		opts.Paused = a.restore.Paused
+		opts.PauseReason = a.restore.pauseReason
 		// The group allowlist is live: the groups API changes it without a restart.
 		factory.UseAllowlist(svc.GroupPolicy())
 		opts.Auth = ad
@@ -649,7 +649,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		if cfg.UsersFile != "" {
 			(&settingsAPI{
-				sup: d.Supervisor, cfg: cfg, users: a.users, svc: svc, audit: opts.Audit, now: now,
+				sup: d.Supervisor, cfg: cfg, users: a.users, svc: svc, audit: opts.Audit, now: now, restore: a.restore,
 				version: d.Version, checkCluster: d.ClusterCheck, policy: svc.GroupPolicy(), log: log,
 				refuseKubeconfig: d.KubeconfigPolicy, sweeperStatus: sweeperStatus,
 			}).mount(adm)
@@ -661,7 +661,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 				asUser = factory.ClientsetFor
 			}
 			(&groupsAPI{
-				svc: svc, users: a.users, policy: svc.GroupPolicy(), asUser: asUser, log: log,
+				svc: svc, users: a.users, policy: svc.GroupPolicy(), asUser: asUser, log: log, restore: a.restore,
 				resolve: func(id kube.Identity) (kube.Identity, error) {
 					res, err := reg.Resolve(id)
 					return res.Identity, err
@@ -849,7 +849,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		ba.mount(adm)
 		(&backupSettingsAPI{
 			sup: d.Supervisor, cfg: cfg, svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version,
-			managed: cfg.Mode == config.ModeInCluster, started: now(), creds: bcreds, np: cnp,
+			managed: cfg.Mode == config.ModeInCluster, started: now(), creds: bcreds, np: cnp, restore: a.restore,
 			http: d.ObjectBackupTestHTTP, limit: newNetLimiter(backupTestsPerMinute, time.Minute),
 		}).mount(adm)
 		(&objBackupAPI{
@@ -961,7 +961,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	// Last: the pause it may cause uses the server and the assistant.
 	a.restore.start(cmp.Or(d.RestorePoll, restorePoll))
 	a.objBackup.start()
-	if a.restore.Paused() {
+	if a.restore.pauseReason() == server.RestoreInProgress {
 		a.pauseForRestore(log)()
 	}
 	return a, nil

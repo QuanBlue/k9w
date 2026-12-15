@@ -267,6 +267,25 @@ func TestSettingsPutErrors(t *testing.T) {
 	}
 }
 
+func TestLocalSettingsFencedBeforeNextRestorePoll(t *testing.T) {
+	keys := &flaky{MemoryBackend: store.NewMemoryBackend()}
+	e, sup := newSettingsEnvDeps(t, true, nil, nil, func(d *Deps) {
+		d.KeysBackend = keys
+		d.RestorePoll = time.Hour
+	})
+	c := adminClient(t, e)
+	keys.fail.Store(true)
+	expect(t, put(c, `{"values":{"session-idle-timeout":"45m"}}`), 503, "settings_unwritable")
+	keys.fail.Store(false)
+	setKeys(t, keys, func(data map[string][]byte) {
+		data[store.KeyRestoreLock] = lockJSON(t, "restore", e.clock.Now())
+	})
+	expect(t, put(c, `{"values":{"session-idle-timeout":"45m"}}`), 503, "settings_unwritable")
+	if f, err := sup.st.Load(); err != nil || len(f.Values) != 0 || sup.restarts() != 0 {
+		t.Fatalf("settings changed during restore: %+v, err %v, restarts %d", f, err, sup.restarts())
+	}
+}
+
 func TestSettingsPutAndConfirm(t *testing.T) {
 	e, sup := newSettingsEnv(t, true, nil)
 	c := adminClient(t, e)

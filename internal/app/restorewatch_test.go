@@ -1,15 +1,18 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -79,9 +82,9 @@ func TestRestoreWatchPausesAndReloads(t *testing.T) {
 	// The restoring host's clock is an hour behind: the lock holds anyway
 	// (its TTL runs from when this server saw it).
 	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreLock] = lockJSON(t, "r1", time.Now().Add(-time.Hour)) })
-	eventually(t, "the pause", w.Paused)
-	if pauses.Load() != 1 {
-		t.Fatalf("%d pause calls", pauses.Load())
+	eventually(t, "the pause", func() bool { return pauses.Load() == 1 })
+	if w.pauseReason() != server.RestoreInProgress {
+		t.Fatalf("pause reason %q", w.pauseReason())
 	}
 
 	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreID] = []byte("r1") })
@@ -90,8 +93,8 @@ func TestRestoreWatchPausesAndReloads(t *testing.T) {
 		t.Fatalf("reason %v", reason.Load())
 	}
 	setKeys(t, b, func(d map[string][]byte) { delete(d, store.KeyRestoreLock) })
-	eventually(t, "the end of the lock", func() bool { return !w.paused.Load() })
-	time.Sleep(50 * time.Millisecond)
+	w.stop()
+	w.check(context.Background())
 	if n := reloads.Load(); n != 1 {
 		t.Fatalf("%d reloads, want 1", n)
 	}
@@ -141,27 +144,89 @@ func TestRestoreWatchLockExpiresByItsOwnClock(t *testing.T) {
 	}
 }
 
-// A replica that cannot read the keys cannot see a lock: after a few failed
-// reads in a row it pauses, and once paused it stays so until it can read.
-func TestRestoreWatchPausesWhenTheKeysCannotBeRead(t *testing.T) {
-	b := &flaky{MemoryBackend: store.NewMemoryBackend()}
-	var reloads atomic.Int32
-	w := newRestoreWatch(context.Background(), b, "", func(string) { reloads.Add(1) }, nil, quiet, time.Now)
+func TestRestoreWatchKeysOutage(t *testing.T) {
 	ctx := context.Background()
+	b := &flaky{MemoryBackend: store.NewMemoryBackend()}
+	now := time.Now()
+	var log bytes.Buffer
+	var pauses, reloads int
+	w := newRestoreWatch(ctx, b, "", func(string) { reloads++ }, func() { pauses++ },
+		slog.New(slog.NewTextHandler(&log, nil)), func() time.Time { return now })
 	b.fail.Store(true)
-	for i := range restoreFailedPolls {
-		if w.Paused() {
-			t.Fatalf("paused after %d failed reads", i)
-		}
+	for i := 0; i < 2; i++ {
 		w.check(ctx)
+		now = now.Add(restorePoll)
 	}
-	if !w.Paused() {
-		t.Fatal("still serving after the keys could not be read")
+	if w.Paused() {
+		t.Fatal("paused after two failed reads")
 	}
+	// Many failures still leave reads and existing sessions alone.
+	for elapsed := 2 * restorePoll; elapsed < restoreUnreadableAfter; elapsed += restorePoll {
+		w.check(ctx)
+		if w.Paused() || pauses != 0 || !errors.Is(w.allowWrite(ctx), store.ErrRestoring) {
+			t.Fatalf("short outage: reason %q, pauses %d", w.pauseReason(), pauses)
+		}
+		now = now.Add(restorePoll)
+	}
+	w.check(ctx)
+	w.check(ctx)
+	if !w.Paused() || w.pauseReason() != server.StateUnreadable || pauses != 0 {
+		t.Fatalf("long outage: reason %q, pauses %d", w.pauseReason(), pauses)
+	}
+	if strings.Count(log.String(), "level=WARN") != 1 || !strings.Contains(log.String(), "the API server is away") {
+		t.Fatalf("want one warning with the underlying error, got %q", log.String())
+	}
+
 	b.fail.Store(false)
 	w.check(ctx)
-	if w.Paused() || reloads.Load() != 0 {
-		t.Fatalf("paused %v, reloads %d", w.Paused(), reloads.Load())
+	if w.Paused() || w.allowWrite(ctx) != nil || reloads != 0 || pauses != 0 {
+		t.Fatalf("recovery: reason %q, reloads %d, pauses %d", w.pauseReason(), reloads, pauses)
+	}
+	b.fail.Store(true)
+	now = now.Add(restoreUnreadableAfter)
+	w.check(ctx)
+	if w.Paused() {
+		t.Fatal("a good read did not reset the outage window")
+	}
+}
+
+func TestRestoreWatchLockTakesPrecedenceOverOutage(t *testing.T) {
+	ctx := context.Background()
+	b := &flaky{MemoryBackend: store.NewMemoryBackend()}
+	now := time.Now()
+	var pauses, reloads int
+	w := newRestoreWatch(ctx, b, "", func(string) { reloads++ }, func() { pauses++ }, quiet, func() time.Time { return now })
+	b.fail.Store(true)
+	w.check(ctx)
+	now = now.Add(restoreUnreadableAfter)
+	w.check(ctx)
+	if w.pauseReason() != server.StateUnreadable || pauses != 0 {
+		t.Fatal("unreadable keys treated as a restore")
+	}
+
+	b.fail.Store(false)
+	setKeys(t, b, func(d map[string][]byte) { d[store.KeyRestoreLock] = lockJSON(t, "r1", now) })
+	w.check(ctx)
+	if w.pauseReason() != server.RestoreInProgress || pauses != 1 {
+		t.Fatal("did not cut sessions immediately on seeing the lock")
+	}
+	b.fail.Store(true)
+	w.check(ctx)
+	now = now.Add(restoreUnreadableAfter)
+	w.check(ctx)
+	if w.pauseReason() != server.RestoreInProgress || pauses != 1 {
+		t.Fatal("lost or repeated a known restore during an outage")
+	}
+
+	b.fail.Store(false)
+	setKeys(t, b, func(d map[string][]byte) {
+		delete(d, store.KeyRestoreLock)
+		d[store.KeyRestoreID] = []byte("r1")
+	})
+	w.check(ctx)
+	w.check(ctx)
+	if w.pauseReason() != server.RestoreInProgress || reloads != 1 || pauses != 1 {
+		t.Fatalf("stale generation: reason %q, reloads %d, pauses %d", w.pauseReason(), reloads, pauses)
 	}
 }
 

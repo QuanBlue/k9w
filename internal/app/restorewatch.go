@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -16,11 +17,11 @@ import (
 // dependencies flat).
 const restorePoll = 2 * time.Second
 
-// restoreFailedPolls is how many reads of the keys in a row may fail before
-// the server pauses as if a restore held the lock: one that cannot see the
-// lock must not keep serving through a restore (3 polls are the restore's
-// settle time).
-const restoreFailedPolls = 3
+const (
+	restoreReadTimeout = 10 * time.Second
+	// Writes always need a fresh read. Keep serving reads through short outages.
+	restoreUnreadableAfter = time.Minute
+)
 
 // RestoreReason is the reason of the reload a restore causes; the supervisor
 // treats it apart (it retries, then exits, but never keeps the old state).
@@ -49,17 +50,13 @@ type restoreWatch struct {
 	// id is the restore ID this generation started with.
 	id string
 
-	mu     sync.Mutex
-	clock  store.LockClock
-	failed int
-
-	paused   atomic.Bool
-	reloaded atomic.Bool
-	// stale: the state was restored and this generation waits to reload
-	// (deferred by hold, or asked of the supervisor, which may retry for some
-	// time): it would serve with the replaced keys, so it answers 503 as if
-	// paused until it is replaced.
-	stale atomic.Bool
+	mu          sync.Mutex
+	clock       store.LockClock
+	failedSince time.Time
+	reason      server.PauseReason
+	// Once the restore ID changes this generation stays paused until replaced,
+	// including while the reload is deferred or retried.
+	stale bool
 	// holds counts the restores this server is running itself (the admin
 	// console): their request must end before the server reloads, or the
 	// reload would drop the answer and close the audit sinks under it.
@@ -100,30 +97,58 @@ func (w *restoreWatch) run(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 		}
-		rctx, cancel := context.WithTimeout(ctx, max(interval, 5*time.Second))
-		w.check(rctx)
-		cancel()
+		w.check(ctx) // synchronous, even when a read outlasts the interval
 	}
 }
 
 // check reads the keys once.
 func (w *restoreWatch) check(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, restoreReadTimeout)
 	snap, err := w.b.Load(ctx)
+	cancel()
+
 	w.mu.Lock()
-	var locked, restored bool
+	now := w.now()
+	previous := w.reason
+	var reload bool
 	if err != nil {
-		// Cannot see a lock: after a few failures in a row, act as if there
-		// were one.
-		w.failed++
-		locked = w.paused.Load() || w.failed >= restoreFailedPolls
+		// A failed read can neither establish a restore nor clear a known one.
+		if w.failedSince.IsZero() {
+			w.failedSince = now
+		}
+		if w.reason == "" && now.Sub(w.failedSince) >= restoreUnreadableAfter {
+			w.reason = server.StateUnreadable
+		}
 	} else {
-		w.failed = 0
-		_, locked = w.clock.Active(snap.Data, w.now())
-		restored = string(snap.Data[store.KeyRestoreID]) != w.id
+		w.failedSince = time.Time{}
+		_, locked := w.clock.Active(snap.Data, now)
+		if !w.stale && string(snap.Data[store.KeyRestoreID]) != w.id {
+			w.stale = true
+			reload = true
+		}
+		if locked || w.stale {
+			w.reason = server.RestoreInProgress
+		} else {
+			w.reason = ""
+		}
 	}
+	reason := w.reason
 	w.mu.Unlock()
-	w.setPaused(locked, err)
-	if restored && !w.reloaded.Swap(true) {
+
+	if reason != previous {
+		switch reason {
+		case server.StateUnreadable:
+			w.log.Warn("restore: cannot read the keys, refusing requests until reads recover", "err", err)
+		case server.RestoreInProgress:
+			w.log.Warn("restore: the state is being replaced, refusing requests")
+			if w.onPause != nil {
+				w.onPause()
+			}
+		default:
+			w.log.Info("restore: keys readable and no restore lock, serving again")
+		}
+	}
+	if reload {
 		if w.reload == nil {
 			w.log.Error("restore: the state was restored; restart k9w to use it")
 			return
@@ -131,32 +156,13 @@ func (w *restoreWatch) check(ctx context.Context) {
 		w.mu.Lock()
 		if w.holds > 0 {
 			w.deferred = RestoreReason
-			w.stale.Store(true)
 			w.mu.Unlock()
 			w.log.Warn("restore: the state was restored; reloading when the restore's request ends")
 			return
 		}
 		w.mu.Unlock()
-		w.stale.Store(true) // until the reload replaces this generation, also while it retries
 		w.log.Warn("restore: the state was restored; reloading")
 		w.reload(RestoreReason)
-	}
-}
-
-func (w *restoreWatch) setPaused(locked bool, err error) {
-	if was := w.paused.Swap(locked); was == locked {
-		return
-	}
-	switch {
-	case locked && err != nil:
-		w.log.Warn("restore: the keys cannot be read, so a restore may be running unseen; requests are refused until they can", "err", err)
-	case locked:
-		w.log.Warn("restore: a restore is writing the state; requests are refused until it ends")
-	default:
-		w.log.Info("restore: no restore lock; serving again")
-	}
-	if locked && w.onPause != nil {
-		w.onPause()
 	}
 }
 
@@ -188,10 +194,17 @@ func (w *restoreWatch) hold() func() {
 	}
 }
 
-// Paused reports whether a restore holds the lock, or the state was restored
-// and this generation has not been replaced yet (the reload waits for this
-// server's own restore request to end, or is being retried).
-func (w *restoreWatch) Paused() bool { return w != nil && (w.paused.Load() || w.stale.Load()) }
+func (w *restoreWatch) pauseReason() server.PauseReason {
+	if w == nil {
+		return ""
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.reason
+}
+
+// Paused also stops background work during a prolonged keys outage.
+func (w *restoreWatch) Paused() bool { return w.pauseReason() != "" }
 
 // allowWrite reads the keys now and refuses a write while a restore holds the
 // lock, after a restore (the ID changed: this generation's keys are the

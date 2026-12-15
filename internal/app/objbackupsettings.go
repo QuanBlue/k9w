@@ -56,6 +56,7 @@ const (
 
 // backupSettingsAPI serves /api/admin/backup/settings.
 type backupSettingsAPI struct {
+	restore *restoreWatch
 	sup     Supervisor
 	cfg     *config.Config
 	svc     *auth.Service
@@ -446,6 +447,9 @@ func (b *backupSettingsAPI) put(w http.ResponseWriter, r *http.Request, sess aut
 		b.record(r, sess, audit.BackupSettings, audit.Failure, c.changed, "reason="+codeOf(err))
 		return err
 	}
+	if err := b.restore.allowSettingsWrite(r.Context()); err != nil {
+		return err
+	}
 	prev, err := b.creds.raw()
 	if err != nil {
 		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot read the stored access key")
@@ -461,6 +465,9 @@ func (b *backupSettingsAPI) put(w http.ResponseWriter, r *http.Request, sess aut
 		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot store the access key")
 	}
 	_, err = st.Update(func(cur *settings.File) error {
+		if err := b.restore.allowSettingsWrite(r.Context()); err != nil {
+			return err
+		}
 		if cur.Pending != nil {
 			return errChangePending
 		}

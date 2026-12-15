@@ -74,9 +74,10 @@ func groupsErr(status int, code, msg string) *auth.Error {
 // service and the Kubernetes factory share; it is persisted as the "groups"
 // setting, without a restart.
 type groupsAPI struct {
-	svc    *auth.Service
-	users  *store.UserStore
-	policy *auth.GroupPolicy
+	restore *restoreWatch
+	svc     *auth.Service
+	users   *store.UserStore
+	policy  *auth.GroupPolicy
 	// store is the settings file; nil: groups cannot be changed.
 	store func() *settings.Store
 	// rbac returns a client with k9w's own identity.
@@ -338,10 +339,11 @@ func decodeBody(r *http.Request, v any) error {
 	return nil
 }
 
-func (g *groupsAPI) writable() (*settings.Store, error) {
+func (g *groupsAPI) writable(ctx context.Context) (*settings.Store, error) {
 	if g.store != nil {
 		if st := g.store(); st != nil {
-			return st, nil
+			// Check before changing bindings, then again when saving the allowlist.
+			return st, g.restore.allowSettingsWrite(ctx)
 		}
 	}
 	return nil, groupsErr(http.StatusNotImplemented, "settings_unavailable", "groups cannot be changed here (server started with --ignore-settings, or without the supervisor): the allowlist could not be saved")
@@ -463,7 +465,7 @@ func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGrou
 			return groupsErr(http.StatusBadRequest, "invalid_namespace", fmt.Sprintf("%q is not a valid namespace name", ns))
 		}
 	}
-	st, err := g.writable()
+	st, err := g.writable(r.Context())
 	if err != nil {
 		return err
 	}
@@ -497,7 +499,7 @@ func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGrou
 	}
 	next := append(slices.Clone(cur), req.Name)
 	slices.Sort(next)
-	if err := persistGroups(st, next); err != nil {
+	if err := g.persistGroups(r.Context(), st, next); err != nil {
 		undo()
 		return groupsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
 	}
@@ -558,9 +560,12 @@ func createBindings(ctx context.Context, cs kubernetes.Interface, group, role st
 // persistGroups saves the allowlist as the "groups" setting (a web value) and
 // in the previous values of a pending change, so that a rollback keeps it.
 // It does not ask the supervisor to restart.
-func persistGroups(st *settings.Store, groups []string) error {
+func (g *groupsAPI) persistGroups(ctx context.Context, st *settings.Store, groups []string) error {
 	v := strings.Join(groups, ",")
 	_, err := st.Update(func(f *settings.File) error {
+		if err := g.restore.allowSettingsWrite(ctx); err != nil {
+			return err
+		}
 		f.Values["groups"] = v
 		if f.Pending != nil {
 			f.Pending.Previous["groups"] = v
@@ -585,7 +590,7 @@ func (g *groupsAPI) doRemove(r *http.Request, sess auth.Session, name string) er
 	if slices.Contains(builtinGroups, name) {
 		return groupsErr(http.StatusConflict, "group_builtin", "built-in groups cannot be deleted")
 	}
-	st, err := g.writable()
+	st, err := g.writable(r.Context())
 	if err != nil {
 		return err
 	}
@@ -612,7 +617,7 @@ func (g *groupsAPI) doRemove(r *http.Request, sess auth.Session, name string) er
 		return g.rbacFailure("delete bindings", err)
 	}
 	next := slices.DeleteFunc(slices.Clone(cur), func(x string) bool { return x == name })
-	if err := persistGroups(st, next); err != nil {
+	if err := g.persistGroups(r.Context(), st, next); err != nil {
 		return groupsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
 	}
 	if err := g.policy.Set(next); err != nil {

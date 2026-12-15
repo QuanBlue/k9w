@@ -48,6 +48,7 @@ type Supervisor interface {
 
 // settingsAPI serves /api/admin/settings.
 type settingsAPI struct {
+	restore *restoreWatch
 	sup     Supervisor
 	cfg     *config.Config
 	users   *store.UserStore
@@ -80,6 +81,15 @@ func (s *settingsAPI) sweeper() kube.DebugSweeperStatus {
 		return s.sweeperStatus()
 	}
 	return kube.DebugSweeperStatus{Enabled: s.cfg != nil && s.cfg.Debug.Sweeper}
+}
+
+// Local settings.json bypasses store.Backend. Fence admin writes even when
+// the restore poll cannot read the keys and requests are still being served.
+func (w *restoreWatch) allowSettingsWrite(ctx context.Context) error {
+	if w != nil && w.allowWrite(ctx) != nil {
+		return settingsErr(http.StatusServiceUnavailable, "settings_unwritable", "cannot safely write the settings file right now")
+	}
+	return nil
 }
 
 func settingsErr(status int, code, msg string) *auth.Error {
@@ -396,6 +406,9 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 
 	var deadline time.Time
 	_, err = st.Update(func(cur *settings.File) error {
+		if err := s.restore.allowSettingsWrite(r.Context()); err != nil {
+			return err
+		}
 		if cur.Pending != nil {
 			return errChangePending
 		}
@@ -453,6 +466,9 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	if p := s.sup.Pending(); p != nil && !auth.IsSuperAdmin(sess) && slices.ContainsFunc(p.Keys, func(k string) bool { return slices.Contains(connectionKeys, k) }) {
 		s.denied(r, sess, p.Keys)
 		return errSettingsConnectionAdmin
+	}
+	if err := s.restore.allowSettingsWrite(r.Context()); err != nil {
+		return err
 	}
 	keys, err := s.sup.Store().Confirm(s.now())
 	switch {

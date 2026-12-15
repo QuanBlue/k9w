@@ -4,7 +4,7 @@ import "./legacy";
 import "./theme";
 import { createEffect, createMemo, createSignal, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
-import { ApiError, errorText, getMe, getSession, lastRequestAt, logout, reportSessionLost, SESSION_CODES, sessionLossHeld, setCsrfToken, setRestoreRunningHandler, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me } from "./api";
+import { ApiError, errorText, getMe, getSession, lastRequestAt, logout, reportSessionLost, SESSION_CODES, sessionLossHeld, setCsrfToken, setStatePauseHandler, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me, type StatePause } from "./api";
 import { ClusterHost } from "./ClusterHost";
 import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
@@ -199,6 +199,8 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
           e = e2;
         }
       }
+      // Keep the loading screen until the state poll can retry this initial request.
+      if (e instanceof ApiError && e.status === 503 && e.code === "state_unreadable") return;
       if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) dispatch({ e: "me401", code: e.code });
       else if (isDenied(e)) dispatch({ e: "denied", message: deniedText(e) });
       else dispatch({ e: "meFailed", message: errorText(e) });
@@ -235,24 +237,39 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
   ws.gate = () => checkSession(true); // reconnects happen without the user
   onCleanup(() => setSessionLostHandler(undefined));
 
-  // A restore of the state (another admin, another tab) answers 503 restore_in_progress: say so,
-  // wait until the server answers again, then load the page anew (a restore signs everyone out).
-  const [restoring, setRestoring] = createSignal(false);
-  setRestoreRunningHandler(() => {
-    if (restoring()) return;
-    setRestoring(true);
-    const poll = async () => {
-      try {
-        const res = await fetch(withBase("/api/me"), { credentials: "same-origin", cache: "no-store", headers: { "X-K9w-Background": "1" } });
-        if (res.status !== 503) return window.location.reload();
-      } catch {
-        // unreachable while the server reloads
+  // Only a confirmed restore signs everyone out. Keep one poll running across
+  // repeated failures, including a restore first seen while the keys were unreadable.
+  const [pause, setPause] = createSignal<StatePause>();
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  const poll = async () => {
+    try {
+      const res = await fetch(withBase("/api/me"), { credentials: "same-origin", cache: "no-store", headers: { "X-K9w-Background": "1" } });
+      if (res.status !== 503) {
+        if (pause() === "restore_in_progress") return window.location.reload();
+        if (pause() === "state_unreadable") {
+          setPause(undefined);
+          if (st().s === "loading") void loadMe();
+        }
+        return;
       }
-      setTimeout(() => void poll(), 3000);
-    };
-    setTimeout(() => void poll(), 3000);
+      if (pause() === "state_unreadable") {
+        const body = await res.json();
+        if (pause() && body.error?.code === "restore_in_progress") setPause("restore_in_progress");
+      }
+    } catch {
+      // The server may be unreachable while it reloads.
+    }
+    if (pause()) pollTimer = setTimeout(() => void poll(), 3000);
+  };
+  setStatePauseHandler((reason) => {
+    if (!pause()) pollTimer = setTimeout(() => void poll(), 3000);
+    if (pause() !== "restore_in_progress") setPause(reason);
   });
-  onCleanup(() => setRestoreRunningHandler(undefined));
+  onCleanup(() => {
+    setStatePauseHandler(undefined);
+    setPause(undefined);
+    clearTimeout(pollTimer);
+  });
 
   // Back to where the user was: the address is kept while the sign-in screen shows because the
   // session ended or was missing, and restored after a full login.
@@ -428,9 +445,11 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
           </div>
         )}
       </Show>
-      <Show when={restoring()}>
+      <Show when={pause()}>
         <div class="session-warn" role="status" aria-live="polite" data-restore-wait ref={insideFrame}>
-          <span>A restore of k9w's state is in progress; this page loads again when it ends (everyone signs in again).</span>
+          <span>{pause() === "restore_in_progress"
+            ? "A restore of k9w's state is in progress; this page loads again when it ends (everyone signs in again)."
+            : "k9w cannot read its state right now. Retrying…"}</span>
         </div>
       </Show>
       <Show when={stepUpPending() && st().s === "app"}>

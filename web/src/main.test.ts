@@ -417,6 +417,59 @@ describe("main root", () => {
     for (let i = 0; i < 10; i++) await Promise.resolve();
   });
 
+  it("retries unreadable state without reloading, but reloads if a poll discovers a restore", async () => {
+    vi.useFakeTimers();
+    const env = stubBrowser();
+    let code = "state_unreadable";
+    let polls = 0;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (String(path).endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if ((init?.headers as Record<string, string>)?.["X-K9w-Background"]) polls++;
+      if (code) return jsonRes({ error: { code, message: code } }, 503);
+      return jsonRes({ username: "alice", mode: "dev" });
+    });
+    const { Root } = await import("./main");
+    const api = await import("./api");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, {}) as any, h.root);
+    await vi.advanceTimersByTimeAsync(0);
+    const notice = "k9w cannot read its state right now. Retrying…";
+    expect(textOf(h.root!)).toContain(notice);
+    expect(textOf(h.root!)).not.toContain("restore");
+    expect(textOf(h.root!)).not.toContain("everyone signs in again");
+    await expect(api.request("/api/me")).rejects.toThrow("state_unreadable");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(polls).toBe(1);
+    expect(textOf(h.root!)).toContain(notice);
+
+    code = "";
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(polls).toBe(2);
+    expect(textOf(h.root!)).not.toContain(notice);
+    expect(h.clusterProps).toBeDefined();
+    expect(env.loc.reload).not.toHaveBeenCalled();
+
+    // A later outage leaves the mounted app in place.
+    const app = h.clusterProps;
+    code = "state_unreadable";
+    await expect(api.request("/api/me")).rejects.toThrow("state_unreadable");
+    code = "";
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.clusterProps).toBe(app);
+    expect(textOf(h.root!)).not.toContain(notice);
+    expect(env.loc.reload).not.toHaveBeenCalled();
+
+    code = "state_unreadable";
+    await expect(api.request("/api/me")).rejects.toThrow("state_unreadable");
+    code = "restore_in_progress";
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(textOf(h.root!)).toContain("everyone signs in again");
+    expect(textOf(h.root!)).not.toContain(notice);
+    code = "";
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(env.loc.reload).toHaveBeenCalledOnce();
+  });
+
   it("a failed probe, sign-in answers that are not session codes, a plain switch of account, the expiry re-check and a restore said twice", async () => {
     vi.useFakeTimers();
     const now = new Date("2026-06-01T12:00:00Z").getTime();

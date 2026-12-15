@@ -14,6 +14,7 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- The restore watcher no longer disconnects shells and port forwards or shows a false restore notice when it cannot read k9w's keys. After a minute of failed reads, the page shows a retry notice and recovers without reloading.
 - Web: selected text in the AI input stays readable (the selection is drawn under the text, not over it).
 - Web: a label, colour or name saved in Admin > Clusters shows in the header and the cluster picker at once, not after the next 30 s refresh.
 - Telegram and Mattermost alert and test message footers now link to the full k9w address, including the configured base path (for example, `monitoring.example.com/k9w`).

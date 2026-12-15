@@ -116,10 +116,9 @@ type Options struct {
 	Logger   *slog.Logger
 	// Version is the k9w version reported by /api/me.
 	Version string
-	// Paused reports that a restore of the state is writing (ADR 0016):
-	// every request but /healthz is answered 503 restore_in_progress. Nil:
-	// never.
-	Paused func() bool
+	// PauseReason reports why requests other than /healthz must wait (ADR 0016).
+	// Nil or an empty reason allows requests through.
+	PauseReason func() PauseReason
 	// AdminWarnings returns problems of k9w itself (a failed scheduled
 	// backup) that the header diagnostic shows to members of k9w:super-admin, as
 	// the section "k9w" of /api/diag. Nil: none.
@@ -504,7 +503,7 @@ func New(o Options) (*Server, error) {
 	// Proxied requests of a port forward stop here.
 	h = s.routePortForward(h)
 	// A restore pauses everything, port forwards included.
-	h = pauseForRestore(o.Paused, h)
+	h = pauseForRestore(o.PauseReason, h)
 	h = s.checkHost(h)
 	// Everything inside sees root-relative paths.
 	h = mountBase(o.Config.BasePath, h)
@@ -551,7 +550,7 @@ func (s *Server) Handler() http.Handler { return s.handler }
 
 // PauseForRestore ends the WebSocket streams and the port forwards running
 // here: a restore took the lock (ADR 0016). The server keeps running and
-// answers 503 meanwhile (Options.Paused).
+// answers 503 meanwhile (Options.PauseReason).
 func (s *Server) PauseForRestore() {
 	s.ws.CloseAll()
 	if s.pf != nil {
@@ -677,18 +676,28 @@ func contentSecurityPolicy(c *config.Config) string {
 	}, "; ")
 }
 
-// pauseForRestore answers 503 while paused reports a restore in progress
-// (ADR 0016): nothing reads or writes a state that is being replaced. The
-// liveness probe still answers, so the pod is not restarted meanwhile.
-func pauseForRestore(paused func() bool, next http.Handler) http.Handler {
-	if paused == nil {
+// PauseReason is the error code returned while the server cannot serve state.
+type PauseReason string
+
+const (
+	RestoreInProgress PauseReason = "restore_in_progress"
+	StateUnreadable   PauseReason = "state_unreadable"
+)
+
+// The liveness probe still answers so the pod is not restarted meanwhile.
+func pauseForRestore(reason func() PauseReason, next http.Handler) http.Handler {
+	if reason == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if paused() && r.URL.Path != "/healthz" {
+		if code := reason(); code != "" && r.URL.Path != "/healthz" {
 			w.Header().Set("Retry-After", "5")
 			w.Header().Set("Cache-Control", "no-store")
-			writeError(w, http.StatusServiceUnavailable, "restore_in_progress", "a restore of k9w's state is in progress; try again in a minute")
+			message := "a restore of k9w's state is in progress; try again in a minute"
+			if code == StateUnreadable {
+				message = "k9w cannot read its state right now. Try again shortly."
+			}
+			writeError(w, http.StatusServiceUnavailable, string(code), message)
 			return
 		}
 		next.ServeHTTP(w, r)

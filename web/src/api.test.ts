@@ -317,13 +317,13 @@ describe("sign-in refusals and failures", () => {
     await api.request("/api/upload", { method: "POST", form: new FormData() });
     expect(formHeaders?.["Content-Type"]).toBeUndefined();
 
-    // 503 restore_in_progress + setRestoreRunningHandler
+    // 503 restore_in_progress + setStatePauseHandler
     const onRestore = vi.fn();
-    api.setRestoreRunningHandler(onRestore);
+    api.setStatePauseHandler(onRestore);
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "restore_in_progress", message: "restoring" } }), { status: 503 }));
     await expect(api.request("/api/foo")).rejects.toThrow("restoring");
-    expect(onRestore).toHaveBeenCalledTimes(1);
-    api.setRestoreRunningHandler(undefined);
+    expect(onRestore).toHaveBeenCalledExactlyOnceWith("restore_in_progress");
+    api.setStatePauseHandler(undefined);
 
     // Exercise all REST wrappers against a recording fetch
     const calls: { url: string; method: string; body?: string }[] = [];

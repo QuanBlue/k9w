@@ -195,6 +195,12 @@ type Options struct {
 	// ForecastMetrics returns the metrics query, or an error for an unusable
 	// source. A nil query and nil error mean no source is configured.
 	ForecastMetrics func(cluster string) (rightsizing.Query, error)
+	// ClusterHealth returns the latest health monitor snapshot for every known
+	// cluster (nil disables the cluster-unreachable check).
+	ClusterHealth func() []ClusterHealth
+	// BackupStatus returns the current state of k9w's scheduled backups to
+	// object storage (nil reports backups as not configured).
+	BackupStatus func(ctx context.Context) (BackupStatus, error)
 	// Hidden reports objects in cluster that must never be named in the group;
 	// nil hides nothing.
 	Hidden func(cluster, ns, name string) bool
@@ -1223,6 +1229,14 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 		}
 	} else if v.Status.RuleErrors[KindDiskFillForecast] == forecastNeedsMetrics {
 		delete(v.Status.RuleErrors, KindDiskFillForecast)
+	}
+	if info.Primary && s.o.BackupStatus == nil && v.Settings.Rules[KindBackupFailed].Enabled && v.Status.RuleErrors[KindBackupFailed] == "" {
+		re := maps.Clone(v.Status.RuleErrors)
+		if re == nil {
+			re = map[string]string{}
+		}
+		re[KindBackupFailed] = backupsNotConfigured
+		v.Status.RuleErrors = re
 	}
 	if firstTG != nil {
 		v.TokenSet = firstTG.TokenSet

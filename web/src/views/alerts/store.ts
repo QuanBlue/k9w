@@ -10,7 +10,7 @@ import {
   DEFAULT_REPEAT_HOURS,
   defaultRule,
   getClusterAlerts,
-  KINDS,
+  kindsForCluster,
   newClusterLinkCode,
   sendClusterAlertTest,
   testClusterAlertToken,
@@ -177,8 +177,10 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     return hasDefaultDisplayName(props.cluster.id || v?.cluster || "", dn);
   });
   const settings = (): AlertSettings | null => draftSettings() ?? view()?.settings ?? null;
+  const isPrimary = () => Boolean(view()?.primary ?? props.cluster.primary);
+  const visibleKinds = createMemo(() => kindsForCluster(isPrimary()));
 
-  const rows = createMemo(() => visibleRows(enabledVal(), channels().map((c) => c.key)));
+  const rows = createMemo(() => visibleRows(enabledVal(), channels().map((c) => c.key), isPrimary()));
   const activeRowId = createMemo((): RowId => {
     const list = rows();
     const cur = selId();
@@ -273,13 +275,13 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     return v !== null && s !== null && s.model !== v.settings.model;
   };
   const settingsDirty = () =>
-    KINDS.some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
+    visibleKinds().some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
 
   const changeCount = createMemo(() => {
     let n = 0;
     if (enabledDirty()) n++;
     n += channelDirtyCount();
-    for (const k of KINDS) if (ruleDirty(k)) n++;
+    for (const k of visibleKinds()) if (ruleDirty(k)) n++;
     if (repeatDirty()) n++;
     if (maxDirty()) n++;
     if (chatDirty()) n++;
@@ -816,6 +818,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     setShowKeys,
     saving,
     sel,
+    visibleKinds,
     visibleRows: rows,
     activeRowId,
     isSel,

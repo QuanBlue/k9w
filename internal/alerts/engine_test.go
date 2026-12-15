@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -87,7 +88,10 @@ func TestCollect(t *testing.T) {
 	r.Exclude = []string{"skipped"}
 	st.Rules[KindCrashLoop] = r
 	vols := fakeVolumes{"a/full": {Used: 95, Capacity: 100}, "a/half": {Used: 50, Capacity: 100}}
-	found, bad := checker{cluster: primaryID, cs: cs, volumes: vols, now: now}.collect(t.Context(), st)
+	okBackup := func(context.Context) (BackupStatus, error) {
+		return BackupStatus{Configured: true, Scheduled: true, LastOKAt: now.Add(-time.Hour)}, nil
+	}
+	found, bad := checker{cluster: primaryID, cs: cs, volumes: vols, backupStatus: okBackup, now: now}.collect(t.Context(), st)
 	if len(bad) != 0 {
 		t.Fatalf("failed: %v", bad)
 	}

@@ -67,6 +67,8 @@ Read [Security](Security) and [docs/security.md](https://github.com/QuanBlue/k9w
 | Rollout stuck | On | A Deployment reports that its rollout exceeded its progress deadline. |
 | Service has no endpoints | On, 5 minutes | A Service with a pod selector has no ready endpoints. ExternalName Services and Services without selectors are skipped. |
 | Volume filling up | On with a metrics source, 24 hours | A six-hour trend predicts a volume claim or node filesystem will fill within the configured window. If Volume almost full is enabled, a claim already at that rule's usage threshold is skipped. For nodes, the alert shows the soonest-filling filesystem. |
+| Cluster unreachable | On, 5 minutes | A managed cluster stops answering k9w's health check. Configure this rule on the primary cluster. k9w sends it through the primary cluster's channels and the unreachable cluster's own enabled channels. |
+| k9w backup failed | On with object storage backups, 26 hours | The last scheduled k9w state backup to object storage failed, or the newest successful backup is older than the threshold when a schedule is set. Configured on the primary cluster and sent through the primary cluster's channels only. |
 
 Namespace include and exclude filters apply to namespaced rules. For time thresholds, k9w uses the Kubernetes timestamp when available and otherwise measures from the first check that saw the condition.
 

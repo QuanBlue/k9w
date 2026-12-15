@@ -9,6 +9,7 @@ export const KINDS = [
   "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
   "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
   "rollout-stuck", "service-no-endpoints", "disk-fill-forecast",
+  "cluster-unreachable", "backup-failed",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -16,7 +17,7 @@ export const THRESHOLD_BOUNDS = {
   minutes: { min: 1, max: 1440 },
   percent: { min: 1, max: 100 },
   days: { min: 1, max: 365 },
-  hours: { min: 1, max: 168 },
+  hours: { min: 1, max: 8760 },
 } as const;
 
 export interface KindInfo {
@@ -27,7 +28,10 @@ export interface KindInfo {
   /** Built-in default values, for reset-to-default and meta lines. */
   defaultEnabled: boolean;
   defaultThreshold?: number;
+  thresholdMax?: number;
   scoped: boolean;
+  /** True for k9w self-monitoring rules that live only on the primary cluster. */
+  primaryOnly?: boolean;
 }
 
 export const KIND_INFO: Record<Kind, KindInfo> = {
@@ -48,8 +52,31 @@ export const KIND_INFO: Record<Kind, KindInfo> = {
   security: { title: "Suspected attack", help: "k9w flagged sign-in guessing, probing or a burst of deletions for this cluster.", defaultEnabled: true, scoped: false },
   "rollout-stuck": { title: "Rollout stuck", help: "A Deployment rollout has exceeded its Kubernetes progress deadline.", defaultEnabled: true, scoped: true },
   "service-no-endpoints": { title: "Service has no endpoints", help: "A Service with a pod selector has had no ready endpoints for this long.", unit: "minutes", defaultEnabled: true, defaultThreshold: 5, scoped: true },
-  "disk-fill-forecast": { title: "Volume filling up", help: "Six hours of metrics predict a volume claim or node filesystem will fill within this many hours. Namespace filters apply to volume claims.", unit: "hours", defaultEnabled: false, defaultThreshold: 24, scoped: true },
+  "disk-fill-forecast": { title: "Volume filling up", help: "Six hours of metrics predict a volume claim or node filesystem will fill within this many hours. Namespace filters apply to volume claims.", unit: "hours", defaultEnabled: false, defaultThreshold: 24, thresholdMax: 168, scoped: true },
+  "cluster-unreachable": {
+    title: "Cluster unreachable",
+    help: "A managed cluster has not answered k9w's health check for longer than this. Primary cluster only; also sent to the unreachable cluster's own channels if it has any.",
+    unit: "minutes",
+    defaultEnabled: true,
+    defaultThreshold: 5,
+    scoped: false,
+    primaryOnly: true,
+  },
+  "backup-failed": {
+    title: "k9w backup failed",
+    help: "The last scheduled k9w state backup to object storage failed, or the newest successful backup is older than this. Primary cluster only.",
+    unit: "hours",
+    defaultEnabled: true,
+    defaultThreshold: 26,
+    scoped: false,
+    primaryOnly: true,
+  },
 };
+
+/** Rule kinds shown in the Rules list for a cluster (primary-only rules are hidden on secondary clusters). */
+export function kindsForCluster(primary: boolean): Kind[] {
+  return primary ? [...KINDS] : KINDS.filter((k) => !KIND_INFO[k].primaryOnly);
+}
 
 export const DEFAULT_REPEAT_HOURS = 4;
 export const DEFAULT_MAX_PER_HOUR = 20;
@@ -360,11 +387,18 @@ export function defaultRule(k: Kind, forecastMetricsConfigured = false): Rule {
   };
 }
 
-export function ruleThresholdError(k: Kind, threshold: number | undefined): string {
-  const { title, unit } = KIND_INFO[k];
-  if (!unit || threshold === undefined) return "";
+export function ruleThresholdBounds(k: Kind) {
+  const { unit, thresholdMax } = KIND_INFO[k];
+  if (!unit) return undefined;
   const { min, max } = THRESHOLD_BOUNDS[unit];
+  return { min, max: thresholdMax ?? max, unit };
+}
+
+export function ruleThresholdError(k: Kind, threshold: number | undefined): string {
+  const bounds = ruleThresholdBounds(k);
+  if (!bounds || threshold === undefined) return "";
+  const { min, max, unit } = bounds;
   return Number.isInteger(threshold) && threshold >= min && threshold <= max
     ? ""
-    : `${title} threshold must be a whole number from ${min} to ${max} ${unit}.`;
+    : `${KIND_INFO[k].title} threshold must be a whole number from ${min} to ${max} ${unit}.`;
 }

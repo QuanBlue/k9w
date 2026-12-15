@@ -642,6 +642,10 @@ func alertMetricsHint(kind string) string {
 		return "Compare the Service selector with pod labels, then check EndpointSlice readiness and the matching pods' events."
 	case KindDiskFillForecast:
 		return "If query_metrics is offered, verify the recent usage trend (pvc_usage or node_disk). Check for a growing workload, retention changes or stale data on the filesystem."
+	case KindClusterUnreachable:
+		return "This alert is from k9w's cluster health monitor; the unreachable cluster cannot be queried right now. Explain likely connectivity, TLS, DNS, or credential causes from the error text and what to check in Admin > Clusters."
+	case KindBackupFailed:
+		return "This alert is from k9w's scheduled backup to object storage. Explain likely object-storage, permission, encryption, or schedule causes from the error text and what to check in Admin > Backup."
 	}
 	return ""
 }

@@ -3001,11 +3001,16 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(ce.locator(".savebar button")).toHaveText(["<s> Save", "<d> Discard"]);
 
     // Turn Alerts on -> the channel list is empty; <Add channel> adds a Telegram row by default.
+    const defaultAlerts = await api(page, "GET", `/api/admin/clusters/${al2}/alerts`);
+    expect(defaultAlerts.status).toBe(200);
+    const primaryOnly = new Set(["cluster-unreachable", "backup-failed"]);
+    const defaultRulesOn = Object.entries(defaultAlerts.body.settings.rules)
+      .filter(([kind, rule]) => rule.enabled && !primaryOnly.has(kind)).length;
     await ce.locator("#al-in-enabled").click();
     await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([
       "ALERTS",
       "CHANNELS (0)",
-      /^RULES \(13 ON · 0 ALERTS OPEN\)$/,
+      `RULES (${defaultRulesOn} ON · 0 ALERTS OPEN)`,
       "LIMITS",
       "ASSISTANT IN THE GROUP",
       "MUTED (0)",

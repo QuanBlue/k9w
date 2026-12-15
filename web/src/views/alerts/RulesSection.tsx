@@ -3,7 +3,7 @@
 
 import { For, Show, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
-import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, KINDS, ruleThresholdError, THRESHOLD_BOUNDS } from "./api";
+import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, ruleThresholdBounds, ruleThresholdError } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
 import { noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
 import type { AlertsPanelStore } from "./store";
@@ -11,13 +11,14 @@ import type { AlertsPanelStore } from "./store";
 export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
   const s = () => props.store.settings()!;
+  const kinds = () => props.store.visibleKinds();
 
   return (
     <section class="set-group" aria-label="Rules">
       <h3 class="set-group-title">
-        RULES ({KINDS.filter((k) => s().rules[k]?.enabled).length} ON · {v().open} {v().open === 1 ? "ALERT" : "ALERTS"} OPEN)
+        RULES ({kinds().filter((k) => s().rules[k]?.enabled).length} ON · {v().open} {v().open === 1 ? "ALERT" : "ALERTS"} OPEN)
       </h3>
-      <For each={KINDS}>
+      <For each={kinds()}>
         {(k) => {
           const info = KIND_INFO[k];
           const rid: RowId = `rule:${k}`;
@@ -79,23 +80,23 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                   >
                     {rule().enabled ? "[x] on" : "[ ] off"}
                   </button>
-                  <Show when={info.unit}>
-                    {(unit) => (
+                  <Show when={ruleThresholdBounds(k)}>
+                    {(bounds) => (
                       <label class="al-rule-th">
                         <input
                           id={`al-th-${k}`}
                           type="number"
-                          min={THRESHOLD_BOUNDS[unit()].min}
-                          max={THRESHOLD_BOUNDS[unit()].max}
+                          min={bounds().min}
+                          max={bounds().max}
                           class="set-input set-num al-num-in"
-                          aria-label={`${info.title} threshold in ${unit()}`}
+                          aria-label={`${info.title} threshold in ${bounds().unit}`}
                           aria-invalid={!!ruleThresholdError(k, rule().threshold)}
                           value={rule().threshold ?? ""}
                           onFocus={() => props.store.setSelRow(rid)}
                           onInput={(e) => props.store.editRule(k, { threshold: Number(e.currentTarget.value) || 0 })}
                           onKeyDown={props.store.inputBlurKeys}
                         />
-                        <span class="set-dur-unit">{unit()}</span>
+                        <span class="set-dur-unit">{bounds().unit}</span>
                       </label>
                     )}
                   </Show>

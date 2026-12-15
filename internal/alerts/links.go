@@ -63,6 +63,12 @@ func alertPath(kind string, items []alertItem) string {
 	if len(items) == 0 {
 		return ""
 	}
+	switch kind {
+	case KindClusterUnreachable:
+		return pathAdminClusters
+	case KindBackupFailed:
+		return pathAdminBackup
+	}
 	if len(items) == 1 {
 		return items[0].objectPath(kind)
 	}
@@ -97,6 +103,7 @@ const (
 	pathProfileTelegram = "ns/_/k9w-profile/telegram"
 	pathProfileSecurity = "ns/_/k9w-profile/security"
 	pathAdminClusters   = "ns/_/admin/clusters"
+	pathAdminBackup     = "ns/_/admin/backup"
 )
 
 // pageFor is the address of a page of cluster; the start page when path is "".

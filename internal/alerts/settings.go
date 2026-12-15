@@ -31,6 +31,8 @@ const (
 	KindRolloutStuck        = "rollout-stuck"
 	KindServiceNoEndpoints  = "service-no-endpoints"
 	KindDiskFillForecast    = "disk-fill-forecast"
+	KindClusterUnreachable  = "cluster-unreachable"
+	KindBackupFailed        = "backup-failed"
 )
 
 // Kinds is every kind, in the order of the admin console.
@@ -39,6 +41,7 @@ var Kinds = []string{
 	KindWorkloadUnavailable, KindHPAMaxed, KindJobFailed, KindCronJobMissed,
 	KindNodeNotReady, KindNodePressure, KindPVCUsage, KindPVCPending, KindCertExpiry, KindSecurity,
 	KindRolloutStuck, KindServiceNoEndpoints, KindDiskFillForecast,
+	KindClusterUnreachable, KindBackupFailed,
 }
 
 var kindTitles = map[string]string{
@@ -60,6 +63,8 @@ var kindTitles = map[string]string{
 	KindRolloutStuck:        "Rollout stuck",
 	KindServiceNoEndpoints:  "Service has no endpoints",
 	KindDiskFillForecast:    "Volume filling up",
+	KindClusterUnreachable:  "Cluster unreachable",
+	KindBackupFailed:        "k9w backup failed",
 }
 
 const alertAnalyseQuestion = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
@@ -93,6 +98,12 @@ var thresholds = map[string][3]int{
 	KindCertExpiry:          {14, 1, 365},  // days
 	KindServiceNoEndpoints:  {5, 1, 1440},  // minutes
 	KindDiskFillForecast:    {24, 1, 168},  // hours
+	KindClusterUnreachable:  {5, 1, 1440},  // minutes
+	KindBackupFailed:        {26, 1, 8760}, // hours
+}
+
+func isPrimaryOnlyKind(kind string) bool {
+	return kind == KindClusterUnreachable || kind == KindBackupFailed
 }
 
 // Rule is one alert rule.

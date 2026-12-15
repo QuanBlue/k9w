@@ -11,6 +11,9 @@ change flags, chart values or the API.
 
 - Web: a label, colour or name saved in Admin > Clusters shows in the header and the cluster picker at once, not after the next 30 s refresh.
 - Telegram and Mattermost alert and test message footers now link to the full k9w address, including the configured base path (for example, `monitoring.example.com/k9w`).
+### Added
+
+- Ask about another user's message or a monitoring bot's alert by replying with `/ask …` in Telegram or `@<botname> ask …` in a Mattermost-compatible thread.
 
 ## [0.11.0] - 2026-12-15
 

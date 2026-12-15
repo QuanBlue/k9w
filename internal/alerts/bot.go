@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
@@ -344,6 +345,43 @@ func alertCluster(text string) string {
 	return ""
 }
 
+// replyData bounds the whole excerpt, including its header and the ellipsis.
+func replyData(text string) string {
+	const limit = 3000
+	if utf8.RuneCountInString(text) > limit {
+		return clipRunes(text, limit-1)
+	}
+	return text
+}
+
+// Telegram embeds the original in the command update even when we never
+// received it separately. Only the visible first line can supply a cluster tag.
+func telegramReplyContext(m *tgMessage) (tag, data string) {
+	text, entities := m.Text, m.Entities
+	if strings.TrimSpace(text) == "" {
+		text, entities = m.Caption, m.CaptionEntities
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", ""
+	}
+	var b strings.Builder
+	b.WriteString("Replied message")
+	if m.From != nil && m.From.display() != "" {
+		b.WriteString(" from " + clipRunes(strings.Join(strings.Fields(m.From.display()), " "), 128))
+	}
+	if m.Date > 0 {
+		b.WriteString(" at " + time.Unix(m.Date, 0).UTC().Format(time.RFC3339))
+	}
+	b.WriteString(":\n")
+	b.WriteString(text)
+	for _, e := range entities {
+		if e.Type == "text_link" && e.URL != "" {
+			b.WriteString("\n" + e.URL)
+		}
+	}
+	return alertCluster(text), replyData(b.String())
+}
+
 func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, clusterIDs []string) {
 	if m.edited {
 		private, ok := s.editedQuestion(m.questionSource(tokHash))
@@ -586,7 +624,13 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			data = clipRunes(m.ReplyTo.Text, 3000)
 		}
 	} else {
-		if len(linkedClusters) > 1 {
+		var tagged string
+		if m.ReplyTo != nil && !toPrompt {
+			tagged, data = telegramReplyContext(m.ReplyTo)
+		}
+		if tagged != "" && slices.Contains(linkedClusters, tagged) {
+			target = tagged
+		} else if len(linkedClusters) > 1 {
 			if head, tail, ok := strings.Cut(strings.TrimSpace(text), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(linkedClusters, head) {
 				target, text = head, strings.TrimSpace(tail)
 			}

@@ -17,6 +17,7 @@ func TestAlertAnalysisMetricsHints(t *testing.T) {
 		{KindCrashLoop, true, []string{"if query_metrics is offered", "pod_restarts", "pod_memory", "pod_cpu"}},
 		{KindNodeNotReady, true, []string{"if query_metrics is offered", "node_cpu", "node_memory", "node_disk"}},
 		{KindPVCUsage, true, []string{"if query_metrics is offered", "pvc_usage"}},
+		{KindDiskFillForecast, true, []string{"if query_metrics is offered", "pvc_usage", "node_disk"}},
 		{KindPodFailed, false, nil},
 		{KindCertExpiry, false, nil},
 		{KindSecurity, false, nil},
@@ -53,6 +54,7 @@ func TestAlertAnalysisMetricsHints(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			e.clock.add(time.Minute)
 			e.deliver(t, tgUpdate{
 				UpdateID: int64(100 + i),
 				Callback: &tgCallback{
@@ -61,6 +63,11 @@ func TestAlertAnalysisMetricsHints(t *testing.T) {
 				},
 			})
 			e.ai.mu.Lock()
+			if len(e.ai.questions) != i+1 {
+				count := len(e.ai.questions)
+				e.ai.mu.Unlock()
+				t.Fatalf("telegram/%s: got %d questions, want %d", tc.kind, count, i+1)
+			}
 			got := e.ai.questions[len(e.ai.questions)-1]
 			e.ai.mu.Unlock()
 			checkQuestion(t, "telegram/"+tc.kind, got.Text, tc.wantHint, tc.wantAll)

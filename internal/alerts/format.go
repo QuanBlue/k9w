@@ -636,6 +636,12 @@ func alertMetricsHint(kind string) string {
 		return "Check the schedule and time zone, starting deadline, concurrency policy, active Jobs and controller events."
 	case KindPVCPending:
 		return "Check claim events, the StorageClass provisioner and binding mode, and matching volumes."
+	case KindRolloutStuck:
+		return "Check Deployment and ReplicaSet events, then look for image pull, scheduling and readiness failures in the new pods."
+	case KindServiceNoEndpoints:
+		return "Compare the Service selector with pod labels, then check EndpointSlice readiness and the matching pods' events."
+	case KindDiskFillForecast:
+		return "If query_metrics is offered, verify the recent usage trend (pvc_usage or node_disk). Check for a growing workload, retention changes or stale data on the filesystem."
 	}
 	return ""
 }

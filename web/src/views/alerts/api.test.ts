@@ -155,5 +155,7 @@ describe("alerts api", () => {
     }
     expect(defaultRule("pvcusage")).toEqual({ enabled: false, threshold: 90, include: [], exclude: [] });
     expect(defaultRule("crashloop")).toEqual({ enabled: true, include: [], exclude: [] });
+    expect(defaultRule("disk-fill-forecast")).toMatchObject({ enabled: false, threshold: 24 });
+    expect(defaultRule("disk-fill-forecast", true)).toMatchObject({ enabled: true, threshold: 24 });
   });
 });

@@ -16,24 +16,30 @@ const maxLinkFilter = 900
 // kindResource is the resource the objects of an alert kind are. A suspected
 // attack is not about an object.
 var kindResource = map[string]string{
-	KindCrashLoop:     "pods",
-	KindOOM:           "pods",
-	KindPodFailed:     "pods",
-	KindImagePull:     "pods",
-	KindPodPending:    "pods",
-	KindHPAMaxed:      "horizontalpodautoscalers",
-	KindJobFailed:     "jobs",
-	KindCronJobMissed: "cronjobs",
-	KindNodeNotReady:  "nodes",
-	KindNodePressure:  "nodes",
-	KindPVCUsage:      "persistentvolumeclaims",
-	KindPVCPending:    "persistentvolumeclaims",
-	KindCertExpiry:    "secrets",
+	KindCrashLoop:          "pods",
+	KindOOM:                "pods",
+	KindPodFailed:          "pods",
+	KindImagePull:          "pods",
+	KindPodPending:         "pods",
+	KindHPAMaxed:           "horizontalpodautoscalers",
+	KindJobFailed:          "jobs",
+	KindCronJobMissed:      "cronjobs",
+	KindNodeNotReady:       "nodes",
+	KindNodePressure:       "nodes",
+	KindPVCUsage:           "persistentvolumeclaims",
+	KindPVCPending:         "persistentvolumeclaims",
+	KindCertExpiry:         "secrets",
+	KindRolloutStuck:       "deployments",
+	KindServiceNoEndpoints: "services",
+	KindDiskFillForecast:   "persistentvolumeclaims",
 }
 
 func (it alertItem) resourceFor(kind string) string {
 	if it.resource != "" {
 		return it.resource
+	}
+	if kind == KindDiskFillForecast && it.ns == "" {
+		return "nodes"
 	}
 	return kindResource[kind]
 }

@@ -165,20 +165,25 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 
 // check reads cluster and brings its open alerts up to date.
 func (s *Service) check(ctx context.Context, cluster string, st Settings) {
-	var found []Finding
-	failed := map[string]string{}
+	cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	c := checker{cluster: cluster, volumes: s.volumesFor(cluster), now: s.now()}
+	if st.Rules[KindDiskFillForecast].Enabled {
+		c.metrics, c.metricsErr = s.forecastMetrics(cluster)
+	}
+	var clientErr error
 	if s.o.Client != nil {
-		cs, err := s.o.Client(cluster)
-		if err != nil {
-			for _, k := range Kinds {
-				if k != KindSecurity && st.Rules[k].Enabled {
-					failed[k] = "no Kubernetes client"
-				}
+		c.cs, clientErr = s.o.Client(cluster)
+		if clientErr != nil {
+			c.cs = nil
+		}
+	}
+	found, failed := c.collect(cctx, st)
+	if clientErr != nil {
+		for _, k := range Kinds {
+			if k != KindSecurity && k != KindDiskFillForecast && st.Rules[k].Enabled {
+				failed[k] = "no Kubernetes client"
 			}
-		} else {
-			cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-			defer cancel()
-			found, failed = checker{cluster: cluster, cs: cs, volumes: s.volumesFor(cluster), now: s.now()}.collect(cctx, st)
 		}
 	}
 	if ctx.Err() != nil {

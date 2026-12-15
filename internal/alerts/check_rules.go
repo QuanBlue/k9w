@@ -11,7 +11,9 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 func conditionDetail(reason, message string) string {
@@ -60,10 +62,10 @@ func checkWaitingPod(p *corev1.Pod, add func(Finding, time.Time)) {
 	add(Finding{Kind: KindPodPending, Namespace: p.Namespace, Name: p.Name, Detail: detail, Instance: string(p.UID)}, since)
 }
 
-func (c checker) collectWorkloads(ctx context.Context, add func(Finding, time.Time), fail func(error, ...string)) {
+func (c checker) collectWorkloads(ctx context.Context, on func(string) bool, add func(kind, ns, name, detail string), addTimed func(Finding, time.Time), fail func(error, ...string)) {
 	apps := c.cs.AppsV1()
 	addWorkload := func(resource string, meta metav1.ObjectMeta, ready, desired int32, since time.Time) {
-		add(Finding{
+		addTimed(Finding{
 			Kind: KindWorkloadUnavailable, Namespace: meta.Namespace, Name: meta.Name, Resource: resource,
 			Detail: fmt.Sprintf("%d/%d ready", ready, desired), Instance: fmt.Sprintf("%s|%d", meta.UID, meta.Generation),
 		}, since)
@@ -75,15 +77,28 @@ func (c checker) collectWorkloads(ctx context.Context, add func(Finding, time.Ti
 		}
 		for i := range l.Items {
 			d := &l.Items[i]
-			desired := desiredReplicas(d.Spec.Replicas)
-			if d.Spec.Paused || d.DeletionTimestamp != nil || d.Status.ObservedGeneration < d.Generation || desired <= 0 || d.Status.AvailableReplicas >= desired {
+			if d.Spec.Paused || d.DeletionTimestamp != nil || d.Status.ObservedGeneration < d.Generation {
 				continue
 			}
-			addWorkload("deployments", d.ObjectMeta, d.Status.AvailableReplicas, desired, deploymentUnavailableSince(d))
+			if on(KindRolloutStuck) {
+				for _, cond := range d.Status.Conditions {
+					if cond.Type == appsv1.DeploymentProgressing && cond.Status == corev1.ConditionFalse && cond.Reason == "ProgressDeadlineExceeded" {
+						add(KindRolloutStuck, d.Namespace, d.Name, cond.Message)
+						break
+					}
+				}
+			}
+			desired := desiredReplicas(d.Spec.Replicas)
+			if on(KindWorkloadUnavailable) && desired > 0 && d.Status.AvailableReplicas < desired {
+				addWorkload("deployments", d.ObjectMeta, d.Status.AvailableReplicas, desired, deploymentUnavailableSince(d))
+			}
 		}
 		return l.Continue, nil
 	}); err != nil {
-		fail(err, KindWorkloadUnavailable)
+		fail(err, KindWorkloadUnavailable, KindRolloutStuck)
+	}
+	if !on(KindWorkloadUnavailable) {
+		return
 	}
 	if err := pages(func(o metav1.ListOptions) (string, error) {
 		l, err := apps.StatefulSets("").List(ctx, o)
@@ -117,6 +132,71 @@ func (c checker) collectWorkloads(ctx context.Context, add func(Finding, time.Ti
 	}); err != nil {
 		fail(err, KindWorkloadUnavailable)
 	}
+}
+
+func (c checker) collectServicesWithoutEndpoints(ctx context.Context, rule Rule, add func(Finding, time.Time)) error {
+	var services []corev1.Service
+	if err := pages(func(o metav1.ListOptions) (string, error) {
+		l, err := c.cs.CoreV1().Services("").List(ctx, o)
+		if err != nil {
+			return "", err
+		}
+		for _, svc := range l.Items {
+			if svc.DeletionTimestamp == nil && svc.Spec.Type != corev1.ServiceTypeExternalName && len(svc.Spec.Selector) > 0 && rule.matches(svc.Namespace) {
+				services = append(services, svc)
+			}
+		}
+		return l.Continue, nil
+	}); err != nil || len(services) == 0 {
+		return err
+	}
+
+	type endpoints struct {
+		total int
+		ready bool
+	}
+	counts := make(map[string]endpoints)
+	if err := pages(func(o metav1.ListOptions) (string, error) {
+		o.LabelSelector = discoveryv1.LabelServiceName
+		l, err := c.cs.DiscoveryV1().EndpointSlices("").List(ctx, o)
+		if err != nil {
+			return "", err
+		}
+		for _, slice := range l.Items {
+			if slice.DeletionTimestamp != nil || !rule.matches(slice.Namespace) {
+				continue
+			}
+			key := slice.Namespace + "/" + slice.Labels[discoveryv1.LabelServiceName]
+			count := counts[key]
+			count.total += len(slice.Endpoints)
+			for _, ep := range slice.Endpoints {
+				// An unset Ready condition is treated as ready by EndpointSlice consumers.
+				if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
+					count.ready = true
+					break
+				}
+			}
+			counts[key] = count
+		}
+		return l.Continue, nil
+	}); err != nil {
+		return err
+	}
+	for _, svc := range services {
+		count := counts[svc.Namespace+"/"+svc.Name]
+		if count.ready {
+			continue
+		}
+		detail := "no pods match the selector"
+		if count.total > 0 {
+			detail = fmt.Sprintf("0 ready of %d", count.total)
+		}
+		add(Finding{
+			Kind: KindServiceNoEndpoints, Namespace: svc.Namespace, Name: svc.Name,
+			Detail: detail, Instance: fmt.Sprintf("%s|%s", svc.UID, labels.Set(svc.Spec.Selector)),
+		}, time.Time{})
+	}
+	return nil
 }
 
 func desiredReplicas(replicas *int32) int32 {

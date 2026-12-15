@@ -747,7 +747,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (id === "enabled") return setDraftEnabled(v.deploymentEnabled);
     if (id.startsWith("rule:")) {
       const k = id.slice(5) as Kind;
-      return editSettings((s) => void (s.rules[k] = defaultRule(k)));
+      return editSettings((s) => void (s.rules[k] = defaultRule(k, v.forecastMetricsConfigured)));
     }
     if (id === "repeatHours") return editSettings((s) => void (s.repeatHours = DEFAULT_REPEAT_HOURS));
     if (id === "maxPerHour") return editSettings((s) => void (s.maxPerHour = DEFAULT_MAX_PER_HOUR));

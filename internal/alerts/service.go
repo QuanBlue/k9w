@@ -39,6 +39,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -191,6 +192,9 @@ type Options struct {
 	Client func(cluster string) (kubernetes.Interface, error)
 	// Volumes returns the volume stats poller for cluster (nil when unavailable).
 	Volumes func(cluster string) VolumeStats
+	// ForecastMetrics returns the metrics query, or an error for an unusable
+	// source. A nil query and nil error mean no source is configured.
+	ForecastMetrics func(cluster string) (rightsizing.Query, error)
 	// Hidden reports objects in cluster that must never be named in the group;
 	// nil hides nothing.
 	Hidden func(cluster, ns, name string) bool
@@ -1055,10 +1059,11 @@ type Summary struct {
 // View is what a cluster's Alerts settings dialog shows. It never holds the
 // token or the code.
 type View struct {
-	Cluster     string   `json:"cluster"`
-	DisplayName string   `json:"displayName,omitempty"`
-	Primary     bool     `json:"primary"`
-	Settings    Settings `json:"settings"`
+	Cluster                   string   `json:"cluster"`
+	DisplayName               string   `json:"displayName,omitempty"`
+	Primary                   bool     `json:"primary"`
+	Settings                  Settings `json:"settings"`
+	ForecastMetricsConfigured bool     `json:"forecastMetricsConfigured,omitempty"`
 	// Enabled is whether the alerts run now; EnabledSource who decided
 	// (deployment: the flag or chart value on primary, default: off on remote,
 	// web: the console switch); DeploymentEnabled is that default.
@@ -1103,21 +1108,30 @@ func (s *Service) settingsFromData(data map[string][]byte, cluster string) (Sett
 	if err != nil {
 		return Settings{}, err
 	}
-	if s.channelsInitialized(data, cluster) {
-		if st.Rules == nil {
-			return DefaultSettings(), nil
-		}
-		return st.normalise(), nil
-	}
+	_, hasForecast := st.Rules[KindDiskFillForecast]
 	if st.Rules == nil {
-		def := DefaultSettings()
-		def.Delivery = s.defaultDeliveryFromData(cluster)
-		return def, nil
+		st = DefaultSettings()
+	} else {
+		st = st.normalise()
 	}
-	if st.Delivery == "" {
+	if st.Delivery == "" && !s.channelsInitialized(data, cluster) {
 		st.Delivery = s.defaultDeliveryFromData(cluster)
 	}
-	return st.normalise(), nil
+	if !hasForecast {
+		q, err := s.forecastMetrics(cluster)
+		r := st.Rules[KindDiskFillForecast]
+		r.Enabled = q != nil || err != nil
+		st.Rules[KindDiskFillForecast] = r
+		st.forecastDefault = &r
+	}
+	return st, nil
+}
+
+func (s *Service) forecastMetrics(cluster string) (rightsizing.Query, error) {
+	if s.o.ForecastMetrics != nil {
+		return s.o.ForecastMetrics(cluster)
+	}
+	return nil, nil
 }
 
 // Settings reads cluster's alert settings.
@@ -1196,6 +1210,20 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	}
 
 	v.Status = rt.Status
+	q, metricsErr := s.forecastMetrics(info.ID)
+	v.ForecastMetricsConfigured = q != nil || metricsErr != nil
+	if q == nil {
+		if v.Status.RuleErrors == nil {
+			v.Status.RuleErrors = make(map[string]string)
+		}
+		if metricsErr == nil {
+			v.Status.RuleErrors[KindDiskFillForecast] = forecastNeedsMetrics
+		} else {
+			v.Status.RuleErrors[KindDiskFillForecast] = readError(metricsErr)
+		}
+	} else if v.Status.RuleErrors[KindDiskFillForecast] == forecastNeedsMetrics {
+		delete(v.Status.RuleErrors, KindDiskFillForecast)
+	}
 	if firstTG != nil {
 		v.TokenSet = firstTG.TokenSet
 		v.TokenProblem = firstTG.TokenProblem
@@ -1392,7 +1420,7 @@ func (s *Service) PutSettings(ctx context.Context, cluster string, in Settings) 
 		return in, err
 	}
 	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySettings), func(st *Settings) error {
-		*st = in
+		*st = in.forStorage()
 		return nil
 	})
 	if err != nil {
@@ -1417,7 +1445,7 @@ func (s *Service) PutSettingsKeepDelivery(ctx context.Context, cluster string, i
 		return in, err
 	}
 	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySettings), func(st *Settings) error {
-		toSave := in
+		toSave := in.forStorage()
 		toSave.Delivery = st.Delivery
 		*st = toSave
 		return nil

@@ -8,6 +8,7 @@ export const KINDS = [
   "crashloop", "oomkilled", "podfailed", "image-pull", "pod-pending",
   "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
   "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
+  "rollout-stuck", "service-no-endpoints", "disk-fill-forecast",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -15,6 +16,7 @@ export const THRESHOLD_BOUNDS = {
   minutes: { min: 1, max: 1440 },
   percent: { min: 1, max: 100 },
   days: { min: 1, max: 365 },
+  hours: { min: 1, max: 168 },
 } as const;
 
 export interface KindInfo {
@@ -44,6 +46,9 @@ export const KIND_INFO: Record<Kind, KindInfo> = {
   "pvc-pending": { title: "Volume claim pending", help: "A persistent volume claim has been waiting this long to bind to a volume.", unit: "minutes", defaultEnabled: true, defaultThreshold: 10, scoped: true },
   certexpiry: { title: "Certificate expiring", help: "A TLS Secret's certificate ends within this time. Needs alerts.certificateExpiry in the chart.", unit: "days", defaultEnabled: false, defaultThreshold: 14, scoped: true },
   security: { title: "Suspected attack", help: "k9w flagged sign-in guessing, probing or a burst of deletions for this cluster.", defaultEnabled: true, scoped: false },
+  "rollout-stuck": { title: "Rollout stuck", help: "A Deployment rollout has exceeded its Kubernetes progress deadline.", defaultEnabled: true, scoped: true },
+  "service-no-endpoints": { title: "Service has no endpoints", help: "A Service with a pod selector has had no ready endpoints for this long.", unit: "minutes", defaultEnabled: true, defaultThreshold: 5, scoped: true },
+  "disk-fill-forecast": { title: "Volume filling up", help: "Six hours of metrics predict a volume claim or node filesystem will fill within this many hours. Namespace filters apply to volume claims.", unit: "hours", defaultEnabled: false, defaultThreshold: 24, scoped: true },
 };
 
 export const DEFAULT_REPEAT_HOURS = 4;
@@ -272,6 +277,7 @@ export interface AlertsView {
   /** The default of the deployment on primary (false on remote). */
   deploymentEnabled: boolean;
   settings: AlertSettings;
+  forecastMetricsConfigured?: boolean;
   tokenSet: boolean;
   tokenProblem?: string;
   /** "file": a Secret of the deployment (primary only, cannot be changed here); "web": set here. */
@@ -344,10 +350,10 @@ export const testClusterMattermost = (cluster: string, body: MattermostTestInput
 export const parseList = (s: string): string[] => [...new Set(s.split(/[\s,]+/).filter(Boolean))];
 
 /** Built-in default rule for a given kind. */
-export function defaultRule(k: Kind): Rule {
+export function defaultRule(k: Kind, forecastMetricsConfigured = false): Rule {
   const info = KIND_INFO[k];
   return {
-    enabled: info.defaultEnabled,
+    enabled: k === "disk-fill-forecast" ? forecastMetricsConfigured : info.defaultEnabled,
     ...(info.defaultThreshold !== undefined ? { threshold: info.defaultThreshold } : {}),
     include: [],
     exclude: [],

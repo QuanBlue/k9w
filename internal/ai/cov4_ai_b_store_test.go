@@ -88,7 +88,7 @@ func TestC4AIB_StoreLoadSkipsEntriesThatDoNotOpen(t *testing.T) {
 	ctx := context.Background()
 	c4aibPutRaw(t, mem, map[string]string{entryPromSecret: "junk", "key.p": "junk", "ukey.alice.p": "junk", entryConfig: "{not json", "ukey.nodot": "junk"})
 	got, err := s.load(ctx)
-	if err != nil || got.promSecret != "" || got.doc != nil || len(got.shared) != 0 || len(got.user) != 0 {
+	if err != nil || got.promSecret != "" || got.override != nil || got.docErr == "" || len(got.shared) != 0 || len(got.user) != 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, want := range []string{"Prometheus secret does not decrypt", "a stored API key does not decrypt", "configuration is unreadable", "unexpected entry"} {
@@ -135,10 +135,10 @@ func TestC4AIB_StoreMutate(t *testing.T) {
 }
 
 func TestC4AIB_StoredDocumentHelpersWithoutADocument(t *testing.T) {
-	if ps, known := storedProviders(map[string][]byte{}); ps != nil || known {
+	if ps, known := storedProviders(map[string][]byte{}, nil); ps != nil || known {
 		t.Errorf("%v %v", ps, known)
 	}
-	if storedPromFP(map[string][]byte{}) != "" {
+	if storedPromFP(map[string][]byte{}, nil) != "" {
 		t.Error("no document, no fingerprint")
 	}
 }
@@ -179,21 +179,21 @@ func TestC4AIB_PutAndDeleteDocEdgeCases(t *testing.T) {
 		t.Errorf("put over garbage: %+v %v", clears, err)
 	}
 
-	// Deleting the web configuration when none is stored falls back to the file's providers.
+	// Deleting the web configuration without resetKeys preserves stored keys.
 	mem = store.NewMemoryBackend()
 	s, _ = c4aibStore(t, mem)
 	if err := s.setShared(ctx, "p", "key-12345", "fp"); err != nil {
 		t.Fatal(err)
 	}
-	clears, err = s.deleteDoc(ctx, []ProviderDoc{{ID: "p", Type: "openai"}}, nil)
+	clears, err = s.deleteDoc(ctx, false)
 	if err != nil || len(clears) != 0 {
-		t.Errorf("delete without a document keeps the key of a file provider: %+v %v", clears, err)
+		t.Errorf("delete without resetKeys keeps stored keys: %+v %v", clears, err)
 	}
-	// And over a document that does not parse, nothing is known: the key goes.
+	// With resetKeys=true, console keys are explicitly deleted.
 	c4aibPutRaw(t, mem, map[string]string{entryConfig: "{not json"})
-	clears, err = s.deleteDoc(ctx, []ProviderDoc{{ID: "p", Type: "openai"}}, nil)
-	if err != nil || len(clears) != 1 {
-		t.Errorf("delete over garbage: %+v %v", clears, err)
+	clears, err = s.deleteDoc(ctx, true)
+	if err != nil || len(clears) != 1 || !clears[0].Shared {
+		t.Errorf("delete with resetKeys=true: %+v %v", clears, err)
 	}
 }
 

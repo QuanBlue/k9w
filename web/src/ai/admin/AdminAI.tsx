@@ -99,6 +99,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   let list: HTMLDivElement | undefined;
   const [sel, setSel] = createSignal(0);
   const [ask, setAsk] = createSignal<Ask | null>(null);
+  const [resetKeys, setResetKeys] = createSignal(false);
   const [saved, setSaved] = createSignal(false);
   // An empty provider id says "required" only once a save was tried, not while the row is new.
   const [tried, setTried] = createSignal(false);
@@ -490,7 +491,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       case "aiaReset":
         if (!editable()) return;
         if (!status()?.canReset) return env.flash(v()?.source === "file" ? "the configuration is the file already" : "no configuration was saved on the web: nothing to reset", "warn");
-        return setAsk({ kind: "reset" });
+        return setResetKeys(false), setAsk({ kind: "reset" });
       case "escape":
         return env.back();
     }
@@ -566,9 +567,11 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       st.edit((f) => removeProvider(f, a.p));
       move(sel());
     } else if (a.kind === "reset") {
-      if (await st.reset()) {
+      const clearKeys = resetKeys();
+      setResetKeys(false);
+      if (await st.reset(clearKeys)) {
         for (const kc of keyControls.values()) kc.cancel();
-        env.flash("back to the file configuration");
+        env.flash(clearKeys ? "back to the file configuration (console API keys deleted)" : "back to the file configuration");
       }
     } else if (await st.deleteKey(a.id)) {
       for (const kc of keyControls.values()) kc.cancel();
@@ -705,9 +708,15 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   const confirmBody = (a: Ask): JSX.Element => {
     if (a.kind === "reset") {
       return (
-        <p>
-          The configuration saved on this page is dropped and k9w goes back to {resetTarget(v()!)}. Shared and personal keys of providers that still exist there are kept; the others are deleted.
-        </p>
+        <>
+          <p>
+            The configuration overrides saved on this page are dropped and k9w goes back to {resetTarget(v()!)}. API keys entered in the console are kept (bound to their provider endpoints).
+          </p>
+          <label class="aia-check" style={{ "margin-top": "8px", display: "inline-flex", "align-items": "center", gap: "6px" }}>
+            <Check checked={resetKeys()} onChange={(checked) => setResetKeys(checked)} aria-label="Also delete API keys entered in the console" />
+            <span>Also delete API keys entered in the console</span>
+          </label>
+        </>
       );
     }
     if (a.kind === "key") {
@@ -915,10 +924,22 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
             <div class="aia-line">
               Configuration from <b class={`aia-source aia-source-${status()!.source}`}>{status()!.source}</b>: {status()!.sourceText}.
             </div>
+            <Show when={v()!.configWarning}>
+              <div class="cl-warn" role="alert" data-ai-config-warning>
+                Stored AI configuration failed validation and assistant access is disabled until fixed or reset: {v()!.configWarning}
+              </div>
+            </Show>
+            <Show when={(v()!.staleGroups?.length ?? 0) > 0}>
+              <div class="cl-warn" role="note" data-ai-stale-groups>
+                Stored AI configuration references groups no longer in auth.groups (ignored): {v()!.staleGroups!.join(", ")}.
+              </div>
+            </Show>
             <Show when={v()!.source === "web" && v()!.file}>
               <div class="cl-warn" role="note" data-ai-overrides>
-                ai.config of the Helm values is not in use: what was saved on this page replaces all of it, so a helm upgrade changes nothing here.{" "}
-                <button type="button" class="btn aia-to-helm" disabled={ro() || !status()!.canReset} title="Reset to the Helm values (r)" onClick={() => setAsk({ kind: "reset" })}>
+                {(v()!.overriddenFields?.length ?? 0) > 0
+                  ? `Console overrides active over ai.config (${v()!.overriddenFields!.join(", ")}); unchanged fields continue to follow helm upgrade.`
+                  : "Console overrides active over ai.config."}{" "}
+                <button type="button" class="btn aia-to-helm" disabled={ro() || !status()!.canReset} title="Reset to the Helm values (r)" onClick={() => (setResetKeys(false), setAsk({ kind: "reset" }))}>
                   &lt;Reset to Helm values&gt;
                 </button>
               </div>

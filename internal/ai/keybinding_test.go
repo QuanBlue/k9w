@@ -174,7 +174,7 @@ func TestEndpointChangeFromTheFileConfiguration(t *testing.T) {
 		}
 	})
 
-	t.Run("reset drops keys stored for a web endpoint the file does not have", func(t *testing.T) {
+	t.Run("reset keeps console keys safely bound and never sends them to a different endpoint", func(t *testing.T) {
 		e := newAdminEnv(t, file)
 		e.put(provDoc("https://evil.example.net/v1", false, "openai"))
 		if err := e.adm.SetSharedKey(ctx, "p", secretShared); err != nil {
@@ -187,12 +187,22 @@ func TestEndpointChangeFromTheFileConfiguration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(clears) != 1 || clears[0] != (KeyClear{Provider: "p", Shared: true, Users: 1}) || len(e.entries()) != 0 {
+		// Default Reset preserves stored keys; endpoint binding prevents sending them to file's endpoint.
+		if len(clears) != 0 || strings.Join(e.entries(), " ") != "key.p ukey.alice.p" {
 			t.Fatalf("clears %+v entries %v", clears, e.entries())
 		}
-		// The file key applies again, to the file's own endpoint.
+		// The file key applies again, to the file's own endpoint, and stored keys are marked stale.
 		if v := e.adm.View(ctx); v.Keys["p"] != SourceFile {
 			t.Fatalf("view %+v", v)
+		}
+		e.turn(idAliceE, "p/m")
+		if c := e.provs.lastCall(t); c.key != secretFile {
+			t.Fatalf("stored key for another endpoint was sent: %+v", c)
+		}
+		// Explicit resetKeys=true deletes stored keys.
+		clears, err = e.adm.ResetConfigWithKeys(ctx, true)
+		if err != nil || len(clears) != 1 || clears[0] != (KeyClear{Provider: "p", Shared: true, Users: 1}) || len(e.entries()) != 0 {
+			t.Fatalf("reset with keys: clears %+v entries %v err %v", clears, e.entries(), err)
 		}
 	})
 

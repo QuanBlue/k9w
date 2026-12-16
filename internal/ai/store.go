@@ -94,9 +94,10 @@ func NewStore(b store.Backend, key []byte, log *slog.Logger) (*Store, error) {
 
 // stored is one read of the store, with the keys opened.
 type stored struct {
-	doc    *ConfigDoc                   // nil: no web configuration
-	shared map[string]string            // provider -> key
-	user   map[string]map[string]string // username -> provider -> key
+	override *ConfigOverride              // nil: no web configuration
+	docErr   string                       // non-empty when entryConfig exists but could not be decoded
+	shared   map[string]string            // provider -> key
+	user     map[string]map[string]string // username -> provider -> key
 	// sharedBind and userBind are the endpoint fingerprints the keys were
 	// entered for (bindFP); a key with none predates them.
 	sharedBind map[string]string
@@ -143,12 +144,13 @@ func (s *Store) load(ctx context.Context) (stored, error) {
 				out.userBind[u][p] = string(raw)
 			}
 		case name == entryConfig:
-			d, err := DecodeDoc(raw)
+			ov, err := DecodeOverride(raw)
 			if err != nil {
-				s.log.Warn("ai store: the stored assistant configuration is unreadable; ignoring it", "entry", name)
+				s.log.Warn("ai store: the stored assistant configuration is unreadable", "entry", name, "err", err)
+				out.docErr = err.Error()
 				continue
 			}
-			out.doc = &d
+			out.override = &ov
 		case name == entryPromSecret:
 			k, err := store.Open(s.key, promAAD(), raw)
 			if err != nil || !validKey(string(k)) {
@@ -288,33 +290,41 @@ func rebindKeys(data map[string][]byte, old []ProviderDoc, next []ProviderDoc) [
 	return out
 }
 
-// storedProviders is the providers of the document in data: known is false
-// when there is none, or it does not parse (then nothing is known of what
-// the keys were entered for).
-func storedProviders(data map[string][]byte) (ps []ProviderDoc, known bool) {
+// storedProviders is the effective providers of the document in data (falling
+// back to fallback when a partial override does not override providers): known
+// is false when there is none, or it does not parse (then nothing is known of
+// what the keys were entered for).
+func storedProviders(data map[string][]byte, fallback []ProviderDoc) (ps []ProviderDoc, known bool) {
 	raw, ok := data[entryConfig]
 	if !ok {
 		return nil, false
 	}
-	d, err := DecodeDoc(raw)
+	ov, err := DecodeOverride(raw)
 	if err != nil {
 		return nil, false
 	}
-	return d.Providers, true
+	if ov.Providers != nil {
+		return *ov.Providers, true
+	}
+	return fallback, true
 }
 
 // storedPromFP is the fingerprint of the Prometheus of the document in data,
-// "" when there is none or it does not parse.
-func storedPromFP(data map[string][]byte) string {
+// falling back to fallbackProm when a partial override does not override
+// metrics; "" when there is none or it does not parse.
+func storedPromFP(data map[string][]byte, fallbackProm *PrometheusDoc) string {
 	raw, ok := data[entryConfig]
 	if !ok {
 		return ""
 	}
-	d, err := DecodeDoc(raw)
+	ov, err := DecodeOverride(raw)
 	if err != nil {
 		return ""
 	}
-	return promDocFP(d.Metrics.Prometheus)
+	if ov.Metrics != nil {
+		return promDocFP(ov.Metrics.Prometheus)
+	}
+	return promDocFP(fallbackProm)
 }
 
 // rebindProm deletes the stored Prometheus secret when the server it was
@@ -332,6 +342,49 @@ func rebindProm(data map[string][]byte, old, next string, nd *PrometheusDoc) []K
 	return []KeyClear{{Metrics: true}}
 }
 
+// clearAllConsoleKeys deletes every console-entered API key (shared, personal,
+// and Prometheus secret) and their endpoint bindings from data, returning the
+// cleared keys for auditing.
+func clearAllConsoleKeys(data map[string][]byte) []KeyClear {
+	clears := map[string]*KeyClear{}
+	note := func(id string) *KeyClear {
+		c := clears[id]
+		if c == nil {
+			c = &KeyClear{Provider: id}
+			clears[id] = c
+		}
+		return c
+	}
+	var metricsCleared bool
+	for name := range data {
+		switch {
+		case name == entryPromSecret:
+			delete(data, name)
+			delete(data, bindEntry(name))
+			metricsCleared = true
+		case strings.HasPrefix(name, entrySharedPfx):
+			p := strings.TrimPrefix(name, entrySharedPfx)
+			delete(data, name)
+			delete(data, bindEntry(name))
+			note(p).Shared = true
+		case strings.HasPrefix(name, entryUserPfx):
+			if _, p, ok := parseUserEntry(name); ok {
+				delete(data, name)
+				delete(data, bindEntry(name))
+				note(p).Users++
+			}
+		}
+	}
+	out := make([]KeyClear, 0, len(clears)+1)
+	for _, id := range sortedNames(clears) {
+		out = append(out, *clears[id])
+	}
+	if metricsCleared {
+		out = append(out, KeyClear{Metrics: true})
+	}
+	return out
+}
+
 // setPromSecret seals and stores the Prometheus secret, bound to fp.
 func (s *Store) setPromSecret(ctx context.Context, secret, fp string) error {
 	sealed, err := store.Seal(s.key, promAAD(), []byte(secret))
@@ -345,21 +398,29 @@ func (s *Store) setPromSecret(ctx context.Context, secret, fp string) error {
 	})
 }
 
-// putDoc stores d. In the same write it deletes every key of a provider d
-// does not have and every key of a provider whose type, base URL or
-// allowInsecure is not what it was: a key is only kept for the server it was
-// entered for. What it was is the stored document, else fallback (the
-// providers of the file configuration, whose keys applied until now). The
-// result lists the keys deleted for a changed endpoint.
+// putDoc stores a full ConfigDoc d (kept for direct store tests).
 func (s *Store) putDoc(ctx context.Context, d ConfigDoc, fallback []ProviderDoc, fallbackProm *PrometheusDoc) ([]KeyClear, error) {
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return nil, err
+	return s.putOverride(ctx, fullDocOverride(d), d, fallback, fallbackProm)
+}
+
+// putOverride stores per-field override ov (or deletes entryConfig when ov is
+// empty, meaning all fields match the file configuration). In the same write it
+// deletes every key of a provider effective does not have and every key of a
+// provider whose type, base URL or allowInsecure is not what it was: a key is
+// only kept for the server it was entered for.
+func (s *Store) putOverride(ctx context.Context, ov ConfigOverride, effective ConfigDoc, fallback []ProviderDoc, fallbackProm *PrometheusDoc) ([]KeyClear, error) {
+	var raw []byte
+	if !ov.Empty() {
+		var err error
+		raw, err = json.Marshal(ov)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var clears []KeyClear
-	err = s.mutate(ctx, func(data map[string][]byte) error {
-		old, known := storedProviders(data)
-		oldProm := storedPromFP(data)
+	err := s.mutate(ctx, func(data map[string][]byte) error {
+		old, known := storedProviders(data, fallback)
+		oldProm := storedPromFP(data, fallbackProm)
 		if _, has := data[entryConfig]; !has {
 			old, known = fallback, true
 			oldProm = promDocFP(fallbackProm)
@@ -367,33 +428,29 @@ func (s *Store) putDoc(ctx context.Context, d ConfigDoc, fallback []ProviderDoc,
 		if !known {
 			old = nil
 		}
-		data[entryConfig] = raw
-		clears = rebindKeys(data, old, d.Providers)
-		clears = append(clears, rebindProm(data, oldProm, promDocFP(d.Metrics.Prometheus), d.Metrics.Prometheus)...)
+		if ov.Empty() {
+			delete(data, entryConfig)
+		} else {
+			data[entryConfig] = raw
+		}
+		clears = rebindKeys(data, old, effective.Providers)
+		clears = append(clears, rebindProm(data, oldProm, promDocFP(effective.Metrics.Prometheus), effective.Metrics.Prometheus)...)
 		return nil
 	})
 	return clears, err
 }
 
-// deleteDoc removes the web configuration; file is the providers of the file
-// configuration that applies again. The keys of every provider file does not
-// have are deleted, and so are those of a provider whose endpoint in file is
-// not the one the web configuration had.
-func (s *Store) deleteDoc(ctx context.Context, file []ProviderDoc, fileProm *PrometheusDoc) ([]KeyClear, error) {
+// deleteDoc removes the web configuration override. Console-entered API keys
+// and their endpoint bindings are kept unless resetKeys is true (stored keys
+// remain bound to the endpoint they were entered for and are never sent to a
+// different endpoint).
+func (s *Store) deleteDoc(ctx context.Context, resetKeys bool) ([]KeyClear, error) {
 	var clears []KeyClear
 	err := s.mutate(ctx, func(data map[string][]byte) error {
-		old, known := storedProviders(data)
-		oldProm := storedPromFP(data)
-		if _, has := data[entryConfig]; !has {
-			old, known = file, true
-			oldProm = promDocFP(fileProm)
-		}
-		if !known {
-			old = nil
-		}
 		delete(data, entryConfig)
-		clears = rebindKeys(data, old, file)
-		clears = append(clears, rebindProm(data, oldProm, promDocFP(fileProm), fileProm)...)
+		if resetKeys {
+			clears = clearAllConsoleKeys(data)
+		}
 		return nil
 	})
 	return clears, err

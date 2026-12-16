@@ -193,12 +193,13 @@ func TestC4AIA_StoredConfigurationThatIsInvalidIsIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := c4AIANewAdmin(t, b, fileProv("http://llm.example/v1"), nil)
-	if !strings.Contains(e.log.String(), "stored assistant configuration is invalid; using the file configuration") {
+	if !strings.Contains(e.log.String(), "stored assistant configuration is invalid; disabling assistant access") {
 		t.Errorf("log: %s", e.log.String())
 	}
+	// Fail closed: never silently fall back to the file configuration's providers.
 	v := e.adm.View(ctx)
-	if v.Source != SourceFile || len(v.Config.Providers) != 1 || v.Config.Providers[0].ID != "p" {
-		t.Errorf("view: %s %+v", v.Source, v.Config.Providers)
+	if v.Source != SourceWeb || len(v.Config.Providers) != 0 || v.ConfigWarning == "" {
+		t.Errorf("view should fail closed: source=%s providers=%+v warning=%q", v.Source, v.Config.Providers, v.ConfigWarning)
 	}
 }
 

@@ -738,7 +738,7 @@ test("p: storage settings in a cluster: read-only, source helm, the Helm values 
   await gotoBackup();
   await page.keyboard.press("c");
   await expect(page.locator("#settings-list")).toBeFocused();
-  await expect(page.locator("#set-row-backup-s3-bucket")).toContainText("helm");
+  await expect(page.locator("#set-row-backup-s3-bucket")).toContainText(/helm/i);
   await expect(page.locator("#set-in-backup-s3-bucket")).toHaveCount(0);
   await expect(page.locator("[data-helm-snippet]")).toContainText("existingSecret");
   await expect(page.locator('[data-act="test"]')).toHaveCount(0);

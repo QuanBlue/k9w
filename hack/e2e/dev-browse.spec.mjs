@@ -229,7 +229,7 @@ test("bookmarks: shift-b keeps a view, :bm opens, renames and deletes it", async
   await page.keyboard.press("Control+d");
   await page.getByRole("button", { name: "<Delete>" }).click();
   await expect(rows(page)).toHaveCount(0);
-  await expect(page.locator(".banner.info")).toContainText("No bookmarks yet");
+  await expect(page.locator(".empty")).toContainText("No bookmarks yet");
 });
 
 test("nothing on the console and no CSP violation", async () => {

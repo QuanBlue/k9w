@@ -77,7 +77,7 @@ test("admin console: all 8 sections and their hinted shortcuts", async () => {
 
   // ---- 1. Users ----
   const uHints = await actionHints(page);
-  expect(uHints.map((h) => h.key)).toEqual(expect.arrayContaining(["<a>", "<n>", "<Tab>", "<?>"]));
+  expect(uHints.map((h) => h.key)).toEqual(expect.arrayContaining(["<a>", "<n>", "<tab>", "<?>"]));
   await expectModal(page, "a", /Add user|Create user/i);
   await expectModal(page, "n", /group/i);
   // Switch to flat list (v) and select e2e-viewer to test user row keys
@@ -107,7 +107,7 @@ test("admin console: all 8 sections and their hinted shortcuts", async () => {
   await expect(page).toHaveURL(/\/ns\/_\/admin\/clusters/);
   await loaded(page);
   const clHints = await actionHints(page);
-  expect(clHints.map((h) => h.key)).toEqual(expect.arrayContaining(["<e>", "<t>", "<ctrl-d>", "<Tab>"]));
+  expect(clHints.map((h) => h.key)).toEqual(expect.arrayContaining(["<e>", "<t>", "<ctrl-d>", "<tab>"]));
   await expectModal(page, "a", /Add cluster/i);
   await expectModal(page, "e", /Edit cluster/i);
   await expectModal(page, "x", /Access/i);
@@ -158,16 +158,18 @@ test("admin console: all 8 sections and their hinted shortcuts", async () => {
   await expect(page.locator("#aiadmin-list")).toBeVisible();
   await actionHints(page);
   // AI is off in local mode: pressing a, m, s produce clear flashes rather than silent no-ops;
-  // Enter on the top AI assistant switch toggles it on (showing the rest), and d discards.
+  // Enter on the top AI assistant switch toggles it on (prompting to save before editing providers), and d discards.
   await expectFlash(page, "a", /off|read-only|--feature-ai|feature-ai/i);
   await expectFlash(page, "m", /off|read-only|--feature-ai|feature-ai/i);
   await expectFlash(page, "s", /off|read-only|--feature-ai|feature-ai/i);
   await expectFlash(page, "d", /no edits to discard/i);
   await page.keyboard.press("Enter");
   await expect(page.locator("#aia-in-enabled")).toHaveText("[x] on");
-  await expect(page.locator(".aia-add-provider")).toBeVisible();
+  await expect(page.locator("[data-ai-save-to-enable]")).toBeVisible();
+  await expect(page.locator(".aia-add-provider")).toHaveCount(0);
   await expectFlash(page, "d", /edits discarded/i);
   await expect(page.locator("#aia-in-enabled")).toHaveText("[ ] off");
+  await expect(page.locator("[data-ai-save-to-enable]")).toHaveCount(0);
   await expect(page.locator(".aia-add-provider")).toHaveCount(0);
 
   // ---- 6. Backup ----

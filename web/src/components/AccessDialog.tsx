@@ -261,10 +261,20 @@ export function AccessDialog(props: {
     if (p) void p.then(() => setCopiedPicker(true), () => {});
   }
 
+  const draftProblem = (): string => {
+    for (const [i, r] of rows().entries()) {
+      const d = r.draft.trim();
+      if (!d) continue;
+      const decision = namespacePickerDecision(d, allowedNs(), spaces(), spacesLoaded());
+      if (decision.kind === "invalid") return `row ${i + 1}: ${decision.message}`;
+    }
+    return "";
+  };
+
   async function save() {
     if (busy()) return;
     const all = currentEntries();
-    const p = tableProblem(all);
+    const p = draftProblem() || tableProblem(all);
     if (p) return setErr(p);
     if (refused()) return setErr(ADMIN_ROWS_ONLY);
     const nsErr = newAccessNamespaceProblem(initialEntries, all, allowedNs());

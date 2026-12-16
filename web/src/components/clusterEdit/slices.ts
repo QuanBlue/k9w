@@ -258,6 +258,15 @@ export function createAccessSlice(
   };
   const acCanAcceptDraft = (draft: string) =>
     namespacePickerDecision(draft, acAllowedNs(), acSpaces(), acSpacesLoaded()).kind === "ok";
+  const acDraftProblem = (): string => {
+    for (const [i, r] of acRows().entries()) {
+      const d = r.draft.trim();
+      if (!d) continue;
+      const decision = namespacePickerDecision(d, acAllowedNs(), acSpaces(), acSpacesLoaded());
+      if (decision.kind === "invalid") return `row ${i + 1}: ${decision.message}`;
+    }
+    return "";
+  };
   const acEntries = () => entriesOf(acRows(), acCanAcceptDraft);
   const acBaseEntries = () => effective(acBase);
   const acRefused = () => restricted() && adminRows(acEntries()) !== adminRows(acBase);
@@ -464,7 +473,7 @@ export function createAccessSlice(
     runAccessCheck(true);
   }
 
-  const accessDirty = createMemo(() => clusterEditable() && JSON.stringify(acEntries()) !== acInitJson());
+  const accessDirty = createMemo(() => clusterEditable() && (JSON.stringify(acEntries()) !== acInitJson() || acDraftProblem() !== ""));
 
   function ensureAccessHints() {
     ensureAccessCheck();
@@ -502,6 +511,7 @@ export function createAccessSlice(
     ceiling,
     acRows,
     acEntries,
+    acDraftProblem,
     acBaseEntries,
     acEditing,
     setAcEditing,

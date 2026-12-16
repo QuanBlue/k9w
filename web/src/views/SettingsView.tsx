@@ -150,7 +150,7 @@ export function SettingsSection(props: {
 }): JSX.Element {
   const env = useEnv();
   const st = props.store;
-  const inCluster = () => !!env.me.inCluster || !!st.state()?.live;
+  const inCluster = () => !!env.me.inCluster || !!st.state()?.live || !!st.state()?.helm;
   const pageTitle = () => props.title ?? TITLES[props.section];
   const resetKey = () => props.resetKey ?? "r";
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */

@@ -248,4 +248,26 @@ describe("AccessDialog: a known ceiling without details", () => {
     expect(textOf(m.root)).toContain("The kubeconfig's rights are not known: nobody has access until they are.");
     m.dispose();
   });
+
+  it("refuses saving an invalid namespace draft instead of silently dropping it", async () => {
+    const onSave = vi.fn(async () => null);
+    const m = mount({
+      cluster: {
+        id: "default",
+        primary: true,
+        server: "https://k8s",
+        mode: "impersonation",
+        access: [{ subject: "group", name: "k9w:super-admin", role: "admin", namespaces: [] }],
+      } as any,
+      onSave,
+      onCancel: vi.fn(),
+    });
+    findAll(m.root, "button").find((b) => textOf(b).includes("Add entry"))!.props.onClick();
+    combos.filter((c) => c["aria-label"] === "row 2 name").at(-1)!.onInput("alice");
+    combos.filter((c) => c["aria-label"] === "row 2 add namespace").at(-1)!.onInput("Bad_NS");
+    await findAll(m.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(textOf(m.root)).toContain('namespace "Bad_NS"');
+    m.dispose();
+  });
 });

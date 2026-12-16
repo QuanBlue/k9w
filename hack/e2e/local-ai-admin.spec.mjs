@@ -126,7 +126,7 @@ async function settle(s, done) {
 const aiPage = async (s) => {
   await s.page.goto(`${BASE}/ns/_/admin/ai`);
   await expect(s.page.locator("#aiadmin-list")).toBeVisible();
-  await expect(s.page.locator(".aia-source")).toBeVisible();
+  await expect(s.page.locator(".aia-status .set-src")).toBeVisible();
 };
 const prov = (s, id) => s.page.locator(`.aia-prov[data-provider="${id}"]`);
 const provIds = (s) => s.page.locator(".aia-prov .aia-id").evaluateAll((els) => els.map((e) => e.value));
@@ -245,7 +245,7 @@ test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's co
   await expect(page.locator("#side-ai")).toHaveClass(/active/);
   await expect(page.locator("#aiadmin-list")).toBeFocused();
   // The file's configuration, read-only until it is saved here.
-  await expect(page.locator(".aia-source")).toHaveText("file");
+  await expect(page.locator(".aia-status .set-src")).toHaveText("file");
   await expect(page.locator(".aia-enabled")).toHaveText("on");
   expect(await provIds(adm)).toEqual(["fake"]);
   await expect(prov(adm, "fake").locator(".aia-mid").first()).toHaveValue("fake-small");
@@ -264,7 +264,7 @@ test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's co
   await addProvider(adm, { id: "web1", label: "Web One", type: "openai", baseURL: `${FAKE}/v1`, http: true, model: "web-model", modelLabel: "Web Model" });
   await expect(page.locator(".aia-save-state")).toContainText("change");
   await save(adm);
-  await expect(page.locator(".aia-source")).toHaveText("web");
+  await expect(page.locator(".aia-status .set-src")).toHaveText("web");
   await expect(page.locator(".aia-reset")).toHaveCount(0);
   expect(await provIds(adm)).toEqual(["fake", "web1"]);
   await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("none");
@@ -839,7 +839,7 @@ test("e: reset to file brings the file's configuration back; accounts outside th
   test.setTimeout(240_000);
   const { page } = adm;
   await aiPage(adm);
-  await expect(page.locator(".aia-source")).toHaveText("web");
+  await expect(page.locator(".aia-status .set-src")).toHaveText("web");
   let res = await api(page, "DELETE", "/api/admin/ai/config");
   if (res.status === 401 && res.body?.error?.code === "stepup_required") {
     expect((await api(page, "POST", "/api/auth/stepup", { code: await nextTotp(adm.u.secret) })).status).toBe(200);
@@ -848,7 +848,7 @@ test("e: reset to file brings the file's configuration back; accounts outside th
   expect(res.status).toBe(200);
   await page.reload();
   await expect(page.locator("#aiadmin-list")).toBeVisible();
-  await expect(page.locator(".aia-source")).toHaveText("file");
+  await expect(page.locator(".aia-status .set-src")).toHaveText("file");
   expect(await provIds(adm)).toEqual(["fake"]);
   await expect(page.locator(".aia-reset")).toHaveCount(0);
   const v = await apiView(adm);
@@ -908,7 +908,8 @@ test("m: metrics: the AI page points to the metrics source of the cluster, which
   const ce = page.locator(".dialog-cluster-edit");
   await expect(ce.locator('.ce-tabs [role="tab"]', { hasText: "Metrics source" })).toHaveAttribute("aria-selected", "true");
   // The Prometheus of the configuration file is what the cluster uses until something is saved here.
-  await expect(ce).toContainText("Saving here replaces the deployment's metrics source");
+  await expect(ce.locator(".set-src")).toHaveText("file");
+  await expect(ce).toContainText("Prometheus-compatible (of the deployment)");
   const url = page.locator("#ms-url");
   // The form shows that source, not an empty one.
   await expect(url).toHaveValue(prom.url);

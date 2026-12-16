@@ -67,9 +67,9 @@ test("the app opens on the cluster overview; header shows the kubeconfig context
   expect(info).toMatch(new RegExp(`Cluster:\\s*${ctxName}`));
   expect(info).toMatch(/CPU:\s*(\[\s*\d+%\s*\]|n\/a)/);
   expect(info).toMatch(/MEM:\s*(\[\s*\d+%\s*\]|n\/a)/);
-  // Header: columns of at most six rows, key hints sorted by name like k9s, seven rows tall.
+  // Header: columns of at most six rows, prioritized key hints, seven rows tall.
   const hints = await page.locator(".menu-col:not(:first-child) .ml").allInnerTexts();
-  expect(hints).toEqual([...hints].sort((a, b) => a.localeCompare(b, "en")));
+  expect(hints).toEqual(["Describe", "Help", "Cycle reason", "Filter", "Next block", "Open"]);
   const heights = await page.locator(".menu-col").evaluateAll((cs) => cs.map((c) => c.querySelectorAll("li").length));
   expect(Math.max(...heights)).toBeLessThanOrEqual(6);
   expect(await page.locator(".header").evaluate((h) => h.getBoundingClientRect().height)).toBe(18 * 7);

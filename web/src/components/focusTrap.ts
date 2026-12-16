@@ -1,12 +1,14 @@
 // Shared keyboard Tab focus trap for modal dialogs, Help, StepUpDialog, and modal MenuBoxes.
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href]:not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([type="hidden"]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
 export function focusables(root: HTMLElement): HTMLElement[] {
   if (typeof root.querySelectorAll !== "function") return [];
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => {
     if (el.hasAttribute?.("hidden")) return false;
+    if (typeof el.tabIndex === "number" && el.tabIndex < 0) return false;
+    if (el.getAttribute?.("tabindex") === "-1") return false;
     if (el.offsetParent === null && typeof getComputedStyle === "function" && getComputedStyle(el).position !== "fixed") return false;
     return true;
   });

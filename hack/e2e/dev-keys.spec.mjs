@@ -217,7 +217,11 @@ test("resource lists: Pods, Containers, Deployments, Secrets, Nodes, CronJobs, R
   await expect(title(page)).toContainText(/Rollout history/);
   await loaded(page);
   await actionHints(page);
-  await expectFlash(page, "Enter", /revision/i);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".chg-detail")).toContainText(/revision/i);
+  await expect(page.locator(".chg-diff")).toBeFocused();
+  await page.keyboard.press("Escape"); // return focus from detail pane to grid
+  await rows(page).first().click(); // newest (current) revision always flashes a warning on r
   await expectFlash(page, "r", /revision|roll/i);
   await page.keyboard.press("Escape");
   await loaded(page);
@@ -253,7 +257,7 @@ test("resource lists: Pods, Containers, Deployments, Secrets, Nodes, CronJobs, R
   await loaded(page);
   const crbHints = await actionHints(page);
   expect(crbHints.map((h) => h.key)).toContain("<r>");
-  await expectNav(page, "r", /Rbac/);
+  await expectNav(page, "r", /Rules/);
 
   await expectClean(page, w);
 });
@@ -293,6 +297,10 @@ test("describe/YAML, logs/multi-logs, Helm, Bookmarks, XRay, CanI, Overview, Rig
   await expectFlash(page, "p", /Prefix (on|off)/);
   await page.keyboard.press("t");
   await expect(page.locator(".log-indicator")).toContainText("Timestamps:On");
+  // Describe toggled shared Wrap on above; Logs inherits it, so w toggles it off then back on.
+  await expect(page.locator(".log-indicator")).toContainText("Wrap:On");
+  await page.keyboard.press("w");
+  await expect(page.locator(".log-indicator")).toContainText("Wrap:Off");
   await page.keyboard.press("w");
   await expect(page.locator(".log-indicator")).toContainText("Wrap:On");
   await page.keyboard.press("Shift+L");
@@ -330,9 +338,11 @@ test("describe/YAML, logs/multi-logs, Helm, Bookmarks, XRay, CanI, Overview, Rig
   await loaded(page);
   // History (r) and rollback dialog (r)
   await page.keyboard.press("r");
-  await expect(title(page)).toContainText(/History/);
+  await expect(title(page)).toContainText(/Helm history/i);
   await loaded(page);
   await actionHints(page);
+  await expectFlash(page, "r", /already the deployed revision/i);
+  await row(page, "1").click();
   await expectModal(page, "r", /Rollback/);
   await page.keyboard.press("Escape");
   await loaded(page);
@@ -365,7 +375,7 @@ test("describe/YAML, logs/multi-logs, Helm, Bookmarks, XRay, CanI, Overview, Rig
   await command(page, `can-i ${NS}`);
   await loaded(page);
   await actionHints(page);
-  await expect(page.locator(".menu .mk-num").first()).toHaveText("<0>");
+  await expect(page.locator(".menu .mk-num").first()).toHaveText("<1>");
   await expectFlash(page, "0", /one namespace/i);
   await page.keyboard.press("1");
   await expect(page).toHaveURL(/\/ns\/default\/can-i/);
@@ -406,7 +416,7 @@ test("describe/YAML, logs/multi-logs, Helm, Bookmarks, XRay, CanI, Overview, Rig
   await command(page, "profile");
   await expect(title(page)).toContainText(/Preferences/);
   const profHints = await actionHints(page);
-  expect(profHints.map((h) => h.key)).toEqual(expect.arrayContaining(["<Tab>", "<esc>", "<?>"]));
+  expect(profHints.map((h) => h.key)).toEqual(expect.arrayContaining(["<tab>", "<esc>", "<?>"]));
   await page.keyboard.press("Tab"); // steps to pane 1 (#profile-timezone Select)
   await expect(page.locator("#profile-timezone")).toBeFocused();
   await page.keyboard.press("Escape"); // leaves Select to #profile-content

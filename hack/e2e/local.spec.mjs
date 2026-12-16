@@ -999,11 +999,13 @@ test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab move
   await page.locator("#aia-in-enabled").click();
   await expect(page.locator("#aia-in-enabled")).toHaveText("[x] on");
   await expect(page.locator("#aia-row-enabled")).toHaveClass(/set-dirty/);
-  await expect(page.locator(".aia-add-provider")).toBeVisible();
+  await expect(page.locator("[data-ai-save-to-enable]")).toBeVisible();
+  await expect(page.locator(".aia-add-provider")).toHaveCount(0);
   await saveSettings();
   await restartGone();
   await expect(page.locator(".flash").first()).toContainText("settings saved: k9w restarted");
   await expect(page.locator(".aia-enabled")).toHaveText("on");
+  await expect(page.locator(".aia-add-provider")).toBeVisible();
   await expect(page.locator(".aia-add-provider")).toBeEnabled();
   expect((await api(page, "GET", "api/me")).body.ai?.enabled).toBe(true);
   expect((await api(page, "GET", "api/admin/ai")).body.enabled).toBe(true);
@@ -3082,7 +3084,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(chan.locator(".al-ch-name")).toHaveValue("E2E group");
     await expect(chan.locator('[aria-label="Telegram chat ID"]')).toHaveValue(fakeChatId);
     await expect(chan).toContainText(`linked to ${fakeChatId}`);
-    await expect(chan).toContainText("web");
+    await expect(chan).toContainText("console");
     await expect(chan.locator(".al-token-masked")).toBeVisible();
     await expect(chan.locator('[data-act="token-replace"]')).toBeVisible();
     await expect(chan.locator(".al-token-in")).toHaveCount(0);
@@ -3181,7 +3183,9 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
   } finally {
     await page.unroute(`**/api/admin/clusters/${al2}/alerts/token/test`).catch(() => {});
     await page.setViewportSize({ width: 1400, height: 820 }).catch(() => {});
-    while ((await page.locator("[data-modal]").count().catch(() => 0)) > 0) {
+    for (let i = 0; i < 6 && (await page.locator("[data-modal]").count().catch(() => 0)) > 0; i++) {
+      const discard = page.getByRole("button", { name: /<d> Discard|<Discard>/ }).first();
+      if (await discard.isVisible().catch(() => false)) await discard.click().catch(() => {});
       await page.keyboard.press("Escape").catch(() => {});
       await page.waitForTimeout(100);
     }

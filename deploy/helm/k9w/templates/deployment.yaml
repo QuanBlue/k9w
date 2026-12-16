@@ -194,6 +194,11 @@ spec:
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}
+      {{- with .Values.hostAliases }}
+      # Extra /etc/hosts entries, e.g. for a remote cluster, metrics source, S3 or chat server without DNS.
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml $psc | nindent 8 }}
       containers:

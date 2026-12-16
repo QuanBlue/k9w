@@ -87,6 +87,7 @@ good port-forward "${url[@]}" --set features.portForward=true
 good port-forward-origin "${url[@]}" --set features.portForward=true --set portForwardOrigin=https://pf.example.com
 good port-forward-origin-pre "${url[@]}" --set portForwardOrigin=https://pf.example.com
 grep -A1 'name: K9W_PORT_FORWARD_ORIGIN$' "$out/port-forward-origin-pre.yaml" | grep -q 'value: "https://pf.example.com"' || { echo "FAIL  port-forward-origin-pre: K9W_PORT_FORWARD_ORIGIN missing"; fail=1; }
+good host-aliases "${url[@]}" --set "hostAliases[0].ip=10.0.6.54" --set "hostAliases[0].hostnames={vm.internal,s3.internal}"
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good stream-limits "${url[@]}" --set execMaxLifetime=30m --set maxShellsPerUser=2 --set streamRecheckInterval=15s
 good state-timeouts "${url[@]}" --set state.readTimeout=1m15s --set state.unreadableAfter=3m
@@ -96,6 +97,7 @@ if grep -Eq 'name: K9W_STATE_(READ_TIMEOUT|UNREADABLE_AFTER)$' "$out/defaults.ya
 fi
 grep -A1 'name: K9W_STATE_READ_TIMEOUT$' "$out/state-timeouts.yaml" | grep -q 'value: "1m15s"' || { echo "FAIL  state-timeouts: wrong read timeout"; fail=1; }
 grep -A1 'name: K9W_STATE_UNREADABLE_AFTER$' "$out/state-timeouts.yaml" | grep -q 'value: "3m"' || { echo "FAIL  state-timeouts: wrong failure window"; fail=1; }
+bad host-aliases-no-name "hostnames" "${url[@]}" --set "hostAliases[0].ip=10.0.6.54"
 bad state-read-text "readTimeout" "${url[@]}" --set state.readTimeout=slow
 bad state-after-text "unreadableAfter" "${url[@]}" --set state.unreadableAfter=2min
 bad state-read-short "state.readTimeout" "${url[@]}" --set state.readTimeout=4999ms

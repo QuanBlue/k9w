@@ -864,6 +864,19 @@
     "podAnnotations": {"type": "object"},
     "podLabels": {"type": "object"},
     "priorityClassName": {"type": "string"},
+    "hostAliases": {
+      "description": "Extra /etc/hosts entries in the k9w pod (pod spec hostAliases).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ip", "hostnames"],
+        "properties": {
+          "ip": {"type": "string", "minLength": 1},
+          "hostnames": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+        },
+        "additionalProperties": false
+      }
+    },
     "nodeSelector": {"type": "object"},
     "tolerations": {"type": "array"},
     "affinity": {"type": "object"},

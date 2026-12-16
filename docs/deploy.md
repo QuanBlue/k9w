@@ -22,7 +22,7 @@ render it with `helm template`.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.14.0`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.15.0`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
@@ -294,6 +294,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `podSecurityContext` | non-root UID/GID 65532, seccomp `RuntimeDefault` | `runAsNonRoot: false` is refused |
 | `securityContext` | no privilege escalation, read-only root, drop `ALL` | Weakening any of these is refused by the schema, and so is `runAsUser: 0` |
 | `podAnnotations`, `podLabels`, `priorityClassName`, `nodeSelector`, `tolerations`, `affinity` | empty | |
+| `hostAliases` | `[]` | Extra `/etc/hosts` entries in the k9w pod (`[{ip, hostnames: [...]}]`), for a remote cluster, metrics source, S3 or chat API reached by a name without DNS |
 
 `values.schema.json`
 rejects unknown keys, an empty or non-https `externalURL`, unknown feature flags,

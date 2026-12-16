@@ -383,6 +383,12 @@ backup:
 podAnnotations: {}
 podLabels: {}
 priorityClassName: ""
+# Extra /etc/hosts entries in the k9w pod, for names without DNS (a remote cluster's API
+# server, a metrics source, S3, a Telegram or Mattermost-compatible API behind a private name):
+# hostAliases:
+#   - ip: "10.0.6.54"
+#     hostnames: ["vm.internal", "s3.internal"]
+hostAliases: []
 nodeSelector: {}
 tolerations: []
 affinity: {}

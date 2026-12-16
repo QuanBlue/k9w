@@ -28,6 +28,8 @@ func (c *Client) Can(ctx context.Context, a Access) (bool, error) {
 	if c.readOnly {
 		return false, ErrReadOnly
 	}
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	attrs := map[string]string{"verb": a.Verb, "resource": a.Resource}
 	for k, v := range map[string]string{"group": a.Group, "version": a.Version, "subresource": a.Subresource, "namespace": a.Namespace, "name": a.Name} {
 		if v != "" {

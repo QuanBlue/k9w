@@ -188,19 +188,21 @@ func TestServeHTTPRefusals(t *testing.T) {
 
 func TestStreamErrFrame(t *testing.T) {
 	for _, tc := range []struct {
-		err  error
-		code int
-		msg  string
+		err    error
+		code   int
+		reason string
+		msg    string
 	}{
-		{&kube.StatusError{Code: 404, Message: "gone"}, 404, "gone"},
-		{kube.ErrNoImpersonation, 403, "not allowed for this user"},
-		{errors.New("dial tcp: refused"), 502, "cannot reach the Kubernetes API server"},
+		{&kube.StatusError{Code: 404, Message: "gone"}, 404, "", "gone"},
+		{kube.ErrNoImpersonation, 403, "", "not allowed for this user"},
+		{context.DeadlineExceeded, http.StatusGatewayTimeout, ReasonAPIServerTimeout, "the Kubernetes API server did not answer in time"},
+		{errors.New("dial tcp: refused"), http.StatusServiceUnavailable, ReasonAPIServerUnavailable, "cannot reach the Kubernetes API server"},
 	} {
 		var f frame
 		if err := json.Unmarshal(streamErrFrame("s", tc.err), &f); err != nil {
 			t.Fatal(err)
 		}
-		if f.ID != "s" || f.T != "err" || f.Code != tc.code || f.Message != tc.msg {
+		if f.ID != "s" || f.T != "err" || f.Code != tc.code || f.Reason != tc.reason || f.Message != tc.msg {
 			t.Errorf("%v: %+v", tc.err, f)
 		}
 	}

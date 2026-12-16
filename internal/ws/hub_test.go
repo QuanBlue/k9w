@@ -500,11 +500,11 @@ func TestHubRetriesThenFails(t *testing.T) {
 	s, r := newSub(t, "1")
 	_ = h.Subscribe(kube.DevIdentity(), pods, "default", s)
 	f := r.next(t)
-	if f.T != "stale" {
-		t.Fatalf("got %+v, want stale first", f)
+	if f.T != "stale" || f.Code != http.StatusServiceUnavailable || f.Reason != ReasonAPIServerUnavailable {
+		t.Fatalf("got %+v, want stale 503 apiserver_unavailable first", f)
 	}
 	f = r.next(t)
-	if f.T != "err" || f.Code != http.StatusBadGateway {
+	if f.T != "err" || f.Code != http.StatusServiceUnavailable || f.Reason != ReasonAPIServerUnavailable {
 		t.Fatalf("got %+v", f)
 	}
 	if src.listCount() != 3 { // first try + MaxRetries

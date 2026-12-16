@@ -125,6 +125,8 @@ const maxHealthBody = 16 << 10
 // answers 500 with the list of checks, so a non-2xx status is not an error;
 // only a transport failure is.
 func (c *Client) HealthText(ctx context.Context, path string) (int, string, error) {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	u := c.base.JoinPath(path)
 	u.RawQuery = "verbose"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)

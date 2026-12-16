@@ -560,7 +560,7 @@ func TestRightSizingCover5(t *testing.T) {
 			t.Fatalf("rows not sorted: %s > %s", rep2.Rows[0].Name, rep2.Rows[1].Name)
 		}
 
-		// Non-status error from EachObject (malformed JSON) -> 502.
+		// Non-status error from EachObject (malformed JSON) -> 503 apiserver_unavailable.
 		badJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{not-json`)
@@ -569,7 +569,7 @@ func TestRightSizingCover5(t *testing.T) {
 		eErr := newEnvWith(t, badJSONSrv.URL, false, &writeAuth{stepUp: true, id: &id}, func(o *Options) {
 			o.RightSizing = rsEngine()
 		}, "--rightsizing")
-		if w := eErr.do("GET", "/api/rightsizing", "", false); w.Code != http.StatusBadGateway {
+		if w := eErr.do("GET", "/api/rightsizing", "", false); w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("non-status err: %d %s", w.Code, w.Body)
 		}
 	})

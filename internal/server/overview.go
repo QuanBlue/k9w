@@ -71,7 +71,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, id kube.
 	out := *rep
 	if rep.Cluster != nil {
 		cl := *rep.Cluster
-		if v, err := requestScope(r).factory.ServerVersion(r.Context()); err == nil {
+		if v := requestScope(r).factory.ServerVersionFast(r.Context()); v != "" {
 			cl.Version = v
 		}
 		if d := <-health; d != nil {

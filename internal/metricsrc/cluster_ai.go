@@ -47,18 +47,7 @@ func validModelRef(m string) bool {
 	return ok && prov != "" && mid != ""
 }
 
-// ClusterAIWithError returns the stored AI policy for cluster. Only a missing
-// record (or no store configured) defaults to AIModeAll; any store read error,
-// empty/corrupt record, unknown mode or invalid model list fails closed with
-// AIModeOff and a non-nil error.
-func (s *Sources) ClusterAIWithError(ctx context.Context, cluster string) (ClusterAIPolicy, error) {
-	if s == nil || s.o.Backend == nil {
-		return ClusterAIPolicy{Mode: AIModeAll}, nil
-	}
-	if cluster == "" {
-		cluster = clusters.DefaultID
-	}
-	data, err := s.entries(ctx)
+func (s *Sources) clusterAIFrom(cluster string, data map[string][]byte, err error) (ClusterAIPolicy, error) {
 	if err != nil {
 		s.o.Log.Warn("metrics sources: cannot read cluster AI policy; refusing assistant", "cluster", cluster, "err", err)
 		return ClusterAIPolicy{Mode: AIModeOff}, err
@@ -96,11 +85,33 @@ func (s *Sources) ClusterAIWithError(ctx context.Context, cluster string) (Clust
 	return p, nil
 }
 
-// ClusterAI returns the stored AI policy for cluster, defaulting to AIModeAll
-// only when no record exists. Any read error or corrupt/unknown record fails
-// closed with AIModeOff.
+// ClusterAIWithError returns the stored AI policy for cluster. Only a missing
+// record (or no store configured) defaults to AIModeAll; any store read error,
+// empty/corrupt record, unknown mode or invalid model list fails closed with
+// AIModeOff and a non-nil error.
+func (s *Sources) ClusterAIWithError(ctx context.Context, cluster string) (ClusterAIPolicy, error) {
+	if s == nil || s.o.Backend == nil {
+		return ClusterAIPolicy{Mode: AIModeAll}, nil
+	}
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	data, err := s.entries(ctx)
+	return s.clusterAIFrom(cluster, data, err)
+}
+
+// ClusterAI returns the stored AI policy for cluster without blocking hot paths
+// (such as /api/me) on store I/O, defaulting to AIModeAll only when no record
+// exists. Any read error or corrupt/unknown record fails closed with AIModeOff.
 func (s *Sources) ClusterAI(cluster string) ClusterAIPolicy {
-	p, _ := s.ClusterAIWithError(context.Background(), cluster)
+	if s == nil || s.o.Backend == nil {
+		return ClusterAIPolicy{Mode: AIModeAll}
+	}
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	data, err := s.entriesHot()
+	p, _ := s.clusterAIFrom(cluster, data, err)
 	return p
 }
 

@@ -199,6 +199,9 @@ type Options struct {
 	History *history.Recorder
 	// Pulses holds the in-memory health count and cluster usage history for :pulses.
 	Pulses *pulses.Store
+	// APITimeout bounds each API handler request to the Kubernetes API server.
+	// Zero uses DefaultAPITimeout (20 s).
+	APITimeout time.Duration
 }
 
 // Server holds the HTTP handler and its dependencies.
@@ -258,6 +261,9 @@ type Server struct {
 	readyOK   bool
 	readyTTL  time.Duration
 	readyFunc func(context.Context) error
+	readyCall *readyCall
+
+	apiTimeoutDur time.Duration
 
 	ws      *ws.Handler
 	handler http.Handler
@@ -276,12 +282,21 @@ type Server struct {
 
 // API request limits.
 const (
-	apiTimeout   = 30 * time.Second
-	maxBodyBytes = 1 << 20
+	// DefaultAPITimeout bounds a single API request to the Kubernetes API server.
+	DefaultAPITimeout = 20 * time.Second
+	apiTimeout        = DefaultAPITimeout
+	maxBodyBytes      = 1 << 20
 	// ShutdownTimeout is how long a shutdown waits: long enough for a write
 	// already sent to the API server to be answered and audited.
 	ShutdownTimeout = apiTimeout + 5*time.Second
 )
+
+func (s *Server) apiTimeout() time.Duration {
+	if s.apiTimeoutDur > 0 {
+		return s.apiTimeoutDur
+	}
+	return DefaultAPITimeout
+}
 
 // New builds the server. It refuses configurations that would serve
 // cluster data without dev mode or real authentication.
@@ -356,6 +371,7 @@ func New(o Options) (*Server, error) {
 		hosts:                allowedHosts(o.Config),
 		csp:                  contentSecurityPolicy(o.Config),
 		readyTTL:             5 * time.Second,
+		apiTimeoutDur:        o.APITimeout,
 		history:              o.History,
 		historyNotes:         make(chan struct{}, maxHistoryNotes),
 	}

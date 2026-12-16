@@ -125,6 +125,8 @@ func decodeTable(dec *json.Decoder, gvr GVR) (*Table, error) {
 // ListTable fetches one page of gvr in ns ("" = all namespaces) as a Table.
 // cont is the continue token of the previous page, "" for the first.
 func (c *Client) ListTable(ctx context.Context, gvr GVR, ns string, sel Selectors, cont string) (*Table, error) {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	q := tableQuery(gvr)
 	sel.apply(q)
 	q.Set("limit", strconv.Itoa(pageSize(gvr)))
@@ -181,7 +183,7 @@ func (c *Client) WatchTable(ctx context.Context, gvr GVR, ns string, sel Selecto
 	q.Set("resourceVersion", rv)
 	// Let the server end the watch now and then, like client-go does.
 	q.Set("timeoutSeconds", strconv.Itoa(300+rand.IntN(300)))
-	resp, err := c.get(ctx, gvr.path(ns), q, acceptTable)
+	resp, err := c.getStream(ctx, gvr.path(ns), q, acceptTable)
 	if err != nil {
 		return nil, err
 	}

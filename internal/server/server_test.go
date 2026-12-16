@@ -213,7 +213,7 @@ func TestKubeErrorPassThrough(t *testing.T) {
 	api.Close()
 	s = newTestServer(t, nil, api.URL)
 	w = do(s, "GET", "/api/namespaces", "127.0.0.1:8080")
-	if w.Code != http.StatusBadGateway || errorCode(t, w) != "upstream_error" {
+	if w.Code != http.StatusServiceUnavailable || errorCode(t, w) != "apiserver_unavailable" {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if w := do(s, "GET", "/readyz", "x"); w.Code != http.StatusServiceUnavailable {

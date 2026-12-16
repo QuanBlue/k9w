@@ -75,7 +75,7 @@ func (s *Server) authed(h apiHandler) http.Handler {
 			writeAuthError(w, err)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), s.apiTimeout())
 		defer cancel()
 		h(w, r.WithContext(ctx), id)
 	})

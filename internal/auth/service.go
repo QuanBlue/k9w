@@ -443,10 +443,19 @@ func (s *Service) ClientIP(r *http.Request) netip.Addr { return ClientIP(r, s.pr
 
 // --- user cache -----------------------------------------------------------
 
+const userCacheReadTimeout = 5 * time.Second
+
 type userCache struct {
-	mu  sync.Mutex
-	ttl time.Duration
-	m   map[string]cacheEntry
+	mu       sync.Mutex
+	ttl      time.Duration
+	m        map[string]cacheEntry
+	inflight map[string]*userFetch
+}
+
+type userFetch struct {
+	done chan struct{}
+	u    store.User
+	err  error
 }
 
 type cacheEntry struct {
@@ -456,34 +465,60 @@ type cacheEntry struct {
 }
 
 // cachedUser returns the user record, reusing a read younger than the TTL.
-// Names only reach the cache from authenticated cookies, so it holds at most
-// one entry per account; old entries are still pruned.
+// Concurrent misses for the same user share one bounded store read without
+// holding a lock across I/O. Store failures fail closed once TTL expires.
 func (s *Service) cachedUser(ctx context.Context, name string, now time.Time) (store.User, error) {
 	c := s.cache
 	c.mu.Lock()
 	e, ok := c.m[name]
-	c.mu.Unlock()
 	if ok && now.Sub(e.at) < c.ttl && !now.Before(e.at) {
+		c.mu.Unlock()
 		if !e.found {
 			return store.User{}, store.ErrNotFound
 		}
 		return e.u.Clone(), nil
 	}
-	u, err := s.users.Get(ctx, name)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return store.User{}, err
+	if c.inflight == nil {
+		c.inflight = map[string]*userFetch{}
 	}
-	c.mu.Lock()
-	if len(c.m) >= 1024 {
-		for k, v := range c.m {
-			if now.Sub(v.at) >= c.ttl {
-				delete(c.m, k)
+	f := c.inflight[name]
+	if f == nil {
+		f = &userFetch{done: make(chan struct{})}
+		c.inflight[name] = f
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), userCacheReadTimeout)
+			defer cancel()
+			u, err := s.users.Get(rctx, name)
+			f.u, f.err = u, err
+			c.mu.Lock()
+			if c.inflight[name] == f {
+				delete(c.inflight, name)
 			}
-		}
+			if err == nil || errors.Is(err, store.ErrNotFound) {
+				if len(c.m) >= 1024 {
+					for k, v := range c.m {
+						if now.Sub(v.at) >= c.ttl {
+							delete(c.m, k)
+						}
+					}
+				}
+				c.m[name] = cacheEntry{u: u.Clone(), found: err == nil, at: now}
+			}
+			c.mu.Unlock()
+			close(f.done)
+		}()
 	}
-	c.m[name] = cacheEntry{u: u.Clone(), found: err == nil, at: now}
 	c.mu.Unlock()
-	return u, err
+
+	select {
+	case <-f.done:
+		if f.err != nil {
+			return store.User{}, f.err
+		}
+		return f.u.Clone(), nil
+	case <-ctx.Done():
+		return store.User{}, ctx.Err()
+	}
 }
 
 func (s *Service) invalidate(name string) {
@@ -784,12 +819,14 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		sess, err := s.authenticate(r)
-		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, &ctxResult{sess: sess, err: err}))
 		if !mayCarryCookie(r.URL.Path) {
+			// Static assets, SPA routes, and health probes never touch the
+			// session store or carry Set-Cookie.
 			next.ServeHTTP(w, r)
 			return
 		}
+		sess, err := s.authenticate(r)
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, &ctxResult{sess: sess, err: err}))
 		// Handlers set this too; it also covers redirects and error pages.
 		w.Header().Set("Cache-Control", "no-store")
 		now := s.now()

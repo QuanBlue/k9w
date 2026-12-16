@@ -29,6 +29,8 @@ func (f *Factory) OwnClient() (*Client, error) {
 // object, decoding one at a time. It returns the list's resourceVersion and the
 // token of the next page ("" at the end).
 func (c *Client) ObjectPage(ctx context.Context, gvr GVR, limit int, cont string, each func(Object)) (rv, next string, err error) {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	q := url.Values{"limit": {strconv.Itoa(limit)}}
 	if cont != "" {
 		q.Set("continue", cont)
@@ -96,7 +98,7 @@ type ObjectWatcher struct {
 func (c *Client) WatchObjects(ctx context.Context, gvr GVR, rv string) (*ObjectWatcher, error) {
 	q := url.Values{"watch": {"1"}, "resourceVersion": {rv}, "allowWatchBookmarks": {"true"},
 		"timeoutSeconds": {strconv.Itoa(300 + rand.IntN(300))}}
-	resp, err := c.get(ctx, gvr.path(""), q, "application/json")
+	resp, err := c.getStream(ctx, gvr.path(""), q, "application/json")
 	if err != nil {
 		return nil, err
 	}

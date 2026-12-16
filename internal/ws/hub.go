@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -25,6 +26,12 @@ type Source interface {
 // resource is namespaced. found is false for resources discovery lacks.
 type Scoper interface {
 	Scope(ctx context.Context, gvr kube.GVR) (namespaced, found bool, err error)
+}
+
+// CachedScoper is implemented by sources that can report discovery scope from
+// an in-memory cache without blocking on network I/O.
+type CachedScoper interface {
+	ScopeCached(gvr kube.GVR) (namespaced, found, cached bool)
 }
 
 // Stream is an open watch.
@@ -111,6 +118,10 @@ func (s clientSource) Scope(ctx context.Context, gvr kube.GVR) (bool, bool, erro
 	return s.c.Scope(ctx, gvr)
 }
 
+func (s clientSource) ScopeCached(gvr kube.GVR) (bool, bool, bool) {
+	return s.c.ScopeCached(gvr)
+}
+
 func (s clientSource) Logs(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error) {
 	return s.c.Logs(ctx, ns, pod, o)
 }
@@ -179,8 +190,8 @@ type HubOptions struct {
 	Linger      time.Duration // keep a watch this long after the last subscriber leaves (30 s)
 	Tick        time.Duration // coalescing interval (200 ms)
 	RetryBase   time.Duration // first retry delay after a failure (1 s)
-	MaxRetries  int           // consecutive list failures before giving up (5)
-	ListTimeout time.Duration // per page (60 s)
+	MaxRetries  int           // >0: consecutive initial list failures before giving up; 0: keep retrying with backoff
+	ListTimeout time.Duration // per page (20 s)
 	SlowList    time.Duration // a first page later than this is reported as stale (10 s)
 	Logger      *slog.Logger
 
@@ -221,14 +232,11 @@ func (o *HubOptions) defaults() {
 	if o.RetryBase == 0 {
 		o.RetryBase = time.Second
 	}
-	if o.MaxRetries == 0 {
-		o.MaxRetries = 5
-	}
 	if o.SlowList == 0 {
 		o.SlowList = 10 * time.Second
 	}
 	if o.ListTimeout == 0 {
-		o.ListTimeout = 60 * time.Second
+		o.ListTimeout = kube.DefaultReadTimeout
 	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
@@ -374,9 +382,16 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 		return err
 	}
 	// A cluster-scoped resource asked for under a namespace shares the
-	// cluster-wide watch instead of opening one per namespace.
-	if ns != "" && !namespacedOrUnknown(src, gvr) {
-		ns = ""
+	// cluster-wide watch instead of opening one per namespace. Never block the
+	// WebSocket read loop on network discovery: use cached scope when available.
+	if ns != "" {
+		if cs, ok := src.(CachedScoper); ok {
+			if namespaced, found, cached := cs.ScopeCached(gvr); cached && found && !namespaced {
+				ns = ""
+			}
+		} else if !namespacedOrUnknown(src, gvr) {
+			ns = ""
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -730,7 +745,7 @@ func (w *watch) run(ctx context.Context) {
 		case <-slow.C:
 			w.mu.Lock()
 			if w.cols == nil && w.stale == nil {
-				w.setStaleLocked(staleBody(http.StatusGatewayTimeout, "the Kubernetes API server has not answered yet"))
+				w.setStaleLocked(staleReasonBody(http.StatusGatewayTimeout, ReasonAPIServerTimeout, "the Kubernetes API server has not answered yet"))
 			}
 			w.mu.Unlock()
 		case r := <-polls:
@@ -769,10 +784,10 @@ func (w *watch) run(ctx context.Context) {
 	}
 }
 
-// setStaleLocked tells the subscribers, once per outage, that no fresh data
-// comes. The next snapshot (a cols frame) ends it.
+// setStaleLocked tells the subscribers, once per outage state, that no fresh
+// data comes. The next snapshot (a cols frame) ends it.
 func (w *watch) setStaleLocked(body []byte) {
-	if w.stale == nil {
+	if !bytes.Equal(w.stale, body) {
 		w.broadcast(body)
 	}
 	w.stale = body
@@ -1084,17 +1099,17 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 		}
 		if err != nil {
 			failures++
-			if !retryable(err) || (!listed && failures > w.hub.opt.MaxRetries) {
+			if !retryable(err) || (!listed && w.hub.opt.MaxRetries > 0 && failures > w.hub.opt.MaxRetries) {
 				log.Debug("list failed", "err", err)
 				send(msg{fail: failBody(err)})
 				return
 			}
 			log.Debug("list failed, retrying", "err", err, "attempt", failures)
-			if failures == 1 && !send(msg{stale: staleFrom(err)}) {
+			if !send(msg{stale: staleFrom(err)}) {
 				return
 			}
 			delay := retryDelay(w.hub.opt.RetryBase, failures, err)
-			if listed {
+			if listed || w.hub.opt.MaxRetries <= 0 {
 				delay = capDelay(delay, err)
 			}
 			if !sleep(ctx, delay) {
@@ -1261,17 +1276,37 @@ func capDelay(d time.Duration, err error) time.Duration {
 }
 
 func staleFrom(err error) []byte {
+	if kube.IsTimeout(err) {
+		msg := "the Kubernetes API server did not answer in time"
+		if se, ok := kube.AsStatus(err); ok && se.Message != "" {
+			msg = se.Message
+		}
+		return staleReasonBody(http.StatusGatewayTimeout, ReasonAPIServerTimeout, msg)
+	}
 	if se, ok := kube.AsStatus(err); ok {
+		if se.Code == http.StatusServiceUnavailable {
+			return staleReasonBody(http.StatusServiceUnavailable, ReasonAPIServerUnavailable, se.Message)
+		}
 		return staleBody(se.Code, se.Message)
 	}
-	return staleBody(http.StatusBadGateway, "cannot reach the Kubernetes API server")
+	return staleReasonBody(http.StatusServiceUnavailable, ReasonAPIServerUnavailable, "cannot reach the Kubernetes API server")
 }
 
 func failBody(err error) []byte {
+	if kube.IsTimeout(err) {
+		msg := "the Kubernetes API server did not answer in time"
+		if se, ok := kube.AsStatus(err); ok && se.Message != "" {
+			msg = se.Message
+		}
+		return errReasonBody(http.StatusGatewayTimeout, ReasonAPIServerTimeout, msg)
+	}
 	if se, ok := kube.AsStatus(err); ok {
+		if se.Code == http.StatusServiceUnavailable {
+			return errReasonBody(http.StatusServiceUnavailable, ReasonAPIServerUnavailable, se.Message)
+		}
 		return errBody(se.Code, se.Message)
 	}
-	return errBody(http.StatusBadGateway, "cannot reach the Kubernetes API server")
+	return errReasonBody(http.StatusServiceUnavailable, ReasonAPIServerUnavailable, "cannot reach the Kubernetes API server")
 }
 
 func backoff(base time.Duration, n int) time.Duration {

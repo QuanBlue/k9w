@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,6 +20,39 @@ import (
 
 	"k8s.io/client-go/rest"
 )
+
+// DefaultReadTimeout bounds a single non-streaming API server request when the
+// caller's context carries no deadline. It is a var so tests can shorten it.
+var DefaultReadTimeout = 20 * time.Second
+
+func withDefaultTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		return ctx, func() {}
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+// IsTimeout reports whether err indicates an API server request timed out
+// (context deadline exceeded, net timeout, or HTTP 504 status from upstream).
+func IsTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	if se, ok := AsStatus(err); ok && se.Code == http.StatusGatewayTimeout {
+		return true
+	}
+	return false
+}
 
 // jsonMarshal is json.Marshal. The values k9w encodes for a request always
 // encode; tests replace it to reach what happens when one does not.
@@ -35,10 +69,11 @@ type Client struct {
 	readOnly bool
 
 	// Discovery is cached per client, and clients are per identity.
-	discMu  sync.Mutex
-	disc    []APIResource
-	discAt  time.Time
-	discTTL time.Duration
+	discMu   sync.Mutex
+	disc     []APIResource
+	discAt   time.Time
+	discTTL  time.Duration
+	discCall *discCall
 
 	// reqs keeps the latency and outcome of the recent requests, for the
 	// cluster diagnostic (diag.go).
@@ -254,7 +289,69 @@ func statusFromBody(resp *http.Response) error {
 	return e
 }
 
+type cancelReadCloser struct {
+	io.ReadCloser
+	once   sync.Once
+	cancel context.CancelFunc
+}
+
+func (r *cancelReadCloser) Close() error {
+	err := r.ReadCloser.Close()
+	r.once.Do(r.cancel)
+	return err
+}
+
+// getStream issues a streaming GET (watch or logs) whose response headers must
+// arrive within DefaultReadTimeout when ctx carries no deadline, without
+// cancelling the open body once headers are received.
+func (c *Client) getStream(ctx context.Context, path []string, q url.Values, accept string) (*http.Response, error) {
+	if ctx == nil {
+		return c.get(ctx, path, q, accept)
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return c.get(ctx, path, q, accept)
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	var (
+		mu       sync.Mutex
+		gotHdrs  bool
+		timedOut bool
+	)
+	timer := time.AfterFunc(DefaultReadTimeout, func() {
+		mu.Lock()
+		if gotHdrs {
+			mu.Unlock()
+			return
+		}
+		timedOut = true
+		mu.Unlock()
+		cancel()
+	})
+	resp, err := c.get(sctx, path, q, accept)
+	mu.Lock()
+	gotHdrs = true
+	wasTimeout := timedOut
+	mu.Unlock()
+	timer.Stop()
+	if err != nil {
+		cancel()
+		if wasTimeout && ctx.Err() == nil {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, err
+	}
+	if wasTimeout {
+		_ = resp.Body.Close()
+		cancel()
+		return nil, context.DeadlineExceeded
+	}
+	resp.Body = &cancelReadCloser{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
 func getJSON(ctx context.Context, c *Client, path []string, q url.Values, accept string, v any) error {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	resp, err := c.get(ctx, path, q, accept)
 	if err != nil {
 		return err
@@ -272,6 +369,8 @@ func getJSON(ctx context.Context, c *Client, path []string, q url.Values, accept
 // at once buffers all of it: for the metrics of 20,000 pods that was tens of
 // MiB per poll and per user, most of the memory peak of the benchmark.
 func getItems(ctx context.Context, c *Client, path []string, q url.Values, accept string, each func(*json.Decoder) error) error {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	resp, err := c.get(ctx, path, q, accept)
 	if err != nil {
 		return err
@@ -334,6 +433,8 @@ func expectDelim(dec *json.Decoder, want json.Delim) error {
 
 // Ready checks that the API server answers its readiness endpoint.
 func (c *Client) Ready(ctx context.Context) error {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	resp, err := c.get(ctx, []string{"readyz"}, nil, "text/plain")
 	if err != nil {
 		return err
@@ -347,6 +448,8 @@ func (c *Client) Ready(ctx context.Context) error {
 // a one-item metadata list, its error (a *StatusError, 403 when refused) when
 // not. The authorization is the API server's own, not a guess.
 func (c *Client) CanList(ctx context.Context, gvr GVR, ns string) error {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	resp, err := c.get(ctx, gvr.path(ns), url.Values{"limit": {"1"}}, acceptMetaList)
 	if err != nil {
 		return err

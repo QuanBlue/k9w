@@ -32,6 +32,8 @@ func unknownOutcome(err error) error { return fmt.Errorf("%w: %w", ErrOutcomeUnk
 func (c *Client) send(ctx context.Context, method string, path []string, q url.Values, contentType string, body []byte) (*http.Response, error) {
 	u := c.base.JoinPath(path...)
 	u.RawQuery = q.Encode()
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)

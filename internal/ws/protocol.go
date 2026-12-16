@@ -436,13 +436,26 @@ func errBody(code int, message string) []byte {
 // staleBody says that the table is not being updated: the watch goes on trying,
 // and a fresh snapshot ends it.
 func staleBody(code int, message string) []byte {
+	return staleReasonBody(code, "", message)
+}
+
+// staleReasonBody is a stale body with a machine-readable reason code (such as
+// ReasonAPIServerTimeout or ReasonAPIServerUnavailable).
+func staleReasonBody(code int, reason, message string) []byte {
 	b, _ := json.Marshal(struct {
 		T       string `json:"t"`
 		Code    int    `json:"code"`
+		Reason  string `json:"reason,omitempty"`
 		Message string `json:"message"`
-	}{"stale", code, message})
+	}{"stale", code, reason, message})
 	return b
 }
+
+// API server error reasons shared across stale and err frames (ADR 0028).
+const (
+	ReasonAPIServerTimeout     = "apiserver_timeout"
+	ReasonAPIServerUnavailable = "apiserver_unavailable"
+)
 
 // errFrame is a complete err frame for id.
 func errFrame(id string, code int, message string) []byte {

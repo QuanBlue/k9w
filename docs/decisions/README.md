@@ -33,3 +33,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0025](0025-account-security-notices.md) | Account security notices in private Telegram chat | Accepted |
 | [0026](0026-mattermost-channel.md) | Mattermost-compatible chat channel for alerts and the assistant | Accepted |
 | [0027](0027-debug-containers.md) | Debug containers: ephemeral, copy pod, node | Accepted |
+| [0028](0028-apiserver-isolation-and-error-contract.md) | API server fault isolation and timeout/unavailability error contract | Accepted |

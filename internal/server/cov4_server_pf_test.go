@@ -113,7 +113,7 @@ func TestC4Srv_StartPortForwardFailures(t *testing.T) {
 		// New refuses this combination; a server that got here anyway fails closed.
 		e.s.pfShared = true
 		w := e.do("POST", "/api/portforward", webPod, true)
-		if w.Code != 502 || len(listForwards(e.s)) != 0 {
+		if w.Code != http.StatusServiceUnavailable || len(listForwards(e.s)) != 0 {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
 	})

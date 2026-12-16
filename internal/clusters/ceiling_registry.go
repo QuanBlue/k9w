@@ -191,25 +191,69 @@ func sameMode(a, b *sharedState) bool {
 	return true
 }
 
+type ceilCall struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int // guarded by e.ceilMu
+	st      *sharedState
+}
+
 // recheck reads the mode and ceiling of a stored cluster again and installs
-// them. One reading at a time per cluster.
+// them. One reading at a time per cluster without holding ceilMu over I/O.
 func (r *Registry) recheck(ctx context.Context, e *entry) *sharedState {
 	if e == nil || e.primary {
 		return nil
 	}
 	e.ceilMu.Lock()
-	defer e.ceilMu.Unlock()
-	read, err := r.readMode(ctx, e.stored.Creds)
-	if err != nil {
-		r.opt.Logger.Warn("clusters: cannot read the kubeconfig's rights", "cluster", e.id, "reason", ceilingErrorText(err))
-		why := ceilingErrorText(err)
-		e.modeErr.Store(&why)
+	call := e.ceilCall
+	if call == nil {
+		parent := e.life
+		if parent == nil {
+			parent = context.Background()
+		}
+		rctx, cancel := context.WithTimeout(parent, ceilingTimeout)
+		call = &ceilCall{done: make(chan struct{}), cancel: cancel, waiters: 1}
+		e.ceilCall = call
+		creds := e.stored.Creds
+		go func() {
+			defer cancel()
+			read, err := r.readMode(rctx, creds)
+			e.ceilMu.Lock()
+			if err != nil {
+				r.opt.Logger.Warn("clusters: cannot read the kubeconfig's rights", "cluster", e.id, "reason", ceilingErrorText(err))
+				why := ceilingErrorText(err)
+				e.modeErr.Store(&why)
+			} else {
+				e.modeErr.Store(nil)
+			}
+			st := settleMode(e.shared.Load(), read, err)
+			r.applyMode(e, st, true)
+			call.st = st
+			if e.ceilCall == call {
+				e.ceilCall = nil
+			}
+			e.ceilMu.Unlock()
+			close(call.done)
+		}()
 	} else {
-		e.modeErr.Store(nil)
+		call.waiters++
 	}
-	st := settleMode(e.shared.Load(), read, err)
-	r.applyMode(e, st, true)
-	return st
+	e.ceilMu.Unlock()
+	select {
+	case <-call.done:
+		return call.st
+	case <-ctx.Done():
+		e.ceilMu.Lock()
+		call.waiters--
+		if call.waiters == 0 {
+			call.cancel()
+			if e.ceilCall == call {
+				e.ceilCall = nil
+			}
+		}
+		e.ceilMu.Unlock()
+		return e.shared.Load()
+	}
 }
 
 // StartupModeTimeout bounds the reading of one cluster's mode by ReadModes.

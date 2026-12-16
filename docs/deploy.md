@@ -142,7 +142,9 @@ encrypted), read the usage charts, and export or restore the whole state ([Backu
 - **Security** and **Server.** Super-admins can change runtime settings, including
   session and state timeouts, without restarting pods. The overrides in `k9w-settings`
   take precedence over Helm values until reset. Change deployment settings such as
-  `auth.groups` and `externalURL` with `helm upgrade`.
+  `auth.groups` and `externalURL` with `helm upgrade`. For the full Helm-vs-console
+  precedence matrix and what `helm upgrade` changes in each area, see
+  [Where each setting lives](wiki/Configuration-Sources.md).
 - **Groups.** Creating or deleting groups, and changing their members, is for local mode.
   In a cluster the console says so (`409 groups_managed`): set the allowlist with
   `auth.groups` and make your own RBAC bindings. A user's groups can still be edited in
@@ -1385,6 +1387,8 @@ From assess-1 on, k9w impersonates `k9w:install:<release namespace>` (in local m
 ```sh
 helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values
 ```
+
+To check which settings an upgrade changes versus which ones stay overridden in the Admin Console (or locked by Helm), see [Where each setting lives](wiki/Configuration-Sources.md).
 
 With one replica the Deployment uses `strategy: Recreate`: the old pod stops before the new
 one starts, so a short outage on every upgrade is expected. Sessions, lockouts, statistics,

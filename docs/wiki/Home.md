@@ -122,6 +122,7 @@ More: [demo and screenshots](https://github.com/QuanBlue/k9w/tree/master/docs/de
 | Try it locally, or do the quickest in-cluster install | [Getting Started](Getting-Started) |
 | Install with Helm, upgrade, uninstall, set up Ingress or Gateway | [Installation](Installation) |
 | Change chart values, flags and environment variables | [Configuration](Configuration) |
+| See whether a setting lives in Helm or the Admin Console, and what `helm upgrade` changes | [Where Each Setting Lives](Configuration-Sources) |
 | Learn the keys and commands | [Keybindings](Keybindings) |
 | Debug distroless pods, CrashLoop pods, or nodes (`kubectl debug`) | [Debug Containers](Debug-Containers) |
 | Set up providers, keys and limits of the assistant | [AI Assistant](AI-Assistant) |

@@ -10,6 +10,7 @@
 - [Getting Started](Getting-Started)
 - [Installation](Installation)
 - [Configuration](Configuration)
+- [Where Each Setting Lives](Configuration-Sources)
 
 **Use**
 

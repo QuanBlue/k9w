@@ -4,7 +4,7 @@
 
 **On this page:** [1. Users](#1-users) · [2. Clusters](#2-clusters) · [3. Security](#3-security) · [4. Server](#4-server) · [5. AI](#5-ai) · [6. Backup](#6-backup) · [7. Statistics](#7-statistics) · [8. Audit log](#8-audit-log)
 
-The k9w Admin Console (`:admin`, or the Admin button) manages users, multi-cluster connections, per-cluster RBAC, Prometheus/VictoriaMetrics sources, Telegram and Mattermost-compatible chat alerts, AI providers, encrypted backups, usage statistics and the audit log. It exists in local and in-cluster mode, not in dev mode. See also [Chat Alerts Setup](Chat-Alerts-Setup), [Users, Roles and Access](Users-Roles-and-Access), [Backup and Restore](Backup-and-Restore) and [Security](Security).
+The k9w Admin Console (`:admin`, or the Admin button) manages users, multi-cluster connections, per-cluster RBAC, Prometheus/VictoriaMetrics sources, Telegram and Mattermost-compatible chat alerts, AI providers, encrypted backups, usage statistics and the audit log. It exists in local and in-cluster mode, not in dev mode. See also [Where each setting lives](Configuration-Sources) (Helm vs Admin Console precedence and `helm upgrade` behavior), [Chat Alerts Setup](Chat-Alerts-Setup), [Users, Roles and Access](Users-Roles-and-Access), [Backup and Restore](Backup-and-Restore) and [Security](Security).
 
 - Members of `k9w:super-admin` see all eight sections (`1`–`8`).
 - A [k9w cluster admin](Users-Roles-and-Access#k9w-cluster-admin) sees four sections — Users, Clusters, Statistics and Audit log (`1`–`4`) — limited to its clusters.

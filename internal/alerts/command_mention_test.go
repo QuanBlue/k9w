@@ -119,7 +119,7 @@ func TestPrivacyHintConditionsAndRateLimit(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 privacy hint message, got %d: %+v", len(msgs), msgs)
 	}
-	if !strings.Contains(msgs[0].Text, "If @other_bot does not answer, Telegram did not pass the message to it: make @other_bot a group admin (no rights needed), or write <code>/ask@other_bot …</code>") {
+	if !strings.Contains(msgs[0].Text, "Telegram passed this message to me, not to @other_bot. To reach @other_bot, write <code>/ask@other_bot …</code> with no space") {
 		t.Fatalf("unexpected privacy hint HTML: %q", msgs[0].Text)
 	}
 	if msgs[0].Mode != "HTML" {
@@ -129,18 +129,18 @@ func TestPrivacyHintConditionsAndRateLimit(t *testing.T) {
 		t.Fatalf("getChatMemberCalls = %d, want 1", e.tg.getChatMemberCalls)
 	}
 
-	// 2. Second message within 10 min in same chat -> rate-limited (silent, no extra getChatMember call).
-	e.clock.add(5 * time.Minute)
+	// 2. Second message within a minute in same chat -> rate-limited (silent, no extra getChatMember call).
+	e.clock.add(30 * time.Second)
 	e.deliver(t, update(groupID, 7, "/ask pods status @other_bot"))
 	if len(e.tg.messages()) != 1 || e.tg.getChatMemberCalls != 1 {
 		t.Fatalf("expected rate-limited silence: msgs=%d calls=%d", len(e.tg.messages()), e.tg.getChatMemberCalls)
 	}
 
-	// 3. After 10 min -> hint fires again (and refreshes expired admin cache).
-	e.clock.add(6 * time.Minute)
+	// 3. After a minute -> hint fires again (admin status still cached).
+	e.clock.add(31 * time.Second)
 	e.deliver(t, update(groupID, 7, "/ask @other_bot again"))
-	if len(e.tg.messages()) != 2 || e.tg.getChatMemberCalls != 2 {
-		t.Fatalf("expected second hint after 10m: msgs=%d calls=%d", len(e.tg.messages()), e.tg.getChatMemberCalls)
+	if len(e.tg.messages()) != 2 || e.tg.getChatMemberCalls != 1 {
+		t.Fatalf("expected second hint after 1m: msgs=%d calls=%d", len(e.tg.messages()), e.tg.getChatMemberCalls)
 	}
 
 	// 4. Reply to self's message naming only another bot -> no AI, hints once rate limit expires.

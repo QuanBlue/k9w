@@ -1088,7 +1088,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       const row = one(root, "id", `al-row-channel:${id}`);
       const tip = one(row, "id", `al-help-tgmulti-${id}`);
       expect(tip.props.role).toBe("tooltip");
-      expect(plain(tip)).toContain("group admin");
+      expect(plain(tip)).toContain("posted last");
       expect(plain(tip)).toContain("/ask @bot");
     }
 
@@ -1100,7 +1100,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(String(hint.props.class)).not.toContain("set-note-warn");
     expect(String(hint.props.class)).not.toContain("al-bad");
     expect(plain(hint)).toContain("@prod_a_bot");
-    expect(plain(hint)).toContain("group admin");
+    expect(plain(hint)).toContain("no space");
     expect(plain(hint)).toContain("/ask @bot");
 
     // Privacy mode OFF, unknown, or send-only: no visible privacy hint.

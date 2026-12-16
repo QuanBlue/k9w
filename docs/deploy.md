@@ -735,11 +735,12 @@ once, for that channel. Or give each k9w its own bot. Mattermost-compatible chan
 
 **Privacy mode and several bots in one group.** With BotFather's privacy mode on (the default), a
 bot in a group receives `/cmd@thisbot`, replies to its own messages, and general `/cmd` only when it
-was the last bot to post. When several k9w bots share one Telegram group, make each bot a group admin
-(no rights needed) or turn privacy mode off in `@BotFather` (`/setprivacy` → Disable, then remove
-and re-add the bot) so `/ask @bot …`, `/ask … @bot`, and `@bot …` always reach the named bot while
-other bots stay quiet (`/ask@bot …` works even in privacy mode; unnamed `/ask …` is answered by
-every bot that receives it). Reply to any message in the group with `/ask@botname …` to ask about
+was the last bot to post. When several k9w bots share one Telegram group, keep them out of the group
+admins with privacy mode on: an unnamed `/ask …` then goes only to the bot that posted last, and
+`/ask@bot …` (no space, or picked from the command list) always reaches the named bot. A bot that
+is a group admin or has privacy mode off receives every message: `/ask @bot …`, `/ask … @bot`, and
+`@bot …` then reach it too, but an unnamed `/ask …` is answered by every such bot. A bot that receives
+`/ask @otherbot …` in privacy mode replies (at most once a minute per group) with how to reach `@otherbot`. Reply to any message in the group with `/ask@botname …` to ask about
 it, even if k9w never received the original separately. With **Reply in another chat**, select the
 text to quote first because Telegram only sends k9w the quoted part. When several clusters share a
 group under one bot, replying to a cluster's alert message routes the follow-up to that cluster

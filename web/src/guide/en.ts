@@ -1273,7 +1273,7 @@ export const en: Section[] = [
             need: "super-admin",
             list: [
               "Configure Telegram (bot token and group link) or a Mattermost-compatible channel: API URL (or bot gateway URL such as `https://bot-gateway.example.com`), optional WebSocket URL, 26-character Channel ID (channel menu > View Info), and a write-only bot token.",
-              "When several k9w Telegram bots share one group, make each bot a group admin (no rights needed) or disable privacy mode in `@BotFather` (`/setprivacy`, then remove and re-add the bot) so `/ask @<bot> …` and `@<bot> …` reach the named bot.",
+              "When several k9w Telegram bots share one group, keep them out of the group admins (privacy mode on, the default): `/ask …` then goes only to the bot that posted last, and `/ask@<bot> …` with no space (or picked from the command list) reaches the named bot. Bots that are group admins also receive `/ask @<bot> …`, but all of them answer an unnamed `/ask …`.",
               "Secret values are never sent in a Mattermost-compatible channel; paired users open one-time links in k9w instead.",
             ],
           },

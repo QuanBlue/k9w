@@ -294,7 +294,7 @@ func isAskPrompt(text string) bool { return strings.HasPrefix(text, "💬 Your q
 const (
 	botMentionPunct   = ",.:;!?"
 	tgAdminCacheTTL   = 10 * time.Minute
-	tgPrivacyHintWait = 10 * time.Minute
+	tgPrivacyHintWait = time.Minute
 )
 
 type tgAdminKey struct {

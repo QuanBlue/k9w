@@ -692,7 +692,7 @@ func formatTestMessage(cluster, displayName, publicURL string) string {
 
 func formatPrivacyHint(botName string) string {
 	x := escape(botName)
-	return "ℹ️ If @" + x + " does not answer, Telegram did not pass the message to it: make @" + x + " a group admin (no rights needed), or write <code>/ask@" + x + " …</code>."
+	return "ℹ️ Telegram passed this message to me, not to @" + x + ". To reach @" + x + ", write <code>/ask@" + x + " …</code> with no space (or pick /ask in the command list)."
 }
 
 // formatUsage is how to talk to the bot: a title and one or two short lines per
@@ -715,7 +715,7 @@ func formatUsageFor(linkedClusters []string, self botSelf) string {
 	privacyTip := ""
 	if self.name != "" && !self.canReadAllGroupMessages {
 		x := escape(self.name)
-		privacyTip = "Tip: make @" + x + " a group admin (no rights needed) so <code>/ask @" + x + " …</code> and <code>@" + x + " …</code> also reach it.\n"
+		privacyTip = "Write <code>/ask@" + x + " …</code> with no space to reach @" + x + "; a plain <code>/ask …</code> goes to the bot that posted last.\n"
 	}
 	return "💬 <b>Ask a question</b>\n" +
 		"<code>" + askCmd + " " + escape(cluster) + "why does pod api-1 keep restarting?</code>\n" +

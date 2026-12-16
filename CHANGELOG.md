@@ -9,7 +9,7 @@ change flags, chart values or the API.
 
 ### Added
 
-- **Telegram multi-bot groups:** recognise bot mentions in any form (`/ask@<bot> …`, `/ask @<bot> …`, `/ask … @<bot>`, `@<bot> …`, case-insensitive, trailing `,.:;!?` stripped) so only named bots answer while others stay quiet. When a privacy-mode non-admin bot receives a message naming only another bot, it replies once per 10 minutes with a hint. `/help` shows `/ask@<bot>` examples (and an admin tip when privacy mode is on), and **Admin > Clusters > Edit > Alerts** exposes `can_read_all_group_messages` with an `ⓘ` tip and a visible non-error info hint when privacy mode is on.
+- **Telegram multi-bot groups:** recognise bot mentions in any form (`/ask@<bot> …`, `/ask @<bot> …`, `/ask … @<bot>`, `@<bot> …`, case-insensitive, trailing `,.:;!?` stripped) so only named bots answer while others stay quiet. When a privacy-mode non-admin bot receives a message naming only another bot, it replies (at most once a minute per group) with how to reach that bot. `/help` shows `/ask@<bot>` examples (and a no-space tip when privacy mode is on), and **Admin > Clusters > Edit > Alerts** exposes `can_read_all_group_messages` with an `ⓘ` tip and a visible non-error info hint when privacy mode is on.
 
 ### Fixed
 

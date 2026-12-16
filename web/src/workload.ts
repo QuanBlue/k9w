@@ -150,7 +150,8 @@ export interface Revision {
   current: boolean;
 }
 
-export const getRollout = (path: string) => request<{ revisions: Revision[] }>(`/api/rollout/${path}`);
+export const getRollout = (path: string, o: { background?: boolean; signal?: AbortSignal } = {}) =>
+  request<{ revisions: Revision[] }>(`/api/rollout/${path}`, o);
 export const undoRollout = (path: string, revision: number) => objectAction<{ revision: number }>("undo", path, { revision });
 
 export const ROLLOUT_COLS: Col[] = ["REVISION", "CURRENT", "AGE", "IMAGES", "CHANGE-CAUSE"].map((name) => ({ name, priority: 0 }));

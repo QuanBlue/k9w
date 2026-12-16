@@ -225,7 +225,13 @@ export function reportPath(ns: string, period: Period, o: SizingOpts, sections: 
   return `/api/rightsizing/report?${q}`;
 }
 
-export const getSizingReport = (ns: string, period: Period, o: SizingOpts, sections: readonly Section[], r: { background?: boolean } = {}) => request<FullReport>(reportPath(ns, period, o, sections), r);
+export const getSizingReport = (
+  ns: string,
+  period: Period,
+  o: SizingOpts,
+  sections: readonly Section[],
+  r: { background?: boolean; signal?: AbortSignal } = {},
+) => request<FullReport>(reportPath(ns, period, o, sections), r);
 
 /** The title of the report: the period, the headroom and the source. */
 export function titleText(r: Pick<FullReport, "period" | "source" | "params"> | null, extra: string[] = []): string {

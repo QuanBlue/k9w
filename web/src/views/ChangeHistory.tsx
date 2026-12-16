@@ -6,11 +6,12 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type 
 import { adminRoute } from "../admin";
 import { presetSettingFocus } from "../adminSettings";
 import { unifiedDiff, type DiffLine } from "../ai/diff";
-import { errorText, isSuperAdmin, objectPath } from "../api";
+import { isSuperAdmin, objectPath } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
 import { CHANGE_COLS, changeRows, getHistory, historyNote, restoreVersion, timeText, type ObjectHistory, type ObjectVersion } from "../changes";
 import { ConfirmDialog } from "../components/Dialogs";
-import type { Binding } from "../keys";
+import type { Binding, KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
@@ -18,6 +19,7 @@ import { currentTimezone, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride }
 import { disabledReason, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
+import { isPageHidden, onVisibilityChange } from "../viewLoad";
 import "./changes.css";
 
 const REFRESH_MS = 15_000;
@@ -93,7 +95,7 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [data, setData] = createSignal<ObjectHistory | null>(null);
   const [dlg, setDlg] = createSignal<{ to: ObjectVersion; current: string; lines: DiffLine[] } | null>(null);
   const ns = () => (props.res.namespaced ? wireNs(props.route.ns) : "");
@@ -111,40 +113,63 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
         let alive = true;
         let first = true;
         let inflight = false;
+        let ctrl: AbortController | undefined;
         m.clear(false);
         // Newest first.
         m.toggleSort("TIME");
         m.toggleSort("TIME");
-        setErr(null);
+        setProblem(null);
         m.apply({ id: "", t: "cols", cols: CHANGE_COLS });
-        const load = () => {
-          if (inflight) return;
+        const load = (manual = false) => {
+          if (inflight) {
+            if (!manual) return;
+            ctrl?.abort();
+          }
           inflight = true;
-          getHistory(path(), { background: !first })
+          const c = new AbortController();
+          ctrl = c;
+          getHistory(path(), { background: !first && !manual, signal: c.signal })
             .then((h) => {
-              if (!alive) return;
+              if (!alive || c.signal.aborted) return;
               const sel = m.selectedRow();
               setData(h);
               m.apply({ id: "", t: "rows", rows: changeRows(ns(), h.versions) });
               const want = sel?.name ?? (first ? h.versions[0]?.id : undefined);
               if (want) m.selectKeyWhere((row) => row.name === want);
               first = false;
-              setErr(null);
+              setProblem(null);
             })
             .catch((e) => {
-              if (!alive) return;
-              setErr(`cannot read the history of ${name()}: ${errorText(e)}`);
+              if (!alive || c.signal.aborted || isAbortError(e)) return;
+              setProblem(classifyApiError(e, { prefix: `cannot read the history of ${name()}: `, retrying: true }));
               if (first) m.apply({ id: "", t: "rows", rows: [] });
               first = false;
             })
-            .finally(() => (inflight = false));
+            .finally(() => {
+              if (ctrl === c) {
+                ctrl = undefined;
+                inflight = false;
+              }
+            });
         };
-        reload = load;
-        load();
-        const timer = setInterval(load, REFRESH_MS);
+        reload = () => {
+          setProblem(null);
+          if (m.total() === 0) m.clear(false);
+          load(true);
+        };
+        load(false);
+        const timer = setInterval(() => {
+          if (!isPageHidden()) load(false);
+        }, REFRESH_MS);
+        const offVis = onVisibilityChange(() => {
+          if (isPageHidden()) ctrl?.abort();
+          else load(false);
+        });
         onCleanup(() => {
           alive = false;
+          ctrl?.abort();
           clearInterval(timer);
+          offVis();
         });
         focusGrid();
       },
@@ -214,6 +239,7 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
   }
 
   function act(b: Binding) {
+    if (b.action === "retry") return reload?.();
     if (b.action === "sortName") {
       m.toggleSort("TIME");
       env.flash(`sorted by TIME ${m.sort().desc ? "descending" : "ascending"}`);
@@ -230,9 +256,11 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
     }
   }
 
+  const canRetryKey = () => !!problem() && m.total() === 0;
   createEffect(() => {
+    const ctxs: KeyCtx[] = canRetryKey() ? ["global", "nav", "table", "retry"] : ["global", "nav", "table", "changeshist"];
     env.setView({
-      ctxs: ["global", "nav", "table", "changeshist"],
+      ctxs,
       labels: { select: "Scroll diff", sortName: "Sort Time" },
       helpTitle: "Change history",
       act,
@@ -253,7 +281,10 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
         title="Change history"
         scope={scope()}
         label={`Change history of ${name()}`}
-        error={err()}
+        error={problem()?.title ?? null}
+        problem={problem()}
+        onRetry={() => reload?.()}
+        retryKey={canRetryKey()}
         bar={
           <div class="chg-bar">
             <Show when={note()}>

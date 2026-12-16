@@ -32,7 +32,8 @@ export interface ObjectHistory {
   versions: ObjectVersion[];
 }
 
-export const getHistory = (path: string, o: { background?: boolean } = {}) => request<ObjectHistory>(`/api/history/${path}`, o);
+export const getHistory = (path: string, o: { background?: boolean; signal?: AbortSignal } = {}) =>
+  request<ObjectHistory>(`/api/history/${path}`, o);
 
 export const restoreVersion = (path: string, version: string, current: string) =>
   request<Record<string, never>>(`/api/restore/${path}`, { method: "POST", body: { version, current } });

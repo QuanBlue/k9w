@@ -2,7 +2,8 @@
 // (static under prefers-reduced-motion). It shows after a short delay (styles.css), so a quick load flashes nothing.
 
 import { createSignal, onCleanup, type JSX } from "solid-js";
-import { spinnerAt, SPINNER_MS, trackViewLoading } from "../viewLoad";
+import { spinnerAt, SPINNER_MS, trackViewLoading, useSlowWait } from "../viewLoad";
+import { ViewWaiting } from "./ViewStatus";
 
 export function LoadSpinner(): JSX.Element {
   const t0 = Date.now();
@@ -20,7 +21,8 @@ export function LoadSpinner(): JSX.Element {
 }
 
 /** A placeholder view that is loading until something replaces it. */
-export function PendingView(): JSX.Element {
+export function PendingView(props: { label?: string } = {}): JSX.Element {
   trackViewLoading(() => true);
-  return <></>;
+  const wait = useSlowWait(() => true);
+  return <ViewWaiting slow={wait.slow()} elapsed={wait.elapsed()} label={props.label} skeleton />;
 }

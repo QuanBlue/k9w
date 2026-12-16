@@ -501,7 +501,7 @@ export const en: Section[] = [
         list: [
           "Events are newest first, with a COUNT column.",
           "A narrow screen keeps NAME, STATUS, READY and what fits; `w` shows every column.",
-          "`[stale 12s]` means the cluster is not answering: dimmed rows, retried by itself.",
+          "If the Kubernetes API server is slow, only the waiting view shows `Waiting for the API server…` (with elapsed seconds) and the header hints `API server slow`; the rest of k9w (header, command bar `:`, cluster switch `:ctx`, menus, assistant) stays responsive. On a timeout or error, an inline panel offers `<Retry>` (or `r` where it does not clash). If rows were already shown, they stay on screen with a `stale · retrying` badge until fresh data arrives.",
           "`[RO]` in the header means your role only reads; write and shell keys are not hinted.",
           "Hidden or direction-changing characters are drawn as a mark such as `‹U+202E›`.",
           "Volumes show `USED` and `%USED` when your administrator turned on volume statistics; `n/a` when nothing reports them (other clusters always).",

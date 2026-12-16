@@ -105,6 +105,7 @@ export class TableData {
         ch.reset = ch.order = ch.widths = true;
         break;
       case "rows": {
+        this.error = null;
         // Pages arrive in list order; append then sort once per page.
         const moved = new Set<string>();
         for (const r of f.rows) {
@@ -123,6 +124,7 @@ export class TableData {
         break;
       }
       case "diff": {
+        this.error = null;
         const moved = new Set<string>();
         const gone = new Set<string>();
         for (const r of f.add ?? []) {

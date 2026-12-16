@@ -5,14 +5,16 @@
 // falls back to in-browser session samples for any kind without server history.
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
-import type { Binding } from "../keys";
+import { withRetryCtx, type Binding } from "../keys";
 import { getNamespaces, getPulsesHistory, type PulsesHistory } from "../api";
+import { classifyWsError } from "../apiProblem";
 import { Frame } from "../components/Frame";
 import { NsPicker } from "../components/NsPicker";
 import { cursorPt, cursorTipStyle, type CursorPt } from "../components/cursorTip";
 import { sampleAge } from "../components/pulse";
 import { favourites, namespaceLimit } from "../favs";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Route } from "../router";
+import { isPageHidden, onVisibilityChange, useSlowWait } from "../viewLoad";
 import {
   addSample,
   bars,
@@ -51,6 +53,7 @@ interface Snap {
   bad: number;
   status: TallyStatus | "na";
   message?: string;
+  stale?: boolean;
 }
 
 const NOTES: Record<Exclude<TallyStatus, "ok">, string> = { loading: "loading…", noaccess: "no access", error: "error" };
@@ -68,6 +71,12 @@ export function PulsesView(props: { route: Route }): JSX.Element {
   const [width, setWidth] = createSignal(1200);
   let grid!: HTMLDivElement;
   let histSeq = 0;
+  let histCtrl: AbortController | undefined;
+  let nsCtrl: AbortController | undefined;
+  onCleanup(() => {
+    histCtrl?.abort();
+    nsCtrl?.abort();
+  });
 
   // The namespace picker: the names are read when it opens (undefined: reading; null: not allowed).
   const [picking, setPicking] = createSignal(false);
@@ -76,9 +85,16 @@ export function PulsesView(props: { route: Route }): JSX.Element {
   function openPicker() {
     setNames(undefined);
     setPicking(true);
-    getNamespaces().then(setNames, () => setNames(null));
+    nsCtrl?.abort();
+    const c = new AbortController();
+    nsCtrl = c;
+    getNamespaces({ signal: c.signal }).then(
+      (n) => !c.signal.aborted && setNames(n),
+      () => !c.signal.aborted && setNames(null),
+    );
   }
   function closePicker() {
+    nsCtrl?.abort();
     setPicking(false);
     focusGrid();
   }
@@ -90,10 +106,13 @@ export function PulsesView(props: { route: Route }): JSX.Element {
 
   function loadHistory(r: PulseRange, background = false) {
     const mine = ++histSeq;
+    histCtrl?.abort();
+    const c = new AbortController();
+    histCtrl = c;
     const reqNs = ns === CLUSTER_NS ? ALL_NS : ns;
-    void getPulsesHistory(reqNs, r, background ? { background: true } : {}).then(
+    void getPulsesHistory(reqNs, r, background ? { background: true, signal: c.signal } : { signal: c.signal }).then(
       (data) => {
-        if (mine === histSeq) setServerHist(data);
+        if (mine === histSeq && !c.signal.aborted) setServerHist(data);
       },
       () => {
         // Keep fallback live WS / usage history when server history is unavailable.
@@ -133,7 +152,8 @@ export function PulsesView(props: { route: Route }): JSX.Element {
     let sampled = false;
     const unsub = env.ws.subscribe(res.gvr, s.namespaced ? wireNs(ns) : "", (f) => {
       tally.apply(f);
-      setSnap({ ok: tally.ok, bad: tally.bad, status: tally.status, message: tally.error?.message });
+      const errMsg = tally.error ? classifyWsError(tally.error).title : undefined;
+      setSnap({ ok: tally.ok, bad: tally.bad, status: tally.status, message: errMsg, stale: !!tally.stale });
       // The first answer is the first fallback sample, so a tile without server history does not wait 15 s.
       if (!sampled && tally.status === "ok") {
         sampled = true;
@@ -142,14 +162,29 @@ export function PulsesView(props: { route: Route }): JSX.Element {
     });
     onCleanup(unsub);
   }
+  const anyWaiting = () => tallies.some((t) => snaps.get(t.tile.id)?.().status === "loading");
+  const anyError = () => tallies.some((t) => {
+    const st = snaps.get(t.tile.id)?.();
+    return st?.status === "error" || !!st?.stale;
+  });
+  const wait = useSlowWait(anyWaiting);
   const timer = setInterval(() => {
-    for (const t of tallies) if (t.tally.status === "ok") sample(t);
+    for (const t of tallies) if (t.tally.status === "ok" && !t.tally.stale) sample(t);
   }, SAMPLE_MS);
   onCleanup(() => clearInterval(timer));
 
   loadHistory(range());
-  const histTimer = setInterval(() => loadHistory(range(), true), HISTORY_REFRESH_MS);
-  onCleanup(() => clearInterval(histTimer));
+  const histTimer = setInterval(() => {
+    if (!isPageHidden()) loadHistory(range(), true);
+  }, HISTORY_REFRESH_MS);
+  const offVis = onVisibilityChange(() => {
+    if (isPageHidden()) histCtrl?.abort();
+    else loadHistory(range(), true);
+  });
+  onCleanup(() => {
+    clearInterval(histTimer);
+    offVis();
+  });
 
   onMount(() => {
     const ro = new ResizeObserver(() => setWidth(grid.clientWidth));
@@ -203,6 +238,10 @@ export function PulsesView(props: { route: Route }): JSX.Element {
         return setSel(0);
       case "bottom":
         return setSel(TILES.length - 1);
+      case "retry":
+        loadHistory(range());
+        env.ws?.retryNow?.();
+        return;
       case "escape":
         return env.back();
     }
@@ -210,7 +249,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
 
   createEffect(() => {
     env.setView({
-      ctxs: ["global", "nav", "nsKeys", "pulses"],
+      ctxs: withRetryCtx(["global", "nav", "nsKeys", "pulses"], anyError()),
       labels: { select: "Open" },
       helpTitle: "Pulses",
       act,
@@ -286,6 +325,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
               tile={tile}
               selected={sel() === tile.n}
               snap={snaps.get(tile.id)}
+              slowWait={wait.slow() ? wait.elapsed() : 0}
               counts={() => countSeries(tile)}
               usage={() => usageSeries(tile)}
               onSelect={() => setSel(tile.n)}
@@ -305,6 +345,7 @@ function TileBox(props: {
   tile: Tile;
   selected: boolean;
   snap?: Accessor<Snap>;
+  slowWait?: number;
   counts: () => { bars: Bar[]; stepSec: number };
   usage: () => { bars: UsageBar[]; stepSec: number; now: number | null };
   onSelect: () => void;
@@ -345,6 +386,10 @@ function TileBox(props: {
     return (
       <>
         <span class="pt-ok">{s.ok}</span>/<span class="pt-bad" classList={{ "pt-zero": s.bad === 0 }}>{s.bad}</span>
+        <Show when={s.stale}>
+          {" "}
+          <span class="pt-stale">stale · retrying</span>
+        </Show>
       </>
     );
   };
@@ -390,7 +435,15 @@ function TileBox(props: {
           when={status() === "ok"}
           fallback={
             <span class="pt-note" classList={{ "pt-note-err": status() === "error" }}>
-              {isUsage ? "n/a: needs metrics-server and RBAC to read node metrics" : status() === "na" ? "not served by this cluster" : status() === "error" ? visible(props.snap?.().message || "error") : NOTES[status() as Exclude<TallyStatus, "ok">]}
+              {isUsage
+                ? "n/a: needs metrics-server and RBAC to read node metrics"
+                : status() === "na"
+                  ? "not served by this cluster"
+                  : status() === "error"
+                    ? visible(props.snap?.().message || "error")
+                    : status() === "loading" && (props.slowWait ?? 0) > 0
+                      ? `Waiting for the API server… (${props.slowWait}s)`
+                      : NOTES[status() as Exclude<TallyStatus, "ok">]}
             </span>
           }
         >

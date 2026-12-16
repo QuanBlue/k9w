@@ -5,6 +5,7 @@ import "./theme";
 import { createEffect, createMemo, createSignal, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { ApiError, errorText, getMe, getSession, lastRequestAt, logout, reportSessionLost, SESSION_CODES, sessionLossHeld, setCsrfToken, setStatePauseHandler, setSessionLostHandler, setSessionRotatedHandler, type AuthMethods, type Me, type StatePause } from "./api";
+import { isAbortError } from "./apiProblem";
 import { ClusterHost } from "./ClusterHost";
 import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
@@ -174,28 +175,38 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
 
   /** The cluster of the URL answered 404 unknown_cluster when the page loaded. */
   const [missing, setMissing] = createSignal<string | undefined>();
+  let meCtrl: AbortController | undefined;
+  onCleanup(() => meCtrl?.abort());
 
   async function loadMe() {
+    meCtrl?.abort();
+    const ctrl = new AbortController();
+    meCtrl = ctrl;
     try {
       // Not signed in is an ordinary answer here, not a 401 in the browser's console.
-      const probe = await getSession().catch(() => undefined);
+      const probe = await getSession({ signal: ctrl.signal }).catch(() => undefined);
+      if (ctrl.signal.aborted) return;
       if (probe && !probe.authenticated && probe.code && SESSION_CODES.has(probe.code)) {
         dispatch({ e: "me401", code: probe.code });
         return;
       }
-      const me = await getMe();
+      const me = await getMe({ signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
       noteSession(me);
       dispatch({ e: "me", me });
     } catch (e) {
+      if (ctrl.signal.aborted || isAbortError(e)) return;
       if (e instanceof ApiError && e.status === 404 && e.code === "unknown_cluster") {
         // Signed in, but the cluster in the address is not there for this user: the app shows a notice with a way back.
         try {
-          const me = await getMe({ cluster: DEFAULT_CLUSTER });
+          const me = await getMe({ cluster: DEFAULT_CLUSTER, signal: ctrl.signal });
+          if (ctrl.signal.aborted) return;
           noteSession(me);
           setMissing(currentCluster());
           dispatch({ e: "me", me });
           return;
         } catch (e2) {
+          if (ctrl.signal.aborted || isAbortError(e2)) return;
           e = e2;
         }
       }
@@ -204,6 +215,8 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
       if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) dispatch({ e: "me401", code: e.code });
       else if (isDenied(e)) dispatch({ e: "denied", message: deniedText(e) });
       else dispatch({ e: "meFailed", message: errorText(e) });
+    } finally {
+      if (meCtrl === ctrl) meCtrl = undefined;
     }
   }
 
@@ -241,9 +254,19 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
   // repeated failures, including a restore first seen while the keys were unreadable.
   const [pause, setPause] = createSignal<StatePause>();
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollCtrl: AbortController | undefined;
   const poll = async () => {
+    pollCtrl?.abort();
+    const ctrl = new AbortController();
+    pollCtrl = ctrl;
+    const timeout = setTimeout(() => ctrl.abort(), 15_000);
     try {
-      const res = await fetch(withBase("/api/me"), { credentials: "same-origin", cache: "no-store", headers: { "X-K9w-Background": "1" } });
+      const res = await fetch(withBase("/api/me"), {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "X-K9w-Background": "1" },
+        signal: ctrl.signal,
+      });
       if (res.status !== 503) {
         if (pause() === "restore_in_progress") return window.location.reload();
         if (pause() === "state_unreadable") {
@@ -258,6 +281,9 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
       }
     } catch {
       // The server may be unreachable while it reloads.
+    } finally {
+      clearTimeout(timeout);
+      if (pollCtrl === ctrl) pollCtrl = undefined;
     }
     if (pause()) pollTimer = setTimeout(() => void poll(), 3000);
   };
@@ -269,6 +295,7 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
     setStatePauseHandler(undefined);
     setPause(undefined);
     clearTimeout(pollTimer);
+    pollCtrl?.abort();
   });
 
   // Back to where the user was: the address is kept while the sign-in screen shows because the

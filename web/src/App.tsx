@@ -4,6 +4,7 @@
 import { CLUSTERS_CHANGED } from "./clusters";
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
 import { ApiError, changePassword, errorText, featuresFor, featuresOf, getCanI, getNamespaces, getResources, adminDenied, isAdmin, isSuperAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
+import { isAbortError } from "./apiProblem";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
 import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
@@ -40,7 +41,7 @@ import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { LoadSpinner, PendingView } from "./components/LoadSpinner";
-import { restoreScrolls, retainable, RETAIN_MAX_MS, snapshotScreen, viewsLoading } from "./viewLoad";
+import { isPageHidden, onVisibilityChange, restoreScrolls, retainable, RETAIN_MAX_MS, snapshotScreen, viewsLoading, viewsSlow } from "./viewLoad";
 import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
@@ -188,7 +189,10 @@ export interface AppProps {
 export function App(props: AppProps): JSX.Element {
   const { router, ws } = props;
   const route = router.route;
+  const fallbackReg = new Registry(FALLBACK);
   const [reg, setReg] = createSignal<Registry | null>(null);
+  const appCtrl = new AbortController();
+  onCleanup(() => appCtrl.abort());
   const [view, setView] = createSignal<ViewHandle | null>(null);
   const [prompt, setPrompt] = createSignal<":" | "/" | null>(null);
   const [helpOpen, setHelpOpen] = createSignal(false);
@@ -302,19 +306,26 @@ export function App(props: AppProps): JSX.Element {
   /** Reads the clusters again; the server answers from its cached health check, so this is cheap. */
   async function loadClusters(background = true): Promise<ClusterInfo[] | null> {
     try {
-      const r = await listClusters({ background });
+      const r = await listClusters({ background, signal: appCtrl.signal });
       setClusters(r.clusters);
       setClustersErr(null);
       return r.clusters;
     } catch (e) {
+      if (isAbortError(e)) return null;
       // The first call after the groups changed is answered 403 and the session ends: say so, as /api/me does.
       if (e instanceof ApiError && e.status === 403 && e.code === "forbidden") props.onDenied?.(e);
       setClustersErr(errorText(e));
       return null;
     }
   }
-  const clusterTimer = setInterval(() => void loadClusters(), 30_000);
+  const clusterTimer = setInterval(() => {
+    if (!isPageHidden()) void loadClusters();
+  }, 30_000);
   onCleanup(() => clearInterval(clusterTimer));
+  const offAppVisible = onVisibilityChange(() => {
+    if (!isPageHidden()) void loadClusters();
+  });
+  onCleanup(offAppVisible);
   // An administrator changed a cluster in Admin > Clusters: show the new label, colour or name now.
   const onClustersChanged = () => void loadClusters(false);
   window.addEventListener(CLUSTERS_CHANGED, onClustersChanged);
@@ -329,7 +340,7 @@ export function App(props: AppProps): JSX.Element {
     clearTimeout(recheck);
     recheck = setTimeout(() => {
       rechecks++;
-      void loadClusters();
+      if (!isPageHidden()) void loadClusters();
     }, 1500);
   });
   onCleanup(() => clearTimeout(recheck));
@@ -341,7 +352,9 @@ export function App(props: AppProps): JSX.Element {
   createEffect(() => {
     const status = clusterInfo()?.status;
     if (!status || status === "ok" || status === "unknown") return;
-    const t = setInterval(() => void loadClusters(), 5_000);
+    const t = setInterval(() => {
+      if (!isPageHidden()) void loadClusters();
+    }, 5_000);
     onCleanup(() => clearInterval(t));
   });
 
@@ -363,9 +376,10 @@ export function App(props: AppProps): JSX.Element {
     const unknown = router.takeUnknownPath();
     if (unknown) setFlash(`k9w has no page "${visible(unknown).slice(0, 80)}": showing the overview`, "warn");
     try {
-      setReg(new Registry(await getResources()));
+      setReg(new Registry(await getResources({ signal: appCtrl.signal })));
     } catch (e) {
-      setReg(new Registry(FALLBACK));
+      if (isAbortError(e)) return;
+      setReg(fallbackReg);
       setFlash(`API discovery failed, only pods and namespaces are available: ${errorText(e)}`, "err");
     }
     // Failed sign-ins since the last one: the owner should know.
@@ -392,7 +406,10 @@ export function App(props: AppProps): JSX.Element {
   });
   let known: Promise<readonly string[] | null> | undefined;
   // A namespace-scoped user gets its own namespaces only: that list cannot say what exists.
-  const readNamespaces = () => (known = restrictedNamespaces(props.me.access) ? Promise.resolve(null) : getNamespaces().catch(() => null));
+  const readNamespaces = () =>
+    (known = restrictedNamespaces(props.me.access)
+      ? Promise.resolve(null)
+      : getNamespaces({ background: true, signal: appCtrl.signal }).catch(() => null));
   async function noteNamespace(ns: string) {
     let list = await (known ?? readNamespaces());
     if (!appAlive) return;
@@ -415,10 +432,10 @@ export function App(props: AppProps): JSX.Element {
   );
 
   // Canonicalise the URL against discovery and pick the view.
+  // Non-Kubernetes views (admin, profile, bookmarks, overview, pulses, can-i, right-sizing,
+  // port forwards) never wait for API discovery so a slow API server cannot freeze them.
   const spec = createMemo<ViewSpec>(() => {
-    const rg = reg();
     const r = route();
-    if (!rg) return { kind: "loading" };
     // The admin console is not a Kubernetes resource: /ns/_/admin/<section> (/ns/_/users is its old address).
     const adm = adminSpec(r);
     if (adm?.kind === "redirect") {
@@ -459,12 +476,6 @@ export function App(props: AppProps): JSX.Element {
       }
       return { kind: "pulses" };
     }
-    // Nor is the xray of a whole resource: /ns/<namespace>/k9w-xray/<resource>.
-    if (r.resource === XRAY_RES) {
-      const res = r.name === undefined || r.view ? undefined : rg.byUrlName(r.name);
-      if (!res || !xrayable(res) || r.ns === CLUSTER_NS) return { kind: "error", message: "open an xray with :xray <resource> [namespace]" };
-      return { kind: "xray", res };
-    }
     // Nor is can-i: /ns/<namespace>/can-i[/<account>].
     if (r.resource === CANI_RES) {
       if (r.view) return { kind: "error", message: "can-i has no object views; open it with :can-i" };
@@ -489,6 +500,14 @@ export function App(props: AppProps): JSX.Element {
     if (r.resource === PF_RES) {
       if (!forwardsOn()) return { kind: "error", message: "port forwarding is disabled; enable feature-portforward in Admin › Server" };
       return r.name === undefined ? { kind: "portforwards" } : { kind: "error", message: "port forwards have no object views; open the list with :pf" };
+    }
+    const rg = reg();
+    if (!rg) return { kind: "loading" };
+    // Nor is the xray of a whole resource: /ns/<namespace>/k9w-xray/<resource>.
+    if (r.resource === XRAY_RES) {
+      const res = r.name === undefined || r.view ? undefined : rg.byUrlName(r.name);
+      if (!res || !xrayable(res) || r.ns === CLUSTER_NS) return { kind: "error", message: "open an xray with :xray <resource> [namespace]" };
+      return { kind: "xray", res };
     }
     const hit = rg.byUrlName(r.resource) ?? (() => {
       const x = rg.resolve(r.resource);
@@ -587,6 +606,8 @@ export function App(props: AppProps): JSX.Element {
     openNsPicker,
   };
 
+  let nsPickerCtrl: AbortController | undefined;
+  onCleanup(() => nsPickerCtrl?.abort());
   function openNsPicker() {
     setNsOpen(true);
     const lim = restrictedNamespaces(props.me.access);
@@ -594,12 +615,18 @@ export function App(props: AppProps): JSX.Element {
       setNsPickerNames(lim);
       return;
     }
-    void getNamespaces().then(
+    nsPickerCtrl?.abort();
+    const ctrl = new AbortController();
+    nsPickerCtrl = ctrl;
+    void getNamespaces({ signal: ctrl.signal }).then(
       (n) => {
+        if (ctrl.signal.aborted) return;
         setNsNames([...n]);
         setNsPickerNames(n);
       },
-      () => setNsPickerNames(null),
+      (e) => {
+        if (!ctrl.signal.aborted && !isAbortError(e)) setNsPickerNames(null);
+      },
     );
   }
 
@@ -690,7 +717,7 @@ export function App(props: AppProps): JSX.Element {
   );
   createEffect(() => {
     screenKey();
-    if (viewsLoading() === 0) setKept(null);
+    if (viewsLoading() === 0 || viewsSlow() > 0) setKept(null);
   });
   createEffect(() => {
     if (!kept()) return;
@@ -776,8 +803,7 @@ export function App(props: AppProps): JSX.Element {
   }
 
   function runCommand(text: string) {
-    const rg = reg();
-    if (!rg) return;
+    const rg = reg() ?? fallbackReg;
     const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn() });
     if (!c) return;
     switch (c.kind) {
@@ -942,7 +968,7 @@ export function App(props: AppProps): JSX.Element {
   /** Counts opened prompts, so a close scheduled for one never closes the next. */
   let promptGen = 0;
   function openPrompt(kind: ":" | "/") {
-    if (kind === ":") getNamespaces().then(setNsNames, () => {});
+    if (kind === ":") getNamespaces({ background: true, signal: appCtrl.signal }).then(setNsNames, () => {});
     promptGen++;
     setPrompt(kind);
   }
@@ -1026,16 +1052,16 @@ export function App(props: AppProps): JSX.Element {
       return;
     }
     if (document.querySelector("[data-menu]")) return; // open menus own their own keys (placed after helpOpen, which uses MenuBox too)
-    if (!v) return;
     // Tab cycles the panes of the view and the assistant (panes.ts).
-    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey && aiMode() === "panel" && v !== aiView && v.panes) {
+    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey && aiMode() === "panel" && v && v !== aiView && v.panes) {
       const to = stepFromView(v.panes.current(), v.panes.count, e.shiftKey ? -1 : 1);
       e.preventDefault();
       if (to === "assistant") (document.querySelector<HTMLElement>(".ai-input") ?? document.querySelector<HTMLElement>(".ai-root"))?.focus({ preventScroll: true });
       else v.panes.go(to);
       return;
     }
-    const b = bindingFor(e, ctxs());
+    // Global keys (":", "?", "!") keep working even while a view or discovery is still loading.
+    const b = bindingFor(e, v ? ctxs() : ["global"]);
     if (!b) return;
     // The assistant reads its own keys (they mean other things while its input has focus).
     if (b.ctx === "ai" || (v === aiView && b.ctx === "nav")) return;
@@ -1045,8 +1071,8 @@ export function App(props: AppProps): JSX.Element {
     if (b.action === "help") return setHelpOpen(true);
     if (b.action === "diag") return openDiag();
     if (b.action === "bookmark") return setBookmarking(route());
-    if (b.action === "filter" && v.filter) return openPrompt("/");
-    v.act?.(b, e);
+    if (b.action === "filter" && v?.filter) return openPrompt("/");
+    v?.act?.(b, e);
   }
   document.addEventListener("keydown", onKeyDown);
   onCleanup(() => document.removeEventListener("keydown", onKeyDown));
@@ -1124,14 +1150,14 @@ export function App(props: AppProps): JSX.Element {
         >
           Skip to the view
         </button>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={(k) => { if (prompt()) closePrompt(prompt() === ":"); press(k); }} />
+        <Header me={env.me} cluster={clusterInfo()} apiSlow={viewsSlow() > 0} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={(k) => { if (prompt()) closePrompt(prompt() === ":"); press(k); }} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
               kind={kind}
               label={kind === "/" ? view()?.filter?.label : undefined}
               initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
-              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : []) : undefined}
+              suggest={kind === ":" ? (v) => completions(v, reg() ?? fallbackReg, nsNames(), { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : undefined}
               onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
               onSubmit={(v) => {
                 setPrompt(null);
@@ -1469,6 +1495,7 @@ export function App(props: AppProps): JSX.Element {
               focusView();
             }}
             onClose={() => {
+              nsPickerCtrl?.abort();
               setNsOpen(false);
               focusView();
             }}

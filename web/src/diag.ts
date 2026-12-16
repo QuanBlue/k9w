@@ -4,6 +4,7 @@
 
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
 import { ApiError, request } from "./api";
+import { isAbortError } from "./apiProblem";
 import { ALL_NS, CLUSTER_NS, type Route } from "./router";
 import type { Registry } from "./resources";
 
@@ -317,22 +318,28 @@ export function createDiag(scope: () => string, cluster: () => string | undefine
   const [failed, setFailed] = createSignal(false);
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let ctrl: AbortController | undefined;
   let last = 0;
 
   async function read() {
     clearTimeout(timer);
+    ctrl?.abort();
     const my = ++seq;
     const ns = scope();
+    const c = new AbortController();
+    ctrl = c;
     try {
-      const r = await request<DiagReport>(`/api/diag${ns ? `?ns=${encodeURIComponent(ns)}` : ""}`, { background: true });
+      const r = await request<DiagReport>(`/api/diag${ns ? `?ns=${encodeURIComponent(ns)}` : ""}`, { background: true, signal: c.signal });
       if (my !== seq) return;
       setReport(r);
       setFailed(false);
       last = Date.now();
     } catch (e) {
-      if (my !== seq) return;
+      if (my !== seq || isAbortError(e)) return;
       if (e instanceof ApiError && e.status === 403 && e.code === "namespace_protected") setReport(null);
       setFailed(true);
+    } finally {
+      if (ctrl === c) ctrl = undefined;
     }
     if (my === seq) schedule();
   }
@@ -344,14 +351,22 @@ export function createDiag(scope: () => string, cluster: () => string | undefine
   // A new scope (namespace or cluster) is read at once, after the navigation settles.
   createEffect(
     on([scope, cluster], () => {
+      ctrl?.abort();
       const t = setTimeout(() => void read(), 250);
       onCleanup(() => clearTimeout(t));
     }),
   );
-  const onVisible = () => document.visibilityState === "visible" && Date.now() - last > POLL_MS / 2 && void read();
+  const onVisible = () => {
+    if (document.visibilityState === "hidden") {
+      ctrl?.abort();
+      return;
+    }
+    if (Date.now() - last > POLL_MS / 2) void read();
+  };
   document.addEventListener("visibilitychange", onVisible);
   onCleanup(() => {
     seq++;
+    ctrl?.abort();
     clearTimeout(timer);
     document.removeEventListener("visibilitychange", onVisible);
   });

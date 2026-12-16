@@ -9,6 +9,8 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- Web: a slow or hanging Kubernetes API server no longer freezes the UI. Every resource read now carries an `AbortController` (cancelled on navigation, cluster/namespace change, or unmount) and a 25 s client timeout, duplicate concurrent resource reads coalesce, background polls pause while the tab is hidden, and global commands (`:`, `:ctx`, `:admin`, `:profile`, `:overview`) stay responsive even while API discovery is pending.
+- Web: per-view loading, slow-wait (`Waiting for the API server… (Ns)` after 3 s, with a non-blocking `API server slow` header hint), inline problem panels (`The API server did not answer in time.` / `The API server is unreachable.`) with `<Retry>` (and `r` where it does not clash), and a `stale · retrying` badge that keeps existing rows on screen and clears automatically when data recovers (supporting REST 504 `apiserver_timeout`, 503 `apiserver_unavailable`, and WebSocket per-subscription error frames without dropping subscriptions).
 - Telegram `/ask` uses the text you quote, including with **Reply in another chat**, and explains how to share the text if the quote is missing.
 
 ## [0.12.0] - 2026-12-15

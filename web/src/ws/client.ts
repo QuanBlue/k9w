@@ -4,6 +4,7 @@
 
 import { createSignal, type Accessor } from "solid-js";
 import { reportClusterGone } from "../api";
+import { isApiServerWsReason } from "../apiProblem";
 import {
   decodeBinary,
   encodeBinary,
@@ -387,7 +388,9 @@ export class WsClient {
           if (f.reason === "rate_limited" && this.retrySub(f.id, sub)) return;
           // Falling behind on a burst passes too; a fresh snapshot replaces the rows.
           if (f.reason === "client_too_slow" && this.retrySub(f.id, sub, true)) return;
-          this.subs.delete(f.id);
+          // Transient API server timeout/unavailability: the server keeps retrying and resumes
+          // sending data on this subscription when the API server recovers.
+          if (!isApiServerWsReason(f.reason)) this.subs.delete(f.id);
         } else sub.refused = 0;
         if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stale" || f.t === "stats") sub.onFrame(f);
         return;

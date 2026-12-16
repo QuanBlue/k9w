@@ -1,13 +1,15 @@
 // The view that is loading: views report it (trackViewLoading) and the shell keeps a still copy of the
 // screen it replaced under the new one, with a small spinner at the bottom, until the data is there.
 
-import { createRenderEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createRenderEffect, createSignal, onCleanup } from "solid-js";
 
 /** The braille dots of a terminal spinner. */
 export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 export const SPINNER_MS = 80;
 /** A load shorter than this shows no indicator and no dimming of the kept screen: it would only flicker. */
 export const INDICATOR_DELAY_MS = 300;
+/** After this long waiting for data, a view shows "Waiting for the API server… (Ns)" and the header shows a slow hint. */
+export const SLOW_WAIT_MS = 3_000;
 /** The kept screen goes after this long whatever happens (a view that never reports its load as done). */
 export const RETAIN_MAX_MS = 10000;
 
@@ -46,6 +48,10 @@ const counter = new LoadCounter();
 const [viewsLoading, setViewsLoading] = createSignal(0);
 export { viewsLoading };
 
+const slowCounter = new LoadCounter();
+const [viewsSlow, setViewsSlow] = createSignal(0);
+export { viewsSlow };
+
 /** Called by a view: while `loading()` is true the shell shows the spinner and keeps the previous screen. */
 export function trackViewLoading(loading: () => boolean): void {
   const id = Symbol("view");
@@ -55,6 +61,53 @@ export function trackViewLoading(loading: () => boolean): void {
   onCleanup(() => {
     if (counter.set(id, false)) setViewsLoading(counter.count);
   });
+}
+
+/** Called by a view: while `slow()` is true (waiting > 3s), the header shows a subtle "API server slow" hint. */
+export function trackViewSlow(slow: () => boolean): void {
+  const id = Symbol("slow");
+  createRenderEffect(() => {
+    if (slowCounter.set(id, slow())) setViewsSlow(slowCounter.count);
+  });
+  onCleanup(() => {
+    if (slowCounter.set(id, false)) setViewsSlow(slowCounter.count);
+  });
+}
+
+/**
+ * Tracks how long a visible view has been waiting for data.
+ * After SLOW_WAIT_MS (3s), `slow()` becomes true and activates the header "API server slow" hint.
+ */
+export function useSlowWait(waiting: () => boolean): { elapsed: () => number; slow: () => boolean } {
+  const [elapsed, setElapsed] = createSignal(0);
+  createEffect(() => {
+    if (!waiting()) {
+      setElapsed(0);
+      return;
+    }
+    const t0 = Date.now();
+    setElapsed(0);
+    const id = setInterval(() => {
+      setElapsed(Math.max(1, Math.floor((Date.now() - t0) / 1000)));
+    }, 1000);
+    onCleanup(() => clearInterval(id));
+  });
+  const threshold = Math.floor(SLOW_WAIT_MS / 1000);
+  const slow = () => waiting() && elapsed() >= threshold;
+  trackViewSlow(slow);
+  return { elapsed, slow };
+}
+
+/** True when the browser tab is hidden (safe in non-DOM test environments). */
+export function isPageHidden(): boolean {
+  return typeof document !== "undefined" && (!!document.hidden || document.visibilityState === "hidden");
+}
+
+/** Subscribes to document visibilitychange safely (no-op when document lacks addEventListener). */
+export function onVisibilityChange(fn: () => void): () => void {
+  if (typeof document === "undefined" || typeof document.addEventListener !== "function") return () => {};
+  document.addEventListener("visibilitychange", fn);
+  return () => document.removeEventListener?.("visibilitychange", fn);
 }
 
 /** A still, inert copy of the screen in `host` (its children except those of `skip`), and how far each part was scrolled. */

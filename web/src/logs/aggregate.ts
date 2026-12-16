@@ -64,8 +64,8 @@ export interface AggregateOpts {
   kind: string;
   fileName: string;
   /** The object's pod selector, read once. */
-  query(): Promise<PodQuery | { error: string }>;
-  getPod(ns: string, name: string): Promise<PodLike>;
+  query(signal?: AbortSignal): Promise<PodQuery | { error: string }>;
+  getPod(ns: string, name: string, signal?: AbortSignal): Promise<PodLike>;
   /** The name of the pod when the feed is one pod's containers. */
   onePod?: string;
   /** Lines the view keeps: a "head" range stops there. */
@@ -94,6 +94,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
   let taken = 0;
   let reconnected = false;
   let disposed = false;
+  const ctrl = new AbortController();
 
   const sorted = () => [...pods.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const keyOf = (p: Pod, c: string) => `${p.uid}/${c}`;
@@ -117,9 +118,11 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
       else fail(`cannot watch the pods: ${f.code ? f.code + " " : ""}${f.message}`);
     } else if (f.t === "cols") {
       // A snapshot starts (the first one, or after a reconnect): pods it does not name are gone.
+      problem = null;
       cols = f.cols;
       seen = new Set();
     } else if (f.t === "rows") {
+      problem = null;
       for (const r of f.rows) {
         upsert(r);
         seen?.add(r.uid);
@@ -130,6 +133,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
         listed = true;
       }
     } else {
+      problem = null;
       // Deletions first: a StatefulSet's new pod has the name of the one it replaces.
       for (const uid of f.del ?? []) remove(uid);
       for (const r of [...(f.add ?? []), ...(f.upd ?? [])]) upsert(r);
@@ -175,7 +179,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
 
   function readPod(p: Pod) {
     p.fetching = true;
-    o.getPod(ns, p.name).then(
+    o.getPod(ns, p.name, ctrl.signal).then(
       (obj) => {
         p.fetching = false;
         if (disposed || pods.get(p.uid) !== p) return;
@@ -347,7 +351,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
       reconnected = false;
       if (!asked) {
         asked = true;
-        o.query().then(
+        o.query(ctrl.signal).then(
           (q) => {
             if (disposed) return;
             if ("error" in q) fail(q.error);
@@ -371,6 +375,7 @@ export function createAggregate(o: AggregateOpts): LogFeed & { dispose(): void }
     },
     dispose() {
       disposed = true;
+      ctrl.abort();
       closeAll();
       for (const p of pods.values()) clearTimeout(p.timer);
       clearTimeout(watchTimer);

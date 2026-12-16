@@ -73,7 +73,7 @@ export interface TableModel {
   onScrollRequest?: (top: number) => void;
   apply(f: TableFrame): void;
   /** Since when (epoch ms) the rows are not updated, and why; null while they are. */
-  stale: Accessor<{ since: number; message: string } | null>;
+  stale: Accessor<{ since: number; message: string; code?: number; reason?: string } | null>;
   /** Drop everything and show the loading state (view switch). keep: the filter and the order stay. */
   clear(withNs?: boolean, keep?: boolean): void;
   dispose(): void;
@@ -96,7 +96,7 @@ export function createTableModel(): TableModel {
   const [filter, setFilterRaw] = createSignal("");
   const [wide, setWide] = createSignal(false);
   const [sort, setSortSig] = createSignal<SortSpec>(DEFAULT_SORT);
-  const [stale, setStale] = createSignal<{ since: number; message: string } | null>(null);
+  const [stale, setStale] = createSignal<{ since: number; message: string; code?: number; reason?: string } | null>(null);
   const [selKey, setSelKey] = createSignal<string | undefined>(undefined);
   const [marks, setMarks] = createSignal<ReadonlySet<string>>(new Set());
   /** The row the last mark was put on: ctrl-space marks from there. */
@@ -343,11 +343,19 @@ export function createTableModel(): TableModel {
     },
     apply(f) {
       if (f.t === "stale") {
-        setStale((s) => s ?? { since: Date.now(), message: f.message });
+        setStale(
+          (s) =>
+            s ?? {
+              since: Date.now(),
+              message: f.message,
+              ...(f.code ? { code: f.code } : {}),
+              ...(f.reason ? { reason: f.reason } : {}),
+            },
+        );
         return;
       }
-      // A new snapshot, or the end of the watch, ends the stale state.
-      if (f.t === "cols" || f.t === "err") setStale(null);
+      // Fresh data (cols, rows, diff) or an error ends the stale state.
+      if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err") setStale(null);
       const ch = data.apply(f);
       batch(() => {
         if (ch.reset) {

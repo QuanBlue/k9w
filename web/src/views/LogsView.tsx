@@ -5,13 +5,15 @@
 
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText, getObjectJson, objectPath } from "../api";
+import { classifyApiError, classifyWsError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { EdgeCues } from "../components/EdgeCues";
 import { Banner, Frame } from "../components/Frame";
+import { StaleBanner, ViewProblem, ViewWaiting } from "../components/ViewStatus";
 import { streamErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
 import { filterError, highlightSpans, parseFilter, spanRuns } from "../filter";
-import type { Binding } from "../keys";
+import { withRetryCtx, type Binding, type KeyCtx } from "../keys";
 import { headRoom, linesText, markLine, PRESETS, ruleLabel, rangeOf, saveName } from "../logs/actions";
 import { LogBuffer, type LogLine } from "../logs/buffer";
 import type { FeedSink, LogFeed } from "../logs/feed";
@@ -22,6 +24,7 @@ import { visible } from "../text/visible";
 import type { LogsMsg } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { formatLogTimestamp, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
+import { useSlowWait } from "../viewLoad";
 import { useEnv, wireNs } from "./env";
 import { count } from "../count";
 
@@ -51,7 +54,9 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   const [phase, setPhase] = createSignal<Phase>("resolving");
   const [items, setItems] = createSignal<PickItem[]>([]);
   const [container, setContainer] = createSignal(props.route.container ?? "");
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
+  const [retrySeq, setRetrySeq] = createSignal(0);
+  const wait = useSlowWait(() => phase() === "resolving");
   const [autoscroll, setAutoscroll] = createSignal(true);
   const [pending, setPending] = createSignal(0);
   const [showTs, setShowTs] = createSignal(false);
@@ -297,7 +302,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
     handle?.close();
     buf.clear();
     setPending(0);
-    setErr(null);
+    setProblem(null);
     setCut(false);
     setPhase("streaming");
     if (source) {
@@ -311,6 +316,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
     handle = env.ws.openStream(baseMsg(), {
       onFrame(f) {
         if (f.t === "log") {
+          setProblem(null);
           lastLineAt = Date.now();
           if (!head) buf.push(f.lines);
           else {
@@ -329,9 +335,13 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
           buf.mark(previous() ? "── end of previous logs ──" : "── stream ended ──");
           setPhase("ended");
         } else if (f.t === "err") {
-          const msg = f.reason === "disconnected" ? "connection lost" : streamErrorText(f.code, f.message);
+          const wsProb =
+            f.reason === "disconnected"
+              ? ({ kind: "unavailable", title: "connection lost" } as ViewProblemInfo)
+              : classifyWsError(f);
+          const msg = wsProb.kind === "timeout" || wsProb.kind === "unavailable" ? wsProb.title : streamErrorText(f.code, f.message);
           buf.mark(`── stream ended: ${msg} ──`);
-          setErr(msg);
+          setProblem(wsProb.kind === "timeout" || wsProb.kind === "unavailable" ? wsProb : { kind: "error", title: msg });
           setPhase("ended");
           env.flash(`logs: ${msg}`, "err");
         }
@@ -352,19 +362,29 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   }
   onCleanup(() => handle?.close());
 
+  function retry() {
+    if (source || container()) start();
+    else setRetrySeq((n) => n + 1);
+  }
+
   createEffect(
     on(
-      () => formatRoute(props.route),
+      () => [formatRoute(props.route), retrySeq()] as const,
       () => {
         let alive = true;
-        onCleanup(() => (alive = false));
+        const ctrl = new AbortController();
+        onCleanup(() => {
+          alive = false;
+          ctrl.abort();
+        });
+        setProblem(null);
         setContainer(props.route.container ?? "");
         if (source || props.route.container) {
           start();
           return;
         }
         setPhase("resolving");
-        getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, ns(), pod()))
+        getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, ns(), pod()), { signal: ctrl.signal })
           .then(({ object }) => {
             if (!alive) return;
             const refs = containerRefs(object);
@@ -380,10 +400,11 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
             setPhase("pick");
           })
           .catch((e) => {
-            if (!alive) return;
-            setErr(errorText(e));
+            if (!alive || isAbortError(e)) return;
+            const p = classifyApiError(e);
+            setProblem(p);
             setPhase("ended");
-            env.flash(errorText(e), "err");
+            env.flash(p.title, "err");
           });
       },
     ),
@@ -473,6 +494,8 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         if (phase() === "streaming" || phase() === "ended") start();
         return;
       }
+      case "retry":
+        return retry();
       case "escape":
         if (full()) return setFullScreen(false);
         if (filter()) return setLogFilter("");
@@ -504,12 +527,28 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
     schedule();
   }
 
+  const activeProblem = createMemo<ViewProblemInfo | null>(() => {
+    if (problem()) return problem();
+    const fp = feed()?.problem;
+    return fp ? { kind: "error", title: fp } : null;
+  });
+  const hasLines = () => {
+    ver();
+    return buf.length > 0;
+  };
   createEffect(() => {
     if (phase() === "pick" || phase() === "resolving") {
       env.setView({ ctxs: ["global"], helpTitle: "Logs", act: () => {} });
       return;
     }
-    env.setView({ ctxs: ["global", "nav", "logs", ...(source ? (["mlogs"] as const) : [])], helpTitle: "Logs", act, numHints: RANGE_HINTS, filter: { value: filter, set: setLogFilter, label: "Filter" } });
+    const base: KeyCtx[] = ["global", "nav", "logs", ...(source ? (["mlogs"] as const) : [])];
+    env.setView({
+      ctxs: withRetryCtx(base, !!activeProblem()),
+      helpTitle: "Logs",
+      act,
+      numHints: RANGE_HINTS,
+      filter: { value: filter, set: setLogFilter, label: "Filter" },
+    });
   });
   createEffect(() => {
     if (phase() === "streaming" || phase() === "ended") queueMicrotask(() => el?.focus({ preventScroll: true }));
@@ -577,8 +616,15 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
           </button>
         </Show>
       </div>
-      <Show when={err() ?? feed()?.problem}>
-        <Banner level="err">{err() ?? feed()?.problem}</Banner>
+      <Show when={hasLines() && activeProblem()}>
+        {(p) => (
+          <StaleBanner
+            retrying={!!p().retrying}
+            message={p().detail ? `${p().title} (${p().detail})` : p().title}
+            onRetry={retry}
+            retryKey
+          />
+        )}
       </Show>
       <Show when={filterError(filter())}>
         <Banner level="err">{filterError(filter())}</Banner>
@@ -595,6 +641,16 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         />
       </Show>
       <div class="scroll-wrap">
+        <Show when={phase() === "resolving"}>
+          <ViewWaiting class="view-wait-full" slow={wait.slow()} elapsed={wait.elapsed()} label="Reading pod…" skeleton />
+        </Show>
+        <Show when={!hasLines() && phase() !== "resolving" && phase() !== "pick" && activeProblem()}>
+          {(p) => (
+            <div class="empty empty-full text-error">
+              <ViewProblem problem={p()} onRetry={retry} retryKey backHint />
+            </div>
+          )}
+        </Show>
         <div
           ref={el}
           class="log-view"

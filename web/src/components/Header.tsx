@@ -53,6 +53,8 @@ export interface HeaderProps {
   onProfile?: () => void;
   /** Presses a hint's key, for mouse users. */
   onPress?: (key: string) => void;
+  /** True while some visible view has been waiting on the API server for > 3s. */
+  apiSlow?: boolean;
 }
 
 export const ROWS = 6;
@@ -196,6 +198,12 @@ export function Header(props: HeaderProps): JSX.Element {
                 [{statusLabel(c().status)}]
               </span>
             )}
+          </Show>
+          <Show when={props.apiSlow}>
+            {" "}
+            <span class="cl-status cl-slow" role="status" data-api-slow="" title="A visible view has been waiting for the Kubernetes API server for more than 3 seconds">
+              API server slow
+            </span>
           </Show>
         </dd>
         <dt>User:</dt>

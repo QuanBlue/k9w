@@ -145,8 +145,8 @@ export interface OverviewReport {
 }
 
 /** Background: a refresh is not the person's own action (it does not keep the session awake). */
-export function getOverview(): Promise<OverviewReport> {
-  return request<OverviewReport>("/api/overview", { background: true });
+export function getOverview(o: { signal?: AbortSignal } = {}): Promise<OverviewReport> {
+  return request<OverviewReport>("/api/overview", { background: true, ...o });
 }
 
 /** How often the report is read again while the page is visible. The server shares one for 8 s. */

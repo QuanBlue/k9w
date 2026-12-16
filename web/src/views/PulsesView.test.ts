@@ -327,7 +327,7 @@ describe("PulsesView", () => {
     h.getPulsesHistory.mockResolvedValueOnce({ range: "1h", stepSec: 60, slots: 60, counts: { pods: [[4, 0]] } });
     t.view().act({ action: "pulseRange" } as Binding, { key: "t" } as KeyboardEvent);
     await Promise.resolve();
-    expect(h.getPulsesHistory).toHaveBeenLastCalledWith("_all", "1h", {});
+    expect(h.getPulsesHistory).toHaveBeenLastCalledWith("_all", "1h", { signal: expect.any(AbortSignal) });
     expect(textOf(t.root)).toContain('"count":"1h"');
 
     // Click range chip "6h" (and clicking active "6h" again is a no-op)
@@ -345,7 +345,7 @@ describe("PulsesView", () => {
     // Periodic background refresh & silent error fallback
     h.getPulsesHistory.mockRejectedValueOnce(new Error("offline"));
     await vi.advanceTimersByTimeAsync(HISTORY_REFRESH_MS);
-    expect(h.getPulsesHistory).toHaveBeenLastCalledWith("_all", "6h", { background: true });
+    expect(h.getPulsesHistory).toHaveBeenLastCalledWith("_all", "6h", { background: true, signal: expect.any(AbortSignal) });
 
     t.dispose();
   });

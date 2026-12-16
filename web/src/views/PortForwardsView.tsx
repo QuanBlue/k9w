@@ -3,25 +3,28 @@
 
 import { batch, createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, errorText, listPortForwards, stopPortForward, type PortForward } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { ConfirmDialog } from "../components/Dialogs";
 import { LinkDialog } from "../components/PortForwardDialog";
-import type { Binding } from "../keys";
+import { withRetryCtx, type Binding } from "../keys";
 import { FORWARD_COLS, forwardRows, linkOf } from "../portforward";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
+import { isPageHidden, onVisibilityChange } from "../viewLoad";
 
 const REFRESH_MS = 3_000;
 
 export default function PortForwardsView(): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [limit, setLimit] = createSignal("");
   const [stopping, setStopping] = createSignal<PortForward | null>(null);
   const [showing, setShowing] = createSignal<{ forward: PortForward; url: string } | null>(null);
   let list: PortForward[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let ctrl: AbortController | undefined;
   let alive = true;
   let latest = 0;
 
@@ -29,32 +32,47 @@ export default function PortForwardsView(): JSX.Element {
   async function load(background: boolean) {
     const mine = ++latest;
     clearTimeout(timer);
+    ctrl?.abort();
+    const c = new AbortController();
+    ctrl = c;
     try {
-      const r = await listPortForwards({ background });
-      if (!alive || mine !== latest) return;
+      const r = await listPortForwards({ background, signal: c.signal });
+      if (!alive || mine !== latest || c.signal.aborted) return;
       list = r.forwards;
       batch(() => {
         m.apply({ id: "", t: "cols", cols: FORWARD_COLS });
         m.apply({ id: "", t: "rows", rows: forwardRows(list) });
       });
       setLimit(`<${list.length} of ${r.limit}>`);
-      setErr(null);
+      setProblem(null);
     } catch (e) {
-      if (!alive || mine !== latest) return;
-      setErr(`cannot list the port forwards: ${errorText(e)}`);
+      if (!alive || mine !== latest || c.signal.aborted || isAbortError(e)) return;
+      setProblem(classifyApiError(e, { prefix: "cannot list the port forwards: ", retrying: true }));
       if (m.loading()) m.apply({ id: "", t: "rows", rows: [] });
+    } finally {
+      if (ctrl === c) ctrl = undefined;
     }
-    timer = setTimeout(() => void load(true), REFRESH_MS);
+    if (alive && mine === latest && !isPageHidden()) timer = setTimeout(() => void load(true), REFRESH_MS);
   }
 
   m.clear(true);
+  const offVis = onVisibilityChange(() => {
+    if (isPageHidden()) {
+      clearTimeout(timer);
+      ctrl?.abort();
+    } else {
+      void load(true);
+    }
+  });
   onMount(() => {
     void load(false);
     focusGrid();
   });
   onCleanup(() => {
     alive = false;
+    ctrl?.abort();
     clearTimeout(timer);
+    offVis();
     m.dispose();
   });
 
@@ -78,6 +96,7 @@ export default function PortForwardsView(): JSX.Element {
   }
 
   function act(b: Binding) {
+    if (b.action === "retry") return void load(false);
     if (tableKeys(env, m, b)) return;
     const f = selected();
     if (!f) return;
@@ -91,7 +110,7 @@ export default function PortForwardsView(): JSX.Element {
 
   createEffect(() => {
     env.setView({
-      ctxs: ["global", "nav", "table", "pfview"],
+      ctxs: withRetryCtx(["global", "nav", "table", "pfview"], !!problem()),
       labels: { select: "Link" },
       helpTitle: "Port Forwards",
       act,
@@ -106,7 +125,10 @@ export default function PortForwardsView(): JSX.Element {
         title="PortForwards"
         extra={limit()}
         label="Port forwards"
-        error={err()}
+        error={problem()?.title ?? null}
+        problem={problem()}
+        onRetry={() => void load(false)}
+        retryKey={!!problem()}
         onActivate={() => act({ action: "select" } as Binding)}
         bar={<p class="pf-bar">&lt;shift-f&gt; on a pod, container or service starts a forward. It ends after 15 minutes without traffic, and when you sign out or verify a new two-factor code.</p>}
       />

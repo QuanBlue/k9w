@@ -7,6 +7,7 @@
 
 import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { errorText, isSuperAdmin } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { adminRoute } from "../admin";
 import { presetClusterEdit } from "../clusters";
 import { withStepUp } from "../auth/stepup";
@@ -77,6 +78,7 @@ import { disabledReason, isViewer, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs } from "./env";
 import { OptionsDialog, ProjectionPage, SizingBar, type MetaItem, type ProjectionApi } from "./SizingParts";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
+import { isPageHidden, onVisibilityChange } from "../viewLoad";
 
 const REFRESH_MS = 120_000;
 
@@ -103,12 +105,14 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   const [period, setPeriod] = createSignal<Period>(DEFAULT_PERIOD);
   const [opts, setOpts] = createSignal<SizingOpts>(loadOpts());
   const [data, setData] = createSignal<Data>({});
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
+  const err = () => problem()?.title ?? null;
   const [asking, setAsking] = createSignal<SizingRow[] | null>(null);
   const [dlg, setDlg] = createSignal<Dlg>(null);
   const [proj, setProj] = createSignal<{ input: ProjInput; result: ProjectionResult } | null>(null);
   let projApi: ProjectionApi | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let loadCtrl: AbortController | undefined;
   let alive = true;
   let latest = 0;
   // Changes with the period, the options and the namespace: an answer of an earlier one is dropped.
@@ -165,27 +169,32 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     const want = secs ?? (s ? [s] : []);
     clearTimeout(timer);
     if (!want.length) return;
+    loadCtrl?.abort();
+    const ctrl = new AbortController();
+    loadCtrl = ctrl;
     const mine = ++latest;
     const ep = epoch;
     try {
-      const r = await getSizingReport(ns(), period(), opts(), want, { background });
-      if (!alive || ep !== epoch) return;
+      const r = await getSizingReport(ns(), period(), opts(), want, { background, signal: ctrl.signal });
+      if (!alive || ep !== epoch || ctrl.signal.aborted) return;
       setData((d) => merge(d, r, want));
       show();
-      setErr(null);
+      setProblem(null);
     } catch (e) {
-      if (!alive || ep !== epoch) return;
-      setErr(`cannot read the report: ${errorText(e)}`);
+      if (!alive || ep !== epoch || ctrl.signal.aborted || isAbortError(e)) return;
+      setProblem(classifyApiError(e, { prefix: "cannot read the report: ", retrying: true }));
       if (m.loading()) m.apply({ id: "", t: "rows", rows: [] });
+    } finally {
+      if (loadCtrl === ctrl) loadCtrl = undefined;
     }
-    if (mine === latest) timer = setTimeout(() => void load(true), REFRESH_MS);
+    if (mine === latest && alive && !isPageHidden()) timer = setTimeout(() => void load(true), REFRESH_MS);
   }
 
   /** What was read is stale (period, options): read the tab again. */
   function reset() {
     epoch++;
     setData({});
-    setErr(null);
+    setProblem(null);
     shape = "";
     void load(false);
   }
@@ -199,9 +208,19 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     setNumericCols(NUMERIC_COLS);
     focusGrid();
   });
+  const offVis = onVisibilityChange(() => {
+    if (isPageHidden()) {
+      clearTimeout(timer);
+      loadCtrl?.abort();
+    } else if (tab() !== "projection") {
+      void load(true);
+    }
+  });
   onCleanup(() => {
     alive = false;
+    loadCtrl?.abort();
     clearTimeout(timer);
+    offVis();
     setNumericCols([]);
     m.dispose();
   });
@@ -210,9 +229,10 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     if (t === tab()) return;
     setTab(t);
     setGroup("rows");
-    setErr(null);
+    setProblem(null);
     if (t === "projection") {
       clearTimeout(timer);
+      loadCtrl?.abort();
       return;
     }
     show();
@@ -502,6 +522,9 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
             namespaced={tab() !== "nodes"}
             label={`Right-sizing: ${TABS.find((x) => x.id === tab())?.title}`}
             error={tableErr()}
+            problem={problem()}
+            onRetry={() => void load(false)}
+            retryKey
             notice={notice()}
             onActivate={() => act({ action: "select" } as Binding, {} as KeyboardEvent)}
             bar={

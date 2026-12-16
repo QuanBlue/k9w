@@ -244,23 +244,25 @@ describe("overview view", () => {
 });
 
 describe("overview view: the rest of the page", () => {
-  it("shows the frame title, the read errors as banners, and reads again on r", async () => {
+  it("shows the frame title, the read errors as inline problem/stale states, and reads again on r", async () => {
     h.report = new Error("boom");
     const t = setup({ meCluster: undefined });
     expect(textOf(t.root)).toContain("[Overview|default|]");
     await tick();
-    expect(textOf(t.root)).toContain("{err}cannot read the overview: boom");
+    expect(textOf(t.root)).toContain("cannot read the overview: boom");
+    expect(textOf(t.root)).toContain("Retry");
     expect(textOf(t.root)).not.toContain("Reading the cluster");
     h.report = { ...REPORT, limited: true };
     t.act("ovRefresh");
     expect(t.flash).toHaveBeenLastCalledWith("reading the overview again");
     await tick();
     expect(textOf(t.root)).toContain("[Overview|default|your namespaces]");
-    expect(textOf(t.root)).not.toContain("{err}");
+    expect(textOf(t.root)).not.toContain("cannot read the overview");
     h.report = new Error("again");
     t.act("ovRefresh");
     await tick();
-    expect(textOf(t.root)).toContain("{warn}could not read the overview again (again): showing the last one");
+    expect(textOf(t.root)).toContain("stale · retrying");
+    expect(textOf(t.root)).toContain("cannot read the overview: again");
     expect(textOf(t.root)).toContain("Needs attention"); // the last report stays
     t.dispose();
   });

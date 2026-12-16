@@ -3,10 +3,11 @@
 // previous one). The table is fetched over HTTP and re-read every few seconds.
 
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { errorText, objectPath } from "../api";
+import { objectPath } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
 import { ConfirmDialog } from "../components/Dialogs";
-import type { Binding } from "../keys";
+import type { Binding, KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
@@ -15,6 +16,7 @@ import { getRollout, imageChanges, imagesText, ROLLOUT_COLS, rolloutRows, undoRo
 import { disabledReason, hiddenActions, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
+import { isPageHidden, onVisibilityChange } from "../viewLoad";
 
 const REFRESH_MS = 5000;
 
@@ -22,7 +24,7 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [revs, setRevs] = createSignal<Revision[]>([]);
   const [dlg, setDlg] = createSignal<{ to: Revision; from?: Revision } | null>(null);
   const ns = () => wireNs(props.route.ns);
@@ -38,17 +40,23 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
         let alive = true;
         let first = true;
         let inflight = false;
+        let ctrl: AbortController | undefined;
         m.clear(false);
         // Newest revision first.
         m.toggleSort("REVISION");
         m.toggleSort("REVISION");
-        setErr(null);
-        const load = () => {
-          if (inflight) return;
+        setProblem(null);
+        const load = (manual = false) => {
+          if (inflight) {
+            if (!manual) return;
+            ctrl?.abort();
+          }
           inflight = true;
-          getRollout(path())
+          const c = new AbortController();
+          ctrl = c;
+          getRollout(path(), { background: !first && !manual, signal: c.signal })
             .then(({ revisions }) => {
-              if (!alive) return;
+              if (!alive || c.signal.aborted) return;
               const sel = m.selectedRow();
               setRevs(revisions);
               m.apply({ id: "", t: "cols", cols: ROLLOUT_COLS });
@@ -57,22 +65,39 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
               const want = sel?.name ?? (first ? String(revisions.find((r) => !r.current)?.revision ?? "") : "");
               if (want) m.selectKeyWhere((row) => row.name === want);
               first = false;
-              setErr(null);
+              setProblem(null);
             })
             .catch((e) => {
-              if (!alive) return;
-              setErr(`cannot read the rollout history of ${name()}: ${errorText(e)}`);
+              if (!alive || c.signal.aborted || isAbortError(e)) return;
+              setProblem(classifyApiError(e, { prefix: `cannot read the rollout history of ${name()}: `, retrying: true }));
               if (first) m.apply({ id: "", t: "rows", rows: [] });
               first = false;
             })
-            .finally(() => (inflight = false));
+            .finally(() => {
+              if (ctrl === c) {
+                ctrl = undefined;
+                inflight = false;
+              }
+            });
         };
-        reload = load;
-        load();
-        const timer = setInterval(load, REFRESH_MS);
+        reload = () => {
+          setProblem(null);
+          if (m.total() === 0) m.clear(false);
+          load(true);
+        };
+        load(false);
+        const timer = setInterval(() => {
+          if (!isPageHidden()) load(false);
+        }, REFRESH_MS);
+        const offVis = onVisibilityChange(() => {
+          if (isPageHidden()) ctrl?.abort();
+          else load(false);
+        });
         onCleanup(() => {
           alive = false;
+          ctrl?.abort();
           clearInterval(timer);
+          offVis();
         });
         focusGrid();
       },
@@ -107,6 +132,7 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
   }
 
   function act(b: Binding) {
+    if (b.action === "retry") return reload?.();
     if (b.action === "sortName") {
       m.toggleSort("REVISION");
       env.flash(`sorted by REVISION ${m.sort().desc ? "descending" : "ascending"}`);
@@ -124,9 +150,11 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
     }
   }
 
+  const canRetryKey = () => !!problem() && m.total() === 0;
   createEffect(() => {
+    const ctxs: KeyCtx[] = canRetryKey() ? ["global", "nav", "table", "retry"] : ["global", "nav", "table", "rollouthist"];
     env.setView({
-      ctxs: ["global", "nav", "table", "rollouthist"],
+      ctxs,
       labels: { select: "Details", sortName: "Sort Revision" },
       helpTitle: "Rollout history",
       act,
@@ -137,7 +165,16 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
 
   return (
     <>
-      <TableFrame m={m} title="Rollout history" scope={`${ns()}/${name()}`} label={`Rollout history of ${name()}`} error={err()} />
+      <TableFrame
+        m={m}
+        title="Rollout history"
+        scope={`${ns()}/${name()}`}
+        label={`Rollout history of ${name()}`}
+        error={problem()?.title ?? null}
+        problem={problem()}
+        onRetry={() => reload?.()}
+        retryKey={canRetryKey()}
+      />
       <Show when={dlg()} keyed>
         {(d) => (
           <ConfirmDialog

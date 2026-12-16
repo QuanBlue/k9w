@@ -104,6 +104,28 @@ describe("parseFrame", () => {
       reason: "rbac",
       message: "no",
     });
+    // Per-subscription API server timeout/unavailable frames (both string code and numeric code + reason).
+    expect(parseFrame('{"id":"7","t":"err","code":"apiserver_timeout","message":"slow"}')).toEqual({
+      id: "7",
+      t: "err",
+      code: 504,
+      reason: "apiserver_timeout",
+      message: "slow",
+    });
+    expect(parseFrame('{"id":"7","t":"err","code":"apiserver_unavailable","message":"down"}')).toEqual({
+      id: "7",
+      t: "err",
+      code: 503,
+      reason: "apiserver_unavailable",
+      message: "down",
+    });
+    expect(parseFrame('{"id":"7","t":"stale","code":"apiserver_timeout","message":"waiting"}')).toEqual({
+      id: "7",
+      t: "stale",
+      code: 504,
+      reason: "apiserver_timeout",
+      message: "waiting",
+    });
   });
   it("ignores junk", () => {
     expect(parseFrame("nope")).toBeNull();

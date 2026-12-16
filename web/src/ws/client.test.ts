@@ -639,6 +639,22 @@ describe("WsClient: less common turns", () => {
     expect(streamGot).toEqual([]);
   });
 
+  it("keeps subscription registered on apiserver_timeout/apiserver_unavailable so recovery frames arrive", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const got: string[] = [];
+    const unsub = c.subscribe("v1/pods", "d", (f) => got.push(f.t === "err" ? `err:${f.reason}` : f.t));
+    ws.recv({ id: "1", t: "err", code: 504, reason: "apiserver_timeout", message: "deadline" });
+    ws.recv({ id: "1", t: "err", code: "apiserver_unavailable", message: "refused" });
+    ws.recv({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    ws.recv({ id: "1", t: "rows", rows: [] });
+    expect(got).toEqual(["err:apiserver_timeout", "err:apiserver_unavailable", "cols", "rows"]);
+    unsub();
+    expect(ws.sent.at(-1)).toEqual({ op: "unsub", id: "1" });
+  });
+
   it("opens a debug stream, delivers debugStatus/debugReady/binary/exit frames, and resizes", () => {
     const c = make();
     c.start();

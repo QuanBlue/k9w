@@ -284,7 +284,8 @@ describe("tableKeys & openShell & TableFrame", () => {
     const txt = textOf(root);
     expect(txt).toContain("watch paused");
     expect(txt).toContain("prop error");
-    expect(txt).toContain("Explained. 400: bad selector. These rows are old.");
+    expect(txt).toContain("stale · retrying");
+    expect(txt).toContain("Explained. 400: bad selector");
     expect(txt).toContain("prop notice");
     h.vtProps.onActivate();
     expect(onActivate).toHaveBeenCalled();
@@ -770,7 +771,8 @@ describe("ResourceList", () => {
       // The "Loading… N rows" line is gone: the view slot shows a spinner (LoadSpinner) while the view loads.
       expect(textOf(root)).not.toContain("Loading…");
       m.apply({ id: "1", t: "err", message: "down" } as any);
-      expect(textOf(root)).toContain("down. These rows are old.");
+      expect(textOf(root)).toContain("stale · retrying");
+      expect(textOf(root)).toContain("down");
       expect(textOf(root)).not.toContain(": down");
       dispose();
       m.dispose();
@@ -1119,7 +1121,7 @@ describe("ContainersList: watch frames", () => {
 });
 
 describe("TableFrame controls", () => {
-  it("renders <Reconnect now> on stale/err banners and <Clear filter> when filter hides rows", () => {
+  it("renders <Retry> on stale/err banners and <Clear filter> when filter hides rows", () => {
     const t = makeEnv("/ns/default/pods");
     const retryNow = vi.fn();
     (t.env.ws as any).retryNow = retryNow;
@@ -1140,7 +1142,7 @@ describe("TableFrame controls", () => {
         }) as any,
       root,
     );
-    const reconn = findAll(root, "button").find((b) => textOf(b).includes("Reconnect now"))!;
+    const reconn = findAll(root, "button").find((b) => textOf(b).includes("Retry"))!;
     const pd = vi.fn();
     reconn.props.onMouseDown({ preventDefault: pd });
     reconn.props.onClick();
@@ -1152,7 +1154,7 @@ describe("TableFrame controls", () => {
     expect(onClearFilter).toHaveBeenCalledTimes(1);
     dispose();
 
-    // Error banner <Reconnect now> with custom onReconnect and fallback env.ws.retryNow
+    // Error problem panel <Retry> with fallback env.ws.retryNow
     m.apply({ id: "1", t: "err", code: 503, message: "upstream unavailable" });
     const rootErr = createNode("root-err");
     const dErr = render(
@@ -1165,7 +1167,7 @@ describe("TableFrame controls", () => {
         }) as any,
       rootErr,
     );
-    const errReconn = findAll(rootErr, "button").find((b) => textOf(b).includes("Reconnect now"))!;
+    const errReconn = findAll(rootErr, "button").find((b) => textOf(b).includes("Retry"))!;
     const pdErr = vi.fn();
     errReconn.props.onMouseDown({ preventDefault: pdErr });
     expect(pdErr).toHaveBeenCalledTimes(1);
@@ -1196,7 +1198,7 @@ describe("TableFrame controls", () => {
     t.frame({ id: "1", t: "stale", code: 504, message: "paused" });
     t.view().filter!.set("no-match");
 
-    const reconn = findAll(root, "button").find((b) => textOf(b).includes("Reconnect now"))!;
+    const reconn = findAll(root, "button").find((b) => textOf(b).includes("Retry"))!;
     reconn.props.onClick();
     expect(retryNow).toHaveBeenCalledTimes(1);
     expect(t.subscribe).toHaveBeenCalledTimes(2);

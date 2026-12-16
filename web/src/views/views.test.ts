@@ -147,7 +147,10 @@ describe("containers view", () => {
     await tick();
     t.diff();
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.gets).toEqual([{ background: false }, { background: true }]);
+    expect(h.gets).toEqual([
+      { background: false, signal: expect.any(AbortSignal) },
+      { background: true, signal: expect.any(AbortSignal) },
+    ]);
     dispose();
   });
 });

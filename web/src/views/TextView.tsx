@@ -3,15 +3,17 @@
 // scroll (h/l) with edge markers. No editor is loaded.
 // Decode (k9s "x") shows a Secret's values; they live only in this view.
 
-import { trackViewLoading } from "../viewLoad";
+import { trackViewLoading, useSlowWait } from "../viewLoad";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { ApiError, errorText, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
+import { ApiError, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
 import { EdgeCues } from "../components/EdgeCues";
 import { hideWhenIdle, REVEAL_SECONDS } from "../text/autohide";
 import { Banner, Frame } from "../components/Frame";
+import { StaleBanner, ViewProblem, ViewWaiting } from "../components/ViewStatus";
 import { helmHidden, isHelmRes, valuesKey, valuesTitle } from "../helm";
-import type { Binding, KeyCtx } from "../keys";
+import { withRetryCtx, type Binding, type KeyCtx } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
 import { cuesFor, sameCues } from "../text/edges";
@@ -36,8 +38,11 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   const [lines, setLines] = createSignal<string[]>([]);
   const [masked, setMasked] = createSignal(false);
   const [loading, setLoading] = createSignal(true);
-  const [err, setErr] = createSignal<string | null>(null);
-  trackViewLoading(() => loading() && !err());
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
+  const err = () => problem()?.title ?? null;
+  const isWaiting = () => loading() && !problem();
+  trackViewLoading(isWaiting);
+  const wait = useSlowWait(isWaiting);
   const [query, setQuery] = createSignal("");
   const [cur, setCur] = createSignal(-1);
   const [vp, setVp] = createSignal({ top: 0, height: 0 }, { equals: (a, b) => a.top === b.top && a.height === b.height });
@@ -86,17 +91,21 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   createEffect(
     on(
       () => [formatRoute(props.route), run()] as const,
-      () => {
+      ([, runVal], prev) => {
         let alive = true;
+        const ctrl = new AbortController();
+        const sameRoute = prev && prev[0] === formatRoute(props.route);
         onCleanup(() => {
           alive = false;
+          ctrl.abort();
           if (sensitive) setLines([]); // drop the values
         });
-        setErr(null);
-        setLines([]);
+        setProblem(null);
+        // Keep previously loaded lines on in-place reload/retry so stale data stays visible until new text arrives.
+        if (!sameRoute || sensitive) setLines([]);
         if (off || untrack(ask)) {
           setLoading(false);
-          if (off) setErr(off);
+          if (off) setProblem({ kind: "error", title: off });
           return;
         }
         setLoading(true);
@@ -106,40 +115,44 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         let req: Promise<Res>;
         switch (props.kind) {
           case "notes":
-            req = getHelmNotes(ns(), props.route.name!, hrev).then((r) => ({ text: r.text || "This release has no notes.", masked: false, rev: r.revision }));
+            req = getHelmNotes(ns(), props.route.name!, hrev, { signal: ctrl.signal }).then((r) => ({ text: r.text || "This release has no notes.", masked: false, rev: r.revision }));
             break;
           case "manifest":
-            req = getHelmManifest(ns(), props.route.name!, hrev).then((r) => ({ text: r.yaml, masked: r.masked, rev: r.revision }));
+            req = getHelmManifest(ns(), props.route.name!, hrev, { signal: ctrl.signal }).then((r) => ({ text: r.yaml, masked: r.masked, rev: r.revision }));
             break;
           case "values":
-            req = withStepUp(() => getHelmValues(ns(), props.route.name!, { rev: hrev, all: all() }), `reveal Helm values of ${scope()}`).then((r) => ({ text: r.yaml, masked: false, rev: r.revision }));
+            req = withStepUp(() => getHelmValues(ns(), props.route.name!, { rev: hrev, all: all(), signal: ctrl.signal }), `reveal Helm values of ${scope()}`).then((r) => ({ text: r.yaml, masked: false, rev: r.revision }));
             break;
           case "yaml":
-            req = getObjectYaml(p).then((r) => ({ text: r.yaml, masked: !!r.masked }));
+            req = getObjectYaml(p, { signal: ctrl.signal }).then((r) => ({ text: r.yaml, masked: !!r.masked }));
             break;
           case "decode":
-            req = withStepUp(() => revealSecretJson<Parameters<typeof decodeSecret>[0]>(p), `decode Secret ${scope()}`).then((r) => ({ text: decodeSecret(r.object), masked: false }));
+            req = withStepUp(() => revealSecretJson<Parameters<typeof decodeSecret>[0]>(p, { signal: ctrl.signal }), `decode Secret ${scope()}`).then((r) => ({ text: decodeSecret(r.object), masked: false }));
             break;
           default:
-            req = getDescribe(p).then((r) => ({ text: r.text, masked: false }));
+            req = getDescribe(p, { signal: ctrl.signal }).then((r) => ({ text: r.text, masked: false }));
         }
+        void runVal;
         req
           .then((r) => {
             if (!alive) return;
             setLines(visible(r.text ?? "").replace(/\n$/, "").split("\n"));
             setMasked(!sensitive && (r.masked || secret));
             setShownRev(r.rev);
+            setProblem(null);
           })
           .catch((e) => {
-            if (!alive) return;
+            if (!alive || isAbortError(e)) return;
             if (sensitive && e instanceof ApiError && e.status === 401 && e.code === "stepup_required") {
               setAsk(true);
               env.flash(writeErrorText("reveal", e), "warn");
               return;
             }
-            const msg = sensitive ? writeErrorText("reveal", e) : errorText(e);
-            setErr(msg);
-            env.flash(msg, "err");
+            const prob = classifyApiError(e);
+            const finalProb: ViewProblemInfo =
+              sensitive && prob.kind === "error" ? { kind: "error", title: writeErrorText("reveal", e) } : prob;
+            setProblem(finalProb);
+            env.flash(finalProb.title, "err");
           })
           .finally(() => alive && setLoading(false));
       },
@@ -308,6 +321,9 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         return jump(1);
       case "searchPrev":
         return jump(-1);
+      case "retry":
+        if (!off && !ask()) setRun((n) => n + 1);
+        return;
       case "escape":
         if (query()) return setSearch("");
         env.back();
@@ -353,11 +369,14 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         return "Describe";
     }
   };
+  const canRetry = () => !off && !ask() && !!problem();
   const ctxs = (): KeyCtx[] => {
-    if (hvalues) return ask() ? ["global", "nav", "text", "reveal"] : ["global", "nav", "text", "hvalues"];
-    if (decode) return ask() ? ["global", "nav", "text", "reveal"] : ["global", "nav", "text"];
-    if (helm) return ["global", "nav", "text"];
-    return secret ? ["global", "nav", "text", "edit", "secret"] : ["global", "nav", "text", "edit"];
+    let base: KeyCtx[];
+    if (hvalues) base = ask() ? ["global", "nav", "text", "reveal"] : ["global", "nav", "text", "hvalues"];
+    else if (decode) base = ask() ? ["global", "nav", "text", "reveal"] : ["global", "nav", "text"];
+    else if (helm) base = ["global", "nav", "text"];
+    else base = secret ? ["global", "nav", "text", "edit", "secret"] : ["global", "nav", "text", "edit"];
+    return withRetryCtx(base, canRetry());
   };
   createEffect(() =>
     env.setView({
@@ -431,12 +450,26 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       <Show when={hvalues && !ask() && !err() && !loading()}>
         <Banner level="warn">{hvalues ? "Values in clear. They are not stored; leaving this view drops them." : "Secret values in clear. They are not stored; leaving this view drops them."}</Banner>
       </Show>
+      <Show when={lines().length > 0 && problem()}>
+        {(p) => (
+          <StaleBanner
+            retrying={false}
+            message={p().detail ? `${p().title} (${p().detail})` : p().title}
+            onRetry={!off ? () => setRun((n) => n + 1) : undefined}
+            retryKey={canRetry()}
+          />
+        )}
+      </Show>
       <div class="scroll-wrap">
-        <Show when={err()}>
-          <div class="empty empty-full text-error" role="alert">
-            <span class="empty-text empty-err">{err()}</span>
-            <span class="empty-hint">&lt;esc&gt; or ← Back to go back</span>
-          </div>
+        <Show when={lines().length === 0 && problem()}>
+          {(p) => (
+            <div class="empty empty-full text-error">
+              <ViewProblem problem={p()} onRetry={!off ? () => setRun((n) => n + 1) : undefined} retryKey={canRetry()} backHint />
+            </div>
+          )}
+        </Show>
+        <Show when={loading() && lines().length === 0 && !problem() && !ask()}>
+          <ViewWaiting class="view-wait-full" slow={wait.slow()} elapsed={wait.elapsed()} skeleton />
         </Show>
         <div
           ref={el}

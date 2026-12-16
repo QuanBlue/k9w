@@ -99,7 +99,7 @@ describe("ChangeHistory", () => {
   it("lists the versions and diffs the one under the cursor", async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.getHistory).toHaveBeenCalledWith("_/v1/configmaps/default/cm", { background: false });
+    expect(h.getHistory).toHaveBeenCalledWith("_/v1/configmaps/default/cm", { background: false, signal: expect.any(AbortSignal) });
     const m = h.frameProps.m;
     expect(m.selectedRow()?.name).toBe("new");
     expect(m.selectedRow()?.cells[1]).toBe("outside k9w (helm)");
@@ -109,7 +109,7 @@ describe("ChangeHistory", () => {
     // Refreshes in the background and keeps the cursor.
     m.selectKeyWhere((r: { name: string }) => r.name === "old");
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(h.getHistory).toHaveBeenLastCalledWith("_/v1/configmaps/default/cm", { background: true });
+    expect(h.getHistory).toHaveBeenLastCalledWith("_/v1/configmaps/default/cm", { background: true, signal: expect.any(AbortSignal) });
     expect(m.selectedRow()?.name).toBe("old");
     expect(text(() => h.frameProps.foot)).toContain("the object at");
     t.press("select");
@@ -208,7 +208,7 @@ describe("ChangeHistory: the rest", () => {
     before.dispose();
     const t = mount(ns, { ns: "_", resource: "namespaces", name: "shop", view: "changes" });
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.getHistory).toHaveBeenCalledWith("_/v1/namespaces/_/shop", { background: false });
+    expect(h.getHistory).toHaveBeenCalledWith("_/v1/namespaces/_/shop", { background: false, signal: expect.any(AbortSignal) });
     expect(h.frameProps.scope).toBe("shop");
     expect(h.frameProps.label).toBe("Change history of shop");
     t.dispose();

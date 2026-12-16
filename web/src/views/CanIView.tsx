@@ -3,10 +3,11 @@
 // chunk.
 
 import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
-import { errorText, getCanIRules, type CanIRules } from "../api";
+import { getCanIRules, type CanIRules } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { CANI_RES } from "../cani";
 import { favourites } from "../favs";
-import type { Binding } from "../keys";
+import { withRetryCtx, type Binding } from "../keys";
 import { RBAC_COLS, rbacRows, verbClass } from "../rbac";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
@@ -17,31 +18,36 @@ export default function CanIView(props: { route: Route }): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [answer, setAnswer] = createSignal<CanIRules | null>(null);
+  const [retrySeq, setRetrySeq] = createSignal(0);
 
   createEffect(
     on(
-      () => formatRoute(props.route),
+      () => [formatRoute(props.route), retrySeq()] as const,
       () => {
         let alive = true;
-        onCleanup(() => (alive = false));
+        const ctrl = new AbortController();
+        onCleanup(() => {
+          alive = false;
+          ctrl.abort();
+        });
         m.clear(false);
-        setErr(null);
+        setProblem(null);
         setAnswer(null);
         const show = (rows: ReturnType<typeof rbacRows>) => {
           m.apply({ id: "", t: "cols", cols: RBAC_COLS });
           m.apply({ id: "", t: "rows", rows });
         };
-        getCanIRules(props.route.ns, props.route.name).then(
+        getCanIRules(props.route.ns, props.route.name, { signal: ctrl.signal }).then(
           (r) => {
-            if (!alive) return;
+            if (!alive || ctrl.signal.aborted) return;
             setAnswer(r);
             show(rbacRows([...r.resourceRules, ...r.nonResourceRules]));
           },
           (e) => {
-            if (!alive) return;
-            setErr(`cannot read the rules of ${props.route.name ?? "your account"} in ${props.route.ns}: ${errorText(e)}`);
+            if (!alive || ctrl.signal.aborted || isAbortError(e)) return;
+            setProblem(classifyApiError(e, { prefix: `cannot read the rules of ${props.route.name ?? "your account"} in ${props.route.ns}: ` }));
             show([]);
           },
         );
@@ -51,6 +57,7 @@ export default function CanIView(props: { route: Route }): JSX.Element {
   );
 
   function act(b: Binding, e: KeyboardEvent) {
+    if (b.action === "retry") return setRetrySeq((n) => n + 1);
     if (tableKeys(env, m, b)) return;
     if (b.action === "nsFav") {
       const favs = favourites();
@@ -64,7 +71,7 @@ export default function CanIView(props: { route: Route }): JSX.Element {
 
   createEffect(() => {
     env.setView({
-      ctxs: ["global", "nav", "table", "nsKeys"],
+      ctxs: withRetryCtx(["global", "nav", "table", "nsKeys"], !!problem()),
       helpTitle: "Can I",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
@@ -89,7 +96,10 @@ export default function CanIView(props: { route: Route }): JSX.Element {
       title="CanI"
       scope={props.route.name ? `${props.route.name}@${props.route.ns}` : props.route.ns}
       label="Your rights"
-      error={err()}
+      error={problem()?.title ?? null}
+      problem={problem()}
+      onRetry={() => setRetrySeq((n) => n + 1)}
+      retryKey={!!problem()}
       cellClass={verbClass}
       bar={
         <Show when={answer()} keyed>

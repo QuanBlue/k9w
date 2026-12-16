@@ -22,10 +22,13 @@
 // helpers are in overview.ts, the charts in OverviewCharts.tsx.
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { errorText, type ClusterInfo } from "../api";
+import type { ClusterInfo } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { ClusterMark } from "../components/ClusterMark";
-import { Banner, Frame } from "../components/Frame";
+import { Frame } from "../components/Frame";
+import { StaleBanner, ViewProblem, ViewWaiting } from "../components/ViewStatus";
 import type { Binding } from "../keys";
+import { isPageHidden, onVisibilityChange, trackViewLoading, useSlowWait } from "../viewLoad";
 import { OVERVIEW_RES } from "../names";
 import {
   BLOCKS,
@@ -76,8 +79,11 @@ const TOP_NAMESPACES = 5;
 export default function OverviewView(props: { route: Route; cluster?: Pick<ClusterInfo, "label" | "color"> }): JSX.Element {
   const env = useEnv();
   const [report, setReport] = createSignal<OverviewReport | null>(null);
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [now, setNow] = createSignal(Date.now());
+  const isWaiting = () => !report() && !problem();
+  trackViewLoading(isWaiting);
+  const wait = useSlowWait(isWaiting);
 
   // ---- where we are: the summary (-1) or the detail of a block, and its preset ----
   const detail = () => blockIndex(props.route.name);
@@ -106,19 +112,26 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   // ---- reading the report ----
   let alive = true;
   let busy = false;
+  let ctrl: AbortController | undefined;
   async function refresh() {
     if (busy) return;
     busy = true;
+    const c = new AbortController();
+    ctrl = c;
     try {
-      const r = await getOverview();
-      if (!alive) return;
+      const r = await getOverview({ signal: c.signal });
+      if (!alive || c.signal.aborted) return;
       setReport(r);
-      setErr(null);
+      setProblem(null);
     } catch (e) {
-      if (alive) setErr(errorText(e));
+      if (!alive || c.signal.aborted || isAbortError(e)) return;
+      setProblem(classifyApiError(e, { prefix: "cannot read the overview: ", retrying: true }));
     } finally {
-      busy = false;
-      setNow(Date.now());
+      if (ctrl === c) {
+        ctrl = undefined;
+        busy = false;
+      }
+      if (alive) setNow(Date.now());
     }
   }
   void refresh();
@@ -128,19 +141,24 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     timer = setInterval(() => void refresh(), REFRESH_MS);
   };
   const onVisibility = () => {
-    if (document.visibilityState === "hidden") return clearInterval(timer);
+    if (isPageHidden()) {
+      clearInterval(timer);
+      ctrl?.abort();
+      return;
+    }
     void refresh();
     start();
   };
-  if (document.visibilityState !== "hidden") start();
-  document.addEventListener("visibilitychange", onVisibility);
+  if (!isPageHidden()) start();
+  const offVis = onVisibilityChange(onVisibility);
   // The ages move on between reads.
   const tick = setInterval(() => setNow(Date.now()), 5_000);
   onCleanup(() => {
     alive = false;
+    ctrl?.abort();
     clearInterval(timer);
     clearInterval(tick);
-    document.removeEventListener("visibilitychange", onVisibility);
+    offVis();
   });
 
   // ---- the blocks ----
@@ -457,11 +475,16 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   };
   const kpiOpen = (k: Kpi) => openDetail(k.block, { only: k.only });
   return (
-    <Frame title={{ name: "Overview", scope: scope(), extra: report()?.limited ? "your namespaces" : undefined }}>
-      <Show when={err()}>
-        <Banner level={report() ? "warn" : "err"}>
-          {report() ? `could not read the overview again (${visible(err()!)}): showing the last one` : `cannot read the overview: ${visible(err()!)}`}
-        </Banner>
+    <Frame title={{ name: "Overview", scope: scope(), extra: [report()?.limited ? "your namespaces" : undefined, report() && problem() ? "[stale · retrying]" : undefined].filter(Boolean).join(" ") || undefined }}>
+      <Show when={report() && problem()}>
+        {(p) => (
+          <StaleBanner
+            retrying
+            message={p().detail ? `${p().title} (${p().detail})` : p().title}
+            onRetry={() => void refresh()}
+            retryKey
+          />
+        )}
       </Show>
       <Show when={report()}>{(r) => <KpiStrip items={kpis(r())} onPick={kpiPick} onOpen={kpiOpen} />}</Show>
       <div
@@ -473,7 +496,17 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
         role="group"
         aria-label={detail() < 0 ? "Cluster overview" : `Cluster overview: ${BLOCKS[detail()]!.title}`}
       >
-        <Show when={all()} fallback={<Show when={!err()}><div class="ov-loading">Reading the cluster…</div></Show>}>
+        <Show
+          when={all()}
+          fallback={
+            <Show
+              when={problem()}
+              fallback={<ViewWaiting slow={wait.slow()} elapsed={wait.elapsed()} label="Reading the cluster…" skeleton />}
+            >
+              {(p) => <ViewProblem problem={p()} onRetry={() => void refresh()} retryKey />}
+            </Show>
+          }
+        >
           <Show
             when={detail() >= 0}
             fallback={

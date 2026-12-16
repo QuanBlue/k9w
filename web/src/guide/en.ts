@@ -536,7 +536,7 @@ export const en: Section[] = [
           {
             keys: [
               ["shift-b", "Name and keep this view: cluster, resource, namespace, filter, order"],
-              [":bm", "List the bookmarks"],
+              [":bm", "List the bookmarks (or click `★ Bookmarks` in the footer)"],
               ["Enter", "Open one"],
               ["r", "Rename"],
               ["ctrl-d", "Delete"],
@@ -1451,7 +1451,7 @@ export const en: Section[] = [
       {
         keys: [
           [":theme", "Picker: `j` `k` preview, `/` filter, `Enter` keep, `Esc` back"],
-          ["a", "In the picker: use it for Auto (dark or light)"],
+          ["a", "In the picker: use it for Auto (dark or light), or click `auto` on the row"],
           [":theme dracula", "Set one directly"],
           [":theme auto", "Follow the system setting (the default is k9s)"],
           [":theme auto dracula solarized-light", "Auto with your dark and light themes"],

@@ -96,7 +96,11 @@ type AdminInfo struct {
 	// slice) only when running in-cluster on the primary cluster; nil/omitted
 	// for remote clusters and local/dev modes so the UI never warns falsely.
 	AccessNamespaces *[]string `json:"accessNamespaces,omitempty"`
-	CreatedAt        time.Time `json:"createdAt"`
+	// StaleGroups lists group subjects in Access that are no longer in the
+	// server's group allowlist (auth.groups). They grant no access and are
+	// preserved on save until explicitly removed.
+	StaleGroups []string  `json:"staleGroups,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
@@ -417,7 +421,6 @@ func (r *Registry) populateStaticLocked(next, current map[string]*entry) []*entr
 	for _, id := range ids {
 		sc := r.static[id]
 		c := sc.Stored
-		c.Access = r.allowedOnly(c.Access)
 		l := sc.Look
 		if old := current[id]; old != nil && old.managed && old.stored.Creds == c.Creds && old.stored.DisplayName == c.DisplayName {
 			old.look.Store(&l)
@@ -534,8 +537,8 @@ func (r *Registry) Load(ctx context.Context) error {
 			r.opt.Logger.Warn("clusters: skipping a stored cluster that cannot be used", "cluster", c.ID, "reason", err.Error())
 			continue
 		}
-		// A custom entry of a group that left the allowlist grants nothing: it is dropped.
-		c.Access = r.allowedOnly(c.Access)
+		// Keep rows referencing groups removed from auth.groups intact so they are
+		// flagged stale instead of silently dropped on save; Compute() ignores them.
 		next[c.ID] = newEntry(c, f)
 	}
 	r.mu.Lock()
@@ -849,6 +852,7 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	}
 	st := r.accessOf(e)
 	a.Access = cloneAccess(Effective(st.entries))
+	a.StaleGroups = r.staleGroupsIn(a.Access)
 	a.AllowedGroups = groupNames(st.entries)
 	a.RBACHash, a.RBACStale = r.rbacState(e, st)
 	if e.primary {
@@ -1151,7 +1155,7 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		}
 		st.DisplayName = name
 	}
-	table, given, err := r.accessFromSpec(spec)
+	table, given, err := r.accessFromSpecFor(spec, oldAcc.entries)
 	if err != nil {
 		return AdminInfo{}, err
 	}

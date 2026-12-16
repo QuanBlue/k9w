@@ -451,14 +451,15 @@ func TestStoredClusterMigratesFromAllowedGroups(t *testing.T) {
 	if err != nil || info.RBACStale {
 		t.Fatalf("%+v %v", info, err)
 	}
-	// "gone" is not on the allowlist, so its migrated entry was dropped; the
-	// editors wait for their namespaces (assess-1 D3); the admin row shows.
-	g := Compute(info.Access, "u", []string{"k9w:editor", "ops", "k9w:viewer"}, allowlist)
+	// "gone" is not on the allowlist, so its migrated entry is kept (marked stale,
+	// never stripped) and ignored by Compute; the editors wait for their namespaces
+	// (assess-1 D3); the admin row shows.
+	g := Compute(info.Access, "u", []string{"k9w:editor", "ops", "k9w:viewer", "gone"}, allowlist)
 	if !slices.Equal(g.Groups, []string{"ops"}) || info.Access[0].Name != AdminGroup || info.Access[0].Role != RoleAdmin {
 		t.Fatalf("%+v %+v", g, info.Access)
 	}
-	if !slices.Equal(info.AllowedGroups, []string{"k9w:editor", "ops"}) {
-		t.Fatalf("%v", info.AllowedGroups)
+	if !slices.Equal(info.AllowedGroups, []string{"gone", "k9w:editor", "ops"}) || !slices.Equal(info.StaleGroups, []string{"gone"}) {
+		t.Fatalf("AllowedGroups=%v StaleGroups=%v", info.AllowedGroups, info.StaleGroups)
 	}
 	// Changing the table makes the manifest out of date (the baseline becomes a hash).
 	info2, err := r.SetAccess(ctx, "prod", append(slices.Clone(info.Access), ent(SubjectUser, "bob", RoleViewer, "a")))

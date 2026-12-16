@@ -1360,6 +1360,8 @@ export interface AdminCluster extends ClusterInfo {
   accessExceeds?: string[];
   /** In-cluster Helm rbac.accessNamespaces for the primary cluster; absent when unknown (remote cluster or local/dev mode). */
   accessNamespaces?: string[];
+  /** Group names in access that are no longer in the server's group allowlist (auth.groups). */
+  staleGroups?: string[];
   createdAt?: string;
   updatedAt?: string;
   // The monitor's last snapshot (absent until the first check).

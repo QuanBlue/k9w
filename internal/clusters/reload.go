@@ -98,19 +98,25 @@ func (r *Registry) stale() bool {
 	return at == nil || r.opt.Now().Sub(*at) > r.opt.MaxStale
 }
 
-// allowedOnly drops the custom entries of groups that left the allowlist: they
-// grant nothing.
-func (r *Registry) allowedOnly(table []AccessEntry) []AccessEntry {
-	return slices.DeleteFunc(slices.Clone(table), func(e AccessEntry) bool {
-		return e.Role == RoleCustom && !slices.Contains(r.groupSource().Allowed(), e.Name)
-	})
+// staleGroupsIn lists sorted unique group subjects in table that are not in the
+// live group allowlist (auth.groups).
+func (r *Registry) staleGroupsIn(table []AccessEntry) []string {
+	allowed := r.groupSource().Allowed()
+	var out []string
+	for _, e := range table {
+		if e.Subject == SubjectGroup && !slices.Contains(allowed, e.Name) {
+			out = append(out, e.Name)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // matches reports whether a stored cluster is still what e serves.
 func (r *Registry) matches(c Stored, e *entry) bool {
 	acc := r.accessOf(e)
 	return c.DisplayName == e.stored.DisplayName && c.Creds == e.stored.Creds &&
-		c.RBACApplied == acc.applied && sameAccess(normalAccess(r.allowedOnly(c.Access)), acc.entries)
+		c.RBACApplied == acc.applied && sameAccess(normalAccess(c.Access), acc.entries)
 }
 
 // applyLocked makes the registry serve what a snapshot holds. Entries whose
@@ -127,7 +133,6 @@ func (r *Registry) applyLocked(ctx context.Context, snap store.Snapshot) error {
 			r.opt.Logger.Warn("clusters: Helm-managed cluster is shadowing a stored console cluster in k9w-clusters", "cluster", c.ID)
 			continue
 		}
-		c.Access = r.allowedOnly(c.Access)
 		if old := current[c.ID]; old != nil && old.stored.Creds == c.Creds && old.stored.DisplayName == c.DisplayName {
 			next[c.ID] = old
 			was, now := r.accessOf(old), &accessState{entries: normalAccess(c.Access), applied: c.RBACApplied}

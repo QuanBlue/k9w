@@ -531,6 +531,7 @@ export function createAccessSlice(
     acMissingNs,
     acMissingSnippet,
     acIsMissingNs,
+    acIsStaleGroup: (name: string) => (props.cluster.staleGroups ?? []).includes(name),
     hasAccessCheck: () => !!props.onCheckAccess,
     acChecking,
     acCheckErr,

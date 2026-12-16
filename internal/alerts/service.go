@@ -291,12 +291,13 @@ type Service struct {
 	tgTitleMu sync.Mutex
 	tgTitles  map[int64]tgTitleEntry
 	// tgHintMu guards cached group-admin lookups, privacy-hint rate limits,
-	// bot-admin elections and last-addressed bot tracking.
+	// bot-admin elections, last-addressed bot tracking and seen non-k9w bots.
 	tgHintMu         sync.Mutex
 	tgAdminCache     map[tgAdminKey]tgAdminEntry
 	tgPrivacyHintAt  map[tgAdminKey]time.Time
 	tgBotAdminsCache map[tgAdminKey]tgBotAdminsEntry
 	tgLastAddressed  map[tgAdminKey]lastAddressedBot
+	tgNonK9wBots     map[tgAdminKey][]nonK9wBot
 	// reveal reads a Secret as a paired person (SetReveal).
 	reveal atomic.Pointer[RevealFunc]
 

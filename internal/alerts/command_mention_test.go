@@ -338,6 +338,10 @@ func TestAddressedBotInMessage(t *testing.T) {
 	selfB := botSelf{id: 43, name: "b_bot"}
 	selfC := botSelf{id: 44, name: "c_bot"}
 
+	k9wAlertText := plain(message{
+		cluster: "default", kind: KindCrashLoop, state: "firing",
+		items: []alertItem{{target: "app/api-1", detail: "5 restarts"}},
+	}.html())
 	cases := []struct {
 		name string
 		msg  tgMessage
@@ -355,13 +359,17 @@ func TestAddressedBotInMessage(t *testing.T) {
 		{"multi bots from B", tgMessage{Text: "/ask @a_bot @b_bot status"}, selfB, "a_bot"},
 		{"multi bots from C", tgMessage{Text: "/ask @a_bot @b_bot status"}, selfC, "a_bot"},
 		{"slash-at + second bot from B", tgMessage{Text: "/ask@a_bot @b_bot status"}, selfB, "a_bot"},
-		{"reply to bot", tgMessage{
+		{"reply to k9w bot", tgMessage{
 			Text:    "why did it restart?",
-			ReplyTo: &tgMessage{From: &tgUser{ID: 43, IsBot: true, Username: "b_bot"}},
+			ReplyTo: &tgMessage{From: &tgUser{ID: 43, IsBot: true, Username: "b_bot"}, Text: k9wAlertText},
 		}, selfA, "b_bot"},
+		{"reply to non-k9w bot ignored", tgMessage{
+			Text:    "/ask why did it restart?",
+			ReplyTo: &tgMessage{From: &tgUser{ID: 99, IsBot: true, Username: "alertmanager_bot"}, Text: "🚨 ALERT NOTIFICATION\nPod api is crashing"},
+		}, selfA, ""},
 		{"reply to bot overridden by named bot", tgMessage{
 			Text:    "@a_bot look at this",
-			ReplyTo: &tgMessage{From: &tgUser{ID: 43, IsBot: true, Username: "b_bot"}},
+			ReplyTo: &tgMessage{From: &tgUser{ID: 43, IsBot: true, Username: "b_bot"}, Text: k9wAlertText},
 		}, selfB, "a_bot"},
 		{"reply to self without username", tgMessage{
 			Text:    "more logs",
@@ -499,9 +507,13 @@ func TestLastAddressedUnnamedAskRouting(t *testing.T) {
 		t.Fatalf("unnamed after botA: A=%d B=%d, want A=4 B=2", aiQuestions(botA.ai), aiQuestions(botB.ai))
 	}
 
-	// 8. Human replies to botB's message (plain text, no @mention) -> botB answers, both track botB.
+	// 8. Human replies to botB's k9w message (plain text, no @mention) -> botB answers, both track botB.
+	k9wAlert := plain(message{
+		cluster: "default", kind: KindCrashLoop, state: "firing",
+		items: []alertItem{{target: "app/api-1", detail: "5 restarts"}},
+	}.html())
 	repB := update(groupID, 7, "why did it crash?")
-	repB.Message.ReplyTo = &tgMessage{MessageID: 800, From: &tgUser{ID: 43, IsBot: true, Username: "k9w_second_bot"}, Text: "[default] Alert"}
+	repB.Message.ReplyTo = &tgMessage{MessageID: 800, From: &tgUser{ID: 43, IsBot: true, Username: "k9w_second_bot"}, Text: k9wAlert}
 	broadcast(repB)
 	if aiQuestions(botA.ai) != 4 || aiQuestions(botB.ai) != 3 {
 		t.Fatalf("reply to botB: A=%d B=%d, want A=4 B=3", aiQuestions(botA.ai), aiQuestions(botB.ai))
@@ -514,7 +526,7 @@ func TestLastAddressedUnnamedAskRouting(t *testing.T) {
 	// 9. Human replies to botA with /ask (no @mention) -> only botA answers, botB stays silent, both track botA.
 	clk.add(2 * time.Minute)
 	repAskA := update(groupID, 7, "/ask explain this alert")
-	repAskA.Message.ReplyTo = &tgMessage{MessageID: 801, From: &tgUser{ID: 42, IsBot: true, Username: "k9w_test_bot"}, Text: "[default] Alert"}
+	repAskA.Message.ReplyTo = &tgMessage{MessageID: 801, From: &tgUser{ID: 42, IsBot: true, Username: "k9w_test_bot"}, Text: k9wAlert}
 	broadcast(repAskA)
 	if aiQuestions(botA.ai) != 5 || aiQuestions(botB.ai) != 4 {
 		t.Fatalf("/ask reply to botA: A=%d B=%d, want A=5 B=4", aiQuestions(botA.ai), aiQuestions(botB.ai))

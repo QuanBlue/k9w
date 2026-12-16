@@ -307,9 +307,14 @@ type tgAdminEntry struct {
 	at    time.Time
 }
 
+type tgBotAdmin struct {
+	id       int64
+	username string
+}
+
 type tgBotAdminsEntry struct {
-	lowestID int64
-	at       time.Time
+	bots []tgBotAdmin
+	at   time.Time
 }
 
 func isTGUsername(s string) bool {
@@ -512,7 +517,8 @@ func firstNamedBot(text, selfName string) string {
 
 // addressedBotInMessage returns the username of the bot a human user addressed
 // in m: the first bot named in the text (any accepted form), or the bot author
-// of reply_to_message when no bot is named in the text.
+// of reply_to_message when no bot is named in the text and the replied message
+// is either from self or recognised as a k9w message.
 func addressedBotInMessage(m *tgMessage, self botSelf) string {
 	if m == nil {
 		return ""
@@ -522,18 +528,259 @@ func addressedBotInMessage(m *tgMessage, self botSelf) string {
 	}
 	if m.ReplyTo != nil && m.ReplyTo.From != nil {
 		from := m.ReplyTo.From
-		if from.IsBot && !strings.EqualFold(from.Username, "GroupAnonymousBot") {
+		if self.id != 0 && from.ID == self.id {
 			if isTGUsername(from.Username) {
 				return from.Username
 			}
-			if self.id != 0 && from.ID == self.id && isTGUsername(self.name) {
+			if isTGUsername(self.name) {
 				return self.name
 			}
-		} else if self.id != 0 && from.ID == self.id && isTGUsername(self.name) {
-			return self.name
+			return ""
+		}
+		if from.IsBot && !strings.EqualFold(from.Username, "GroupAnonymousBot") && isK9wMessage(m.ReplyTo) {
+			if isTGUsername(from.Username) {
+				return from.Username
+			}
 		}
 	}
 	return ""
+}
+
+func matchesNonK9wBot(nb nonK9wBot, id int64, username string) bool {
+	if nb.ID > 0 && id > 0 && nb.ID == id {
+		return true
+	}
+	if nb.Username != "" && username != "" && strings.EqualFold(nb.Username, username) {
+		return true
+	}
+	return false
+}
+
+func pruneNonK9wBots(list []nonK9wBot, now time.Time) []nonK9wBot {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]nonK9wBot, 0, len(list))
+	for _, nb := range list {
+		if nb.At.IsZero() || now.Sub(nb.At) >= lastAddressedTTL || (nb.ID <= 0 && nb.Username == "") {
+			continue
+		}
+		out = append(out, nb)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func upsertNonK9wBot(list []nonK9wBot, id int64, username string, at time.Time) []nonK9wBot {
+	for i := range list {
+		if matchesNonK9wBot(list[i], id, username) {
+			if id > 0 {
+				list[i].ID = id
+			}
+			if username != "" {
+				list[i].Username = username
+			}
+			if at.After(list[i].At) {
+				list[i].At = at
+			}
+			return list
+		}
+	}
+	if len(list) >= maxNonK9wBotsPerChat {
+		oldest := 0
+		for i := 1; i < len(list); i++ {
+			if list[i].At.Before(list[oldest].At) {
+				oldest = i
+			}
+		}
+		list = slices.Delete(list, oldest, oldest+1)
+	}
+	return append(list, nonK9wBot{ID: id, Username: username, At: at})
+}
+
+func removeNonK9wBot(list []nonK9wBot, id int64, username string) ([]nonK9wBot, bool) {
+	if len(list) == 0 {
+		return nil, false
+	}
+	changed := false
+	out := make([]nonK9wBot, 0, len(list))
+	for _, nb := range list {
+		if matchesNonK9wBot(nb, id, username) {
+			changed = true
+			continue
+		}
+		out = append(out, nb)
+	}
+	if len(out) == 0 {
+		return nil, changed
+	}
+	return out, changed
+}
+
+func isKnownNonK9wUsername(username string, excluded []nonK9wBot) bool {
+	if username == "" {
+		return false
+	}
+	for _, nb := range excluded {
+		if nb.Username != "" && strings.EqualFold(nb.Username, username) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNonK9wAdmin(b tgBotAdmin, excluded []nonK9wBot) bool {
+	for _, nb := range excluded {
+		if matchesNonK9wBot(nb, b.id, b.username) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) recordNonK9wBot(ctx context.Context, tokHash string, chatID int64, user tgUser) {
+	if tokHash == "" || chatID == 0 || strings.EqualFold(user.Username, "GroupAnonymousBot") {
+		return
+	}
+	username := ""
+	if isTGUsername(user.Username) {
+		username = user.Username
+	}
+	if user.ID <= 0 && username == "" {
+		return
+	}
+	now := s.now().UTC()
+	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
+	s.tgHintMu.Lock()
+	if s.tgNonK9wBots == nil {
+		s.tgNonK9wBots = map[tgAdminKey][]nonK9wBot{}
+	} else if len(s.tgNonK9wBots) >= 256 {
+		for k, list := range s.tgNonK9wBots {
+			if kept := pruneNonK9wBots(list, now); len(kept) == 0 {
+				delete(s.tgNonK9wBots, k)
+			} else {
+				s.tgNonK9wBots[k] = kept
+			}
+		}
+	}
+	cur := pruneNonK9wBots(s.tgNonK9wBots[key], now)
+	s.tgNonK9wBots[key] = upsertNonK9wBot(cur, user.ID, username, now)
+	s.tgHintMu.Unlock()
+
+	chatKey := strconv.FormatInt(chatID, 10)
+	err := mutate(ctx, s.o.Backend, botKey(tokHash), func(bs *botState) error {
+		if bs.NonK9wBots == nil {
+			bs.NonK9wBots = map[string][]nonK9wBot{}
+		}
+		for k, list := range bs.NonK9wBots {
+			if kept := pruneNonK9wBots(list, now); len(kept) == 0 {
+				delete(bs.NonK9wBots, k)
+			} else {
+				bs.NonK9wBots[k] = kept
+			}
+		}
+		if _, exists := bs.NonK9wBots[chatKey]; !exists && len(bs.NonK9wBots) >= maxLastAddressed {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, list := range bs.NonK9wBots {
+				var latest time.Time
+				for _, e := range list {
+					if e.At.After(latest) {
+						latest = e.At
+					}
+				}
+				if oldestKey == "" || latest.Before(oldestAt) {
+					oldestKey, oldestAt = k, latest
+				}
+			}
+			if oldestKey != "" {
+				delete(bs.NonK9wBots, oldestKey)
+			}
+		}
+		bs.NonK9wBots[chatKey] = upsertNonK9wBot(bs.NonK9wBots[chatKey], user.ID, username, now)
+		return nil
+	})
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot persist non-k9w bot list", "err", err)
+	}
+}
+
+func (s *Service) forgetNonK9wBot(ctx context.Context, tokHash string, chatID int64, user tgUser, snapData map[string][]byte) {
+	if tokHash == "" || chatID == 0 || (user.ID <= 0 && user.Username == "") {
+		return
+	}
+	existing := s.nonK9wBotsFor(tokHash, chatID, snapData)
+	matched := false
+	for _, nb := range existing {
+		if matchesNonK9wBot(nb, user.ID, user.Username) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return
+	}
+	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
+	s.tgHintMu.Lock()
+	if kept, changed := removeNonK9wBot(s.tgNonK9wBots[key], user.ID, user.Username); changed {
+		if len(kept) == 0 {
+			delete(s.tgNonK9wBots, key)
+		} else {
+			s.tgNonK9wBots[key] = kept
+		}
+	}
+	s.tgHintMu.Unlock()
+
+	chatKey := strconv.FormatInt(chatID, 10)
+	err := mutate(ctx, s.o.Backend, botKey(tokHash), func(bs *botState) error {
+		kept, changed := removeNonK9wBot(bs.NonK9wBots[chatKey], user.ID, user.Username)
+		if !changed {
+			return errKeep
+		}
+		if len(kept) == 0 {
+			delete(bs.NonK9wBots, chatKey)
+		} else {
+			bs.NonK9wBots[chatKey] = kept
+		}
+		return nil
+	})
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot update non-k9w bot list", "err", err)
+	}
+}
+
+func (s *Service) nonK9wBotsFor(tokHash string, chatID int64, snapData map[string][]byte) []nonK9wBot {
+	if tokHash == "" || chatID == 0 {
+		return nil
+	}
+	now := s.now().UTC()
+	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
+	s.tgHintMu.Lock()
+	merged := pruneNonK9wBots(slices.Clone(s.tgNonK9wBots[key]), now)
+	s.tgHintMu.Unlock()
+
+	fromStore := false
+	if bs, err := decode[botState](snapData, botKey(tokHash)); err == nil {
+		for _, nb := range pruneNonK9wBots(bs.NonK9wBots[strconv.FormatInt(chatID, 10)], now) {
+			merged = upsertNonK9wBot(merged, nb.ID, nb.Username, nb.At)
+			fromStore = true
+		}
+	}
+	if fromStore && len(merged) > 0 {
+		s.tgHintMu.Lock()
+		if s.tgNonK9wBots == nil {
+			s.tgNonK9wBots = map[tgAdminKey][]nonK9wBot{}
+		}
+		cur := pruneNonK9wBots(s.tgNonK9wBots[key], now)
+		for _, nb := range merged {
+			cur = upsertNonK9wBot(cur, nb.ID, nb.Username, nb.At)
+		}
+		s.tgNonK9wBots[key] = cur
+		s.tgHintMu.Unlock()
+	}
+	return merged
 }
 
 func (s *Service) recordLastAddressed(ctx context.Context, tokHash string, chatID int64, botName string) {
@@ -628,30 +875,25 @@ func (s *Service) readsAllGroupMessages(ctx context.Context, c *client, tokHash 
 	return ok && admin
 }
 
-// isLowestAdminBot reports whether self has the lowest Telegram user ID among
-// bot administrators of chatID (cached for tgAdminCacheTTL). On API error or
-// when no bot administrators are returned, it fails open (returns true).
-func (s *Service) isLowestAdminBot(ctx context.Context, c *client, tokHash string, self botSelf, chatID int64) bool {
-	if self.id == 0 || chatID == 0 {
-		return true
-	}
+func (s *Service) chatBotAdmins(ctx context.Context, c *client, tokHash string, chatID int64) ([]tgBotAdmin, bool) {
 	now := s.now()
 	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
 	s.tgHintMu.Lock()
 	if entry, found := s.tgBotAdminsCache[key]; found && now.Sub(entry.at) < tgAdminCacheTTL {
+		bots := slices.Clone(entry.bots)
 		s.tgHintMu.Unlock()
-		return entry.lowestID == 0 || self.id == entry.lowestID
+		return bots, true
 	}
 	s.tgHintMu.Unlock()
 
 	admins, err := c.getChatAdministrators(ctx, chatID)
 	if err != nil {
-		return true
+		return nil, false
 	}
-	var lowest int64
+	var bots []tgBotAdmin
 	for _, cm := range admins {
-		if cm.User.IsBot && cm.User.ID > 0 && (lowest == 0 || cm.User.ID < lowest) {
-			lowest = cm.User.ID
+		if cm.User.IsBot && cm.User.ID > 0 {
+			bots = append(bots, tgBotAdmin{id: cm.User.ID, username: cm.User.Username})
 		}
 	}
 	s.tgHintMu.Lock()
@@ -664,16 +906,47 @@ func (s *Service) isLowestAdminBot(ctx context.Context, c *client, tokHash strin
 			}
 		}
 	}
-	s.tgBotAdminsCache[key] = tgBotAdminsEntry{lowestID: lowest, at: now}
+	s.tgBotAdminsCache[key] = tgBotAdminsEntry{bots: bots, at: now}
 	s.tgHintMu.Unlock()
+	return bots, true
+}
+
+// isLowestAdminBot reports whether self has the lowest Telegram user ID among
+// bot administrators of chatID (cached for tgAdminCacheTTL), excluding bots
+// previously seen authoring non-k9w replied messages. On API error or when no
+// candidate remains after exclusion, it fails open (returns true).
+func (s *Service) isLowestAdminBot(ctx context.Context, c *client, tokHash string, self botSelf, chatID int64, snapData map[string][]byte) bool {
+	if self.id == 0 || chatID == 0 {
+		return true
+	}
+	bots, ok := s.chatBotAdmins(ctx, c, tokHash, chatID)
+	if !ok {
+		return true
+	}
+	excluded := s.nonK9wBotsFor(tokHash, chatID, snapData)
+	var lowest int64
+	for _, b := range bots {
+		if b.id <= 0 {
+			continue
+		}
+		if b.id != self.id && isNonK9wAdmin(b, excluded) {
+			continue
+		}
+		if lowest == 0 || b.id < lowest {
+			lowest = b.id
+		}
+	}
 	return lowest == 0 || self.id == lowest
 }
 
 func (s *Service) shouldAnswerUnnamedAsk(ctx context.Context, c *client, tokHash string, self botSelf, chatID int64, snapData map[string][]byte) bool {
 	if last := s.lastAddressedBotFor(tokHash, chatID, snapData); last != "" {
-		return self.name != "" && strings.EqualFold(last, self.name)
+		if (self.name != "" && strings.EqualFold(last, self.name)) ||
+			!isKnownNonK9wUsername(last, s.nonK9wBotsFor(tokHash, chatID, snapData)) {
+			return self.name != "" && strings.EqualFold(last, self.name)
+		}
 	}
-	return s.isLowestAdminBot(ctx, c, tokHash, self, chatID)
+	return s.isLowestAdminBot(ctx, c, tokHash, self, chatID, snapData)
 }
 
 func (s *Service) isGroupAdmin(ctx context.Context, c *client, tokHash string, selfID, chatID int64) (admin, ok bool) {
@@ -967,12 +1240,6 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	}
 
 	isGroupChat := m.Chat.Type == "group" || m.Chat.Type == "supergroup"
-	if !m.edited && isGroupChat {
-		if addressed := addressedBotInMessage(m, self); addressed != "" {
-			s.recordLastAddressed(ctx, tokHash, m.Chat.ID, addressed)
-		}
-	}
-
 	toBot := m.ReplyTo != nil && m.ReplyTo.From != nil && m.ReplyTo.From.ID == self.id
 	// A reply to "Your question?" is a plain question: no thread, and the prompt is no context.
 	toPrompt := toBot && isAskPrompt(m.ReplyTo.Text)
@@ -982,16 +1249,45 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	replyToOtherBot := m.ReplyTo != nil && m.ReplyTo.From != nil &&
 		m.ReplyTo.From.IsBot && m.ReplyTo.From.ID != self.id &&
 		!strings.EqualFold(m.ReplyTo.From.Username, "GroupAnonymousBot")
+	replyIsK9w, replyCluster := false, ""
+	if replyToOtherBot {
+		replyIsK9w, replyCluster = parseK9wMessage(m.ReplyTo)
+	}
+	replyToOtherK9w := replyToOtherBot && replyIsK9w
+
+	if !m.edited && isGroupChat {
+		if replyToOtherBot {
+			if !replyIsK9w {
+				s.recordNonK9wBot(ctx, tokHash, m.Chat.ID, *m.ReplyTo.From)
+			} else {
+				s.forgetNonK9wBot(ctx, tokHash, m.Chat.ID, *m.ReplyTo.From, snap.Data)
+			}
+		}
+		if addressed := addressedBotInMessage(m, self); addressed != "" {
+			if (self.name != "" && strings.EqualFold(addressed, self.name)) ||
+				!isKnownNonK9wUsername(addressed, s.nonK9wBotsFor(tokHash, m.Chat.ID, snap.Data)) {
+				s.recordLastAddressed(ctx, tokHash, m.Chat.ID, addressed)
+			}
+		}
+	}
+
 	quoted := m.hasQuote()
 	missingQuote := m.ExternalReply != nil && !quoted
 	var text string
 	switch {
 	case isCmd && cmd == "/ask":
+		if isGroupChat && pc.namedSelf && replyToOtherK9w {
+			if !m.edited {
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatK9wRedirect(m.ReplyTo.From.Username, replyCluster))
+			}
+			return
+		}
 		if !m.edited && isGroupChat && !pc.namedSelf && !toBot && !toPrompt {
-			if s.readsAllGroupMessages(ctx, c, tokHash, self, m.Chat.ID) {
-				if replyToOtherBot || !s.shouldAnswerUnnamedAsk(ctx, c, tokHash, self, m.Chat.ID, snap.Data) {
-					return
-				}
+			if replyToOtherK9w {
+				return
+			}
+			if s.readsAllGroupMessages(ctx, c, tokHash, self, m.Chat.ID) && !s.shouldAnswerUnnamedAsk(ctx, c, tokHash, self, m.Chat.ID, snap.Data) {
+				return
 			}
 		}
 		text = rest
@@ -1016,6 +1312,12 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			} else if slices.Contains(linkedClusters, question) {
 				target, question = question, ""
 			}
+		}
+		if question != "" && isGroupChat && pc.namedSelf && replyToOtherK9w {
+			if !m.edited {
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatK9wRedirect(m.ReplyTo.From.Username, replyCluster))
+			}
+			return
 		}
 		chID := matchedChannelIDs[target]
 		if !m.edited {
@@ -1066,6 +1368,12 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		if strings.TrimSpace(text) == "" {
 			if !m.edited {
 				s.sendHelp(ctx, c, self, m, linkedClusters)
+			}
+			return
+		}
+		if isGroupChat && mentioned && replyToOtherK9w {
+			if !m.edited {
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatK9wRedirect(m.ReplyTo.From.Username, replyCluster))
 			}
 			return
 		}

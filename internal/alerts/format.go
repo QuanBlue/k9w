@@ -695,6 +695,223 @@ func formatPrivacyHint(botName string) string {
 	return "ℹ️ Telegram passed this message to me, not to @" + x + ". Make every k9w bot a group admin (no rights needed) so <code>/ask @" + x + " …</code> works, or write <code>/ask@" + x + " …</code> with no space."
 }
 
+func formatK9wRedirect(otherBot, cluster string) string {
+	clusterNote := ""
+	if c := strings.TrimSpace(cluster); c != "" {
+		clusterNote = " (cluster " + escape(clipRunes(c, 64)) + ")"
+	}
+	if otherBot == "" {
+		return "ℹ️ This message is from another k9w bot" + clusterNote + ". I can't answer about another k9w's cluster — reply directly to that message to ask its bot."
+	}
+	x := escape(otherBot)
+	return "ℹ️ This message is from @" + x + clusterNote + ". I can't answer about another k9w's cluster — ask it: <code>/ask@" + x + " …</code>"
+}
+
+var k9wAlertEmojis = []string{"🔴 ", "🟡 ", "🚨 ", "🟠 ", "✅ "}
+
+func isKnownAlertTitle(title string) bool {
+	for _, t := range kindTitles {
+		if t == title {
+			return true
+		}
+	}
+	return false
+}
+
+func parseK9wAlertHeader(firstLine string) (cluster, title string, hasStatePrefix, ok bool) {
+	rest := ""
+	for _, em := range k9wAlertEmojis {
+		if after, found := strings.CutPrefix(firstLine, em); found {
+			rest = after
+			break
+		}
+	}
+	if rest == "" || !strings.HasPrefix(rest, "[") {
+		return "", "", false, false
+	}
+	closeIdx := strings.IndexByte(rest, ']')
+	if closeIdx <= 1 || closeIdx+2 > len(rest) || rest[closeIdx+1] != ' ' {
+		return "", "", false, false
+	}
+	cluster = rest[1:closeIdx]
+	if strings.ContainsAny(cluster, " \t\r\n[") {
+		return "", "", false, false
+	}
+	title = rest[closeIdx+2:]
+	if head, tail, found := strings.Cut(title, " · "); found {
+		if n, err := strconv.Atoi(tail); err == nil && n > 1 {
+			title = head
+		}
+	}
+	if after, found := strings.CutPrefix(title, "Still open: "); found {
+		title = after
+		hasStatePrefix = true
+	} else if after, found := strings.CutPrefix(title, "Resolved: "); found {
+		title = after
+		hasStatePrefix = true
+	}
+	if strings.TrimSpace(title) == "" {
+		return "", "", false, false
+	}
+	return cluster, title, hasStatePrefix, true
+}
+
+func footerClusterLabel(lastPara, cluster string) (label, urlLabel string, ok bool) {
+	if cluster == "" || strings.ContainsRune(lastPara, '\n') {
+		return "", "", false
+	}
+	label, urlLabel, hasSep := strings.Cut(lastPara, " · ")
+	if hasSep && strings.TrimSpace(urlLabel) == "" {
+		return "", "", false
+	}
+	if label == cluster {
+		return label, urlLabel, true
+	}
+	suffix := " (" + cluster + ")"
+	if strings.HasSuffix(label, suffix) && len(label) > len(suffix) {
+		return label, urlLabel, true
+	}
+	return "", "", false
+}
+
+func hasTextLinkForLabel(entities []tgEntity, urlLabel string) bool {
+	if urlLabel == "" || len(entities) == 0 {
+		return false
+	}
+	clipped := strings.HasSuffix(urlLabel, "…")
+	prefix := strings.TrimSuffix(urlLabel, "…")
+	for _, e := range entities {
+		if e.Type != "text_link" || e.URL == "" {
+			continue
+		}
+		u, err := url.Parse(e.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			continue
+		}
+		host := strings.ToLower(u.Hostname())
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		if port := u.Port(); port != "" && !((u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443")) {
+			host += ":" + port
+		}
+		got := host + strings.TrimRight(u.EscapedPath(), "/")
+		if got == urlLabel || (clipped && strings.HasPrefix(got, prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isK9wMessage reports whether m was produced by a k9w install, using
+// conservative markers written by k9w's own formatters (answer footer,
+// alert header + matching cluster footer, test message, linked/help footers,
+// and bare /ask or /new prompts).
+func isK9wMessage(m *tgMessage) bool {
+	ok, _ := parseK9wMessage(m)
+	return ok
+}
+
+func parseK9wMessage(m *tgMessage) (bool, string) {
+	if m == nil {
+		return false, ""
+	}
+	if m.From != nil && (!m.From.IsBot || strings.EqualFold(m.From.Username, "GroupAnonymousBot")) {
+		return false, ""
+	}
+	text, entities := m.Text, m.Entities
+	if strings.TrimSpace(text) == "" {
+		text, entities = m.Caption, m.CaptionEntities
+	}
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if text == "" {
+		return false, ""
+	}
+
+	firstLine, _, _ := strings.Cut(text, "\n")
+	firstLine = strings.TrimSpace(firstLine)
+	lastLine := text
+	if idx := strings.LastIndexByte(text, '\n'); idx >= 0 {
+		lastLine = strings.TrimSpace(text[idx+1:])
+	}
+
+	// 1. k9w AI answer / AI error footer: "k9w AI · <clusterLabel>[ · <url>]"
+	if after, found := strings.CutPrefix(lastLine, "k9w AI · "); found {
+		label, _, _ := strings.Cut(after, " · ")
+		label = strings.TrimSpace(label)
+		if label != "" {
+			return true, label
+		}
+	}
+
+	// 2. k9w test message: "🔔 [<cluster>] k9w test message"
+	if after, found := strings.CutPrefix(firstLine, "🔔 ["); found {
+		if cluster, found2 := strings.CutSuffix(after, "] k9w test message"); found2 && cluster != "" && !strings.ContainsAny(cluster, " \t[]") {
+			if idx := strings.LastIndex(text, "\n\n"); idx >= 0 {
+				if label, _, ok := footerClusterLabel(strings.TrimSpace(text[idx+2:]), cluster); ok {
+					return true, label
+				}
+			}
+			return true, cluster
+		}
+	}
+
+	// 3. k9w group linked confirmation: "✅ Group linked to k9w" + "Read-only · <clusterLabel>"
+	if firstLine == "✅ Group linked to k9w" {
+		if after, found := strings.CutPrefix(lastLine, "Read-only · "); found {
+			label, _, _ := strings.Cut(after, " · ")
+			label = strings.TrimSpace(label)
+			if label != "" {
+				return true, label
+			}
+		}
+	}
+
+	// 4. k9w help message: "🤖 k9w bot" + "Read-only in this group · <clusters>"
+	if firstLine == "🤖 k9w bot" {
+		if after, found := strings.CutPrefix(lastLine, "Read-only in this group · "); found {
+			after = strings.TrimSpace(after)
+			if after != "" {
+				if strings.HasPrefix(after, "clusters: ") {
+					return true, ""
+				}
+				return true, after
+			}
+		}
+	}
+
+	// 5. k9w bare /ask prompt and /new conversation notice.
+	if text == "💬 Your question?\nReply to this message with it." {
+		return true, ""
+	}
+	if firstLine == "🔄 Started a new conversation" && lastLine == "Your next question starts fresh." {
+		if ls := strings.Split(text, "\n"); len(ls) == 3 {
+			if cluster, found := strings.CutPrefix(strings.TrimSpace(ls[1]), "Cluster: "); found && cluster != "" {
+				return true, cluster
+			}
+		}
+	}
+
+	// 6. k9w alert message:
+	//    "<emoji> [<cluster>] [Still open: |Resolved: ]<title>[ · <N>]\n\n...\n\n<clusterLabel>[ · <url>]"
+	if cluster, title, hasStatePrefix, ok := parseK9wAlertHeader(firstLine); ok {
+		if idx := strings.LastIndex(text, "\n\n"); idx >= 0 {
+			body := text[:idx]
+			lastPara := strings.TrimSpace(text[idx+2:])
+			if label, urlLabel, footerOK := footerClusterLabel(lastPara, cluster); footerOK {
+				if isKnownAlertTitle(title) {
+					return true, label
+				}
+				if strings.Contains(body, "\n\n• ") && (hasStatePrefix || hasTextLinkForLabel(entities, urlLabel)) {
+					return true, label
+				}
+			}
+		}
+	}
+
+	return false, ""
+}
+
 // formatUsage is how to talk to the bot: a title and one or two short lines per
 // thing to do. /new and /help are not in <code>: Telegram then makes them
 // tappable.

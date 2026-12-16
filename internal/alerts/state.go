@@ -71,12 +71,13 @@ func mmBotKey(tokHash string) string { return mmBotPrefix + tokHash }
 
 // Bounds of what is remembered per cluster/bot, far below the 1 MiB of a Secret.
 const (
-	maxDeliveries    = 50
-	maxOpen          = 500
-	maxThreads       = 200
-	maxInbox         = 100
-	maxNotLinked     = 200
-	maxLastAddressed = 200
+	maxDeliveries        = 50
+	maxOpen              = 500
+	maxThreads           = 200
+	maxInbox             = 100
+	maxNotLinked         = 200
+	maxLastAddressed     = 200
+	maxNonK9wBotsPerChat = 32
 	// activeConvTTL bounds how long consecutive /ask or @bot questions reuse
 	// the group's latest conversation without an explicit reply or /new reset.
 	activeConvTTL = 2 * time.Hour
@@ -222,12 +223,21 @@ type lastAddressedBot struct {
 	At  time.Time `json:"at,omitzero"`
 }
 
+// nonK9wBot records a bot seen authoring a non-k9w replied message in a
+// Telegram group so it can be excluded from the lowest-ID bot-admin fallback.
+type nonK9wBot struct {
+	ID       int64     `json:"id,omitempty"`
+	Username string    `json:"username,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+}
+
 // botState is the polling state of one Telegram bot token (shared by every
 // cluster that uses the same bot token).
 type botState struct {
 	Offset                  int64                       `json:"offset,omitempty"`
 	NotLinked               map[string]time.Time        `json:"notLinked,omitempty"`
 	LastAddressed           map[string]lastAddressedBot `json:"lastAddressed,omitempty"`
+	NonK9wBots              map[string][]nonK9wBot      `json:"nonK9wBots,omitempty"`
 	Replica                 string                      `json:"replica,omitempty"`
 	BotName                 string                      `json:"botName,omitempty"`
 	CanReadAllGroupMessages *bool                       `json:"canReadAllGroupMessages,omitempty"`

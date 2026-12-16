@@ -143,8 +143,10 @@ One Telegram alert group can hold several k9w bots — for example, one bot per 
 | You write | Who answers |
 |---|---|
 | `/ask@<bot> <question>`, `/ask @<bot> <question>` (any spaces), `/ask <question> @<bot>`, or `@<bot> <question>` | The named bot, always (other bots stay quiet). |
-| A reply to a bot's alert or answer | That bot. |
-| `/ask <question>` (unnamed, or bare `/ask`) | Only the bot users addressed most recently in this group (remembered for 24 hours across restarts). In a fresh group, only one bot answers (the bot administrator with the lowest Telegram user ID). |
+| A reply to a k9w bot's alert or answer | That bot. |
+| A reply to another k9w bot's alert or answer that names a different k9w bot (`/ask`, `/new <question>`, or `@<bot> <question>`) | The named bot does not call the AI; it replies with a short redirect pointing you to `/ask@<owner> …` for that cluster. |
+| A reply to a non-k9w bot's message (for example Alertmanager or Grafana) with `/ask …` or `@<bot> …` | The named k9w bot — or, for an unnamed `/ask`, the last-addressed k9w bot (falling back to the lowest-ID k9w bot admin, excluding seen non-k9w bots) — answers using the replied message as context. |
+| `/ask <question>` (unnamed, or bare `/ask`) | Only the k9w bot users addressed most recently in this group (remembered for 24 hours across restarts). In a fresh group, only one bot answers (the k9w bot administrator with the lowest Telegram user ID; bots seen authoring non-k9w replied messages are excluded for 24 hours). |
 
 **Alternative: privacy mode only (bots not group admins, the default):** keep the k9w bots out of the group admins with privacy mode on. Then `/ask@<bot> <question>` (no space, or pick `/ask` from Telegram's command list) always reaches the named bot, a reply to a bot reaches that bot, and an unnamed `/ask <question>` goes only to the bot that posted last in the group. Writing `/ask @<bot> <question>` with a space only reaches `@<bot>` if it posted last; otherwise the bot that posted last replies (at most once a minute per group) advising either making each k9w bot a group admin or writing `/ask@<bot> …` with no space.
 

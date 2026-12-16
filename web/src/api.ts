@@ -169,6 +169,16 @@ export function serverMessage(e: ApiError): string {
   return typeof m === "string" ? m : "";
 }
 
+/**
+ * Text of an error answer that carries no message of its own. k9w answers its errors with a JSON
+ * {"error": …} body, so a 502, 503 or 504 without one comes from a proxy in front of k9w (an ingress
+ * or kubectl port-forward) that could not reach the k9w server; anything else keeps the status text.
+ */
+export function httpErrorText(status: number, statusText = "", fromK9w = false): string {
+  if (!fromK9w && (status === 502 || status === 503 || status === 504)) return `k9w server not reachable through the proxy (HTTP ${status})`;
+  return statusText || `HTTP ${status}`;
+}
+
 /** 401 codes that mean "no full session": the app returns to the auth screens. */
 export const SESSION_CODES = new Set(["unauthenticated", "totp_required", "enroll_required", "password_change_required"]);
 
@@ -488,17 +498,19 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
     if (!o.background) lastRequest = Date.now();
     if (!res.ok) {
       let code = String(res.status);
-      let message = res.statusText;
+      let message = "";
       let detail: unknown;
+      let fromK9w = false;
       try {
         const body = (await res.json()) as { error?: { code?: string; message?: string }; message?: string };
         detail = body;
+        fromK9w = typeof body?.error === "object" && body.error !== null;
         code = body.error?.code ?? code;
-        message = body.error?.message ?? body.message ?? message;
+        message = body.error?.message ?? body.message ?? "";
       } catch {
         // non-JSON error body; keep the status text
       }
-      throw new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")), detail);
+      throw new ApiError(res.status, code, message || httpErrorText(res.status, res.statusText, fromK9w), parseRetryAfter(res.headers.get("Retry-After")), detail);
     }
     if (o.raw) return res as T;
     if (res.status === 204) return {} as T;
@@ -1639,6 +1651,6 @@ export async function getClusterRbacYaml(id?: string): Promise<string> {
   } catch {
     throw new ApiError(0, "network", "server unreachable");
   }
-  if (!res.ok) throw new ApiError(res.status, String(res.status), res.statusText || `HTTP ${res.status}`);
+  if (!res.ok) throw new ApiError(res.status, String(res.status), httpErrorText(res.status, res.statusText));
   return res.text();
 }

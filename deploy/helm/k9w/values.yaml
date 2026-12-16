@@ -195,7 +195,7 @@ volumeStats:
 #     clusters:
 #       default:
 #         existingSecret: k9w-tg-bot        # key `token` (or secretKey); or token: "<bot token>"
-#         chatId: -1001234567890            # optional: group chat ID; else link the group from the console
+#         chatId: -1001234567890            # optional group chat ID; better link the group from the console (Add to Telegram group): that follows the group when Telegram makes it a supergroup (new -100... ID), a Helm chatId does not
 #         name: Ops Telegram                # optional display name (locks the name in the console)
 #         receive: true                     # false = send-only (needs chatId): never reads the bot, so one bot can serve several k9w installs
 #   mattermostCompatible:
@@ -211,7 +211,7 @@ alerts:
   enabled: false           # primary default switch (console wins); must be true in Helm at least once so the chart creates alert RBAC and NetworkPolicy egress (can still be toggled off live in Admin > Clusters > Edit > Alerts)
   telegram:
     existingSecrets: ""    # existing Secret keyed by cluster id; excludes inline tokens
-    clusters: {}           # {<clusterId>: {token | existingSecret+secretKey, chatId?, name?, receive?}}; wins over console and legacy keys
+    clusters: {}           # {<clusterId>: {token | existingSecret+secretKey, chatId?, name?, receive?}}; wins over console and legacy keys (chatId: prefer console linking; a Helm chatId does not follow a group->supergroup migration)
     pollTimeout: 30s       # 1s to 50s
     # Deprecated legacy Telegram keys (prefer clusters.<id> / existingSecrets):
     token: ""              # legacy shorthand for tokens.default

@@ -436,7 +436,8 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 //     alerts and edit its switch, rules and limits (and send a test message).
 //   - Setting or clearing {id}'s bot token, linking or unlinking its Telegram
 //     group, and changing its group assistant settings stay super-admin only
-//     (with CSRF and step-up).
+//     (with CSRF and step-up). Listing the groups a channel's bot sees is
+//     super-admin only too.
 //   - Everyone else gets 403.
 type alertsAPI struct {
 	// alerts is nil without accounts (dev mode).
@@ -471,6 +472,7 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/mattermost/test", s.svc.AdminAction(s.testMattermost))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/channels", s.svc.AdminOnly(true, s.putChannels))
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/channels/{cid}/shadowed", s.svc.AdminOnly(true, s.clearShadowedChannel))
+	adm.Handle("GET /api/admin/clusters/{id}/alerts/channels/{cid}/telegram-chats", s.svc.AdminOnly(false, s.telegramChats))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/test", s.svc.ScopedAction(s.test))
 }
 
@@ -906,6 +908,27 @@ func (s *alertsAPI) clearShadowedChannel(w http.ResponseWriter, r *http.Request,
 	}
 	s.record(r, sess, audit.AlertSettings, id, audit.Success, "action=clear_shadowed_fields channel="+cid)
 	return s.writeView(w, r, id)
+}
+
+// telegramChats lists the groups the bot of a Telegram channel sees and its
+// status in each (super-admin only: it names every group the bot is in).
+func (s *alertsAPI) telegramChats(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		return err
+	}
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	v, err := s.alerts.TelegramChats(r.Context(), id, r.PathValue("cid"))
+	if err != nil {
+		if errors.Is(err, alerts.ErrInvalid) {
+			return settingsErr(http.StatusNotFound, "unknown_channel", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
+		}
+		return s.failed(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
 }
 
 func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.Session) error {

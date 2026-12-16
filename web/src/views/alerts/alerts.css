@@ -494,3 +494,40 @@
 .al-mute-controls .btn {
   margin-top: 0;
 }
+
+/* Telegram: "Add to Telegram group" link, status checklist, groups the bot sees, moved-group warning. */
+a.btn.al-tg-add {
+  text-decoration: none;
+}
+.al-tg-check {
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+.al-chk-ok {
+  color: var(--on);
+}
+.al-chk-bad {
+  color: var(--error);
+}
+.al-chk-warn {
+  color: var(--msg-warn);
+}
+.al-chk-unknown {
+  color: var(--dim);
+}
+.al-tg-seen {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.92em;
+}
+.al-tg-seen-row {
+  overflow-wrap: anywhere;
+}
+.al-tg-helm-line {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.al-tg-helm-line code {
+  user-select: all;
+}

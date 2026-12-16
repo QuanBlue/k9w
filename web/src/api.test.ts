@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, serverMessage, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp, logout } from "./api";
+import { ApiError, deleteObject, enrollConfirm, errorText, httpErrorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, serverMessage, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp, logout } from "./api";
 
 type Call = { path: string; token?: string; body?: unknown };
 
@@ -483,6 +483,31 @@ describe("sign-in refusals and failures", () => {
     expect(calls.length).toBeGreaterThan(50);
     vi.unstubAllGlobals();
     api.setCsrfToken("");
+  });
+});
+
+describe("errors without a k9w error body", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names a proxy that cannot reach k9w for 502/503/504, and keeps every other status", async () => {
+    expect(httpErrorText(502)).toBe("k9w server not reachable through the proxy (HTTP 502)");
+    expect(httpErrorText(504, "Gateway Timeout")).toBe("k9w server not reachable through the proxy (HTTP 504)");
+    expect(httpErrorText(503, "Service Unavailable", true)).toBe("Service Unavailable");
+    expect(httpErrorText(500)).toBe("HTTP 500");
+    expect(httpErrorText(404, "Not Found")).toBe("Not Found");
+
+    let answer = () => new Response("", { status: 502 });
+    vi.stubGlobal("fetch", async () => answer());
+    await expect(getObjectJson("x")).rejects.toThrow("k9w server not reachable through the proxy (HTTP 502)");
+    answer = () => new Response("<html>Bad Gateway</html>", { status: 503, statusText: "Service Unavailable" });
+    await expect(getObjectJson("x")).rejects.toThrow("k9w server not reachable through the proxy (HTTP 503)");
+    // k9w's own JSON error keeps its message, or its status text when it has none.
+    answer = () => new Response(JSON.stringify({ error: { code: "unavailable", message: "cannot read the store" } }), { status: 503 });
+    await expect(getObjectJson("x")).rejects.toThrow("cannot read the store");
+    answer = () => new Response(JSON.stringify({ error: { code: "restore_in_progress" } }), { status: 503, statusText: "Service Unavailable" });
+    await expect(getObjectJson("x")).rejects.toThrow("Service Unavailable");
+    answer = () => new Response("", { status: 500 });
+    await expect(getObjectJson("x")).rejects.toThrow("HTTP 500");
   });
 });
 

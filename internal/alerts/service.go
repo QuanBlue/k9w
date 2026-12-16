@@ -299,6 +299,12 @@ type Service struct {
 	tgBotAdminsCache map[tgAdminKey]tgBotAdminsEntry
 	tgLastAddressed  map[tgAdminKey]lastAddressedBot
 	tgNonK9wBots     map[tgAdminKey][]nonK9wBot
+	// tgMeCache and tgMemberCache keep getMe / getChatMember answers of the
+	// admin view of the groups a bot sees (TelegramChats) briefly;
+	// tgMovedWarned logs a Helm chat ID left behind by a migration once.
+	tgMeCache     map[string]tgMeEntry
+	tgMemberCache map[tgAdminKey]tgMemberEntry
+	tgMovedWarned map[string]bool
 	// reveal reads a Secret as a paired person (SetReveal).
 	reveal atomic.Pointer[RevealFunc]
 

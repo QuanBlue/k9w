@@ -690,9 +690,17 @@ func formatTestMessage(cluster, displayName, publicURL string) string {
 	return out
 }
 
-func formatPrivacyHint(botName string) string {
+// formatPrivacyHint answers a message naming only another bot that reached
+// this bot in privacy mode, and says why Telegram sent it here: a command with
+// no @bot right after it goes to the last bot that spoke in the group, and a
+// plain message reaches a bot only as a reply to that bot.
+func formatPrivacyHint(botName string, command bool) string {
 	x := escape(botName)
-	return "ℹ️ Telegram passed this message to me, not to @" + x + ". Make every k9w bot a group admin (no rights needed) so <code>/ask @" + x + " …</code> works, or write <code>/ask@" + x + " …</code> with no space."
+	why := "because I was the last bot to speak here (with privacy mode on, a command without @bot right after it goes to that bot)"
+	if !command {
+		why = "because it replies to my message (with privacy mode on, a bot only sees replies to itself and commands)"
+	}
+	return "ℹ️ Telegram sent this to me, not to @" + x + ", " + why + ". Make every k9w bot a group admin (no rights needed) so <code>/ask @" + x + " …</code> works, or write <code>/ask@" + x + " …</code> with no space."
 }
 
 func formatK9wRedirect(otherBot, cluster string) string {

@@ -7,6 +7,20 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Telegram: Add to Telegram group (one-tap linking):** after **Link code** in **Admin > Clusters > Edit > Alerts**, a Telegram channel offers **Add to Telegram group ↗** (`https://t.me/<bot>?startgroup=<code>&admin=delete_messages`). Telegram lets you pick a group and adds the bot as a group admin (so privacy mode no longer hides `/ask @<bot> …`; *Delete messages* is the one right k9w uses, to remove a sign-in code posted in the group), and the bot links the group from the `/start@<bot> <code>` it receives there, exactly like `/link <code>` (same code, expiry, tries, audit with `via=startgroup`, and reply). `/link <code>` stays as the fallback. Hidden when the chat ID comes from Helm.
+- **Telegram: Groups this bot sees:** k9w remembers the latest 20 groups each bot token got any update from (title, type, last message, group migrations) with the bot's polling state, and **Admin > Clusters > Edit > Alerts** lists them under **Group / chat** with the bot's status in each (admin / member / not in group, from `getChatMember`, cached a minute) and a **Use** button that fills the chat ID (still needs Save). Super-admin only (`GET /api/admin/clusters/{id}/alerts/channels/{cid}/telegram-chats`).
+- **Telegram: chat status checklist** under **Group / chat**: token valid · bot is in the group · bot is admin or privacy mode off · chat ID seen · last message received, with `?` (never `✗`) for anything k9w cannot tell yet.
+
+### Changed
+
+- **Telegram: Helm `chatId` after a group became a supergroup:** a console-linked channel still follows the group to its new chat ID; when the chat ID comes from Helm, k9w now logs a warning with both IDs, shows the new ID and a copyable `helm upgrade <release> <chart> -n <namespace> --reuse-values --set alerts.telegram.clusters.<id>.chatId=<new>` line on the channel (`migratedTo` in the view), and answers a message in the new supergroup with that explanation (rate-limited like "Chat not linked") instead of "Chat not linked". Both of Telegram's service messages (`migrate_to_chat_id` and `migrate_from_chat_id`) are handled.
+- **Telegram: clearer "Chat not linked":** the answer names the chat (`This chat <title> (<id>) is not linked to k9w.`) and has the **Open k9w Admin** button.
+- **Telegram privacy hint says why:** the hint in a multi-bot group explains why Telegram sent the message to this bot (it was the last bot to speak there, or the message replies to it) instead of to the bot named.
+- **Clearer proxy errors in the web console:** a 502, 503 or 504 without k9w's JSON error body now reads "k9w server not reachable through the proxy (HTTP 502)" instead of a bare "HTTP 502".
+- **Docs and chart:** the Chat alerts setup page covers Add to Telegram group, Groups this bot sees, and group migrations; the `chatId` comment in `values.yaml` recommends console linking because a Helm `chatId` does not follow a group migration.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

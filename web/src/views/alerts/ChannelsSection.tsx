@@ -29,6 +29,7 @@ import {
   when,
 } from "./shared";
 import type { AlertsPanelStore } from "./store";
+import { CHECK_MARK, helmChatIdCommand, helmChatIdKey, memberText, startGroupUrl, telegramChecklist } from "./telegram";
 
 export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
@@ -380,9 +381,47 @@ function TelegramChannelFields(props: {
     const c = props.store.code();
     return c && c.channel === "telegram" && c.channelId === props.ch.id && props.ch.receive ? c : null;
   };
+  // Groups this bot sees and the status checklist: super-admin only (the store never asks otherwise).
+  const chats = () => (props.canManage && props.ch.id ? props.store.tgChats()[props.ch.id] : undefined);
+  const checklist = () => telegramChecklist(s(), chats(), when);
+  const [copiedHelm, setCopiedHelm] = createSignal(false);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(copyTimer));
+  function copyHelm(cmd: string) {
+    const p = typeof navigator !== "undefined" ? navigator.clipboard?.writeText(cmd) : undefined;
+    if (!p) return;
+    void p.then(
+      () => {
+        setCopiedHelm(true);
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => setCopiedHelm(false), 2000);
+        props.store.flash("Copied helm upgrade command.", "ok");
+      },
+      () => props.store.flash("Could not copy to clipboard; select the command and press Ctrl-C.", "warn"),
+    );
+  }
+  function useChat(id: string) {
+    props.store.setSelRow(props.rowId);
+    props.store.updateChannel(key(), { chatId: id });
+    props.store.flash(`chat ID ${id} filled in; Save to apply`);
+  }
 
   return (
     <div class="al-ch-grid">
+      <Show when={s()?.migratedTo}>
+        {(to) => (
+          <div class="cl-warn al-tg-moved" role="alert" data-tg-moved={props.ch.id || props.ch.key}>
+            The group moved to a supergroup; new chat ID <code>{to()}</code>. Update Helm <code>{helmChatIdKey(clusterId())}</code>; until then alerts go to the old chat ID.
+            <div class="al-tg-helm-line">
+              <code>{helmChatIdCommand(clusterId(), to())}</code>{" "}
+              <button type="button" class="btn" tabindex="-1" data-act="copy-helm-chat-id" onMouseDown={noMouseFocus} onClick={() => copyHelm(helmChatIdCommand(clusterId(), to()))}>
+                {copiedHelm() ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </div>
+        )}
+      </Show>
+
       {/* Telegram Bot Token */}
       <div class="al-ch-row">
         <div class="al-ch-meta">
@@ -628,7 +667,7 @@ function TelegramChannelFields(props: {
               id={`al-help-tggroup-${key()}`}
               for={`al-ch-tg-chat-${key()}`}
               label="Info for Telegram chat ID"
-              text="Optional numeric chat ID (a group or supergroup is negative, e.g. -1001234567890; copy it from Telegram Web). Empty: link the group with a one-time code instead. The bot must be a member of that chat."
+              text="Optional numeric chat ID (a group or supergroup is negative, e.g. -1001234567890; Telegram Web addresses leave out the -100 of a supergroup, so pick it under Groups this bot sees). Empty: link the group with a one-time code or Add to Telegram group instead. The bot must be a member of that chat."
             />
             <SourceBadge
               state={s()?.linkSource === "file" ? "locked" : s()?.linked ? "console" : "default"}
@@ -716,9 +755,86 @@ function TelegramChannelFields(props: {
             </div>
           </Show>
           <Show when={activeCode()}>
-            {(c) => (
-              <div class="al-code-box" data-link-code-box={props.ch.id}>
-                Send <code>/link {c().code}</code> in Telegram group (expires {when(c().expires)})
+            {(c) => {
+              const addUrl = () => startGroupUrl(s()?.botName, c().code);
+              return (
+                <div class="al-code-box" data-link-code-box={props.ch.id}>
+                  <Show when={addUrl()}>
+                    <div>
+                      <a class="btn al-tg-add" href={addUrl()} target="_blank" rel="noopener noreferrer" data-act="tg-add-group" onMouseDown={noMouseFocus}>
+                        Add to Telegram group ↗
+                      </a>{" "}
+                      <span class="set-meta">pick the group; @{s()?.botName} joins as admin and links it</span>
+                    </div>
+                  </Show>
+                  <div>
+                    {addUrl() ? "Or send" : "Send"} <code>/link {c().code}</code> in the Telegram group (expires {when(c().expires)})
+                  </div>
+                </div>
+              );
+            }}
+          </Show>
+          <Show when={props.canManage && s()?.linked && s()?.tokenSet}>
+            <div class="al-tg-check" data-tg-checklist={props.ch.id}>
+              <For each={checklist()}>
+                {(it, i) => (
+                  <>
+                    {i() > 0 ? " · " : ""}
+                    <span class={`al-chk al-chk-${it.state}`} data-check={it.key} data-check-state={it.state}>
+                      {CHECK_MARK[it.state]} {it.text}
+                    </span>
+                  </>
+                )}
+              </For>
+            </div>
+          </Show>
+          <Show when={chats()}>
+            {(cv) => (
+              <div class="al-tg-seen" data-tg-seen={props.ch.id}>
+                <div class="set-head">
+                  <span class="set-meta">Groups this bot sees</span>
+                  <InfoTip
+                    id={`al-help-tgseen-${key()}`}
+                    label="Info for groups this bot sees"
+                    text="Groups and supergroups this bot got any message from lately (newest 20), with its status there. Use fills the chat ID above; Save to apply. Only super-admins see this list."
+                  />
+                </div>
+                <Show
+                  when={cv().chats.length > 0}
+                  fallback={
+                    <span class="set-meta" data-tg-seen-empty>
+                      {cv().receive ? "none yet: add the bot to the group and send any message there" : "none: a send-only channel never reads its bot"}
+                    </span>
+                  }
+                >
+                  <For each={cv().chats}>
+                    {(gc) => (
+                      <div class="al-tg-seen-row" data-seen-chat={gc.id}>
+                        <span class="al-tg-seen-title">{gc.title || "(no title)"}</span> <code>{gc.id}</code>
+                        <span class="set-meta">
+                          {" "}
+                          · {gc.migratedTo ? `moved to ${gc.migratedTo}` : memberText(gc.member)}
+                          {gc.lastSeen ? ` · ${when(gc.lastSeen)}` : ""}
+                        </span>
+                        <Show when={!props.tgLinkFromFile && !gc.migratedTo}>
+                          {" "}
+                          <button
+                            type="button"
+                            class="btn"
+                            tabindex="-1"
+                            data-act="use-chat"
+                            disabled={props.ch.chatId.trim() === gc.id}
+                            title={props.ch.chatId.trim() === gc.id ? "Already the chat ID" : "Fill the chat ID with this group (Save to apply)"}
+                            onMouseDown={noMouseFocus}
+                            onClick={() => useChat(gc.id)}
+                          >
+                            Use
+                          </button>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </Show>
               </div>
             )}
           </Show>

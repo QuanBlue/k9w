@@ -147,7 +147,7 @@ func TestPrivateChatFilteringAndPairingFlow(t *testing.T) {
 	for _, msg := range []string{"hello", "/start", "/help", "/lock", "/secret default/s", "/new", "/other", "123456"} {
 		e.deliver(t, privateUpdate(700, msg))
 		m := last(t, e)
-		if !strings.Contains(m.Text, "Pair your Telegram account") || m.Text == notLinkedHTML {
+		if !strings.Contains(m.Text, "Pair your Telegram account") || strings.Contains(m.Text, "Chat not linked") {
 			t.Fatalf("unpaired %q got: %s", msg, m.Text)
 		}
 	}

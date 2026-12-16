@@ -27,7 +27,7 @@ func TestLinkAndIgnoreOtherChats(t *testing.T) {
 	// Before linking, a group question is not answered; "not linked" comes once a day.
 	// A private chat with chat.id != from.id is ignored; a real unpaired private chat gets pairing steps (or unavailable without auth).
 	e.deliver(t, update(groupID, 1, "/ask hello"), update(groupID, 1, "/ask again"), update(groupID2, 1, "hi"), update(555, 1, "hi"))
-	if got := e.tg.messages(); len(got) != 2 || got[0].Text != notLinkedHTML || got[0].Chat != groupID || got[1].Chat != groupID2 {
+	if got := e.tg.messages(); len(got) != 2 || got[0].Text != formatNotLinked(tgChat{ID: groupID, Title: "Ops team"}) || got[0].Chat != groupID || got[1].Chat != groupID2 {
 		t.Fatalf("not linked replies: %+v", got)
 	}
 	e.clock.add(25 * time.Hour)
@@ -62,7 +62,7 @@ func TestLinkAndIgnoreOtherChats(t *testing.T) {
 	}
 	// The code works once.
 	e.deliver(t, update(-1009, 1, "/link "+code))
-	if v, _ := e.s.View(t.Context(), primaryID); v.ChatTitle != "Ops team" || last(t, e).Chat != -1009 || last(t, e).Text != notLinkedHTML {
+	if v, _ := e.s.View(t.Context(), primaryID); v.ChatTitle != "Ops team" || last(t, e).Chat != -1009 || last(t, e).Text != formatNotLinked(tgChat{ID: -1009, Title: "Ops team"}) {
 		t.Fatalf("reused code: %+v %+v", v, last(t, e))
 	}
 	// Questions of other chats never reach the assistant.

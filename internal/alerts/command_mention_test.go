@@ -124,7 +124,7 @@ func TestPrivacyHintConditionsAndRateLimit(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 privacy hint message, got %d: %+v", len(msgs), msgs)
 	}
-	if !strings.Contains(msgs[0].Text, "Telegram passed this message to me, not to @other_bot. Make every k9w bot a group admin (no rights needed) so <code>/ask @other_bot …</code> works, or write <code>/ask@other_bot …</code> with no space.") {
+	if !strings.Contains(msgs[0].Text, "Telegram sent this to me, not to @other_bot, because I was the last bot to speak here (with privacy mode on, a command without @bot right after it goes to that bot). Make every k9w bot a group admin (no rights needed) so <code>/ask @other_bot …</code> works, or write <code>/ask@other_bot …</code> with no space.") {
 		t.Fatalf("unexpected privacy hint HTML: %q", msgs[0].Text)
 	}
 	if msgs[0].Mode != "HTML" {
@@ -158,6 +158,9 @@ func TestPrivacyHintConditionsAndRateLimit(t *testing.T) {
 	}
 	if len(e.tg.messages()) != 3 {
 		t.Fatalf("expected privacy hint on reply naming other bot, got %d msgs", len(e.tg.messages()))
+	}
+	if got := last(t, e).Text; !strings.Contains(got, "Telegram sent this to me, not to @other_bot, because it replies to my message") {
+		t.Fatalf("reply privacy hint does not say why: %q", got)
 	}
 
 	// 5. /ask@other_bot (already explicitly addressed with @) -> stays silent even after cooldown.

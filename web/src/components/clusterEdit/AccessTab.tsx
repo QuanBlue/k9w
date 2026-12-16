@@ -9,7 +9,27 @@ import { Combobox, Select } from "../Select";
 import type { ClusterEditStore } from "./store";
 import { SUBJECTS, wholeCluster, type AccessRow } from "./types";
 
+/** Tooltip for a saved namespace that Helm no longer allows (rbac.accessNamespaces shrank). */
+export function removedFromHelmTitle(ns: string): string {
+  return `${ns} is not (or no longer) in rbac.accessNamespaces in Helm, so the users of this row cannot see namespace ${ns}. Add it in Helm and run helm upgrade, or remove it here.`;
+}
+
+const REMOVED_FROM_HELM = {
+  status: "removed_from_helm" as string | undefined,
+  mark: "!",
+  markCls: "ac-st ac-st-removed",
+  missing: true,
+  ok: false,
+  nobind: false,
+  unknown: false,
+};
+
 function chipStatus(ns: string, role: AccessRow["role"], store: ClusterEditStore) {
+  // In-cluster primary with a known Helm list: a saved namespace outside it is a leftover
+  // from a smaller rbac.accessNamespaces. Its row can only be removed, never edited.
+  if (!store.shared() && store.acAllowedNs() !== undefined && store.acIsMissingNs(ns)) {
+    return { ...REMOVED_FROM_HELM, aria: "removed from Helm rbac.accessNamespaces", title: removedFromHelmTitle(ns) };
+  }
   if (store.shared()) {
     return {
       status: undefined as string | undefined,
@@ -221,7 +241,14 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
         </div>
         <Index each={props.store.acRows()}>
           {(r, i) => {
-            const rowEditable = () => props.store.clusterEditable() && !props.store.isAcFixed(r());
+            // Every namespace of the row was removed from Helm: the row gives nothing and can only be removed.
+            const rowRemovedFromHelm = () =>
+              !props.store.shared() &&
+              props.store.acAllowedNs() !== undefined &&
+              !wholeCluster(r().role) &&
+              r().namespaces.length > 0 &&
+              r().namespaces.every((n) => props.store.acIsMissingNs(n));
+            const rowEditable = () => props.store.clusterEditable() && !props.store.isAcFixed(r()) && !rowRemovedFromHelm();
             const rowEditing = () => rowEditable() && !!props.store.acEditing()[i];
             const roleTitle = () =>
               props.store.acOver(i) ? `${ROLE_NOTE[r().role]} — above the kubeconfig's rights: ${props.store.acOver(i)}` : ROLE_NOTE[r().role];
@@ -238,10 +265,18 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
             return (
               <fieldset
                 class="ac-row"
-                classList={{ "ac-over": props.store.acOver(i) !== "" }}
+                classList={{ "ac-over": props.store.acOver(i) !== "", "ac-removed": rowRemovedFromHelm() }}
                 role="row"
-                disabled={!rowEditable()}
-                title={props.store.isAcFixed(r()) ? ADMIN_ROWS_ONLY : props.store.acOver(i) ? `above the kubeconfig's rights: ${props.store.acOver(i)}` : undefined}
+                disabled={!rowEditable() && !(rowRemovedFromHelm() && props.store.clusterEditable())}
+                title={
+                  rowRemovedFromHelm()
+                    ? `${r().namespaces.join(", ")}: not (or no longer) in rbac.accessNamespaces in Helm, so this row gives no access. Add the namespaces in Helm, or remove the row.`
+                    : props.store.isAcFixed(r())
+                      ? ADMIN_ROWS_ONLY
+                      : props.store.acOver(i)
+                        ? `above the kubeconfig's rights: ${props.store.acOver(i)}`
+                        : undefined
+                }
               >
                 <Show
                   when={rowEditing()}

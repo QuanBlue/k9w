@@ -393,12 +393,19 @@ describe("AccessTab Helm rbac.accessNamespaces picker", () => {
     try {
       await flush();
 
-      // Stale row chip is rendered and marked with ⚠.
+      // Stale row chip is rendered with "!" and a hover text saying Helm removed it.
       const staleChip = findAll(root, "span").find(
         (n) => String(n.props.class ?? "").includes("ac-chip") && textOf(n).includes("stale-ns"),
       )!;
       expect(staleChip).toBeTruthy();
-      expect(textOf(staleChip)).toContain("⚠");
+      expect(textOf(staleChip)).toContain("!");
+      expect(String(staleChip.props.title)).toContain("not (or no longer) in rbac.accessNamespaces in Helm");
+      expect(String(staleChip.props.title)).toContain("cannot see namespace stale-ns");
+      // The row can only be removed: no <Edit>, the delete button stays.
+      const staleRow = findAll(root, "fieldset").find((n) => Boolean(n.props.classList?.["ac-removed"]))!;
+      expect(staleRow).toBeTruthy();
+      expect(findAll(staleRow, "button").some((b) => textOf(b).includes("Edit"))).toBe(false);
+      expect(findAll(staleRow, "button").some((b) => String(b.props.class ?? "").includes("ac-del"))).toBe(true);
 
       // Add a new row for bob in allowed team-a and Save -> alice's stale row MUST NOT be dropped.
       findAll(root, "button")

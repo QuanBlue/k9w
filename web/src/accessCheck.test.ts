@@ -120,7 +120,9 @@ describe("AccessTab live namespace access check", () => {
       expect(onCheckAccess).toHaveBeenCalledWith(false);
       const chipsBefore = findAll(root, "span").filter((n) => String(n.props.class ?? "").includes("ac-chip"));
       expect(chipsBefore).toHaveLength(4);
-      expect(chipsBefore.every((c) => c.props["data-ac-status"] === undefined)).toBe(true);
+      // blocked-ns is outside the Helm list: marked "!" at once, before any check.
+      expect(chipsBefore.filter((c) => c.props["data-ac-status"] === "removed_from_helm").map((c) => textOf(c))).toEqual(["blocked-ns!"]);
+      expect(chipsBefore.filter((c) => c.props["data-ac-status"] !== "removed_from_helm").every((c) => c.props["data-ac-status"] === undefined)).toBe(true);
 
       const recheckBefore = findAll(root, "button").find((n) => "data-ac-recheck" in n.props)!;
       expect(recheckBefore.props.disabled).toBe(true);
@@ -146,9 +148,10 @@ describe("AccessTab live namespace access check", () => {
       expect(textOf(byStatus.ok!)).toContain("✓");
       expect(String(byStatus.ok!.props.title)).toContain("ready");
 
-      expect(textOf(byStatus.impersonation_not_allowed!)).toContain("blocked-ns");
-      expect(textOf(byStatus.impersonation_not_allowed!)).toContain("⚠");
-      expect(String(byStatus.impersonation_not_allowed!.props.title)).toContain("not allowed by Helm (rbac.accessNamespaces)");
+      // Outside the Helm list, the "!" mark wins over the live impersonation_not_allowed result.
+      expect(textOf(byStatus.removed_from_helm!)).toContain("blocked-ns");
+      expect(textOf(byStatus.removed_from_helm!)).toContain("!");
+      expect(String(byStatus.removed_from_helm!.props.title)).toContain("cannot see namespace blocked-ns");
 
       expect(textOf(byStatus.no_binding!)).toContain("nobind-ns");
       expect(textOf(byStatus.no_binding!)).toContain("⚠");

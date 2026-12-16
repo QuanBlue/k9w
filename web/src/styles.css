@@ -4917,6 +4917,15 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .ac-st-warn {
   color: var(--msg-warn);
 }
+/* A saved namespace removed from Helm rbac.accessNamespaces: "!" and a delete-only row. */
+.ac-st-removed {
+  color: var(--msg-warn);
+  font-weight: 700;
+}
+.ac-removed .ac-val,
+.ac-removed .ac-chip {
+  opacity: 0.6;
+}
 .ac-st-unknown {
   color: var(--dim);
 }

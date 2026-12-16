@@ -310,7 +310,7 @@ describe("Admin > Clusters Access table missing-namespaces warning", () => {
 
       const chips = findAll(root, "span").filter((n) => String(n.props.class ?? "").includes("ac-chip"));
       const missingChips = chips.filter((n) => Boolean(n.props.classList?.["ac-chip-missing"]) || String(n.props.title ?? "").includes("not in Helm rbac.accessNamespaces"));
-      expect(missingChips.map((c) => textOf(c))).toEqual(["dms-helpcenter", "dms4", "dms4-report", "kafka-kraft"]);
+      expect(missingChips.map((c) => textOf(c))).toEqual(["dms-helpcenter!", "dms4!", "dms4-report!", "kafka-kraft!"]);
 
       const copyBtn = findAll(root, "button").find((n) => "data-ac-ns-copy" in n.props)!;
       copyBtn.props.onClick?.();

@@ -4,7 +4,7 @@
 
 **On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Debug containers (debug)](#debug-containers-debug) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Right-sizing (rightsizing)](#right-sizing-rightsizing) · [Object change history (history)](#object-change-history-history) · [Chat alerts (alerts)](#chat-alerts-alerts) · [NetworkPolicy](#networkpolicy) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
 
-This page lists the settings people change most. The full lists are the [chart README](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/README.md), [values.yaml](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/values.yaml), the [values table](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values) and `k9w serve -h`.
+This page lists the settings people change most. The full lists are the [chart README](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/README.md), [values.yaml](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/values.yaml), the [values table](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values) and `k9w serve -h`. To see which settings live in Helm versus the Admin Console, which ones lock or override each other, and what `helm upgrade` changes, see [Where each setting lives](Configuration-Sources).
 
 > [!NOTE]
 > Unknown chart keys are refused.

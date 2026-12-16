@@ -328,7 +328,7 @@ describe("VirtualTable", () => {
 
     expect(textOf(root)).toContain("Nothing here");
 
-    // Add a row with long name (>12 chars) to exercise title tooltip and rowActions
+    // Add a row with 9-12 char value (A-12) and long name (>12 chars) to exercise title tooltip and rowActions
     m.apply({ id: "1", t: "rows", rows: [{ uid: "a1", ns: "", name: "very-long-account-name", cells: ["very-long-account-name"] }] });
     await Promise.resolve();
 
@@ -341,6 +341,35 @@ describe("VirtualTable", () => {
 
     setShowActs(false);
     expect(textOf(row)).not.toContain("act-a1");
+    setShowActs(true);
+
+    // 10-char cell (> MIN_FIT_CH = 8) also gets title tooltip
+    m.apply({ id: "1", t: "rows", rows: [{ uid: "a2", ns: "", name: "3 (3h ago)", cells: ["3 (3h ago)"] }] });
+    const cell2 = allNodes(root, (n) => n.props.role === "gridcell")[0]!;
+    expect(cell2.props.title).toBe("3 (3h ago)");
+
+    // Wide mode skips fitWidths even when rowActions is present
+    m.apply({
+      id: "1",
+      t: "cols",
+      cols: [
+        { name: "NAMESPACE", priority: 0 },
+        { name: "NAME", priority: 0 },
+        { name: "IP", priority: 1 },
+        { name: "NODE", priority: 1 },
+      ],
+    });
+    m.apply({
+      id: "1",
+      t: "rows",
+      rows: [{ uid: "w1", ns: "default", name: "a-very-long-pod-name-for-wide-mode", cells: ["long-namespace-name", "a-very-long-pod-name-for-wide-mode", "10.244.0.123", "worker-node-01.cluster.local"] }],
+    });
+    domState.clientWidth = 500;
+    domState.roCallbacks.forEach((cb) => cb());
+    m.setWide(true);
+    const grid = findAll(root, "div").find((d) => d.props.role === "grid")!;
+    // Natural NAME width (34 + 3 = 37ch) is preserved in wide mode instead of being squeezed by fitWidths
+    expect(String(grid.props.style?.["--cols"] ?? "")).toContain("37ch");
 
     dispose();
   });

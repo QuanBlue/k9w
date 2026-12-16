@@ -16,7 +16,7 @@ import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers"
 import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
 import { helmHidden, isHelmRes, valuesKey } from "../helm";
-import { canBindRetry, withRetryCtx, type Binding, type KeyCtx } from "../keys";
+import { canBindRetry, withRetryCtx, type Action, type Binding, type KeyCtx } from "../keys";
 import { ownedFrame, ownerOf, resourceOfCrd, resourceOfKind, xrayable, type OwnerRef } from "../nav";
 import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
@@ -283,7 +283,7 @@ export function TableFrame(props: {
         <Show when={extraPropErr()}>
           <Banner level="err">{extraPropErr()}</Banner>
         </Show>
-        <Show when={m.total() > 0 && activeProblem()}>
+        <Show when={m.total() > 0 && !m.stale() && activeProblem()}>
           {(p) => {
             const msg = () => (p().detail ? `${p().title} (${p().detail})` : p().title);
             return <StaleBanner retrying={p().retrying !== false} message={msg()} onRetry={hasRetry() ? doRetry : undefined} retryKey={props.retryKey} />;
@@ -845,6 +845,25 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       },
       filter: { value: m.filter, set: m.setFilter, label: "Filter", commit: commitFilter, labels: true },
       hidden: helm() ? helmHidden(env.me.features) : hiddenActions(listRes(), env.me.features),
+      rowMenu: () => {
+        const n = m.markedCount();
+        if (n === 0) return { hidden: [], labels: {} };
+        const res = listRes();
+        const baseLabels: Partial<Record<Action, string>> = helm()
+          ? { delete: "Uninstall" }
+          : { delete: "Delete", kill: "Kill", restart: "Restart", scale: "Scale", cordon: "Cordon", uncordon: "Uncordon", drain: "Drain" };
+        const labels: Partial<Record<Action, string>> = {};
+        for (const [k, lbl] of Object.entries(baseLabels) as [Action, string][]) {
+          if (isBulkAction(k, res)) labels[k] = `${lbl} (${n} marked)`;
+        }
+        return {
+          title: `${n} marked ${res.resource}`,
+          hidden: [],
+          labels,
+          disabled: [...SINGLE_ONLY] as Action[],
+          extra: [{ label: "Clear marks", key: "ctrl-\\", press: "C-\\", divider: true }],
+        };
+      },
     });
   });
 
@@ -864,7 +883,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         m={m}
         title={listRes().title}
         scope={scope()}
-        namespaced={drill() || listRes().namespaced}
+        namespaced={!drill() && listRes().namespaced}
         extra={extra()}
         label={`${listRes().title}${scope() ? " in " + scope() : ""}`}
         error={qErr()}

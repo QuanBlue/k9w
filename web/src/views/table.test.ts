@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
   favs: ["", "default"] as string[],
   vtProps: null as any,
+  frameTitle: null as any,
   actionDlgProps: null as any,
   bulkDlgProps: null as any,
   fwdDlgProps: null as any,
@@ -58,6 +59,7 @@ vi.mock("../favs", () => ({
 
 vi.mock("../components/Frame", () => ({
   Frame: (p: { title?: any; children: unknown }) => {
+    h.frameTitle = p.title;
     void p.title?.name;
     void p.title?.scope;
     void p.title?.count;
@@ -282,10 +284,11 @@ describe("tableKeys & openShell & TableFrame", () => {
 
     await vi.advanceTimersByTimeAsync(1100);
     const txt = textOf(root);
+    // When both stale and error overlap on a populated table, only one StaleBanner renders (no stacked banners).
     expect(txt).toContain("watch paused");
     expect(txt).toContain("prop error");
     expect(txt).toContain("stale · retrying");
-    expect(txt).toContain("Explained. 400: bad selector");
+    expect(txt).not.toContain("Explained. 400: bad selector");
     expect(txt).toContain("prop notice");
     h.vtProps.onActivate();
     expect(onActivate).toHaveBeenCalled();
@@ -293,6 +296,33 @@ describe("tableKeys & openShell & TableFrame", () => {
     expect(root.kids).toHaveLength(1);
     expect(root.kids[0]!.tag).toBe("div");
     expect(root.kids[0]!.props.style).toEqual({ display: "contents" });
+
+    // Without stale, the activeProblem StaleBanner renders with explain prefix
+    const m2 = createTableModel();
+    m2.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    m2.apply({ id: "1", t: "rows", rows: [{ uid: "1", ns: "default", name: "p1", cells: ["p1"] }] });
+    m2.apply({ id: "1", t: "err", code: 400, message: "bad selector" } as any);
+    const root2 = createNode("root");
+    const dispose2 = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            return createComponent(TableFrame as any, {
+              m: m2,
+              title: "Pods",
+              scope: "default",
+              namespaced: true,
+              label: "Pods in default",
+              explain: (c: number) => (c === 400 ? "Explained. " : ""),
+            });
+          },
+        }) as any,
+      root2,
+    );
+    expect(textOf(root2)).toContain("Explained. 400: bad selector");
+    dispose2();
+    m2.dispose();
 
     dispose();
     m.dispose();
@@ -1336,5 +1366,58 @@ describe("Debug action wiring (pods, containers, nodes)", () => {
     h.debugDlgProps.onStart({ op: "debug", mode: "node", node: "worker-1", image: "busybox:1.36", profile: "general" });
     expect(tAdmin.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes", name: "worker-1", view: "debug" }, { child: true });
     d2();
+  });
+
+  it("shows marked bulk scope in rowMenu and disables namespace picker on drill-down views (A-11, A-15)", () => {
+    const pod = reg.byGroupResource("", "pods")!;
+    const t = makeEnv("/ns/default/pods");
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t.env,
+          get children() {
+            return createComponent(ResourceList as any, { route: t.router.route(), res: pod });
+          },
+        }) as any,
+      root,
+    );
+    t.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    t.frame({
+      id: "1",
+      t: "rows",
+      rows: [
+        { uid: "u1", ns: "default", name: "web-0", cells: ["web-0"] },
+        { uid: "u2", ns: "default", name: "web-1", cells: ["web-1"] },
+      ],
+    });
+    expect(t.view().rowMenu?.()).toEqual({ hidden: [], labels: {} });
+    // Mark two rows
+    t.view().act({ action: "markAll" } as Binding, {} as KeyboardEvent);
+    const rm = t.view().rowMenu?.()!;
+    expect(rm.title).toBe("2 marked pods");
+    expect(rm.labels.delete).toBe("Delete (2 marked)");
+    expect(rm.labels.kill).toBe("Kill (2 marked)");
+    expect(rm.disabled).toContain("setImage");
+    expect(rm.extra).toEqual([{ label: "Clear marks", key: "ctrl-\\", press: "C-\\", divider: true }]);
+    dispose();
+
+    // Drill-down view (CronJob's Jobs): Frame title must NOT have namespaced=true (clickable namespace switcher)
+    h.getObjectJson.mockResolvedValueOnce({ object: { metadata: { uid: "cj-1", namespace: "default", name: "nightly" } } });
+    const cj = reg.byGroupResource("batch", "cronjobs")!;
+    const tDrill = makeEnv("/ns/default/cronjobs/nightly/jobs");
+    const rDrill = createNode("root");
+    const dDrill = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: tDrill.env,
+          get children() {
+            return createComponent(ResourceList as any, { route: tDrill.router.route(), res: cj });
+          },
+        }) as any,
+      rDrill,
+    );
+    expect(h.frameTitle?.namespaced).toBe(false);
+    dDrill();
   });
 });

@@ -55,4 +55,11 @@ describe("fitting columns into the frame", () => {
   it("never goes below the minimum width", () => {
     expect(fitWidths([30, 30, 30], 10 * 8, 8).every((x) => x >= MIN_FIT_CH)).toBe(true);
   });
+  it("protects the NAME column at protectIdx (e.g. index 1 in all-namespaces tables) before squeezing it", () => {
+    // NAMESPACE 20, NAME 32, RESTARTS 16, NODE 24 -> total 104ch; room 80ch
+    const w = fitWidths([20, 32, 16, 24], 80 * 8, 8, 0, 1);
+    expect(sum(w)).toBeLessThanOrEqual(80);
+    expect(w[1]).toBe(32); // NAME untouched while NAMESPACE/RESTARTS/NODE yield
+    expect(w[0]!).toBeLessThan(20);
+  });
 });

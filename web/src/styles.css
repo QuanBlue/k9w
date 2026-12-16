@@ -4529,6 +4529,15 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .tr:hover .adm-row-acts {
   visibility: visible;
 }
+.tr.sel .adm-row-acts {
+  background: inherit;
+  color: inherit;
+  border-left-color: color-mix(in srgb, var(--cursor-fg) 25%, transparent);
+}
+.tr.sel .adm-row-acts .adm-ra {
+  color: inherit;
+  border-color: color-mix(in srgb, var(--cursor-fg) 45%, transparent);
+}
 .adm-row-acts:empty {
   display: none !important;
 }

@@ -27,7 +27,7 @@ import { wireNs } from "./views/env";
 import { finishStepUp } from "./auth/stepup";
 import { enterView, stepFromView } from "./panes";
 import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
-import { ContextMenuHost, installNativeGuard, openContextMenu, setRowMenuSource } from "./components/ContextMenu";
+import { ContextMenuHost, installNativeGuard, openContextMenu, setRowMenuSource, type CtxItem } from "./components/ContextMenu";
 import { rowMenuItems } from "./components/ctxmenu";
 import { isHelmRes } from "./helm";
 import { pressKey } from "./pressKey";
@@ -1105,27 +1105,45 @@ export function App(props: AppProps): JSX.Element {
   // bindings, labels and hidden/denied lists as the header hints; a choice presses the key, so it
   // goes the way a typed key or a click on a hint goes (onKeyDown).
   onCleanup(installNativeGuard());
+  const DANGER_ACTIONS = new Set(["delete", "kill", "clusterDelete", "userDelete", "groupDelete", "bookmarkDelete"]);
   setRowMenuSource((at) => {
     const v = view();
     if (!v) return;
     const own = v.rowMenu?.();
     const acts = rowMenuItems(bindingsFor(v.ctxs), { ...v.labels, ...own?.labels }, [...(v.hidden ?? []), ...(own?.hidden ?? []), ...denied()], v.infos);
+    const disabledSet = new Set(own?.disabled ?? []);
     const sel = v.selection?.();
+    const normal = acts.filter((a) => !DANGER_ACTIONS.has(a.action));
+    const danger = acts.filter((a) => DANGER_ACTIONS.has(a.action));
+    const runKey = (key: string) => () => {
+      // The keys go to the view only while the table has the focus (not the assistant).
+      document.getElementById("main-grid")?.focus({ preventScroll: true });
+      setTimeout(() => press(key));
+    };
+    const toItem = (a: (typeof acts)[number], divider = false): CtxItem => ({
+      label: a.label,
+      key: a.key,
+      ...(a.info ? { info: a.info } : {}),
+      danger: DANGER_ACTIONS.has(a.action),
+      ...(disabledSet.has(a.action) ? { disabled: true } : {}),
+      ...(divider ? { divider: true } : {}),
+      run: runKey(a.press),
+    });
+    const items: CtxItem[] = [
+      ...normal.map((a) => toItem(a)),
+      ...danger.map((a, i) => toItem(a, i === 0 && normal.length > 0)),
+      ...(own?.extra ?? []).map((ex) => ({
+        label: ex.label,
+        ...(ex.key ? { key: ex.key } : {}),
+        ...(ex.divider ? { divider: true } : {}),
+        run: runKey(ex.press),
+      })),
+    ];
     openContextMenu({
       x: at.x,
       y: at.y,
-      title: sel?.name ?? v.helpTitle,
-      items: acts.map((a) => ({
-        label: a.label,
-        key: a.key,
-        ...(a.info ? { info: a.info } : {}),
-        danger: a.action === "delete" || a.action === "kill" || a.action === "clusterDelete" || a.action === "userDelete" || a.action === "groupDelete" || a.action === "bookmarkDelete",
-        run: () => {
-          // The keys go to the view only while the table has the focus (not the assistant).
-          document.getElementById("main-grid")?.focus({ preventScroll: true });
-          setTimeout(() => press(a.press));
-        },
-      })),
+      title: own?.title ?? sel?.name ?? v.helpTitle,
+      items,
     });
   });
   onCleanup(() => setRowMenuSource(undefined));
@@ -1333,7 +1351,7 @@ export function App(props: AppProps): JSX.Element {
             />
           )}
         </Show>
-        <Show when={viewsLoading() > 0}>
+        <Show when={viewsLoading() > 0 && !!kept()}>
           <LoadSpinner />
         </Show>
         </div>

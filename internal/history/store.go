@@ -28,6 +28,8 @@ const (
 	// dataKey is the key of a document in its store.
 	dataKey       = "history"
 	schemaVersion = 1
+	// Schema is the stored history format version this build reads and writes.
+	Schema = schemaVersion
 	// maxStored is the largest document written, well below the 1 MiB an
 	// object may have: the oldest versions are dropped until it fits.
 	maxStored = 900 << 10
@@ -132,6 +134,39 @@ func (s *docStore) decode(i int, raw []byte) (*document, error) {
 		d.Objects = map[string][]*Version{}
 	}
 	return d, nil
+}
+
+// CheckShard validates one history shard (data and, on shard 0, the sealed
+// Record Secret history switch) against convKey from k9w-keys.
+func CheckShard(shard int, data map[string][]byte, convKey []byte) error {
+	var sealKey []byte
+	if len(convKey) > 0 {
+		sealKey = derive(convKey, "k9w history seal")
+	}
+	if raw := data[dataKey]; len(raw) > 0 {
+		ds := &docStore{key: sealKey}
+		if _, err := ds.decode(shard, raw); err != nil {
+			if errors.Is(err, errNewer) {
+				return store.ErrNewerSchema
+			}
+			return err
+		}
+	}
+	if shard == 0 {
+		if raw := data[settingsKey]; len(raw) > 0 {
+			if sealKey != nil {
+				var err error
+				if raw, err = store.Open(sealKey, settingsAAD, raw); err != nil {
+					return err
+				}
+			}
+			var st SecretsSetting
+			if err := json.Unmarshal(raw, &st); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // encode writes the document within maxStored, dropping the oldest versions of

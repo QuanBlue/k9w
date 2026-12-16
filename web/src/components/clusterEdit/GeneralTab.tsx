@@ -1,10 +1,11 @@
 // General tab of ClusterEditModal: remote cluster credentials or primary kubeconfig/context,
 // connection test result, and folded Label & colour, Right-sizing, and AI Assistant sections.
 
-import { For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { CONNECTION_ADMIN_ONLY } from "../../access";
 import { MANAGED_SETTINGS_TEXT } from "../../adminSettings";
-import type { ClusterAIModel, SettingInfo } from "../../api";
+import { clearClusterShadowed, type ClusterAIModel, type SettingInfo } from "../../api";
+import { withStepUp } from "../../auth/stepup";
 import { ceilingText, LOOK_COLORS, SHARED_IDENTITY, type FormField } from "../../clusters";
 import { Check } from "../Check";
 import { ClusterMark } from "../ClusterMark";
@@ -118,6 +119,9 @@ function PrimaryConnection(props: { store: ClusterEditStore }): JSX.Element {
 }
 
 function RemoteConnection(props: { store: ClusterEditStore }): JSX.Element {
+  const [clearingShadow, setClearingShadow] = createSignal(false);
+  const [shadowCleared, setShadowCleared] = createSignal(false);
+  const [shadowErr, setShadowErr] = createSignal("");
   const genBad = (field: FormField) => !!props.store.genErrs()[field];
   const GenErr = (p: { field: FormField }): JSX.Element => (
     <Show when={props.store.genErrs()[p.field]}>
@@ -127,8 +131,35 @@ function RemoteConnection(props: { store: ClusterEditStore }): JSX.Element {
     </Show>
   );
 
+  async function clearShadowed() {
+    if (clearingShadow()) return;
+    setClearingShadow(true);
+    setShadowErr("");
+    try {
+      await withStepUp(() => clearClusterShadowed(props.store.cluster().id));
+      setShadowCleared(true);
+    } catch (e) {
+      setShadowErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setClearingShadow(false);
+    }
+  }
+
   return (
     <>
+      <Show when={props.store.cluster().managed && props.store.cluster().shadowedConsoleState && !shadowCleared()}>
+        <div class="cl-warn" role="alert" data-shadowed-cluster>
+          A stale console-saved cluster record with ID <b>{props.store.cluster().id}</b> is stored in <code>k9w-clusters</code> and shadowed by Helm <code>clusters.remote</code>. Removing it from Helm would bring the old record back.{" "}
+          <Show when={!props.store.restricted()}>
+            <button type="button" class="btn" disabled={clearingShadow()} onClick={() => void clearShadowed()}>
+              &lt;{clearingShadow() ? "Clearing…" : "Clear"}&gt;
+            </button>
+          </Show>
+          <Show when={shadowErr()}>
+            <div class="cl-err">{shadowErr()}</div>
+          </Show>
+        </div>
+      </Show>
       <div class="cl-grid">
         <span class="cl-label info-tip-label">
           <label for="cl-id">ID</label>
@@ -612,6 +643,11 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
               Right-sizing for <b>{props.store.cluster().id}</b> is currently <b classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}>{sw().enabled ? "on" : "off"}</b> (
               {sw().enabledSource === "web" ? "set here" : "default of the deployment"}; chart default is {sw().deploymentEnabled ? "on" : "off"}).
             </p>
+            <Show when={sw().helmWarning}>
+              <div class="cl-warn" role="note" data-rightsizing-helm-warn>
+                {sw().helmWarning}
+              </div>
+            </Show>
             <div class="info-tip-check">
               <Check
                 id="rs-enabled"

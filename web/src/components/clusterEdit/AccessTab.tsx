@@ -14,6 +14,11 @@ export function removedFromHelmTitle(ns: string): string {
   return `${ns} is not (or no longer) in rbac.accessNamespaces in Helm, so the users of this row cannot see namespace ${ns}. Add it in Helm and run helm upgrade, or remove it here.`;
 }
 
+/** Tooltip for a saved group that Helm no longer allows (auth.groups shrank). */
+export function removedGroupFromHelmTitle(group: string): string {
+  return `${group} is no longer in auth.groups in Helm, so this row gives no access. Add it back in Helm and run helm upgrade, or remove the row here.`;
+}
+
 const REMOVED_FROM_HELM = {
   status: "removed_from_helm" as string | undefined,
   mark: "!",
@@ -242,12 +247,15 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
         <Index each={props.store.acRows()}>
           {(r, i) => {
             // Every namespace of the row was removed from Helm: the row gives nothing and can only be removed.
-            const rowRemovedFromHelm = () =>
+            const rowRemovedNs = () =>
               !props.store.shared() &&
               props.store.acAllowedNs() !== undefined &&
               !wholeCluster(r().role) &&
               r().namespaces.length > 0 &&
               r().namespaces.every((n) => props.store.acIsMissingNs(n));
+            // Group subject was removed from Helm auth.groups: keep row intact, mark stale ("!"), delete-only.
+            const rowStaleGroup = () => r().subject === "group" && props.store.acIsStaleGroup(r().name);
+            const rowRemovedFromHelm = () => rowRemovedNs() || rowStaleGroup();
             const rowEditable = () => props.store.clusterEditable() && !props.store.isAcFixed(r()) && !rowRemovedFromHelm();
             const rowEditing = () => rowEditable() && !!props.store.acEditing()[i];
             const roleTitle = () =>
@@ -269,13 +277,15 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                 role="row"
                 disabled={!rowEditable() && !(rowRemovedFromHelm() && props.store.clusterEditable())}
                 title={
-                  rowRemovedFromHelm()
-                    ? `${r().namespaces.join(", ")}: not (or no longer) in rbac.accessNamespaces in Helm, so this row gives no access. Add the namespaces in Helm, or remove the row.`
-                    : props.store.isAcFixed(r())
-                      ? ADMIN_ROWS_ONLY
-                      : props.store.acOver(i)
-                        ? `above the kubeconfig's rights: ${props.store.acOver(i)}`
-                        : undefined
+                  rowStaleGroup()
+                    ? removedGroupFromHelmTitle(r().name)
+                    : rowRemovedNs()
+                      ? `${r().namespaces.join(", ")}: not (or no longer) in rbac.accessNamespaces in Helm, so this row gives no access. Add the namespaces in Helm, or remove the row.`
+                      : props.store.isAcFixed(r())
+                        ? ADMIN_ROWS_ONLY
+                        : props.store.acOver(i)
+                          ? `above the kubeconfig's rights: ${props.store.acOver(i)}`
+                          : undefined
                 }
               >
                 <Show
@@ -285,6 +295,17 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                       <span class="ac-val">{r().subject}</span>
                       <span class="ac-val" classList={{ "ac-val-dim": r().name === "" }}>
                         {r().name || "?"}
+                        <Show when={rowStaleGroup()}>
+                          {" "}
+                          <span
+                            class="ac-st ac-st-removed"
+                            data-ac-group-status="removed_from_helm"
+                            aria-label="removed from Helm auth.groups"
+                            title={removedGroupFromHelmTitle(r().name)}
+                          >
+                            !
+                          </span>
+                        </Show>
                       </span>
                       <span class="ac-val" title={roleTitle()}>
                         {roleName(r().role)}

@@ -11,7 +11,9 @@ import (
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/prefs"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -166,6 +168,11 @@ func check(b *Bundle) (Counts, error) {
 			return c, newerOr(err, m, "alerts")
 		}
 	}
+	if d, ok := b.Parts[PartRightSizing]; ok {
+		if err := rightsizing.Check(d); err != nil {
+			return c, newerOr(err, m, "right-sizing")
+		}
+	}
 	if d, ok := b.Parts[PartRuntime]; ok {
 		if err := settings.CheckRuntime(d); err != nil {
 			if errors.Is(err, settings.ErrNewer) {
@@ -175,6 +182,18 @@ func check(b *Bundle) (Counts, error) {
 		}
 	}
 	ck := store.KeyOf(keys, store.DataKeyConv)
+	for i := range store.HistoryShards {
+		d, ok := b.Parts[fmt.Sprintf("%s%d", historyPrefix, i)]
+		if !ok {
+			continue
+		}
+		if err := history.CheckShard(i, d, ck); err != nil {
+			if errors.Is(err, store.ErrNewerSchema) {
+				return c, newerOr(err, m, fmt.Sprintf("history (shard %d)", i))
+			}
+			return c, fmt.Errorf("%w: history (shard %d): %v", store.ErrIntegrity, i, err)
+		}
+	}
 	for i := range store.ConvShards {
 		d, ok := b.Parts[fmt.Sprintf("%s%d", convPrefix, i)]
 		if !ok {

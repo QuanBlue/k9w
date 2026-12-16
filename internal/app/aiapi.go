@@ -184,11 +184,16 @@ func (s *aiAdminAPI) putConfig(w http.ResponseWriter, r *http.Request, sess auth
 }
 
 func (s *aiAdminAPI) resetConfig(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	clears, err := s.admin.ResetConfig(r.Context())
+	resetKeys := r.URL.Query().Get("resetKeys") == "true"
+	clears, err := s.admin.ResetConfigWithKeys(r.Context(), resetKeys)
 	if err != nil {
 		return aiError(s.log, err)
 	}
-	s.record(r, sess, audit.AIConfigReset, "", "")
+	detail := ""
+	if resetKeys {
+		detail = "resetKeys=true"
+	}
+	s.record(r, sess, audit.AIConfigReset, "", detail)
 	s.recordCleared(r, sess, clears)
 	s.view(w, r)
 	return nil

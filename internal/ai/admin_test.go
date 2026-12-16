@@ -628,11 +628,20 @@ func TestResetKeepsKeysOfFileProviders(t *testing.T) {
 	if _, err := e.adm.ResetConfig(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(e.entries(), " "); got != "ukey.alice.corp" {
+	// Default Reset keeps console API keys; only config override is deleted.
+	if got := strings.Join(e.entries(), " "); got != "key.web ukey.alice.corp" {
 		t.Fatalf("entries after reset: %s", got)
 	}
 	if v := e.adm.View(ctx); v.Source != SourceFile || len(v.Config.Providers) != 1 {
 		t.Fatalf("view %+v", v)
+	}
+	// Explicit ResetConfigWithKeys(ctx, true) deletes console API keys.
+	clears, err := e.adm.ResetConfigWithKeys(ctx, true)
+	if err != nil || len(clears) != 2 {
+		t.Fatalf("reset with keys: clears=%+v err=%v", clears, err)
+	}
+	if got := strings.Join(e.entries(), " "); got != "" {
+		t.Fatalf("entries after reset with keys: %s", got)
 	}
 }
 

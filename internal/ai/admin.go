@@ -111,8 +111,17 @@ func NewAdmin(ctx context.Context, o AdminOptions) *Admin {
 	defer a.mu.Unlock()
 	if err := a.reloadLocked(ctx); err != nil {
 		a.log.Warn("ai store: cannot read the stored assistant settings; using the file configuration", "err", err)
+	} else if a.file != nil && a.cur.override != nil {
+		a.log.Warn("ai store: console overrides in k9w-ai are active alongside ai.config", "overriddenFields", a.cur.override.Fields())
 	}
 	return a
+}
+
+func (a *Admin) baseDoc() ConfigDoc {
+	if a.file != nil {
+		return a.file.Doc()
+	}
+	return EmptyConfig().Doc()
 }
 
 // reloadLocked reads the store and applies it. On a read error the state is
@@ -126,25 +135,44 @@ func (a *Admin) reloadLocked(ctx context.Context) error {
 		}
 	}
 	var webCfg *Config
-	if a.cur.doc != nil {
-		d := *a.cur.doc
+	var overriddenFields []string
+	var staleGroups []string
+	var configWarning string
+	switch {
+	case a.cur.docErr != "":
+		// Fail closed: never silently fall back to a potentially wider file config.
+		webCfg = failClosedConfig()
+		configWarning = "stored assistant configuration is unreadable: " + a.cur.docErr
+		a.log.Warn("ai store: stored assistant configuration is unreadable; disabling assistant access until fixed or reset", "problem", a.cur.docErr)
+	case a.cur.override != nil:
+		d := a.cur.override.Apply(a.baseDoc())
 		d.GroupLimits = cloneLimits(d.GroupLimits)
 		allowlist := a.groups()
 		dropped := d.prune(allowlist)
+		if len(dropped) > 0 {
+			staleGroups = dropped
+		}
 		if key := strings.Join(dropped, ","); key != a.warned {
 			a.warned = key
 			if len(dropped) > 0 {
 				a.log.Warn("ai store: the stored assistant configuration names groups that are no longer allowed; ignoring them", "groups", dropped)
 			}
 		}
+		overriddenFields = a.cur.override.Fields()
 		c, cerr := d.Config(allowlist)
 		if cerr != nil {
-			a.log.Warn("ai store: the stored assistant configuration is invalid; using the file configuration", "problem", cerr.Error())
+			// Fail closed: never silently fall back to a potentially wider file config.
+			webCfg = failClosedConfig()
+			configWarning = cerr.Error()
+			a.log.Warn("ai store: the stored assistant configuration is invalid; disabling assistant access until fixed or reset", "problem", cerr.Error())
 		} else {
 			webCfg = c
 		}
 	}
 	a.st = buildState(a.file, a.cur, webCfg, a.store != nil)
+	a.st.overriddenFields = overriddenFields
+	a.st.staleGroups = staleGroups
+	a.st.configWarning = configWarning
 	if err == nil && a.store != nil {
 		a.adoptLocked(ctx)
 	}
@@ -246,14 +274,11 @@ func (a *Admin) fileProviders() []ProviderDoc {
 	return a.file.Doc().Providers
 }
 
-// PutConfig validates d and saves it as the configuration, replacing the
-// file's. Keys of providers d does not have are deleted. A key is bound to
-// the type, base URL and allowInsecure it was stored for: when one of them
-// changes for a provider id, the shared key stored on the web and every
-// personal key of that provider are deleted in the same write (the file's key
-// no longer applies either, see buildState), so the key has to be entered
-// again; nothing is ever sent to a server it was not entered for. It returns
-// the configuration now in effect and the keys deleted for that reason.
+// PutConfig validates d and saves only the fields that differ from the file
+// configuration (per-field overrides), so unchanged fields continue to follow
+// future Helm ai.config upgrades. Saving a configuration matching the file on
+// all fields clears the stored override. Keys of providers d does not have or
+// whose endpoint changed are deleted in the same write.
 func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear, error) {
 	if err := a.writable(); err != nil {
 		return nil, nil, err
@@ -262,10 +287,12 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear
 	if err != nil {
 		return nil, nil, err
 	}
+	eff := c.Doc()
+	ov := DiffConfig(eff, a.baseDoc())
 	var clears []KeyClear
 	err = a.write(ctx, func(*state) error {
 		var perr error
-		clears, perr = a.store.putDoc(ctx, c.Doc(), a.fileProviders(), a.file.Prom().Doc())
+		clears, perr = a.store.putOverride(ctx, ov, eff, a.fileProviders(), a.file.Prom().Doc())
 		return storeErr(perr)
 	})
 	if err != nil {
@@ -274,15 +301,21 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear
 	return c, clears, nil
 }
 
-// ResetConfig deletes the web configuration: the file configuration (or none)
-// applies again. Stored keys are kept only for providers the file has with the
-// endpoint the web configuration had; the others are deleted, and the keys
-// deleted for a changed endpoint are returned.
+// ResetConfig deletes the web configuration overrides so the file configuration
+// (or none) applies again. Console-entered API keys are preserved (bound to
+// their endpoints so they are never sent to a different server).
 func (a *Admin) ResetConfig(ctx context.Context) ([]KeyClear, error) {
+	return a.ResetConfigWithKeys(ctx, false)
+}
+
+// ResetConfigWithKeys deletes the web configuration overrides; when resetKeys
+// is true, it also deletes all console-entered API keys (shared, personal, and
+// Prometheus secret).
+func (a *Admin) ResetConfigWithKeys(ctx context.Context, resetKeys bool) ([]KeyClear, error) {
 	var clears []KeyClear
 	err := a.write(ctx, func(*state) error {
 		var perr error
-		clears, perr = a.store.deleteDoc(ctx, a.fileProviders(), a.file.Prom().Doc())
+		clears, perr = a.store.deleteDoc(ctx, resetKeys)
 		return storeErr(perr)
 	})
 	if err != nil {
@@ -409,6 +442,14 @@ type AdminView struct {
 	// Writable is false when changes cannot be stored (see StoreProblem).
 	Writable     bool   `json:"writable"`
 	StoreProblem string `json:"storeProblem,omitempty"`
+	// OverriddenFields lists which fields of ai.config are overridden in k9w-ai.
+	OverriddenFields []string `json:"overriddenFields,omitempty"`
+	// StaleGroups lists groups referenced in stored AI config that are no
+	// longer in auth.groups.
+	StaleGroups []string `json:"staleGroups,omitempty"`
+	// ConfigWarning is set when the stored web AI configuration failed to load
+	// or validate and k9w fell back to fail-closed mode.
+	ConfigWarning string `json:"configWarning,omitempty"`
 }
 
 // View re-reads the store and describes the configuration in effect. A read
@@ -425,6 +466,9 @@ func (a *Admin) View(ctx context.Context) AdminView {
 		Enabled: a.svc != nil && a.svc.Enabled(), Source: st.source, Config: st.cfg.Doc(),
 		Keys: map[string]string{}, UserKeys: map[string]int{}, Groups: slices.Clone(a.groups()),
 		Usage: []UsageRow{}, File: a.filePath, Writable: a.store != nil,
+		OverriddenFields: slices.Clone(st.overriddenFields),
+		StaleGroups:      slices.Clone(st.staleGroups),
+		ConfigWarning:    st.configWarning,
 	}
 	if v.Groups == nil {
 		v.Groups = []string{}

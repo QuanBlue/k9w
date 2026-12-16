@@ -132,6 +132,13 @@ func (s *Store) saveDebug(ctx context.Context, id string, c DebugConfig) error {
 	})
 }
 
+func (s *Store) deleteDebug(ctx context.Context, id string) error {
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		delete(data, debugPrefix+id)
+		return nil
+	})
+}
+
 // parseDebugs decrypts every debug.<id> entry in snap. An entry that does not
 // open (edited or copied to another id) is skipped with a warning (fail closed).
 func (s *Store) parseDebugs(snap store.Snapshot) map[string]DebugConfig {
@@ -252,7 +259,9 @@ func (r *Registry) setDebugs(snap store.Snapshot, notify bool) {
 }
 
 // SetDebug stores and activates per-cluster debug settings for cluster id
-// (primary, stored, or config-managed). Requires a writable store.
+// (primary, stored, or config-managed). When the submitted values match the
+// deployment default, any stored override is removed so future Helm upgrades
+// apply again. Requires a writable store.
 func (r *Registry) SetDebug(ctx context.Context, id string, cfg DebugConfig, by string) (DebugState, error) {
 	if r.store == nil {
 		return DebugState{}, ErrNoStore
@@ -271,6 +280,18 @@ func (r *Registry) SetDebug(ctx context.Context, id string, cfg DebugConfig, by 
 		return DebugState{}, ErrUnknown
 	}
 	old := r.debugStateOfEntry(e).DebugConfig
+	def, _ := r.debugDefaults.ClusterDefaults(e.id, r.debugDev)
+	if clean.Enabled == def.Enabled && clean.NodeEnabled == def.NodeEnabled && clean.NodeNamespace == def.NodeNamespace {
+		if err := r.store.deleteDebug(ctx, e.id); err != nil {
+			return DebugState{}, err
+		}
+		e.debug.Store(nil)
+		st := r.debugStateOfEntry(e)
+		if old.Enabled != st.Enabled || old.NodeEnabled != st.NodeEnabled || old.NodeNamespace != st.NodeNamespace {
+			r.debugChanged(e.id, old, st.DebugConfig)
+		}
+		return st, nil
+	}
 	clean.UpdatedAt = r.opt.Now().UTC()
 	clean.By = by
 	if err := r.store.saveDebug(ctx, e.id, clean); err != nil {
@@ -282,6 +303,34 @@ func (r *Registry) SetDebug(ctx context.Context, id string, cfg DebugConfig, by 
 		r.debugChanged(e.id, old, clean)
 	}
 	return DebugState{DebugConfig: clean, Source: "web"}, nil
+}
+
+// ResetDebug deletes any console override (debug.<id>) in k9w-clusters so the
+// cluster returns to its deployment/built-in defaults and follows future Helm
+// upgrades.
+func (r *Registry) ResetDebug(ctx context.Context, id string) (DebugState, error) {
+	if r.store == nil {
+		return DebugState{}, ErrNoStore
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return DebugState{}, err
+	}
+	e := r.lookup(id)
+	if e == nil || e.home.Load() {
+		return DebugState{}, ErrUnknown
+	}
+	old := r.debugStateOfEntry(e).DebugConfig
+	if err := r.store.deleteDebug(ctx, e.id); err != nil {
+		return DebugState{}, err
+	}
+	e.debug.Store(nil)
+	st := r.debugStateOfEntry(e)
+	if old.Enabled != st.Enabled || old.NodeEnabled != st.NodeEnabled || old.NodeNamespace != st.NodeNamespace {
+		r.debugChanged(e.id, old, st.DebugConfig)
+	}
+	return st, nil
 }
 
 var errDebugAlreadyMigrated = errors.New("clusters store: debug settings already migrated")

@@ -1,6 +1,10 @@
 package ai
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/QuanBlue/k9w/internal/roles"
+)
 
 // Which API key a model call uses (ModelInfo.Key).
 const (
@@ -48,6 +52,17 @@ type state struct {
 	// prom is the query client of the Prometheus of cfg, built on first use.
 	promMu sync.Mutex
 	prom   *promClient
+
+	// overriddenFields lists the fields overridden in k9w-ai when a web
+	// configuration is active.
+	overriddenFields []string
+	// staleGroups lists groups referenced in stored AI config that are no
+	// longer in auth.groups.
+	staleGroups []string
+	// configWarning is non-empty when the stored web configuration could not
+	// be loaded or validated (in which case k9w fails closed instead of
+	// falling back to the file configuration).
+	configWarning string
 }
 
 type keyRef struct{ key, source string }
@@ -179,6 +194,16 @@ func fileKeyFits(fp, p *ProviderConfig) bool {
 // offers no model until an admin adds one.
 func EmptyConfig() *Config {
 	c := &Config{AllowedGroups: append([]string(nil), DefaultAllowedGroups...)}
+	c.Limits = defaultLimits()
+	c.Limits.ToolCallsPerTurn = DefaultToolCallsPerTurn
+	return c
+}
+
+// failClosedConfig disables assistant access safely when a stored web
+// configuration is corrupt or invalid (instead of falling back to a potentially
+// wider file configuration).
+func failClosedConfig() *Config {
+	c := &Config{AllowedGroups: []string{roles.SuperAdmin}}
 	c.Limits = defaultLimits()
 	c.Limits.ToolCallsPerTurn = DefaultToolCallsPerTurn
 	return c

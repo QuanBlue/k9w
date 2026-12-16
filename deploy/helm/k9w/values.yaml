@@ -108,6 +108,10 @@ rbac:
   editorClusterWide: false # bind edit cluster-wide instead of rbac.namespaces
   editorSecrets: none      # none | namespaces | all (read-only; "all" needs k9w-only cluster access, docs/deploy.md, "Values")
   # Namespaces for per-namespace access-table rows (k9w:ns:<ns>:<viewer|editor|admin>).
+  # Accepts a list of namespace names, or the string "all-existing" (alone or inside the list)
+  # to list existing namespaces at install/upgrade time via Helm lookup, excluding kube-system,
+  # kube-public, kube-node-lease and the release namespace (never a wildcard). New namespaces
+  # created later require a helm upgrade, and Helm lookup returns nothing in helm template/dry-run.
   # Only ADDS impersonation of namespace-scoped groups; never limits k9w:super-admin,
   # admin rows on all namespaces (k9w:admin), cluster admins (k9w:cluster-admin), or global viewer/editor rows.
   accessNamespaces: []

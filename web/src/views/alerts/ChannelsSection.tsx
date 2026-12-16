@@ -128,6 +128,22 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
                     data-channel-id={curCh().id || undefined}
                     onClick={props.store.rowClick(rowId)}
                   >
+                    <Show when={(saved()?.shadowedFields?.length ?? 0) > 0}>
+                      <div class="cl-warn" role="alert" data-shadowed-channel={curCh().id}>
+                        Helm locks {saved()!.shadowedFields!.join(", ")}, but older console values remain stored in <code>k9w-alerts</code> and would reactivate if the Helm values are removed.{" "}
+                        <Show when={canManage() && curCh().id}>
+                          <button
+                            type="button"
+                            class="btn"
+                            disabled={props.store.saving()}
+                            onMouseDown={noMouseFocus}
+                            onClick={() => void props.store.clearShadowedChannel(curCh().id)}
+                          >
+                            &lt;Clear&gt;
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
                     <div class="al-chan-head">
                       <span class="set-mark" aria-hidden="true">
                         {props.store.isSel(rowId) ? "▶" : ""}

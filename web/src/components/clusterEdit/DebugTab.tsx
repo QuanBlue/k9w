@@ -86,12 +86,30 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
             </Show>
           </div>
         </Show>
+        <Show when={view()?.helmWarning}>
+          <div class="cl-warn" role="note" data-debug-helm-warn>
+            {view()!.helmWarning}
+          </div>
+        </Show>
         <Show when={props.store.restricted()}>
           <div class="cl-hint" role="note">
             Only members of <code>k9w:super-admin</code> can change per-cluster debug switches. You can run Test to check this cluster's readiness.
           </div>
         </Show>
-        <div class="cl-hint">Source: {sourceNote()}.</div>
+        <div class="cl-hint">
+          Source: {sourceNote()}.{" "}
+          <Show when={view()?.source === "web" && props.store.debugCanEdit()}>
+            <button
+              type="button"
+              class="btn"
+              data-debug-reset
+              disabled={props.store.busy() || props.store.debugResetting()}
+              onClick={() => void props.store.resetDebugToDeployment()}
+            >
+              &lt;{props.store.debugResetting() ? "Resetting…" : "Reset to deployment"}&gt;
+            </button>
+          </Show>
+        </div>
 
         <div class="set-wrap cdbg-wrap">
           <div class="set-list cdbg-list" role="group" aria-label="Debug settings">

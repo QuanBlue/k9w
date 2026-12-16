@@ -15,7 +15,7 @@ import { aiErrorText, changeSummary, fromDoc, parseCount, sameForm, toDoc, valid
 export interface AiAdminApi {
   get(o?: { background?: boolean }): Promise<AdminAIView>;
   put(doc: ReturnType<typeof toDoc>): Promise<AdminAIView>;
-  reset(): Promise<AdminAIView>;
+  reset(resetKeys?: boolean): Promise<AdminAIView>;
   setKey(provider: string, key: string): Promise<unknown>;
   deleteKey(provider: string): Promise<unknown>;
   check(provider: string, model: string): Promise<CheckResult>;
@@ -60,7 +60,7 @@ export interface AiAdminStore {
   conflict: Accessor<boolean>;
   busy: Accessor<boolean>;
   save(): Promise<boolean>;
-  reset(): Promise<boolean>;
+  reset(resetKeys?: boolean): Promise<boolean>;
   reload(): Promise<void>;
   /**
    * Where the one-shot results of the key and secret calls go: the toast (env.flash). The page
@@ -198,9 +198,9 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
       void api.refreshStatus?.().catch(() => undefined);
       return true;
     },
-    async reset() {
+    async reset(resetKeys = false) {
       if (busy() || readOnly()) return false;
-      const v = await run(() => api.reset());
+      const v = await run(() => api.reset(resetKeys));
       if (!v) return false;
       take(v);
       void api.refreshStatus?.().catch(() => undefined);

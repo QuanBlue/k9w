@@ -182,11 +182,72 @@ touch. Also refuses duplicates.
 {{- end -}}
 
 {{/*
+Resolved list of namespaces for per-namespace access-table impersonation
+(rbac.accessNamespaces). Accepts a list of namespace names or the string
+"all-existing" (alone or inside the list). When "all-existing" is present,
+Helm lookup lists existing cluster namespaces at install/upgrade time,
+excluding kube-system, kube-public, kube-node-lease and the release namespace.
+Never emits a wildcard. Returns JSON {"list": [...], "usesAllExisting": bool}.
+Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.accessNamespaces" -}}
+{{- $raw := (.Values.rbac).accessNamespaces -}}
+{{- $items := list -}}
+{{- if kindIs "string" $raw -}}
+  {{- if ne $raw "all-existing" -}}
+    {{- fail (printf "rbac.accessNamespaces: string value must be \"all-existing\", got %q" $raw) -}}
+  {{- end -}}
+  {{- $items = list $raw -}}
+{{- else if kindIs "slice" $raw -}}
+  {{- $items = $raw -}}
+{{- else if not (empty $raw) -}}
+  {{- fail "rbac.accessNamespaces: must be a list of namespaces or \"all-existing\"" -}}
+{{- end -}}
+{{- $excluded := list "kube-system" "kube-public" "kube-node-lease" .Release.Namespace -}}
+{{- $out := list -}}
+{{- $usesAll := false -}}
+{{- range $entry := $items -}}
+  {{- if eq $entry "all-existing" -}}
+    {{- $usesAll = true -}}
+    {{- $res := lookup "v1" "Namespace" "" "" -}}
+    {{- $found := list -}}
+    {{- if and $res (hasKey $res "items") -}}
+      {{- range $nsObj := ($res.items | default list) -}}
+        {{- $name := (($nsObj.metadata).name) | default "" -}}
+        {{- if and $name (not (has $name $excluded)) -}}
+          {{- $found = append $found $name -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- range $name := ($found | sortAlpha) -}}
+      {{- if not (has $name $out) -}}
+        {{- $out = append $out $name -}}
+      {{- end -}}
+    {{- end -}}
+  {{- else -}}
+    {{- if not (has $entry $out) -}}
+      {{- $out = append $out $entry -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- dict "list" $out "usesAllExisting" $usesAll | toJson -}}
+{{- end -}}
+
+{{/*
 rbac.accessBindings must never bind in the release namespace (it holds k9w's own Secrets)
 and refuses duplicate namespaces in rbac.accessNamespaces. Nil-safe for `--reuse-values`.
 */}}
 {{- define "k9w.checkAccessBindings" -}}
-{{- $nss := ((.Values.rbac).accessNamespaces) | default list -}}
+{{- $raw := (.Values.rbac).accessNamespaces -}}
+{{- $nss := list -}}
+{{- if kindIs "string" $raw -}}
+  {{- if ne $raw "all-existing" -}}
+    {{- fail (printf "rbac.accessNamespaces: string value must be \"all-existing\", got %q" $raw) -}}
+  {{- end -}}
+  {{- $nss = list $raw -}}
+{{- else if kindIs "slice" $raw -}}
+  {{- $nss = $raw -}}
+{{- end -}}
 {{- range $nss -}}
 {{- if eq . $.Release.Namespace -}}
 {{- fail (printf "rbac.accessBindings: rbac.accessNamespaces must not include the release namespace %q because k9w's own Secrets live there" .) -}}

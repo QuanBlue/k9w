@@ -79,7 +79,7 @@ All debug modes require `features.exec` (`--feature-exec`), global `features.deb
 | `rbac.namespaces` | `[]` | Where editors may write. Empty: editors only read |
 | `rbac.editorClusterWide` | `false` | Editors write in every namespace |
 | `rbac.editorSecrets` | `none` | `namespaces` or `all`: editors may read Secrets, never write. See [Editors and Secrets](Users-Roles-and-Access#editors-and-secrets) |
-| `rbac.accessNamespaces` | `[]` | Namespaces you will use in per-namespace access rows |
+| `rbac.accessNamespaces` | `[]` | Namespaces for per-namespace access rows (list of names, or `"all-existing"` alone/in the list to discover existing namespaces via Helm `lookup` at install/upgrade time, excluding `kube-system`, `kube-public`, `kube-node-lease` and the release namespace; never a wildcard) |
 | `rbac.viewNodes` | `false` | Viewers, editors and the Telegram group may read nodes and node metrics (the Kubernetes `view` role has none) |
 | `rbac.nodeHealth` | `true` | Node columns of the primary cluster in Admin > Clusters |
 | `protectedNamespaces` | `[]` | Extra namespaces only `k9w:super-admin` may see |

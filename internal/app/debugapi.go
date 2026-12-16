@@ -26,14 +26,16 @@ import (
 const maxDebugBody = 16 << 10
 
 type debugAPI struct {
-	reg      *clusters.Registry
-	svc      *auth.Service
-	audit    audit.Auditor
-	now      func() time.Time
-	log      *slog.Logger
-	protect  *protect.Policy
-	features func() config.Features
-	limit    *netLimiter
+	reg         *clusters.Registry
+	svc         *auth.Service
+	audit       audit.Auditor
+	now         func() time.Time
+	log         *slog.Logger
+	protect     *protect.Policy
+	features    func() config.Features
+	inCluster   bool
+	deployDebug bool
+	limit       *netLimiter
 }
 
 // A super-admin reads, saves, and tests per-cluster debug settings. A cluster
@@ -43,6 +45,7 @@ type debugAPI struct {
 func (d *debugAPI) mount(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/clusters/{id}/debug", d.svc.Scoped(false, d.get))
 	adm.Handle("PUT /api/admin/clusters/{id}/debug", d.svc.AdminOnlyBody(maxDebugBody, d.put))
+	adm.Handle("DELETE /api/admin/clusters/{id}/debug", d.svc.AdminOnly(true, d.reset))
 	adm.Handle("POST /api/admin/clusters/{id}/debug/test", d.svc.ScopedBody(maxDebugBody, d.test))
 }
 
@@ -113,14 +116,19 @@ type clusterDebugView struct {
 	CanEdit       bool      `json:"canEdit"`
 	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
 	By            string    `json:"by,omitempty"`
+	HelmWarning   string    `json:"helmWarning,omitempty"`
 }
 
-func (d *debugAPI) view(st clusters.DebugState, super bool) clusterDebugView {
+func (d *debugAPI) view(id string, st clusters.DebugState, super bool) clusterDebugView {
 	f := config.Features{}
 	if d.features != nil {
 		f = d.features()
 	}
 	writable := d.reg.Writable()
+	var helmWarn string
+	if d.inCluster && (id == "" || id == clusters.DefaultID) && f.Debug && !d.deployDebug {
+		helmWarn = "Global feature-debug is enabled in the console while Helm has features.debug=false. Helm only grants pods/ephemeralcontainers on the primary cluster when features.debug=true; run helm upgrade --set features.debug=true."
+	}
 	return clusterDebugView{
 		Enabled:       st.Enabled,
 		NodeEnabled:   st.NodeEnabled,
@@ -132,6 +140,7 @@ func (d *debugAPI) view(st clusters.DebugState, super bool) clusterDebugView {
 		CanEdit:       super && writable,
 		UpdatedAt:     st.UpdatedAt,
 		By:            st.By,
+		HelmWarning:   helmWarn,
 	}
 }
 
@@ -144,7 +153,7 @@ func (d *debugAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 	if err != nil {
 		return d.fail(err)
 	}
-	writeSettingsJSON(w, http.StatusOK, d.view(st, auth.ScopeOf(r).Super))
+	writeSettingsJSON(w, http.StatusOK, d.view(id, st, auth.ScopeOf(r).Super))
 	return nil
 }
 
@@ -189,7 +198,29 @@ func (d *debugAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session
 	if err != nil {
 		return d.fail(err)
 	}
-	writeSettingsJSON(w, http.StatusOK, d.view(st, true))
+	writeSettingsJSON(w, http.StatusOK, d.view(id, st, true))
+	return nil
+}
+
+func (d *debugAPI) reset(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	if _, err := d.reg.AdminGet(id); err != nil {
+		return d.fail(err)
+	}
+	st, err := d.reg.ResetDebug(r.Context(), id)
+	outcome, detail := audit.Success, "reset to deployment default"
+	if err != nil {
+		outcome, detail = audit.Failure, ""
+	}
+	d.audit.Record(audit.Event{
+		Time: d.now(), User: sess.Username, SourceIP: d.svc.ClientIP(r),
+		Action: audit.ClusterDebugSettings, Resource: "clusters", Name: auditName(id),
+		Outcome: outcome, Detail: detail,
+	})
+	if err != nil {
+		return d.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, d.view(id, st, true))
 	return nil
 }
 

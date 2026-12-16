@@ -97,7 +97,7 @@ clusters:
 		t.Fatal(err)
 	}
 	now := time.Unix(1000, 0)
-	s, _ := newSources(t, func(o *Options) {
+	s, mem := newSources(t, func(o *Options) {
 		o.Deployment = dep
 		o.Now = func() time.Time { return now }
 		o.Default = func() *ai.PromEndpoint { return legacyEP }
@@ -154,7 +154,7 @@ clusters:
 		t.Fatalf("prod query after rotation: %v", err)
 	}
 
-	// Console override on default wins over deployment and disables deployment's AllowRawPromQL.
+	// Console override on default wins over deployment while preserving Helm's AllowRawPromQL gate.
 	if _, err := s.Put(ctx, "default", PutInput{Config: Config{Kind: KindVMSingle, URL: srvOverride.URL}}, "admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,11 +165,46 @@ clusters:
 	if srvOverride.lastPath() != "/api/v1/query" || !strings.HasPrefix(scOver, "default#o") {
 		t.Fatalf("override not used: path=%q scope=%q", srvOverride.lastPath(), scOver)
 	}
-	if s.AllowRawPromQL("default") {
-		t.Error("AllowRawPromQL(default) stays true after console override")
+	if !s.AllowRawPromQL("default") {
+		t.Error("AllowRawPromQL(default) should stay true after console override when enabled in Helm")
 	}
 	if ep := s.AssistantEndpoint("default"); ep == nil || ep.Test(ctx).OK != true {
 		t.Error("AssistantEndpoint(default) failed after override")
+	}
+
+	// A broken console override fails closed and surfaces the error instead of silently falling back to deployment.
+	snap, err := mem.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.Data[entryOf("default")] = []byte("{corrupt")
+	if err := mem.Save(ctx, snap, snap.Data); err != nil {
+		t.Fatal(err)
+	}
+	s.Forget("default")
+	now = now.Add(snapshotTTL + time.Second)
+	if _, _, ok := s.Effective("default"); ok {
+		t.Error("Effective(default) silently fell back to deployment despite broken console override")
+	}
+	if ep, reason := s.AssistantEndpointStatus("default"); ep != nil || reason == "" {
+		t.Errorf("AssistantEndpointStatus(default) = (%v, %q), want nil with error reason", ep, reason)
+	}
+	if v, verr := s.View(ctx, "default"); verr != nil || v.Override == nil || v.Override.Problem == "" {
+		t.Errorf("View(default) should surface broken override problem: %+v err=%v", v, verr)
+	}
+
+	// Legacy SetEnabledWithDefault clears override when matching deployment default.
+	if err := s.SetEnabledWithDefault(ctx, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if on, set := s.ClusterRightSizing("default"); !set || !on {
+		t.Fatalf("expected override on=true set=true, got on=%v set=%v", on, set)
+	}
+	if err := s.SetEnabledWithDefault(ctx, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, set := s.ClusterRightSizing("default"); set {
+		t.Fatal("expected SetEnabledWithDefault matching deployment default to clear override")
 	}
 }
 

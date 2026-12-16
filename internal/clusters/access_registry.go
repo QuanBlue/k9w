@@ -190,6 +190,20 @@ func (r *Registry) settled(e *entry, st *accessState) string {
 	return st.applied
 }
 
+// allowedWithExisting returns the live group allowlist plus any custom-role
+// group names already stored in existing, so unrelated saves preserve stale
+// rows instead of rejecting or stripping them while still rejecting new rows
+// for groups outside auth.groups.
+func (r *Registry) allowedWithExisting(existing []AccessEntry) []string {
+	allowed := slices.Clone(r.groupSource().Allowed())
+	for _, e := range existing {
+		if e.Subject == SubjectGroup && e.Role == RoleCustom && !slices.Contains(allowed, e.Name) {
+			allowed = append(allowed, e.Name)
+		}
+	}
+	return allowed
+}
+
 // SetAccess replaces the access table of a cluster (the primary one included).
 // The manifest is out of date until MarkApplied: users that lost access lose
 // what they have open at once.
@@ -200,13 +214,17 @@ func (r *Registry) SetAccess(ctx context.Context, id string, table []AccessEntry
 	if r.store == nil && id != DefaultID && id != "" {
 		return AdminInfo{}, ErrNoStore
 	}
-	clean, err := CleanAccess(table, r.groupSource().Allowed())
-	if err != nil {
-		return AdminInfo{}, err
-	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	if err := r.freshLocked(ctx); err != nil {
+		return AdminInfo{}, err
+	}
+	var existing []AccessEntry
+	if e := r.lookup(id); e != nil {
+		existing = r.accessOf(e).entries
+	}
+	clean, err := CleanAccess(table, r.allowedWithExisting(existing))
+	if err != nil {
 		return AdminInfo{}, err
 	}
 	return r.setAccessLocked(ctx, id, clean, nil)
@@ -218,13 +236,17 @@ func (r *Registry) StoreAccess(ctx context.Context, id string, table []AccessEnt
 	if r.store == nil {
 		return ErrNoStore
 	}
-	clean, err := CleanAccess(table, r.groupSource().Allowed())
-	if err != nil {
-		return err
-	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
+	var existing []AccessEntry
+	if e := r.lookup(id); e != nil {
+		existing = r.accessOf(e).entries
+	}
+	clean, err := CleanAccess(table, r.allowedWithExisting(existing))
+	if err != nil {
 		return err
 	}
 	_, err = r.storeAccessLocked(ctx, id, clean, nil)
@@ -363,7 +385,11 @@ func (r *Registry) PrimaryGroups(group string) []string {
 // as the table that gives those groups the role they had. given is false when
 // the spec has neither; a spec with both is refused.
 func (r *Registry) accessFromSpec(spec Spec) (table []AccessEntry, given bool, err error) {
-	allowed := r.groupSource().Allowed()
+	return r.accessFromSpecFor(spec, nil)
+}
+
+func (r *Registry) accessFromSpecFor(spec Spec, existing []AccessEntry) (table []AccessEntry, given bool, err error) {
+	allowed := r.allowedWithExisting(existing)
 	switch {
 	case spec.Access != nil && spec.AllowedGroups != nil:
 		return nil, false, invalid("access", "send access or allowedGroups, not both")
@@ -391,19 +417,20 @@ func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, err
 	if other {
 		return AdminInfo{}, invalid("id", "the primary cluster has only its access table to change here")
 	}
-	table, given, err := r.accessFromSpec(spec)
-	if err != nil {
-		return AdminInfo{}, err
-	}
-	if !given {
-		return r.AdminGet(DefaultID)
-	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	if err := r.freshLocked(ctx); err != nil {
 		return AdminInfo{}, err
 	}
-	if spec.Delegated && !r.sameKeptRows(r.accessOf(r.primary).entries, table) {
+	cur := r.accessOf(r.primary).entries
+	table, given, err := r.accessFromSpecFor(spec, cur)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	if !given {
+		return r.adminInfo(r.primary), nil
+	}
+	if spec.Delegated && !r.sameKeptRows(cur, table) {
 		return AdminInfo{}, ErrAdminRows
 	}
 	return r.setAccessLocked(ctx, DefaultID, table, nil)
@@ -423,7 +450,7 @@ func (r *Registry) GrantGroup(ctx context.Context, group string) error {
 	if slices.ContainsFunc(cur, func(e AccessEntry) bool { return e.Subject == SubjectGroup && e.Name == group }) {
 		return nil
 	}
-	next, err := CleanAccess(append(cloneAccess(cur), AccessEntry{Subject: SubjectGroup, Name: group, Role: RoleCustom, Namespaces: []string{}}), append(r.groupSource().Allowed(), group))
+	next, err := CleanAccess(append(cloneAccess(cur), AccessEntry{Subject: SubjectGroup, Name: group, Role: RoleCustom, Namespaces: []string{}}), append(r.allowedWithExisting(cur), group))
 	if err != nil {
 		return err
 	}

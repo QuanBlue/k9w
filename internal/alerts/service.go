@@ -280,13 +280,14 @@ type Service struct {
 	mmHTTP   *http.Client
 	mmWSHTTP *http.Client
 	// cfgFileMu guards the cached unified deployment alerts config file.
-	cfgFileMu   sync.Mutex
-	cfgFileInit bool
-	cfgFileErr  string
-	cfgFileHash [32]byte
-	tgFileData  map[string]tgFileCluster
-	mmFileData  map[string]mmFileCluster
-	cfgFileGen  int64
+	cfgFileMu      sync.Mutex
+	cfgFileInit    bool
+	cfgFileErr     string
+	cfgFileHash    [32]byte
+	tgFileData     map[string]tgFileCluster
+	mmFileData     map[string]mmFileCluster
+	cfgFileGen     int64
+	deliveryWarned map[string]bool
 	// tgTitleMu guards lazily resolved Telegram group titles for file chatIds.
 	tgTitleMu sync.Mutex
 	tgTitles  map[int64]tgTitleEntry
@@ -1080,6 +1081,10 @@ type View struct {
 	Enabled           bool   `json:"enabled"`
 	EnabledSource     string `json:"enabledSource"`
 	DeploymentEnabled bool   `json:"deploymentEnabled"`
+	// HelmWarning is set by the HTTP API when alerts are enabled in the console
+	// on the primary cluster while Helm has alerts.enabled=false without primary
+	// deployment alert configuration (so RBAC/NetworkPolicy may be missing).
+	HelmWarning string `json:"helmWarning,omitempty"`
 	// TokenSet says a usable token is set; TokenProblem why not. TokenSource
 	// is file (a file or Secret of the deployment) or web (set in the
 	// console). TokenStorable says the console can store one.

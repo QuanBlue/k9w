@@ -15,7 +15,9 @@ import (
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/filelock"
+	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/prefs"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -30,19 +32,23 @@ const (
 
 // Names of the parts of a backup.
 const (
-	PartKeys     = "keys"
-	PartUsers    = "users"
-	PartAI       = "ai"
-	PartClusters = "clusters"
-	PartStats    = "stats"
-	PartAIUsage  = "ai-usage"
-	PartPrefs    = "prefs"
-	PartAlerts   = "alerts"
-	PartSettings = "settings"
+	PartKeys        = "keys"
+	PartUsers       = "users"
+	PartAI          = "ai"
+	PartClusters    = "clusters"
+	PartStats       = "stats"
+	PartAIUsage     = "ai-usage"
+	PartPrefs       = "prefs"
+	PartAlerts      = "alerts"
+	PartRightSizing = "rightsizing"
+	PartSettings    = "settings"
 	// PartRuntime is the live Admin overrides of a cluster (Secret k9w-settings).
 	PartRuntime = "runtime-settings"
 	// convPrefix + 0..15 are the conversation shards.
 	convPrefix = "conv-"
+	// historyPrefix + 0..7 are the object change history shards (including
+	// the Record Secret history switch in shard 0).
+	historyPrefix = "history-"
 )
 
 // part describes one part: whether a backup must have it, the version of its
@@ -69,8 +75,12 @@ func parts() []part {
 		{name: PartAIUsage, schema: ai.UsageSchema, secret: store.AIUsageSecretName},
 		{name: PartPrefs, schema: prefs.Schema, secret: store.PrefsSecretName},
 		{name: PartAlerts, schema: alerts.Schema, secret: store.AlertsSecretName},
+		{name: PartRightSizing, schema: rightsizing.Schema, secret: store.RightSizingSecretName},
 	}
 	out = append(out, part{name: PartRuntime, schema: settings.Version, secret: store.SettingsSecretName, cluster: true})
+	for i, n := range store.HistorySecretNames() {
+		out = append(out, part{name: historyPrefix + strconv.Itoa(i), schema: history.Schema, secret: n})
+	}
 	for i, n := range store.ConvSecretNames() {
 		out = append(out, part{name: convPrefix + strconv.Itoa(i), schema: ai.ConvSchema, secret: n})
 	}
@@ -148,15 +158,20 @@ func LocalEnv(usersFile string) (*Env, error) {
 	}
 	keys := store.DefaultKeysFile(usersFile)
 	b := map[string]store.Backend{
-		PartUsers:    store.NewFileBackend(usersFile),
-		PartKeys:     store.NewFileBackend(keys),
-		PartAI:       store.NewFileBackend(store.DefaultAIFile(usersFile)),
-		PartClusters: store.NewFileBackend(store.DefaultClustersFile(usersFile)),
-		PartAIUsage:  store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
-		PartPrefs:    store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
-		PartAlerts:   store.NewFileBackend(store.DefaultAlertsFile(usersFile)),
-		PartStats:    &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
-		PartSettings: &rawFile{path: settings.Path(usersFile), key: settingsKey, lock: settings.LockPath(settings.Path(usersFile))},
+		PartUsers:       store.NewFileBackend(usersFile),
+		PartKeys:        store.NewFileBackend(keys),
+		PartAI:          store.NewFileBackend(store.DefaultAIFile(usersFile)),
+		PartClusters:    store.NewFileBackend(store.DefaultClustersFile(usersFile)),
+		PartAIUsage:     store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
+		PartPrefs:       store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
+		PartAlerts:      store.NewFileBackend(store.DefaultAlertsFile(usersFile)),
+		PartRightSizing: store.NewFileBackend(filepath.Join(dir, "rightsizing.json")),
+		PartStats:       &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
+		PartSettings:    &rawFile{path: settings.Path(usersFile), key: settingsKey, lock: settings.LockPath(settings.Path(usersFile))},
+	}
+	histDir := filepath.Join(dir, "history")
+	for i := range store.HistoryShards {
+		b[historyPrefix+strconv.Itoa(i)] = &lazyDir{dir: histDir, b: store.NewFileBackend(filepath.Join(histDir, "history-"+strconv.Itoa(i)+".json"))}
 	}
 	convDir := store.DefaultConvDir(usersFile)
 	for i := range store.ConvShards {

@@ -57,6 +57,7 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	adm.Handle("POST /api/admin/clusters", c.svc.AdminOnlyBody(maxClusterBody, c.add))
 	adm.Handle("PUT /api/admin/clusters/{id}", c.svc.ScopedBody(maxClusterBody, c.update))
 	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
+	adm.Handle("DELETE /api/admin/clusters/{id}/shadowed", c.svc.AdminOnly(true, c.clearShadowed))
 	// The admin says the RBAC manifest of the cluster, as it is now, was applied.
 	adm.Handle("POST /api/admin/clusters/{id}/rbac-applied", c.svc.AdminOnly(true, c.rbacApplied))
 	// Every test makes k9w connect to an address the admin chose, so like an add
@@ -680,6 +681,19 @@ func (c *clustersAPI) rbacApplied(w http.ResponseWriter, r *http.Request, sess a
 		return c.clusterError(err)
 	}
 	writeSettingsJSON(w, http.StatusOK, map[string]any{"cluster": a})
+	return nil
+}
+
+// clearShadowed removes a stale console-saved cluster record in k9w-clusters
+// that is currently shadowed by a Helm-managed clusters.remote[] entry.
+func (c *clustersAPI) clearShadowed(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	err := c.reg.ClearShadowed(r.Context(), id)
+	c.record(r, sess, audit.ClusterUpdate, auditName(id), err, "action=clear_shadowed_console_state")
+	if err != nil {
+		return c.clusterError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

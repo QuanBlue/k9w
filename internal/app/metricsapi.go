@@ -38,9 +38,10 @@ type metricsAPI struct {
 	// (test, save): netLimitPerMinute a minute. Nil: no limit.
 	limit *netLimiter
 	// deployOn is the deployment's default of the right-sizing switch.
-	deployOn bool
-	ai       *ai.Service
-	aiOn     func() bool
+	deployOn  bool
+	inCluster bool
+	ai        *ai.Service
+	aiOn      func() bool
 }
 
 // A super-admin sets, clears and tests the source of a cluster (an outbound URL k9w
@@ -337,7 +338,7 @@ func (m *metricsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess aut
 	if in.Enabled == nil {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled: true or false"}
 	}
-	if err := m.src.SetEnabled(r.Context(), *in.Enabled); err != nil {
+	if err := m.src.SetEnabledWithDefault(r.Context(), *in.Enabled, m.deployOn); err != nil {
 		m.record(r, sess, audit.RightSizingSwitch, "rightsizing", "", err, "")
 		return m.fail(err)
 	}
@@ -360,6 +361,7 @@ type clusterRightSizingView struct {
 	EnabledSource     string `json:"enabledSource"`
 	DeploymentEnabled bool   `json:"deploymentEnabled"`
 	Writable          bool   `json:"writable"`
+	HelmWarning       string `json:"helmWarning,omitempty"`
 }
 
 func (m *metricsAPI) clusterRightSizingView(ctx context.Context, cluster string) (clusterRightSizingView, error) {
@@ -371,12 +373,17 @@ func (m *metricsAPI) clusterRightSizingView(ctx context.Context, cluster string)
 	if set {
 		enabled, src = on, "web"
 	}
+	var helmWarn string
+	if m.inCluster && (cluster == "" || cluster == clusters.DefaultID) && enabled && !m.deployOn {
+		helmWarn = "Right-sizing is enabled in the console while Helm has rightsizing.enabled=false. Without a Prometheus/VictoriaMetrics metrics source, the primary cluster lacks the metrics-server RBAC ClusterRole until you run helm upgrade --set rightsizing.enabled=true."
+	}
 	return clusterRightSizingView{
 		Cluster:           cluster,
 		Enabled:           enabled,
 		EnabledSource:     src,
 		DeploymentEnabled: m.deployOn,
 		Writable:          m.src.Writable(),
+		HelmWarning:       helmWarn,
 	}, nil
 }
 

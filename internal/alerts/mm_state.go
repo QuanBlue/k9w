@@ -31,16 +31,43 @@ func mmTokenAAD(cluster string) []byte {
 
 // mmConfig stores one cluster's Mattermost-compatible channel target (never the token).
 type mmConfig struct {
-	APIURL      string    `json:"apiUrl,omitempty"`
-	WSURL       string    `json:"wsUrl,omitempty"`
-	ChannelID   string    `json:"channelId,omitempty"`
-	ChannelName string    `json:"channelName,omitempty"`
-	LinkedAt    time.Time `json:"linkedAt,omitzero"`
-	LinkedBy    string    `json:"linkedBy,omitempty"`
-	At          time.Time `json:"at,omitzero"`
-	By          string    `json:"by,omitempty"`
+	APIURL      string `json:"apiUrl,omitempty"`
+	WSURL       string `json:"wsUrl,omitempty"`
+	ChannelID   string `json:"channelId,omitempty"`
+	ChannelName string `json:"channelName,omitempty"`
+	// ChannelBoundURL is the normalized APIURL that ChannelID was linked against,
+	// preventing split-source cross-wiring when Helm changes apiUrl.
+	ChannelBoundURL string    `json:"channelBoundUrl,omitempty"`
+	LinkedAt        time.Time `json:"linkedAt,omitzero"`
+	LinkedBy        string    `json:"linkedBy,omitempty"`
+	At              time.Time `json:"at,omitzero"`
+	By              string    `json:"by,omitempty"`
 	// Gen increments on every save so re-saving after a 401 restarts the WS loop.
 	Gen int64 `json:"gen,omitempty"`
+}
+
+func normMMURL(raw string) string {
+	return strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+}
+
+// mmChannelBoundOK reports whether stored.ChannelID is bound to effectiveAPIURL.
+func mmChannelBoundOK(stored mmConfig, effectiveAPIURL string) bool {
+	if stored.ChannelID == "" {
+		return false
+	}
+	eff := normMMURL(effectiveAPIURL)
+	if eff == "" {
+		return false
+	}
+	bound := normMMURL(stored.ChannelBoundURL)
+	if bound == "" {
+		bound = normMMURL(stored.APIURL)
+	}
+	if bound == "" {
+		// Legacy console channel linked against a file API URL before binding existed.
+		return true
+	}
+	return bound == eff
 }
 
 // mmBotState is the shared WebSocket and suspension state of one Mattermost-compatible
@@ -399,12 +426,16 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 				return nil, errNoTok
 			}
 			nextCfg := mmConfig{
-				APIURL:    apiURL,
-				WSURL:     wsURL,
-				ChannelID: chanID,
-				At:        s.now().UTC(),
-				By:        clipRunes(by, 64),
-				Gen:       prevCfg.Gen + 1,
+				APIURL:          apiURL,
+				WSURL:           wsURL,
+				ChannelID:       chanID,
+				ChannelBoundURL: normMMURL(apiURL),
+				At:              s.now().UTC(),
+				By:              clipRunes(by, 64),
+				Gen:             prevCfg.Gen + 1,
+			}
+			if chanID == "" {
+				nextCfg.ChannelBoundURL = ""
 			}
 			if chanID != "" && chanID == prevCfg.ChannelID {
 				nextCfg.ChannelName = prevCfg.ChannelName
@@ -447,12 +478,16 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 				return derr
 			}
 			next := mmConfig{
-				APIURL:    apiURL,
-				WSURL:     wsURL,
-				ChannelID: chanID,
-				At:        s.now().UTC(),
-				By:        clipRunes(by, 64),
-				Gen:       cfg.Gen + 1,
+				APIURL:          apiURL,
+				WSURL:           wsURL,
+				ChannelID:       chanID,
+				ChannelBoundURL: normMMURL(apiURL),
+				At:              s.now().UTC(),
+				By:              clipRunes(by, 64),
+				Gen:             cfg.Gen + 1,
+			}
+			if chanID == "" {
+				next.ChannelBoundURL = ""
 			}
 			if chanID != "" && chanID == cfg.ChannelID {
 				next.ChannelName = cfg.ChannelName
@@ -506,6 +541,7 @@ func (s *Service) UnlinkMattermost(ctx context.Context, cluster string) error {
 					unlinkedID = cur[i].ID
 					cur[i].MM.ChannelID = ""
 					cur[i].MM.ChannelName = ""
+					cur[i].MM.ChannelBoundURL = ""
 					cur[i].MM.LinkedAt = time.Time{}
 					cur[i].MM.LinkedBy = ""
 					changed = true
@@ -526,6 +562,7 @@ func (s *Service) UnlinkMattermost(ctx context.Context, cluster string) error {
 			unlinkedID = ChannelMattermost
 			cfg.ChannelID = ""
 			cfg.ChannelName = ""
+			cfg.ChannelBoundURL = ""
 			cfg.LinkedAt = time.Time{}
 			cfg.LinkedBy = ""
 			changed = true

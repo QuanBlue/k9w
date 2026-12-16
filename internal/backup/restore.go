@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -296,6 +297,14 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 					return nil, nil, fmt.Errorf("statistics: %w", err)
 				}
 				data[stats.DataKey] = s
+			}
+		case PartRightSizing:
+			if raw := data[rightsizing.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
+				s, err := rightsizing.ForSecret(raw)
+				if err != nil {
+					return nil, nil, fmt.Errorf("right-sizing: %w", err)
+				}
+				data[rightsizing.DataKey] = s
 			}
 		case PartKeys:
 			delete(data, store.KeyRestoreLock)

@@ -11,8 +11,12 @@ const prov = (id: string) => `/api/admin/ai/providers/${encodeURIComponent(id)}`
 export const getAdminAi = async (o: { background?: boolean } = {}): Promise<AdminAIView> => normalizeView(await request<Partial<AdminAIView>>("/api/admin/ai", o));
 export const putAiConfig = async (doc: AIConfigDoc): Promise<AdminAIView> =>
   normalizeView(await withStepUp(() => request<Partial<AdminAIView>>("/api/admin/ai/config", { method: "PUT", body: doc })));
-export const deleteAiConfig = async (): Promise<AdminAIView> =>
-  normalizeView(await withStepUp(() => request<Partial<AdminAIView>>("/api/admin/ai/config", { method: "DELETE" })));
+export const deleteAiConfig = async (resetKeys = false): Promise<AdminAIView> =>
+  normalizeView(
+    await withStepUp(() =>
+      request<Partial<AdminAIView>>(resetKeys ? "/api/admin/ai/config?resetKeys=true" : "/api/admin/ai/config", { method: "DELETE" }),
+    ),
+  );
 export const putSharedKey = (provider: string, key: string) => withStepUp(() => request<object>(`${prov(provider)}/key`, { method: "PUT", body: { key } }));
 export const deleteSharedKey = (provider: string) => withStepUp(() => request<object>(`${prov(provider)}/key`, { method: "DELETE" }));
 /** CSRF, no step-up. */

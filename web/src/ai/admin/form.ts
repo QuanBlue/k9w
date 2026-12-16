@@ -96,6 +96,12 @@ export interface AdminAIView {
   writable: boolean;
   /** Why nothing can be saved; only present when writable is false. */
   storeProblem: string;
+  /** Which fields of ai.config are overridden in k9w-ai. */
+  overriddenFields?: string[];
+  /** Groups referenced in stored AI config that are no longer in auth.groups. */
+  staleGroups?: string[];
+  /** Set when stored web AI config could not be loaded/validated (fail-closed). */
+  configWarning?: string;
 }
 
 export type CheckResult = { ok: true; ms: number } | { ok: false; error: string };
@@ -677,6 +683,9 @@ export function normalizeView(v: Partial<AdminAIView>): AdminAIView {
     file: v.file ?? "",
     writable: v.writable !== false,
     storeProblem: v.storeProblem ?? "",
+    ...(v.overriddenFields ? { overriddenFields: v.overriddenFields } : {}),
+    ...(v.staleGroups ? { staleGroups: v.staleGroups } : {}),
+    ...(v.configWarning ? { configWarning: v.configWarning } : {}),
   };
 }
 

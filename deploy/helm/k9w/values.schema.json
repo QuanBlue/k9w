@@ -392,7 +392,13 @@
         "namespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
         "editorClusterWide": {"type": "boolean"},
         "editorSecrets": {"enum": ["none", "namespaces", "all"], "description": "Whether editors may read Secrets (never write): none, in rbac.namespaces only, or in every namespace. all relies on k9w hiding its own Secrets (protect.releaseNamespace), not on Kubernetes; it cannot go with namespaces mode and editorClusterWide."},
-        "accessNamespaces": {"type": "array", "description": "Namespaces added to the impersonate ClusterRole for per-namespace access-table rows (k9w:ns:<ns>:<viewer|editor|admin>). Only adds impersonation of namespace-scoped groups; never limits k9w:super-admin, admin rows on all namespaces (k9w:admin), cluster admins (k9w:cluster-admin), or global viewer/editor rows.", "items": {"$ref": "#/definitions/namespace"}},
+        "accessNamespaces": {
+          "description": "Namespaces added to the impersonate ClusterRole for per-namespace access-table rows (k9w:ns:<ns>:<viewer|editor|admin>). Accepts a list of namespace names or the string \"all-existing\" (alone or inside the list) to use Helm lookup at install/upgrade time excluding kube-system, kube-public, kube-node-lease and the release namespace (never a wildcard; new namespaces require helm upgrade, and lookup returns nothing in helm template/dry-run). Only adds impersonation of namespace-scoped groups; never limits k9w:super-admin, admin rows on all namespaces (k9w:admin), cluster admins (k9w:cluster-admin), or global viewer/editor rows.",
+          "oneOf": [
+            {"type": "string", "const": "all-existing"},
+            {"type": "array", "items": {"$ref": "#/definitions/namespace"}}
+          ]
+        },
         "accessBindings": {"type": "boolean", "description": "Create viewer and editor RoleBindings in each rbac.accessNamespaces namespace (never the release namespace). k9w:ns:<ns>:admin is not bound; apply it from Admin > Clusters (y) when needed."}
       }
     },

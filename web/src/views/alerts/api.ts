@@ -136,6 +136,8 @@ export interface AlertChannelView {
   state?: MattermostState;
   lastConnect?: string;
   suspendedUntil?: string;
+  /** Console-stored fields currently shadowed by Helm deployment values. */
+  shadowedFields?: string[];
 }
 
 export interface AlertChannelInput {
@@ -272,6 +274,8 @@ export interface ClusterAlertSummary {
   enabled: boolean;
   enabledSource: "deployment" | "default" | "web";
   deploymentEnabled: boolean;
+  /** Set when primary alerts are console-enabled without Helm RBAC/NetworkPolicy. */
+  helmWarning?: string;
   tokenSet: boolean;
   tokenSource?: "file" | "web";
   tokenProblem?: string;
@@ -307,6 +311,8 @@ export interface AlertsView {
   enabledSource: "deployment" | "default" | "web";
   /** The default of the deployment on primary (false on remote). */
   deploymentEnabled: boolean;
+  /** Set when primary alerts are console-enabled without Helm RBAC/NetworkPolicy. */
+  helmWarning?: string;
   settings: AlertSettings;
   forecastMetricsConfigured?: boolean;
   tokenSet: boolean;
@@ -355,6 +361,8 @@ export const getClusterAlerts = (cluster: string, o: { background?: boolean } = 
 export const setClusterAlertsEnabled = (cluster: string, enabled: boolean) => request<AlertsView>(`${clusterBase(cluster)}/enabled`, { method: "PUT", body: { enabled } });
 export const putClusterAlertChannels = (cluster: string, channels: AlertChannelInput[]) =>
   request<AlertsView>(`${clusterBase(cluster)}/channels`, { method: "PUT", body: { channels } });
+export const clearShadowedAlertChannel = (cluster: string, channelId: string) =>
+  request<AlertsView>(`${clusterBase(cluster)}/channels/${encodeURIComponent(channelId)}/shadowed`, { method: "DELETE" });
 export const putClusterAlertToken = (cluster: string, token: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "PUT", body: { token } });
 export const testClusterAlertToken = (cluster: string, token: string, channelId?: string) =>
   request<TokenTestResult>(`${clusterBase(cluster)}/token/test`, { method: "POST", body: { token, ...(channelId ? { channelId } : {}) } });

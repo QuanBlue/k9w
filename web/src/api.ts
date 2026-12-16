@@ -1208,6 +1208,8 @@ export interface SettingInfo {
   /** In live cluster mode, marks deployment/Helm-only rows that still require helm upgrade. */
   readOnly?: boolean;
   readOnlyReason?: string;
+  /** Set when a console-enabled feature lacks a Helm-gated RBAC or NetworkPolicy rule. */
+  helmWarning?: string;
 }
 
 export interface PendingSettings {
@@ -1246,6 +1248,8 @@ export interface SettingsState {
   credentialsFile?: string;
   /** Read-only status of the optional debug pod sweeper shown in Admin > Server > Debug. */
   debugSweeper?: DebugSweeperStatus;
+  /** Diagnostic warnings about runtime overrides or missing Helm RBAC/NetworkPolicy gates. */
+  warnings?: string[];
 }
 
 export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);
@@ -1344,6 +1348,8 @@ export interface AdminCluster extends ClusterInfo {
   insecure?: boolean;
   /** True when the cluster is declared via --clusters-config (Helm clusters.remote) and read-only here. */
   managed?: boolean;
+  /** True when this Helm-managed cluster shadows a stale console-saved record in k9w-clusters. */
+  shadowedConsoleState?: boolean;
   allowedGroups?: string[];
   /** The access table: who may use the cluster, with which role and in which namespaces. */
   access?: AccessEntry[];
@@ -1358,6 +1364,8 @@ export interface AdminCluster extends ClusterInfo {
   accessExceeds?: string[];
   /** In-cluster Helm rbac.accessNamespaces for the primary cluster; absent when unknown (remote cluster or local/dev mode). */
   accessNamespaces?: string[];
+  /** Group names in access that are no longer in the server's group allowlist (auth.groups). */
+  staleGroups?: string[];
   createdAt?: string;
   updatedAt?: string;
   // The monitor's last snapshot (absent until the first check).
@@ -1438,6 +1446,8 @@ export const checkClusterAccess = (id: string, o: { refresh?: boolean; backgroun
 /** Says the RBAC manifest of the cluster, as it is now, was applied. */
 export const markRbacApplied = (id: string) => request<{ cluster: AdminCluster }>(`${clusterPath(id)}/rbac-applied`, { method: "POST", body: {} });
 export const deleteCluster = (id: string) => request<object>(clusterPath(id), { method: "DELETE" });
+/** Clears stale console-saved cluster data in k9w-clusters shadowed by a Helm clusters.remote entry. */
+export const clearClusterShadowed = (id: string) => request<object>(`${clusterPath(id)}/shadowed`, { method: "DELETE" });
 /** Tests the credentials of an add form. */
 export const testNewCluster = (body: ClusterBody) => request<ClusterTest>("/api/admin/clusters/test", { method: "POST", body });
 /** Tests a stored cluster; fields in the body override the stored ones for this test. */
@@ -1530,6 +1540,7 @@ export interface SizingSwitch {
   enabledSource: "web" | "deployment";
   deploymentEnabled: boolean;
   writable?: boolean;
+  helmWarning?: string;
 }
 export const getSizingSwitch = () => request<SizingSwitch>("/api/admin/rightsizing/settings");
 /** Turns right-sizing on or off globally (legacy); step-up needed. */
@@ -1576,6 +1587,7 @@ export interface ClusterDebugView {
   canEdit: boolean;
   updatedAt?: string;
   by?: string;
+  helmWarning?: string;
 }
 
 export interface ClusterDebugBody {
@@ -1603,6 +1615,8 @@ export interface ClusterDebugTestResult {
 export const getClusterDebug = (id: string) => request<ClusterDebugView>(`${clusterPath(id)}/debug`);
 export const putClusterDebug = (id: string, body: ClusterDebugBody) =>
   request<ClusterDebugView>(`${clusterPath(id)}/debug`, { method: "PUT", body });
+export const resetClusterDebug = (id: string) =>
+  request<ClusterDebugView>(`${clusterPath(id)}/debug`, { method: "DELETE" });
 export const testClusterDebug = (id: string, nodeNamespace?: string) =>
   request<ClusterDebugTestResult>(`${clusterPath(id)}/debug/test`, {
     method: "POST",

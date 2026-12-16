@@ -70,11 +70,12 @@ type AdminInfo struct {
 	Info
 	// Health is the latest monitor snapshot (docs/api.md, appendix G).
 	Health
-	AuthKind       string `json:"authKind"`
-	FromKubeconfig bool   `json:"fromKubeconfig"`
-	CAFingerprint  string `json:"caFingerprint"`
-	Insecure       bool   `json:"insecure"`
-	Managed        bool   `json:"managed,omitempty"`
+	AuthKind             string `json:"authKind"`
+	FromKubeconfig       bool   `json:"fromKubeconfig"`
+	CAFingerprint        string `json:"caFingerprint"`
+	Insecure             bool   `json:"insecure"`
+	Managed              bool   `json:"managed,omitempty"`
+	ShadowedConsoleState bool   `json:"shadowedConsoleState,omitempty"`
 	// AllowedGroups are the group subjects of Access (the old field).
 	AllowedGroups []string `json:"allowedGroups"`
 	// Access is the access table; RBACStale: the manifest changed since the admin
@@ -95,8 +96,12 @@ type AdminInfo struct {
 	// slice) only when running in-cluster on the primary cluster; nil/omitted
 	// for remote clusters and local/dev modes so the UI never warns falsely.
 	AccessNamespaces *[]string `json:"accessNamespaces,omitempty"`
-	CreatedAt        time.Time `json:"createdAt"`
-	UpdatedAt        time.Time `json:"updatedAt"`
+	// StaleGroups lists group subjects in Access that are no longer in the
+	// server's group allowlist (auth.groups). They grant no access and are
+	// preserved on save until explicitly removed.
+	StaleGroups []string  `json:"staleGroups,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // Options of New.
@@ -255,8 +260,9 @@ type Registry struct {
 	debugDefaults config.Debug // guarded by wmu before serving
 	debugDev      bool
 
-	mu      sync.RWMutex
-	entries map[string]*entry
+	mu       sync.RWMutex
+	entries  map[string]*entry
+	shadowed map[string]bool // static cluster ids that shadow a stored record in k9w-clusters
 
 	// With a shared store: the version of the snapshot applied last, when the
 	// store was last read, and whether it has held a table of the primary
@@ -415,7 +421,6 @@ func (r *Registry) populateStaticLocked(next, current map[string]*entry) []*entr
 	for _, id := range ids {
 		sc := r.static[id]
 		c := sc.Stored
-		c.Access = r.allowedOnly(c.Access)
 		l := sc.Look
 		if old := current[id]; old != nil && old.managed && old.stored.Creds == c.Creds && old.stored.DisplayName == c.DisplayName {
 			old.look.Store(&l)
@@ -519,10 +524,12 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.version.Store(&snap.Version)
 	current := r.snapshotEntriesLocked()
 	next := map[string]*entry{}
+	shadowed := map[string]bool{}
 	added := r.populateStaticLocked(next, current)
 	for _, c := range list {
 		if _, isStatic := r.static[c.ID]; isStatic {
-			r.opt.Logger.Info("clusters: ignoring stored cluster overridden by --clusters-config", "cluster", c.ID)
+			shadowed[c.ID] = true
+			r.opt.Logger.Warn("clusters: Helm-managed cluster is shadowing a stored console cluster in k9w-clusters", "cluster", c.ID)
 			continue
 		}
 		f, err := r.build(c)
@@ -530,12 +537,13 @@ func (r *Registry) Load(ctx context.Context) error {
 			r.opt.Logger.Warn("clusters: skipping a stored cluster that cannot be used", "cluster", c.ID, "reason", err.Error())
 			continue
 		}
-		// A custom entry of a group that left the allowlist grants nothing: it is dropped.
-		c.Access = r.allowedOnly(c.Access)
+		// Keep rows referencing groups removed from auth.groups intact so they are
+		// flagged stale instead of silently dropped on save; Compute() ignores them.
 		next[c.ID] = newEntry(c, f)
 	}
 	r.mu.Lock()
 	r.entries = next
+	r.shadowed = shadowed
 	r.mu.Unlock()
 	for id, old := range current {
 		if next[id] != old {
@@ -844,6 +852,7 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	}
 	st := r.accessOf(e)
 	a.Access = cloneAccess(Effective(st.entries))
+	a.StaleGroups = r.staleGroupsIn(a.Access)
 	a.AllowedGroups = groupNames(st.entries)
 	a.RBACHash, a.RBACStale = r.rbacState(e, st)
 	if e.primary {
@@ -870,6 +879,9 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	a.CAFingerprint = e.stored.Creds.Fingerprint()
 	a.Insecure = e.stored.Creds.Insecure
 	a.Managed = e.managed
+	if e.managed {
+		a.ShadowedConsoleState = r.isShadowed(e.id)
+	}
 	a.CreatedAt, a.UpdatedAt = e.stored.CreatedAt, e.stored.UpdatedAt
 	return a
 }
@@ -1143,7 +1155,7 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		}
 		st.DisplayName = name
 	}
-	table, given, err := r.accessFromSpec(spec)
+	table, given, err := r.accessFromSpecFor(spec, oldAcc.entries)
 	if err != nil {
 		return AdminInfo{}, err
 	}
@@ -1267,6 +1279,36 @@ func (r *Registry) remove(ctx context.Context, id string) error {
 	r.mu.Unlock()
 	stopEntry(old)
 	r.gone(id)
+	return nil
+}
+
+func (r *Registry) isShadowed(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.shadowed[id]
+}
+
+// ClearShadowed deletes the stale stored console record in k9w-clusters for a
+// Helm-managed cluster without touching the live Helm-managed cluster entry.
+func (r *Registry) ClearShadowed(ctx context.Context, id string) error {
+	if r.store == nil {
+		return ErrNoStore
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
+	e := r.lookup(id)
+	if e == nil || !e.managed {
+		return ErrUnknown
+	}
+	if err := r.store.Delete(ctx, id); err != nil && !errors.Is(err, ErrUnknown) {
+		return err
+	}
+	r.mu.Lock()
+	delete(r.shadowed, id)
+	r.mu.Unlock()
 	return nil
 }
 

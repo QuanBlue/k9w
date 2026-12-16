@@ -18,6 +18,11 @@
 {{- $mmNP := include "k9w.netpolMM" . | fromJson -}}
 {{- $mmClusters := ($mmPlan.config | default dict).clusters | default dict -}}
 {{- $mmConfigured := or (not (empty $mmClusters)) (not (empty $mmPlan.valueTokens)) (not (empty $mmPlan.clusterSecrets)) (ne ($mmPlan.existingSecrets | default "") "") $mmNP.enabled (not (empty $mmNP.to)) $mmPlan.tuned -}}
+{{- $accessPlan := include "k9w.accessNamespaces" . | fromJson -}}
+{{- $mmDeliverySet := false -}}
+{{- range $id := (keys $mmClusters | sortAlpha) -}}
+{{- if (index $mmClusters $id).delivery -}}{{- $mmDeliverySet = true -}}{{- end -}}
+{{- end -}}
 k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 
 ╭─ NEXT STEPS ────────────────────────────────────────────────────
@@ -123,6 +128,12 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- end }}
 {{- if $mmNP.legacyUsed }}
 {{- $w = append $w "networkPolicy.mattermost is deprecated; migrate to networkPolicy.mattermostCompatible." }}
+{{- end }}
+{{- if $accessPlan.usesAllExisting }}
+{{- $w = append $w "rbac.accessNamespaces uses all-existing: namespaces existing at install/upgrade time are listed via Helm lookup (excluding kube-system, kube-public, kube-node-lease and the release namespace; never a wildcard). Run helm upgrade after creating new namespaces; lookup returns nothing in helm template or client-side --dry-run." }}
+{{- end }}
+{{- if $mmDeliverySet }}
+{{- $w = append $w "alerts.mattermostCompatible.clusters.<id>.delivery is only used before channels are saved in the console; once channels are initialized in Admin > Clusters > Alerts, edit delivery there." }}
 {{- end }}
 {{- if not $guard }}
 {{- $w = append $w (printf "k9w's Secrets are not protected from deletion (%s)." (ternary "needs Kubernetes 1.30" "stateGuard.enabled=false" (semverCompare "<1.30.0-0" .Capabilities.KubeVersion.Version))) }}

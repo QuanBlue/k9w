@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
 ### Added
 
 - **Helm `rbac.accessNamespaces: all-existing`:** `rbac.accessNamespaces` now accepts the string `"all-existing"` (alone or inside the list) to use Helm `lookup` at install/upgrade time and grant `k9w:ns:<ns>:<viewer|editor|admin>` impersonation for every existing namespace except `kube-system`, `kube-public`, `kube-node-lease`, and the release namespace (never a wildcard; new namespaces require `helm upgrade`, and `lookup` returns nothing in `helm template` / client-side `--dry-run`).
@@ -1868,7 +1870,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/QuanBlue/k9w/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/QuanBlue/k9w/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/QuanBlue/k9w/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/QuanBlue/k9w/compare/v0.10.0...v0.10.1

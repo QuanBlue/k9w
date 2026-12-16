@@ -18,6 +18,7 @@ import {
   type MattermostTestInput,
   type MattermostTestResult,
   type MuteDuration,
+  type TelegramChatsView,
   type TokenTestResult,
 } from "./api";
 import { CHANNEL_TYPE_OPTIONS } from "./mattermost";
@@ -45,6 +46,8 @@ const h = vi.hoisted(() => ({
   stepUps: 0,
   refuseStepUp: null as Error | null,
   refuseCall: null as { fn: string; err: Error } | null,
+  tgChats: {} as Record<string, TelegramChatsView>,
+  tgChatsCalls: [] as [string, string][],
 }));
 
 vi.mock("../../api", async (orig) => {
@@ -213,6 +216,12 @@ vi.mock("./api", async (orig) => {
     sendClusterAlertTest: async (cluster: string, channelId?: string) => {
       if (h.refuseCall?.fn === "test") throw h.refuseCall.err;
       h.tests.push([cluster, channelId]);
+    },
+    getTelegramChats: async (cluster: string, channelId: string) => {
+      h.tgChatsCalls.push([cluster, channelId]);
+      const v = h.tgChats[channelId];
+      if (!v) throw new ApiError(404, "unknown_channel", "no such channel");
+      return structuredClone(v);
     },
     testClusterMattermost: async (cluster: string, body: MattermostTestInput = {}) => {
       h.mmTests.push([cluster, structuredClone(body)]);
@@ -407,6 +416,8 @@ beforeEach(() => {
   h.stepUps = 0;
   h.refuseStepUp = null;
   h.refuseCall = null;
+  h.tgChats = {};
+  h.tgChatsCalls.length = 0;
   flash.mockClear();
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
@@ -723,6 +734,99 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.unlinks[0]).toEqual(["prod", "mattermost", "mm-1"]);
   });
 
+  it("offers Add to Telegram group with the code, lists the groups the bot sees with Use, and shows the status checklist", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [defaultTGChannel({ id: "tg-1", name: "Ops TG", botName: "k9w_bot", chatId: "-1001234567890", canReadAllGroupMessages: false })],
+    });
+    h.tgChats["tg-1"] = {
+      botName: "k9w_bot",
+      tokenOk: true,
+      canReadAllGroupMessages: false,
+      receive: true,
+      chats: [
+        { id: "-1001234567890", title: "Ops team", type: "supergroup", lastSeen: "2026-12-16T10:00:00Z", member: "administrator" },
+        { id: "-1009999", title: "Dev team", type: "supergroup", lastSeen: "2026-12-16T09:00:00Z", member: "member" },
+        { id: "-5533", title: "Old group", type: "group", lastSeen: "2026-12-16T08:00:00Z", migratedTo: "-1009999" },
+      ],
+      linked: { chatId: "-1001234567890", member: "administrator", seen: true, lastSeen: "2026-12-16T10:00:00Z" },
+    };
+    const { root } = mountDialog();
+    await tick();
+    expect(h.tgChatsCalls).toEqual([["prod", "tg-1"]]);
+    const row = () => one(root, "id", "al-row-channel:tg-1");
+
+    // Status checklist, terminal style.
+    const check = one(row(), "data-tg-checklist", "tg-1");
+    expect(byProp(check, "data-check").map((n) => [n.props["data-check"], n.props["data-check-state"]])).toEqual([
+      ["token", "ok"],
+      ["member", "ok"],
+      ["admin", "ok"],
+      ["seen", "ok"],
+      ["last", "ok"],
+    ]);
+    expect(plain(check)).toContain("✓ token valid · ✓ bot in group · ✓ bot is admin · ✓ chat ID seen · ✓ last message");
+
+    // Groups this bot sees: help behind ⓘ, Use fills the chat ID (Save still needed); the moved group has no Use.
+    const seen = one(row(), "data-tg-seen", "tg-1");
+    expect(plain(one(seen, "id", "al-help-tgseen-tg-1"))).toContain("Only super-admins see this list");
+    expect(plain(one(seen, "data-seen-chat", "-1009999"))).toContain("Dev team");
+    expect(plain(one(seen, "data-seen-chat", "-1009999"))).toContain("bot is member");
+    expect(plain(one(seen, "data-seen-chat", "-5533"))).toContain("moved to -1009999");
+    expect(byProp(one(seen, "data-seen-chat", "-5533"), "data-act", "use-chat")).toHaveLength(0);
+    expect(one(one(seen, "data-seen-chat", "-1001234567890"), "data-act", "use-chat").props.disabled).toBe(true);
+    click(one(one(seen, "data-seen-chat", "-1009999"), "data-act", "use-chat"));
+    expect(one(row(), "id", "al-ch-tg-chat-tg-1").props.value).toBe("-1009999");
+    expect(plain(root)).toContain("1 change");
+    expect(h.channelPuts).toHaveLength(0);
+
+    // Link code: the box offers the one-tap link with the code as start payload, and keeps /link as fallback.
+    click(one(row(), "data-act", "link-code"));
+    await tick();
+    const box = one(root, "data-link-code-box", "tg-1");
+    const add = one(box, "data-act", "tg-add-group");
+    expect(add.props.href).toBe("https://t.me/k9w_bot?startgroup=ABCD2345&admin=delete_messages");
+    expect(add.props.target).toBe("_blank");
+    expect(plain(add)).toContain("Add to Telegram group");
+    expect(plain(box)).toContain("Or send /link ABCD2345 in the Telegram group");
+  });
+
+  it("warns when a Helm chat ID's group moved to a supergroup, with a copyable helm line, and hides bot groups from cluster admins", async () => {
+    h.views.default = makeView("default", {
+      channels: [defaultTGChannel({ id: "telegram", linkSource: "file", chatId: "-5533424406", migratedTo: "-1005533424406" })],
+    });
+    h.tgChats.telegram = { botName: "k9w_bot", tokenOk: true, receive: true, chats: [{ id: "-1005533424406", title: "Ops", migratedFrom: "-5533424406", member: "administrator" }] };
+    const writes: string[] = [];
+    vi.stubGlobal("navigator", { clipboard: { writeText: async (t: string) => void writes.push(t) } });
+    const { root } = mountDialog({ id: "default", displayName: "Primary", primary: true });
+    await tick();
+    const warn = one(root, "data-tg-moved", "telegram");
+    expect(warn.props.role).toBe("alert");
+    expect(plain(warn)).toContain("The group moved to a supergroup; new chat ID -1005533424406. Update Helm alerts.telegram.clusters.default.chatId");
+    const cmd = "helm upgrade <release> <chart> -n <namespace> --reuse-values --set alerts.telegram.clusters.default.chatId=-1005533424406";
+    expect(plain(warn)).toContain(cmd);
+    click(one(warn, "data-act", "copy-helm-chat-id"));
+    await tick();
+    expect(writes).toEqual([cmd]);
+    expect(flash).toHaveBeenCalledWith("Copied helm upgrade command.", "ok");
+    // A Helm chat ID: no Add to group / Link code, and no Use buttons in the seen list.
+    expect(byProp(root, "data-act", "link-code")).toHaveLength(0);
+    expect(byProp(one(root, "data-tg-seen", "telegram"), "data-act", "use-chat")).toHaveLength(0);
+    dispose();
+
+    // Cluster admins (no bot management) see the warning but never the bot's groups or the checklist, and never ask for them.
+    h.tgChatsCalls.length = 0;
+    h.views.default = makeView("default", {
+      canManageBot: false,
+      channels: [defaultTGChannel({ id: "telegram", linkSource: "file", chatId: "-5533424406", migratedTo: "-1005533424406" })],
+    });
+    const r2 = mountDialog({ id: "default", displayName: "Primary", primary: true });
+    await tick();
+    expect(byProp(r2.root, "data-tg-moved")).toHaveLength(1);
+    expect(byProp(r2.root, "data-tg-seen")).toHaveLength(0);
+    expect(byProp(r2.root, "data-tg-checklist")).toHaveLength(0);
+    expect(h.tgChatsCalls).toEqual([]);
+  });
+
   it("validates Mattermost-compatible fields before Test/Save and renders all runtime states + deployment file read-only", async () => {
     h.views.prod = makeView("prod", { channels: [] });
     const { root } = mountDialog();
@@ -928,7 +1032,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(webInput.props.disabled).toBe(false);
     const tip = one(rowWeb, "id", "al-help-tggroup-tg-web");
     expect(plain(tip)).toContain(
-      "Optional numeric chat ID (a group or supergroup is negative, e.g. -1001234567890; copy it from Telegram Web). Empty: link the group with a one-time code instead. The bot must be a member of that chat.",
+      "Optional numeric chat ID (a group or supergroup is negative, e.g. -1001234567890; Telegram Web addresses leave out the -100 of a supergroup, so pick it under Groups this bot sees). Empty: link the group with a one-time code or Add to Telegram group instead. The bot must be a member of that chat.",
     );
 
     // File-managed linkSource === "file" renders read-only chat ID input without Link code/Unlink buttons.

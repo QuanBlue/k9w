@@ -125,6 +125,8 @@ export interface AlertChannelView {
   /** Telegram "Receive messages"; false = send-only (absent = on). */
   receive?: boolean;
   receiveSource?: "file" | "";
+  /** New chat ID of a group whose chat ID comes from Helm (linkSource "file") after Telegram moved it to a supergroup. */
+  migratedTo?: string;
   // Mattermost-compatible fields:
   configured?: boolean;
   configSource?: MattermostSource;
@@ -342,6 +344,35 @@ export interface AlertsView {
   channels?: AlertChannelView[];
 }
 
+/** The bot's own status in a Telegram group (getChatMember), or "not_found" for an unknown chat ID. */
+export type TelegramMember = "creator" | "administrator" | "member" | "restricted" | "left" | "kicked" | "not_found";
+
+/** One group or supergroup a channel's bot got an update from. */
+export interface TelegramChatView {
+  id: string;
+  title?: string;
+  type?: string;
+  lastSeen?: string;
+  migratedTo?: string;
+  migratedFrom?: string;
+  /** Absent when unknown. */
+  member?: TelegramMember;
+}
+
+/** GET .../alerts/channels/{cid}/telegram-chats (super-admin only). */
+export interface TelegramChatsView {
+  botName?: string;
+  /** true: getMe answered; false: Telegram refused the token; absent: unknown. */
+  tokenOk?: boolean;
+  tokenError?: string;
+  canReadAllGroupMessages?: boolean;
+  /** false for a send-only channel (its bot is never read, so it sees no groups). */
+  receive: boolean;
+  chats: TelegramChatView[];
+  /** What the bot knows about the channel's chat ID (absent: no chat ID). */
+  linked?: { chatId: string; member?: TelegramMember; seen: boolean; lastSeen?: string; migratedTo?: string };
+}
+
 export type TokenTestResult =
   | { ok: true; botName?: string; ms: number }
   | { ok: false; error: string };
@@ -372,6 +403,8 @@ export const muteClusterAlert = (cluster: string, body: AlertObject & { duration
   request<void>(`${clusterBase(cluster)}/mutes`, { method: "POST", body });
 export const unmuteClusterAlert = (cluster: string, body: AlertObject) =>
   request<void>(`${clusterBase(cluster)}/mutes`, { method: "DELETE", body });
+export const getTelegramChats = (cluster: string, channelId: string, o: { background?: boolean } = {}) =>
+  request<TelegramChatsView>(`${clusterBase(cluster)}/channels/${encodeURIComponent(channelId)}/telegram-chats`, o);
 export const newClusterLinkCode = (cluster: string, channel?: AlertChannelType, channelId?: string) =>
   request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code${linkQuery(channel, channelId)}`, { method: "POST", body: {} });
 export const unlinkClusterGroup = (cluster: string, channel?: AlertChannelType, channelId?: string) =>

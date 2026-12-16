@@ -138,6 +138,10 @@ type ChannelView struct {
 	// the deployment sets it.
 	Receive       *bool  `json:"receive,omitempty"`
 	ReceiveSource string `json:"receiveSource,omitempty"`
+	// MigratedTo is the new chat ID of a group whose chat ID comes from Helm
+	// (linkSource "file") after Telegram moved it to a supergroup: k9w still
+	// sends to the old ID until Helm is updated.
+	MigratedTo string `json:"migratedTo,omitempty"`
 
 	// Mattermost-compatible fields:
 	Configured     bool   `json:"configured,omitempty"`
@@ -857,6 +861,11 @@ func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string
 			cv.TokenSet, cv.TokenSource = true, ch.tokSrc
 			if bs, berr := decode[botState](data, botKey(tokenHash(ch.tok))); berr == nil {
 				cv.BotName = bs.BotName
+				if ch.linkSrc == SourceFile && ch.link.ChatID != 0 {
+					if to := chatMovedTo(bs.Migrations, ch.link.ChatID); to != 0 {
+						cv.MigratedTo = strconv.FormatInt(to, 10)
+					}
+				}
 				// The poll status is about reading messages: a send-only
 				// channel never polls, so an old poll error is not its own.
 				if !ch.sendOnly {

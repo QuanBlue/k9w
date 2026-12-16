@@ -234,16 +234,22 @@ type nonK9wBot struct {
 // botState is the polling state of one Telegram bot token (shared by every
 // cluster that uses the same bot token).
 type botState struct {
-	Offset                  int64                       `json:"offset,omitempty"`
-	NotLinked               map[string]time.Time        `json:"notLinked,omitempty"`
-	LastAddressed           map[string]lastAddressedBot `json:"lastAddressed,omitempty"`
-	NonK9wBots              map[string][]nonK9wBot      `json:"nonK9wBots,omitempty"`
-	Replica                 string                      `json:"replica,omitempty"`
-	BotName                 string                      `json:"botName,omitempty"`
-	CanReadAllGroupMessages *bool                       `json:"canReadAllGroupMessages,omitempty"`
-	LastPoll                time.Time                   `json:"lastPoll,omitzero"`
-	LastError               string                      `json:"lastError,omitempty"`
-	LastErrAt               time.Time                   `json:"lastErrorAt,omitzero"`
+	Offset        int64                       `json:"offset,omitempty"`
+	NotLinked     map[string]time.Time        `json:"notLinked,omitempty"`
+	LastAddressed map[string]lastAddressedBot `json:"lastAddressed,omitempty"`
+	NonK9wBots    map[string][]nonK9wBot      `json:"nonK9wBots,omitempty"`
+	// SeenChats are the groups this bot recently got updates from (newest
+	// maxSeenChats), for the Alerts tab's "Groups this bot sees".
+	SeenChats []seenChat `json:"seenChats,omitempty"`
+	// Migrations are the basic groups Telegram moved to a supergroup (a new
+	// chat ID), so a chat ID from Helm can be told to follow.
+	Migrations              []chatMigration `json:"migrations,omitempty"`
+	Replica                 string          `json:"replica,omitempty"`
+	BotName                 string          `json:"botName,omitempty"`
+	CanReadAllGroupMessages *bool           `json:"canReadAllGroupMessages,omitempty"`
+	LastPoll                time.Time       `json:"lastPoll,omitzero"`
+	LastError               string          `json:"lastError,omitempty"`
+	LastErrAt               time.Time       `json:"lastErrorAt,omitzero"`
 }
 
 func decode[T any](data map[string][]byte, key string) (T, error) {

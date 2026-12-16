@@ -77,6 +77,8 @@ func newTGStub(t *testing.T) *tgStub {
 		switch method {
 		case "getMe":
 			result = map[string]any{"id": 42, "is_bot": true, "username": "k9w_bot"}
+		case "getChatMember":
+			result = map[string]any{"status": "administrator", "user": map[string]any{"id": 42, "is_bot": true}}
 		case "getUpdates":
 			out := []map[string]any{}
 			for _, u := range s.updates[tok] {
@@ -366,6 +368,19 @@ func TestAlertsPerClusterPermissions(t *testing.T) {
 	expect(t, pat.do("DELETE", prodAlertsPath+"/token", ""), 403, "admin_required")
 	expect(t, pat.post(prodAlertsPath+"/link-code", `{}`), 403, "admin_required")
 	expect(t, pat.do("DELETE", prodAlertsPath+"/link", ""), 403, "admin_required")
+	// ... nor list the groups prod's bot sees (they name every group of that bot).
+	tgChatsPath := prodAlertsPath + "/channels/telegram/telegram-chats"
+	expect(t, pat.do("GET", tgChatsPath, ""), 403, "admin_required")
+	tc := root.do("GET", tgChatsPath, "").json()
+	tcChats, _ := tc["chats"].([]any)
+	tcLinked, _ := tc["linked"].(map[string]any)
+	if tc["tokenOk"] != true || len(tcChats) != 1 || tcLinked["chatId"] != "-200" || tcLinked["seen"] != true || tcLinked["member"] != "administrator" {
+		t.Fatalf("root telegram-chats: %v", tc)
+	}
+	if c0 := tcChats[0].(map[string]any); c0["id"] != "-200" || c0["title"] != "Ops" || c0["member"] != "administrator" {
+		t.Fatalf("root telegram-chats chat: %v", c0)
+	}
+	expect(t, root.do("GET", prodAlertsPath+"/channels/nope/telegram-chats", ""), 404, "unknown_channel")
 
 	// 4) Pat CANNOT change prod's group assistant settings (chat, identity role/namespaces, model).
 	expect(t, pat.do("PUT", prodAlertsPath+"/settings", `{"chat":false}`), 403, "cluster_admin_required")

@@ -204,7 +204,10 @@ type tgMessage struct {
 	Quote           *tgTextQuote     `json:"quote"`
 	ExternalReply   *tgExternalReply `json:"external_reply"`
 	MigrateToChatID int64            `json:"migrate_to_chat_id"`
-	edited          bool
+	// MigrateFromChatID is set on the first message of a supergroup that
+	// Telegram made of the basic group with that ID.
+	MigrateFromChatID int64 `json:"migrate_from_chat_id"`
+	edited            bool
 }
 
 func (m *tgMessage) hasQuote() bool {

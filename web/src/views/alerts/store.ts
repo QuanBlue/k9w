@@ -11,6 +11,7 @@ import {
   DEFAULT_REPEAT_HOURS,
   defaultRule,
   getClusterAlerts,
+  getTelegramChats,
   kindsForCluster,
   newClusterLinkCode,
   sendClusterAlertTest,
@@ -22,6 +23,7 @@ import {
   type AlertsView,
   type Kind,
   type Rule,
+  type TelegramChatsView,
 } from "./api";
 import {
   channelsDirty as areChannelsDirty,
@@ -54,6 +56,8 @@ import {
 } from "./shared";
 
 const REFRESH_MS = 10_000;
+/** Background view refreshes ask for the groups a bot sees at most this often (the server caches Telegram's answers for a minute). */
+const TG_CHATS_REFRESH_MS = 60_000;
 
 export type LinkCodeState = {
   code: string;
@@ -104,12 +108,40 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const [saving, setSaving] = createSignal(false);
   const [selId, setSelId] = createSignal<RowId>("enabled");
   const [clusterNamespaces, setClusterNamespaces] = createSignal<string[]>([]);
+  /** Per saved Telegram channel ID: the groups its bot sees and its status there (super-admin only). */
+  const [tgChats, setTgChats] = createSignal<Record<string, TelegramChatsView | undefined>>({});
+  let tgChatsAt = 0;
 
   let listEl: HTMLDivElement | undefined;
   const flags: AlertsPanelFlags = { alive: true, tokenTestSeq: {}, mmTestSeq: {}, storedTokenTested: false };
 
   const flash = (msg: string, level: "info" | "ok" | "warn" | "err" = "info") => props.onFlash?.(msg, level);
   const focusList = () => queueMicrotask(() => listEl?.focus({ preventScroll: true }));
+
+  /** Groups each saved Telegram channel's bot sees (super-admin only; others never ask). A failed read leaves that channel unknown. */
+  async function loadTgChats(v: AlertsView, background: boolean) {
+    if (!v.canManageBot) {
+      setTgChats({});
+      return;
+    }
+    const now = Date.now();
+    if (background && now - tgChatsAt < TG_CHATS_REFRESH_MS) return;
+    tgChatsAt = now;
+    const ids = effectiveSavedChannels(v)
+      .filter((c) => c.type === "telegram" && c.tokenSet && c.id)
+      .map((c) => c.id);
+    const next: Record<string, TelegramChatsView | undefined> = {};
+    await Promise.all(
+      ids.map(async (id) => {
+        try {
+          next[id] = await getTelegramChats(props.cluster.id, id, { background });
+        } catch {
+          // unknown: the checklist shows "?" for this channel
+        }
+      }),
+    );
+    if (flags.alive) setTgChats(next);
+  }
 
   async function load(background = false, keepErr = false) {
     try {
@@ -118,6 +150,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       const prev = view();
       if (!v.tokenSet || prev?.tokenSource !== v.tokenSource) flags.storedTokenTested = false;
       setView(v);
+      void loadTgChats(v, background);
       if (!keepErr) setErr("");
       // Clear active link code when the targeted channel just completed linking.
       const activeCode = code();
@@ -794,6 +827,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   return {
     view,
+    tgChats,
     err,
     setDraftEnabled,
     channels,

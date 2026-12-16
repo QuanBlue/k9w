@@ -1372,7 +1372,7 @@ func TestBotPollAndHelperEdges(t *testing.T) {
 		return nil
 	})
 	cf, _ := eFull.s.clientCtx(ctx, primaryID)
-	eFull.s.notLinked(ctx, th, cf, 99999)
+	eFull.s.notLinked(ctx, th, cf, tgChat{ID: 99999}, nil, nil)
 	if len(eFull.tg.messages()) != 0 {
 		t.Fatalf("sent when NotLinked full: %+v", eFull.tg.messages())
 	}

@@ -197,7 +197,12 @@ func (s *Service) pollOnce(ctx context.Context, c *client, tokHash string, self 
 	for _, u := range updates {
 		next = max(next, u.UpdateID+1)
 	}
-	if err := mutate(ctx, s.o.Backend, bk, func(bs *botState) error { bs.Offset = next; return nil }); err != nil {
+	now := s.now().UTC()
+	if err := mutate(ctx, s.o.Backend, bk, func(bs *botState) error {
+		bs.Offset = next
+		noteSeenChats(bs, updates, now)
+		return nil
+	}); err != nil {
 		return err
 	}
 	for _, u := range updates {
@@ -253,10 +258,13 @@ func (s *Service) replyWithLinkMsg(ctx context.Context, m messenger, chat, reply
 	}
 }
 
-// notLinked answers a chat that is not linked to any cluster on this bot, once a day.
-func (s *Service) notLinked(ctx context.Context, tokHash string, c *client, chat int64) {
+// notLinked answers a chat that is not linked to any cluster on this bot, once
+// a day: with its title and ID and a link to k9w Admin, or, when the chat is
+// the new supergroup of a group whose chat ID comes from Helm, with the Helm
+// value to update.
+func (s *Service) notLinked(ctx context.Context, tokHash string, c *client, chat tgChat, clusterIDs []string, data map[string][]byte) {
 	send := false
-	key := strconv.FormatInt(chat, 10)
+	key := strconv.FormatInt(chat.ID, 10)
 	err := mutate(ctx, s.o.Backend, botKey(tokHash), func(bs *botState) error {
 		now := s.now()
 		send = false
@@ -279,9 +287,14 @@ func (s *Service) notLinked(ctx context.Context, tokHash string, c *client, chat
 		send = true
 		return nil
 	})
-	if err == nil && send {
-		s.reply(ctx, c, chat, 0, notLinkedHTML)
+	if err != nil || !send {
+		return
 	}
+	html := formatNotLinked(chat)
+	if from, cids := s.fileChatMovedHere(data, tokHash, clusterIDs, chat.ID); len(cids) > 0 {
+		html = formatChatMoved(cids, from, chat.ID)
+	}
+	s.replyWithLink(ctx, c, chat.ID, 0, html, pathAdminClusters, "Open k9w Admin")
 }
 
 // askPromptHTML answers a bare "/ask"; a reply to it is the question.
@@ -988,7 +1001,7 @@ func (s *Service) isGroupAdmin(ctx context.Context, c *client, tokHash string, s
 // maybeHintPrivacy replies at most once per chat per tgPrivacyHintWait when
 // this bot is in privacy mode and not a group admin, and received a message
 // naming only another bot.
-func (s *Service) maybeHintPrivacy(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, otherBot string) {
+func (s *Service) maybeHintPrivacy(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, otherBot string, command bool) {
 	if otherBot == "" || m.edited || self.canReadAllGroupMessages || self.id == 0 {
 		return
 	}
@@ -1026,7 +1039,7 @@ func (s *Service) maybeHintPrivacy(ctx context.Context, c *client, tokHash strin
 	s.tgPrivacyHintAt[key] = now
 	s.tgHintMu.Unlock()
 
-	s.reply(ctx, c, m.Chat.ID, m.MessageID, formatPrivacyHint(otherBot))
+	s.reply(ctx, c, m.Chat.ID, m.MessageID, formatPrivacyHint(otherBot, command))
 }
 
 // alertCluster parses "[<cluster>]" from an alert message's first line.
@@ -1103,7 +1116,7 @@ func telegramReplyContext(m *tgMessage) (tag, data string) {
 func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, clusterIDs []string) {
 	if m.edited {
 		private, ok := s.editedQuestion(m.questionSource(tokHash))
-		if !ok || private != (m.Chat.Type == "private") || m.MigrateToChatID != 0 {
+		if from, _ := m.migration(); !ok || private != (m.Chat.Type == "private") || from != 0 {
 			return
 		}
 	}
@@ -1112,8 +1125,12 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		s.log.Warn("alerts: cannot read the linked groups", "err", err)
 		return
 	}
+	if from, _ := m.migration(); from != 0 {
+		// The group became a supergroup (a new chat ID).
+		s.onChatMigrated(ctx, tokHash, m, clusterIDs, snap.Data)
+		return
+	}
 	var linkedClusters []string
-	var migrateTargets []string
 	matchedChannelIDs := map[string]string{}
 	for _, cid := range clusterIDs {
 		st, _ := s.settingsFromData(snap.Data, cid)
@@ -1130,12 +1147,8 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 				continue
 			}
 			if ch.link.ChatID != 0 && m.Chat.ID == ch.link.ChatID {
-				if ch.linkSrc == SourceFile {
-					if m.Chat.Title != "" {
-						s.rememberTGChatTitle(m.Chat.ID, m.Chat.Title)
-					}
-				} else if !slices.Contains(migrateTargets, cid) {
-					migrateTargets = append(migrateTargets, cid)
+				if ch.linkSrc == SourceFile && m.Chat.Title != "" {
+					s.rememberTGChatTitle(m.Chat.ID, m.Chat.Title)
 				}
 				if _, seen := matchedChannelIDs[cid]; !seen {
 					matchedChannelIDs[cid] = ch.rec.ID
@@ -1145,36 +1158,6 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 				}
 			}
 		}
-	}
-	if m.MigrateToChatID != 0 {
-		// The group became a supergroup: update every enabled console-linked cluster channel matching this bot.
-		for _, cid := range migrateTargets {
-			_ = s.mutateChannelsWithData(ctx, cid, func(data map[string][]byte, cur []ChannelRecord) ([]ChannelRecord, error) {
-				st, _ := s.settingsFromData(data, cid)
-				init := s.channelsInitialized(data, cid)
-				changed := false
-				for i := range cur {
-					if cur[i].Type != ChannelTelegram || cur[i].Link == nil || cur[i].Link.ChatID != m.Chat.ID {
-						continue
-					}
-					if cur[i].ID == ChannelTelegram && s.tgLinkFromFile(cid) {
-						continue
-					}
-					rc := s.resolveChannel(data, cid, cur[i])
-					rc.initialized = init
-					if !rc.isEnabledForDelivery(st) || rc.tokErr != nil || rc.tok == "" || tokenHash(rc.tok) != tokHash {
-						continue
-					}
-					cur[i].Link.ChatID = m.MigrateToChatID
-					changed = true
-				}
-				if !changed {
-					return nil, errKeep
-				}
-				return cur, nil
-			})
-		}
-		return
 	}
 	if m.From == nil || strings.TrimSpace(m.Text) == "" {
 		return
@@ -1204,7 +1187,19 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		s.onGroupPair(ctx, c, self, m, rest, len(linkedClusters) > 0)
 		return
 	}
-	if isCmd && cmd == "/link" && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") && rest != "" {
+	// "/start@bot CODE" is what Telegram sends to a group the bot was added to
+	// through the console's "Add to Telegram group" link
+	// (https://t.me/<bot>?startgroup=CODE&admin=delete_messages): the same
+	// one-time code as "/link CODE" (8 characters of A-Z2-7, a valid start
+	// payload), claimed the same way. The link asks for one admin right: any
+	// right makes the bot a group admin, so Telegram sends it every group
+	// message and privacy mode no longer hides "/ask @bot …"; delete_messages
+	// is the one k9w uses (onGroupCode removes a sign-in code posted in the
+	// group), so it is the smallest set that covers what k9w does there
+	// (manage_chat alone would make it an admin but break that clean-up). The
+	// console builds the link (TELEGRAM_ADMIN_RIGHTS in web/src/views/alerts/telegram.ts).
+	viaStart := isCmd && cmd == "/start"
+	if isCmd && (cmd == "/link" || viaStart) && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") && rest != "" {
 		// First check if the code matches any cluster channel sharing this bot token.
 		for _, cid := range clusterIDs {
 			matchedChID, prevChatID, otherSame, otherAny, ok, uerr := s.claimTGLinkCode(ctx, cid, tokHash, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), false)
@@ -1219,7 +1214,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 				s.o.Audit.Record(audit.Event{
 					Time: s.now(), User: "telegram", Action: audit.TelegramLink, Resource: "alerts",
 					Name: auditName(m.Chat.Title), Outcome: audit.Success,
-					Detail: fmt.Sprintf("cluster=%s channelId=%s group=%d tg_user=%d", cid, matchedChID, m.Chat.ID, m.From.ID),
+					Detail: linkAuditDetail(cid, matchedChID, m.Chat.ID, m.From.ID, viaStart),
 				})
 				info := s.clusterInfo(cid)
 				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName, self))
@@ -1237,7 +1232,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	}
 	if len(linkedClusters) == 0 {
 		if !m.edited && !(!isCmd && len(pc.otherBots) > 0) {
-			s.notLinked(ctx, tokHash, c, m.Chat.ID)
+			s.notLinked(ctx, tokHash, c, m.Chat, clusterIDs, snap.Data)
 		}
 		return
 	}
@@ -1355,13 +1350,13 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		return
 	case isCmd || strings.HasPrefix(trimmed, "/"):
 		if !isCmd {
-			s.maybeHintPrivacy(ctx, c, tokHash, self, m, pc.unreachedOtherBot())
+			s.maybeHintPrivacy(ctx, c, tokHash, self, m, pc.unreachedOtherBot(), true)
 		}
 		return
 	default:
 		t, mentioned, otherBots := scanBotMentions(m.Text, self.name)
 		if !mentioned && len(otherBots) > 0 {
-			s.maybeHintPrivacy(ctx, c, tokHash, self, m, otherBots[0])
+			s.maybeHintPrivacy(ctx, c, tokHash, self, m, otherBots[0], false)
 			return
 		}
 		if !mentioned && !toBot && !toPrompt && !m.edited {
@@ -1539,6 +1534,16 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 		}
 	}
 	answer("This alert is too old to analyse. Ask with /ask.")
+}
+
+// linkAuditDetail is the detail of a TelegramLink audit event; viaStart marks
+// a code that came from the "Add to Telegram group" link.
+func linkAuditDetail(cluster, channelID string, group, user int64, viaStart bool) string {
+	d := fmt.Sprintf("cluster=%s channelId=%s group=%d tg_user=%d", cluster, channelID, group, user)
+	if viaStart {
+		d += " via=startgroup"
+	}
+	return d
 }
 
 // auditName makes a display name or a chat title fit an audit line.

@@ -13,7 +13,9 @@ import { LeaveDialog } from "../components/Dialogs";
 import { ViewProblem, ViewWaiting } from "../components/ViewStatus";
 import type { Editor } from "../editor/cm";
 import type ConflictDialogType from "../editor/ConflictDialog";
+import { readVim, writeVim } from "../editor/vimPref";
 import { withRetryCtx, type Binding } from "../keys";
+import { onPrefsApplied } from "../prefsBus";
 import type { ResourceInfo } from "../resources";
 import type { Route } from "../router";
 import { trackViewLoading, useSlowWait } from "../viewLoad";
@@ -22,16 +24,6 @@ import { useEnv, wireNs } from "./env";
 import { goneText, useGone } from "./gone";
 
 type Phase = "disabled" | "confirm" | "loading" | "ready" | "error";
-
-const VIM_STORAGE_KEY = "k9w:vim";
-
-function readVimPref(): boolean {
-  try {
-    return typeof localStorage !== "undefined" ? localStorage.getItem(VIM_STORAGE_KEY) !== "false" : true;
-  } catch {
-    return true;
-  }
-}
 
 export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Element {
   const env = useEnv();
@@ -47,8 +39,16 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   const [loadProblem, setLoadProblem] = createSignal<ViewProblemInfo | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [dirty, setDirty] = createSignal(false);
-  const [vimOn, setVimOn] = createSignal(readVimPref());
+  const [vimOn, setVimOn] = createSignal(readVim());
   const [mode, setMode] = createSignal(vimOn() ? "-- NORMAL --" : "");
+  onCleanup(
+    onPrefsApplied(() => {
+      const next = readVim();
+      setVimOn(next);
+      ed?.setVim(next);
+      if (!next) setMode("");
+    }),
+  );
   // "then" and "go" are where the person was heading when the editor asked.
   const [dialog, setDialog] = createSignal<
     { kind: "conflict"; message: string; theirs: string; mine: string; View: typeof ConflictDialogType } | { kind: "leave"; go: () => void } | null
@@ -140,6 +140,11 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
    * then null: stays in the editor (:w). */
   async function save(then: (() => void) | null) {
     if (!ed || busy()) return;
+    if (ed.value() === original) {
+      env.flash("no changes to apply");
+      if (then) then();
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
@@ -221,11 +226,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   function toggleVim() {
     const next = !vimOn();
     setVimOn(next);
-    try {
-      localStorage.setItem(VIM_STORAGE_KEY, next ? "true" : "false");
-    } catch {
-      // Ignore storage failures.
-    }
+    writeVim(next);
     ed?.setVim(next);
     if (!next) setMode("");
     ed?.focus();
@@ -345,7 +346,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
             <button type="button" class="btn btn-save editor-apply" disabled={!dirty() || busy()} title="Apply changes and stay (:w)" onClick={() => void save(null)}>
               &lt;Apply&gt;
             </button>
-            <button type="button" class="btn editor-apply-back" disabled={busy()} title="Apply changes and go back (Ctrl+S / :wq)" onClick={() => void save(env.back)}>
+            <button type="button" class="btn editor-apply-back" disabled={!dirty() || busy()} title="Apply changes and go back (Ctrl+S / :wq)" onClick={() => void save(env.back)}>
               &lt;Apply &amp; Back&gt;
             </button>
             <button type="button" class="btn btn-dim editor-cancel" onClick={leave}>

@@ -197,6 +197,7 @@ describe("EditView", () => {
     expect(textOf(tSec.root)).toContain("Secret values are shown in clear");
 
     // :w on secret re-fetches via revealSecret; test fetchYaml error during adopt
+    h.editorText = "apiVersion: v1\nkind: Secret\ndata:\n  k: MQ==\n";
     h.applyYaml.mockResolvedValueOnce({ yaml: "masked", masked: true });
     h.revealSecret.mockRejectedValueOnce(new Error("refetch fail"));
     h.editorCallbacks.onWrite();
@@ -257,12 +258,34 @@ describe("EditView", () => {
     expect(h.editorSetVim).toHaveBeenLastCalledWith(true);
     t.back.mockClear();
 
-    // exWrite / exWriteQuit / exQuit actions & editor toolbar Apply / Apply & Back buttons
-    h.applyYaml.mockResolvedValue({ yaml: "v1" });
+    // Clean buffer: <Apply> and <Apply & Back> are both disabled, and :w / :wq / Ctrl-s flash "no changes to apply" without calling applyYaml
+    const applyBtn0 = findAll(t.root, "button").find((b) => String(b.props.class ?? "").split(/\s+/).includes("editor-apply"))!;
+    const applyBackBtn = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("editor-apply-back"))!;
+    expect(applyBtn0.props.disabled).toBe(true);
+    expect(applyBackBtn.props.disabled).toBe(true);
+    t.view().act({ action: "exWrite" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(h.applyYaml).not.toHaveBeenCalled();
+    expect(t.flash).toHaveBeenLastCalledWith("no changes to apply");
+    t.view().act({ action: "exWriteQuit" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(h.applyYaml).not.toHaveBeenCalled();
+    expect(t.flash).toHaveBeenLastCalledWith("no changes to apply");
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.back.mockClear();
+
+    // Dirty buffer enables <Apply> and <Apply & Back>, and exWrite / exWriteQuit / Apply & Back send applyYaml
+    h.editorText = "v1-edit";
+    h.editorCallbacks.onChange();
+    expect(applyBtn0.props.disabled).toBe(false);
+    expect(applyBackBtn.props.disabled).toBe(false);
+    h.applyYaml.mockResolvedValue({ yaml: "v1-edit" });
     t.view().act({ action: "exWrite" } as Binding, {} as KeyboardEvent);
     await flush();
     expect(h.applyYaml).toHaveBeenCalled();
 
+    h.editorText = "v1-edit2";
+    h.editorCallbacks.onChange();
     t.view().act({ action: "exWriteQuit" } as Binding, {} as KeyboardEvent);
     await flush();
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -270,7 +293,8 @@ describe("EditView", () => {
     expect(t.back).toHaveBeenCalledTimes(2);
     t.back.mockClear();
 
-    const applyBackBtn = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("editor-apply-back"))!;
+    h.editorText = "v1-edit3";
+    h.editorCallbacks.onChange();
     applyBackBtn.props.onClick();
     await flush();
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -351,10 +375,13 @@ describe("EditView", () => {
 
     // onSave, onWriteQuit, and apply action
     h.applyYaml.mockResolvedValue({ yaml: "ok" });
+    h.editorText = "v6";
     h.editorCallbacks.onSave();
     await flush();
+    h.editorText = "v7";
     h.editorCallbacks.onWriteQuit();
     await flush();
+    h.editorText = "v8";
     t.view().act({ action: "apply" } as Binding, {} as KeyboardEvent);
     await flush();
 
@@ -378,6 +405,7 @@ describe("EditView", () => {
     await flush();
 
     // Rebase succeeds on first conflict, then apply succeeds
+    h.editorText = "edited";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "conflict")).mockResolvedValueOnce({ yaml: "rebased" });
     h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-1" });
     h.rebase.mockReturnValueOnce("rebased");
@@ -387,6 +415,7 @@ describe("EditView", () => {
     expect(t.flash).toHaveBeenCalledWith("applied Pod default/web-0", "ok");
 
     // Conflict after 3 rebase attempts -> opens ConflictDialog
+    h.editorText = "edited-2";
     h.applyYaml.mockRejectedValue(new ApiError(409, "edit_conflict", "still conflicting"));
     h.getObjectYaml.mockResolvedValue({ yaml: "theirs-2" });
     h.rebase.mockReturnValue("rebased-again");
@@ -397,6 +426,7 @@ describe("EditView", () => {
     // ConflictDialog onClose, onCopyMine (success & failure), then onOverwrite (missing RV, error, busy guard, success)
     h.conflictProps.onClose();
     await flush();
+    h.editorText = "edited-3";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting"));
     h.rebase.mockReturnValueOnce(null);
     h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" });
@@ -421,6 +451,7 @@ describe("EditView", () => {
     expect(textOf(t.root)).toContain("cannot overwrite automatically");
 
     // Re-open conflict dialog, then onOverwrite when fetchYaml rejects
+    h.editorText = "edited-4";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting"));
     h.rebase.mockReturnValueOnce(null);
     h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" });
@@ -432,6 +463,7 @@ describe("EditView", () => {
     expect(textOf(t.root)).toContain("fetch failed");
 
     // Re-open conflict dialog, test double-click busy guard and successful overwrite
+    h.editorText = "edited-5";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting")).mockResolvedValueOnce({ yaml: "overwritten" });
     h.rebase.mockReturnValueOnce(null);
     h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" });
@@ -449,6 +481,7 @@ describe("EditView", () => {
     expect(h.editorSetValue).toHaveBeenCalledWith("mine-v3");
 
     // Re-trigger conflict with rebase returning null -> onReload
+    h.editorText = "edited-6";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting"));
     h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-4" });
     h.rebase.mockReturnValueOnce(null);
@@ -458,21 +491,25 @@ describe("EditView", () => {
     expect(t.flash).toHaveBeenLastCalledWith("reloaded Pod default/web-0: your edits were dropped", "warn");
 
     // Save error codes: masked_values, object_deleted, missing_resource_version, generic
+    h.editorText = "edited-err1";
     h.applyYaml.mockRejectedValueOnce(new ApiError(400, "masked_values", "masked"));
     h.editorCallbacks.onWrite();
     await flush();
     expect(textOf(t.root)).toContain("Masked values cannot be applied");
 
+    h.editorText = "edited-err2";
     h.applyYaml.mockRejectedValueOnce(new ApiError(404, "object_deleted", "gone"));
     h.editorCallbacks.onWrite();
     await flush();
     expect(textOf(t.root)).toContain("apply failed: gone");
 
+    h.editorText = "edited-err3";
     h.applyYaml.mockRejectedValueOnce(new ApiError(400, "missing_resource_version", "no rv"));
     h.editorCallbacks.onWrite();
     await flush();
     expect(textOf(t.root)).toContain("apply failed: no rv");
 
+    h.editorText = "edited-err4";
     h.applyYaml.mockRejectedValueOnce(new Error("network"));
     h.editorCallbacks.onWrite();
     await flush();
@@ -480,6 +517,7 @@ describe("EditView", () => {
 
     // Busy guard skips overlapping save
     let resolveApply!: (v: any) => void;
+    h.editorText = "edited-busy";
     h.applyYaml.mockImplementationOnce(() => new Promise((r) => (resolveApply = r)));
     h.editorCallbacks.onWrite();
     const callsDuringBusy = h.applyYaml.mock.calls.length;
@@ -510,6 +548,7 @@ describe("EditView", () => {
     const tU3 = setup();
     await flush();
     let rejectApply!: (e: unknown) => void;
+    h.editorText = "init-mod";
     h.applyYaml.mockImplementationOnce(() => new Promise((_, rej) => (rejectApply = rej)));
     h.editorCallbacks.onWrite();
     tU3.dispose();
@@ -521,6 +560,7 @@ describe("EditView", () => {
     const tU4 = setup();
     await flush();
     let resolveTheirs!: (v: any) => void;
+    h.editorText = "init-mod";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "c"));
     h.getObjectYaml.mockImplementationOnce(() => new Promise((r) => (resolveTheirs = r)));
     h.editorCallbacks.onWrite();
@@ -534,6 +574,7 @@ describe("EditView", () => {
     const tU4b = setup();
     await flush();
     let rejectTheirs!: (e: unknown) => void;
+    h.editorText = "init-mod";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "c"));
     h.getObjectYaml.mockImplementationOnce(() => new Promise((_, rej) => (rejectTheirs = rej)));
     h.editorCallbacks.onWrite();
@@ -547,6 +588,7 @@ describe("EditView", () => {
     const tU4c = setup();
     await flush();
     let resolveTheirs2!: (v: any) => void;
+    h.editorText = "init-mod";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "c"));
     h.getObjectYaml.mockImplementationOnce(() => new Promise((r) => (resolveTheirs2 = r)));
     h.conflictProps = null;
@@ -566,6 +608,7 @@ describe("EditView", () => {
     const tU5 = setup({ res: secretRes });
     await flush();
     let resolveAdopt!: (v: any) => void;
+    h.editorText = "s1-mod";
     h.applyYaml.mockResolvedValueOnce({ yaml: "masked", masked: true });
     h.revealSecret.mockImplementationOnce(() => new Promise((r) => (resolveAdopt = r)));
     h.editorCallbacks.onWrite();
@@ -579,6 +622,7 @@ describe("EditView", () => {
     const tU6 = setup({ res: secretRes });
     await flush();
     let rejectAdopt!: (e: unknown) => void;
+    h.editorText = "s1-mod";
     h.applyYaml.mockResolvedValueOnce({ yaml: "masked", masked: true });
     h.revealSecret.mockImplementationOnce(() => new Promise((_, rej) => (rejectAdopt = rej)));
     h.editorCallbacks.onWrite();
@@ -591,6 +635,7 @@ describe("EditView", () => {
     h.getObjectYaml.mockResolvedValueOnce({ yaml: "init" });
     const tU7 = setup();
     await flush();
+    h.editorText = "init-mod";
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "c"));
     h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs" });
     h.rebase.mockReturnValueOnce(null);

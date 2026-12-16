@@ -202,7 +202,7 @@ Secret `k9w-prefs` in a cluster, `prefs.json` next to the users file in local mo
   back at its default. Needs the CSRF token and a same-origin request like every other write.
   Only these keys (the browser's localStorage keys) are taken, each with a checked value:
   `k9w.theme` (a theme id or `auto`), `k9w.theme.auto` (`{"dark":id,"light":id}`),
-  `k9w.text.wrap` and `k9w.guide.seen` (`"1"`), `k9w.aiDockWidth` and `k9w.adminSideWidth`
+  `k9w.text.wrap` and `k9w.guide.seen` (`"1"`), `k9w.vim` (`"0"` to disable Vim keybindings in the YAML editor), `k9w.aiDockWidth` and `k9w.adminSideWidth`
   (a fraction 0.05–0.95), `k9w.overview.sizes` (per layout, per border, a fraction),
   `k9w.ai.model`, `k9w.ai.language` (a supported language code or `"auto"`, the default, which follows the question's language), `k9w.timezone` (`"browser"` or an IANA timezone name; `"Local"` and empty
   refused; absent follows the server) and `k9w.start` (an internal `/ns/...` or `/c/...` route

@@ -391,9 +391,14 @@ describe("ProfileView", () => {
     wrapCb.props.onChange({ currentTarget: { checked: true } });
     expect(readWrap()).toBe(false);
     expect(wrapCb.props.checked).toBe(true);
+    const vimCb = findAll(t.root, "input").find((i) => i.props.id === "profile-vim")!;
+    expect(vimCb.props.checked).toBe(true);
+    vimCb.props.onChange({ currentTarget: { checked: false } });
+    expect(vimCb.props.checked).toBe(false);
     saveBtn().props.onClick();
     expect(readStartPath()).toBe(PULSES_START);
     expect(readWrap()).toBe(true);
+    expect(store.get("k9w.vim")).toBe("0");
 
     // Reset to defaults opens confirmation, then clears SYNCED_KEYS and notifies listeners
     store.set("k9w.theme", "dracula");
@@ -408,15 +413,19 @@ describe("ProfileView", () => {
     expect(store.has("k9w.timezone")).toBe(false);
     expect(store.has("k9w.start")).toBe(false);
     expect(store.has("k9w.text.wrap")).toBe(false);
+    expect(store.has("k9w.vim")).toBe(false);
     expect(personalTimezone()).toBe("");
     expect(readStartPath()).toBe("");
     expect(wrapCb.props.checked).toBe(false);
+    expect(vimCb.props.checked).toBe(true);
     expect(t.flash).toHaveBeenLastCalledWith("preferences reset to defaults");
 
     // Account prefs sync updates the controls
     store.set("k9w.text.wrap", "1");
+    store.set("k9w.vim", "0");
     notifyPrefsApplied();
     expect(wrapCb.props.checked).toBe(true);
+    expect(vimCb.props.checked).toBe(false);
     t.dispose();
   });
 

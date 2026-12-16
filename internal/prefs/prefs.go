@@ -68,8 +68,10 @@ var keys = map[string]func(string) bool{
 	"k9w.theme": func(v string) bool { return v == "auto" || themeRe.MatchString(v) },
 	// The themes of "auto": {"dark":id,"light":id}.
 	"k9w.theme.auto": autoPair,
-	// Soft wrap of the describe and YAML views.
+	// Soft wrap of the describe, YAML and logs views.
 	"k9w.text.wrap": func(v string) bool { return v == "1" },
+	// Vim keybindings in the YAML editor (on by default; "0" turns it off).
+	"k9w.vim": func(v string) bool { return v == "0" },
 	// The first-visit pointer to the guide was shown.
 	"k9w.guide.seen": func(v string) bool { return v == "1" },
 	// Splitters: the width of the assistant dock and of the admin sidebar.

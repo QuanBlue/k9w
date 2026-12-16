@@ -29,6 +29,7 @@ import { LAST_VIEWED_VALUE, lastViewedStartPath, readStartPath, startPageOptions
 import type { Range } from "../stats/api";
 import { visible } from "../text/visible";
 import { readWrap, writeWrap } from "../text/wrap";
+import { readVim, writeVim } from "../editor/vimPref";
 import { describeTheme } from "../theme";
 import { personalTimezone, profileTimezoneOptions, setPersonalTimezone, timezoneBadgeLabel } from "../timezone";
 import { useEnv, type Env } from "./env";
@@ -633,6 +634,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
   let tzBtn: HTMLButtonElement | undefined;
   let startBtn: HTMLButtonElement | undefined;
   let wrapInput: HTMLInputElement | undefined;
+  let vimInput: HTMLInputElement | undefined;
   let resetBtn!: HTMLButtonElement;
   const [savedTz, setSavedTz] = createSignal(personalTimezone());
   const [draftTz, setDraftTz] = createSignal(savedTz());
@@ -640,6 +642,8 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
   const [draftStart, setDraftStart] = createSignal(savedStart());
   const [savedWrap, setSavedWrap] = createSignal(readWrap());
   const [draftWrap, setDraftWrap] = createSignal(savedWrap());
+  const [savedVim, setSavedVim] = createSignal(readVim());
+  const [draftVim, setDraftVim] = createSignal(savedVim());
   const [bookmarks, setBookmarks] = createSignal(loadBookmarks());
   const [confirmReset, setConfirmReset] = createSignal(false);
   const [leave, setLeave] = createSignal<{ go: () => void } | null>(null);
@@ -668,6 +672,13 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
         onJump: () => focusPref(3),
       });
     }
+    if (draftVim() !== savedVim()) {
+      out.push({
+        id: "vim",
+        label: "Vim keybindings",
+        onJump: () => focusPref(4),
+      });
+    }
     return out;
   });
 
@@ -678,12 +689,15 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
         const nextTz = personalTimezone();
         const nextStart = readStartPath();
         const nextWrap = readWrap();
+        const nextVim = readVim();
         if (draftTz() === savedTz()) setDraftTz(nextTz);
         if (draftStart() === savedStart()) setDraftStart(nextStart);
         if (draftWrap() === savedWrap()) setDraftWrap(nextWrap);
+        if (draftVim() === savedVim()) setDraftVim(nextVim);
         setSavedTz(nextTz);
         setSavedStart(nextStart);
         setSavedWrap(nextWrap);
+        setSavedVim(nextVim);
       }),
     );
     const offGuard = env.router?.setGuard?.((_to, go) => {
@@ -719,6 +733,10 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
     setDraftWrap(next);
   }
 
+  function toggleVim(next: boolean) {
+    setDraftVim(next);
+  }
+
   function save(after?: () => void) {
     if (changes().length === 0) {
       env.flash("no changes to save", "warn");
@@ -743,6 +761,12 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
       setSavedWrap(cur);
       setDraftWrap(cur);
     }
+    if (draftVim() !== savedVim()) {
+      writeVim(draftVim());
+      const cur = readVim();
+      setSavedVim(cur);
+      setDraftVim(cur);
+    }
     void flushPrefs();
     env.flash("preferences saved", "ok");
     after?.();
@@ -756,6 +780,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
     setDraftTz(savedTz());
     setDraftStart(savedStart());
     setDraftWrap(savedWrap());
+    setDraftVim(savedVim());
     env.flash("edits discarded");
   }
 
@@ -768,6 +793,8 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
     setDraftStart(readStartPath());
     setSavedWrap(readWrap());
     setDraftWrap(readWrap());
+    setSavedVim(readVim());
+    setDraftVim(readVim());
     env.flash("preferences reset to defaults");
   }
 
@@ -775,7 +802,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
     setPrefIdx(i);
     queueMicrotask(() => {
       if (document.querySelector("[data-modal]")) return;
-      const target = i === 0 ? themeBtn : i === 1 ? tzBtn : i === 2 ? startBtn : i === 3 ? wrapInput : resetBtn;
+      const target = i === 0 ? themeBtn : i === 1 ? tzBtn : i === 2 ? startBtn : i === 3 ? wrapInput : i === 4 ? vimInput : resetBtn;
       target?.scrollIntoView?.({ block: "nearest" });
       target?.focus?.({ preventScroll: true });
     });
@@ -791,7 +818,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
         if (b.action === "settingDiscard") return discard();
         return scrollAct(b);
       },
-      panes: { count: 5, current: prefIdx, go: focusPref },
+      panes: { count: 6, current: prefIdx, go: focusPref },
     }),
   );
 
@@ -880,7 +907,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
             id="profile-pref-wrap"
             name="Wrap long lines"
             controlId="profile-wrap"
-            help="Wrap long lines in describe and YAML."
+            help="Wrap long lines in describe, YAML and logs."
             onFocusIn={() => setPrefIdx(3)}
             control={
               <Check
@@ -895,14 +922,33 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
               />
             }
           />
+          <ProfileRow
+            id="profile-pref-vim"
+            name="Vim keybindings"
+            controlId="profile-vim"
+            help="Use Vim keybindings in the YAML editor (e). Turn off for standard editing with Esc to go back."
+            onFocusIn={() => setPrefIdx(4)}
+            control={
+              <Check
+                id="profile-vim"
+                class="set-bool"
+                checked={draftVim()}
+                enterToggles
+                inputRef={(el) => (vimInput = el)}
+                aria-labelledby="profile-pref-vim-name"
+                aria-describedby="profile-pref-vim-help"
+                onChange={toggleVim}
+              />
+            }
+          />
         </ProfileGroup>
         <ProfileGroup id="profile-prefs-reset" title="Reset">
           <ProfileRow
             id="profile-pref-reset"
             name="Reset to defaults"
             controlId="profile-reset-btn"
-            help="Clear your theme, timezone, start page, line wrap, panel widths, default AI model and answer language back to their defaults."
-            onFocusIn={() => setPrefIdx(4)}
+            help="Clear your theme, timezone, start page, line wrap, Vim keybindings, panel widths, default AI model and answer language back to their defaults."
+            onFocusIn={() => setPrefIdx(5)}
             control={
               <button ref={resetBtn} id="profile-reset-btn" type="button" class="btn btn-danger" aria-describedby="profile-pref-reset-help" onClick={() => setConfirmReset(true)}>
                 &lt;Reset to defaults&gt;

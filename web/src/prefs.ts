@@ -19,6 +19,7 @@ export const SYNCED_KEYS = [
   "k9w.theme",
   "k9w.theme.auto",
   "k9w.text.wrap",
+  "k9w.vim",
   "k9w.guide.seen",
   "k9w.aiDockWidth",
   "k9w.adminSideWidth",

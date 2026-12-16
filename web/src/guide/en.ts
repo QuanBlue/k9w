@@ -150,7 +150,7 @@ export const en: Section[] = [
               "Changes apply immediately (no Save button) and sync with your account across browsers when signed in.",
               "Display timezone: personal choice wins over the server default, which wins over the browser. Picking Browser local follows this device even when the server sets a timezone.",
               "Start page: choose Overview, Pulses, a bookmark or the last page you viewed. Applied only at `/`; deep links and bookmarks are never overridden.",
-              "Reset to defaults clears your synced preferences (theme, timezone, start page, line wrap, panel widths, default AI model and answer language) after confirmation.",
+              "Reset to defaults clears your synced preferences (theme, timezone, start page, line wrap, Vim keybindings, panel widths, default AI model and answer language) after confirmation.",
             ],
           },
           { h: "AI preferences", need: ["login", "ai"] },
@@ -645,7 +645,9 @@ export const en: Section[] = [
           ["d / y", "Describe / YAML, from a list"],
           ["/", "Search; matches highlight as you type"],
           ["n / shift-n", "Next / previous match"],
-          ["w", "Toggle line wrap"],
+          ["w", "Toggle line wrap (persisted across Describe, YAML and Logs)"],
+          ["c", "Copy the full text to the clipboard (disabled on revealed Secrets/values)"],
+          ["ctrl-s", "Save the full text to a file (disabled on revealed Secrets/values)"],
           ["h ← / l →", "Scroll sideways"],
           ["e", "Edit the object ([[editor]])", "write"],
           ["x", "Decode a Secret", "reveal"],
@@ -863,7 +865,8 @@ export const en: Section[] = [
               ["u ctrl-r", "Undo, redo"],
             ],
           },
-          { warn: "Applying replaces the whole object, as `kubectl edit` does: a line you remove is removed. `Esc` never leaves." },
+          { warn: "Applying replaces the whole object, as `kubectl edit` does: a line you remove is removed. Saving with no edits skips writing to the cluster." },
+          { text: "Toggle Vim mode in the editor bar or Profile > Preferences (synced with your account): with Vim on, `Esc` stays in Vim; with Vim off, `Esc` goes back." },
           { h: "When the object changed meanwhile" },
           {
             table: [
@@ -994,11 +997,11 @@ export const en: Section[] = [
           { warn: "The secret filter is best effort. Do not paste secrets into a question." },
           {
             keys: [
-              ["enter", "Send (`shift-enter`: new line)"],
+              ["enter", "Send (`shift-enter`: new line; or click `<Send>`)"],
               ["1-4", "Answer a question with an option (input empty)"],
               ["y n", "Confirm or reject a proposal (input not focused)", "write"],
               ["f", "Force apply after a field conflict", "write"],
-              ["ctrl-c", "Stop the answer; else empty the input, then close"],
+              ["ctrl-c", "Copy when text is selected; else stop the answer, empty the input, or close"],
               ["m ctrl-o", "Choose the model"],
               ["shift-tab", "Next model"],
               ["z ctrl-e", "Panel or full screen"],

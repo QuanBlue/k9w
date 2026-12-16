@@ -25,6 +25,19 @@ change flags, chart values or the API.
 - Web: a slow or hanging Kubernetes API server no longer freezes the UI. Every resource read now carries an `AbortController` (cancelled on navigation, cluster/namespace change, or unmount) and a 25 s client timeout, duplicate concurrent resource reads coalesce, background polls pause while the tab is hidden, and global commands (`:`, `:ctx`, `:admin`, `:profile`, `:overview`) stay responsive even while API discovery is pending.
 - Web: per-view loading, slow-wait (`Waiting for the API server… (Ns)` after 3 s, with a non-blocking `API server slow` header hint), inline problem panels (`The API server did not answer in time.` / `The API server is unreachable.`) with `<Retry>` (and `r` where it does not clash), and a `stale · retrying` badge that keeps existing rows on screen and clears automatically when data recovers (supporting REST 504 `apiserver_timeout`, 503 `apiserver_unavailable`, and WebSocket per-subscription error frames without dropping subscriptions).
 - Telegram `/ask` uses the text you quote, including with **Reply in another chat**, and explains how to share the text if the quote is missing.
+- Web (detail, inspection, live ops & specialized views):
+  - Helm release rollback confirmation now uses danger styling with initial focus on `<Cancel>`, and rolling back to the currently deployed (latest) revision is blocked with a warning.
+  - Overview summary cards now lay out in `1, 2 / 3, 4` reading order with tighter `Namespaces` columns so `CPU` and `MEM` headers and values fit on 1024px–1280px screens without clipping.
+  - Previous container logs hide dead `0`–`6` range hints and `Autoscroll`, and `LogsView` allows `Esc` to abort and go back while resolving a pod.
+  - `Describe` and `YAML` views add `<c> Copy` and `<ctrl-s> Save` actions (disabled on revealed Secret/Helm values) to copy/save full virtualized documents; `Logs` now reads and persists the shared `Wrap` preference.
+  - YAML editor (`Edit`) disables `<Apply & Back>` when there are no edits (skipping no-op writes on `Ctrl+S`/`:w`/`:wq`), and syncs Vim keybindings (`k9w.vim`) with the account under **Profile > Preferences**.
+  - `XRay` disables column header click-sorting so clicking a header no longer inverts the tree hierarchy.
+  - `Pulses` honours `restrictedNamespaces` in its namespace picker and exposes a clickable namespace scope in its frame title; `Can I` exposes a clickable namespace scope and omits `<0> all` from its header hints.
+  - `Rollout history` wires double-click (`onActivate`) and displays the selected revision's full container images and change-cause in a persistent detail pane below the table.
+- Web (AI assistant):
+  - `Ctrl+C` now checks `window.getSelection()` in addition to textarea selection so copying selected text in an AI answer never closes the panel, stops streaming, or clears the draft.
+  - Fixed the close button tooltip (replacing the invalid `(ctrl-q)` hint with `(a, or ctrl-c when idle)`) and added a clickable `<Send>` / `<Stop>` button in the input row.
+  - History shows a loading state while fetching instead of flashing `"no conversations"`, full-screen sidebar surfaces load failures with a `retry` link, rows past 9 omit non-working `<10>`+ hotkey badges, `+ New` is disabled while a turn is streaming, namespace scope and pinned goal show dismissible `×` affordances, and full-screen/panel footer & welcome hints no longer clip at `1280×800`.
 
 ## [0.12.0] - 2026-12-15
 

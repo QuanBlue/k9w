@@ -11,7 +11,7 @@ export interface KeyState {
   typing: boolean;
   /** The text box holds nothing. */
   empty: boolean;
-  /** Something is selected in the text box: Ctrl-c copies then. */
+  /** Something is selected in the text box or the transcript: Ctrl-c copies then. */
   selection: boolean;
   /** A turn is in flight. */
   running: boolean;

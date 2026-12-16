@@ -1189,11 +1189,17 @@ describe("Conversation", () => {
     mFull2.key("j", { target: side });
     mFull2.key("Enter", { target: side }); // c1 === conv -> focusInput
 
-    // Sidebar list reloads empty (e.g. deleted elsewhere) while cursor stays at row 2 -> Enter is a safe no-op
+    // Sidebar error shows error + retry button instead of swallowing and wiping to Conversations (0)
     mFull2.key("G", { target: side }); // sideAt = 2
     failList = true;
     mFull2.st.setState((s) => ({ ...s, running: true }));
     mFull2.st.setState((s) => ({ ...s, running: false }));
+    await vi.waitFor(() => expect(textOf(side)).toContain("cannot load conversations"), { timeout: 5000 });
+    // Clicking retry reloads; an empty response yields Conversations (0) and Enter at sideAt=2 is a safe no-op
+    failList = false;
+    convs.length = 0;
+    const retrySideBtn = findAll(side, "button").find((b) => hasClass(b, "ai-retry"))!;
+    retrySideBtn.props.onClick();
     await vi.waitFor(() => expect(textOf(side)).toContain("Conversations (0)"), { timeout: 5000 });
     mFull2.key("Enter", { target: side });
 
@@ -2068,15 +2074,21 @@ describe("Conversation: less common turns", () => {
     await flush();
     expect(m.st.store.open).toHaveBeenCalledWith("c1");
 
-    // + New button starts a new conversation and clears draft
+    // + New button is disabled and blocked while running; once idle it starts a new conversation and clears draft
     m.type("unsent draft");
+    expect(hdrBtns[0]!.props.disabled).toBe(true);
+    hdrBtns[0]!.props.onClick();
+    expect(m.st.store.newConversation).not.toHaveBeenCalled();
+    m.st.setState((s) => ({ ...s, running: false }));
+    expect(hdrBtns[0]!.props.disabled).toBe(false);
     hdrBtns[0]!.props.onClick();
     expect(m.st.store.newConversation).toHaveBeenCalledTimes(1);
     expect((m.textarea() as any).value).toBe("");
 
-    // Full screen toggle and Close header buttons
+    // Full screen toggle and Close header buttons (Close title does not advertise ctrl-q)
     hdrBtns[2]!.props.onClick();
     expect(m.callbacks.onToggleSize).toHaveBeenCalledTimes(1);
+    expect(hdrBtns[3]!.props.title).toBe("Close assistant (a, or ctrl-c when idle)");
     hdrBtns[3]!.props.onClick();
     expect(m.callbacks.onClose).toHaveBeenCalledTimes(1);
     m.dispose();
@@ -2135,5 +2147,85 @@ describe("Conversation: less common turns", () => {
     jumpBtn.props.onClick();
     expect(onAdminAI).toHaveBeenCalledTimes(1);
     mNoProv.dispose();
+  });
+
+  it("preserves browser copy on Ctrl+C with selected transcript text, adds Send/Stop button, and handles history loading, >9 hotkeys, and dismissible ns/goal chips", async () => {
+    // A-24: Ctrl+C with non-collapsed window selection leaves panel open, does not stop, does not clear draft
+    const m = mountConv({
+      mode: "panel",
+      state: {
+        conv: "c1",
+        running: false,
+        ns: "shop",
+        goal: "check crashloops",
+        items: [{ kind: "text", text: "kubectl get pods -n shop" }],
+      },
+    });
+    m.focusInside();
+    const origGetSel = window.getSelection;
+    (window as any).getSelection = () => ({ isCollapsed: false, toString: () => "kubectl get pods" });
+    const evIdle = m.key("c", { ctrlKey: true });
+    expect(evIdle.preventDefault).not.toHaveBeenCalled();
+    expect(m.callbacks.onClose).not.toHaveBeenCalled();
+    // While running, Ctrl+C with selection does not stop
+    m.st.setState((s) => ({ ...s, running: true }));
+    const evRun = m.key("c", { ctrlKey: true });
+    expect(evRun.preventDefault).not.toHaveBeenCalled();
+    expect(m.st.store.stop).not.toHaveBeenCalled();
+    // While typing with draft, Ctrl+C with selection does not clear draft
+    m.st.setState((s) => ({ ...s, running: false }));
+    m.type("keep my draft");
+    const evDraft = m.key("c", { ctrlKey: true, target: m.textarea()! });
+    expect(evDraft.preventDefault).not.toHaveBeenCalled();
+    expect((m.textarea() as any).value).toBe("keep my draft");
+    (window as any).getSelection = origGetSel;
+
+    // A-25: Send button disabled when empty, sends draft on click, swaps to Stop while running
+    m.type("   ");
+    let sendBtn = byClass(m.root, "ai-send-btn")[0]!;
+    expect(textOf(sendBtn)).toContain("Send");
+    expect(sendBtn.props.disabled).toBe(true);
+    m.type("why is web crashing?");
+    sendBtn = byClass(m.root, "ai-send-btn")[0]!;
+    expect(sendBtn.props.disabled).toBe(false);
+    sendBtn.props.onClick();
+    expect(m.st.store.ask).toHaveBeenCalledWith("why is web crashing?", expect.any(Object), []);
+    m.st.setState((s) => ({ ...s, running: true }));
+    const stopInRow = byClass(m.root, "ai-send-btn")[0]!;
+    expect(textOf(stopInRow)).toContain("Stop");
+    stopInRow.props.onClick();
+    expect(m.st.store.stop).toHaveBeenCalledTimes(1);
+    m.st.setState((s) => ({ ...s, running: false }));
+
+    // A-26: Dismissible ns chip and goal bar with ×
+    const nsBtn = byClass(m.root, "ai-ns")[0]!;
+    expect(nsBtn.tag).toBe("button");
+    expect(textOf(nsBtn)).toContain("ns: shop");
+    expect(textOf(nsBtn)).toContain("×");
+    nsBtn.props.onClick();
+    expect(m.st.store.scope).toHaveBeenCalledWith({ ns: "" });
+    const goalBtn = byClass(m.root, "ai-goal")[0]!;
+    expect(textOf(goalBtn)).toContain("×");
+
+    // A-26: History loading indicator (not "no conversations" while inflight) + no <10> hotkey badges
+    let resolveHist!: (v: { conversations: ConversationSummary[] }) => void;
+    apiHook.list = () => new Promise((r) => (resolveHist = r));
+    const histBtn = byClass(m.root, "ai-hdr-btn")[1]!;
+    histBtn.props.onClick();
+    expect(textOf(m.root)).toContain("Loading conversations…");
+    expect(textOf(m.root)).not.toContain("no conversations");
+    const eleven = Array.from({ length: 11 }, (_, i) => ({
+      id: `conv-${i + 1}`,
+      title: `Conv ${i + 1}`,
+      updated: new Date(Date.now() - i * 1000).toISOString(),
+      model: "openai/gpt-4",
+    }));
+    resolveHist({ conversations: eleven });
+    await flush();
+    const nums = byClass(m.root, "mk-num").map((n) => textOf(n));
+    expect(nums.slice(0, 9)).toEqual(["<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>", "<8>", "<9>"]);
+    expect(nums[9]).toBe("");
+    expect(nums[10]).toBe("");
+    m.dispose();
   });
 });

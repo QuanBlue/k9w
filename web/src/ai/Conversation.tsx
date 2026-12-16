@@ -132,7 +132,9 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [histOpen, setHistOpen] = createSignal(false);
   const [hist, setHist] = createSignal<ConversationSummary[]>([]);
   const [histAt, setHistAt] = createSignal(0);
+  const [histLoading, setHistLoading] = createSignal(false);
   const [histErr, setHistErr] = createSignal("");
+  let histSeq = 0;
   /** The last conversations, shown on the welcome screen. */
   const [recent, setRecent] = createSignal<ConversationSummary[]>([]);
   const [inside, setInside] = createSignal(false);
@@ -286,6 +288,10 @@ export function Conversation(props: ConversationProps): JSX.Element {
     st.ask(text, chip() ?? undefined, ms);
   }
   function startNewConversation() {
+    if (s().running) {
+      setHint("stop the current response first (ctrl-c)");
+      return;
+    }
     st.newConversation();
     clearDraft();
     setLocals([]);
@@ -515,19 +521,25 @@ export function Conversation(props: ConversationProps): JSX.Element {
   }
 
   async function openHistory() {
+    const seq = ++histSeq;
     setHistErr("");
     setHistAt(0);
+    setHistLoading(true);
     setPicking(false);
     setHistOpen(true);
     try {
       const r = await listConversations();
+      if (seq !== histSeq) return;
       const list = newestFirst(r.conversations ?? []);
       setHist(list);
       const cur = list.findIndex((c) => c.id === s().conv);
       setHistAt(Math.max(0, cur));
     } catch (e) {
+      if (seq !== histSeq) return;
       setHist([]);
       setHistErr("cannot read the conversations: " + String(e instanceof Error ? e.message : e));
+    } finally {
+      if (seq === histSeq) setHistLoading(false);
     }
   }
 
@@ -730,6 +742,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   let sideEl: HTMLElement | undefined;
   let sideFilterEl: HTMLInputElement | undefined;
   const [side, setSide] = createSignal<ConversationSummary[]>([]);
+  const [sideErr, setSideErr] = createSignal("");
   /** 0 is "new conversation", i + 1 the i-th row. */
   const [sideAt, setSideAt] = createSignal(0);
   /** The filter text; null while the filter field is closed. */
@@ -745,11 +758,12 @@ export function Conversation(props: ConversationProps): JSX.Element {
       .map((x) => x.c);
   });
   async function loadSide() {
+    setSideErr("");
     try {
       const r = await listConversations();
       setSide(newestFirst(r.conversations ?? []));
-    } catch {
-      setSide([]);
+    } catch (e) {
+      setSideErr("cannot load conversations: " + String(e instanceof Error ? e.message : e));
     }
   }
   // The list follows the conversation: read again when one starts or a turn ends.
@@ -764,6 +778,10 @@ export function Conversation(props: ConversationProps): JSX.Element {
     queueMicrotask(() => sideEl?.focus({ preventScroll: true }));
   }
   function newFromSide() {
+    if (s().running) {
+      setHint("stop the current response first (ctrl-c)");
+      return;
+    }
     st.newConversation();
     clearDraft();
     setLocals([]);
@@ -1015,10 +1033,12 @@ export function Conversation(props: ConversationProps): JSX.Element {
       if (e.key === "Escape") (consume(), props.onClose());
       return;
     }
+    const docSel = typeof window !== "undefined" ? window.getSelection?.() : null;
+    const hasPageSelection = !!docSel && !docSel.isCollapsed && (typeof docSel.toString !== "function" || docSel.toString().length > 0);
     const ks: KeyState = {
       typing,
       empty: draft() === "",
-      selection: !!input && input.selectionStart !== input.selectionEnd,
+      selection: (!!input && input.selectionStart !== input.selectionEnd) || hasPageSelection,
       running: s().running,
       waiting: s().waiting,
       options: question()?.options.length ?? 0,
@@ -1435,8 +1455,9 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
               <div
                 role="option"
                 class="ai-side-row ai-side-new"
-                classList={{ sel: sideFocus() && sideAt() === 0, cur: s().conv === "" }}
+                classList={{ sel: sideFocus() && sideAt() === 0, cur: s().conv === "", "ai-side-disabled": s().running }}
                 aria-selected={s().conv === ""}
+                aria-disabled={s().running || undefined}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => newFromSide()}
                 onContextMenu={(e) => menuAt(e, "Conversations", [{ label: "New conversation", key: "enter", run: newFromSide }])}
@@ -1470,12 +1491,24 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                   </div>
                 )}
               </For>
+              <Show when={sideErr()}>
+                <div class="ai-note ai-side-empty" role="alert">
+                  {sideErr()}{" "}
+                  <button type="button" class="link ai-retry" onMouseDown={(e) => e.preventDefault()} onClick={() => void loadSide()}>
+                    retry
+                  </button>
+                </div>
+              </Show>
               <Show when={sideRows().length === 0 && sideQ()}>
                 <div class="ai-dim ai-side-empty">no match</div>
               </Show>
             </div>
             <div class="ai-side-foot ai-dim" title="j/k move · enter open · r rename · d delete · / filter · tab back to the input">
-              <b>&lt;j/k&gt;</b> <b>&lt;enter&gt;</b> open <b>&lt;r&gt;</b> <b>&lt;d&gt;</b> <b>&lt;/&gt;</b> filter
+              <span class="ai-wk"><b>&lt;j/k&gt;</b> move</span>
+              <span class="ai-wk"><b>&lt;enter&gt;</b> open</span>
+              <span class="ai-wk"><b>&lt;r&gt;</b> rename</span>
+              <span class="ai-wk"><b>&lt;d&gt;</b> del</span>
+              <span class="ai-wk"><b>&lt;/&gt;</b> filter</span>
             </div>
           </nav>
           {/* Drag to widen or narrow the history; a double click restores the default. */}
@@ -1532,16 +1565,16 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                           <ReadOnlyBadge />
                         </Show>
                         <Show when={s().ns}>
-                          <span class="ai-ns" title="The conversation is scoped to this namespace (/ns all clears it)">
-                            ns: {s().ns}
-                          </span>
+                          <button type="button" class="ai-ns" tabindex="-1" title="Remove namespace scope (/ns all)" onMouseDown={(e) => e.preventDefault()} onClick={() => st.scope({ ns: "" })}>
+                            ns: {s().ns} <span aria-hidden="true">×</span>
+                          </button>
                         </Show>
                       </>
                     )}
                   </Show>
                 </span>
                 <span class="ai-hdr-acts">
-                  <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" disabled={fresh() && !s().conv} title="New conversation (/new)" onMouseDown={(e) => e.preventDefault()} onClick={startNewConversation}>
+                  <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" disabled={(fresh() && !s().conv) || s().running} title={s().running ? "Stop the current response first (ctrl-c)" : "New conversation (/new)"} onMouseDown={(e) => e.preventDefault()} onClick={startNewConversation}>
                     + New
                   </button>
                   <Show when={!full()}>
@@ -1552,14 +1585,16 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" title={full() ? "Dock panel (ctrl-e)" : "Full screen (ctrl-e)"} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onToggleSize()}>
                     {full() ? "Panel" : "Full screen"}
                   </button>
-                  <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" aria-label="Close assistant" title="Close assistant (ctrl-q)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onClose()}>
+                  <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" aria-label="Close assistant" title="Close assistant (a, or ctrl-c when idle)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onClose()}>
                     ×
                   </button>
                 </span>
               </div>
               <Show when={s().goal}>
                 <button type="button" class="ai-goal" tabindex="-1" title="Remove the goal (/goal clear)" onMouseDown={(e) => e.preventDefault()} onClick={() => st.scope({ goal: "" })}>
-                  <span aria-hidden="true">◎</span> goal: {visible(s().goal)}
+                  <span class="ai-goal-icon" aria-hidden="true">◎</span>
+                  <span class="ai-goal-text">goal: {visible(s().goal)}</span>
+                  <span class="ai-goal-x" aria-hidden="true">×</span>
                 </button>
               </Show>
 
@@ -1575,13 +1610,16 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   <Show when={histErr()}>
                     <div class="ai-note">{histErr()}</div>
                   </Show>
-                  <Show when={hist().length === 0 && !histErr()}>
+                  <Show when={histLoading() && hist().length === 0}>
+                    <div class="ai-dim ai-hist-empty">Loading conversations…</div>
+                  </Show>
+                  <Show when={!histLoading() && hist().length === 0 && !histErr()}>
                     <div class="ai-dim ai-hist-empty">no conversations</div>
                   </Show>
                   <For each={hist()}>
                     {(c, i) => (
                       <div role="option" class="picker-item ai-model-item ai-hist-item mi-row" classList={{ sel: histAt() === i() }} aria-selected={histAt() === i()} onMouseDown={(e) => e.preventDefault()} onClick={() => void openFromHistory(i())} onContextMenu={(e) => convMenu(e, c, () => void openFromHistory(i()), backHist)}>
-                        <span class="mk mk-num">&lt;{i() + 1}&gt;</span>
+                        <span class="mk mk-num" aria-hidden={i() >= 9 ? "true" : undefined}>{i() < 9 ? `<${i() + 1}>` : ""}</span>
                         <Show
                           when={editId() === c.id}
                           fallback={
@@ -1650,7 +1688,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                         title={usable(m) ? undefined : UNAVAILABLE}
                         onClick={() => choose(i())}
                       >
-                        <span class="mk mk-num">&lt;{i() + 1}&gt;</span>
+                        <span class="mk mk-num" aria-hidden={i() >= 9 ? "true" : undefined}>{i() < 9 ? `<${i() + 1}>` : ""}</span>
                         <span class="mi-main">
                           {s().model === m.ref ? "* " : ""}
                           {m.label}
@@ -1813,14 +1851,45 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     onClick={(e) => setCaret(e.currentTarget.selectionStart)}
                   />
                   </div>
+                  <Show
+                    when={s().running}
+                    fallback={
+                      <button
+                        type="button"
+                        class="btn btn-save ai-send-btn"
+                        tabindex="-1"
+                        disabled={!draft().trim()}
+                        aria-label="Send message"
+                        title="Send (Enter)"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => submit()}
+                      >
+                        &lt;Send&gt;
+                      </button>
+                    }
+                  >
+                    <button
+                      type="button"
+                      class="btn btn-danger ai-send-btn"
+                      tabindex="-1"
+                      aria-label="Stop response"
+                      title="Stop (ctrl-c)"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => st.stop()}
+                    >
+                      &lt;Stop&gt;
+                    </button>
+                  </Show>
                 </div>
                 <Show when={fresh() && model()}>
                   <div class="ai-welcome-keys ai-dim">
-                    <b>&lt;/&gt;</b> commands <b>&lt;shift-tab&gt;</b> model
+                    <span class="ai-wk"><b>&lt;/&gt;</b> commands</span>{" "}
+                    <span class="ai-wk"><b>&lt;shift-tab&gt;</b> model</span>
                     <Show when={props.mode !== "full"}>
-                      {" "}<b>&lt;ctrl-o&gt;</b> models <b>&lt;ctrl-e&gt;</b> full screen
+                      {" "}<span class="ai-wk"><b>&lt;ctrl-o&gt;</b> models</span>{" "}
+                      <span class="ai-wk"><b>&lt;ctrl-e&gt;</b> full screen</span>
                     </Show>{" "}
-                    <b>&lt;tab&gt;</b> next pane
+                    <span class="ai-wk"><b>&lt;tab&gt;</b> next pane</span>
                   </div>
                 </Show>
                 <Show when={fresh() && model()}>

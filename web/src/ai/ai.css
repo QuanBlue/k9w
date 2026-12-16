@@ -121,6 +121,10 @@
   color: var(--menu-num);
   margin-bottom: 4px;
 }
+.ai-side-new.ai-side-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .ai-side-row.cur {
   border-left-color: var(--filter);
   background: color-mix(in srgb, var(--text) 8%, var(--bg));
@@ -147,12 +151,15 @@
 .ai-side-foot {
   flex: none;
   display: flex;
-  gap: 0.6ch;
-  white-space: nowrap;
-  overflow: hidden;
+  flex-wrap: wrap;
+  gap: 0 0.8ch;
+  white-space: normal;
   border-top: 1px solid var(--sep);
   padding-top: 2px;
   font-size: 0.85em;
+}
+.ai-wk {
+  white-space: nowrap;
 }
 .ai-side-foot b {
   color: var(--menu-key);
@@ -309,8 +316,9 @@
   justify-content: safe center;
   align-items: center;
   overflow-y: auto;
-  gap: 6px;
-  padding: 8px 0 4vh;
+  scrollbar-gutter: stable;
+  gap: 4px;
+  padding: 6px 0 12px;
 }
 /* the command list floats above the input: it must not be clipped or scroll the welcome screen */
 .ai-fresh.ai-popup {
@@ -342,8 +350,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: 8px;
+  margin-bottom: 8px;
   max-width: min(100%, 90ch);
   flex: none;
   text-align: center;
@@ -374,8 +382,8 @@
 .ai-more {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px 4ch;
-  margin-top: 18px;
+  gap: 10px 4ch;
+  margin-top: 10px;
 }
 .ai-more-full {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1091,6 +1099,10 @@
 .ai-models {
   --menu-w: min(72ch, 100%);
 }
+.ai-models .mk-num {
+  display: inline-block;
+  min-width: 3ch;
+}
 .ai-menu-list {
   outline: none;
 }
@@ -1159,6 +1171,14 @@
 }
 .ai-input::placeholder {
   color: var(--dim);
+}
+.ai-send-btn {
+  flex: none;
+  align-self: flex-end;
+  margin-top: 0;
+  padding: 0 1ch;
+  font-size: 0.88em;
+  line-height: calc(var(--row-h) - 2px);
 }
 .ai-foot {
   flex: none;
@@ -1286,15 +1306,24 @@
 .ai-ns {
   display: inline-block;
   margin-left: 1ch;
-  padding: 0 1ch;
+  padding: 0 0.8ch;
   border: 1px solid var(--filter);
+  background: none;
   color: var(--filter);
+  font: inherit;
   font-size: 0.85em;
   line-height: 1.3;
+  cursor: pointer;
+}
+.ai-ns:hover {
+  background: var(--filter);
+  color: var(--btn-fg);
 }
 .ai-goal {
   flex: none;
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.6ch;
   width: 100%;
   text-align: left;
   background: none;
@@ -1304,15 +1333,27 @@
   color: var(--text);
   padding: 0 0 2px;
   cursor: pointer;
+}
+.ai-goal-icon {
+  flex: none;
+  color: var(--pending);
+}
+.ai-goal-text {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ai-goal span {
-  color: var(--pending);
+.ai-goal-x {
+  flex: none;
+  color: var(--dim);
 }
 .ai-goal:hover {
   color: var(--dim);
+}
+.ai-goal:hover .ai-goal-x {
+  color: var(--text);
 }
 .ai-hist-empty {
   padding: 0 1ch;

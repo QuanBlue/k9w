@@ -1244,7 +1244,7 @@ export const en: Section[] = [
             list: [
               "`k9w:super-admin` is admin everywhere unless its row is changed.",
               "`cluster-admin` (a user or group, all namespaces) makes a k9w cluster admin of that cluster. Apply the RBAC YAML (`y`) afterwards, the primary cluster's too: the chart does not bind `k9w:cluster-admin`.",
-              "In a Helm install, per-namespace rows impersonate `k9w:ns:<ns>:<role>`: on an in-cluster primary cluster with a known `rbac.accessNamespaces` list, the namespace picker only offers namespaces in `rbac.accessNamespaces` (marking missing ones `does not exist`, disabling namespace-scoped additions when empty while keeping all-namespaces rows available, and rejecting new rows outside the list with `400 namespace_not_in_helm`; existing rows whose namespace was later removed stay marked `⚠` and are preserved on Save). Add namespaces to `rbac.accessNamespaces` (`helm upgrade`) and apply the RoleBindings from `y` (or set `rbac.accessBindings: true` for viewer and editor rows; never the release namespace). `rbac.accessNamespaces` only adds impersonation of namespace-scoped groups — it never limits `k9w:super-admin`, admin rows on all namespaces (`k9w:admin`), cluster admins (`k9w:cluster-admin`), or global viewer/editor rows.",
+              "In a Helm install, per-namespace rows impersonate `k9w:ns:<ns>:<role>`: on an in-cluster primary cluster with a known `rbac.accessNamespaces` list, the namespace picker only offers namespaces in `rbac.accessNamespaces` (marking missing ones `does not exist`, disabling namespace-scoped additions when empty while keeping all-namespaces rows available, and rejecting new rows outside the list with `400 namespace_not_in_helm`; existing rows whose namespace was later removed stay marked `⚠` and are preserved on Save). Add namespaces to `rbac.accessNamespaces` (`helm upgrade`) — or set `rbac.accessNamespaces: all-existing` (alone or in the list) to include existing namespaces at install/upgrade time via Helm `lookup`, excluding `kube-system`, `kube-public`, `kube-node-lease`, and the release namespace (never a wildcard; new namespaces require `helm upgrade`, and `lookup` returns nothing in `helm template`/dry-run) — and apply the RoleBindings from `y` (or set `rbac.accessBindings: true` for viewer and editor rows; never the release namespace). `rbac.accessNamespaces` only adds impersonation of namespace-scoped groups — it never limits `k9w:super-admin`, admin rows on all namespaces (`k9w:admin`), cluster admins (`k9w:cluster-admin`), or global viewer/editor rows.",
               "`out of date` means: apply the manifest again, then `Applied`.",
             ],
           },
@@ -1325,7 +1325,8 @@ export const en: Section[] = [
           {
             need: "super-admin",
             list: [
-              "Edits apply on save, without a restart; a saved configuration replaces the file.",
+              "Edits apply on save, without a restart; only the fields you changed are stored as console overrides so untouched Helm `ai.config` fields continue to flow through on `helm upgrade`.",
+              "Reset (`r`) returns configuration fields to Helm `ai.config` while keeping console API keys unless you explicitly choose to reset keys.",
               "Usage today is one count for all replicas. Set prices per model for cost estimates.",
               "If it says the assistant is off, turn on `feature-ai` (Helm `ai.enabled`).",
             ],
@@ -1378,7 +1379,7 @@ export const en: Section[] = [
             list: [
               "Accounts and credentials come back as they were: revoke again what you had revoked since.",
               "With another external URL, passkeys do not work: sign in with a code and add them again.",
-              "Conversations are restored only if included; otherwise the stored ones are deleted. Helm values are shown, not applied.",
+              "Backups include object change history (`k9w-history-0..7`, including the Record Secret history switch) and right-sizing samples (`k9w-rightsizing`). Conversations are restored only if included; otherwise the stored ones are deleted. Helm values are shown, not applied.",
               "Files over 64 MiB need `k9w restore`.",
             ],
           },

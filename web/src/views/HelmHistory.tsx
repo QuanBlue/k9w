@@ -8,7 +8,7 @@ import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProb
 import { withStepUp } from "../auth/stepup";
 import { ConfirmDialog } from "../components/Dialogs";
 import { disabledReason, writeErrorText } from "../writes";
-import { helmHidden, HISTORY_COLS, historyRows } from "../helm";
+import { helmHidden, HISTORY_COLS, historyRows, latestRevision } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
@@ -125,7 +125,14 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
     const off = disabledReason("rollback", { group: "helm.k9w.io", resource: "helm" }, env.me.features);
     if (off) return env.flash(off, "err");
     const row = m.selectedRow();
-    if (row) setDlg({ rev: Number(row.name) });
+    if (!row) return;
+    const rev = Number(row.name);
+    const list = revs() ?? [];
+    const entry = list.find((r) => r.revision === rev);
+    if (entry && entry.status.toLowerCase() === "deployed" && rev === latestRevision(list)) {
+      return env.flash(`revision ${rev} is already the deployed revision: choose another to roll back to`, "warn");
+    }
+    setDlg({ rev });
   }
 
   function closeDlg() {
@@ -206,6 +213,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
         {(d) => (
           <ConfirmDialog
             title="Rollback"
+            danger
             confirmLabel="Rollback"
             message={
               <>

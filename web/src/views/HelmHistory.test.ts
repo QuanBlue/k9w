@@ -137,9 +137,10 @@ describe("HelmHistory", () => {
     expect(t.rememberCursor).toHaveBeenCalledWith("/ns/default/helm/my-rel/history", "default", "1");
     expect(t.navigate).toHaveBeenCalledWith({ ns: "default", resource: "helm", name: "my-rel", view: "values", revision: 1 }, { child: true });
 
-    // rollback opens confirm dialog; cancel closes it
+    // rollback opens confirm dialog with danger styling/safe focus; cancel closes it
     t.view().act({ action: "rollback" } as Binding, {} as KeyboardEvent);
     expect(h.confirmProps?.title).toBe("Rollback");
+    expect(h.confirmProps?.danger).toBe(true);
     const msgRoot = createNode("msg");
     const msgDispose = render(() => h.confirmProps.message, msgRoot);
     expect(textOf(msgRoot)).toContain("Roll my-rel back to revision 1?");
@@ -162,10 +163,31 @@ describe("HelmHistory", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("denied"), "err");
 
+    // rolling back to the currently deployed (latest) revision is blocked with a warning
+    h.confirmProps = null;
+    h.frameProps.m.selectKeyWhere((row: any) => row.name === "2");
+    t.view().act({ action: "rollback" } as Binding, {} as KeyboardEvent);
+    expect(h.confirmProps).toBeNull();
+    expect(t.flash).toHaveBeenLastCalledWith("revision 2 is already the deployed revision: choose another to roll back to", "warn");
+
     // unknown action does nothing
     t.view().act({ action: "other" as any } as Binding, {} as KeyboardEvent);
 
     t.dispose();
+
+    // rolling back to an older deployed revision is allowed when a newer failed revision exists
+    const failedLatest = [
+      ...revisions,
+      { revision: 3, updated: "2026-01-03T00:00:00Z", status: "failed", chart: "app-1.2.0", appVersion: "1.2.0", description: "Failed upgrade" },
+    ];
+    h.getHelmHistory.mockResolvedValueOnce({ revisions: failedLatest });
+    const tFail = setup({ cursor: { ns: "default", name: "2" } });
+    await vi.advanceTimersByTimeAsync(10);
+    h.confirmProps = null;
+    tFail.view().act({ action: "rollback" } as Binding, {} as KeyboardEvent);
+    expect(h.confirmProps?.title).toBe("Rollback");
+    expect(h.confirmProps?.danger).toBe(true);
+    tFail.dispose();
   });
 
   it("handles disabled rollback, empty selection, inflight guard, errors, and stale responses", async () => {

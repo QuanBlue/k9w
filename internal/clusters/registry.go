@@ -89,9 +89,14 @@ type AdminInfo struct {
 	// AccessExceeds says, per row of Access (same order), why the row gives more
 	// than the kubeconfig can back ("" when it does not); shared-identity mode only.
 	// Such a row is kept and capped, never rewritten.
-	AccessExceeds []string  `json:"accessExceeds,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	AccessExceeds []string `json:"accessExceeds,omitempty"`
+	// AccessNamespaces is the in-cluster Helm rbac.accessNamespaces list
+	// (K9W_ACCESS_NAMESPACES) for the primary cluster. Non-nil (including empty
+	// slice) only when running in-cluster on the primary cluster; nil/omitted
+	// for remote clusters and local/dev modes so the UI never warns falsely.
+	AccessNamespaces *[]string `json:"accessNamespaces,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 // Options of New.
@@ -226,6 +231,9 @@ type Registry struct {
 	primary *entry
 	// protected are the protected namespaces (SetProtected).
 	protected []string
+	// accessNS is the known in-cluster rbac.accessNamespaces list for the primary
+	// cluster (SetAccessNamespaces). Nil when unknown (local/dev mode).
+	accessNS *[]string
 
 	wmu sync.Mutex // one change at a time
 
@@ -836,6 +844,10 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	a.RBACHash, a.RBACStale = r.rbacState(e, st)
 	if e.primary {
 		a.Mode = ModeImpersonation
+		if r.accessNS != nil {
+			cp := slices.Clone(*r.accessNS)
+			a.AccessNamespaces = &cp
+		}
 		return a
 	}
 	if ss := r.sharedOf(e); ss != nil {

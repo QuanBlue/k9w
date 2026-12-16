@@ -22,6 +22,7 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--external-url` | none | URL browsers use, may include a sub path; required outside dev mode; `https` unless loopback |
 | `--context` | current | Kubeconfig context (dev and local mode) |
 | `--groups` | the three built-in groups | Allowlist of groups k9w may impersonate |
+| `--access-namespaces` | none | In-cluster: comma-separated namespaces allowed for per-namespace access-table impersonation (`K9W_ACCESS_NAMESPACES`, Helm `rbac.accessNamespaces`); used to warn in Admin > Clusters and build the Helm upgrade snippet |
 | `--session-idle-timeout` | `30m` | End idle sessions (never above the absolute timeout) |
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |

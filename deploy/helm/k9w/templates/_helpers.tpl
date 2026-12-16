@@ -182,6 +182,22 @@ touch. Also refuses duplicates.
 {{- end -}}
 
 {{/*
+rbac.accessBindings must never bind in the release namespace (it holds k9w's own Secrets)
+and refuses duplicate namespaces in rbac.accessNamespaces. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.checkAccessBindings" -}}
+{{- $nss := ((.Values.rbac).accessNamespaces) | default list -}}
+{{- range $nss -}}
+{{- if eq . $.Release.Namespace -}}
+{{- fail (printf "rbac.accessBindings: rbac.accessNamespaces must not include the release namespace %q because k9w's own Secrets live there" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (len $nss) (len (uniq $nss)) -}}
+{{- fail "rbac.accessNamespaces: duplicate namespace" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 rbac.editorSecrets: whether editors may read Secrets (none, namespaces or all), checked.
 "namespaces" binds the read in each rbac.namespaces entry; it cannot go with
 rbac.editorClusterWide (use "all"). "all" binds it cluster-wide, which Kubernetes cannot

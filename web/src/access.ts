@@ -249,6 +249,57 @@ export function isClusterLevelAdmin(
   return !!me.adminClusters?.includes(me.clusterId ?? "default");
 }
 
+/** Whether the account can administer clusterId in Admin > Clusters (super-admin or k9w cluster admin of that cluster). */
+export function canAdministerCluster(
+  me: Partial<Pick<Me, "mode" | "superAdmin" | "groups" | "adminClusters" | "clusterId">> | null | undefined,
+  clusterId?: string,
+): boolean {
+  if (!me || me.mode !== "local") return false;
+  if (me.superAdmin ?? me.groups?.includes(ADMIN_GROUP)) return true;
+  const target = clusterId ?? me.clusterId ?? "default";
+  return !!me.adminClusters?.includes(target);
+}
+
+/** Namespaces on a single namespace-scoped access row that are missing from Helm rbac.accessNamespaces. Empty when allowed is unknown. */
+export function rowMissingAccessNamespaces(
+  row: Pick<AccessEntry, "role" | "namespaces" | "none">,
+  allowed: readonly string[] | undefined,
+): string[] {
+  if (allowed === undefined) return [];
+  if (row.none || row.role === "custom" || row.role === "cluster-admin" || row.namespaces.length === 0) return [];
+  const allowSet = new Set(allowed.map((n) => n.trim()).filter((n) => n !== ""));
+  return [...new Set(row.namespaces.map((n) => n.trim()).filter((n) => n !== "" && !allowSet.has(n)))].sort();
+}
+
+/** All unique namespaces referenced by namespace-scoped rows that are missing from Helm rbac.accessNamespaces. Empty when allowed is unknown. */
+export function missingAccessNamespaces(
+  rows: readonly Pick<AccessEntry, "role" | "namespaces" | "none">[],
+  allowed: readonly string[] | undefined,
+): string[] {
+  if (allowed === undefined) return [];
+  const missing = new Set<string>();
+  for (const r of rows) {
+    for (const ns of rowMissingAccessNamespaces(r, allowed)) missing.add(ns);
+  }
+  return [...missing].sort();
+}
+
+/** Copyable Helm values YAML snippet listing the current rbac.accessNamespaces plus any missing namespaces. */
+export function accessNamespacesSnippet(current: readonly string[], missing: readonly string[]): string {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const ns of current) {
+    const t = ns.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      merged.push(t);
+    }
+  }
+  const extra = [...new Set(missing.map((n) => n.trim()).filter((n) => n !== "" && !seen.has(n)))].sort();
+  merged.push(...extra);
+  return `rbac:\n  accessNamespaces: [${merged.join(", ")}]`;
+}
+
 /** Whether the user can start pod debug sessions (ephemeral / copy pod) in ns ("" = any/all). */
 export function canDebugPod(me: Pick<Me, "features" | "access"> | null | undefined, ns = ""): boolean {
   if (!me?.features.exec || !me.features.debug?.enabled) return false;

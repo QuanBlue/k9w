@@ -107,7 +107,11 @@ rbac:
   namespaces: []           # where editors may write (empty = read-only; enforce Pod Security admission)
   editorClusterWide: false # bind edit cluster-wide instead of rbac.namespaces
   editorSecrets: none      # none | namespaces | all (read-only; "all" needs k9w-only cluster access, docs/deploy.md, "Values")
-  accessNamespaces: []     # namespaces added to impersonate ClusterRole for per-namespace access rows
+  # Namespaces for per-namespace access-table rows (k9w:ns:<ns>:<viewer|editor|admin>).
+  # Only ADDS impersonation of namespace-scoped groups; never limits k9w:super-admin,
+  # admin rows on all namespaces (k9w:admin), cluster admins (k9w:cluster-admin), or global viewer/editor rows.
+  accessNamespaces: []
+  accessBindings: false    # true: create viewer/editor RoleBindings in each rbac.accessNamespaces namespace (never release ns; k9w:ns:<ns>:admin excluded)
 
 protectedNamespaces: []    # extra namespaces hidden whole from everyone except k9w:super-admin
 

@@ -185,6 +185,11 @@ type Config struct {
 	AIAllowCIDRs, AIDenyCIDRs []netip.Prefix
 	// Groups is the impersonation group allowlist.
 	Groups []string
+	// AccessNamespaces are the namespaces whose per-namespace access-table groups
+	// (k9w:ns:<ns>:<viewer|editor|admin>) k9w's in-cluster ServiceAccount is
+	// allowed to impersonate (--access-namespaces, env K9W_ACCESS_NAMESPACES;
+	// Helm rbac.accessNamespaces). Empty when none are configured or unknown.
+	AccessNamespaces []string
 	// InstallName names this install (--install-name): k9w impersonates the one
 	// user k9w:install:<InstallName> for every account on every cluster. Default:
 	// the namespace in a cluster (one release per namespace), "local" otherwise.
@@ -391,6 +396,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		aiAllow        = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
 		aiDeny         = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works, the word private refuses them all (env K9W_AI_DENY_CIDRS)")
 		groups         = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
+		accessNS       = fs.String("access-namespaces", env("K9W_ACCESS_NAMESPACES", ""), "in-cluster: comma-separated namespaces allowed for per-namespace access-table impersonation (Helm rbac.accessNamespaces; empty = none/unknown) (env K9W_ACCESS_NAMESPACES)")
 		installName    = fs.String("install-name", env("K9W_INSTALL_NAME", ""), "name of this install: k9w impersonates the user k9w:install:<name> for every account (the credential may impersonate that user only); default: k9w's namespace in a cluster, 'local' otherwise (env K9W_INSTALL_NAME)")
 		dev            devKubeconfig
 	)
@@ -613,6 +619,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if c.Groups, err = ParseGroups(*groups); err != nil {
 		return nil, fmt.Errorf("--groups: %w", err)
+	}
+	if c.AccessNamespaces, err = ParseAccessNamespaces(*accessNS); err != nil {
+		return nil, fmt.Errorf("--access-namespaces: %w", err)
 	}
 	if c.Debug.Images, err = ParseDebugImages(*dbgImagesRaw); err != nil {
 		return nil, fmt.Errorf("--debug-images: %w", err)
@@ -1185,6 +1194,29 @@ func protectedNamespaces(list string, mode Mode, own bool, getenv func(string) s
 			seen[ns] = true
 		}
 	}
+	for _, ns := range strings.Split(list, ",") {
+		ns = strings.TrimSpace(ns)
+		if ns == "" {
+			continue
+		}
+		if len(ns) > 63 || !validDNSLabel(ns) {
+			return nil, fmt.Errorf("invalid namespace %q", ns)
+		}
+		if !seen[ns] {
+			seen[ns] = true
+			out = append(out, ns)
+		}
+	}
+	return out, nil
+}
+
+// ParseAccessNamespaces parses the comma-separated --access-namespaces list
+// (env K9W_ACCESS_NAMESPACES). Empty entries are ignored; each namespace must
+// be a valid DNS-1123 label (at most 63 chars). Duplicates are dropped while
+// preserving order.
+func ParseAccessNamespaces(list string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
 	for _, ns := range strings.Split(list, ",") {
 		ns = strings.TrimSpace(ns)
 		if ns == "" {

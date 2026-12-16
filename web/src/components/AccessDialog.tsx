@@ -14,11 +14,12 @@
 // reason, and the rows saved before the ceiling dropped are marked "above the kubeconfig's rights" (kept,
 // and capped by the server; nothing is rewritten). The namespaces offered are those the kubeconfig reads.
 
-import { createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
 import { getNamespaces, listGroups, listUsers, type AccessEntry, type AdminCluster } from "../api";
-import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, ALL_ROLES, allNamespacesRow, ceilingProblem, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, roleName, tableProblem } from "../access";
+import { accessNamespacesSnippet, ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, ALL_ROLES, allNamespacesRow, ceilingProblem, cleanTable, effective, grantsClusterAdmin, missingAccessNamespaces, nameProblem, nsProblem, ROLE_NOTE, roleName, tableProblem } from "../access";
 import { SHARED_AUDIT_NOTE } from "../clusters";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { InfoTip } from "./InfoTip";
 import { Hints } from "./MenuBox";
 import { Combobox, Select } from "./Select";
 
@@ -123,6 +124,20 @@ export function AccessDialog(props: {
   const lastAdmin = (i: number) => isAdminRow(rows()[i]!) && rows().filter(isAdminRow).length === 1;
   /** The rows on every namespace, kube-system included (the default k9w:super-admin row aside). */
   const wide = () => entries(rows()).filter((e) => e.name !== "" && allNamespacesRow(e));
+  const allowedNs = () => (props.cluster.primary && !shared ? props.cluster.accessNamespaces : undefined);
+  const missingNs = createMemo(() => missingAccessNamespaces(entries(rows()), allowedNs()));
+  const missingSnippet = createMemo(() => (missingNs().length > 0 ? accessNamespacesSnippet(allowedNs() ?? [], missingNs()) : ""));
+  const isMissingNs = (ns: string) => {
+    const allowed = allowedNs();
+    return allowed !== undefined && !allowed.includes(ns);
+  };
+  const [copiedNs, setCopiedNs] = createSignal(false);
+  function copyMissingSnippet() {
+    const text = missingSnippet();
+    if (!text) return;
+    const p = typeof navigator !== "undefined" ? navigator.clipboard?.writeText(text) : undefined;
+    if (p) void p.then(() => setCopiedNs(true), () => {});
+  }
 
   async function save() {
     if (busy()) return;
@@ -230,7 +245,11 @@ export function AccessDialog(props: {
                     </Show>
                     <For each={r().namespaces}>
                       {(n) => (
-                        <span class="ac-chip">
+                        <span
+                          class="ac-chip"
+                          classList={{ "ac-chip-missing": isMissingNs(n) }}
+                          title={isMissingNs(n) ? `${n} is not in Helm rbac.accessNamespaces` : undefined}
+                        >
                           {n}
                           <button type="button" aria-label={`remove namespace ${n}`} title="Remove this namespace" onClick={() => patch(i, { namespaces: r().namespaces.filter((x) => x !== n) })}>
                             ×
@@ -293,6 +312,37 @@ export function AccessDialog(props: {
           <Show when={props.restricted}>
             <div class="cl-hint" classList={{ "cl-err": refused() }} role="note" aria-label="Rows for k9w:super-admin only">
               {ADMIN_ROWS_ONLY}
+            </div>
+          </Show>
+          <Show when={missingNs().length > 0}>
+            <div class="cl-warn ac-ns-warn" role="note" aria-label="Namespaces missing from Helm rbac.accessNamespaces" data-ac-missing-ns="">
+              <div class="ac-ns-warn-head">
+                <span>
+                  Namespace(s) not in Helm <code>rbac.accessNamespaces</code>: <strong>{missingNs().join(", ")}</strong>.
+                </span>
+                <InfoTip
+                  id="ac-dlg-ns-help"
+                  label="About rbac.accessNamespaces"
+                  text="rbac.accessNamespaces only adds impersonation of namespace-scoped groups (k9w:ns:<ns>:<role>). It never limits k9w:super-admin, admin rows on all namespaces (k9w:admin), cluster admins (k9w:cluster-admin), or global viewer/editor rows."
+                />
+              </div>
+              <div>
+                Add them to your Helm values and run <code>helm upgrade</code>, then apply the RoleBindings from Admin › Clusters (<code>y</code> on the row):
+              </div>
+              <div class="ac-snippet-wrap">
+                <pre class="ac-snippet" data-ac-ns-snippet="">
+                  <code>{missingSnippet()}</code>
+                </pre>
+                <button
+                  type="button"
+                  class="btn ac-copy"
+                  data-ac-ns-copy=""
+                  title="Copy Helm values snippet"
+                  onClick={copyMissingSnippet}
+                >
+                  &lt;{copiedNs() ? "Copied" : "Copy"}&gt;
+                </button>
+              </div>
             </div>
           </Show>
           <Show when={wide().length > 0}>

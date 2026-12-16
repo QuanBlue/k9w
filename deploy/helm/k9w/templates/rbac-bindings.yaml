@@ -1,5 +1,13 @@
-{{- if .Values.rbac.createDefaultBindings }}
+{{- $createDefaults := .Values.rbac.createDefaultBindings -}}
+{{- $accessBindings := eq (toString ((.Values.rbac).accessBindings)) "true" -}}
+{{- $accessNS := ((.Values.rbac).accessNamespaces) | default list -}}
+{{- if $accessBindings -}}
+{{- include "k9w.checkAccessBindings" . -}}
+{{- end -}}
+{{- if or $createDefaults (and $accessBindings (not (empty $accessNS))) }}
+{{- if $createDefaults -}}
 {{- include "k9w.checkRBAC" . -}}
+{{- end -}}
 {{- $fullname := include "k9w.fullname" . -}}
 {{- $cluster := include "k9w.clusterName" . -}}
 {{- /*
@@ -18,12 +26,18 @@ rbac.editorSecrets (none by default) adds a read of Secrets for editors, through
 ClusterRole <cluster>-secrets-read: in each rbac.namespaces entry ("namespaces"), or
 everywhere ("all", allowed only because k9w itself hides its own Secrets, see
 k9w.editorSecrets).
+With rbac.accessBindings=true, each namespace in rbac.accessNamespaces (never the
+release namespace) also gets RoleBindings for k9w:ns:<ns>:viewer (<cluster>-view)
+and k9w:ns:<ns>:editor (<cluster>-view and <cluster>-edit). k9w:ns:<ns>:admin is
+not bound by the chart (apply it from Admin > Clusters, y, when needed).
 */ -}}
-{{- $editorSecrets := include "k9w.editorSecrets" . -}}
+{{- $editorSecrets := ternary (include "k9w.editorSecrets" .) "none" $createDefaults -}}
 {{- $secretsEditors := dict "n" 0 -}}
+{{- if $createDefaults -}}
 {{- range $group, $role := .Values.rbac.defaultBindings }}
 {{- if and (eq $role "edit") (or (has $group $.Values.auth.groups) (and (eq $group "k9w:admin") (has "k9w:super-admin" $.Values.auth.groups))) }}
 {{- $_ := set $secretsEditors "n" (add (get $secretsEditors "n") 1) }}
+{{- end }}
 {{- end }}
 {{- end }}
 ---
@@ -98,6 +112,7 @@ rules:
     resources: [secrets]
     verbs: [get, list, watch]
 {{- end }}
+{{- if $createDefaults }}
 {{- range $group, $role := .Values.rbac.defaultBindings }}
 {{- /* k9w:admin is the group k9w impersonates for the row of k9w:super-admin (the
 allowlist names k9w:super-admin, never k9w:admin). */}}
@@ -211,6 +226,66 @@ subjects:
     kind: Group
     name: {{ $group | quote }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and $accessBindings (not (empty $accessNS)) }}
+{{- /*
+rbac.accessBindings: per-namespace viewer and editor RoleBindings for each namespace
+in rbac.accessNamespaces (never the release namespace; k9w.checkAccessBindings refuses
+it). Editors get both <cluster>-view (read) and <cluster>-edit (write, without Secrets).
+k9w:ns:<ns>:admin is deliberately not bound here (built-in admin includes Secrets and
+RBAC in the namespace); apply its binding from Admin > Clusters (y) when needed.
+*/ -}}
+{{- range $ns := $accessNS }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-access-viewer
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ printf "k9w:ns:%s:viewer" $ns | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-access-editor-view
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ printf "k9w:ns:%s:editor" $ns | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-access-editor
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-edit
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ printf "k9w:ns:%s:editor" $ns | quote }}
 {{- end }}
 {{- end }}
 {{- end }}

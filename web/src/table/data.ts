@@ -26,6 +26,9 @@ export interface TableError {
   code: number;
   message: string;
   reason?: string;
+  group?: string;
+  namespace?: string;
+  role?: string;
 }
 
 const MAX_COL_CH = 48;
@@ -147,7 +150,14 @@ export class TableData {
         break;
       }
       case "err":
-        this.error = { code: f.code, message: f.message, ...(f.reason ? { reason: f.reason } : {}) };
+        this.error = {
+          code: f.code,
+          message: f.message,
+          ...(f.reason ? { reason: f.reason } : {}),
+          ...(f.group ? { group: f.group } : {}),
+          ...(f.namespace ? { namespace: f.namespace } : {}),
+          ...(f.role ? { role: f.role } : {}),
+        };
         this.loading = false;
         ch.order = true;
         break;

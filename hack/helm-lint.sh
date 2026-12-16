@@ -138,6 +138,27 @@ good editor-secrets-namespaces "${url[@]}" --set 'rbac.namespaces={a,b}' --set r
 good editor-secrets-namespaces-empty "${url[@]}" --set rbac.editorSecrets=namespaces
 good editor-secrets-all "${url[@]}" --set rbac.editorSecrets=all
 good editor-secrets-all-cluster-wide "${url[@]}" --set rbac.editorSecrets=all --set rbac.editorClusterWide=true
+# rbac.accessNamespaces -> K9W_ACCESS_NAMESPACES env + impersonate ClusterRole, and optional rbac.accessBindings RoleBindings.
+grep -A1 'name: K9W_ACCESS_NAMESPACES$' "$out/defaults.yaml" | grep -q 'value: ""' || { echo "FAIL  defaults: K9W_ACCESS_NAMESPACES missing or non-empty"; fail=1; }
+! grep -q 'access-viewer\|access-editor' "$out/defaults.yaml" || { echo "FAIL  defaults: accessBindings rendered while false"; fail=1; }
+good access-namespaces "${url[@]}" --set 'rbac.accessNamespaces={default,dms4,kafka-kraft}'
+f="$out/access-namespaces.yaml"
+grep -A1 'name: K9W_ACCESS_NAMESPACES$' "$f" | grep -q 'value: "default,dms4,kafka-kraft"' || { echo "FAIL  access-namespaces: K9W_ACCESS_NAMESPACES mismatch"; fail=1; }
+grep -q '"k9w:ns:dms4:viewer"' "$f" || { echo "FAIL  access-namespaces: impersonate group missing"; fail=1; }
+! grep -q 'access-viewer\|access-editor' "$f" || { echo "FAIL  access-namespaces: accessBindings rendered while false"; fail=1; }
+good access-bindings "${url[@]}" --set 'rbac.accessNamespaces={team-a,team-b}' --set rbac.accessBindings=true
+f="$out/access-bindings.yaml"
+for ns in team-a team-b; do
+  grep -q "name: \"k9w:ns:$ns:viewer\"" "$f" || { echo "FAIL  access-bindings: viewer RoleBinding missing in $ns"; fail=1; }
+  grep -q "name: \"k9w:ns:$ns:editor\"" "$f" || { echo "FAIL  access-bindings: editor RoleBinding missing in $ns"; fail=1; }
+done
+! grep -q 'k9w-access-admin' "$f" || { echo "FAIL  access-bindings: admin RoleBinding must not be rendered"; fail=1; }
+grep -q 'name: k9w-access-viewer$' "$f" && grep -q 'name: k9w-access-editor-view$' "$f" && grep -q 'name: k9w-access-editor$' "$f" || { echo "FAIL  access-bindings: expected RoleBinding names missing"; fail=1; }
+good access-bindings-no-defaults "${url[@]}" --set rbac.createDefaultBindings=false --set 'rbac.accessNamespaces={team-a}' --set rbac.accessBindings=true
+f="$out/access-bindings-no-defaults.yaml"
+grep -q 'name: k9w-k9w-view$' "$f" && grep -q 'name: k9w-k9w-edit$' "$f" && grep -q 'name: k9w-access-viewer$' "$f" || { echo "FAIL  access-bindings-no-defaults: view/edit ClusterRoles or RoleBinding missing"; fail=1; }
+bad access-bindings-release-ns "release namespace" "${url[@]}" --set 'rbac.accessNamespaces={k9w,team-a}' --set rbac.accessBindings=true
+bad access-bindings-dup "duplicate namespace" "${url[@]}" --set 'rbac.accessNamespaces={team-a,team-a}' --set rbac.accessBindings=true
 good persistence "${url[@]}" --set persistence.enabled=true --set persistence.size=5Gi --set persistence.storageClass=fast
 good persistence-existing "${url[@]}" --set persistence.enabled=true --set persistence.existingClaim=my-data
 good persistence-legacy-minimal "${url[@]}" --set persistence.enabled=true

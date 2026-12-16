@@ -6,7 +6,7 @@
 // - REST 503 with error.code "apiserver_unavailable" (never confused with state_unreadable / restore_in_progress)
 // - WebSocket per-subscription err/stale frames with the same codes/reasons
 
-import { ApiError, errorText, serverMessage } from "./api";
+import { ApiError, errorText, impersonationForbiddenOf, serverMessage, type ImpersonationForbidden } from "./api";
 
 export type ProblemKind = "timeout" | "unavailable" | "error";
 
@@ -18,10 +18,17 @@ export interface ViewProblemInfo {
   detail?: string;
   /** True when the server or view keeps retrying automatically in the background. */
   retrying?: boolean;
+  /** Structured details when Kubernetes refused impersonation of a k9w:ns:<ns>:<role> group. */
+  impersonation?: ImpersonationForbidden;
 }
 
 export const TIMEOUT_TITLE = "The API server did not answer in time.";
 export const UNAVAILABLE_TITLE = "The API server is unreachable.";
+
+/** Plain-language headline when Kubernetes refuses impersonating a namespace role group. */
+export function impersonationTitle(group: string): string {
+  return `k9w is not allowed to act as ${group} on this cluster.`;
+}
 
 /** Codes handled by main.tsx's state-pause banner, never by per-view API server problem panels. */
 const STATE_PAUSE_CODES = new Set(["restore_in_progress", "state_unreadable"]);
@@ -47,6 +54,15 @@ export function classifyApiError(e: unknown, opts: { prefix?: string; retrying?:
   if (e instanceof ApiError) {
     if (STATE_PAUSE_CODES.has(e.code)) {
       return { kind: "error", title: errorText(e) };
+    }
+    const imp = impersonationForbiddenOf(e);
+    if (imp) {
+      return {
+        kind: "error",
+        title: impersonationTitle(imp.group),
+        impersonation: imp,
+        retrying: false,
+      };
     }
     if (e.code === "apiserver_timeout" || e.code === "timeout" || e.status === 504) {
       const srv = serverMessage(e);
@@ -83,12 +99,21 @@ export function classifyApiError(e: unknown, opts: { prefix?: string; retrying?:
 
 /** Classifies a WebSocket per-subscription err or stale frame into a per-view problem description. */
 export function classifyWsError(
-  err: { code?: number; reason?: string; message?: string },
+  err: { code?: number; reason?: string; message?: string; group?: string; namespace?: string; role?: string },
   opts: { prefix?: string; retrying?: boolean } = {},
 ): ViewProblemInfo {
   const code = err.code ?? 0;
   const reason = err.reason ?? "";
   const rawMsg = (err.message ?? "").trim();
+
+  if (reason === "impersonation_not_allowed" && err.group && err.namespace && err.role) {
+    return {
+      kind: "error",
+      title: impersonationTitle(err.group),
+      impersonation: { group: err.group, namespace: err.namespace, role: err.role },
+      retrying: false,
+    };
+  }
 
   if (reason === "apiserver_timeout" || code === 504) {
     return {

@@ -453,9 +453,31 @@ func staleReasonBody(code int, reason, message string) []byte {
 
 // API server error reasons shared across stale and err frames (ADR 0028).
 const (
-	ReasonAPIServerTimeout     = "apiserver_timeout"
-	ReasonAPIServerUnavailable = "apiserver_unavailable"
+	ReasonAPIServerTimeout        = "apiserver_timeout"
+	ReasonAPIServerUnavailable    = "apiserver_unavailable"
+	ReasonImpersonationNotAllowed = "impersonation_not_allowed"
 )
+
+// errImpersonationBody is an err body (no id yet) for a 403 Forbidden caused by
+// Kubernetes refusing to impersonate a per-namespace access-table group.
+func errImpersonationBody(im kube.ImpersonationForbidden, message string) []byte {
+	b, _ := json.Marshal(struct {
+		T         string `json:"t"`
+		Code      int    `json:"code"`
+		Reason    string `json:"reason"`
+		Message   string `json:"message"`
+		Group     string `json:"group"`
+		Namespace string `json:"namespace"`
+		Role      string `json:"role"`
+	}{"err", http.StatusForbidden, ReasonImpersonationNotAllowed, message, im.Group, im.Namespace, im.Role})
+	return b
+}
+
+// errImpersonationFrame is a complete err frame for a namespace-group
+// impersonation refusal.
+func errImpersonationFrame(id string, im kube.ImpersonationForbidden, message string) []byte {
+	return withID(id, errImpersonationBody(im, message))
+}
 
 // errFrame is a complete err frame for id.
 func errFrame(id string, code int, message string) []byte {

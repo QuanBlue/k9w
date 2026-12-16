@@ -215,6 +215,9 @@ func streamErrFrame(id string, err error) []byte {
 		if se.Code == http.StatusServiceUnavailable {
 			return errReasonFrame(id, http.StatusServiceUnavailable, ReasonAPIServerUnavailable, se.Message)
 		}
+		if im, ok := kube.AsImpersonationForbidden(err); ok {
+			return errImpersonationFrame(id, im, se.Message)
+		}
 		return errFrame(id, se.Code, se.Message)
 	}
 	if kube.IsIdentityError(err) {

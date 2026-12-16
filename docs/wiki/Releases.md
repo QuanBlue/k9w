@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,13 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.14.0 (2026-12-16)
+
+- Telegram linking in one tap: **Add to Telegram group** picks the group, adds the bot as admin and links it; Admin > Clusters > Edit > Alerts lists the groups each bot sees with a **Use** button and a status checklist (token, in group, admin, chat seen, last message).
+- A group that became a supergroup is no longer a silent "Chat not linked": with a Helm `chatId`, k9w shows the new chat ID and a ready `helm upgrade` line, and says so in the group.
+- Helm defaults are read-only in the console until you press `<Override in console>` (`o`), with a warning that `helm upgrade` stops applying until Reset; covers Metrics source, Debug, Right-sizing, the Alerts switch, Admin > Server / Security rows and Admin > AI.
+- The browser tab reads `k9w · <label>` for a labelled cluster; the `Delete` key works wherever `ctrl-d` deletes; proxy 502/503/504 errors say the k9w server was not reachable.
 
 ## v0.13.0 (2026-12-16)
 

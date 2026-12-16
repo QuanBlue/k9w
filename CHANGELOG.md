@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-16
+
 ### Added
 
 - **Telegram: Add to Telegram group (one-tap linking):** after **Link code** in **Admin > Clusters > Edit > Alerts**, a Telegram channel offers **Add to Telegram group ↗** (`https://t.me/<bot>?startgroup=<code>&admin=delete_messages`). Telegram lets you pick a group and adds the bot as a group admin (so privacy mode no longer hides `/ask @<bot> …`; *Delete messages* is the one right k9w uses, to remove a sign-in code posted in the group), and the bot links the group from the `/start@<bot> <code>` it receives there, exactly like `/link <code>` (same code, expiry, tries, audit with `via=startgroup`, and reply). `/link <code>` stays as the fallback. Hidden when the chat ID comes from Helm.
@@ -20,9 +22,10 @@ change flags, chart values or the API.
 - **Telegram privacy hint says why:** the hint in a multi-bot group explains why Telegram sent the message to this bot (it was the last bot to speak there, or the message replies to it) instead of to the bot named.
 - **Clearer proxy errors in the web console:** a 502, 503 or 504 without k9w's JSON error body now reads "k9w server not reachable through the proxy (HTTP 502)" instead of a bare "HTTP 502".
 - **Docs and chart:** the Chat alerts setup page covers Add to Telegram group, Groups this bot sees, and group migrations; the `chatId` comment in `values.yaml` recommends console linking because a Helm `chatId` does not follow a group migration.
-### Changed
 
 - **Explicit `<Override in console>` for Helm defaults:** a value the console may override but that currently comes from Helm (badge `Helm`; outside a cluster `file`, `flag` or `env`) is now read-only until you press `<Override in console>` (key `o`) next to its badge. The fields keep showing the value (text stays selectable); the button unlocks them and shows a warning that, after Save, future `helm upgrade` changes to the named Helm key no longer apply until **Reset to Helm** (outside a cluster **Reset to file** or removing the web value). Discard (`d`), the warning's `<Cancel>` or closing without saving locks them again; a saved override keeps the `override` badge and Reset button and edits as before. Covers **Admin > Clusters > Edit** (**Metrics source**, **Debug**, **General > Right-sizing**, the primary cluster's **Alerts** switch), every **Admin > Server / Security** row from Helm, and **Admin > AI** (the `feature-ai` switch, and the whole configuration while it is `ai.config` without console overrides; saving still stores only the changed fields). Locked `🔒 Helm` values are unchanged. The Alerts switch now shows `default` (not `Helm`) when the deployment leaves alerts off, like Right-sizing.
+- **Browser tab title:** the tab reads `k9w · <label>` when the selected cluster has a label, so a production tab is told apart from the lab.
+- **Delete key deletes too:** wherever `ctrl-d` deletes (resources, bookmarks, users, clusters, Admin > AI rows), the `Delete` key opens the same confirmation, because a browser or an extension can take `ctrl-d` before the page sees it.
 
 ## [0.13.0] - 2026-12-16
 
@@ -1887,7 +1890,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/QuanBlue/k9w/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/QuanBlue/k9w/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/QuanBlue/k9w/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/QuanBlue/k9w/compare/v0.10.1...v0.11.0

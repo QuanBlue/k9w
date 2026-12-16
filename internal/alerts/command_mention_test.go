@@ -310,7 +310,7 @@ func TestSendHelpIncludesBotNameAndPrivacyTip(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 help message, got %d", len(msgs))
 	}
-	if !strings.Contains(msgs[0].Text, "/ask@k9w_test_bot ") || !strings.Contains(msgs[0].Text, "group admin") {
+	if !strings.Contains(msgs[0].Text, "/ask@k9w_test_bot ") || !strings.Contains(msgs[0].Text, "no space to reach") {
 		t.Fatalf("help with privacy on: %q", msgs[0].Text)
 	}
 
@@ -323,7 +323,7 @@ func TestSendHelpIncludesBotNameAndPrivacyTip(t *testing.T) {
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 help messages, got %d", len(msgs))
 	}
-	if !strings.Contains(msgs[1].Text, "/ask@k9w_test_bot ") || strings.Contains(msgs[1].Text, "group admin") {
+	if !strings.Contains(msgs[1].Text, "/ask@k9w_test_bot ") || strings.Contains(msgs[1].Text, "no space to reach") {
 		t.Fatalf("help with privacy off: %q", msgs[1].Text)
 	}
 }

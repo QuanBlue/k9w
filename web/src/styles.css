@@ -990,6 +990,14 @@ body.splitting .admin-main {
 .prompt:focus-within {
   box-shadow: 0 0 0 1px var(--focus);
 }
+.prompt-hint {
+  flex: none;
+  margin-left: 12px;
+  color: var(--dim);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
 
 /* ---- Frame ---- */
 /* The title sits in the top border; the padding keeps content off the border. */
@@ -1944,8 +1952,52 @@ p.confirm-warn .btn,
 .theme-item {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 16px;
   white-space: pre;
+}
+.theme-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.theme-auto-tag {
+  color: var(--dim);
+  font-size: var(--font-sm);
+}
+.theme-item.sel .theme-auto-tag {
+  color: inherit;
+  opacity: 0.85;
+}
+.theme-auto-btn {
+  opacity: 0;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: var(--font-sm);
+  line-height: 1;
+  padding: 1px 5px;
+  cursor: pointer;
+}
+.theme-item:hover .theme-auto-btn,
+.theme-item.sel .theme-auto-btn,
+.theme-auto-btn:focus-visible {
+  opacity: 1;
+}
+.theme-item.sel .theme-auto-btn {
+  color: inherit;
+  border-color: color-mix(in srgb, var(--cursor-fg) 45%, transparent);
+}
+.theme-auto-btn:hover {
+  border-color: var(--focus);
+  color: var(--text);
+}
+.theme-note {
+  padding: 4px 10px 0;
+  color: var(--ok);
+  font-size: var(--font-sm);
 }
 .swatches {
   display: flex;

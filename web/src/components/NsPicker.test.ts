@@ -107,7 +107,13 @@ describe("NsPicker", () => {
     expect(typed.stopPropagation).toHaveBeenCalledTimes(1);
     expect(typed.preventDefault).not.toHaveBeenCalled();
 
-    // Filter input narrows rows; Enter while typing picks first match
+    // Filter input narrows rows; ArrowDown + Enter while typing picks the arrow-highlighted match (not row 0)
+    input.props.onInput({ currentTarget: { value: "e" } }); // matches default, kube-system
+    fireKey("ArrowDown", { target: input });
+    fireKey("Enter", { target: input });
+    expect(onPick).toHaveBeenLastCalledWith("kube-system");
+
+    // Filter input narrows rows; Enter while typing without arrow picks first match
     input.props.onInput({ currentTarget: { value: "prod" } });
     fireKey("Enter", { target: input });
     expect(onPick).toHaveBeenLastCalledWith("prod");

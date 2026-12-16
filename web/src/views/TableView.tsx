@@ -27,7 +27,7 @@ import { parseSort, sortParam } from "../table/sort";
 import { Banner, Frame } from "../components/Frame";
 import { lazyDialog } from "../components/Lazy";
 import { StaleBanner, ViewProblem, ViewWaiting } from "../components/ViewStatus";
-import { emptyText, whereOf } from "../table/empty";
+import { emptyText, whereOf, type EmptyText } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
 import type { RowState } from "../table/status";
 import { VirtualTable } from "../table/VirtualTable";
@@ -194,6 +194,8 @@ export function TableFrame(props: {
   onRetry?: () => void;
   /** True when the "r" key triggers Retry in this view. */
   retryKey?: boolean;
+  /** Override for the empty-table message when total === 0 and no filter is active. */
+  empty?: EmptyText;
 }): JSX.Element {
   const m = props.m;
   const env = useEnv();
@@ -209,7 +211,10 @@ export function TableFrame(props: {
   // The shell keeps the previous screen and shows its spinner while this one waits for its rows.
   trackViewLoading(isWaiting);
   const wait = useSlowWait(isWaiting);
-  const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced), missingNs: props.namespaced ? env.missingNs?.() : undefined });
+  const empty = () =>
+    props.empty && m.total() === 0 && !m.filter()
+      ? props.empty
+      : emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced), missingNs: props.namespaced ? env.missingNs?.() : undefined });
   // Rows that stopped updating say so, with their age.
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {

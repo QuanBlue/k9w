@@ -1411,6 +1411,7 @@ export function App(props: AppProps): JSX.Element {
               canFilter={!!view()?.filter}
               onPress={press}
               onHelp={() => setHelpOpen((x) => !x)}
+              onBookmarks={() => runCommand("bm")}
               onTheme={() => setThemeOpen(true)}
               onGuide={() => setGuideOpen(true)}
               onAbout={() => setAboutOpen(true)}
@@ -1575,12 +1576,13 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onHelp: () => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onProfile: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onHelp: () => void; onBookmarks: () => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onProfile: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
   // A function: the Assistant button goes away when the server says this account may not use it.
   const items = (): { label: string; title: string; run: () => void; on?: () => boolean }[] => [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
     { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
     { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
+    { label: "★ Bookmarks", title: "Saved views and filters (:bm; shift-b bookmarks a list)", run: () => props.onBookmarks() },
     { label: "? Help", title: "All keys of this view (?)", run: () => props.onHelp() },
     { label: "Guide", title: "User guide: how to use k9w (:guide)", run: () => props.onGuide() },
     { label: "About", title: "About k9w: version, license, repository (:about)", run: () => props.onAbout() },

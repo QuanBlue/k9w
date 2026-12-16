@@ -20,9 +20,9 @@ vi.mock("../test/renderer", async (orig) => {
       n.setSelectionRange = vi.fn();
       return n;
     },
-    setProp: (n: BaseNode, k: string, v: unknown) => {
-      mod.setProp(n, k, v);
+    setProp: (n: BaseNode, k: string, v: unknown, prev?: unknown) => {
       if (k === "value") (n as InputNode).value = String(v ?? "");
+      return mod.setProp(n, k, v, prev);
     },
   };
 });
@@ -67,8 +67,10 @@ describe("Prompt", () => {
 
     const input = findAll(root, "input")[0] as InputNode;
     expect(input.props["aria-label"]).toBe("Command");
+    expect(input.props["aria-describedby"]).toBe("prompt-suggest");
     expect(input.setSelectionRange).toHaveBeenCalledWith(2, 2);
     expect(textOf(root)).toContain("suggestion pods, Tab to accept");
+    expect(textOf(root)).toContain("Tab accept · ↑/↓ 1/2");
 
     // Cycle suggestions with ArrowDown / ArrowUp
     input.selectionStart = 2;
@@ -76,6 +78,7 @@ describe("Prompt", () => {
     input.props.onKeyDown(eDown);
     expect(eDown.preventDefault).toHaveBeenCalled();
     expect(textOf(root)).toContain("suggestion podtemplates");
+    expect(textOf(root)).toContain("Tab accept · ↑/↓ 2/2");
 
     const eUp = { key: "ArrowUp", preventDefault: vi.fn(), currentTarget: input };
     input.props.onKeyDown(eUp);
@@ -88,10 +91,11 @@ describe("Prompt", () => {
     expect(input.value).toBe("pods");
     expect(onInput).toHaveBeenCalledWith("pods");
 
-    // Type text with non-matching suggestion -> empty ghost; Tab still preventsDefault
+    // Type text with non-matching suggestion -> empty ghost, no dangling aria-describedby; Tab still preventsDefault
     input.value = "nomatch";
     input.props.onInput({ currentTarget: input });
     expect(textOf(root)).not.toContain("Tab to accept");
+    expect(input.props["aria-describedby"]).toBeUndefined();
     const eTab = { key: "Tab", preventDefault: vi.fn(), currentTarget: input };
     input.props.onKeyDown(eTab);
     expect(eTab.preventDefault).toHaveBeenCalled();
@@ -135,7 +139,23 @@ describe("Prompt", () => {
     );
     const input = findAll(root, "input")[0] as InputNode;
     expect(input.props["aria-label"]).toBe("Filter");
+    expect(input.props["aria-describedby"]).toBeUndefined();
     expect(textOf(root)).toContain("/");
     dispose();
+
+    // Empty command prompt shows idle completion hint
+    const cmdRoot = createNode("root");
+    const disposeCmd = render(
+      () =>
+        createComponent(Prompt as any, {
+          kind: ":",
+          initial: "",
+          onSubmit: () => {},
+          onCancel: () => {},
+        }) as any,
+      cmdRoot,
+    );
+    expect(textOf(cmdRoot)).toContain("Tab completes");
+    disposeCmd();
   });
 });

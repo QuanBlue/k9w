@@ -59,10 +59,8 @@ export function ClusterPicker(props: {
     else if (e.key === "ArrowUp" || (!typing && e.key === "k")) move((i) => i - 1);
     else if (e.key === "Home" || (!typing && e.key === "g")) move(() => 0);
     else if (e.key === "End" || (!typing && e.key === "G")) move((_, n) => n - 1);
-    else if (e.key === "Enter") {
-      if (typing) list.focus({ preventScroll: true });
-      else pick(cur());
-    } else if (e.key === "Escape" || (!typing && e.key === "q")) escape();
+    else if (e.key === "Enter") pick(cur());
+    else if (e.key === "Escape" || (!typing && e.key === "q")) escape();
     else if (e.key === "/" && !typing) filterInput.focus();
     else handled = false;
     if (!handled) return;

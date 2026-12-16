@@ -21,6 +21,7 @@ export function Prompt(props: PromptProps): JSX.Element {
   const [value, setValue] = createSignal(props.initial);
   const [pick, setPick] = createSignal(0);
   onMount(() => {
+    input.value = props.initial;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   });
@@ -33,6 +34,14 @@ export function Prompt(props: PromptProps): JSX.Element {
   });
   const ghost = () => suggestion().slice(value().length);
   const label = () => props.label ?? (props.kind === ":" ? "Command" : "Filter");
+  const hint = () => {
+    if (ghost()) {
+      const n = cands().length;
+      return n > 1 ? `Tab accept · ↑/↓ ${(pick() % n) + 1}/${n}` : "Tab accept";
+    }
+    if (props.kind === ":" && !value().trim()) return "pods, deploy, ctx, ns, bm, overview · Tab completes";
+    return "";
+  };
 
   function set(v: string) {
     input.value = v;
@@ -56,8 +65,7 @@ export function Prompt(props: PromptProps): JSX.Element {
         <input
           ref={input}
           aria-label={label()}
-          aria-describedby="prompt-suggest"
-          value={props.initial}
+          aria-describedby={ghost() ? "prompt-suggest" : undefined}
           spellcheck={false}
           autocomplete="off"
           autocapitalize="off"
@@ -91,6 +99,11 @@ export function Prompt(props: PromptProps): JSX.Element {
           }}
         />
       </div>
+      <Show when={hint()}>
+        <span class="prompt-hint" aria-hidden="true">
+          {hint()}
+        </span>
+      </Show>
       <Show when={ghost()}>
         <span id="prompt-suggest" class="sr-only">
           suggestion {suggestion()}, Tab to accept

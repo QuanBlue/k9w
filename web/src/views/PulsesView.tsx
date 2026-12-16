@@ -6,6 +6,7 @@
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { withRetryCtx, type Binding } from "../keys";
+import { restrictedNamespaces } from "../access";
 import { getNamespaces, getPulsesHistory, type PulsesHistory } from "../api";
 import { classifyWsError } from "../apiProblem";
 import { Frame } from "../components/Frame";
@@ -85,6 +86,11 @@ export function PulsesView(props: { route: Route }): JSX.Element {
   function openPicker() {
     setNames(undefined);
     setPicking(true);
+    const lim = restrictedNamespaces(env.me?.access);
+    if (lim) {
+      setNames(lim);
+      return;
+    }
     nsCtrl?.abort();
     const c = new AbortController();
     nsCtrl = c;
@@ -284,7 +290,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
   };
 
   return (
-    <Frame title={{ name: "Pulses", scope: scopeOf(ns), count: range() }}>
+    <Frame title={{ name: "Pulses", scope: scopeOf(ns), namespaced: true, count: range() }}>
       <div class="pulses-bar">
         <div class="pulses-ranges" role="group" aria-label="Time range">
           <span class="pulses-range-lbl">range (t):</span>
@@ -335,7 +341,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
         </For>
       </div>
       <Show when={picking()}>
-        <NsPicker names={names()} favs={favourites()} all={namespaceLimit() === null} current={nsValue} onPick={pickNs} onClose={closePicker} />
+        <NsPicker names={names()} favs={favourites()} all={namespaceLimit() === null && restrictedNamespaces(env.me?.access) === null} current={nsValue} onPick={pickNs} onClose={closePicker} />
       </Show>
     </Frame>
   );

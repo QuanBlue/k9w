@@ -93,6 +93,9 @@ describe("CanIView", () => {
     expect(h.getCanIRules).toHaveBeenCalledWith("default", undefined, { signal: expect.any(AbortSignal) });
     expect(h.focusGrid).toHaveBeenCalled();
     expect(h.frameProps.scope).toBe("default");
+    expect(h.frameProps.namespaced).toBe(true);
+    expect(t.view().numHints?.some((hint) => hint.key === "0" && hint.label === "all")).toBe(false);
+    expect(t.view().numHints?.some((hint) => hint.label === "default" && hint.active)).toBe(true);
     expect(textOf(t.root)).toContain("Rights of alice in namespace default, cluster-wide grants included.");
     expect(textOf(t.root)).toContain("Check one action with :can-i <verb> <resource>.");
     expect(textOf(t.root)).not.toContain("read-only");
@@ -120,6 +123,7 @@ describe("CanIView", () => {
     t.setRoute({ ns: "prod", resource: "cani", name: "sa:bot" });
     await flush();
     expect(h.frameProps.scope).toBe("sa:bot@prod");
+    expect(h.frameProps.namespaced).toBe(false);
     expect(textOf(t.root)).toContain("This server is read-only");
     expect(textOf(t.root)).toContain("The cluster could not list every rule.");
 

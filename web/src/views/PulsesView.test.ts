@@ -47,7 +47,7 @@ const fullReg = {
   }),
 };
 
-function setup(opts: { ns?: string; cluster?: string; reg?: { byGroupResource: (group: string, resource: string) => unknown }; recalled?: { ns: string; name: string } } = {}) {
+function setup(opts: { ns?: string; cluster?: string; access?: any; reg?: { byGroupResource: (group: string, resource: string) => unknown }; recalled?: { ns: string; name: string } } = {}) {
   let view: ViewHandle | null = null;
   const flash = vi.fn();
   const back = vi.fn();
@@ -55,6 +55,7 @@ function setup(opts: { ns?: string; cluster?: string; reg?: { byGroupResource: (
   const rememberCursor = vi.fn();
   const recallCursor = vi.fn(() => opts.recalled);
   const env = {
+    me: { access: opts.access },
     reg: opts.reg ?? fullReg,
     router: { navigate, cluster: () => opts.cluster ?? "c1" },
     ws: {
@@ -385,5 +386,19 @@ describe("PulsesView", () => {
     cpuEl.props.onDblClick();
     expect(tClusterNs.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes" }, { child: true });
     tClusterNs.dispose();
+  });
+
+  it("uses restrictedNamespaces without fetching /api/namespaces and exposes namespaced frame title", () => {
+    const t = setup({
+      ns: "team-a",
+      cluster: "c-restricted",
+      access: { role: "viewer", namespaces: ["team-a", "team-b"] },
+    });
+    expect(textOf(t.root)).toContain('"namespaced":true');
+    t.view().act({ action: "pulseNs" } as Binding, {} as KeyboardEvent);
+    expect(h.getNamespaces).not.toHaveBeenCalled();
+    expect(h.pickerProps?.names).toEqual(["team-a", "team-b"]);
+    expect(h.pickerProps?.all).toBe(false);
+    t.dispose();
   });
 });

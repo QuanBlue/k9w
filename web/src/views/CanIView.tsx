@@ -70,10 +70,16 @@ export default function CanIView(props: { route: Route }): JSX.Element {
   }
 
   createEffect(() => {
+    const cur = props.route.ns;
+    const numHints = favourites()
+      .map((ns, i) => ({ ns, i }))
+      .filter((x) => x.ns !== "")
+      .map(({ ns, i }) => ({ key: String(i), label: ns, num: true, press: String(i), active: ns === cur }));
     env.setView({
       ctxs: withRetryCtx(["global", "nav", "table", "nsKeys"], !!problem()),
       helpTitle: "Can I",
       act,
+      numHints,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
       hidden: ["select"],
     });
@@ -95,6 +101,7 @@ export default function CanIView(props: { route: Route }): JSX.Element {
       m={m}
       title="CanI"
       scope={props.route.name ? `${props.route.name}@${props.route.ns}` : props.route.ns}
+      namespaced={!props.route.name}
       label="Your rights"
       error={problem()?.title ?? null}
       problem={problem()}

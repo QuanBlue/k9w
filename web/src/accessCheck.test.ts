@@ -171,7 +171,8 @@ describe("AccessTab live namespace access check", () => {
       const noBindWarn = findAll(root, "div").find((n) => "data-ac-no-binding" in n.props)!;
       expect(textOf(noBindWarn)).toContain("No RoleBinding");
       expect(textOf(noBindWarn)).toContain("nobind-ns (viewer)");
-      expect(textOf(noBindWarn)).toContain("Set rbac.accessBindings: true in Helm, or apply the RoleBindings (y on the cluster row)");
+      expect(textOf(noBindWarn)).toContain("Set rbac.accessBindings: true in Helm, or apply the RoleBindings from the RBAC YAML section below.");
+      expect(textOf(noBindWarn)).toContain("Open RBAC YAML");
 
       // unknown banner with message.
       const unknownNote = findAll(root, "div").find((n) => "data-ac-check-unknown" in n.props)!;
@@ -280,16 +281,16 @@ describe("AccessTab live namespace access check", () => {
       await flush();
       // Helm snippet callout must NOT appear on remote cluster.
       expect(findAll(root, "div").filter((n) => "data-ac-missing-ns" in n.props)).toHaveLength(0);
-      // Remote impersonation-denied warning appears with y instruction and no Helm snippet.
+      // Remote impersonation-denied warning appears with RBAC YAML button and no Helm snippet.
       const remoteImp = findAll(root, "div").find((n) => "data-ac-remote-imp" in n.props)!;
       expect(textOf(remoteImp)).toContain("app-b (editor)");
-      expect(textOf(remoteImp)).toContain("y on the cluster row");
+      expect(textOf(remoteImp)).toContain("from the RBAC YAML section below");
       expect(textOf(remoteImp)).not.toContain("helm upgrade");
 
-      // no_binding warning directs to y without Helm rbac.accessBindings.
+      // no_binding warning directs to RBAC YAML below without Helm rbac.accessBindings.
       const noBind = findAll(root, "div").find((n) => "data-ac-no-binding" in n.props)!;
       expect(textOf(noBind)).toContain("app-c (editor)");
-      expect(textOf(noBind)).toContain("y on the cluster row");
+      expect(textOf(noBind)).toContain("from the RBAC YAML section below");
       expect(textOf(noBind)).not.toContain("rbac.accessBindings");
 
       // Status marks appear on chips.

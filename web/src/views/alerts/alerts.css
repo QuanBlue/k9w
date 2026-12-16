@@ -9,8 +9,12 @@
 }
 
 .al-badge-off {
-  color: var(--error);
-  border-color: color-mix(in srgb, var(--error) 55%, transparent);
+  color: var(--off);
+  border-color: color-mix(in srgb, var(--off) 55%, transparent);
+}
+
+.al-row-inactive {
+  opacity: 0.65;
 }
 
 .al-ov-summary {
@@ -161,9 +165,13 @@
   margin: 2px 0;
 }
 
-.al-code code {
-  color: var(--yaml-val);
-  font-size: 1.15em;
+.al-code code,
+.al-code-box code {
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--sep);
+  padding: 1px 0.6ch;
+  font-size: 1.05em;
   user-select: all;
 }
 

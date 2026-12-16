@@ -184,7 +184,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
     <>
       <TableFrame
         m={m}
-        title="History"
+        title="Helm history"
         scope={`${ns()}/${name()}`}
         label={`History of ${name()}`}
         error={problem()?.title ?? null}

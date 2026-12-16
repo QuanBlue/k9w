@@ -11,11 +11,24 @@ import { Check } from "../Check";
 import { ClusterMark } from "../ClusterMark";
 import { InfoTip } from "../InfoTip";
 import { Select } from "../Select";
+import { SourceBadge } from "../SourceBadge";
 import type { ClusterEditStore } from "./store";
 import { AUTH_MODES, KEEP } from "./types";
 
 const fromSource = (s?: SettingInfo) =>
-  s ? `from ${s.source === "default" ? "the default" : s.source === "env" ? "the environment" : s.source === "flag" ? "a flag" : "this page"}` : "";
+  s
+    ? `from ${
+        s.source === "default"
+          ? "the default"
+          : s.source === "helm"
+            ? "Helm values"
+            : s.source === "env"
+              ? "the environment"
+              : s.source === "flag"
+                ? "a flag"
+                : "this page"
+      }`
+    : "";
 
 function PrimaryConnection(props: { store: ClusterEditStore }): JSX.Element {
   return (
@@ -637,46 +650,83 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
         <div class="cl-hint">Loading right-sizing settings…</div>
       </Show>
       <Show when={props.store.sizingLoaded() && props.store.sizingSw()}>
-        {(sw) => (
-          <>
-            <p>
-              Right-sizing for <b>{props.store.cluster().id}</b> is currently <b classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}>{sw().enabled ? "on" : "off"}</b> (
-              {sw().enabledSource === "web" ? "set here" : "default of the deployment"}; chart default is {sw().deploymentEnabled ? "on" : "off"}).
-            </p>
-            <Show when={sw().helmWarning}>
-              <div class="cl-warn" role="note" data-rightsizing-helm-warn>
-                {sw().helmWarning}
+        {(sw) => {
+          const inCluster = () => props.store.inCluster();
+          const badgeState = () => (sw().enabledSource === "web" ? "override" : sw().deploymentEnabled ? "helm" : "default");
+          const reverting = () => sw().enabledSource === "web" && props.store.sizingDirty() && props.store.sizingEnabled() === sw().deploymentEnabled;
+          return (
+            <>
+              <p class="ce-sizing-status">
+                Right-sizing for <b>{props.store.cluster().id}</b> is currently{" "}
+                <b classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}>{sw().enabled ? "on" : "off"}</b>{" "}
+                <SourceBadge
+                  state={badgeState()}
+                  inCluster={inCluster()}
+                  localKind="flag"
+                  helmKey="rightsizing.enabled"
+                  secretName={inCluster() ? "k9w-clusters" : undefined}
+                  baselineValue={sw().enabledSource === "web" ? (sw().deploymentEnabled ? "on" : "off") : undefined}
+                  showBaseline
+                />
+                <Show when={reverting()}>
+                  {" "}
+                  <span class="set-pending-chip">{inCluster() ? "will revert to Helm on Save" : "will revert to default on Save"}</span>
+                </Show>
+              </p>
+              <div class="info-tip-check">
+                <Check
+                  id="rs-enabled"
+                  class="check"
+                  disabled={sw().writable === false}
+                  aria-describedby="rs-enabled-help"
+                  checked={props.store.sizingEnabled()}
+                  onChange={(checked) => props.store.onSizingChange(checked)}
+                >
+                  <span class="acct-group">Enable right-sizing for this cluster</span>
+                </Check>
+                <InfoTip
+                  id="rs-enabled-help"
+                  for="rs-enabled"
+                  label="Info for right-sizing"
+                  text={
+                    props.store.sizingEnabled()
+                      ? "On: k9w serves :rightsizing for this cluster using its configured Metrics source (or metrics-server on the primary cluster). Applies without a restart."
+                      : "Off: k9w stops sampling and hides :rightsizing and its assistant tool on this cluster. Applies without a restart."
+                  }
+                />
+                <Show when={sw().enabledSource === "web" && sw().writable !== false && props.store.sizingEnabled() !== sw().deploymentEnabled}>
+                  <button
+                    type="button"
+                    class="btn"
+                    onClick={() => props.store.onSizingChange(sw().deploymentEnabled)}
+                  >
+                    {inCluster() ? "<Reset to Helm>" : "<Reset to default>"}
+                  </button>
+                </Show>
               </div>
-            </Show>
-            <div class="info-tip-check">
-              <Check
-                id="rs-enabled"
-                class="check"
-                disabled={sw().writable === false}
-                aria-describedby="rs-enabled-help"
-                checked={props.store.sizingEnabled()}
-                onChange={(checked) => props.store.onSizingChange(checked)}
-              >
-                <span class="acct-group">Enable right-sizing for this cluster</span>
-              </Check>
-              <InfoTip
-                id="rs-enabled-help"
-                for="rs-enabled"
-                label="Info for right-sizing"
-                text={
-                  props.store.sizingEnabled()
-                    ? "On: k9w serves :rightsizing for this cluster using its configured Metrics source (or metrics-server on the primary cluster). Applies without a restart."
-                    : "Off: k9w stops sampling and hides :rightsizing and its assistant tool on this cluster. Applies without a restart."
+              <Show
+                when={inCluster() && !sw().deploymentEnabled && props.store.sizingEnabled()}
+                fallback={
+                  <Show when={sw().helmWarning}>
+                    <div class="cl-warn" role="note" data-rightsizing-helm-warn>
+                      {sw().helmWarning}
+                    </div>
+                  </Show>
                 }
-              />
-            </div>
-            <Show when={sw().writable === false}>
-              <div class="cl-hint" role="note">
-                The clusters store is read-only; right-sizing cannot be switched here.
-              </div>
-            </Show>
-          </>
-        )}
+              >
+                <div class="cl-warn" role="note" data-helm-rbac-warn="rightsizing">
+                  ⚠ Helm was installed with <code>rightsizing.enabled=false</code>, so the chart omitted the metrics-server ClusterRole. Configure a Prometheus Metrics source or run{" "}
+                  <code>helm upgrade --set rightsizing.enabled=true</code>.
+                </div>
+              </Show>
+              <Show when={sw().writable === false}>
+                <div class="cl-hint" role="note">
+                  The clusters store is read-only; right-sizing cannot be switched here.
+                </div>
+              </Show>
+            </>
+          );
+        }}
       </Show>
       <Show when={props.store.sizingErr()}>
         <div class="cl-err" role="alert">

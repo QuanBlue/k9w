@@ -596,8 +596,18 @@ func TestConversationMemoryMenuAndNewChat(t *testing.T) {
 	eMenu.tg.mu.Lock()
 	cmds := eMenu.tg.commands
 	eMenu.tg.mu.Unlock()
-	if len(cmds) == 0 || len(cmds[0]) != len(botCommands) || cmds[0][0].Command != "ask" || cmds[0][1].Command != "new" || cmds[0][2].Command != "secret" {
+	if len(cmds) != 2 || len(cmds[0]) != len(groupBotCommands) || len(cmds[1]) != len(privateBotCommands) {
 		t.Fatalf("setMyCommands: %+v", cmds)
+	}
+	for _, c := range cmds[0] {
+		if c.Command == "pair" || c.Command == "lock" || c.Command == "unpair" || c.Command == "secret" {
+			t.Fatalf("group command menu must not include private command %q: %+v", c.Command, cmds[0])
+		}
+	}
+	for _, c := range cmds[1] {
+		if c.Command == "link" {
+			t.Fatalf("private command menu must not include group command %q: %+v", c.Command, cmds[1])
+		}
 	}
 
 	eFail := newEnv(t, nil)

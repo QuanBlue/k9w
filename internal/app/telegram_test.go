@@ -1009,3 +1009,109 @@ func jsonNum(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestAdminUnpairPerChannelPreservesOtherChannel(t *testing.T) {
+	ctx := t.Context()
+	e := newEnv(t, "--feature-secret-reveal")
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("alice", "k9w:viewer")
+	root := e.client()
+	root.enroll("root")
+	alice := e.client()
+	alice.enroll("alice")
+	acct, err := e.app.Auth.Account(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bMem := store.NewMemoryBackend()
+	al, err := alerts.New(alerts.Options{
+		Backend:  bMem,
+		TokenKey: bytes.Repeat([]byte{0x33}, store.KeySize),
+		Auth:     alertsAuth{svc: e.app.Auth},
+		Now:      e.clock.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.app.tgAPI.alerts = al
+
+	// Configure both Telegram and Mattermost channels so StartPairing permits
+	// pairing alice on each channel independently.
+	if err := al.SetChannels(ctx, clusters.DefaultID, alerts.ChannelsInput{Channels: []alerts.ChannelInput{
+		{
+			ID:      alerts.ChannelTelegram,
+			Type:    alerts.ChannelTelegram,
+			Enabled: true,
+			Token:   "123456:AAAAAAAAAA_test_token",
+		},
+		{
+			ID:        alerts.ChannelMattermost,
+			Type:      alerts.ChannelMattermost,
+			Enabled:   true,
+			APIURL:    "http://127.0.0.1:8065",
+			ChannelID: "abcdefghijklmnopqrstuvwxyz",
+			Token:     "mm-bot-token",
+		},
+	}}, "root"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pair alice on BOTH Telegram and Mattermost.
+	codeTG, _, err := al.StartPairing(ctx, "alice", acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := al.ClaimPairCode(ctx, codeTG, 700, "alice_tg", "Alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := al.ConfirmPairing(ctx, "alice", acct.ID, 700); err != nil {
+		t.Fatal(err)
+	}
+	codeMM, _, err := al.StartPairing(ctx, "alice", acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := al.ClaimMMPairCode(ctx, codeMM, "mm-u-alice", "alice_mm", "bot-hash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := al.ConfirmMMPairing(ctx, "alice", acct.ID, "mm-u-alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step up root once and unpair Telegram via HTTP DELETE /api/admin/users/alice/telegram: Mattermost MUST remain paired.
+	e.clock.Advance(35 * time.Second)
+	expect(t, root.post("/api/auth/stepup", `{"code":"`+e.code(root.totp)+`"}`), http.StatusOK, "")
+	expect(t, root.me(), http.StatusOK, "")
+	expect(t, root.do(http.MethodDelete, "/api/admin/users/alice/telegram", ""), http.StatusNoContent, "")
+	listAfterTG, err := al.ListPairings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pAfterTG, ok := listAfterTG["alice"]
+	if !ok || pAfterTG.TGUserID != 0 || pAfterTG.MMUserID != "mm-u-alice" {
+		t.Fatalf("after Telegram unpair: %+v (ok=%v), want TG cleared and MM preserved", pAfterTG, ok)
+	}
+
+	// Re-pair Telegram, then unpair Mattermost via HTTP DELETE /api/admin/users/alice/mattermost: Telegram MUST remain paired.
+	codeTG2, _, err := al.StartPairing(ctx, "alice", acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := al.ClaimPairCode(ctx, codeTG2, 701, "alice_tg2", "Alice2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := al.ConfirmPairing(ctx, "alice", acct.ID, 701); err != nil {
+		t.Fatal(err)
+	}
+
+	expect(t, root.do(http.MethodDelete, "/api/admin/users/alice/mattermost", ""), http.StatusNoContent, "")
+	listAfterMM, err := al.ListPairings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pAfterMM, ok := listAfterMM["alice"]
+	if !ok || pAfterMM.TGUserID != 701 || pAfterMM.MMUserID != "" {
+		t.Fatalf("after Mattermost unpair: %+v (ok=%v), want MM cleared and TG preserved", pAfterMM, ok)
+	}
+}

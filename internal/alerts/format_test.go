@@ -423,9 +423,11 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 		t.Fatalf("alertCluster(testMsg) = %q", cid)
 	}
 
-	linked := formatLinked("prod", "Production")
+	linked := formatLinked("prod", "Production", botSelf{id: 42, name: "k9w_test_bot", canReadAllGroupMessages: false})
 	if !strings.Contains(linked, "✅ <b>Group linked to k9w</b>") ||
 		!strings.Contains(linked, "Cluster: <code>prod</code>") ||
+		!strings.Contains(linked, "/ask@k9w_test_bot") ||
+		!strings.Contains(linked, "group admin") ||
 		!strings.Contains(linked, "/new") ||
 		!strings.Contains(linked, "<i>Read-only · Production (prod)</i>") {
 		t.Fatalf("linked message: %s", linked)

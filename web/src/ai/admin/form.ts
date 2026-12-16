@@ -620,7 +620,7 @@ export interface StatusLine {
 export function statusLine(v: AdminAIView): StatusLine {
   const sourceText =
     v.source === "web"
-      ? "the configuration saved on this page (it replaces the file completely)"
+      ? v.file ? "the configuration saved on this page (changed fields override the file; the rest follows it)" : "the configuration saved on this page"
       : v.source === "file"
         ? `the configuration file${v.file ? ` ${v.file}` : ""}`
         : "none yet: add a provider below";

@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	privateUnavailableHTML = "⚠️ <b>Private chat unavailable</b>\nTelegram pairing and private Secret viewing are not available right now."
+	privateUnavailableHTML = "⚠️ <b>Private chat unavailable</b>\nChat pairing and private Secret viewing are not available right now."
 	accountInactiveHTML    = "⛔ <b>Account unavailable</b>\nYour k9w account is disabled, needs a password change, or has disallowed groups.\nSign in to k9w to check your account."
 	privateChatOffHTML     = "ℹ️ <b>Assistant disabled</b>\nQuestions from Telegram are turned off for this cluster."
 	noTOTPHTML             = "⚠️ <b>Authenticator app (TOTP) required</b>\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first — passkeys cannot be used in Telegram."

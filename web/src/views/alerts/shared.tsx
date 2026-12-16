@@ -84,11 +84,11 @@ export const DIALOG_KEYS: readonly (readonly [string, string])[] = [
   ["Enter / Space", "Toggle or edit focused row"],
   ["s", "Save all changes"],
   ["d", "Discard all changes"],
-  ["U", "Undo focused row's change"],
+  ["u", "Undo focused row's change"],
   ["R", "Reset focused row to default"],
   ["x", "Toggle clear bot token (applied on Save; super-admin)"],
-  ["l", "Generate Telegram group link code (super-admin)"],
-  ["u", "Unlink Telegram group (super-admin)"],
+  ["l", "Generate link code (super-admin)"],
+  ["U", "Unlink focused channel (super-admin)"],
   ["t", "Send test alert to configured delivery channels"],
   ["r", "Refresh status and delivery log"],
   ["?", "Show or hide these keys"],
@@ -162,7 +162,7 @@ export function RowEditIcons(props: {
       <button type="button" class="tool set-ico" tabindex="-1" disabled={props.resetDisabled} title={props.resetTitle} aria-label={props.resetLabel} onMouseDown={noMouseFocus} onClick={props.onReset}>
         ↺
       </button>
-      <button type="button" class="tool set-ico" tabindex="-1" disabled={props.undoDisabled} title="Undo change (U)" aria-label={props.undoLabel} onMouseDown={noMouseFocus} onClick={props.onUndo}>
+      <button type="button" class="tool set-ico" tabindex="-1" disabled={props.undoDisabled} title="Undo change (u)" aria-label={props.undoLabel} onMouseDown={noMouseFocus} onClick={props.onUndo}>
         ↶
       </button>
     </span>

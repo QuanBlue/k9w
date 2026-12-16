@@ -60,7 +60,8 @@ func (s *telegramAPI) mountAuth(base http.Handler) http.Handler {
 
 func (s *telegramAPI) mountAdmin(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/telegram/pairings", s.svc.AdminOnly(false, s.adminListPairings))
-	adm.Handle("DELETE /api/admin/users/{name}/telegram", s.svc.AdminOnly(true, s.adminUnpair))
+	adm.Handle("DELETE /api/admin/users/{name}/telegram", s.svc.AdminOnly(true, s.adminUnpairTelegram))
+	adm.Handle("DELETE /api/admin/users/{name}/mattermost", s.svc.AdminOnly(true, s.adminUnpairMattermost))
 }
 
 func (s *telegramAPI) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -287,27 +288,39 @@ func (s *telegramAPI) adminListPairings(w http.ResponseWriter, r *http.Request, 
 	return nil
 }
 
-func (s *telegramAPI) adminUnpair(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+func (s *telegramAPI) adminUnpairTelegram(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	name := r.PathValue("name")
-	removed, existed, err := s.alerts.Unpair(r.Context(), name)
+	removed, existed, err := s.alerts.UnpairTelegram(r.Context(), name)
 	if err != nil {
 		return s.pairErr(err)
 	}
 	if existed {
 		detail := fmt.Sprintf("tg_user=%d via=admin", removed.TGUserID)
-		kind := alerts.NoticeTelegramUnpaired
-		if removed.TGUserID == 0 && removed.MMUserID != "" {
-			detail = fmt.Sprintf("channel=mattermost mm_user=%s via=admin", removed.MMUserID)
-			kind = alerts.NoticeMattermostUnpaired
-		} else if removed.MMUserID != "" {
-			detail = fmt.Sprintf("tg_user=%d mm_user=%s via=admin", removed.TGUserID, removed.MMUserID)
-		}
 		s.audit.Record(audit.Event{
 			Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r),
 			Action: audit.TelegramUnpair, Resource: "users", Name: name, Outcome: audit.Success,
 			Detail: detail,
 		})
-		s.notifyUnpairedKind(r, removed, sess.Username, kind)
+		s.notifyUnpairedKind(r, removed, sess.Username, alerts.NoticeTelegramUnpaired)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *telegramAPI) adminUnpairMattermost(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	name := r.PathValue("name")
+	removed, existed, err := s.alerts.UnpairMattermost(r.Context(), name)
+	if err != nil {
+		return s.pairErr(err)
+	}
+	if existed {
+		detail := fmt.Sprintf("channel=mattermost mm_user=%s via=admin", removed.MMUserID)
+		s.audit.Record(audit.Event{
+			Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r),
+			Action: audit.TelegramUnpair, Resource: "users", Name: name, Outcome: audit.Success,
+			Detail: detail,
+		})
+		s.notifyUnpairedKind(r, removed, sess.Username, alerts.NoticeMattermostUnpaired)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

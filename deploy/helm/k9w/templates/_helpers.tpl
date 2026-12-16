@@ -126,6 +126,10 @@ The address browsers use: externalURL, or https://<ingress.host><ingress.path>
 {{- end -}}
 {{- $hostport := $u.host -}}
 {{- $host := regexReplaceAll ":[0-9]+$" $hostport "" -}}
+{{- $port := "" -}}
+{{- if regexMatch ":[0-9]+$" $hostport -}}
+{{- $port = regexReplaceAll "^.*:" $hostport "" -}}
+{{- end -}}
 {{- if not $host -}}
 {{- fail (printf "externalURL %q: missing host" $raw) -}}
 {{- end -}}
@@ -144,7 +148,7 @@ The address browsers use: externalURL, or https://<ingress.host><ingress.path>
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- dict "scheme" $u.scheme "host" $host "path" $path "loopback" $loopback | toJson -}}
+{{- dict "scheme" $u.scheme "host" $host "port" $port "path" $path "loopback" $loopback | toJson -}}
 {{- end -}}
 
 {{/* Path prefix for Ingress and HTTPRoute: the base path, or "/". */}}

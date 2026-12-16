@@ -787,7 +787,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	savedAI := e.s.o.AI
 	e.s.o.AI = nil
 	e.deliver(t, privateUpdate(700, "no ai?"))
-	if last(t, e).Text != privateChatOffHTML {
+	if last(t, e).Text != globalAIOffHTML {
 		t.Fatalf("private AI nil: %s", last(t, e).Text)
 	}
 	e.s.o.AI = savedAI

@@ -348,7 +348,34 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
         }
       }
     } else if (id === "debug") {
-      if (ctx.props.onSaveDebug) {
+      if (ctx.dbg.debugRemoving()) {
+        const res = ctx.props.onResetDebug
+          ? await ctx.props.onResetDebug()
+          : ctx.props.onSaveDebug
+            ? await ctx.props.onSaveDebug({ enabled: false, nodeEnabled: false, nodeNamespace: "default" })
+            : { error: "cannot reset debug settings" };
+        if (res.error) {
+          ctx.dbg.setDebugErr(res.error);
+          failTab("debug", res.error);
+        } else {
+          if (res.view) {
+            ctx.dbg.applyDebugView(res.view);
+          } else {
+            const cur = ctx.dbg.debugView();
+            ctx.dbg.applyDebugView({
+              enabled: false,
+              nodeEnabled: false,
+              nodeNamespace: "default",
+              source: "default",
+              globalEnabled: cur?.globalEnabled ?? true,
+              execEnabled: cur?.execEnabled ?? true,
+              writable: cur?.writable ?? true,
+              canEdit: cur?.canEdit ?? true,
+            });
+          }
+          saved.push("debug");
+        }
+      } else if (ctx.props.onSaveDebug) {
         const visibleNS = ctx.dbg.debugEnabled() && ctx.dbg.debugNodeEnabled();
         const rawNS = ctx.dbg.debugNodeNS().trim() || "default";
         const nodeNamespace =

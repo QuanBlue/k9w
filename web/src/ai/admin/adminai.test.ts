@@ -457,13 +457,13 @@ describe("AdminAI", () => {
 
     // Reset to file via confirm dialog (cancel first, then confirm).
     m.act("aiaReset");
-    expect(textOf(m.root)).toContain("Reset to the file");
+    expect(textOf(m.root)).toContain("Reset to file config");
     all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
     m.act("aiaReset");
     find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
     expect(api.reset).toHaveBeenCalled();
-    expect(m.flash).toHaveBeenCalledWith("back to the file configuration");
+    expect(m.flash).toHaveBeenCalledWith("Reverted to file configuration");
 
     // Reset again when source is now "file" warns.
     m.act("aiaReset");
@@ -516,9 +516,9 @@ describe("AdminAI", () => {
     const m = mountAdmin({ api });
     await flush();
 
-    // File key starts masked ("from file") and add-model row is collapsed when models exist.
+    // File key starts masked (SourceBadge "file") and add-model row is collapsed when models exist.
     expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
-    expect(textOf(m.root)).toContain("from file");
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-status"))!)).toContain("file");
     expect(find(m.root, (n) => hasClass(n, "aia-key-edit"))).toBeDefined();
     expect(find(m.root, (n) => hasClass(n, "aia-key-input"))).toBeUndefined();
     expect(find(m.root, (n) => hasClass(n, "aia-addmrow"))).toBeUndefined();
@@ -800,7 +800,7 @@ describe("AdminAI", () => {
     expect(mRo.flash).toHaveBeenCalledWith(expect.stringContaining("read-only"), "warn");
     mRo.cleanup();
 
-    // 1b. Read-only view with 0 models (switch toggled on in draft while server is off) shows add-model row but guards Check & add / Test / Save.
+    // 1b. Toggling switch on while server AI is still off shows crisp inline notice instead of expanding a disabled form.
     const roEmpty = sampleView({
       enabled: false,
       keys: { claude: "none" },
@@ -808,13 +808,10 @@ describe("AdminAI", () => {
     });
     const mRoEmpty = mountAdmin({ api: makeApi(roEmpty), initialEnabled: false });
     await flush();
-    // Toggle switch on so provider/model sections render read-only before Save.
     find(mRoEmpty.root, (n) => n.props.id === "aia-in-enabled")!.props.onClick();
     await flush();
-    find(mRoEmpty.root, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
-    find(mRoEmpty.root, (n) => hasClass(n, "aia-key-test"))!.props.onClick();
-    find(mRoEmpty.root, (n) => hasClass(n, "aia-key-set"))!.props.onClick();
-    expect(mRoEmpty.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
+    expect(find(mRoEmpty.root, (n) => hasClass(n, "aia-prov"))).toBeUndefined();
+    expect(textOf(mRoEmpty.root)).toContain("Save this change (s) to enable the assistant");
     mRoEmpty.cleanup();
 
     // 2. Active element outside .admin-main prevents list ref from stealing focus.
@@ -834,7 +831,7 @@ describe("AdminAI", () => {
     expect(find(m.root, (n) => hasClass(n, "aia-reset"))).toBeUndefined();
     expect(find(m.root, (n) => hasClass(n, "aia-to-helm"))).toBeDefined(); // only while the page hides a file
     m.act("aiaReset");
-    expect(textOf(m.root)).toContain("Reset to the file");
+    expect(textOf(m.root)).toContain("Reset to file config");
     all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
 
     find(m.root, (n) => hasClass(n, "aia-key-del"))!.props.onClick();
@@ -1258,9 +1255,9 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     const m = mountAdmin({ api });
     await flush();
 
-    // 1. Masked state for web key: shows mask, "saved", <Edit>, <Delete key>; no input.
+    // 1. Masked state for web key: shows mask, SourceBadge ("web"), <Edit>, <Delete key>; no input.
     expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
-    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-status"))!)).toBe("saved");
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-status"))!)).toContain("web");
     expect(find(m.root, (n) => hasClass(n, "aia-key-del"))).toBeDefined();
     expect(find(m.root, (n) => hasClass(n, "aia-key-input"))).toBeUndefined();
 
@@ -1401,8 +1398,8 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     const m = mountAdmin({ api });
     await flush();
 
-    // 1. File key has no <Delete key> button, shows "from file".
-    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-status"))!)).toBe("from file");
+    // 1. File key has no <Delete key> button, shows SourceBadge "file".
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-status"))!)).toContain("file");
     expect(find(m.root, (n) => hasClass(n, "aia-key-del"))).toBeUndefined();
 
     // 2. Provider with 0 models shows add-model row automatically without <Cancel>, and tests key via listModels.
@@ -1529,27 +1526,26 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(aiTip.props.role).toBe("tooltip");
     expect(find(mSw.root, (n) => n.props.id === "aia-in-enabled")!.props["aria-describedby"]).toBe(aiTip.props.id);
 
-    // Toggle switch on: rest of the page appears, row is dirty, SaveBar enabled.
+    // Toggle switch on: inline save-to-enable notice appears (disabled form stays collapsed until saved), row is dirty, SaveBar enabled.
     find(mSw.root, (n) => n.props.id === "aia-in-enabled")!.props.onClick();
     await flush();
-    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeDefined();
-    expect(find(mSw.root, (n) => hasClass(n, "aia-limits"))).toBeDefined();
-    expect(find(mSw.root, (n) => hasClass(n, "aia-convs-sec"))).toBeDefined();
+    expect(find(mSw.root, (n) => "data-ai-save-to-enable" in n.props)).toBeDefined();
+    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeUndefined();
     expect(textOf(find(mSw.root, (n) => n.props.id === "aia-row-enabled")!)).toContain("● edited");
     expect(textOf(find(mSw.root, (n) => hasClass(n, "aia-save-state"))!)).toContain("1 change");
     expect(find(mSw.root, (n) => hasClass(n, "aia-save"))!.props.disabled).toBe(false);
 
-    // Discard reverts switch and hides the rest again.
+    // Discard reverts switch and hides the notice again.
     find(mSw.root, (n) => hasClass(n, "aia-discard"))!.props.onClick();
     await flush();
-    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeUndefined();
+    expect(find(mSw.root, (n) => "data-ai-save-to-enable" in n.props)).toBeUndefined();
     expect(textOf(find(mSw.root, (n) => hasClass(n, "aia-save-state"))!)).toContain("no changes");
 
     // Toggle on via keyboard Space on #aiadmin-list, then Save -> summary dialog -> step-up -> putSettings({ "feature-ai": "true" }).
     const listNode = find(mSw.root, (n) => n.props.id === "aiadmin-list")!;
     listNode.props["on:keydown"]({ key: " ", ctrlKey: false, metaKey: false, altKey: false, target: listNode, preventDefault: vi.fn(), stopPropagation: vi.fn() });
     await flush();
-    expect(find(mSw.root, (n) => hasClass(n, "aia-prov"))).toBeDefined();
+    expect(find(mSw.root, (n) => "data-ai-save-to-enable" in n.props)).toBeDefined();
     find(mSw.root, (n) => hasClass(n, "aia-save"))!.props.onClick();
     await flush();
     expect(textOf(mSw.root)).toContain("Save the settings");
@@ -1588,7 +1584,7 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     await flush();
     expect(find(mDep.root, (n) => n.props.id === "aia-in-enabled")).toBeUndefined();
     expect(textOf(find(mDep.root, (n) => "data-switch-readonly" in n.props)!)).toBe("off");
-    expect(textOf(find(mDep.root, (n) => "data-switch-source" in n.props)!)).toBe("deployment");
+    expect(textOf(find(mDep.root, (n) => "data-switch-source" in n.props)!)).toBe("🔒 file");
     expect(textOf(find(mDep.root, (n) => "data-switch-meta" in n.props)!)).toContain("helm upgrade");
     mDep.act("aiaEdit");
     expect(mDep.flash).toHaveBeenCalledWith(expect.stringContaining("helm upgrade"), "warn");
@@ -1608,7 +1604,7 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     await flush();
     expect(find(mIgn.root, (n) => n.props.id === "aia-in-enabled")).toBeUndefined();
     expect(textOf(find(mIgn.root, (n) => "data-switch-readonly" in n.props)!)).toBe("on");
-    expect(textOf(find(mIgn.root, (n) => "data-switch-source" in n.props)!)).toBe("deployment");
+    expect(textOf(find(mIgn.root, (n) => "data-switch-source" in n.props)!)).toBe("🔒 flag");
     expect(textOf(find(mIgn.root, (n) => "data-switch-meta" in n.props)!)).toContain("--ignore-settings");
     mIgn.cleanup();
 
@@ -1641,7 +1637,7 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     });
     await flush();
     expect(find(mLiveRo.root, (n) => n.props.id === "aia-in-enabled")).toBeUndefined();
-    expect(textOf(find(mLiveRo.root, (n) => "data-switch-source" in n.props)!)).toBe("deployment");
+    expect(textOf(find(mLiveRo.root, (n) => "data-switch-source" in n.props)!)).toBe("🔒 Helm");
     expect(textOf(find(mLiveRo.root, (n) => "data-switch-meta" in n.props)!)).toContain("enable ai.enabled in Helm values");
     mLiveRo.cleanup();
 
@@ -1674,5 +1670,58 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(go).toHaveBeenCalledTimes(1);
     expect(mErr.sst!.changes()).toEqual([]);
     mErr.cleanup();
+  });
+
+  it("B-8/B-16: enables Save/Discard when only a shared API key is typed, shows pre-save shadow notice, jump pills, and detailed Reset blast radius", async () => {
+    const api = makeApi(
+      sampleView({
+        source: "file",
+        file: "/etc/k9w/ai.yaml",
+        keys: { claude: "none" },
+        userKeys: { claude: 3 },
+      }),
+    );
+    const m = mountAdmin({ api });
+    await flush();
+
+    const saveBtn = () => find(m.root, (n) => hasClass(n, "aia-save"))!;
+    const discardBtn = () => find(m.root, (n) => hasClass(n, "aia-discard"))!;
+    expect(saveBtn().props.disabled).toBe(true);
+    expect(discardBtn().props.disabled).toBe(true);
+
+    // Typing only a shared API key enables both Save and Discard, shows a jump pill and pre-save override warning.
+    const keyInput = find(m.root, (n) => hasClass(n, "aia-key-input"))!;
+    keyInput.props.onInput({ currentTarget: { value: "sk-new-secret-key" } });
+    await flush();
+    expect(saveBtn().props.disabled).toBe(false);
+    expect(discardBtn().props.disabled).toBe(false);
+    expect(textOf(m.root)).toContain("shared key (claude)");
+    expect(textOf(m.root)).toContain("Saving creates a console override");
+    expect(all(m.root, (n) => hasClass(n, "ce-dirty-pill")).length).toBeGreaterThan(0);
+
+    // Discard clears the typed key state.
+    discardBtn().props.onClick();
+    await flush();
+    expect(saveBtn().props.disabled).toBe(true);
+    m.cleanup();
+
+    // Reset confirmation enumerates providers, shared keys, personal user keys, and states immediate effect.
+    const mWeb = mountAdmin({
+      api: makeApi(
+        sampleView({
+          source: "web",
+          file: "/etc/k9w/ai.yaml",
+          keys: { claude: "web" },
+          userKeys: { claude: 2 },
+        }),
+      ),
+    });
+    await flush();
+    mWeb.act("aiaReset");
+    expect(textOf(mWeb.root)).toContain("1 provider");
+    expect(textOf(mWeb.root)).toContain("1 shared key");
+    expect(textOf(mWeb.root)).toContain("2 personal keys");
+    expect(textOf(mWeb.root)).toContain("This takes effect immediately");
+    mWeb.cleanup();
   });
 });

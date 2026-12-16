@@ -76,11 +76,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       return;
     }
     if (id === "secretsInChat") {
-      if (store.canManageBot() && store.settings()) store.editSettings((s) => void (s.secretsInChat = !s.secretsInChat));
+      if (store.canManageBot() && store.settings()?.privateSecrets) store.editSettings((s) => void (s.secretsInChat = !s.secretsInChat));
       return;
     }
     if (id === "mmSecretsInChat") {
-      if (store.canManageBot() && store.settings()) store.editSettings((s) => void (s.mmSecretsInChat = !s.mmSecretsInChat));
+      if (store.canManageBot() && store.settings()?.privateSecrets) store.editSettings((s) => void (s.mmSecretsInChat = !s.mmSecretsInChat));
       return;
     }
     const inputMap: Partial<Record<RowId, string>> = {
@@ -173,10 +173,9 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.stopPropagation();
         return void store.doLinkCode(ch.type, ch.id);
       case "u":
-        if (!ch?.id) return;
         e.preventDefault();
         e.stopPropagation();
-        return store.askUnlink(ch.type, ch.id, ch.name || undefined);
+        return store.undoRow(id);
       case "t":
         e.preventDefault();
         e.stopPropagation();
@@ -191,9 +190,10 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.stopPropagation();
         return store.toggleClearChannelToken(ch!.key);
       case "U":
+        if (!ch?.id) return;
         e.preventDefault();
         e.stopPropagation();
-        return store.undoRow(id);
+        return store.askUnlink(ch.type, ch.id, ch.name || undefined);
       case "R":
         e.preventDefault();
         e.stopPropagation();

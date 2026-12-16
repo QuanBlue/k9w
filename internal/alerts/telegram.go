@@ -255,15 +255,22 @@ type tgCommand struct {
 	Description string `json:"description"`
 }
 
-var botCommands = []tgCommand{
+var groupBotCommands = []tgCommand{
+	{Command: "ask", Description: "Ask the AI assistant about the cluster"},
+	{Command: "new", Description: "Start a fresh conversation (clear memory)"},
+	{Command: "mute", Description: "Reply to an alert to mute it (1h, 1d, resolved)"},
+	{Command: "help", Description: "Show commands and usage tips"},
+	{Command: "link", Description: "Link this group with a k9w code"},
+}
+
+var privateBotCommands = []tgCommand{
 	{Command: "ask", Description: "Ask the AI assistant about the cluster"},
 	{Command: "new", Description: "Start a fresh conversation (clear memory)"},
 	{Command: "secret", Description: "View a Secret privately via a one-time k9w link"},
-	{Command: "pair", Description: "Pair your Telegram account with k9w (private chat)"},
+	{Command: "pair", Description: "Pair your Telegram account with k9w"},
 	{Command: "lock", Description: "End your 30-minute private-chat window"},
 	{Command: "unpair", Description: "Remove your Telegram pairing"},
 	{Command: "help", Description: "Show commands and usage tips"},
-	{Command: "link", Description: "Link this group with a k9w code"},
 }
 
 func (c *client) getMe(ctx context.Context) (tgUser, error) {
@@ -291,7 +298,16 @@ func (c *client) getChatAdministrators(ctx context.Context, chatID int64) ([]tgC
 }
 
 func (c *client) setMyCommands(ctx context.Context) error {
-	return c.call(ctx, "setMyCommands", map[string]any{"commands": botCommands}, nil)
+	if err := c.call(ctx, "setMyCommands", map[string]any{
+		"commands": groupBotCommands,
+		"scope":    map[string]any{"type": "all_group_chats"},
+	}, nil); err != nil {
+		return err
+	}
+	return c.call(ctx, "setMyCommands", map[string]any{
+		"commands": privateBotCommands,
+		"scope":    map[string]any{"type": "all_private_chats"},
+	}, nil)
 }
 
 func (c *client) getUpdates(ctx context.Context, offset int64, wait time.Duration) ([]tgUpdate, error) {

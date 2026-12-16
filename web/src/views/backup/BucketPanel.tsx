@@ -133,7 +133,9 @@ export function bucketSections(opts: {
               <b>c</b> jumps to the settings and Helm values snippet below.
             </Show>
           </Show>{" "}
-          See docs/deploy.md, “Scheduled backups to object storage”.
+          <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#scheduled-backups-to-object-storage" target="_blank" rel="noreferrer">
+            Object storage backup docs
+          </a>
           <Show when={!locked && opts.onConfigure}>
             {" "}
             <button type="button" class="btn banner-jump" onClick={() => opts.onConfigure!()}>

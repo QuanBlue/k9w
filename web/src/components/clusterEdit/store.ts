@@ -17,6 +17,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const writable = () => props.writable;
   const configManaged = () => !primary() && !!props.cluster.managed;
   const clusterEditable = () => writable() && !configManaged();
+  const inCluster = () => !!props.inCluster || !!props.managed;
 
   const tabs = createMemo(() => visibleTabsFor(props.cluster, restricted(), props.extraTabs));
   const [active, setActive] = createSignal<ClusterEditTabId>(initialTabFor(tabs(), props.initialTab, restricted()));
@@ -291,6 +292,16 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       if (!next) rbacBox = undefined;
       setRbacOpen(next);
     },
+    openRbacSection: () => {
+      if (restricted()) return;
+      setRbacOpen(true);
+      queueMicrotask(() => {
+        rbacSectionEl?.scrollIntoView?.({ block: "nearest" });
+        rbacBox?.focus?.({ preventScroll: true });
+      });
+    },
+    inCluster,
+    extraTab,
     rbacReloadKey,
     rbacFocus,
     getOnMarkRbacApplied: () => props.onMarkRbacApplied,

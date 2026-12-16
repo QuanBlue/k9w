@@ -394,7 +394,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
                             <dt>User ID:</dt>
                             <dd>{p().tgUserId}</dd>
                             <dt>Linked:</dt>
-                            <dd>{formatLocaleDateTime(p().pairedAt)}</dd>
+                            <dd>{p().pairedAt ? formatLocaleDateTime(p().pairedAt!) : "—"}</dd>
                             <Show when={hasTgBots()}>
                               <dt>Bot:</dt>
                               <dd>

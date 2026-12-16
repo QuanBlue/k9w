@@ -912,13 +912,9 @@ func parseK9wMessage(m *tgMessage) (bool, string) {
 	return false, ""
 }
 
-// formatUsage is how to talk to the bot: a title and one or two short lines per
+// formatUsageFor is how to talk to the bot: a title and one or two short lines per
 // thing to do. /new and /help are not in <code>: Telegram then makes them
 // tappable.
-func formatUsage(linkedClusters []string) string {
-	return formatUsageFor(linkedClusters, botSelf{})
-}
-
 func formatUsageFor(linkedClusters []string, self botSelf) string {
 	cluster, pick := "", ""
 	if n := len(linkedClusters); n > 1 {
@@ -950,10 +946,10 @@ func formatUsageFor(linkedClusters []string, self botSelf) string {
 		"/help  show this message\n\n"
 }
 
-func formatLinked(cluster, displayName string) string {
+func formatLinked(cluster, displayName string, self botSelf) string {
 	return "✅ <b>Group linked to k9w</b>\n" +
 		"Cluster: <code>" + escape(cluster) + "</code> · alerts arrive here.\n\n" +
-		formatUsage([]string{cluster}) +
+		formatUsageFor([]string{cluster}, self) +
 		formatFooter("Read-only", cluster, displayName)
 }
 

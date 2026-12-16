@@ -222,9 +222,10 @@ describe("StatsSection", () => {
     t.view().act({ action: "statsMonth", key: "m", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
     await vi.advanceTimersByTimeAsync(10);
     expect(h.getStats).toHaveBeenLastCalledWith("30d", { background: false });
-    expect(textOf(t.root)).toContain("no price set");
+    expect(textOf(t.root)).toContain("No price set");
+    expect(textOf(t.root)).toContain("Admin &gt; AI &gt; Models");
     expect(textOf(t.root)).toContain("The assistant is off on this server");
-    expect(textOf(t.root)).toContain("no data yet");
+    expect(textOf(t.root)).toContain("No data yet");
     expect(textOf(t.root)).toContain("no use yet");
 
     // Keyboard range keys: statsDay, statsWeek, statsRefresh, escape, scroll keys

@@ -1,6 +1,7 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { errorText } from "../../api";
 import { withStepUp } from "../../auth/stepup";
+import { Select } from "../../components/Select";
 import { muteClusterAlert, unmuteClusterAlert, type AlertObject, type MuteDuration } from "./api";
 import { kindTitle, when } from "./shared";
 import type { AlertsPanelStore } from "./store";
@@ -20,6 +21,18 @@ export function MutedSection(props: { cluster: string; store: AlertsPanelStore }
   const openObjects = () => props.store.view()?.openObjects ?? [];
   const muted = () => props.store.view()?.muted ?? [];
   const selected = () => openObjects().find((obj) => objectKey(obj) === key());
+  const objectOptions = createMemo(() => [
+    { value: "", label: "Choose an open alert" },
+    ...openObjects().map((obj) => ({ value: objectKey(obj), label: `${objectName(obj)} · ${kindTitle(obj.kind)}` })),
+  ]);
+  const durationOptions = createMemo(() => {
+    const opts: { value: MuteDuration; label: string }[] = [
+      { value: "1h", label: "1 hour" },
+      { value: "1d", label: "1 day" },
+    ];
+    if (selected()?.kind !== "security") opts.push({ value: "resolved", label: "Until resolved" });
+    return opts;
+  });
 
   async function apply(obj: AlertObject, duration?: MuteDuration) {
     if (busy()) return;
@@ -47,34 +60,25 @@ export function MutedSection(props: { cluster: string; store: AlertsPanelStore }
       <h3 class="set-group-title">MUTED ({muted().length})</h3>
       <Show when={props.store.view()?.enabled && openObjects().length > 0}>
         <div class="al-mute-controls">
-          <select
+          <Select
             class="set-input"
             aria-label="Alert to mute"
             value={key()}
             disabled={busy()}
-            onChange={(e) => {
-              setKey(e.currentTarget.value);
+            options={objectOptions()}
+            onChange={(v) => {
+              setKey(v);
               setDuration("1h");
             }}
-          >
-            <option value="">Choose an open alert</option>
-            <For each={openObjects()}>
-              {(obj) => <option value={objectKey(obj)}>{objectName(obj)} · {kindTitle(obj.kind)}</option>}
-            </For>
-          </select>
-          <select
+          />
+          <Select
             class="set-input"
             aria-label="Mute duration"
             value={duration()}
             disabled={busy()}
-            onChange={(e) => setDuration(e.currentTarget.value as MuteDuration)}
-          >
-            <option value="1h">1 hour</option>
-            <option value="1d">1 day</option>
-            <Show when={selected()?.kind !== "security"}>
-              <option value="resolved">Until resolved</option>
-            </Show>
-          </select>
+            options={durationOptions()}
+            onChange={(v) => setDuration(v as MuteDuration)}
+          />
           <button
             type="button"
             class="btn"
@@ -84,7 +88,7 @@ export function MutedSection(props: { cluster: string; store: AlertsPanelStore }
               if (obj) void apply(obj, duration());
             }}
           >
-            Mute
+            &lt;Mute&gt;
           </button>
         </div>
       </Show>

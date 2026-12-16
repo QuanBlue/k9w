@@ -1,14 +1,17 @@
 // Alerts enable/disable switch section of ClusterAlertsPanel.
 
-import { Show, type JSX } from "solid-js";
+import { Show, useContext, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
+import { SourceBadge } from "../../components/SourceBadge";
+import { EnvCtx } from "../env";
 import { DEFAULT_DISPLAY_NAME_WARN, noMouseFocus, RowEditIcons } from "./shared";
 import type { AlertsPanelStore } from "./store";
 
 export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
-  const enabledSourceLabel = () => (v().enabledSource === "web" ? "web" : v().enabledSource === "deployment" ? "deployment" : "default");
-  const enabledSourceCls = () => (v().enabledSource === "web" ? "set-src-web" : v().enabledSource === "deployment" ? "set-src-flag" : "");
+  const env = useContext(EnvCtx);
+  const inCluster = () => !!env?.me?.inCluster;
+  const badgeState = () => (v().enabledSource === "web" ? "override" : v().enabledSource === "deployment" ? "helm" : "default");
 
   return (
     <section class="set-group" aria-label="Alerts">
@@ -38,16 +41,22 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
               }
               data={{ "data-alerts-summary": "" }}
             />
-            <span class={`set-src ${enabledSourceCls()}`} data-switch-source>
-              {enabledSourceLabel()}
-            </span>
+            <SourceBadge
+              state={badgeState()}
+              inCluster={inCluster()}
+              localKind="flag"
+              helmKey="alerts.enabled"
+              secretName={inCluster() ? "k9w-alerts" : undefined}
+              baselineValue={v().enabledSource === "web" ? (v().deploymentEnabled ? "on" : "off") : undefined}
+              data={{ "data-switch-source": "" }}
+            />
             <Show when={props.store.enabledDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
           </div>
           <div class="set-sub">
             <span class="set-meta">
-              {v().primary ? `deployment default ${v().deploymentEnabled ? "on" : "off"}` : "default off"}
+              {v().primary ? `${inCluster() ? "Helm" : "deployment"} default ${v().deploymentEnabled ? "on" : "off"}` : "default off"}
               <Show when={props.store.enabledDirty()}>
                 <span class="set-was"> · was {v().enabled ? "on" : "off"}</span>
               </Show>
@@ -90,6 +99,11 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
           }}
         />
       </div>
+      <Show when={inCluster() && v().primary && !v().deploymentEnabled && props.store.enabledVal()}>
+        <p class="set-note set-note-warn" role="note" data-helm-rbac-warn="alerts">
+          ⚠ Helm was installed with <code>alerts.enabled=false</code>, so the chart may have omitted alert RBAC and NetworkPolicy egress rules. Run <code>helm upgrade --set alerts.enabled=true</code> if alert watches or delivery fail.
+        </p>
+      </Show>
       <Show when={props.store.defaultNameWarn()}>
         <p class="set-note set-note-warn">⚠ {DEFAULT_DISPLAY_NAME_WARN}</p>
       </Show>

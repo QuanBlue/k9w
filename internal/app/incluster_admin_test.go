@@ -173,10 +173,10 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 			t.Fatalf("%s should be read-only with reason: %v", k, row)
 		}
 	}
-	if v := byKey["session-idle-timeout"]; v["value"] != "45m0s" || v["source"] != "flag" || v["help"] == "" {
+	if v := byKey["session-idle-timeout"]; v["value"] != "45m0s" || v["source"] != "helm" || v["help"] == "" {
 		t.Fatalf("session-idle-timeout: %v", v)
 	}
-	if v := byKey["feature-exec"]; v["value"] != "true" || v["source"] != "flag" {
+	if v := byKey["feature-exec"]; v["value"] != "true" || v["source"] != "helm" {
 		t.Fatalf("feature-exec: %v", v)
 	}
 	if v := byKey["read-only"]; v["source"] != "default" {

@@ -583,8 +583,10 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     expect(m2.props.onSaveGeneral).toHaveBeenLastCalledWith(expect.anything(), false);
     expect(textOf(m2.root)).toContain("bad host");
 
-    // Submit form directly -> succeeds and closes
+    // Submitting the form directly (e.g. Enter in an input) must NOT commit all dirty tabs; clicking Save commits and closes
     await findAll(m2.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(m2.props.onClose).toHaveBeenCalledTimes(0);
+    await m2.btn("Save")!.props.onClick();
     expect(m2.props.onClose).toHaveBeenCalledTimes(1);
     m2.dispose();
 
@@ -791,7 +793,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     // Scope toggle none -> all -> none
     const scopeBtn = findAll(m.root, "button").find((b) => String(b.props["aria-label"] ?? "").startsWith("row 2 scope"))!;
     scopeBtn.props.onClick();
-    expect(textOf(m.root)).toContain("On all namespaces");
+    expect(textOf(m.root)).toContain("All namespaces (except system namespaces while protect.systemNamespaces is on)");
     scopeBtn.props.onClick();
 
     // Namespace chips: invalid comma, valid comma, duplicate, Enter, onPick, onChange, Backspace, chip x
@@ -1641,5 +1643,94 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(apiMocks.setAlertsEnabled).toHaveBeenCalledWith("prod", true);
     expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ saved: ["alerts"], allDone: true }));
     m.dispose();
+  });
+
+  it("B-7/B-9/B-21/B-22/B-31: admin-only RoleBinding note, neutral Metrics Reset + Raw PromQL note, and Debug staged Reset + pod-only test header + j/k nav", async () => {
+    // 1. Access tab: admin-only missing RoleBinding omits rbac.accessBindings recommendation and <Open RBAC YAML> opens RBAC section.
+    const mAcc = mount({
+      initialTab: "access",
+      inCluster: true,
+      cluster: {
+        id: "default",
+        primary: true,
+        server: "in-cluster",
+        mode: "impersonation",
+        access: [{ subject: "group", name: "ops", role: "admin", namespaces: ["team-a"] }],
+        accessNamespaces: ["team-a"],
+      } as any,
+      onCheckAccess: vi.fn(async () => ({
+        cluster: "default",
+        mode: "impersonation" as const,
+        items: [{ namespace: "team-a", role: "admin" as const, group: "k9w:ns:team-a:admin", status: "no_binding" as const }],
+      })),
+    });
+    await flush();
+    const noBind = findAll(mAcc.root, "div").find((d) => "data-ac-no-binding" in d.props)!;
+    expect(textOf(noBind)).toContain("Admin RoleBindings must be applied manually");
+    expect(textOf(noBind)).not.toContain("Set rbac.accessBindings: true");
+    const openRbac = findAll(noBind, "button").find((b) => textOf(b).includes("Open RBAC YAML"))!;
+    openRbac.props.onClick();
+    expect(findAll(mAcc.root, "button").find((b) => String(b.props.class ?? "").includes("ce-rbac-toggle"))!.props["aria-expanded"]).toBe(true);
+    mAcc.dispose();
+
+    // 2. Metrics tab: neutral .btn <Reset to Helm> in-cluster + persistent Raw PromQL off notice when override active.
+    const mMet = mount({
+      initialTab: "metrics",
+      inCluster: true,
+      onLoadMetrics: vi.fn(async () => ({
+        cluster: "prod",
+        source: "override" as const,
+        writable: true,
+        override: { url: "http://prom-override:9090", authType: "none" as const, insecureSkipTLSVerify: false },
+        default: { url: "http://prom-helm:9090", authType: "none" as const, allowRawPromQL: true },
+      })),
+    });
+    await flush();
+    const resetMetBtn = findAll(mMet.root, "button").find((b) => textOf(b).includes("Reset to Helm"))!;
+    expect(resetMetBtn).toBeDefined();
+    expect(String(resetMetBtn.props.class ?? "")).not.toContain("btn-danger");
+    expect(textOf(mMet.root)).toContain("stays enabled when a console override is active");
+    mMet.dispose();
+
+    // 3. Debug tab: staged Reset to Helm calls onResetDebug, j/k moves cursor, pod-only Test header notes node debug is off.
+    const onResetDebug = vi.fn(async () => ({
+      view: { enabled: false, nodeEnabled: false, nodeNamespace: "default", source: "default" as const, globalEnabled: true, execEnabled: true, writable: true, canEdit: true },
+    }));
+    const mDbg = mount({
+      initialTab: "debug",
+      inCluster: true,
+      onLoadDebug: vi.fn(async () => ({
+        enabled: true,
+        nodeEnabled: false,
+        nodeNamespace: "default",
+        source: "web" as const,
+        globalEnabled: true,
+        execEnabled: true,
+        writable: true,
+        canEdit: true,
+      })),
+      onResetDebug,
+      onTestDebug: vi.fn(async () => ({ cluster: "prod", ok: true, nodeNamespace: "default", checks: [] })),
+    });
+    await flush();
+
+    // Run pod-only Test -> clarifies node debug was not checked.
+    findAll(mDbg.root, "button").find((b) => b.props.id === "cdbg-test")!.props.onClick();
+    await flush();
+    expect(textOf(mDbg.root)).toContain('Pod debug checks passed for namespace "default" (node debug is off — not checked).');
+
+    // j moves cursor from enabled -> node.
+    const dbgList = findAll(mDbg.root, "div").find((d) => String(d.props.class ?? "").includes("cdbg-list"))!;
+    dbgList.props.onKeyDown({ key: "j", ctrlKey: false, metaKey: false, altKey: false, target: dbgList, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(dbgList.props["aria-activedescendant"]).toBe("cdbg-row-node");
+
+    // Stage Reset to Helm -> Save calls onResetDebug.
+    const resetDbgBtn = findAll(mDbg.root, "button").find((b) => "data-debug-reset" in b.props)!;
+    expect(textOf(resetDbgBtn)).toContain("Reset to Helm");
+    resetDbgBtn.props.onClick();
+    expect(textOf(mDbg.root)).toContain("will revert to Helm on Save");
+    await mDbg.btn("Save")!.props.onClick();
+    expect(onResetDebug).toHaveBeenCalledTimes(1);
+    mDbg.dispose();
   });
 });

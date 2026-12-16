@@ -862,6 +862,7 @@ export function createDebugSlice(
   const [debugNodeEnabled, setDebugNodeEnabled] = createSignal(false);
   const [debugNodeNS, setDebugNodeNS] = createSignal("default");
   const [debugErr, setDebugErr] = createSignal("");
+  const [debugRemoving, setDebugRemoving] = createSignal(false);
   const [debugTesting, setDebugTesting] = createSignal(false);
   const [debugResetting, setDebugResetting] = createSignal(false);
   const [debugTest, setDebugTest] = createSignal<ClusterDebugTestResult | null>(null);
@@ -876,6 +877,7 @@ export function createDebugSlice(
     setDebugEnabled(v.enabled);
     setDebugNodeEnabled(v.nodeEnabled);
     setDebugNodeNS(ns);
+    setDebugRemoving(false);
     setDebugLoaded(true);
   }
 
@@ -895,6 +897,7 @@ export function createDebugSlice(
 
   const debugDirty = createMemo(() => {
     if (!debugCanEdit() || !debugLoaded()) return false;
+    if (debugRemoving()) return true;
     const init = debugInit();
     return (
       debugEnabled() !== init.enabled ||
@@ -950,6 +953,8 @@ export function createDebugSlice(
     debugSpaces,
     debugErr,
     setDebugErr,
+    debugRemoving,
+    setDebugRemoving,
     debugTesting,
     debugResetting,
     debugTest,
@@ -958,17 +963,30 @@ export function createDebugSlice(
     ensureDebug,
     debugDirty,
     onDebugEnabledChange: (checked: boolean) => {
+      setDebugRemoving(false);
       setDebugEnabled(checked);
       setDebugErr("");
       setSaveSummary("");
     },
     onDebugNodeEnabledChange: (checked: boolean) => {
+      setDebugRemoving(false);
       setDebugNodeEnabled(checked);
       setDebugErr("");
       setSaveSummary("");
     },
     onDebugNodeNSInput: (v: string) => {
+      setDebugRemoving(false);
       setDebugNodeNS(v);
+      setDebugErr("");
+      setSaveSummary("");
+    },
+    stageDebugRemove: () => {
+      setDebugRemoving(true);
+      setDebugErr("");
+      setSaveSummary("");
+    },
+    undoDebugRemove: () => {
+      setDebugRemoving(false);
       setDebugErr("");
       setSaveSummary("");
     },
@@ -979,6 +997,7 @@ export function createDebugSlice(
       setDebugEnabled(init.enabled);
       setDebugNodeEnabled(init.nodeEnabled);
       setDebugNodeNS(init.nodeNamespace);
+      setDebugRemoving(false);
       setDebugErr("");
     },
   };

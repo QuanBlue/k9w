@@ -97,6 +97,8 @@ export interface ClusterEditModalProps {
   settingsLoading?: boolean;
   /** True when the Helm chart owns the settings (primary cluster). */
   managed?: boolean;
+  /** True when k9w runs in a Kubernetes cluster (Helm deployment). */
+  inCluster?: boolean;
   /** Optional pluggable extra tabs (e.g. per-cluster Alerts). */
   extraTabs?: readonly ClusterEditExtraTab[];
 
@@ -117,6 +119,7 @@ export interface ClusterEditModalProps {
   onSaveAI?: (body: ClusterAIBody) => Promise<{ view?: ClusterAIView; error?: string }>;
   onLoadDebug?: () => Promise<ClusterDebugView>;
   onSaveDebug?: (body: ClusterDebugBody) => Promise<{ view?: ClusterDebugView; error?: string }>;
+  onResetDebug?: () => Promise<{ view?: ClusterDebugView; error?: string }>;
   onTestDebug?: (nodeNamespace?: string) => Promise<ClusterDebugTestResult>;
   onOpenSetting?: (key: string) => void;
   onMarkRbacApplied: () => Promise<boolean>;

@@ -656,6 +656,13 @@ grep -A1 'name: K9W_EXTERNAL_URL$' "$out/ingress-host-path.yaml" | grep -q 'valu
 notes_rt_sub="$(helm template k9w "$notes_chart" -n k9w --set httpRoute.hostname=a.com,httpRoute.path=/k9w --show-only templates/notes-render.yaml)"
 grep -q 'sign in at https://a.com/k9w' <<<"$notes_rt_sub" && grep -q 'route a.com/k9w ' <<<"$notes_rt_sub" || { echo "FAIL  httproute-subpath-notes: NOTES missing https://a.com/k9w"; fail=1; }
 grep -A1 'name: K9W_EXTERNAL_URL$' "$out/httproute-hostname.yaml" | grep -q 'value: "https://admin.example.com/m/k9w"' || { echo "FAIL  httproute-hostname: K9W_EXTERNAL_URL missing subpath"; fail=1; }
+# B-5: NOTES shows uninstall.keepData=false inside WARNINGS, port-forward for localhost trial, and UPGRADE NOTES on upgrade.
+notes_local="$(helm template k9w "$notes_chart" -n k9w --set externalURL=http://localhost:8080 --show-only templates/notes-render.yaml)"
+grep -q 'kubectl -n k9w port-forward svc/k9w 8080:80' <<<"$notes_local" || { echo "FAIL  local-notes: missing port-forward command"; fail=1; }
+grep -q 'uninstall.keepData=false:.*PERMANENTLY DELETE' <<<"$notes_local" || { echo "FAIL  local-notes: missing prominent keepData warning"; fail=1; }
+grep -q '1. Create the first admin' <<<"$notes_local" || { echo "FAIL  local-notes: missing install step 1"; fail=1; }
+notes_upg="$(helm template k9w "$notes_chart" -n k9w "${url[@]}" --is-upgrade --show-only templates/notes-render.yaml)"
+grep -q 'UPGRADE NOTES' <<<"$notes_upg" && ! grep -q '1. Create the first admin' <<<"$notes_upg" || { echo "FAIL  upgrade-notes: upgrade should show UPGRADE NOTES without first-install steps"; fail=1; }
 
 # 1) Default (gateway + separate WS URL + delivery) and remote cluster (plain Mattermost, derived WS, DM-only without channelId).
 good alerts-mm-clusters "${url[@]}" \

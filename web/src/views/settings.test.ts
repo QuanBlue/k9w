@@ -1957,7 +1957,76 @@ describe("SettingsSection: the last rows", () => {
     expect(txt).toContain("Total since start: 7");
     expect(txt).toContain("Last error: list failed: timeout");
     expect(findAll(sweeperRow!, "input")).toHaveLength(0);
-    expect(findAll(sweeperRow!, "button")).toHaveLength(0);
+    // Only the InfoTip ⓘ button from SourceBadge is present (no editable actions).
+    const sweeperBtns = findAll(sweeperRow!, "button");
+    expect(sweeperBtns.every((b) => String(b.props.class ?? "").includes("info-tip-btn"))).toBe(true);
+    dispose();
+  });
+
+  it("B-12/B-13/B-14: collapses row revert icons in-cluster, warns on feature-debug RBAC when Helm default is false, and validates on LeaveDialog Save", async () => {
+    const { env } = makeEnv(["k9w:super-admin"]);
+    env.me.inCluster = true;
+    let guardFn: ((to: any, go: () => void) => boolean) | undefined;
+    env.router = {
+      ...env.router,
+      setGuard: (fn: (to: any, go: () => void) => boolean) => {
+        guardFn = fn;
+        return () => {};
+      },
+    };
+    const putMock = vi.fn().mockResolvedValue({ settings: [], live: true, restartedAt: "2030-01-01T00:00:00Z" });
+    h.putSettings.mockImplementation(putMock);
+    h.getSettings.mockResolvedValue({
+      live: true,
+      readOnly: false,
+      restartedAt: "2030-01-01T00:00:00Z",
+      settings: [
+        setting({ key: "feature-debug", group: "debug", value: "false", default: "false", source: "helm", kind: "bool", help: "debug" }),
+        setting({ key: "log-level", group: "network", value: "debug", default: "info", source: "web", kind: "string", help: "level", options: ["debug", "info", "warn", "error"] }),
+        setting({ key: "timezone", group: "network", value: "UTC", default: "", source: "helm", kind: "string", help: "tz" }),
+      ],
+    });
+    const root = createNode("div");
+    let st!: ReturnType<typeof createSettingsStore>;
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "server" });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+
+    // B-12: In-cluster row has 2 action buttons (↺ Revert to Helm + ↶ Undo), not 3 overlapping icons, and clicking ↺ stages null deletion.
+    const logRow = findAll(root, "div").find((d) => d.props.id === "set-row-log-level")!;
+    const logActs = findAll(logRow, "button").filter((b) => String(b.props.class ?? "").includes("set-ico"));
+    expect(logActs).toHaveLength(2);
+    expect(logActs[0]!.props["aria-label"]).toBe("Revert log-level to Helm");
+    logActs[0]!.props.onClick();
+    expect(st.edits()["log-level"]).toBeNull();
+    expect(textOf(logRow)).toContain("will revert to Helm on Save");
+
+    // B-13: Toggling feature-debug ON when Helm default is false shows RBAC warning.
+    st.edit(st.state()!.settings[0]!, "true");
+    expect(findAll(root, "span").some((s) => s.props["data-helm-rbac-warn"] === "feature-debug")).toBe(true);
+
+    // B-14: Invalid edit + LeaveDialog Save routes through requestSaveValidated (flashes error, does NOT call requestSave/putSettings).
+    st.edit(st.state()!.settings[2]!, "Not/A_Real_Zone");
+    const go = vi.fn();
+    expect(guardFn?.("/other", go)).toBe(false);
+    const leaveSave = findAll(root, "button").find((b) => textOf(b).includes("Save") && String(b.props.class ?? "").includes("btn-primary") || textOf(b).includes("Save and leave"));
+    if (leaveSave) {
+      leaveSave.props.onClick();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(putMock).not.toHaveBeenCalled();
+      expect(go).not.toHaveBeenCalled();
+      expect(env.flash).toHaveBeenCalledWith(expect.stringContaining("timezone:"), "err");
+    }
     dispose();
   });
 });

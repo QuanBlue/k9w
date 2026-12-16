@@ -740,13 +740,13 @@ export interface SessionList {
 export const listSessions = (o: { background?: boolean } = {}) => request<SessionList>("/api/auth/sessions", o);
 export const endSession = (id: string) => request<object>("/api/auth/sessions/revoke", { method: "POST", body: { id } });
 
-/** Telegram pairing of a k9w account (ADR 0021). */
+/** Chat app pairing of a k9w account (Telegram and/or Mattermost-compatible). */
 export interface TelegramPairing {
   username: string;
-  tgUserId: number;
+  tgUserId?: number;
   tgUsername?: string;
   tgName?: string;
-  pairedAt: string;
+  pairedAt?: string;
   mmUserId?: string;
   mmUsername?: string;
   mmPairedAt?: string;
@@ -1074,6 +1074,7 @@ export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revok
   request<{ user: AdminUser; enroll?: EnrollLink }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
 export const listTelegramPairings = (o: { background?: boolean } = {}) => request<{ pairings: Record<string, TelegramPairing> }>("/api/admin/telegram/pairings", o);
 export const adminUnpairTelegram = (name: string) => request<void>(`${userPath(name)}/telegram`, { method: "DELETE" });
+export const adminUnpairMattermost = (name: string) => request<void>(`${userPath(name)}/mattermost`, { method: "DELETE" });
 
 // ---- group management (admin console, Users section) ----
 

@@ -182,10 +182,15 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 			// What a reset brings back: the value of the Helm chart, not the one
 			// built into k9w.
 			row.Default = settings.Value(&s.runtime.base, k.Name)
+			if row.Source != "web" && (row.Source == "flag" || row.Source == "env" || row.Default != k.Default) {
+				row.Source = "helm"
+			}
 			if ok, reason := s.runtime.canEditLive(k.Name); !ok {
 				row.ReadOnly = true
 				row.ReadOnlyReason = reason
 			}
+		} else if s.managed && row.Source != "web" && (row.Source == "flag" || row.Source == "env" || val != k.Default) {
+			row.Source = "helm"
 		}
 		rows = append(rows, row)
 	}

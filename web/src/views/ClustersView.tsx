@@ -16,6 +16,7 @@ import {
   checkClusterAccess,
   clearMetricsSource,
   deleteCluster,
+  resetClusterDebug,
   errorText,
   failedTest,
   getClusterAI,
@@ -278,6 +279,18 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       label: "Alerts",
       shortcut: "n",
       dirty: alertsDirty,
+      shortcuts: [
+        ["j / k / ↑ / ↓", "Move row cursor"],
+        ["g / G", "First / last row"],
+        ["Enter / Space", "Toggle or edit focused row"],
+        ["u", "Undo focused row's change"],
+        ["R", "Reset focused row to default"],
+        ["l", "Generate link code (super-admin)"],
+        ["U", "Unlink focused channel (super-admin)"],
+        ["t", "Send test alert to configured channels"],
+        ["r", "Refresh status and delivery log"],
+        ["x", "Toggle clear bot token (applied on Save; super-admin)"],
+      ],
       save: () => alertsHandle?.save() ?? Promise.resolve(null),
       discard: () => {
         alertsHandle?.discard();
@@ -508,6 +521,17 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
+  async function onEditResetDebug(id: string): Promise<{ view?: ClusterDebugView; error?: string }> {
+    try {
+      const res = await withStepUp(() => resetClusterDebug(id));
+      const view = res ?? (await getClusterDebug(id));
+      return { view };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return { error: "cancelled: saving needs a two-factor verification" };
+      return { error: errorText(e).replace(/^\d+ /, "") };
+    }
+  }
+
   async function onEditTestDebug(id: string, nodeNamespace?: string): Promise<ClusterDebugTestResult> {
     return withStepUp(() => testClusterDebug(id, nodeNamespace));
   }
@@ -719,6 +743,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               context={setting("context")}
               settingsLoading={!restricted() && !st.state()}
               managed={st.readOnly()}
+              inCluster={!!env.me.inCluster}
               extraTabs={[alertsTabFor(d.cluster)]}
               onTestCluster={(f) => onEditTest(d.cluster.id, f)}
               onSaveGeneral={(f, force) => onEditSaveGeneral(d.cluster.id, f, force)}
@@ -736,6 +761,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               onSaveAI={(body) => onEditSaveAI(d.cluster.id, body)}
               onLoadDebug={() => getClusterDebug(d.cluster.id)}
               onSaveDebug={(body) => onEditSaveDebug(d.cluster.id, body)}
+              onResetDebug={() => onEditResetDebug(d.cluster.id)}
               onTestDebug={(ns) => onEditTestDebug(d.cluster.id, ns)}
               onOpenSetting={
                 isSuperAdmin(env.me)

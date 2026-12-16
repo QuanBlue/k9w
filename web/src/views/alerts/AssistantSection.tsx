@@ -170,12 +170,16 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         />
       </div>
 
-      {/* Secret values in the private chat */}
+      {/* Secret values in the private chat (Telegram) */}
       <div
         id="al-row-secretsInChat"
         data-setting="secretsInChat"
         class="set-row"
-        classList={{ "set-sel": props.store.isSel("secretsInChat"), "set-dirty": props.store.secretsInChatDirty() }}
+        classList={{
+          "set-sel": props.store.isSel("secretsInChat"),
+          "set-dirty": props.store.secretsInChatDirty(),
+          "al-row-inactive": !s().privateSecrets,
+        }}
         onClick={props.store.rowClick("secretsInChat")}
       >
         <span class="set-mark" aria-hidden="true">
@@ -183,11 +187,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         </span>
         <div class="set-id">
           <div class="set-head">
-            <span class="set-key">Secrets in private chat</span>
+            <span class="set-key">Secrets in Telegram private chat</span>
             <InfoTip
               id="al-help-secretsInChat"
               for="al-in-secretsInChat"
-              label="Info for Secrets in private chat"
+              label="Info for Secrets in Telegram private chat"
               text="Telegram only. After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram, which may retain a copy."
             />
             <span class={`set-src ${s().secretsInChat ? "al-badge-on" : "al-badge-off"}`}>{s().secretsInChat ? "on" : "off"}</span>
@@ -197,7 +201,9 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           </div>
           <div class="set-sub">
             <span class="set-meta">
-              default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
+              default off
+              {!s().privateSecrets ? " · Requires Private Secret links" : ""}
+              {!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
           </div>
         </div>
@@ -206,11 +212,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             id="al-in-secretsInChat"
             class={`set-bool ${s().secretsInChat ? "set-bool-on" : "set-bool-off"}`}
             checked={Boolean(s().secretsInChat)}
-            disabled={!v().canManageBot}
-            title={!v().canManageBot ? SUPER_ADMIN_ONLY : undefined}
+            disabled={!v().canManageBot || !s().privateSecrets}
+            title={!v().canManageBot ? SUPER_ADMIN_ONLY : !s().privateSecrets ? "Requires Private Secret links" : undefined}
             tabIndex={-1}
             enterToggles
-            aria-label="Secrets in private chat enabled"
+            aria-label="Secrets in Telegram private chat enabled"
             aria-describedby="al-help-secretsInChat"
             onMouseDown={noMouseFocus}
             onChange={(checked) => {
@@ -223,13 +229,13 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         <RowEditIcons
           resetDisabled={!v().canManageBot || !s().secretsInChat}
           resetTitle="Reset to default (off) (R)"
-          resetLabel="Reset Secrets in private chat to default"
+          resetLabel="Reset Secrets in Telegram private chat to default"
           onReset={() => {
             props.store.setSelRow("secretsInChat");
             props.store.resetRowToDefault("secretsInChat");
           }}
           undoDisabled={!props.store.secretsInChatDirty()}
-          undoLabel="Undo Secrets in private chat change"
+          undoLabel="Undo Secrets in Telegram private chat change"
           onUndo={() => {
             props.store.setSelRow("secretsInChat");
             props.store.undoRow("secretsInChat");
@@ -242,7 +248,11 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         id="al-row-mmSecretsInChat"
         data-setting="mmSecretsInChat"
         class="set-row"
-        classList={{ "set-sel": props.store.isSel("mmSecretsInChat"), "set-dirty": props.store.mmSecretsInChatDirty() }}
+        classList={{
+          "set-sel": props.store.isSel("mmSecretsInChat"),
+          "set-dirty": props.store.mmSecretsInChatDirty(),
+          "al-row-inactive": !s().privateSecrets,
+        }}
         onClick={props.store.rowClick("mmSecretsInChat")}
       >
         <span class="set-mark" aria-hidden="true">
@@ -264,7 +274,9 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           </div>
           <div class="set-sub">
             <span class="set-meta">
-              default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
+              default off
+              {!s().privateSecrets ? " · Requires Private Secret links" : ""}
+              {!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
             </span>
           </div>
         </div>
@@ -273,8 +285,8 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
             id="al-in-mmSecretsInChat"
             class={`set-bool ${s().mmSecretsInChat ? "set-bool-on" : "set-bool-off"}`}
             checked={Boolean(s().mmSecretsInChat)}
-            disabled={!v().canManageBot}
-            title={!v().canManageBot ? SUPER_ADMIN_ONLY : undefined}
+            disabled={!v().canManageBot || !s().privateSecrets}
+            title={!v().canManageBot ? SUPER_ADMIN_ONLY : !s().privateSecrets ? "Requires Private Secret links" : undefined}
             tabIndex={-1}
             enterToggles
             aria-label="Secrets in Mattermost DMs enabled"

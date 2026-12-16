@@ -99,7 +99,7 @@ export default function CanIView(props: { route: Route }): JSX.Element {
   return (
     <TableFrame
       m={m}
-      title="CanI"
+      title="Can I"
       scope={props.route.name ? `${props.route.name}@${props.route.ns}` : props.route.ns}
       namespaced={!props.route.name}
       label="Your rights"

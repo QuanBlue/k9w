@@ -4224,8 +4224,8 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   border-color: color-mix(in srgb, var(--on) 45%, transparent);
 }
 .set-bool-off:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--error) 12%, var(--bg));
-  border-color: color-mix(in srgb, var(--error) 45%, transparent);
+  background: color-mix(in srgb, var(--off) 14%, var(--bg));
+  border-color: color-mix(in srgb, var(--off) 45%, transparent);
 }
 .set-bool:focus-visible {
   outline: 1px solid var(--focus);
@@ -4237,7 +4237,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .set-bool-off,
 .set-val-off {
-  color: var(--error);
+  color: var(--off);
 }
 .set-src {
   color: var(--dim);
@@ -4249,10 +4249,30 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   color: var(--title-hl);
   border-color: color-mix(in srgb, var(--title-hl) 55%, transparent);
 }
+.set-src-helm,
 .set-src-flag,
 .set-src-env {
   color: var(--info-label);
   border-color: color-mix(in srgb, var(--info-label) 45%, transparent);
+}
+.set-src-console {
+  color: var(--std);
+  border-color: color-mix(in srgb, var(--std) 45%, transparent);
+}
+.src-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4ch;
+}
+.src-badge-base {
+  color: var(--dim);
+  font-size: 0.85em;
+}
+.set-pending-chip {
+  color: var(--pending);
+  font-size: 0.85em;
+  border: 1px solid color-mix(in srgb, var(--pending) 50%, transparent);
+  padding: 0 0.7ch;
 }
 .set-sub {
   min-width: 0;

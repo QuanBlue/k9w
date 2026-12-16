@@ -590,6 +590,9 @@ export function SettingsSection(props: {
           An earlier settings file could not be used and was moved to {st.state()!.setAside}. Check the values here, then delete or rename that file.
         </Banner>
       </Show>
+      <For each={props.hideSettings ? [] : (st.state()?.warnings ?? [])}>
+        {(w) => <Banner level="warn">{w}</Banner>}
+      </For>
       <div class="set-wrap">
       <Show when={!props.hideSettings && !st.readOnly() && st.state()?.live && st.state()?.hint}>
         <p class="set-note">

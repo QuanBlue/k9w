@@ -1208,6 +1208,8 @@ export interface SettingInfo {
   /** In live cluster mode, marks deployment/Helm-only rows that still require helm upgrade. */
   readOnly?: boolean;
   readOnlyReason?: string;
+  /** Set when a console-enabled feature lacks a Helm-gated RBAC or NetworkPolicy rule. */
+  helmWarning?: string;
 }
 
 export interface PendingSettings {
@@ -1246,6 +1248,8 @@ export interface SettingsState {
   credentialsFile?: string;
   /** Read-only status of the optional debug pod sweeper shown in Admin > Server > Debug. */
   debugSweeper?: DebugSweeperStatus;
+  /** Diagnostic warnings about runtime overrides or missing Helm RBAC/NetworkPolicy gates. */
+  warnings?: string[];
 }
 
 export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);
@@ -1536,6 +1540,7 @@ export interface SizingSwitch {
   enabledSource: "web" | "deployment";
   deploymentEnabled: boolean;
   writable?: boolean;
+  helmWarning?: string;
 }
 export const getSizingSwitch = () => request<SizingSwitch>("/api/admin/rightsizing/settings");
 /** Turns right-sizing on or off globally (legacy); step-up needed. */
@@ -1582,6 +1587,7 @@ export interface ClusterDebugView {
   canEdit: boolean;
   updatedAt?: string;
   by?: string;
+  helmWarning?: string;
 }
 
 export interface ClusterDebugBody {

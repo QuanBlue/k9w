@@ -31,9 +31,11 @@ type debugAPI struct {
 	audit    audit.Auditor
 	now      func() time.Time
 	log      *slog.Logger
-	protect  *protect.Policy
-	features func() config.Features
-	limit    *netLimiter
+	protect     *protect.Policy
+	features    func() config.Features
+	inCluster   bool
+	deployDebug bool
+	limit       *netLimiter
 }
 
 // A super-admin reads, saves, and tests per-cluster debug settings. A cluster
@@ -112,16 +114,21 @@ type clusterDebugView struct {
 	ExecEnabled   bool      `json:"execEnabled"`
 	Writable      bool      `json:"writable"`
 	CanEdit       bool      `json:"canEdit"`
-	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
-	By            string    `json:"by,omitempty"`
+	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
+	By          string    `json:"by,omitempty"`
+	HelmWarning string    `json:"helmWarning,omitempty"`
 }
 
-func (d *debugAPI) view(st clusters.DebugState, super bool) clusterDebugView {
+func (d *debugAPI) view(id string, st clusters.DebugState, super bool) clusterDebugView {
 	f := config.Features{}
 	if d.features != nil {
 		f = d.features()
 	}
 	writable := d.reg.Writable()
+	var helmWarn string
+	if d.inCluster && (id == "" || id == clusters.DefaultID) && f.Debug && !d.deployDebug {
+		helmWarn = "Global feature-debug is enabled in the console while Helm has features.debug=false. Helm only grants pods/ephemeralcontainers on the primary cluster when features.debug=true; run helm upgrade --set features.debug=true."
+	}
 	return clusterDebugView{
 		Enabled:       st.Enabled,
 		NodeEnabled:   st.NodeEnabled,
@@ -133,6 +140,7 @@ func (d *debugAPI) view(st clusters.DebugState, super bool) clusterDebugView {
 		CanEdit:       super && writable,
 		UpdatedAt:     st.UpdatedAt,
 		By:            st.By,
+		HelmWarning:   helmWarn,
 	}
 }
 
@@ -145,7 +153,7 @@ func (d *debugAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 	if err != nil {
 		return d.fail(err)
 	}
-	writeSettingsJSON(w, http.StatusOK, d.view(st, auth.ScopeOf(r).Super))
+	writeSettingsJSON(w, http.StatusOK, d.view(id, st, auth.ScopeOf(r).Super))
 	return nil
 }
 
@@ -190,7 +198,7 @@ func (d *debugAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session
 	if err != nil {
 		return d.fail(err)
 	}
-	writeSettingsJSON(w, http.StatusOK, d.view(st, true))
+	writeSettingsJSON(w, http.StatusOK, d.view(id, st, true))
 	return nil
 }
 
@@ -212,7 +220,7 @@ func (d *debugAPI) reset(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	if err != nil {
 		return d.fail(err)
 	}
-	writeSettingsJSON(w, http.StatusOK, d.view(st, true))
+	writeSettingsJSON(w, http.StatusOK, d.view(id, st, true))
 	return nil
 }
 

@@ -643,6 +643,11 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
               Right-sizing for <b>{props.store.cluster().id}</b> is currently <b classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}>{sw().enabled ? "on" : "off"}</b> (
               {sw().enabledSource === "web" ? "set here" : "default of the deployment"}; chart default is {sw().deploymentEnabled ? "on" : "off"}).
             </p>
+            <Show when={sw().helmWarning}>
+              <div class="cl-warn" role="note" data-rightsizing-helm-warn>
+                {sw().helmWarning}
+              </div>
+            </Show>
             <div class="info-tip-check">
               <Check
                 id="rs-enabled"

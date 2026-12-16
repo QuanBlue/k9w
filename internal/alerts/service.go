@@ -1081,6 +1081,10 @@ type View struct {
 	Enabled           bool   `json:"enabled"`
 	EnabledSource     string `json:"enabledSource"`
 	DeploymentEnabled bool   `json:"deploymentEnabled"`
+	// HelmWarning is set by the HTTP API when alerts are enabled in the console
+	// on the primary cluster while Helm has alerts.enabled=false without primary
+	// deployment alert configuration (so RBAC/NetworkPolicy may be missing).
+	HelmWarning string `json:"helmWarning,omitempty"`
 	// TokenSet says a usable token is set; TokenProblem why not. TokenSource
 	// is file (a file or Secret of the deployment) or web (set in the
 	// console). TokenStorable says the console can store one.

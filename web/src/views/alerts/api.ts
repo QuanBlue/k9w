@@ -274,6 +274,8 @@ export interface ClusterAlertSummary {
   enabled: boolean;
   enabledSource: "deployment" | "default" | "web";
   deploymentEnabled: boolean;
+  /** Set when primary alerts are console-enabled without Helm RBAC/NetworkPolicy. */
+  helmWarning?: string;
   tokenSet: boolean;
   tokenSource?: "file" | "web";
   tokenProblem?: string;
@@ -309,6 +311,8 @@ export interface AlertsView {
   enabledSource: "deployment" | "default" | "web";
   /** The default of the deployment on primary (false on remote). */
   deploymentEnabled: boolean;
+  /** Set when primary alerts are console-enabled without Helm RBAC/NetworkPolicy. */
+  helmWarning?: string;
   settings: AlertSettings;
   forecastMetricsConfigured?: boolean;
   tokenSet: boolean;

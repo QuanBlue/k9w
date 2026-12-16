@@ -742,14 +742,16 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			return cfg.Features
 		}
 		(&debugAPI{
-			reg:      reg,
-			svc:      svc,
-			audit:    opts.Audit,
-			now:      now,
-			log:      log,
-			protect:  protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome),
-			features: liveFeatures,
-			limit:    newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+			reg:         reg,
+			svc:         svc,
+			audit:       opts.Audit,
+			now:         now,
+			log:         log,
+			protect:     protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome),
+			features:    liveFeatures,
+			inCluster:   cfg.Mode == config.ModeInCluster,
+			deployDebug: cfg.Features.Debug,
+			limit:       newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 		}).mount(adm)
 		if mb, problem := clusterBackend(cfg, d); mb != nil {
 			a.sources.Configure(d.guard.wrap(mb), a.keys.AI)
@@ -764,10 +766,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		(&metricsAPI{
 			src: a.sources, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
-			limit:    newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
-			deployOn: cfg.Features.RightSizing,
-			ai:       a.ai,
-			aiOn:     aiOn,
+			limit:     newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+			deployOn:  cfg.Features.RightSizing,
+			inCluster: cfg.Mode == config.ModeInCluster,
+			ai:        a.ai,
+			aiOn:      aiOn,
 		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
@@ -826,7 +829,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		tee.to.Store(a.alerts)
 		(&alertsAPI{
 			alerts: a.alerts, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
-			limit: newNetLimiter(alertTestsPerMinute, time.Minute),
+			inCluster: cfg.Mode == config.ModeInCluster,
+			limit:     newNetLimiter(alertTestsPerMinute, time.Minute),
 		}).mount(adm)
 		tgAPI = &telegramAPI{
 			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,

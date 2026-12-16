@@ -86,6 +86,11 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
             </Show>
           </div>
         </Show>
+        <Show when={view()?.helmWarning}>
+          <div class="cl-warn" role="note" data-debug-helm-warn>
+            {view()!.helmWarning}
+          </div>
+        </Show>
         <Show when={props.store.restricted()}>
           <div class="cl-hint" role="note">
             Only members of <code>k9w:super-admin</code> can change per-cluster debug switches. You can run Test to check this cluster's readiness.

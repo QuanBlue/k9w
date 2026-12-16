@@ -445,8 +445,9 @@ type alertsAPI struct {
 	svc    *auth.Service
 	audit  audit.Auditor
 	now    func() time.Time
-	log    *slog.Logger
-	limit  *netLimiter // test messages per administrator
+	log       *slog.Logger
+	limit     *netLimiter // test messages per administrator
+	inCluster bool
 }
 
 // alertTestsPerMinute bounds the test messages of one administrator.
@@ -563,6 +564,19 @@ func (s *alertsAPI) writeView(w http.ResponseWriter, r *http.Request, id string)
 		return s.failed(err)
 	}
 	v.CanManageBot = auth.ScopeOf(r).Super
+	if s.inCluster && (id == "" || id == clusters.DefaultID) && v.Enabled && !v.DeploymentEnabled {
+		hasPrimaryFile := false
+		for _, ch := range v.Channels {
+			if (ch.ID == alerts.ChannelTelegram || ch.ID == alerts.ChannelMattermost) &&
+				(ch.TokenSource == alerts.SourceFile || ch.LinkSource == alerts.SourceFile || ch.ConfigSource == alerts.SourceFile) {
+				hasPrimaryFile = true
+				break
+			}
+		}
+		if !hasPrimaryFile {
+			v.HelmWarning = "Alerts are enabled in the console while Helm has alerts.enabled=false (and no primary Helm alert config). The alerts ClusterRole and NetworkPolicy egress rules are not rendered by Helm until you run helm upgrade --set alerts.enabled=true (and alerts.certificateExpiry=true for TLS expiry checks, or configure networkPolicy.*)."
+		}
+	}
 	if !v.CanManageBot {
 		v.CodeExpires = ""
 		for i := range v.Channels {

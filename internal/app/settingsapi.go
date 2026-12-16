@@ -131,6 +131,9 @@ type settingRow struct {
 	// live editing is active.
 	ReadOnly       bool   `json:"readOnly,omitempty"`
 	ReadOnlyReason string `json:"readOnlyReason,omitempty"`
+	// HelmWarning flags when a console-enabled feature lacks a Helm-gated RBAC
+	// or NetworkPolicy rule in the cluster.
+	HelmWarning string `json:"helmWarning,omitempty"`
 }
 
 type pendingView struct {
@@ -221,14 +224,23 @@ func (s *settingsAPI) getManaged(w http.ResponseWriter) {
 
 func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
 	if s.runtime != nil {
+		rows := s.rows(nil)
+		warns := s.runtime.Warnings()
+		for i := range rows {
+			if rows[i].Key == "feature-debug" && rows[i].Value == "true" && s.cfg != nil && !s.cfg.Features.Debug {
+				msg := "Debug containers are enabled in the console while Helm has features.debug=false. Helm only grants pods/ephemeralcontainers on the primary cluster when features.debug=true; run helm upgrade --set features.debug=true."
+				rows[i].HelmWarning = msg
+				warns = append(warns, msg)
+			}
+		}
 		out := map[string]any{
-			"settings": s.rows(nil), "pending": nil,
-			"file":        "Secret " + store.SettingsSecretName,
-			"restartedAt": s.started.UTC().Format(time.RFC3339Nano),
-			"readOnly":    false, "live": true, "hint": liveClusterHint,
+			"settings": rows, "pending": nil,
+			"file":         "Secret " + store.SettingsSecretName,
+			"restartedAt":  s.started.UTC().Format(time.RFC3339Nano),
+			"readOnly":     false, "live": true, "hint": liveClusterHint,
 			"debugSweeper": s.sweeper(),
 		}
-		if warns := s.runtime.Warnings(); len(warns) > 0 {
+		if len(warns) > 0 {
 			out["warnings"] = warns
 		}
 		writeSettingsJSON(w, http.StatusOK, out)

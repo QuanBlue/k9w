@@ -225,6 +225,9 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
               <Banner level="info">Loading alert settings…</Banner>
             </Match>
             <Match when={store.view()}>
+              <Show when={store.view()?.helmWarning}>
+                <Banner level="warn">{store.view()!.helmWarning}</Banner>
+              </Show>
               <AlertsSwitchSection store={store} />
               <Show when={store.enabledVal()}>
                 <ChannelsSection store={store} />

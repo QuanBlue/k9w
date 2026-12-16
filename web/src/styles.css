@@ -4896,6 +4896,21 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   border: 1px solid var(--border, currentColor);
   border-radius: 3px;
 }
+.ac-chip-missing {
+  border-color: var(--msg-warn);
+  color: var(--msg-warn);
+}
+.ac-ns-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ac-ns-warn-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .ac-chip button {
   all: unset;
   cursor: pointer;
@@ -5566,6 +5581,34 @@ mark.fh {
 .vp-detail {
   color: var(--dim);
   word-break: break-word;
+}
+.vp-fix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vp-snippet-wrap,
+.ac-snippet-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.vp-snippet,
+.ac-snippet {
+  flex: 1;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--sep);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  overflow-x: auto;
+  font-size: 0.9em;
+  white-space: pre;
+}
+.vp-copy,
+.ac-copy {
+  flex-shrink: 0;
 }
 .vp-note {
   color: var(--dim);

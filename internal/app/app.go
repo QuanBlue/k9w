@@ -702,6 +702,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// Who administers which cluster, and who may change which account: the
 		// access tables say.
 		reg.SetProtected(cfg.ProtectedNamespaces)
+		if cfg.Mode == config.ModeInCluster {
+			reg.SetAccessNamespaces(cfg.AccessNamespaces)
+		}
 		svc.SetRights(reg.Rights)
 		ca := &clustersAPI{
 			reg: reg, svc: svc, sources: a.sources, audit: opts.Audit, now: now, log: log,

@@ -256,6 +256,9 @@ spec:
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
               value: {{ join "," .Values.auth.groups | quote }}
+            # Namespaces allowed for per-namespace access-table impersonation (rbac.accessNamespaces).
+            - name: K9W_ACCESS_NAMESPACES
+              value: {{ join "," ((.Values.rbac).accessNamespaces | default list) | quote }}
             - name: K9W_TOTP_ISSUER
               value: {{ .Values.auth.totpIssuer | quote }}
             - name: K9W_SESSION_IDLE_TIMEOUT

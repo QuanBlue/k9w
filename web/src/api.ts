@@ -69,6 +69,8 @@ export interface Me {
   stepUpValidUntil?: string;
   /** Protected namespaces of this cluster, told to administrators only (the bulk confirm asks more for them). */
   protectedNamespaces?: string[];
+  /** In-cluster Helm rbac.accessNamespaces for the primary cluster, told only to admins who can administer it. Absent when unknown (remote cluster, local/dev, non-admin). */
+  accessNamespaces?: string[];
   /** "" or "/a/k9w" (D.1). */
   basePath?: string;
   /** The assistant: on in this server, and a provider with a model is set up. Absent on older servers. */
@@ -138,6 +140,24 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+export interface ImpersonationForbidden {
+  group: string;
+  namespace: string;
+  role: string;
+}
+
+/** Structured details from a 403 impersonation_not_allowed error envelope. */
+export function impersonationForbiddenOf(e: ApiError): ImpersonationForbidden | undefined {
+  if (e.code !== "impersonation_not_allowed") return undefined;
+  const err = (e.detail as { error?: Record<string, unknown> } | undefined)?.error;
+  if (!err) return undefined;
+  const group = typeof err.group === "string" ? err.group : "";
+  const namespace = typeof err.namespace === "string" ? err.namespace : "";
+  const role = typeof err.role === "string" ? err.role : "";
+  if (!group || !namespace || !role) return undefined;
+  return { group, namespace, role };
 }
 
 /**
@@ -923,6 +943,8 @@ export function errorText(e: unknown): string {
     if (e.code === "invalid_credentials") return "invalid username or password";
     if (e.code === "apiserver_timeout" || e.code === "timeout") return "The API server did not answer in time.";
     if (e.code === "apiserver_unavailable") return "The API server is unreachable.";
+    const imp = impersonationForbiddenOf(e);
+    if (imp) return `k9w is not allowed to act as ${imp.group} on this cluster.`;
     return e.status ? `${e.status} ${e.message}` : e.message;
   }
   return e instanceof Error ? e.message : String(e);
@@ -1334,6 +1356,8 @@ export interface AdminCluster extends ClusterInfo {
   ceiling?: Ceiling;
   /** Per row of access (same order): why it gives more than the kubeconfig can back, "" when it does not. */
   accessExceeds?: string[];
+  /** In-cluster Helm rbac.accessNamespaces for the primary cluster; absent when unknown (remote cluster or local/dev mode). */
+  accessNamespaces?: string[];
   createdAt?: string;
   updatedAt?: string;
   // The monitor's last snapshot (absent until the first check).

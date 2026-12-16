@@ -143,6 +143,9 @@ export interface ErrFrame {
   code: number;
   message: string;
   reason?: string;
+  group?: string;
+  namespace?: string;
+  role?: string;
   cleanup?: DebugCleanup;
 }
 
@@ -266,6 +269,9 @@ export function parseFrame(text: string): ServerFrame | null {
         message: typeof f.message === "string" ? f.message : "",
       };
       if (reason) e.reason = reason;
+      if (typeof f.group === "string" && f.group !== "") e.group = f.group;
+      if (typeof f.namespace === "string" && f.namespace !== "") e.namespace = f.namespace;
+      if (typeof f.role === "string" && f.role !== "") e.role = f.role;
       const cl = parseDebugCleanup(f.cleanup);
       if (cl) e.cleanup = cl;
       return e;

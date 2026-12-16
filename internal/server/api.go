@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -211,6 +212,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		ai = &aiState{Enabled: true, Configured: s.ai.ConfiguredFor(id.Cluster)}
 	}
 	features.AI = ai != nil && ai.Configured && s.ai.Allowed(id)
+	superAdmin := !s.cfg.Dev && kube.IsSuperAdmin(groups)
+	adminCl := s.adminClusters(id.Username, groups)
 	writeJSON(w, http.StatusOK, struct {
 		Username         string     `json:"username"`
 		Groups           []string   `json:"groups"`
@@ -236,6 +239,11 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// ProtectedNamespaces is told to those who may write in them only (the
 		// others do not see them at all): a bulk confirm asks more for them.
 		ProtectedNamespaces []string `json:"protectedNamespaces,omitempty"`
+		// AccessNamespaces is the in-cluster Helm rbac.accessNamespaces list
+		// (K9W_ACCESS_NAMESPACES) for the primary cluster, told only to users who
+		// can administer it. Omitted (nil) for remote clusters, non-in-cluster
+		// modes, or non-admin users.
+		AccessNamespaces *[]string `json:"accessNamespaces,omitempty"`
 		// SuperAdmin: the account is in k9w:super-admin. AdminClusters are the
 		// clusters it is the k9w cluster admin of: the admin console shows their
 		// sections; the server checks every request again.
@@ -246,7 +254,24 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		TopRole  string `json:"topRole"`
 		Timezone string `json:"timezone,omitempty"`
 	}{id.Username, groups, s.meFeatures(features, id, true), s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id),
-		!s.cfg.Dev && kube.IsSuperAdmin(groups), s.adminClusters(id.Username, groups), s.topRole(id.Username, groups), s.timezone()})
+		s.accessNamespacesFor(sc.info.ID, superAdmin, adminCl), superAdmin, adminCl, s.topRole(id.Username, groups), s.timezone()})
+}
+
+// accessNamespacesFor returns the known in-cluster rbac.accessNamespaces list
+// for users who can administer the primary cluster, or nil when unknown or
+// outside scope (remote cluster, local/dev mode, non-admin).
+func (s *Server) accessNamespacesFor(clusterID string, superAdmin bool, adminClusters []string) *[]string {
+	if s.cfg.Mode != config.ModeInCluster || !homeCluster(clusterID) {
+		return nil
+	}
+	if !superAdmin && !slices.Contains(adminClusters, "default") {
+		return nil
+	}
+	out := slices.Clone(s.cfg.AccessNamespaces)
+	if out == nil {
+		out = []string{}
+	}
+	return &out
 }
 
 // debugFeatures is the "debug" object inside /api/me features (ADR 0027),
@@ -562,6 +587,18 @@ func (s *Server) kubeError(w http.ResponseWriter, r *http.Request, err error) {
 		}
 		if se.Code == http.StatusForbidden {
 			markClusterRefusal(r)
+			if im, ok := kube.AsImpersonationForbidden(err); ok {
+				writeJSON(w, http.StatusForbidden, map[string]any{
+					"error": map[string]string{
+						"code":      "impersonation_not_allowed",
+						"message":   se.Message,
+						"group":     im.Group,
+						"namespace": im.Namespace,
+						"role":      im.Role,
+					},
+				})
+				return
+			}
 		}
 		writeError(w, se.Code, snake(se.Reason), se.Message)
 		return

@@ -85,6 +85,7 @@ k9w only answers for the host in `externalURL`.
 | `pulses.history` | `true` | Keep 24 h of `:pulses` resource health counts using a read-only ClusterRole (`list` on core/apps/batch kinds) |
 | `clusters.remote` | `[]` | Declarative remote clusters (`--clusters-config`); read-only in Admin > Clusters, credentials kept in `existingSecret` or `<fullname>-clusters-creds` |
 | `rbac.namespaces`, `rbac.editorSecrets` | `[]`, `none` | Namespaces where `k9w:editor` may write (`[]` = read-only), and whether editors may read Secrets (`none`, `namespaces`, `all`) |
+| `rbac.accessNamespaces`, `rbac.accessBindings` | `[]`, `false` | Namespaces allowed for per-namespace access-table rows (only adds impersonation of `k9w:ns:<ns>:<role>`; never limits global or admin roles), and whether to create viewer/editor RoleBindings in those namespaces (never the release namespace) |
 | `backup.objectStorage.enabled` | `false` | Scheduled age-encrypted backups to S3-compatible storage (`backup.objectStorage.*`) |
 | `audit.persistence.enabled`, `audit.webhook.url` | `false`, `""` | Extra audit sinks besides stdout: a PVC (`replicaCount: 1` only) or an HTTPS webhook |
 | `logLevel`, `timezone` | `info`, `""` | Log verbosity (`debug`–`error`) and display IANA timezone (`""` = browser local); both live-editable in **Admin > Server** |

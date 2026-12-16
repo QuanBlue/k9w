@@ -16,6 +16,19 @@ func (r *Registry) SetProtected(namespaces []string) {
 	r.protected = slices.Clone(namespaces)
 }
 
+// SetAccessNamespaces records the namespaces allowed for per-namespace
+// impersonation on the primary cluster (K9W_ACCESS_NAMESPACES / Helm
+// rbac.accessNamespaces, in-cluster mode only). Call it before serving.
+// A nil slice is stored as an empty slice so AdminInfo distinguishes a known
+// empty list ([]) from an unknown list (nil/omitted).
+func (r *Registry) SetAccessNamespaces(namespaces []string) {
+	cp := slices.Clone(namespaces)
+	if cp == nil {
+		cp = []string{}
+	}
+	r.accessNS = &cp
+}
+
 // Excluded reports whether a k9w cluster admin may not grant ns: kube-system or
 // a protected namespace.
 func (r *Registry) Excluded(ns string) bool {

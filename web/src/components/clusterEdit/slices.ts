@@ -2,13 +2,16 @@
 
 import { createEffect, createMemo, createSignal, on, type Accessor, type Setter } from "solid-js";
 import {
+  accessNamespacesSnippet,
   adminRows,
   allNamespacesRow,
   ceilingProblem,
   effective,
   grantsClusterAdmin,
+  missingAccessNamespaces,
   nsProblem,
   roleName,
+  rowMissingAccessNamespaces,
 } from "../../access";
 import {
   errorText,
@@ -284,6 +287,18 @@ export function createAccessSlice(
   };
   const acLastAdmin = (i: number) => isAdminRow(acRows()[i]!) && acRows().filter(isAdminRow).length === 1;
   const acWide = () => entriesOf(acRows()).filter((e) => e.name !== "" && allNamespacesRow(e));
+  // Known in-cluster Helm rbac.accessNamespaces (primary cluster, impersonation mode only; undefined = unknown).
+  const acAllowedNs = () => (props.cluster.primary && !shared() ? props.cluster.accessNamespaces : undefined);
+  const acRowMissingNs = (i: number): string[] => rowMissingAccessNamespaces(entriesOf([acRows()[i]!])[0]!, acAllowedNs());
+  const acMissingNs = createMemo(() => missingAccessNamespaces(entriesOf(acRows()), acAllowedNs()));
+  const acMissingSnippet = createMemo(() => {
+    const miss = acMissingNs();
+    return miss.length > 0 ? accessNamespacesSnippet(acAllowedNs() ?? [], miss) : "";
+  });
+  const acIsMissingNs = (ns: string): boolean => {
+    const allowed = acAllowedNs();
+    return allowed !== undefined && !allowed.includes(ns);
+  };
 
   const accessDirty = createMemo(() => clusterEditable() && JSON.stringify(entriesOf(acRows())) !== acInitJson());
 
@@ -328,6 +343,11 @@ export function createAccessSlice(
     acCommit,
     acLastAdmin,
     acWide,
+    acAllowedNs,
+    acRowMissingNs,
+    acMissingNs,
+    acMissingSnippet,
+    acIsMissingNs,
     accessDirty,
     ensureAccessHints,
     applyAccessSaved: (all: AccessEntry[]) => {

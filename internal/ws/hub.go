@@ -1304,6 +1304,9 @@ func failBody(err error) []byte {
 		if se.Code == http.StatusServiceUnavailable {
 			return errReasonBody(http.StatusServiceUnavailable, ReasonAPIServerUnavailable, se.Message)
 		}
+		if im, ok := kube.AsImpersonationForbidden(err); ok {
+			return errImpersonationBody(im, se.Message)
+		}
 		return errBody(se.Code, se.Message)
 	}
 	return errReasonBody(http.StatusServiceUnavailable, ReasonAPIServerUnavailable, "cannot reach the Kubernetes API server")

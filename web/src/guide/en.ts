@@ -1243,6 +1243,7 @@ export const en: Section[] = [
             list: [
               "`k9w:super-admin` is admin everywhere unless its row is changed.",
               "`cluster-admin` (a user or group, all namespaces) makes a k9w cluster admin of that cluster. Apply the RBAC YAML (`y`) afterwards, the primary cluster's too: the chart does not bind `k9w:cluster-admin`.",
+              "In a Helm install, per-namespace rows impersonate `k9w:ns:<ns>:<role>`: add those namespaces to `rbac.accessNamespaces` (`helm upgrade`) and apply the RoleBindings from `y` (or set `rbac.accessBindings: true` for viewer and editor rows; never the release namespace). `rbac.accessNamespaces` only adds impersonation of namespace-scoped groups — it never limits `k9w:super-admin`, admin rows on all namespaces (`k9w:admin`), cluster admins (`k9w:cluster-admin`), or global viewer/editor rows.",
               "`out of date` means: apply the manifest again, then `Applied`.",
             ],
           },

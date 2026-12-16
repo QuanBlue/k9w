@@ -1,8 +1,9 @@
 // Access tab of ClusterEditModal: per-cluster role/namespace table and collapsible RBAC YAML.
 
-import { For, Index, Show, type JSX } from "solid-js";
+import { createSignal, For, Index, Show, type JSX } from "solid-js";
 import { ADMIN_GROUP, ADMIN_ROWS_ONLY, ALL_ROLES, nameProblem, ROLE_NOTE, roleName } from "../../access";
 import { SHARED_AUDIT_NOTE } from "../../clusters";
+import { InfoTip } from "../InfoTip";
 import { RbacBody } from "../RbacDialog";
 import { Combobox, Select } from "../Select";
 import type { ClusterEditStore } from "./store";
@@ -70,6 +71,23 @@ function RbacSection(props: { store: ClusterEditStore }): JSX.Element {
 }
 
 export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
+  const [copiedNs, setCopiedNs] = createSignal(false);
+
+  function copyMissingSnippet() {
+    const text = props.store.acMissingSnippet();
+    if (!text) return;
+    const p = typeof navigator !== "undefined" ? navigator.clipboard?.writeText(text) : undefined;
+    if (p) {
+      void p.then(
+        () => {
+          setCopiedNs(true);
+          props.store.getOnFlash()?.("Copied Helm values snippet.", "ok");
+        },
+        () => props.store.getOnFlash()?.("Could not copy to clipboard; select the snippet and press Ctrl-C.", "warn"),
+      );
+    }
+  }
+
   return (
     <div class="auth-form ac-form">
       <p class="cl-hint">
@@ -139,7 +157,17 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                               </span>
                             }
                           >
-                            <For each={r().namespaces}>{(n) => <span class="ac-chip">{n}</span>}</For>
+                            <For each={r().namespaces}>
+                              {(n) => (
+                                <span
+                                  class="ac-chip"
+                                  classList={{ "ac-chip-missing": props.store.acIsMissingNs(n) }}
+                                  title={props.store.acIsMissingNs(n) ? `${n} is not in Helm rbac.accessNamespaces` : undefined}
+                                >
+                                  {n}
+                                </span>
+                              )}
+                            </For>
                           </Show>
                         </Show>
                       </div>
@@ -217,7 +245,11 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                     </Show>
                     <For each={r().namespaces}>
                       {(n) => (
-                        <span class="ac-chip">
+                        <span
+                          class="ac-chip"
+                          classList={{ "ac-chip-missing": props.store.acIsMissingNs(n) }}
+                          title={props.store.acIsMissingNs(n) ? `${n} is not in Helm rbac.accessNamespaces` : undefined}
+                        >
                           {n}
                           <button type="button" aria-label={`remove namespace ${n}`} title="Remove this namespace" onClick={() => props.store.acPatch(i, { namespaces: r().namespaces.filter((x) => x !== n) })}>
                             ×
@@ -293,6 +325,37 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
       <Show when={props.store.restricted()}>
         <div class="cl-hint" classList={{ "cl-err": props.store.acRefused() }} role="note" aria-label="Rows for k9w:super-admin only">
           {ADMIN_ROWS_ONLY}
+        </div>
+      </Show>
+      <Show when={props.store.acMissingNs().length > 0}>
+        <div class="cl-warn ac-ns-warn" role="note" aria-label="Namespaces missing from Helm rbac.accessNamespaces" data-ac-missing-ns="">
+          <div class="ac-ns-warn-head">
+            <span>
+              Namespace(s) not in Helm <code>rbac.accessNamespaces</code>: <strong>{props.store.acMissingNs().join(", ")}</strong>.
+            </span>
+            <InfoTip
+              id="ac-ns-help"
+              label="About rbac.accessNamespaces"
+              text="rbac.accessNamespaces only adds impersonation of namespace-scoped groups (k9w:ns:<ns>:<role>). It never limits k9w:super-admin, admin rows on all namespaces (k9w:admin), cluster admins (k9w:cluster-admin), or global viewer/editor rows."
+            />
+          </div>
+          <div>
+            Add them to your Helm values and run <code>helm upgrade</code>, then apply the RoleBindings from the RBAC YAML section (or set <code>rbac.accessBindings: true</code> for viewer/editor rows):
+          </div>
+          <div class="ac-snippet-wrap">
+            <pre class="ac-snippet" data-ac-ns-snippet="">
+              <code>{props.store.acMissingSnippet()}</code>
+            </pre>
+            <button
+              type="button"
+              class="btn ac-copy"
+              data-ac-ns-copy=""
+              title="Copy Helm values snippet"
+              onClick={copyMissingSnippet}
+            >
+              &lt;{copiedNs() ? "Copied" : "Copy"}&gt;
+            </button>
+          </div>
         </div>
       </Show>
       <Show when={props.store.acWide().length > 0}>

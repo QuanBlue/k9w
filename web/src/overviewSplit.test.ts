@@ -15,10 +15,10 @@ describe("overview summary columns", () => {
   it("lays the cards out in columns with no empty slot, whichever are shown", () => {
     const four = summaryColumns(["attention", "namespaces", "cluster", "events"]);
     expect(four.cols).toEqual([
-      ["attention", "events"],
-      ["namespaces", "cluster"],
+      ["attention", "cluster"],
+      ["namespaces", "events"],
     ]);
-    expect(four).toMatchObject({ colDefault: 0.6, shape: "attention+events|namespaces+cluster", splitters: ["col", "row0", "row1"] });
+    expect(four).toMatchObject({ colDefault: 0.55, shape: "attention+cluster|namespaces+events", splitters: ["col", "row0", "row1"] });
     // No nodes: Needs attention at full height on the left, the other two stacked on the right.
     const three = summaryColumns(["attention", "namespaces", "events"]);
     expect(three).toMatchObject({ cols: [["attention"], ["namespaces", "events"]], splitters: ["col", "row1"], topBasis: [null, null] });
@@ -26,7 +26,7 @@ describe("overview summary columns", () => {
     expect(summaryColumns(["attention", "namespaces", "events"], { namespaces: 5 }).topBasis[1]).toBe("min(calc(var(--row-h) * 5), 50%)");
     expect(summaryColumns(["attention", "namespaces", "events"], { namespaces: 2 }).topBasis[1]).toBe("min(calc(var(--row-h) * 4), 50%)");
     expect(summaryColumns(["attention", "namespaces", "cluster", "events"], { namespaces: 5 }).topBasis).toEqual([null, null]);
-    expect(summaryColumns(["attention", "events"])).toMatchObject({ cols: [["attention"], ["events"]], colDefault: 0.6, splitters: ["col"] });
+    expect(summaryColumns(["attention", "events"])).toMatchObject({ cols: [["attention"], ["events"]], colDefault: 0.55, splitters: ["col"] });
     expect(summaryColumns(["namespaces", "events"])).toMatchObject({ colDefault: 0.5, shape: "namespaces|events" });
     expect(summaryColumns(["events"])).toMatchObject({ cols: [["events"]], splitters: [] });
     expect(summaryColumns([])).toMatchObject({ cols: [], splitters: [] });

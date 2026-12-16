@@ -13,7 +13,7 @@ export interface SummaryColumns {
   colDefault: number;
   /** Per column of two cards: a CSS flex-basis for the top card while its border was not dragged (null: half). */
   topBasis: (string | null)[];
-  /** The layout's shape ("attention+events|namespaces+cluster"): what the saved sizes are kept under. */
+  /** The layout's shape ("attention+cluster|namespaces+events"): what the saved sizes are kept under. */
   shape: string;
   /** The borders of this shape: "col" between the columns, "row<i>" inside column i. */
   splitters: string[];
@@ -21,9 +21,10 @@ export interface SummaryColumns {
 
 /**
  * The columns of the summary for the cards shown, in their order: four make two columns of two
- * (Needs attention over the events, the namespaces over the cluster); three put the first at full
- * height on the left and the others stacked on the right, the top one taking the lines it needs
- * (`need`, at most half); two sit side by side; one fills the frame.
+ * reading 1, 2 across the top and 3, 4 across the bottom (Needs attention over Cluster & nodes,
+ * Namespaces over Warning events & changes); three put the first at full height on the left and
+ * the others stacked on the right, the top one taking the lines it needs (`need`, at most half);
+ * two sit side by side; one fills the frame.
  */
 export function summaryColumns(shown: readonly BlockId[], need: Partial<Record<BlockId, number>> = {}): SummaryColumns {
   let cols: BlockId[][];
@@ -31,8 +32,8 @@ export function summaryColumns(shown: readonly BlockId[], need: Partial<Record<B
   switch (shown.length) {
     case 4:
       cols = [
-        [shown[0]!, shown[3]!],
-        [shown[1]!, shown[2]!],
+        [shown[0]!, shown[2]!],
+        [shown[1]!, shown[3]!],
       ];
       topBasis.push(null, null);
       break;
@@ -50,8 +51,9 @@ export function summaryColumns(shown: readonly BlockId[], need: Partial<Record<B
       cols = shown.length ? [[shown[0]!]] : [];
       topBasis.push(null);
   }
-  // The attention list has the long columns.
-  const colDefault = cols.length < 2 ? 1 : shown[0] === "attention" ? 0.6 : 0.5;
+  // Needs attention and Cluster & nodes sit in the slightly wider left column while leaving room
+  // for Namespaces CPU/MEM columns on 1024px-1280px screens.
+  const colDefault = cols.length < 2 ? 1 : shown[0] === "attention" ? 0.55 : 0.5;
   const splitters = [...(cols.length > 1 ? ["col"] : []), ...cols.flatMap((c, i) => (c.length > 1 ? [`row${i}`] : []))];
   return { cols, colDefault, topBasis, shape: cols.map((c) => c.join("+")).join("|"), splitters };
 }

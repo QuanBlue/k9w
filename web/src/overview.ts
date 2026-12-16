@@ -362,10 +362,10 @@ function namespaces(r: OverviewReport): BlockData {
   });
   const header = ["NAMESPACE", "PODS", "FAILING", "WORKLOADS", ...(cpuCol ? ["CPU"] : []), ...(memCol ? ["MEM"] : [])];
   const gone = [...(cpuCol ? [] : ["CPU"]), ...(memCol ? [] : ["MEM"])];
-  // Each CPU and MEM cell is the value in 6ch, a space, then its bar (see .ov-barcell). The card
-  // keeps fixed widths, the name capped and the room left after the last column; the full view
-  // spreads the columns over the whole width, the bars growing with it.
-  const cardCols = `minmax(12ch, 40ch) 6ch 9ch 11ch${cpuCol ? " 13ch" : ""}${memCol ? " 13ch" : ""} minmax(0, 1fr)`;
+  // Each CPU and MEM cell is the value, a small gap, then its bar (see .ov-barcell). The card
+  // keeps compact fixed tracks so NAMESPACE..MEM all fit at 1024px and 1280px without clipping;
+  // the full view spreads the columns over the whole width, the bars growing with it.
+  const cardCols = `minmax(10ch, 1fr) 5ch 7.5ch 9.5ch${cpuCol ? " 10ch" : ""}${memCol ? " 10ch" : ""}`;
   const use = " minmax(13ch, 2fr)";
   const cols = `minmax(12ch, 3fr) minmax(6ch, 1fr) minmax(9ch, 1fr) minmax(11ch, 1fr)${cpuCol ? use : ""}${memCol ? use : ""}`;
   return {
@@ -562,7 +562,7 @@ function events(r: OverviewReport, now: number): BlockData {
     });
   }
   if (!r.changes.length) rows.push({ key: "c-none", level: "dim", heading: true, cells: ["  none"] });
-  return { id: "events", header: ["", "REASON / CHANGE", "OBJECT", "AGE", "MESSAGE"], num: [3], rows, empty: "", cardCols: "11ch 22ch minmax(14ch, 1fr) 5ch", cardCells: 4 };
+  return { id: "events", header: ["", "REASON / CHANGE", "OBJECT", "AGE", "MESSAGE"], num: [3], rows, empty: "", cardCols: "minmax(6ch, 11ch) minmax(12ch, 20ch) minmax(12ch, 1fr) 5ch", cardCells: 4 };
 }
 
 /** The slots of the timelines: 12 of 5 minutes, the oldest first. */

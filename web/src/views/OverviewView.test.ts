@@ -192,7 +192,7 @@ describe("overview view: the borders between the cards", () => {
     const [split] = splits(t.root, "col");
     expect(split.props["aria-orientation"]).toBe("vertical");
     expect(split.props["aria-valuenow"]).toBe(50);
-    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.6 1 0px"); // Needs attention's column: 60% by default
+    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.55 1 0px"); // Needs attention's column: 55% by default
     sides(split, 600, 400);
     // Only the main button drags.
     split.props.onPointerDown(ev({ button: 2, clientX: 100 }));
@@ -214,7 +214,7 @@ describe("overview view: the borders between the cards", () => {
     expect(split.releasePointerCapture).toHaveBeenCalledWith(7);
     expect(body.classList.remove).toHaveBeenCalledWith("splitting", "splitting-col", "splitting-row");
     expect(split.classList.contains("dragging")).toBe(false);
-    expect(JSON.parse(store.m.get("k9w.overview.sizes")!)).toEqual({ "attention+events|namespaces+cluster": { col: 0.7 } });
+    expect(JSON.parse(store.m.get("k9w.overview.sizes")!)).toEqual({ "attention+cluster|namespaces+events": { col: 0.7 } });
     // A new share is measured on the next frame for the screen readers.
     vi.stubGlobal("requestAnimationFrame", (f: () => void) => f());
     split.props.onPointerDown(ev({ button: 0, clientX: 100, pointerId: 8 }));
@@ -225,7 +225,7 @@ describe("overview view: the borders between the cards", () => {
     split.releasePointerCapture.mockClear();
     split.props.onPointerUp({ pointerId: 8 });
     expect(split.releasePointerCapture).not.toHaveBeenCalled();
-    expect(JSON.parse(store.m.get("k9w.overview.sizes")!)["attention+events|namespaces+cluster"].col).toBe(0.62);
+    expect(JSON.parse(store.m.get("k9w.overview.sizes")!)["attention+cluster|namespaces+events"].col).toBe(0.62);
     // A move or a release without a drag does nothing; a press released without a move keeps the size.
     store.setItem.mockClear();
     split.props.onPointerMove({ clientX: 500 });
@@ -246,13 +246,13 @@ describe("overview view: the borders between the cards", () => {
     expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.584 1 0px");
     // Home and a double click: the default again, and the shape's entry is gone.
     key("Home");
-    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.6 1 0px");
+    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.55 1 0px");
     expect(store.m.has("k9w.overview.sizes")).toBe(false);
     key("ArrowRight");
     const dbl = ev();
     split.props.onDblClick(dbl);
     expect(dbl.stopPropagation).toHaveBeenCalled();
-    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.6 1 0px");
+    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.55 1 0px");
     // A click or a press on a border takes no focus and is not the card's.
     const md = ev();
     split.props.onMouseDown(md);
@@ -278,8 +278,8 @@ describe("overview view: the borders between the cards", () => {
     left.props.onPointerUp({});
     // The top card and the one below share the column 0.6 / 0.4.
     const attention = card(t.root, "attention");
-    const events = card(t.root, "events");
-    expect([attention.props.style["--ov-flex"], events.props.style["--ov-flex"]]).toEqual(["0.6 1 0px", "0.4 1 0px"]);
+    const cluster = card(t.root, "cluster");
+    expect([attention.props.style["--ov-flex"], cluster.props.style["--ov-flex"]]).toEqual(["0.6 1 0px", "0.4 1 0px"]);
     // ↓ moves by a row (18 px of 600), ↑ back; the column's other border is its own.
     sides(right, 300, 300);
     right.props["on:keydown"](ev({ key: "ArrowDown" }));
@@ -296,12 +296,12 @@ describe("overview view: the borders between the cards", () => {
     vi.stubGlobal("localStorage", store);
     const t = setup();
     await tick();
-    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.6 1 0px");
-    store.m.set("k9w.overview.sizes", JSON.stringify({ "attention+events|namespaces+cluster": { col: 0.3, row1: 0.25 } }));
+    expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.55 1 0px");
+    store.m.set("k9w.overview.sizes", JSON.stringify({ "attention+cluster|namespaces+events": { col: 0.3, row1: 0.25 } }));
     notifyPrefsApplied();
     expect(cols(t.root)[0]!.props.style["--ov-flex"]).toBe("0.3 1 0px");
     expect(card(t.root, "namespaces").props.style["--ov-flex"]).toBe("0.25 1 0px");
-    expect(card(t.root, "cluster").props.style["--ov-flex"]).toBe("0.75 1 0px");
+    expect(card(t.root, "events").props.style["--ov-flex"]).toBe("0.75 1 0px");
     t.dispose();
   });
 });

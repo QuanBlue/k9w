@@ -4268,6 +4268,17 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   color: var(--dim);
   font-size: 0.85em;
 }
+/* <Override in console> (OverrideLock.tsx): on the SourceBadge's text line, not a row of its own. */
+.btn.ovr-unlock,
+.btn.ovr-cancel {
+  margin-top: 0;
+  padding-block: 0;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+.btn.ovr-unlock {
+  margin-left: 0.5ch;
+}
 .set-pending-chip {
   color: var(--pending);
   font-size: 0.85em;

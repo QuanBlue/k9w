@@ -185,6 +185,11 @@ test("c: a price set on a model in the AI section gives a cost estimate, labelle
   await expect(page.locator("#aiadmin-list")).toBeVisible();
   const row = page.locator('.aia-prov[data-provider="fake"] .aia-mrow[data-model="fake-small"]');
   await expect(row).toBeVisible();
+  // The configuration is the file's (the admin spec reset it): Override in console first.
+  if ((await api(page, "GET", "/api/admin/ai")).body.source === "file") {
+    await expect(row.getByLabel("Price per million input tokens (USD)")).not.toBeEditable();
+    await page.locator("#aia-override").click();
+  }
   // A bad price is flagged on the field and blocks the save.
   await row.getByLabel("Price per million input tokens (USD)").fill("-1");
   await expect(page.locator(".aia-save-state")).not.toHaveAttribute("data-state", "saved");

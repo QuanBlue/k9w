@@ -48,6 +48,7 @@ import {
   type MetricsForm,
 } from "../../metrics";
 import { generalFormOf, generalProblems } from "../clusterEdit";
+import { createOverrideLock } from "../OverrideLock";
 import type { PrimaryValues } from "../PrimaryDialog";
 import { entriesOf, isAdminRow, rowOf, type AccessRow, type ClusterEditModalProps } from "./types";
 
@@ -628,6 +629,17 @@ export function createMetricsSlice(
     return metricsRemoving() || isDirty(metricsInit(), metricsF());
   });
 
+  /** The deployment's source (Helm / --metrics-config) is in use: read-only until <Override in console>. */
+  const metricsLock = createOverrideLock(() => !restricted() && writable() && metricsLoaded() && metricsView()?.source === "default");
+  const discardMetrics = () => {
+    setMetricsF(metricsInit());
+    setEditingMetricsSecret(false);
+    setMetricsRemoving(false);
+    setMetricsTestedKey("");
+    setMetricsErr("");
+    metricsLock.relock();
+  };
+
   /** The form shows the deployment's source as it is: nothing typed, nothing set here. */
   const isDeploymentSource = () => metricsView()?.source === "default" && !!metricsInit().url && !isDirty(metricsInit(), metricsF());
 
@@ -698,13 +710,8 @@ export function createMetricsSlice(
       setMetricsRemoving(false);
       setMetricsErr("");
     },
-    discardMetrics: () => {
-      setMetricsF(metricsInit());
-      setEditingMetricsSecret(false);
-      setMetricsRemoving(false);
-      setMetricsTestedKey("");
-      setMetricsErr("");
-    },
+    metricsLock,
+    discardMetrics,
   };
 }
 
@@ -743,6 +750,12 @@ export function createSizingSlice(
     return sizingEnabled() !== sizingInit();
   });
 
+  /** Right-sizing is on from Helm (rightsizing.enabled / --rightsizing): read-only until <Override in console>. */
+  const sizingLock = createOverrideLock(() => {
+    const sw = sizingSw();
+    return !restricted() && sizingLoaded() && !!sw && sw.writable !== false && sw.enabledSource !== "web" && sw.deploymentEnabled;
+  });
+
   return {
     sizingSw,
     setSizingSw,
@@ -760,9 +773,11 @@ export function createSizingSlice(
       setSizingErr("");
       setSaveSummary("");
     },
+    sizingLock,
     discardSizing: () => {
       setSizingEnabled(sizingInit());
       setSizingErr("");
+      sizingLock.relock();
     },
   };
 }
@@ -904,6 +919,8 @@ export function createDebugSlice(
   }
 
   const debugCanEdit = () => !restricted() && writable() && (debugView()?.canEdit ?? true);
+  /** The switches come from Helm (debug.clusters.<id> / --debug-clusters): read-only until <Override in console>. */
+  const debugLock = createOverrideLock(() => debugCanEdit() && debugLoaded() && debugView()?.source === "deployment");
 
   const debugDirty = createMemo(() => {
     if (!debugCanEdit() || !debugLoaded()) return false;
@@ -1002,6 +1019,7 @@ export function createDebugSlice(
     },
     runDebugTest,
     resetDebugToDeployment,
+    debugLock,
     discardDebug: () => {
       const init = debugInit();
       setDebugEnabled(init.enabled);
@@ -1009,6 +1027,7 @@ export function createDebugSlice(
       setDebugNodeNS(init.nodeNamespace);
       setDebugRemoving(false);
       setDebugErr("");
+      debugLock.relock();
     },
   };
 }

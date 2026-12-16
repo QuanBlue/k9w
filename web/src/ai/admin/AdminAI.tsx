@@ -11,6 +11,7 @@ import { InfoTip, suppressFocusTip } from "../../components/InfoTip";
 import { SaveBar, type SaveBarChangedItem } from "../../components/SaveBar";
 import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
+import { createOverrideLock, OverrideButton, overrideLockedHint, OverrideNotice, type OverrideSubject } from "../../components/OverrideLock";
 import { settingSourceBadge, SourceBadge } from "../../components/SourceBadge";
 import { isSuperAdmin } from "../../api";
 import type { Binding } from "../../keys";
@@ -134,6 +135,14 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
 
   const v = () => st.view();
   const ro = () => st.readOnly();
+  // The configuration comes from Helm ai.config (or --ai-config outside a cluster) with no console
+  // override yet: read-only until <Override in console> (o). The lock covers the whole document, the
+  // granularity of its SourceBadge; Save stores only the fields that differ from the file (_partial),
+  // so the fields left alone keep following helm upgrade. Keys and the switch are not part of it.
+  const cfgLock = createOverrideLock(() => !ro() && v()?.source === "file");
+  /** Config fields: read-only store or locked Helm configuration. */
+  const cro = () => ro() || cfgLock.locked();
+  const cfgSubject = (): OverrideSubject => ({ inCluster: inCluster(), helmKey: "ai.config", localSource: "--ai-config", subject: "the AI configuration", secretName: inCluster() ? "k9w-ai" : undefined });
   const isSuper = () => !!env.me && isSuperAdmin(env.me);
   const inCluster = () => !!env.me.inCluster || !!sst.state()?.live;
   const featureSetting = createMemo(() => sst.state()?.settings.find((s) => s.key === "feature-ai"));
@@ -173,6 +182,20 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
     }
     const s = featureSetting();
     return settingSourceBadge(s?.source ?? (v()?.enabled ? "flag" : "default"), { readOnly: false, inCluster: inCluster() });
+  };
+  // The feature-ai switch from Helm ai.enabled (or a flag / the environment outside a cluster):
+  // read-only until its own <Override in console> (o on the switch row).
+  const switchLock = createOverrideLock(() => canEditSwitch() && switchBadge().state === "helm");
+  const switchSubject = (): OverrideSubject => {
+    const src = featureSetting()?.source;
+    return {
+      inCluster: inCluster(),
+      helmKey: "ai.enabled",
+      subject: "feature-ai",
+      secretName: inCluster() ? "k9w-settings" : undefined,
+      localSource: src === "flag" ? "the --feature-ai flag" : src === "env" ? "the environment variable" : "the config file",
+      localReset: "remove the web value (×)",
+    };
   };
   const switchReadOnlyReason = (): string => {
     if (!isSuper()) return "Only members of k9w:super-admin can change this.";
@@ -307,6 +330,26 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   });
 
   const focusList = () => queueMicrotask(() => list?.focus({ preventScroll: true }));
+  /** editable() for the configuration document: also refuses while it is the locked Helm / file one. */
+  const cfgEditable = (): boolean => {
+    if (!editable()) return false;
+    if (!cfgLock.locked()) return true;
+    env.flash(overrideLockedHint({ ...cfgSubject(), keyHint: "o" }), "warn");
+    return false;
+  };
+  /** o: Override in console, for the switch on its row, else for the configuration. */
+  function override() {
+    if (current()?.kind === "enabled") {
+      if (!canEditSwitch()) return env.flash(switchReadOnlyReason(), "warn");
+      if (!switchLock.locked()) return env.flash(switchLock.unlocked() ? "feature-ai is unlocked already" : `feature-ai does not come from ${inCluster() ? "Helm" : "a flag, the environment or the file"}: nothing to override`, "warn");
+      return switchLock.unlock();
+    }
+    if (!editable()) return;
+    if (!cfgLock.locked()) {
+      return env.flash(cfgLock.unlocked() ? "the AI configuration is unlocked already" : `the AI configuration does not come from ${inCluster() ? "Helm (ai.config)" : "the config file"} alone: nothing to override`, "warn");
+    }
+    cfgLock.unlock();
+  }
   const editable = (): boolean => {
     if (!switchVal()) {
       env.flash(OFF, "warn");
@@ -353,16 +396,21 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       env.flash(switchReadOnlyReason(), "warn");
       return;
     }
+    if (switchLock.locked()) {
+      env.flash(overrideLockedHint({ ...switchSubject(), keyHint: "o" }), "warn");
+      return;
+    }
     const s = featureSetting()!;
     sst.edit(s, switchVal() ? "false" : "true");
   }
   function resetSwitchToDefault() {
     const s = featureSetting();
-    if (!s || !canEditSwitch()) return;
+    if (!s || !canEditSwitch() || switchLock.locked()) return;
     sst.edit(s, s.default);
   }
   function undoSwitch() {
     const s = featureSetting();
+    switchLock.relock();
     if (!s || !switchDirty()) return;
     sst.unedit(s.key);
   }
@@ -373,6 +421,8 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
     else if (s.source === "web") sst.edit(s, null);
   }
   function discardAll() {
+    switchLock.relock();
+    cfgLock.relock();
     if (switchDirty()) sst.unedit("feature-ai");
     if (st.dirty()) st.discard();
     for (const kc of keyControls.values()) kc.cancel();
@@ -442,7 +492,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
     else addProviderRow();
   }
   function addProviderRow() {
-    if (!editable()) return;
+    if (!cfgEditable()) return;
     const n = st.form().providers.length;
     st.edit(addProvider);
     if (st.form().providers.length === n) return env.flash("at most 16 providers", "warn");
@@ -491,18 +541,18 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
         return move(sel() - 5);
       case "aiaEdit":
         if (c?.kind === "enabled") return toggleSwitch();
-        if (!editable()) return;
+        if (c?.kind === "metrics" ? !editable() : !cfgEditable()) return;
         return focusRow(c);
       case "aiaAdd":
         return addProviderOrEnable();
       case "aiaModel": {
-        if (!editable()) return;
+        if (!cfgEditable()) return;
         const p = provOf(c);
         if (p < 0) return env.flash("move to a provider or one of its models first", "warn");
         return addModelRow(p);
       }
       case "aiaDelete":
-        if (!c || !editable()) return;
+        if (!c || !cfgEditable()) return;
         if (c.kind === "provider") return setAsk({ kind: "provider", p: c.p });
         if (c.kind === "model") return (st.edit((f) => removeModel(f, c.p, c.m)), move(sel()));
         if (c.kind === "row") return (st.edit((f) => removeRow(f, c.rows, c.i)), move(sel()));
@@ -530,10 +580,10 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
         return runCheck(p, mi);
       }
       case "aiaGroupRow":
-        if (!editable()) return;
+        if (!cfgEditable()) return;
         return void document.getElementById("aia-add-group")?.focus();
       case "aiaUserRow":
-        if (!editable()) return;
+        if (!cfgEditable()) return;
         return void document.getElementById("aia-add-user")?.focus();
       case "aiaLoad": {
         const p = provOf(c);
@@ -541,7 +591,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
         return loadModels(p);
       }
       case "aiaAddAll": {
-        if (!editable()) return;
+        if (!cfgEditable()) return;
         const p = provOf(c);
         if (p < 0) return env.flash("move to a provider first", "warn");
         return lists.get(p)?.addAll();
@@ -549,13 +599,19 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       case "aiaSave":
         return void doSave();
       case "aiaDiscard":
-        if (!hasDirty()) return env.flash("no edits to discard", "warn");
+        if (!hasDirty()) {
+          switchLock.relock();
+          cfgLock.relock();
+          return env.flash("no edits to discard", "warn");
+        }
         discardAll();
         return env.flash("edits discarded");
       case "aiaReset":
         if (!editable()) return;
         if (!status()?.canReset) return env.flash(v()?.source === "file" ? "the configuration is the file already" : "no configuration was saved on the web: nothing to reset", "warn");
         return setResetKeys(false), setAsk({ kind: "reset" });
+      case "aiaOverride":
+        return override();
       case "escape":
         return env.back();
     }
@@ -578,7 +634,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
         e.preventDefault();
         e.stopPropagation();
         if (e.key === "L") loadModels(p);
-        else lists.get(p)?.addAll();
+        else if (cfgEditable()) lists.get(p)?.addAll();
       }
       return;
     }
@@ -697,7 +753,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
           autocomplete="off"
           spellcheck={false}
           placeholder="unlimited"
-          disabled={ro()}
+          disabled={ro()} readOnly={cfgLock.locked()}
           value={p.l[key]}
           aria-invalid={bad(`${p.path}.${key}`) !== ""}
           onInput={(e) => p.edit({ [key]: e.currentTarget.value })}
@@ -730,7 +786,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
           type="button"
           class="tool set-ico set-ico-danger aia-ldel"
           tabindex="-1"
-          disabled={ro()}
+          disabled={cro()}
           aria-label={`Remove ${r().name} limit`}
           title="Remove this row (ctrl-d)"
           onClick={() => st.edit((f) => removeRow(f, p.kind, p.i))}
@@ -888,6 +944,20 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       tip={settingsManaged() ? switchReadOnlyReason() : undefined}
                       data={{ "data-switch-source": "" }}
                     />
+                    <Show when={switchLock.locked()}>
+                      <OverrideButton
+                        {...switchSubject()}
+                        id="aia-switch-override"
+                        keyHint="o"
+                        tabIndex={-1}
+                        keepFocus
+                        onUnlock={() => {
+                          moveTo("aia-row-enabled");
+                          switchLock.unlock();
+                          focusList();
+                        }}
+                      />
+                    </Show>
                     <Show when={switchDirty()}>
                       <span class="set-edited">● edited</span>
                     </Show>
@@ -911,6 +981,20 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         </>
                       </Show>
                     </span>
+                    <Show when={switchLock.unlocked()}>
+                      <OverrideNotice
+                        {...switchSubject()}
+                        class="set-help set-note-warn"
+                        tabIndex={-1}
+                        keepFocus
+                        data={{ "data-switch-override-warn": "" }}
+                        onCancel={() => {
+                          moveTo("aia-row-enabled");
+                          undoSwitch();
+                          focusList();
+                        }}
+                      />
+                    </Show>
                   </div>
                 </div>
                 <span class="set-edit">
@@ -931,6 +1015,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       aria-describedby="aia-help-enabled"
                       class={`set-bool ${switchVal() ? "set-bool-on" : "set-bool-off"}`}
                       tabindex="-1"
+                      disabled={switchLock.locked()}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         moveTo("aia-row-enabled");
@@ -952,7 +1037,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             type="button"
                             class="tool set-ico"
                             tabindex="-1"
-                            disabled={!canResetSwitchToDefault()}
+                            disabled={!canResetSwitchToDefault() || switchLock.locked()}
                             title={`Reset to default (${defaultEnabled() ? "on" : "off"})`}
                             aria-label="Reset AI assistant switch to default"
                             onMouseDown={(e) => e.preventDefault()}
@@ -1057,7 +1142,34 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                 secretName={inCluster() ? "k9w-ai" : undefined}
               />{" "}
               <span class="aia-source-text">{status()!.sourceText}.</span>
+              <Show when={cfgLock.locked()}>
+                <OverrideButton
+                  {...cfgSubject()}
+                  id="aia-override"
+                  keyHint="o"
+                  tabIndex={-1}
+                  keepFocus
+                  onUnlock={() => {
+                    cfgLock.unlock();
+                    focusList();
+                  }}
+                />
+              </Show>
             </div>
+            <Show when={cfgLock.unlocked()}>
+              <OverrideNotice
+                {...cfgSubject()}
+                note={`Only the fields you change are stored; the others keep following ${inCluster() ? "ai.config" : "the file"}.`}
+                data={{ "data-ai-override-warn": "" }}
+                tabIndex={-1}
+                keepFocus
+                onCancel={() => {
+                  if (st.dirty()) st.discard();
+                  cfgLock.relock();
+                  focusList();
+                }}
+              />
+            </Show>
             <Show when={v()!.configWarning}>
               <div class="cl-warn" role="alert" data-ai-config-warning>
                 Stored AI configuration failed validation and assistant access is disabled until fixed or reset: {v()!.configWarning}
@@ -1315,7 +1427,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                           autocomplete="off"
                           autocapitalize="off"
                           spellcheck={false}
-                          disabled={ro()}
+                          disabled={ro()} readOnly={cfgLock.locked()}
                           value={p().id}
                           aria-invalid={bad(`providers.${i}.id`) !== ""}
                           onInput={(e) => st.edit((f) => editProvider(f, i, { id: e.currentTarget.value }))}
@@ -1328,7 +1440,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                           placeholder="shown to people"
                           autocomplete="off"
                           spellcheck={false}
-                          disabled={ro()}
+                          disabled={ro()} readOnly={cfgLock.locked()}
                           value={p().label}
                           onInput={(e) => st.edit((f) => editProvider(f, i, { label: e.currentTarget.value }))}
                         />
@@ -1337,7 +1449,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         <Select
                           class="set-input aia-type"
                           aria-label="Provider type"
-                          disabled={ro()}
+                          disabled={cro()}
                           value={p().type}
                           options={TYPES.map((t) => ({ value: t, label: typeLabel(t) }))}
                           onChange={(v) => st.edit((f) => editProvider(f, i, { type: v }))}
@@ -1351,7 +1463,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                           type="button"
                           class="tool set-ico set-ico-danger aia-del"
                           tabindex="-1"
-                          disabled={ro()}
+                          disabled={cro()}
                           aria-label="Delete provider"
                           title="Delete the provider (ctrl-d)"
                           onClick={() => (moveTo(rid), setAsk({ kind: "provider", p: i }))}
@@ -1368,7 +1480,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                           autocomplete="off"
                           autocapitalize="off"
                           spellcheck={false}
-                          disabled={ro()}
+                          disabled={ro()} readOnly={cfgLock.locked()}
                           value={p().baseURL}
                           aria-invalid={bad(`providers.${i}.baseURL`) !== ""}
                           onInput={(e) => st.edit((f) => editProvider(f, i, { baseURL: e.currentTarget.value }))}
@@ -1381,7 +1493,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             class="aia-flag"
                             enterToggles
                             aria-describedby={`aia-http-tip-p${i}`}
-                            disabled={ro()}
+                            disabled={cro()}
                             checked={p().allowInsecure}
                             onChange={(v) => st.edit((f) => editProvider(f, i, { allowInsecure: v }))}
                           >
@@ -1400,7 +1512,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             class="aia-flag"
                             enterToggles
                             aria-describedby={`aia-redact-tip-p${i}`}
-                            disabled={ro()}
+                            disabled={cro()}
                             checked={p().redact}
                             onChange={(v) => st.edit((f) => editProvider(f, i, { redact: v }))}
                           >
@@ -1419,7 +1531,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             class="aia-flag"
                             enterToggles
                             aria-describedby={`aia-ukeys-tip-p${i}`}
-                            disabled={ro()}
+                            disabled={cro()}
                             checked={p().allowUserKeys}
                             onChange={(v) => st.edit((f) => editProvider(f, i, { allowUserKeys: v }))}
                           >
@@ -1545,7 +1657,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         &lt;Load models&gt;
                       </button>
                       <Show when={!showAddModel()}>
-                        <button type="button" class="btn aia-show-add-model" tabindex="-1" disabled={ro()} title="Add a model to this provider (m)" onClick={openAddModel}>
+                        <button type="button" class="btn aia-show-add-model" tabindex="-1" disabled={cro()} title="Add a model to this provider (m)" onClick={openAddModel}>
                           &lt;Add model&gt;
                         </button>
                       </Show>
@@ -1553,7 +1665,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         {modelsStatus(list.state())}
                       </span>
                       <Show when={listed().length > 0}>
-                        <button type="button" class="btn aia-add-all" tabindex="-1" disabled={ro()} title="Add every listed model that is not in the list yet (A)" onClick={addAll}>
+                        <button type="button" class="btn aia-add-all" tabindex="-1" disabled={cro()} title="Add every listed model that is not in the list yet (A)" onClick={addAll}>
                           &lt;Add all ({listed().length})&gt;
                         </button>
                       </Show>
@@ -1576,7 +1688,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                               <ModelCombo
                                 value={m().id}
                                 models={listed}
-                                disabled={ro()}
+                                disabled={cro()}
                                 invalid={bad(`providers.${i}.models.${j}.id`) !== ""}
                                 onOpen={() => list.ensure()}
                                 onInput={(id) => st.edit((f) => editModel(f, i, j, { id }))}
@@ -1592,13 +1704,13 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                                 placeholder="label"
                                 autocomplete="off"
                                 spellcheck={false}
-                                disabled={ro()}
+                                disabled={ro()} readOnly={cfgLock.locked()}
                                 value={m().label}
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { label: e.currentTarget.value }))}
                               />
                             </Fld>
                             <Fld label="effort" path={`providers.${i}.models.${j}.effort`}>
-                              <Select class="set-input aia-effort" aria-label="Effort" disabled={ro()} value={m().effort} options={EFFORT_OPTS} onChange={(v) => st.edit((f) => editModel(f, i, j, { effort: v }))} />
+                              <Select class="set-input aia-effort" aria-label="Effort" disabled={cro()} value={m().effort} options={EFFORT_OPTS} onChange={(v) => st.edit((f) => editModel(f, i, j, { effort: v }))} />
                             </Fld>
                             <Fld label="max tokens" path={`providers.${i}.models.${j}.maxTokens`}>
                               <input
@@ -1608,7 +1720,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                                 placeholder="default"
                                 autocomplete="off"
                                 spellcheck={false}
-                                disabled={ro()}
+                                disabled={ro()} readOnly={cfgLock.locked()}
                                 value={m().maxTokens}
                                 aria-invalid={bad(`providers.${i}.models.${j}.maxTokens`) !== ""}
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { maxTokens: e.currentTarget.value }))}
@@ -1630,7 +1742,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                                 placeholder={`default ${DEFAULT_CONTEXT_TOKENS}`}
                                 autocomplete="off"
                                 spellcheck={false}
-                                disabled={ro()}
+                                disabled={ro()} readOnly={cfgLock.locked()}
                                 value={m().contextTokens ?? ""}
                                 aria-invalid={bad(`providers.${i}.models.${j}.contextTokens`) !== ""}
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { contextTokens: e.currentTarget.value }))}
@@ -1644,7 +1756,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                                 placeholder="none"
                                 autocomplete="off"
                                 spellcheck={false}
-                                disabled={ro()}
+                                disabled={ro()} readOnly={cfgLock.locked()}
                                 value={m().priceIn ?? ""}
                                 aria-invalid={bad(`providers.${i}.models.${j}.priceIn`) !== ""}
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { priceIn: e.currentTarget.value }))}
@@ -1658,7 +1770,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                                 placeholder="none"
                                 autocomplete="off"
                                 spellcheck={false}
-                                disabled={ro()}
+                                disabled={ro()} readOnly={cfgLock.locked()}
                                 value={m().priceOut ?? ""}
                                 aria-invalid={bad(`providers.${i}.models.${j}.priceOut`) !== ""}
                                 onInput={(e) => st.edit((f) => editModel(f, i, j, { priceOut: e.currentTarget.value }))}
@@ -1680,7 +1792,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                                 type="button"
                                 class="tool set-ico set-ico-danger aia-mdel"
                                 tabindex="-1"
-                                disabled={ro()}
+                                disabled={cro()}
                                 aria-label="Remove model"
                                 title="Remove the model (ctrl-d)"
                                 onClick={() => st.edit((f) => removeModel(f, i, j))}
@@ -1702,7 +1814,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             inputId={`aia-add-id-p${i}`}
                             value={draft().id}
                             models={listed}
-                            disabled={ro() || adding()}
+                            disabled={cro() || adding()}
                             invalid={addErr() !== ""}
                             onOpen={() => list.ensure()}
                             onInput={(id) => editDraft({ id })}
@@ -1716,13 +1828,13 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             placeholder="label"
                             autocomplete="off"
                             spellcheck={false}
-                            disabled={ro() || adding()}
+                            disabled={cro() || adding()}
                             value={draft().label}
                             onInput={(e) => editDraft({ label: e.currentTarget.value })}
                           />
                         </Fld>
                         <Fld label="effort">
-                          <Select class="set-input aia-effort" aria-label="New model effort" disabled={ro() || adding()} value={draft().effort} options={EFFORT_OPTS} onChange={(v) => editDraft({ effort: v })} />
+                          <Select class="set-input aia-effort" aria-label="New model effort" disabled={cro() || adding()} value={draft().effort} options={EFFORT_OPTS} onChange={(v) => editDraft({ effort: v })} />
                         </Fld>
                         <Fld label="max tokens">
                           <input
@@ -1732,7 +1844,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             placeholder="default"
                             autocomplete="off"
                             spellcheck={false}
-                            disabled={ro() || adding()}
+                            disabled={cro() || adding()}
                             value={draft().maxTokens}
                             onInput={(e) => editDraft({ maxTokens: e.currentTarget.value })}
                           />
@@ -1745,7 +1857,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             placeholder={`default ${DEFAULT_CONTEXT_TOKENS}`}
                             autocomplete="off"
                             spellcheck={false}
-                            disabled={ro() || adding()}
+                            disabled={cro() || adding()}
                             value={draft().contextTokens ?? ""}
                             onInput={(e) => editDraft({ contextTokens: e.currentTarget.value })}
                           />
@@ -1755,7 +1867,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                             type="button"
                             class="btn aia-add-model"
                             tabindex="-1"
-                            disabled={ro() || adding()}
+                            disabled={cro() || adding()}
                             title="Ask the provider with a tiny request; the model is added only when the answer is ok (Enter, or m to get here)"
                             onClick={() => void submitAdd()}
                           >
@@ -1779,7 +1891,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
               }}
             </Index>
             <div class="aia-addprov">
-              <button type="button" class="btn aia-add-provider" disabled={ro() && !enablePending()} title={enablePending() ? "Save the AI assistant switch, then add a provider (a)" : "Add a provider (a)"} onClick={addProviderOrEnable}>
+              <button type="button" class="btn aia-add-provider" disabled={(ro() && !enablePending()) || cfgLock.locked()} title={enablePending() ? "Save the AI assistant switch, then add a provider (a)" : "Add a provider (a)"} onClick={addProviderOrEnable}>
                 &lt;Add provider&gt;
               </button>
             </div>
@@ -1803,7 +1915,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                     class="aia-flag"
                     inputClass={k() === 0 ? "aia-first" : undefined}
                     enterToggles
-                    disabled={ro()}
+                    disabled={cro()}
                     checked={st.form().allowedGroups.includes(g)}
                     onChange={(v) => st.edit((f) => toggleGroup(f, g, v))}
                   >
@@ -1842,7 +1954,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       name="aia-guard"
                       value={g}
                       class={st.form().guard === g ? "aia-first" : undefined}
-                      disabled={ro()}
+                      disabled={cro()}
                       checked={st.form().guard === g}
                       onChange={() => st.edit((f) => editGuard(f, guardOf(g)))}
                     />
@@ -1888,7 +2000,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       autocomplete="off"
                       spellcheck={false}
                       placeholder={`default ${DEFAULT_TOOL_CALLS}`}
-                      disabled={ro()}
+                      disabled={ro()} readOnly={cfgLock.locked()}
                       value={st.form().limits.toolCallsPerTurn}
                       aria-invalid={bad("limits.toolCallsPerTurn") !== ""}
                       onInput={(e) => st.edit((f) => editLimits(f, { toolCallsPerTurn: e.currentTarget.value }))}
@@ -1917,7 +2029,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       autocomplete="off"
                       spellcheck={false}
                       placeholder={`default ${DEFAULT_COMPACT_AT}`}
-                      disabled={ro()}
+                      disabled={ro()} readOnly={cfgLock.locked()}
                       value={st.form().limits.compactAt ?? ""}
                       aria-invalid={bad("limits.compactAt") !== ""}
                       onInput={(e) => st.edit((f) => editLimits(f, { compactAt: e.currentTarget.value }))}
@@ -1946,7 +2058,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       autocomplete="off"
                       spellcheck={false}
                       placeholder={`default ${DEFAULT_KEEP_RESULTS}`}
-                      disabled={ro()}
+                      disabled={ro()} readOnly={cfgLock.locked()}
                       value={st.form().limits.keepToolResults ?? ""}
                       aria-invalid={bad("limits.keepToolResults") !== ""}
                       onInput={(e) => st.edit((f) => editLimits(f, { keepToolResults: e.currentTarget.value }))}
@@ -1975,20 +2087,20 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                 id="aia-add-group"
                 class="set-input"
                 aria-label="Group to add"
-                disabled={ro()}
+                disabled={cro()}
                 value={freeGroups(st.form(), groups()).includes(groupPick()) ? groupPick() : (freeGroups(st.form(), groups())[0] ?? "")}
                 options={freeGroups(st.form(), groups())}
                 onChange={setGroupPick}
               />
-              <button type="button" class="btn" disabled={ro() || freeGroups(st.form(), groups()).length === 0} title="Add a group limit (l)" onClick={addGroupRow}>
+              <button type="button" class="btn" disabled={cro() || freeGroups(st.form(), groups()).length === 0} title="Add a group limit (l)" onClick={addGroupRow}>
                 &lt;Add group limit&gt;
               </button>
             </div>
             <h4 class="aia-sub">Per user</h4>
             <Index each={st.form().userLimits}>{(_, i) => <LimitRow kind="userLimits" i={i} />}</Index>
             <div class="aia-addrow">
-              <input id="aia-add-user" class="set-input" aria-label="User to add" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck={false} disabled={ro()} />
-              <button type="button" class="btn" disabled={ro()} title="Add a user limit (u)" onClick={(e) => addUserRow(e.currentTarget.parentElement!.querySelector("input")!)}>
+              <input id="aia-add-user" class="set-input" aria-label="User to add" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck={false} disabled={ro()} readOnly={cfgLock.locked()} />
+              <button type="button" class="btn" disabled={cro()} title="Add a user limit (u)" onClick={(e) => addUserRow(e.currentTarget.parentElement!.querySelector("input")!)}>
                 &lt;Add user limit&gt;
               </button>
             </div>
@@ -2030,7 +2142,8 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
         <Show when={switchVal() && v() && v()!.enabled && !v()!.writable}>
           <Banner level="warn">This page is read-only: changes cannot be saved. {v()!.storeProblem}</Banner>
         </Show>
-        <Show when={v()?.source === "file" && (st.dirty() || typedKeyEntries().length > 0)}>
+        {/* Unlocked configuration: its OverrideNotice says this already, next to the source badge. */}
+        <Show when={v()?.source === "file" && !cfgLock.unlocked() && (st.dirty() || typedKeyEntries().length > 0)}>
           <Banner level="warn">
             {inCluster()
               ? "Saving creates a console override in Secret k9w-ai. Only the fields you change are stored; helm upgrades to those fields will not apply until you Reset to Helm, other ai.config fields still follow helm upgrade."

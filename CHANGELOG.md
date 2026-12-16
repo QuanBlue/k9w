@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Explicit `<Override in console>` for Helm defaults:** a value the console may override but that currently comes from Helm (badge `Helm`; outside a cluster `file`, `flag` or `env`) is now read-only until you press `<Override in console>` (key `o`) next to its badge. The fields keep showing the value (text stays selectable); the button unlocks them and shows a warning that, after Save, future `helm upgrade` changes to the named Helm key no longer apply until **Reset to Helm** (outside a cluster **Reset to file** or removing the web value). Discard (`d`), the warning's `<Cancel>` or closing without saving locks them again; a saved override keeps the `override` badge and Reset button and edits as before. Covers **Admin > Clusters > Edit** (**Metrics source**, **Debug**, **General > Right-sizing**, the primary cluster's **Alerts** switch), every **Admin > Server / Security** row from Helm, and **Admin > AI** (the `feature-ai` switch, and the whole configuration while it is `ai.config` without console overrides; saving still stores only the changed fields). Locked `🔒 Helm` values are unchanged. The Alerts switch now shows `default` (not `Helm`) when the deployment leaves alerts off, like Right-sizing.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

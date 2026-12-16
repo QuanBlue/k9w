@@ -11,6 +11,7 @@ import { Check } from "../Check";
 import { ClusterMark } from "../ClusterMark";
 import { InfoTip } from "../InfoTip";
 import { Select } from "../Select";
+import { OverrideButton, OverrideNotice } from "../OverrideLock";
 import { SourceBadge } from "../SourceBadge";
 import type { ClusterEditStore } from "./store";
 import { AUTH_MODES, KEEP } from "./types";
@@ -668,6 +669,17 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
                   baselineValue={sw().enabledSource === "web" ? (sw().deploymentEnabled ? "on" : "off") : undefined}
                   showBaseline
                 />
+                <Show when={props.store.sizingLock.locked()}>
+                  <OverrideButton
+                    id="rs-override"
+                    inCluster={inCluster()}
+                    helmKey="rightsizing.enabled"
+                    localSource="the --rightsizing flag"
+                    keyHint="o"
+                    disabled={props.store.busy()}
+                    onUnlock={() => props.store.sizingLock.unlock()}
+                  />
+                </Show>
                 <Show when={reverting()}>
                   {" "}
                   <span class="set-pending-chip">{inCluster() ? "will revert to Helm on Save" : "will revert to default on Save"}</span>
@@ -677,7 +689,7 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
                 <Check
                   id="rs-enabled"
                   class="check"
-                  disabled={sw().writable === false}
+                  disabled={sw().writable === false || props.store.sizingLock.locked()}
                   aria-describedby="rs-enabled-help"
                   checked={props.store.sizingEnabled()}
                   onChange={(checked) => props.store.onSizingChange(checked)}
@@ -704,6 +716,18 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
                   </button>
                 </Show>
               </div>
+              <Show when={props.store.sizingLock.unlocked()}>
+                <OverrideNotice
+                  inCluster={inCluster()}
+                  helmKey="rightsizing.enabled"
+                  secretName={inCluster() ? "k9w-clusters" : undefined}
+                  localSource="the --rightsizing flag"
+                  localReset="Reset to default"
+                  scope="this cluster"
+                  data={{ "data-rightsizing-override-warn": "" }}
+                  onCancel={() => props.store.discardSizing()}
+                />
+              </Show>
               <Show
                 when={inCluster() && !sw().deploymentEnabled && props.store.sizingEnabled()}
                 fallback={

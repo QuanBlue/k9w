@@ -1,7 +1,8 @@
 // Admin console, Security and Server: the serve flags an admin can change from the web,
 // as a form with one row per setting. j/k pick a row, Enter or Space edits (a bool toggles,
 // a duration has days/hours/minutes/seconds fields, groups open a checklist), r removes the
-// web value, u undoes the row, s saves (after a summary), d discards. Saving restarts k9w;
+// web value, u undoes the row, o unlocks a row whose value comes from Helm (a flag, the environment
+// or the file) for a console override, s saves (after a summary), d discards. Saving restarts k9w;
 // network settings roll back unless confirmed in time (see settingsStore). Leaving with
 // unsaved edits, by any route, asks first (the router's leave guard).
 
@@ -36,6 +37,7 @@ import { formatLocaleDateTime, isValidTimezone, timezoneOptions } from "../timez
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import { InfoTip } from "../components/InfoTip";
+import { createOverrideLocks, OverrideButton, overrideLockedHint, OverrideNotice, type OverrideSubject } from "../components/OverrideLock";
 import { Select } from "../components/Select";
 import { settingSourceBadge, SourceBadge } from "../components/SourceBadge";
 import type { Binding, KeyCtx } from "../keys";
@@ -156,6 +158,19 @@ export function SettingsSection(props: {
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
   const adminOnly = (s: SettingInfo) => s.key === "groups" && !env.me.groups.includes(ADMIN_GROUP);
   const rowReadOnly = (s: SettingInfo) => st.readOnly() || !!s.readOnly;
+  // A row whose value comes from Helm (or a flag, the environment or the config file outside a
+  // cluster) is read-only until its <Override in console> (o): the console may override it, but
+  // only on purpose. Discard, Undo and a new state from the server lock the rows again.
+  const locks = createOverrideLocks();
+  const fromBaseline = (s: SettingInfo) => !props.hideSettings && !rowReadOnly(s) && (s.source === "helm" || s.source === "flag" || s.source === "env");
+  const rowLocked = (s: SettingInfo) => locks.locked(s.key, fromBaseline(s));
+  const overrideOf = (s: SettingInfo): OverrideSubject => ({
+    inCluster: inCluster(),
+    subject: s.key,
+    secretName: inCluster() ? "k9w-settings" : undefined,
+    localSource: s.source === "flag" ? `the --${s.key} flag` : s.source === "env" ? "the environment variable" : "the config file",
+    localReset: "remove the web value (×)",
+  });
   let list!: HTMLDivElement;
   const [selIdx, setSelIdx] = createSignal(0);
   const [selId, setSelId] = createSignal<string | null>(null);
@@ -170,6 +185,7 @@ export function SettingsSection(props: {
     if (cur !== lastState) {
       lastState = cur;
       setEditingSecrets({});
+      locks.relockAll();
     }
   });
   createEffect(() => {
@@ -300,6 +316,7 @@ export function SettingsSection(props: {
 
   function editRow(s: SettingInfo) {
     if (rowReadOnly(s)) return env.flash(s.readOnlyReason || st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
+    if (rowLocked(s)) return env.flash(overrideLockedHint({ ...overrideOf(s), keyHint: "o" }), "warn");
     if (s.kind === "bool") return toggle(s);
     if (edited(s) === null) st.unedit(s.key);
     if (s.kind === "secret" && s.set) setEditingSecrets((p) => ({ ...p, [s.key]: true }));
@@ -345,8 +362,21 @@ export function SettingsSection(props: {
 
   const atDefault = (s: SettingInfo) => edited(s) !== null && sameValue(s.kind, valueOf(s), s.default);
 
+  /** o: unlocks a row whose value comes from Helm (or a flag, the environment, the file). */
+  function override(s: SettingInfo) {
+    if (rowReadOnly(s)) return env.flash(s.readOnlyReason || st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
+    if (!rowLocked(s)) {
+      return env.flash(fromBaseline(s) ? `${s.key} is unlocked already` : `${s.key} does not come from ${inCluster() ? "Helm" : "a flag, the environment or the file"}: nothing to override`, "warn");
+    }
+    locks.unlock(s.key);
+  }
+
   function undo(s: SettingInfo) {
-    if (!dirty(s)) return env.flash(`${s.key} has no edit to undo`, "warn");
+    if (!dirty(s)) {
+      if (locks.isOpen(s.key)) return locks.relock(s.key);
+      return env.flash(`${s.key} has no edit to undo`, "warn");
+    }
+    locks.relock(s.key);
     st.unedit(s.key);
     if (s.kind === "secret") setEditingSecrets((p) => ({ ...p, [s.key]: false }));
     if (picking() === s.key) setPicking(null);
@@ -389,12 +419,18 @@ export function SettingsSection(props: {
         return s && toggleReset(s);
       case "settingUndo":
         return s && undo(s);
+      case "settingOverride":
+        return s && override(s);
       case "settingSave":
         return void requestSaveValidated();
       case "settingDiscard":
-        if (count() === 0) return env.flash("no edits to discard", "warn");
+        if (count() === 0) {
+          locks.relockAll();
+          return env.flash("no edits to discard", "warn");
+        }
         st.discard();
         setEditingSecrets({});
+        locks.relockAll();
         return env.flash("edits discarded");
       case "escape":
         if (props.onBack) {
@@ -635,6 +671,8 @@ export function SettingsSection(props: {
                   const describedBy = () => (desc().text ? helpId : undefined);
                   const depth = settingDepth(s.key);
                   const selectRow = () => setSel(i());
+                  /** Disabled: staged removal, or a Helm value not unlocked yet. */
+                  const off = () => reset() || rowLocked(s);
                   return (
                     <Show when={isRowVisible(s.key)}>
                     <div
@@ -680,6 +718,20 @@ export function SettingsSection(props: {
                               />
                             );
                           })()}
+                          <Show when={rowLocked(s)}>
+                            <OverrideButton
+                              {...overrideOf(s)}
+                              keyHint="o"
+                              tabIndex={-1}
+                              keepFocus
+                              data={{ "data-override-key": s.key }}
+                              onUnlock={() => {
+                                selectRow();
+                                locks.unlock(s.key);
+                                focusList();
+                              }}
+                            />
+                          </Show>
                           <Show when={s.confirm && !rowReadOnly(s) && !st.state()?.live}>
                             <span class="set-tag" title="Changing it restarts k9w and needs a confirmation within 60 s, or it rolls back">
                               restart
@@ -724,6 +776,20 @@ export function SettingsSection(props: {
                               ⚠ Helm was installed with <code>features.debug=false</code>, so the pod ServiceAccount lacks <code>pods/ephemeralcontainers</code> RBAC. Run <code>helm upgrade --set features.debug=true</code> to grant it.
                             </span>
                           </Show>
+                          <Show when={locks.isOpen(s.key) && fromBaseline(s)}>
+                            <OverrideNotice
+                              {...overrideOf(s)}
+                              class="set-help set-note-warn"
+                              tabIndex={-1}
+                              keepFocus
+                              data={{ "data-override-key": s.key }}
+                              onCancel={() => {
+                                selectRow();
+                                undo(s);
+                                focusList();
+                              }}
+                            />
+                          </Show>
                           <Show when={problem() && s.kind !== "json-list"}>
                             <span class="set-problem" role="alert">
                               {problem()}
@@ -759,7 +825,7 @@ export function SettingsSection(props: {
                             <DebugImagesField
                               id={inputId(s.key)}
                               value={valueOf(s)}
-                              disabled={reset()}
+                              disabled={off()}
                               describedBy={describedBy()}
                               onChange={(v) => st.edit(s, v)}
                               onFocus={selectRow}
@@ -774,7 +840,7 @@ export function SettingsSection(props: {
                               id={inputId(s.key)}
                               class={`set-bool ${isOn(s) ? "set-bool-on" : "set-bool-off"}`}
                               checked={isOn(s)}
-                              disabled={reset() || adminOnly(s)}
+                              disabled={off() || adminOnly(s)}
                               tabIndex={-1}
                               enterToggles
                               aria-labelledby={`${rowId(s.key)}-name`}
@@ -808,7 +874,7 @@ export function SettingsSection(props: {
                                           type="button"
                                           class="btn sec-masked-edit"
                                           tabindex="-1"
-                                          disabled={reset()}
+                                          disabled={off()}
                                           aria-label={`Edit ${s.key}`}
                                           onMouseDown={(e) => e.preventDefault()}
                                           onClick={() => {
@@ -831,6 +897,7 @@ export function SettingsSection(props: {
                                             type={s.kind === "secret" ? "password" : "text"}
                                             value={valueOf(s)}
                                             disabled={reset()}
+                                            readOnly={rowLocked(s)}
                                             autocomplete={s.kind === "secret" ? "new-password" : "off"}
                                             autocapitalize="off"
                                             spellcheck={false}
@@ -851,7 +918,7 @@ export function SettingsSection(props: {
                                               type="button"
                                               class="btn btn-dim sec-masked-cancel"
                                               tabindex="-1"
-                                              disabled={reset()}
+                                              disabled={off()}
                                               aria-label={`Cancel editing ${s.key}`}
                                               onMouseDown={(e) => e.preventDefault()}
                                               onClick={() => {
@@ -871,7 +938,7 @@ export function SettingsSection(props: {
                                         id={inputId(s.key)}
                                         value={valueOf(s)}
                                         options={timezoneOptions(valueOf(s))}
-                                        disabled={reset()}
+                                        disabled={off()}
                                         aria-labelledby={`${rowId(s.key)}-name`}
                                         aria-describedby={describedBy()}
                                         aria-invalid={problem() !== ""}
@@ -899,7 +966,7 @@ export function SettingsSection(props: {
                                     options={k().options}
                                     selected={toggleOption(k().options, parseList(valueOf(s)), "", k().required)}
                                     required={k().required}
-                                    disabled={reset() || adminOnly(s)}
+                                    disabled={off() || adminOnly(s)}
                                     open={picking() === s.key}
                                     describedBy={describedBy()}
                                     onFocus={selectRow}
@@ -927,7 +994,7 @@ export function SettingsSection(props: {
                                     label={s.key}
                                     options={opts()}
                                     value={valueOf(s)}
-                                    disabled={reset()}
+                                    disabled={off()}
                                     open={picking() === s.key}
                                     describedBy={describedBy()}
                                     invalid={problem() !== ""}
@@ -952,7 +1019,7 @@ export function SettingsSection(props: {
                             <DurationField
                               id={inputId(s.key)}
                               value={valueOf(s)}
-                              disabled={reset()}
+                              disabled={off()}
                               describedBy={describedBy()}
                               invalid={problem() !== ""}
                               onChange={(v) => st.edit(s, v)}
@@ -972,7 +1039,7 @@ export function SettingsSection(props: {
                                   type="button"
                                   class="tool set-ico"
                                   tabindex="-1"
-                                  disabled={reset() || adminOnly(s) || s.kind === "secret" || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
+                                  disabled={off() || adminOnly(s) || s.kind === "secret" || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
                                   title={adminOnly(s) ? GROUPS_ADMIN_ONLY : `Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
                                   aria-label={`Reset ${s.key} to default`}
                                   onMouseDown={(e) => e.preventDefault()}

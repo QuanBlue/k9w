@@ -4,6 +4,7 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { isTypingTarget } from "../../keys";
 import { InfoTip } from "../InfoTip";
+import { OverrideButton, overrideLockedHint, OverrideNotice } from "../OverrideLock";
 import { Combobox } from "../Select";
 import { SourceBadge } from "../SourceBadge";
 import type { ClusterEditStore } from "./store";
@@ -25,6 +26,9 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
   const view = () => props.store.debugView();
   const init = () => props.store.debugInit();
   const inCluster = () => props.store.inCluster();
+  /** Helm / --debug-clusters values in use and not unlocked: the switches are read-only. */
+  const locked = () => props.store.debugLock.locked();
+  const helmKey = () => `debug.clusters.${props.store.cluster().id}`;
   const [selRow, setSelRow] = createSignal<DebugRowId>("enabled");
   let listEl: HTMLDivElement | undefined;
 
@@ -70,6 +74,10 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
       if (!props.store.debugCanEdit() || props.store.debugRemoving()) return;
       e.preventDefault();
       e.stopPropagation();
+      if (locked()) {
+        props.store.getOnFlash()?.(overrideLockedHint({ inCluster: inCluster(), helmKey: helmKey(), localSource: "--debug-clusters", subject: "Debug", keyHint: "o" }), "warn");
+        return;
+      }
       const cur = activeRow();
       if (cur === "enabled") props.store.onDebugEnabledChange(!props.store.debugEnabled());
       else if (cur === "node") props.store.onDebugNodeEnabledChange(!props.store.debugNodeEnabled());
@@ -156,12 +164,16 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
             </span>
           </Show>
         </div>
-        <Show when={view()?.source === "deployment" && props.store.debugDirty() && !props.store.debugRemoving()}>
-          <div class="cl-warn" role="note" data-debug-shadow-warn="">
-            {inCluster()
-              ? `Saving creates a console override in Secret k9w-clusters. Future helm upgrades to debug.clusters.${props.store.cluster().id} will not apply until you Reset to Helm.`
-              : "Saving creates a console override. Future changes to --debug-clusters will not apply until you Reset to file."}
-          </div>
+        <Show when={props.store.debugLock.unlocked() && !props.store.debugRemoving()}>
+          <OverrideNotice
+            inCluster={inCluster()}
+            helmKey={helmKey()}
+            secretName={inCluster() ? "k9w-clusters" : undefined}
+            localSource="--debug-clusters"
+            scope="this cluster"
+            data={{ "data-debug-shadow-warn": "" }}
+            onCancel={() => props.store.discardDebug()}
+          />
         </Show>
 
         <div class="set-wrap cdbg-wrap">
@@ -207,6 +219,17 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                         secretName={inCluster() ? "k9w-clusters" : undefined}
                         data={{ "data-debug-source": "" }}
                       />
+                      <Show when={locked()}>
+                        <OverrideButton
+                          id="cdbg-override"
+                          inCluster={inCluster()}
+                          helmKey={helmKey()}
+                          localSource="--debug-clusters"
+                          keyHint="o"
+                          disabled={props.store.busy()}
+                          onUnlock={() => props.store.debugLock.unlock()}
+                        />
+                      </Show>
                       <Show when={enabledDirty()}>
                         <span class="set-edited">● edited</span>
                       </Show>
@@ -227,7 +250,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                       aria-checked={props.store.debugEnabled()}
                       aria-label="Debug containers"
                       aria-describedby="cdbg-enabled-help"
-                      disabled={!props.store.debugCanEdit()}
+                      disabled={!props.store.debugCanEdit() || locked()}
                       class={`set-bool ${props.store.debugEnabled() ? "set-bool-on" : "set-bool-off"}`}
                       onClick={() => props.store.onDebugEnabledChange(!props.store.debugEnabled())}
                     >
@@ -275,7 +298,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                         aria-checked={props.store.debugNodeEnabled()}
                         aria-label="Node debug"
                         aria-describedby="cdbg-node-help"
-                        disabled={!props.store.debugCanEdit()}
+                        disabled={!props.store.debugCanEdit() || locked()}
                         class={`set-bool ${props.store.debugNodeEnabled() ? "set-bool-on" : "set-bool-off"}`}
                         onClick={() => props.store.onDebugNodeEnabledChange(!props.store.debugNodeEnabled())}
                       >
@@ -327,7 +350,7 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                           spellcheck={false}
                           placeholder="default"
                           aria-describedby="cdbg-ns-help"
-                          disabled={!props.store.debugCanEdit()}
+                          disabled={!props.store.debugCanEdit() || locked()}
                           options={props.store.debugSpaces()}
                           value={props.store.debugNodeNS()}
                           onInput={(v) => props.store.onDebugNodeNSInput(v)}

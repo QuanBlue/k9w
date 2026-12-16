@@ -305,6 +305,11 @@ body.splitting .admin-main {
   overflow: hidden;
   user-select: none;
 }
+@media (max-width: 1279px) {
+  .header {
+    gap: 2.5ch;
+  }
+}
 .info {
   display: grid;
   grid-template-columns: max-content max-content;
@@ -428,8 +433,15 @@ body.splitting .admin-main {
 .secret-row .auth-notice {
   margin: 0;
 }
-.menu {
+.menu-wrap {
   flex: 0 1 auto; /* as wide as its columns; the pulse charts take the rest */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--row-h) * 7);
+}
+.menu {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
@@ -437,6 +449,22 @@ body.splitting .admin-main {
   height: calc(var(--row-h) * 6);
   overflow: hidden;
   min-width: 0;
+}
+.menu-more {
+  align-self: flex-start;
+  height: var(--row-h);
+  line-height: var(--row-h);
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: var(--font-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.menu-more:hover {
+  color: var(--menu-key);
 }
 .menu-col {
   list-style: none;
@@ -719,22 +747,33 @@ body.splitting .admin-main {
 }
 /* On a desktop window the charts keep their room (PULSE_MIN_WIDTH in pulse.ts): a long
    hint list (the admin pages, the assistant) loses its right-hand columns instead. */
+@media (min-width: 1001px) {
+  .pulse-col {
+    min-width: 180px;
+  }
+}
 @media (min-width: 1280px) {
   .pulse {
     min-width: 300px;
   }
-}
-@media (min-width: 1280px) {
   .pulse-col {
     min-width: 300px;
   }
 }
+.diag-compact {
+  display: none;
+}
 @media (max-width: 1000px) {
   .pulse-col,
   .pulse,
+  .menu-wrap,
   .menu,
   .logo-col > .logo {
     display: none;
+  }
+  .diag-compact {
+    display: inline-flex;
+    align-items: center;
   }
 }
 
@@ -2569,10 +2608,10 @@ button.link:hover {
 .th [role="columnheader"]:hover {
   text-decoration: underline;
 }
-/* When the crumbs overflow their share of the row, the oldest are cut off and the last stays in view. */
+/* When the crumbs overflow their share of the row, older chips collapse into a leading "…" button. */
 .crumbs {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   overflow: hidden;
   flex: 0 1 auto;
   max-width: 40%;
@@ -2580,11 +2619,13 @@ button.link:hover {
   gap: 1ch;
   height: var(--row-h);
   align-items: center;
-  overflow: hidden;
   user-select: none;
 }
 .crumb {
   flex: none;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: var(--crumb-bg);
   color: var(--crumb-fg);
   border: 0;
@@ -2625,10 +2666,17 @@ button.link:hover {
 .flash {
   cursor: pointer;
 }
-/* Every message (info, success, warning, error) is a box inside the frame, clear of its bottom and right
-   borders: all of it can be read. The element itself keeps its place in the line. Offsets are from .footer. */
+/* Info/ok messages stay inline in the status line so routine feedback never covers live rows.
+   Warnings and errors float inside the frame bottom-right with a dismiss button. */
 .flash-info,
-.flash-ok,
+.flash-ok {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+}
 .flash-warn,
 .flash-err {
   align-self: stretch;
@@ -2637,8 +2685,6 @@ button.link:hover {
   white-space: normal;
   text-align: left;
 }
-.flash-info > .flash-body,
-.flash-ok > .flash-body,
 .flash-warn > .flash-body,
 .flash-err > .flash-body {
   position: absolute;
@@ -2650,6 +2696,32 @@ button.link:hover {
   max-width: min(100%, 100ch);
   max-height: 40vh;
   overflow: auto;
+  padding-right: 32px;
+}
+.flash-info > .flash-body,
+.flash-ok > .flash-body {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 0.5ch 2px 2.2ch;
+}
+.flash-dismiss {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.flash-dismiss:hover {
+  color: var(--text);
 }
 /* A message opened in full: inside the frame above the status line, wrapped, until Esc or a click. */
 .flash-full {
@@ -2788,9 +2860,7 @@ p.confirm-warn:not(:empty)::before {
   font-weight: normal;
 }
 /* With a frame: the icon has a column of its own, so wrapped lines stay aligned. */
-.flash-info > .flash-body,
 .flash-full.flash-info,
-.flash-ok > .flash-body,
 .flash-full.flash-ok,
 .flash-warn > .flash-body,
 .flash-err > .flash-body,
@@ -2808,18 +2878,20 @@ p.confirm-warn:not(:empty),
   border-radius: 3px;
   background: color-mix(in srgb, var(--msg) 12%, var(--bg));
 }
+.flash-warn > .flash-body,
+.flash-err > .flash-body {
+  padding-right: 32px;
+}
 .flash-err > .flash-body,
 .flash-full.flash-err,
 .banner.err,
 .auth-err:not(:empty) {
   --msg: var(--error);
 }
-.flash-info > .flash-body,
 .flash-full.flash-info,
 .banner.info {
   --msg: var(--info-label);
 }
-.flash-ok > .flash-body,
 .flash-full.flash-ok {
   --msg: var(--on);
 }
@@ -2831,7 +2903,12 @@ p.confirm-warn:not(:empty),
   position: relative;
 }
 .flash-info > .flash-body::before,
-.flash-ok > .flash-body::before,
+.flash-ok > .flash-body::before {
+  position: absolute;
+  left: 0.4ch;
+  top: 0;
+  font-weight: bold;
+}
 .flash-warn > .flash-body::before,
 .flash-err > .flash-body::before,
 .flash-full.flash-info::before,

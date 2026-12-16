@@ -291,6 +291,10 @@ export function App(props: AppProps): JSX.Element {
     clearTimeout(flashTimer);
     setFlashOpen(f);
   }
+  function dismissFlash() {
+    clearTimeout(flashTimer);
+    setFlashSig(null);
+  }
   createEffect(() => {
     if (!flashOpen()) return;
     const esc = (e: KeyboardEvent) => {
@@ -1133,6 +1137,51 @@ export function App(props: AppProps): JSX.Element {
     return "offline, reconnecting…";
   };
 
+  const allCrumbs = createMemo(() => crumbsFor(router.loc()));
+  let crumbsEl: HTMLElement | undefined;
+  const [crumbSkip, setCrumbSkip] = createSignal(0);
+  let crumbWidths: number[] = [];
+  function fitCrumbs() {
+    const el = crumbsEl;
+    if (!el || el.clientWidth <= 0 || crumbWidths.length === 0) {
+      setCrumbSkip(0);
+      return;
+    }
+    const avail = el.clientWidth;
+    const gap = 8;
+    const total = crumbWidths.reduce((a, w) => a + w, 0) + gap * Math.max(0, crumbWidths.length - 1);
+    if (total <= avail) {
+      setCrumbSkip(0);
+      return;
+    }
+    let used = 32 + gap;
+    let keep = 0;
+    for (let i = crumbWidths.length - 1; i >= 0; i--) {
+      const w = crumbWidths[i]! + (keep > 0 ? gap : 0);
+      if (keep > 0 && used + w > avail) break;
+      used += w;
+      keep++;
+    }
+    setCrumbSkip(Math.max(0, crumbWidths.length - keep));
+  }
+  createEffect(() => {
+    allCrumbs();
+    setCrumbSkip(0);
+    queueMicrotask(() => {
+      const el = crumbsEl;
+      if (!el || typeof el.querySelectorAll !== "function") return;
+      crumbWidths = [...el.querySelectorAll<HTMLElement>(".crumb:not(.crumb-more)")].map((c) => c.offsetWidth);
+      fitCrumbs();
+    });
+  });
+  onMount(() => {
+    if (!crumbsEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(fitCrumbs);
+    ro.observe(crumbsEl);
+    onCleanup(() => ro.disconnect());
+  });
+  const visibleCrumbs = createMemo(() => allCrumbs().slice(crumbSkip()));
+
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
@@ -1336,29 +1385,53 @@ export function App(props: AppProps): JSX.Element {
             name, away from the buttons pressed all the time. */}
         <footer class="footer">
           <div class="footer-row">
-          <nav class="crumbs" aria-label="Breadcrumbs">
-            <For each={crumbsFor(router.loc())}>
-              {(c, i) => (
-                <button
-                  type="button"
-                  class="crumb"
-                  classList={{ "crumb-active": i() === crumbsFor(router.loc()).length - 1 }}
-                  aria-current={i() === crumbsFor(router.loc()).length - 1 ? "page" : undefined}
-                  tabindex="-1"
-                  onClick={() => {
-                    if (c.at >= 0) return router.popTo(c.at);
-                    const list = crumbsFor(router.loc());
-                    if (i() >= list.length - 1) return;
-                    const r = route();
-                    if (r.resource === "admin") router.navigate(adminRoute("users"));
-                    else if (r.resource === PROFILE_RES) router.navigate(profileRoute(props.me.mode === "local" ? "overview" : "preferences"));
-                    else if (i() === 0 && r.name !== undefined && r.view !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource, name: r.name });
-                    else if (r.name !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource });
-                  }}
-                >
-                  &lt;{c.label}&gt;
-                </button>
-              )}
+          <nav ref={crumbsEl} class="crumbs" aria-label="Breadcrumbs">
+            <Show when={crumbSkip() > 0}>
+              <button
+                type="button"
+                class="crumb crumb-more"
+                tabindex="-1"
+                aria-label="Earlier breadcrumbs"
+                title={allCrumbs()
+                  .slice(0, crumbSkip())
+                  .map((c) => c.label)
+                  .join(" › ")}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const prev = allCrumbs()[crumbSkip() - 1];
+                  if (prev && prev.at >= 0) router.popTo(prev.at);
+                  else router.popTo(0);
+                }}
+              >
+                …
+              </button>
+            </Show>
+            <For each={visibleCrumbs()}>
+              {(c, i) => {
+                const absIdx = () => crumbSkip() + i();
+                const isLast = () => absIdx() === allCrumbs().length - 1;
+                return (
+                  <button
+                    type="button"
+                    class="crumb"
+                    classList={{ "crumb-active": isLast() }}
+                    aria-current={isLast() ? "page" : undefined}
+                    title={c.label}
+                    tabindex="-1"
+                    onClick={() => {
+                      if (c.at >= 0) return router.popTo(c.at);
+                      if (isLast()) return;
+                      const r = route();
+                      if (r.resource === "admin") router.navigate(adminRoute("users"));
+                      else if (r.resource === PROFILE_RES) router.navigate(profileRoute(props.me.mode === "local" ? "overview" : "preferences"));
+                      else if (absIdx() === 0 && r.name !== undefined && r.view !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource, name: r.name });
+                      else if (r.name !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource });
+                    }}
+                  >
+                    &lt;{c.label}&gt;
+                  </button>
+                );
+              }}
             </For>
           </nav>
           <div class="status-line">
@@ -1375,6 +1448,22 @@ export function App(props: AppProps): JSX.Element {
                 >
                   <span class="flash-body">
                     <Message text={f.text} />
+                    <Show when={f.level === "warn" || f.level === "err"}>
+                      <button
+                        type="button"
+                        class="flash-dismiss"
+                        tabindex="-1"
+                        aria-label="Dismiss message"
+                        title="Dismiss"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e?.stopPropagation?.();
+                          dismissFlash();
+                        }}
+                      >
+                        ×
+                      </button>
+                    </Show>
                     <i class="flash-timer" style={{ "animation-duration": `${flashMs(f.level)}ms` }} aria-hidden="true" />
                   </span>
                 </span>

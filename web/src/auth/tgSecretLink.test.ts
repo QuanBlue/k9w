@@ -23,9 +23,11 @@ describe("Telegram Secret links", () => {
     expect(reduce(st, { e: "expired", code: "unauthenticated" })).toBe(st);
   });
 
-  it("parses :telegram and :tg commands", () => {
+  it("parses :telegram, :tg, and :chat commands", () => {
     expect(parseCommand("telegram", { list: [] } as never)).toEqual({ kind: "telegram" });
     expect(parseCommand("tg", { list: [] } as never)).toEqual({ kind: "telegram" });
+    expect(parseCommand("chat", { list: [] } as never)).toEqual({ kind: "telegram" });
     expect(parseCommand("telegram extra", { list: [] } as never)).toEqual({ kind: "error", message: "usage: :telegram" });
+    expect(parseCommand("chat extra", { list: [] } as never)).toEqual({ kind: "error", message: "usage: :chat" });
   });
 });

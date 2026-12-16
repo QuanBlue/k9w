@@ -61,7 +61,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "activity", "passwd", "passkeys", "sessions", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
+export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "activity", "passwd", "passkeys", "sessions", "chat", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 export const RIGHTSIZING_WORDS = ["rightsizing", "rsz"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
@@ -153,18 +153,18 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (cmd === "passkeys" || cmd === "passkey") return args.length === 0 ? { kind: "passkeys" } : { kind: "error", message: "usage: :passkeys" };
   if (cmd === "sessions" || cmd === "session") return args.length === 0 ? { kind: "sessions" } : { kind: "error", message: "usage: :sessions" };
-  if (cmd === "telegram" || cmd === "tg") return args.length === 0 ? { kind: "telegram" } : { kind: "error", message: "usage: :telegram" };
+  if (cmd === "telegram" || cmd === "tg" || cmd === "chat") return args.length === 0 ? { kind: "telegram" } : { kind: "error", message: `usage: :${cmd}` };
   if (cmd === "activity") return args.length === 0 ? { kind: "activity" } : { kind: "error", message: "usage: :activity" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
   if (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward") {
     if (!opts.portForward) {
-      return { kind: "error", message: "port forwarding is disabled; enable feature-portforward in Admin › Server" };
+      return { kind: "error", message: "port forwarding is disabled; enable feature-port-forward in Admin > Server" };
     }
     return args.length === 0 ? { kind: "portforwards" } : { kind: "error", message: "usage: :pf" };
   }
   if (RIGHTSIZING_WORDS.includes(cmd)) {
     if (!opts.rightSizing) {
-      return { kind: "error", message: "right-sizing is disabled; enable it in Admin › Clusters → Right-sizing" };
+      return { kind: "error", message: "right-sizing is disabled; enable it in Admin > Clusters > Edit > General" };
     }
     if (args.length === 0) return { kind: "rightsizing" };
     if (args.length > 1) return { kind: "error", message: "usage: :rightsizing [namespace | all]" };

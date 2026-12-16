@@ -65,7 +65,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
       // The page was left or hidden while the answer was on its way: show nothing.
       if (gone) return;
       if (document.hidden) {
-        clearSecret("Hidden because this tab moved to the background. Request a new link in Telegram to view it again.");
+        clearSecret("Hidden because this tab moved to the background. Request a new link from the bot in your chat app to view it again.");
         return;
       }
       const keys = Object.keys(res.data ?? {}).sort();
@@ -76,7 +76,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
       timer = setInterval(() => {
         const next = left() - 1;
         if (next <= 0) {
-          clearSecret("Hidden after 60 seconds. Request a new link in Telegram to view it again.");
+          clearSecret("Hidden after 60 seconds. Request a new link from the bot in your chat app to view it again.");
         } else {
           setLeft(next);
         }
@@ -100,7 +100,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
 
   const onVis = () => {
     if (document.hidden && phase() === "shown") {
-      clearSecret("Hidden because this tab moved to the background. Request a new link in Telegram to view it again.");
+      clearSecret("Hidden because this tab moved to the background. Request a new link from the bot in your chat app to view it again.");
     }
   };
   const onPageHide = () => {
@@ -111,7 +111,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && phase() === "shown") {
       e.preventDefault();
-      clearSecret("Secret hidden. Request a new link in Telegram to view it again.");
+      clearSecret("Secret hidden. Request a new link from the bot in your chat app to view it again.");
     }
   };
 
@@ -156,7 +156,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
       <Show when={phase() === "ready"}>
         <div class="auth-form">
           <p class="auth-help">
-            This one-time link from Telegram opens without signing you into k9w. Press <b>Show Secret</b> to reveal its values for 60 seconds; they are
+            This one-time Secret link opens without signing you into k9w. Press <b>Show Secret</b> to reveal its values for 60 seconds; they are
             cleared when the timer ends, when you press Hide, or when you switch away from this tab.
           </p>
           <div class="tgsec-actions">
@@ -221,7 +221,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
                 ref={hideBtn}
                 type="button"
                 class="btn btn-primary"
-                onClick={() => clearSecret("Secret hidden. Request a new link in Telegram to view it again.")}
+                onClick={() => clearSecret("Secret hidden. Request a new link from the bot in your chat app to view it again.")}
               >
                 &lt;Hide&gt;
               </button>

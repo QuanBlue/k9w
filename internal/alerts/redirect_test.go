@@ -49,7 +49,7 @@ func TestIsK9wMessage(t *testing.T) {
 
 	testMsgPlain := plain(formatTestMessage("default", "", ""))
 	testMsgFull := plain(formatTestMessage("prod", "Production", "https://k9w.example.com/k9w"))
-	linkedMsg := plain(formatLinked("prod", "Production"))
+	linkedMsg := plain(formatLinked("prod", "Production", botSelf{id: 43, name: "other_k9w_bot"}))
 	helpSingle := plain(formatHelp([]string{"prod"}, botSelf{id: 43, name: "other_k9w_bot"}))
 	helpMulti := plain(formatHelp([]string{"default", "prod"}, botSelf{id: 43, name: "other_k9w_bot"}))
 	askPrompt := plain(askPromptHTML)

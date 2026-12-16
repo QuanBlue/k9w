@@ -420,7 +420,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     updateChannel(key, { token: "", clearToken: false });
     queueMicrotask(() => {
       if (typeof document !== "undefined" && typeof document.getElementById === "function") {
-        const el = document.getElementById(`al-ch-tok-${key}`) as HTMLInputElement | null;
+        const el = (document.getElementById(`al-ch-tok-${key}`) ?? document.getElementById(`al-ch-mm-tok-${key}`)) as HTMLInputElement | null;
         suppressFocusTip(() => el?.focus());
       }
     });

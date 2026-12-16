@@ -642,7 +642,7 @@ describe("App shell", () => {
     runCmd("sessions");
     expect(textOf(m.root)).toContain("dev mode has no login, so there are no sessions");
     runCmd("telegram");
-    expect(textOf(m.root)).toContain("dev mode has no login, so Telegram pairing is unavailable");
+    expect(textOf(m.root)).toContain("dev mode has no login, so chat pairing is unavailable");
     runCmd("admin");
     runCmd("profile");
     expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "preferences" });

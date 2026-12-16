@@ -23,7 +23,7 @@ const (
 	mmNotLinkedText      = "This channel is not configured for k9w alerts."
 	mmNotPairedText      = "Your account is not paired with k9w. Generate a pairing code in k9w Profile and send `pair <code>` here."
 	mmUnavailableText    = "⚠️ **Private chat unavailable**\nPairing and private Secret viewing are not available right now."
-	mmNoTOTPText         = "⚠️ **Authenticator app (TOTP) required**\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first."
+	mmNoTOTPText         = "⚠️ **Authenticator app (TOTP) required**\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first — passkeys cannot be used in chat."
 	mmPrivateLockedTxt   = "🔒 **Private session locked**\nSend your 6-digit k9w authenticator code (TOTP) to open a 30-min window."
 	mmAccountInactText   = "⛔ **Account unavailable**\nYour k9w account is disabled, needs a password change, or has disallowed groups.\nSign in to k9w to check your account."
 	mmPrivateChatOffHTML = "ℹ️ <b>Assistant disabled</b>\nQuestions from chat are turned off for this cluster."
@@ -487,7 +487,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		}
 	}
 	if cmd == "pair" {
-		_ = c.deletePost(ctx, post.ID)
+		delErr := c.deletePost(ctx, post.ID)
 		voided := false
 		if rest != "" && s.privateAvailable() {
 			if v, verr := s.voidPairCode(ctx, rest); verr == nil && v {
@@ -503,6 +503,9 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 			msg += "Everyone here could read that code, so k9w has cancelled it.\nGenerate a new one in k9w Profile and send `pair <code>` in a direct message to this bot."
 		} else {
 			msg += "Generate a code in k9w Profile and send `pair <code>` in a direct message to this bot."
+		}
+		if delErr != nil {
+			msg += "\n⚠️ Could not delete your message automatically — please delete it and regenerate the code in k9w."
 		}
 		s.mmReplyWithLink(ctx, m, post.ChannelID, replyRoot, msg, pathProfileTelegram, "Open k9w Chat apps settings")
 		return
@@ -597,8 +600,12 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 
 	if _, isOTP := otpOf(strings.TrimSpace(question)); isOTP {
 		if !edited {
-			_ = c.deletePost(ctx, post.ID)
-			s.mmReply(ctx, m, post.ChannelID, replyRoot, "🔐 **Send codes in a direct message, not in this channel**\nWait for the next 6-digit authenticator code and send it in a direct message to this bot.")
+			delErr := c.deletePost(ctx, post.ID)
+			msg := "🔐 **Send codes in a direct message, not in this channel**\nWait for the next 6-digit authenticator code and send it in a direct message to this bot."
+			if delErr != nil {
+				msg += "\n⚠️ Could not delete your message automatically — please delete it and wait for the next code."
+			}
+			s.mmReply(ctx, m, post.ChannelID, replyRoot, msg)
 		}
 		return
 	}
@@ -1206,9 +1213,9 @@ func (s *Service) onMMDirectQuestion(ctx context.Context, m messenger, tokHash s
 // ---- Mattermost-compatible help & usage text ----
 
 func formatMMPairSteps(profileURL string) string {
-	step1 := "1. Open **Profile > Chat apps** in k9w (`:telegram`) and generate a one-time pairing code."
+	step1 := "1. Open **Profile > Chat apps** in k9w (`:chat`) and generate a one-time pairing code."
 	if profileURL != "" {
-		step1 = "1. Open [**Profile > Chat apps** in k9w](" + escapeMDLinkURL(profileURL) + ") (`:telegram`) and generate a one-time pairing code."
+		step1 = "1. Open [**Profile > Chat apps** in k9w](" + escapeMDLinkURL(profileURL) + ") (`:chat`) and generate a one-time pairing code."
 	}
 	return "🔐 **Pair your account with k9w**\n" +
 		"This chat account is not paired yet.\n\n" +
@@ -1263,6 +1270,7 @@ func formatMMChannelHelp(botName string, linkedClusters []string) string {
 		"⌨️ **Channel commands** (mention the bot or reply to a bot post)\n" +
 		"• `" + at + "ask <question>` — ask the assistant\n" +
 		"• `" + at + "ask <alert-id>` — analyse a recent alert\n" +
+		"• `mute [1h|1d|resolved]` — reply to a firing alert to mute it\n" +
 		"• `" + at + "new` — start a fresh conversation\n" +
 		"• `" + at + "help` — show this message\n\n" +
 		"🔐 **Direct message commands**\n" +

@@ -567,11 +567,14 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     h.views.prod = makeView("prod", { openObjects: [{ kind: "crashloop", namespace: "web", name: "api" }] });
     const { root } = mountDialog();
     await tick();
-    const change = (label: string, value: string) =>
-      (one(root, "aria-label", label).props.onChange as (e: unknown) => void)({ currentTarget: { value } });
-    change("Alert to mute", "crashloop|web/api");
-    change("Mute duration", "resolved");
-    click(findAll(one(root, "aria-label", "Muted alerts"), "button")[0]!);
+    const pick = (label: string, value: string) => {
+      click(one(root, "aria-label", label));
+      click(one(root, "data-value", value));
+    };
+    pick("Alert to mute", "crashloop|web/api");
+    pick("Mute duration", "resolved");
+    const muteBtn = findAll(one(root, "aria-label", "Muted alerts"), "button").find((b) => plain(b).includes("Mute"))!;
+    click(muteBtn);
     await tick();
     expect(h.mutes).toEqual([["prod", { kind: "crashloop", namespace: "web", name: "api", duration: "resolved" }]]);
     expect(flash).toHaveBeenLastCalledWith("Muted web/api", "ok");
@@ -781,10 +784,11 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
   });
 
   it("has a separate Mattermost DM Secrets switch that saves as mmSecretsInChat", async () => {
+    h.views.prod = makeView("prod", { settings: { ...makeView("prod").settings, privateSecrets: true } });
     const { root } = mountDialog();
     await tick();
     const txt = plain(root);
-    expect(txt).toContain("Secrets in private chat");
+    expect(txt).toContain("Secrets in Telegram private chat");
     expect(txt).toContain("Secrets in Mattermost DMs");
     const box = one(root, "id", "al-in-mmSecretsInChat");
     (box.props.onChange as (e: unknown) => void)({ currentTarget: { checked: true } });
@@ -807,11 +811,11 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("j"));
     expect(one(root, "id", "al-row-channel:telegram").props.classList?.["set-sel"]).toBe(true);
 
-    // Reset enabled switch on primary/non-primary and undo
+    // Reset enabled switch on primary/non-primary and undo with 'u'
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("g"));
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("R"));
     expect(one(root, "id", "al-in-enabled").props["aria-checked"]).toBe(false);
-    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("U"));
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("u"));
     expect(one(root, "id", "al-in-enabled").props["aria-checked"]).toBe(true);
   });
 
@@ -985,22 +989,22 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const rowMm = one(root, "id", "al-row-channel:mattermost");
     const rowWeb = one(root, "id", "al-row-channel:tg-web");
 
-    // Deployment-named Telegram & Mattermost channels: Name input is disabled with value and deployment badge in label.
+    // Deployment-named Telegram & Mattermost channels: Name input is disabled with value and locked SourceBadge in label.
     const tgName = one(rowTg, "id", "al-ch-name-telegram");
     expect(tgName.props.disabled).toBe(true);
     expect(tgName.props.value).toBe("Helm Ops TG");
-    expect(plain(byProp(rowTg, "class", "al-ch-fld-label")[0]!)).toContain("deployment");
+    expect(byProp(byProp(rowTg, "class", "al-ch-fld-label")[0]!, "data-source-state", "locked")).toHaveLength(1);
 
     const mmName = one(rowMm, "id", "al-ch-name-mattermost");
     expect(mmName.props.disabled).toBe(true);
     expect(mmName.props.value).toBe("Helm Ops MM");
-    expect(plain(byProp(rowMm, "class", "al-ch-fld-label")[0]!)).toContain("deployment");
+    expect(byProp(byProp(rowMm, "class", "al-ch-fld-label")[0]!, "data-source-state", "locked")).toHaveLength(1);
 
-    // Web-named channel: Name input stays editable and label has no deployment badge.
+    // Web-named channel: Name input stays editable and label has no locked badge.
     const webName = one(rowWeb, "id", "al-ch-name-tg-web");
     expect(webName.props.disabled).toBe(false);
     expect(webName.props.value).toBe("Console TG");
-    expect(plain(byProp(rowWeb, "class", "al-ch-fld-label")[0]!)).not.toContain("deployment");
+    expect(byProp(byProp(rowWeb, "class", "al-ch-fld-label")[0]!, "data-source-state", "locked")).toHaveLength(0);
 
     // Toggling enabled on a deployment-named channel saves cleanly and omits name for file-named rows.
     click(one(rowTg, "data-act", "toggle-channel"));
@@ -1064,12 +1068,12 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.channelPuts).toHaveLength(2);
     expect(h.channelPuts[1]![1][1]).toMatchObject({ id: "tg-b", receive: false, chatId: "-100777" });
 
-    // Deployment-set switch is read-only with a badge.
+    // Deployment-set switch is read-only with a locked SourceBadge.
     const rowF = one(root, "id", "al-row-channel:telegram");
     const recvF = one(rowF, "id", "al-ch-tg-recv-telegram");
     expect(recvF.props.disabled).toBe(true);
     expect(recvF.props["aria-checked"]).toBe(false);
-    expect(plain(rowF)).toContain("deployment");
+    expect(byProp(rowF, "data-source-state", "locked").length).toBeGreaterThan(0);
   });
 
   it("shows permanent multi-bot InfoTip on Telegram channels and visible non-error info hint only when privacy mode is on", async () => {
@@ -1219,5 +1223,70 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(h.puts).toHaveLength(0);
     expect(flash).toHaveBeenCalledWith("k9w backup failed threshold must be a whole number from 1 to 8760 hours.", "err");
+  });
+
+  it("B-1/B-6/B-25: shows @bot link code with Copy, renders locked SourceBadge on Mattermost Helm fields with matching label/id, and disables child Secret switches when parent is off", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [
+        {
+          id: "mattermost",
+          type: "mattermost",
+          name: "Ops MM",
+          nameSource: "file",
+          enabled: true,
+          source: "file",
+          configured: true,
+          apiUrl: "https://chat.example.com",
+          wsUrl: "wss://chat.example.com/api/v4/websocket",
+          configSource: "file",
+          channelId: "",
+          channelSource: "",
+          tokenSet: true,
+          tokenSource: "file",
+          storable: true,
+          botName: "k9w_ops_bot",
+          state: "ok",
+        },
+        {
+          id: "mm-web",
+          type: "mattermost",
+          name: "Web MM",
+          enabled: true,
+          source: "web",
+          configured: true,
+          apiUrl: "https://chat2.example.com",
+          channelId: "",
+          tokenSet: false,
+          storable: true,
+        },
+      ],
+      settings: { ...makeView("prod").settings, privateSecrets: false },
+    });
+    const { root } = mountDialog();
+    await tick();
+
+    // B-6: Mattermost Helm-locked fields render SourceBadge state="locked"
+    const mmRow = one(root, "id", "al-row-channel:mattermost");
+    expect(byProp(mmRow, "data-source-state", "locked").length).toBeGreaterThanOrEqual(4);
+
+    // B-6: Mattermost Bot token label[for] matches input[id]
+    const mmWebRow = one(root, "id", "al-row-channel:mm-web");
+    const tokInput = one(mmWebRow, "aria-label", "Mattermost-compatible bot token");
+    const tokLabel = findAll(mmWebRow, "label").find((l) => plain(l).includes("Bot token"))!;
+    expect(tokLabel.props.for).toBe(tokInput.props.id);
+
+    // B-1: Mattermost link code displays @<botname> link <CODE> and Copy button
+    click(one(mmRow, "data-act", "mm-link-code"));
+    await tick();
+    const box = one(mmRow, "data-link-code-box", "mattermost");
+    expect(plain(box)).toContain("@k9w_ops_bot link ");
+    expect(plain(box)).toContain("Make sure the bot is a member of the channel");
+    expect(byProp(box, "data-act", "mm-copy-code")).toHaveLength(1);
+
+    // B-25: child Secret toggles disabled & annotated when Private Secret links is off
+    expect(one(root, "id", "al-in-secretsInChat").props.disabled).toBe(true);
+    expect(one(root, "id", "al-in-mmSecretsInChat").props.disabled).toBe(true);
+    expect(plain(one(root, "id", "al-row-secretsInChat"))).toContain("Requires Private Secret links");
+    expect(plain(one(root, "id", "al-row-mmSecretsInChat"))).toContain("Requires Private Secret links");
   });
 });

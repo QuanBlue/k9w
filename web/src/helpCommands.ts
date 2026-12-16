@@ -42,7 +42,7 @@ const COMMANDS: Row[] = [
   [":passwd", "Change your password (when you signed in)"],
   [":passkeys", "My passkeys: add, rename, delete (Profile › Security)"],
   [":sessions", "My sessions: where you are signed in, end the others (Profile › Security)"],
-  [":telegram", "Chat app pairing: pair or unpair Telegram or Mattermost-compatible accounts (also :tg)"],
+  [":telegram", "Chat app pairing: pair or unpair Telegram or Mattermost-compatible accounts (also :tg, :chat)"],
   [":logout", "Sign out"],
   [":logout-all", "Sign out everywhere"],
   [":q", "How to leave: k9w runs in a browser tab (also :quit)"],

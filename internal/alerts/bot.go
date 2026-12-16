@@ -23,12 +23,15 @@ import (
 // at most once a day per bot.
 
 const (
-	askTimeout      = 6 * time.Minute // an answer investigates to the end, in one turn
-	notLinkedText   = "This chat is not linked to k9w."
-	notLinkedHTML   = "ℹ️ <b>Chat not linked</b>\nThis chat is not linked to k9w.\nLink it from k9w Admin with <code>/link &lt;code&gt;</code>."
-	invalidCodeHTML = "⚠️ <b>Invalid link code</b>\nThat code is invalid or expired.\nGenerate a new one in k9w Admin."
-	chatOffHTML     = "ℹ️ <b>Assistant disabled</b>\nQuestions are turned off for this group.\nEnable group chat in k9w Admin to ask here."
-	busyHTML        = "⏳ <b>Assistant is busy</b>\nStill working on earlier questions.\nTry again in a moment."
+	askTimeout       = 6 * time.Minute // an answer investigates to the end, in one turn
+	notLinkedText    = "This chat is not linked to k9w."
+	notLinkedHTML    = "ℹ️ <b>Chat not linked</b>\nThis chat is not linked to k9w.\nLink it from k9w Admin with <code>/link &lt;code&gt;</code>."
+	invalidCodeHTML  = "⚠️ <b>Invalid link code</b>\nThat code is invalid or expired.\nGenerate a new one in k9w Admin."
+	chatOffHTML      = "ℹ️ <b>Assistant disabled</b>\nQuestions are turned off for this group.\nEnable group questions in k9w Admin &gt; Clusters &gt; Edit &gt; Alerts to ask here."
+	mmChatOffHTML    = "ℹ️ <b>Assistant disabled</b>\nQuestions are turned off for this channel.\nEnable group questions in k9w Admin &gt; Clusters &gt; Edit &gt; Alerts to ask here."
+	globalAIOffHTML  = "ℹ️ <b>Assistant disabled</b>\nThe AI assistant is turned off globally.\nEnable <code>feature-ai</code> in k9w Admin &gt; Server to ask here."
+	clusterAIOffHTML = "ℹ️ <b>Assistant disabled</b>\nThe AI assistant is disabled for this cluster.\nEnable it in k9w Admin &gt; Clusters &gt; Edit &gt; General to ask here."
+	busyHTML         = "⏳ <b>Assistant is busy</b>\nStill working on earlier questions.\nTry again in a moment."
 )
 
 // botSelf is the identity of one bot, from getMe.
@@ -1219,7 +1222,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 					Detail: fmt.Sprintf("cluster=%s channelId=%s group=%d tg_user=%d", cid, matchedChID, m.Chat.ID, m.From.ID),
 				})
 				info := s.clusterInfo(cid)
-				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName))
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName, self))
 				return
 			}
 		}
@@ -1627,6 +1630,25 @@ func (s *Service) modelsFor(cluster string) []string {
 	return s.o.AI.Models()
 }
 
+func (s *Service) chatOffMessage(q ask, st Settings) string {
+	if !s.aiOn() {
+		return globalAIOffHTML
+	}
+	if !s.aiOnFor(q.cluster) {
+		return clusterAIOffHTML
+	}
+	if !st.Chat {
+		if q.private {
+			return q.privateChatOffHTML()
+		}
+		if q.isMM() {
+			return mmChatOffHTML
+		}
+		return chatOffHTML
+	}
+	return chatOffHTML
+}
+
 func (s *Service) enqueue(ctx context.Context, m messenger, q ask) {
 	q.msg = m
 	st, err := s.Settings(ctx, q.cluster)
@@ -1640,10 +1662,11 @@ func (s *Service) enqueue(ctx context.Context, m messenger, q ask) {
 	// same cluster data through the chat channel.
 	if !s.aiOnFor(q.cluster) || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
+		off := s.chatOffMessage(q, st)
 		if q.private {
-			s.replyMsg(ctx, m, q.chat, q.replyTo, q.privateChatOffHTML())
+			s.replyMsg(ctx, m, q.chat, q.replyTo, off)
 		} else {
-			s.replyWithLinkMsg(ctx, m, q.chat, q.replyTo, chatOffHTML, pathAdminClusters, "Open k9w Admin")
+			s.replyWithLinkMsg(ctx, m, q.chat, q.replyTo, off, pathAdminClusters, "Open k9w Admin")
 		}
 		return
 	}
@@ -2005,11 +2028,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	}
 	if !st.Chat || !s.aiOnFor(q.cluster) {
 		s.record(q, audit.Denied, nil, "chat_off")
-		off := chatOffHTML
-		if q.private {
-			off = q.privateChatOffHTML()
-		}
-		s.deliverError(ctx, m, q, "", off)
+		s.deliverError(ctx, m, q, "", s.chatOffMessage(q, st))
 		return
 	}
 	var privAcct AccountInfo

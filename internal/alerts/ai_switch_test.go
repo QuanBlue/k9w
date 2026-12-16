@@ -69,8 +69,8 @@ func TestAIOnSwitchOffRefusesQuestionsAndOmitsAskButton(t *testing.T) {
 	if len(e.ai.questions) != 0 {
 		t.Fatalf("AI was called while AIOn=false: %+v", e.ai.questions)
 	}
-	if m := last(t, e); m.Text != chatOffHTML {
-		t.Fatalf("reply = %q, want %q", m.Text, chatOffHTML)
+	if m := last(t, e); m.Text != globalAIOffHTML {
+		t.Fatalf("reply = %q, want %q", m.Text, globalAIOffHTML)
 	}
 	ev := e.audit.events[len(e.audit.events)-1]
 	if ev.Action != audit.TelegramQuestion || ev.Outcome != audit.Denied || !strings.Contains(ev.Detail, "reason=chat_off") {

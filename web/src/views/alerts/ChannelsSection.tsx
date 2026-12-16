@@ -1,9 +1,11 @@
 // Multi-channel delivery list (Telegram / Mattermost-compatible) inside ClusterAlertsPanel,
 // mirroring Admin > AI providers card layout with Save/Discard integration.
 
-import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Match, onCleanup, Show, Switch, useContext, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
 import { Select } from "../../components/Select";
+import { SourceBadge } from "../../components/SourceBadge";
+import { EnvCtx } from "../env";
 import {
   CHANNEL_TYPE_OPTIONS,
   channelViewAsMattermost,
@@ -30,6 +32,9 @@ import type { AlertsPanelStore } from "./store";
 
 export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
+  const env = useContext(EnvCtx);
+  const inCluster = () => !!env?.me?.inCluster;
+  const clusterId = () => v().cluster;
   const canManage = () => props.store.canManageBot();
   const channelKeys = createMemo(
     () => props.store.channels().map((c) => c.key),
@@ -51,7 +56,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
             onMouseDown={noMouseFocus}
             onClick={() => void props.store.doTest()}
           >
-            Test all
+            &lt;Test all&gt;
           </button>
           <button
             type="button"
@@ -61,7 +66,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
             onMouseDown={noMouseFocus}
             onClick={() => void props.store.load(false).then(() => props.store.flash("alerts refreshed"))}
           >
-            Refresh
+            &lt;Refresh&gt;
           </button>
         </div>
       </div>
@@ -143,7 +148,12 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
                             text="Optional short label to identify this channel in the admin console and delivery log."
                           />
                           <Show when={nameFromFile()}>
-                            <span class="set-src set-src-flag">deployment</span>
+                            <SourceBadge
+                              state="locked"
+                              inCluster={inCluster()}
+                              localKind="file"
+                              helmKey={`alerts.${curCh().type === "mattermost" ? "mattermostCompatible" : "telegram"}.clusters.${clusterId()}.name`}
+                            />
                           </Show>
                         </div>
                         <input
@@ -195,7 +205,12 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
                           <span class="set-edited">● edited</span>
                         </Show>
                         <Show when={saved()?.source === "file"}>
-                          <span class="set-src set-src-flag">deployment</span>
+                          <SourceBadge
+                            state="locked"
+                            inCluster={inCluster()}
+                            localKind="file"
+                            helmKey={`alerts.${curCh().type === "mattermost" ? "mattermostCompatible" : "telegram"}.clusters.${clusterId()}`}
+                          />
                         </Show>
                         <button
                           type="button"
@@ -338,12 +353,11 @@ function TelegramChannelFields(props: {
 }): JSX.Element {
   const key = () => props.ch.key;
   const s = () => props.saved;
-  const tokSrcLabel = () => (s()?.tokenSource === "file" ? "deployment" : s()?.tokenSet ? "web" : "not set");
-  const tokSrcCls = () => (s()?.tokenSource === "web" ? "set-src-web" : s()?.tokenSource === "file" ? "set-src-flag" : "");
+  const env = useContext(EnvCtx);
+  const inCluster = () => !!env?.me?.inCluster;
+  const clusterId = () => props.store.view()?.cluster ?? "default";
   const prob = () => formatTokenProblem(s()?.tokenProblem);
 
-  const linkSrcLabel = () => (s()?.linkSource === "file" ? "deployment" : s()?.linked ? "web" : "not linked");
-  const linkSrcCls = () => (s()?.linkSource === "web" ? "set-src-web" : s()?.linkSource === "file" ? "set-src-flag" : "");
   const receiveFromFile = () => s()?.receiveSource === "file";
   const privacyModeOn = () => props.ch.receive && s()?.canReadAllGroupMessages === false;
   const activeCode = () => {
@@ -366,7 +380,15 @@ function TelegramChannelFields(props: {
               label="Info for Telegram bot token"
               text="Bot API token from @BotFather. Sealed with AES-256-GCM per channel and never sent back after saving."
             />
-            <span class={`set-src ${tokSrcCls()}`}>{tokSrcLabel()}</span>
+            <SourceBadge
+              state={s()?.tokenSource === "file" ? "locked" : s()?.tokenSet ? "console" : "default"}
+              inCluster={inCluster()}
+              localKind="file"
+              label={!s()?.tokenSet && s()?.tokenSource !== "file" ? "not set" : undefined}
+              helmKey={`alerts.telegram.clusters.${clusterId()}.token`}
+              secretName={inCluster() ? "k9w-alerts" : undefined}
+              tip={!s()?.tokenSet && s()?.tokenSource !== "file" ? "No bot token configured yet." : undefined}
+            />
           </div>
           <div class="set-sub">
             <span class="set-meta">
@@ -471,7 +493,7 @@ function TelegramChannelFields(props: {
               <div class="al-token-editor">
                 <div class="al-token-line">
                   <input
-                    id={`al-ch-tok-${key()}`}
+                    id={`al-ch-mm-tok-${key()}`}
                     type="password"
                     class="set-input al-token-in"
                     aria-label="Telegram bot token"
@@ -540,7 +562,12 @@ function TelegramChannelFields(props: {
               text="On: k9w reads this bot's messages for link codes, commands, the assistant and private pairing. Telegram lets only one program read a bot, so when another k9w or project already reads it, turn this off: k9w then only sends alerts to the Chat ID and never reads the bot."
             />
             <Show when={receiveFromFile()}>
-              <span class="set-src set-src-flag">deployment</span>
+              <SourceBadge
+                state="locked"
+                inCluster={inCluster()}
+                localKind="file"
+                helmKey={`alerts.telegram.clusters.${clusterId()}.receive`}
+              />
             </Show>
           </div>
           <Show when={!props.ch.receive}>
@@ -587,7 +614,15 @@ function TelegramChannelFields(props: {
               label="Info for Telegram chat ID"
               text="Optional numeric chat ID (a group or supergroup is negative, e.g. -1001234567890; copy it from Telegram Web). Empty: link the group with a one-time code instead. The bot must be a member of that chat."
             />
-            <span class={`set-src ${linkSrcCls()}`}>{linkSrcLabel()}</span>
+            <SourceBadge
+              state={s()?.linkSource === "file" ? "locked" : s()?.linked ? "console" : "default"}
+              inCluster={inCluster()}
+              localKind="file"
+              label={!s()?.linked && s()?.linkSource !== "file" ? "not linked" : undefined}
+              helmKey={`alerts.telegram.clusters.${clusterId()}.chatId`}
+              secretName={inCluster() ? "k9w-alerts" : undefined}
+              tip={!s()?.linked && s()?.linkSource !== "file" ? "Not linked to a Telegram group yet." : undefined}
+            />
           </div>
           <div class="set-sub">
             <span class="set-meta">
@@ -709,6 +744,25 @@ function MattermostChannelFields(props: {
 }): JSX.Element {
   const key = () => props.ch.key;
   const s = () => props.saved;
+  const env = useContext(EnvCtx);
+  const inCluster = () => !!env?.me?.inCluster;
+  const clusterId = () => props.store.view()?.cluster ?? "default";
+  const [copiedCode, setCopiedCode] = createSignal(false);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(copyTimer));
+  function copyCode(cmd: string) {
+    const p = typeof navigator !== "undefined" ? navigator.clipboard?.writeText(cmd) : undefined;
+    if (!p) return;
+    void p.then(
+      () => {
+        setCopiedCode(true);
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => setCopiedCode(false), 2000);
+        props.store.flash("Copied Mattermost link command.", "ok");
+      },
+      () => props.store.flash("Could not copy to clipboard; select the command and press Ctrl-C.", "warn"),
+    );
+  }
   const activeCode = () => {
     const c = props.store.code();
     return c && c.channel === "mattermost" && c.channelId === props.ch.id ? c : null;
@@ -749,6 +803,14 @@ function MattermostChannelFields(props: {
               label="Info for Mattermost-compatible API URL"
               text="Base HTTPS URL of the Mattermost-compatible server (HTTP allowed only for loopback addresses)."
             />
+            <Show when={props.mmCfgFromFile}>
+              <SourceBadge
+                state="locked"
+                inCluster={inCluster()}
+                localKind="file"
+                helmKey={`alerts.mattermostCompatible.clusters.${clusterId()}.apiUrl`}
+              />
+            </Show>
           </div>
           <Show when={props.errs.apiUrl}>
             <div class="set-sub">
@@ -789,6 +851,14 @@ function MattermostChannelFields(props: {
               label="Info for Mattermost-compatible WebSocket URL"
               text="Optional WebSocket URL override. Leave blank to derive automatically from the API URL."
             />
+            <Show when={props.mmCfgFromFile}>
+              <SourceBadge
+                state="locked"
+                inCluster={inCluster()}
+                localKind="file"
+                helmKey={`alerts.mattermostCompatible.clusters.${clusterId()}.wsUrl`}
+              />
+            </Show>
           </div>
           <Show when={props.errs.wsUrl}>
             <div class="set-sub">
@@ -828,6 +898,15 @@ function MattermostChannelFields(props: {
               for={`al-ch-mm-tok-${key()}`}
               label="Info for Mattermost-compatible bot token"
               text="Bot personal access token. Sealed at rest per channel and never sent back after saving."
+            />
+            <SourceBadge
+              state={s()?.tokenSource === "file" ? "locked" : s()?.tokenSet ? "console" : "default"}
+              inCluster={inCluster()}
+              localKind="file"
+              label={!s()?.tokenSet && s()?.tokenSource !== "file" ? "not set" : undefined}
+              helmKey={`alerts.mattermostCompatible.clusters.${clusterId()}.token`}
+              secretName={inCluster() ? "k9w-alerts" : undefined}
+              tip={!s()?.tokenSet && s()?.tokenSource !== "file" ? "No bot token configured yet." : undefined}
             />
           </div>
           <Show when={props.errs.token}>
@@ -889,7 +968,7 @@ function MattermostChannelFields(props: {
               <div class="al-token-editor">
                 <div class="al-token-line">
                   <input
-                    id={`al-ch-tok-${key()}`}
+                    id={`al-ch-mm-tok-${key()}`}
                     type="password"
                     class="set-input al-token-in"
                     aria-label="Mattermost-compatible bot token"
@@ -960,6 +1039,14 @@ function MattermostChannelFields(props: {
               label="Info for Mattermost-compatible channel ID"
               text="26-character Mattermost-compatible channel ID to post cluster alerts into, or leave empty for direct messages only."
             />
+            <Show when={props.mmChanFromFile}>
+              <SourceBadge
+                state="locked"
+                inCluster={inCluster()}
+                localKind="file"
+                helmKey={`alerts.mattermostCompatible.clusters.${clusterId()}.channelId`}
+              />
+            </Show>
           </div>
           <Show when={props.errs.channelId}>
             <div class="set-sub">
@@ -1012,11 +1099,27 @@ function MattermostChannelFields(props: {
             </Show>
           </div>
           <Show when={activeCode()}>
-            {(c) => (
-              <div class="al-code-box" data-link-code-box={props.ch.id}>
-                Send <code>link {c().code}</code> in Mattermost-compatible channel (expires {when(c().expires)})
-              </div>
-            )}
+            {(c) => {
+              const cmd = () => `@${s()?.botName || "<your-bot>"} link ${c().code}`;
+              return (
+                <div class="al-code-box" data-link-code-box={props.ch.id}>
+                  <div>
+                    Send <code>{cmd()}</code> in your Mattermost-compatible channel (expires {when(c().expires)}){" "}
+                    <button
+                      type="button"
+                      class="btn"
+                      tabindex="-1"
+                      data-act="mm-copy-code"
+                      onMouseDown={noMouseFocus}
+                      onClick={() => copyCode(cmd())}
+                    >
+                      {copiedCode() ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                  <div class="set-meta">Make sure the bot is a member of the channel. Unrecognized or expired codes receive no reply.</div>
+                </div>
+              );
+            }}
           </Show>
         </div>
       </div>

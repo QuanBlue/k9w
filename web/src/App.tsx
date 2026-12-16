@@ -921,7 +921,7 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "telegram":
         if (props.me.mode !== "local") {
-          setFlash("dev mode has no login, so Telegram pairing is unavailable", "warn");
+          setFlash("dev mode has no login, so chat pairing is unavailable", "warn");
           return;
         }
         openProfile("telegram");

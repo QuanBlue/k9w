@@ -311,6 +311,7 @@ describe("XRayView", () => {
     await vi.advanceTimersByTimeAsync(10);
 
     // Cursor lands on focused Pod (row 2)
+    expect(h.frameProps.sortable).toBe(false);
     const keys: string[] = h.frameProps.m.keys();
     expect(h.frameProps.m.selectedKey()).toBe(keys[2]);
 

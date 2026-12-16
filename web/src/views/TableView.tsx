@@ -194,6 +194,8 @@ export function TableFrame(props: {
   onRetry?: () => void;
   /** True when the "r" key triggers Retry in this view. */
   retryKey?: boolean;
+  /** False disables clicking column headers to sort (e.g. XRay tree order). */
+  sortable?: boolean;
 }): JSX.Element {
   const m = props.m;
   const env = useEnv();
@@ -310,6 +312,7 @@ export function TableFrame(props: {
           rowState={props.rowState}
           rowActions={props.rowActions}
           markable={props.markable}
+          sortable={props.sortable}
           hideEmpty={!!activeProblem() || m.loading()}
           onActivate={() => props.onActivate?.()}
           empty={

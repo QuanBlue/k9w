@@ -1322,6 +1322,12 @@ p.confirm-warn .btn,
   background: var(--bg);
   user-select: none;
 }
+.th [role="columnheader"].nosort {
+  cursor: default;
+}
+.th [role="columnheader"].nosort:hover {
+  text-decoration: none;
+}
 .tbody {
   position: relative;
 }

@@ -400,4 +400,50 @@ describe("VirtualTable", () => {
     expect(r2.props.class).toContain("st-ok");
     dispose();
   });
+
+  it("disables column header sorting, title, and aria-sort when sortable is false", () => {
+    const root = createNode("root");
+    let m!: ReturnType<typeof createTableModel>;
+    const dispose = createRoot((d) => {
+      m = createTableModel();
+      m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }, { name: "KIND", priority: 0 }] });
+      m.apply({
+        id: "1",
+        t: "rows",
+        rows: [
+          { uid: "r1", ns: "", name: "parent", cells: ["parent", "Deployment"] },
+          { uid: "r2", ns: "", name: "child", cells: ["child", "Pod"] },
+        ],
+      });
+      const rDispose = render(
+        () =>
+          createComponent(VirtualTable as any, {
+            model: m,
+            id: "nsort",
+            label: "XRay",
+            sortable: false,
+          }) as any,
+        root,
+      );
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+    const headers = allNodes(root, (n) => n.props.role === "columnheader");
+    expect(headers).toHaveLength(2);
+    for (const h of headers) {
+      expect(h.props.title).toBeUndefined();
+      expect(h.props["aria-sort"]).toBeUndefined();
+      expect(h.props.classList?.nosort).toBe(true);
+    }
+    const before = [...m.keys()];
+    headers[1]!.props.onClick();
+    headers[1]!.props.onClick();
+    expect(m.sort().col).toBe("");
+    expect(m.sort().desc).toBe(false);
+    expect(m.keys()).toEqual(before);
+    dispose();
+  });
 });

@@ -32,6 +32,8 @@ export interface VirtualTableProps {
   rowActions?: (key: string) => JSX.Element;
   /** Rows can be marked for a bulk action: a click with ctrl or shift marks. */
   markable?: boolean;
+  /** False disables clicking column headers to sort (e.g. XRay tree order). Defaults to true. */
+  sortable?: boolean;
 }
 
 export function VirtualTable(props: VirtualTableProps): JSX.Element {
@@ -178,6 +180,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     });
   });
 
+  const sortable = () => props.sortable !== false;
   return (
     <div
       ref={el}
@@ -203,16 +206,17 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
               <div
                 role="columnheader"
                 class="td"
-                classList={{ num: numeric().has(ci) }}
-                aria-sort={sortIdx() === ci ? (m.sort().desc ? "descending" : "ascending") : undefined}
-                title="Click to sort"
+                classList={{ num: numeric().has(ci), nosort: !sortable() }}
+                aria-sort={sortable() && sortIdx() === ci ? (m.sort().desc ? "descending" : "ascending") : undefined}
+                title={sortable() ? "Click to sort" : undefined}
                 onClick={() => {
+                  if (!sortable()) return;
                   const c = m.cols()[ci];
                   if (c) m.toggleSort(c.name.toUpperCase());
                 }}
               >
                 {m.cols()[ci]?.name.toUpperCase()}
-                <Show when={sortIdx() === ci}>
+                <Show when={sortable() && sortIdx() === ci}>
                   <span class="sorter" aria-hidden="true">
                     {m.sort().desc ? "↓" : "↑"}
                   </span>

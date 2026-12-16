@@ -207,6 +207,7 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       onRetry={() => retryLoad?.()}
       retryKey={!!problem()}
       rowState={(k) => entries.get(k)?.state}
+      sortable={false}
       bar={cut() ? <Banner level="warn">The tree is cut at its limit: narrow it to one namespace or one object.</Banner> : undefined}
     />
   );

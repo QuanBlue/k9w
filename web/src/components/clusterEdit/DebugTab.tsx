@@ -1,9 +1,11 @@
 // Debug tab of ClusterEditModal: per-cluster debug containers toggle, node debug toggle,
 // node debug namespace, and read-only readiness Test (ADR 0027).
 
-import { For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { isTypingTarget } from "../../keys";
 import { InfoTip } from "../InfoTip";
 import { Combobox } from "../Select";
+import { SourceBadge } from "../SourceBadge";
 import type { ClusterEditStore } from "./store";
 
 function checkIcon(status: "ok" | "fail" | "warn"): string {
@@ -17,32 +19,81 @@ export function fitDebugFix(fix: string): string {
   return fix.replace(/\bAdmin\s*>\s*Clusters\s*>\s*Edit\s*>\s*Access\s*>\s*RBAC YAML\b/g, "Access > RBAC YAML");
 }
 
-function srcBadgeClass(src: string | undefined): string {
-  if (src === "web") return "set-src set-src-web";
-  if (src === "deployment") return "set-src set-src-flag";
-  return "set-src";
-}
-
-function srcBadgeLabel(src: string | undefined): string {
-  if (src === "web") return "web";
-  if (src === "deployment") return "deployment";
-  return "default";
-}
+type DebugRowId = "enabled" | "node" | "ns";
 
 export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
   const view = () => props.store.debugView();
   const init = () => props.store.debugInit();
+  const inCluster = () => props.store.inCluster();
+  const [selRow, setSelRow] = createSignal<DebugRowId>("enabled");
+  let listEl: HTMLDivElement | undefined;
+
+  const visibleRows = createMemo<DebugRowId[]>(() => {
+    const out: DebugRowId[] = ["enabled"];
+    if (props.store.debugEnabled()) {
+      out.push("node");
+      if (props.store.debugNodeEnabled()) out.push("ns");
+    }
+    return out;
+  });
+  const activeRow = () => {
+    const rows = visibleRows();
+    return rows.includes(selRow()) ? selRow() : rows[0]!;
+  };
+
+  function onListKeyDown(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTypingTarget(e.target)) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        listEl?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const rows = visibleRows();
+    const idx = Math.max(0, rows.indexOf(activeRow()));
+    if (e.key === "j" || e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = rows[Math.min(idx + 1, rows.length - 1)]!;
+      setSelRow(next);
+      document.getElementById?.(`cdbg-row-${next}`)?.scrollIntoView?.({ block: "nearest" });
+    } else if (e.key === "k" || e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = rows[Math.max(idx - 1, 0)]!;
+      setSelRow(next);
+      document.getElementById?.(`cdbg-row-${next}`)?.scrollIntoView?.({ block: "nearest" });
+    } else if (e.key === "Enter" || e.key === " ") {
+      if ((e.target as HTMLElement | null)?.closest?.("button")) return;
+      if (!props.store.debugCanEdit() || props.store.debugRemoving()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const cur = activeRow();
+      if (cur === "enabled") props.store.onDebugEnabledChange(!props.store.debugEnabled());
+      else if (cur === "node") props.store.onDebugNodeEnabledChange(!props.store.debugNodeEnabled());
+      else if (cur === "ns") (document.getElementById?.("cdbg-node-ns") as HTMLInputElement | null)?.focus?.();
+    }
+  }
+
+  const badgeState = () => {
+    const src = view()?.source;
+    if (src === "web") return "override" as const;
+    if (src === "deployment") return "helm" as const;
+    return "default" as const;
+  };
 
   const sourceNote = () => {
     const src = view()?.source;
-    if (src === "web") return "saved here (web override)";
-    if (src === "deployment") return "from deployment values (--debug-clusters / Helm)";
+    if (src === "web") return inCluster() ? "saved in console (Secret k9w-clusters)" : "saved here (web override)";
+    if (src === "deployment") return inCluster() ? `from Helm values (debug.clusters.${props.store.cluster().id})` : "from deployment flags (--debug-clusters)";
     return "built-in defaults (debug off, node debug off, namespace default)";
   };
 
-  const enabledDirty = () => props.store.debugLoaded() && props.store.debugEnabled() !== init().enabled;
-  const nodeDirty = () => props.store.debugLoaded() && props.store.debugNodeEnabled() !== init().nodeEnabled;
-  const nsDirty = () => props.store.debugLoaded() && props.store.debugNodeNS().trim() !== init().nodeNamespace;
+  const enabledDirty = () => props.store.debugLoaded() && !props.store.debugRemoving() && props.store.debugEnabled() !== init().enabled;
+  const nodeDirty = () => props.store.debugLoaded() && !props.store.debugRemoving() && props.store.debugNodeEnabled() !== init().nodeEnabled;
+  const nsDirty = () => props.store.debugLoaded() && !props.store.debugRemoving() && props.store.debugNodeNS().trim() !== init().nodeNamespace;
 
   return (
     <div class="auth-form cl-form" data-cluster-debug-tab="">
@@ -91,19 +142,45 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
             Only members of <code>k9w:super-admin</code> can change per-cluster debug switches. You can run Test to check this cluster's readiness.
           </div>
         </Show>
-        <div class="cl-hint">Source: {sourceNote()}.</div>
+        <div class="cl-hint">
+          Source: {sourceNote()}.
+          <Show when={props.store.debugRemoving()}>
+            {" "}
+            <span class="set-pending-chip">
+              {inCluster() ? "will revert to Helm on Save" : "will revert to default on Save"}
+            </span>
+          </Show>
+        </div>
+        <Show when={view()?.source === "deployment" && props.store.debugDirty() && !props.store.debugRemoving()}>
+          <div class="cl-warn" role="note" data-debug-shadow-warn="">
+            {inCluster()
+              ? `Saving creates a console override in Secret k9w-clusters. Future helm upgrades to debug.clusters.${props.store.cluster().id} will not apply until you Reset to Helm.`
+              : "Saving creates a console override. Future changes to --debug-clusters will not apply until you Reset to file."}
+          </div>
+        </Show>
 
         <div class="set-wrap cdbg-wrap">
-          <div class="set-list cdbg-list" role="group" aria-label="Debug settings">
+          <div
+            ref={listEl}
+            class="set-list cdbg-list"
+            tabindex="0"
+            role="group"
+            aria-label="Debug settings"
+            aria-activedescendant={`cdbg-row-${activeRow()}`}
+            onKeyDown={onListKeyDown}
+          >
             <section class="set-group" aria-label="Debug">
               <h3 class="set-group-title">DEBUG</h3>
-              <fieldset class="cdbg-fieldset" disabled={!props.store.debugCanEdit()}>
+              <fieldset class="cdbg-fieldset" disabled={!props.store.debugCanEdit() || props.store.debugRemoving()}>
                 <div
                   id="cdbg-row-enabled"
                   class="set-row"
-                  classList={{ "set-dirty": enabledDirty() }}
+                  classList={{ "set-sel": activeRow() === "enabled", "set-dirty": enabledDirty() }}
+                  onClick={() => setSelRow("enabled")}
                 >
-                  <span class="set-mark" aria-hidden="true" />
+                  <span class="set-mark" aria-hidden="true">
+                    {activeRow() === "enabled" ? "▶" : ""}
+                  </span>
                   <div class="set-id">
                     <div class="set-head">
                       <span class="set-key">Debug containers</span>
@@ -117,9 +194,14 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                             : "Debug containers are off for this cluster. Turn on to enable pod debug, node debug, and readiness checks."
                         }
                       />
-                      <span class={srcBadgeClass(view()?.source)} data-debug-source>
-                        {srcBadgeLabel(view()?.source)}
-                      </span>
+                      <SourceBadge
+                        state={badgeState()}
+                        inCluster={inCluster()}
+                        localKind="flag"
+                        helmKey={`debug.clusters.${props.store.cluster().id}`}
+                        secretName={inCluster() ? "k9w-clusters" : undefined}
+                        data={{ "data-debug-source": "" }}
+                      />
                       <Show when={enabledDirty()}>
                         <span class="set-edited">● edited</span>
                       </Show>
@@ -153,9 +235,12 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                   <div
                     id="cdbg-row-node"
                     class="set-row set-row-child"
-                    classList={{ "set-dirty": nodeDirty() }}
+                    classList={{ "set-sel": activeRow() === "node", "set-dirty": nodeDirty() }}
+                    onClick={() => setSelRow("node")}
                   >
-                    <span class="set-mark" aria-hidden="true" />
+                    <span class="set-mark" aria-hidden="true">
+                      {activeRow() === "node" ? "▶" : ""}
+                    </span>
                     <div class="set-id">
                       <div class="set-head">
                         <span class="set-key">Node debug</span>
@@ -198,9 +283,12 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
                     <div
                       id="cdbg-row-ns"
                       class="set-row set-row-child set-row-child-2"
-                      classList={{ "set-dirty": nsDirty() }}
+                      classList={{ "set-sel": activeRow() === "ns", "set-dirty": nsDirty() }}
+                      onClick={() => setSelRow("ns")}
                     >
-                      <span class="set-mark" aria-hidden="true" />
+                      <span class="set-mark" aria-hidden="true">
+                        {activeRow() === "ns" ? "▶" : ""}
+                      </span>
                       <div class="set-id">
                         <div class="set-head">
                           <label class="set-key" for="cdbg-node-ns">
@@ -255,13 +343,42 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
           </div>
         </Show>
 
+        <Show when={props.store.debugCanEdit() && view()?.source === "web"}>
+          <div class="ce-tab-acts">
+            <Show
+              when={!props.store.debugRemoving()}
+              fallback={
+                <button
+                  type="button"
+                  class="btn btn-dim"
+                  disabled={props.store.busy()}
+                  onClick={() => props.store.undoDebugRemove()}
+                >
+                  &lt;Undo reset&gt;
+                </button>
+              }
+            >
+              <button
+                type="button"
+                class="btn"
+                data-debug-reset=""
+                disabled={props.store.busy() || props.store.debugTesting()}
+                title={inCluster() ? "Revert to Helm values (applied on Save)" : "Revert to deployment defaults (applied on Save)"}
+                onClick={() => props.store.stageDebugRemove()}
+              >
+                {inCluster() ? "<Reset to Helm>" : "<Reset to file>"}
+              </button>
+            </Show>
+          </div>
+        </Show>
+
         <Show when={props.store.debugEnabled()}>
           <div class="ce-tab-acts">
             <button
               id="cdbg-test"
               type="button"
               class="btn btn-dim"
-              disabled={props.store.busy() || props.store.debugTesting()}
+              disabled={props.store.busy() || props.store.debugTesting() || props.store.debugRemoving()}
               onClick={() => void props.store.runDebugTest()}
             >
               &lt;{props.store.debugTesting() ? "Testing…" : "Test"}&gt;
@@ -278,7 +395,9 @@ export function DebugTab(props: { store: ClusterEditStore }): JSX.Element {
             <div class="cdbg-test" role="status" data-debug-test-results="">
               <div class="cdbg-test-head" classList={{ "cdbg-ok": res().ok, "cdbg-fail": !res().ok }}>
                 {res().ok
-                  ? `All checks passed for namespace "${res().nodeNamespace}".`
+                  ? props.store.debugNodeEnabled()
+                    ? `All checks passed for namespace "${res().nodeNamespace}".`
+                    : `Pod debug checks passed for namespace "${res().nodeNamespace}" (node debug is off — not checked).`
                   : `Readiness check found issues for namespace "${res().nodeNamespace}".`}
               </div>
               <ul class="cdbg-checks">

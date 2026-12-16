@@ -24,6 +24,7 @@ import { Modal, useDiscardGuard } from "./Dialogs";
 import { Hints } from "./MenuBox";
 import { scrollRbacKey } from "./RbacDialog";
 import { ShortcutsModal } from "./ShortcutsModal";
+import { SourceBadge } from "./SourceBadge";
 
 export type { ClusterEditModalProps, ClusterEditSavedEvent };
 
@@ -138,6 +139,13 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     if (store.active() === "access" && !store.restricted()) {
       list.push(["j / k", "Scroll RBAC YAML manifest"], ["PgUp / PgDn", "Page RBAC YAML manifest"], ["g / G", "Top / bottom of RBAC YAML"]);
     }
+    if (store.active() === "debug") {
+      list.push(["j / k / ↑ / ↓", "Move between debug rows"], ["Enter / Space", "Toggle or edit focused row"]);
+    }
+    const extraShortcuts = store.extraTab(store.active())?.shortcuts;
+    if (extraShortcuts?.length) {
+      list.push(...extraShortcuts.map(([k, d]): [string, string] => [k, d]));
+    }
     list.push(["?", "Toggle keyboard shortcuts"], ["Esc", "Close (asks first when changed)"]);
     return list;
   });
@@ -166,7 +174,13 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           </Show>
           <Show when={store.configManaged()}>
             <div class="cl-readonly ce-readonly" role="note" aria-label="Managed by configuration file">
-              Managed by <code>--clusters-config</code> (Helm <code>clusters.remote</code>). Name, credentials, label &amp; colour, and access are read-only here; update them in your Helm values. Connection test, RBAC YAML, Metrics source, Debug, Right-sizing, and Alerts remain available.
+              <SourceBadge
+                state="locked"
+                inCluster={store.inCluster()}
+                localKind="file"
+                helmKey="clusters.remote"
+              />{" "}
+              Managed by {store.inCluster() ? <>Helm <code>clusters.remote</code></> : <><code>--clusters-config</code> (Helm <code>clusters.remote</code>)</>}. Name, credentials, label &amp; colour, and access are read-only here; update them in your {store.inCluster() ? "Helm values" : "configuration file"}. Connection test, RBAC YAML, Metrics source, Debug, Right-sizing, and Alerts remain available.
             </div>
           </Show>
 
@@ -204,7 +218,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             class="ce-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (store.anyDirty() && !store.busy()) return store.save();
             }}
           >
             <div

@@ -5,6 +5,7 @@ import { METRICS_AUTHS, metricsSourceText, type MetricsForm } from "../../metric
 import { Check } from "../Check";
 import { InfoTip } from "../InfoTip";
 import { Select } from "../Select";
+import { SourceBadge } from "../SourceBadge";
 import type { ClusterEditStore } from "./store";
 
 export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
@@ -15,6 +16,18 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
     props.store.metricsF().direct === !!props.store.metricsStored()?.direct;
 
   const fromDeployment = () => props.store.metricsView()?.source === "default";
+  const inCluster = () => props.store.inCluster();
+  const metricsBadgeState = () => {
+    const mv = props.store.metricsView();
+    if (!mv) return "default" as const;
+    if (mv.source === "override") return mv.default?.url ? ("override" as const) : ("console" as const);
+    if (mv.source === "default") return "helm" as const;
+    return "default" as const;
+  };
+  const resetBtnLabel = () => {
+    if (!props.store.metricsView()?.default?.url) return "<Remove>";
+    return inCluster() ? "<Reset to Helm>" : "<Reset to file>";
+  };
 
   return (
     <div class="auth-form cl-form">
@@ -39,20 +52,49 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
           }
         >
           <div class="cl-hint">
+            <SourceBadge
+              state={metricsBadgeState()}
+              inCluster={inCluster()}
+              localKind="file"
+              helmKey={`metrics.clusters.${props.store.cluster().id}`}
+              secretName={inCluster() ? "k9w-clusters" : undefined}
+              baselineValue={props.store.metricsView()?.source === "override" ? props.store.metricsView()?.default?.url : undefined}
+            />{" "}
             Now: {metricsSourceText(props.store.metricsView())}.
-            <Show when={props.store.metricsView()?.default && props.store.metricsView()?.source !== "override"}> The form shows the deployment's values. Saving here replaces the deployment's metrics source for this cluster.</Show>
+            <Show when={props.store.metricsRemoving()}>
+              {" "}
+              <span class="set-pending-chip">
+                {props.store.metricsView()?.default?.url
+                  ? inCluster()
+                    ? "will revert to Helm on Save"
+                    : "will revert to file on Save"
+                  : "will remove on Save"}
+              </span>
+            </Show>
           </div>
+          <Show when={fromDeployment() && props.store.metricsDirty() && !props.store.metricsRemoving()}>
+            <div class="cl-warn" role="note" data-metrics-shadow-warn="">
+              {inCluster()
+                ? `Saving creates a console override in Secret k9w-clusters. Future helm upgrades to metrics.clusters.${props.store.cluster().id} will not apply until you Reset to Helm.`
+                : "Saving creates a console override. Future changes to --metrics-config will not apply until you Reset to file."}
+            </div>
+          </Show>
           <Show when={props.store.metricsView()?.source === "override" && props.store.metricsView()?.default?.url && !props.store.metricsRemoving()}>
             <div class="cl-warn" role="note" data-metrics-overrides>
-              The Helm values are not in use: the source set here replaces <code>{props.store.metricsView()!.default!.url}</code>. Press &lt;Reset to Helm values&gt; and Save to use them again.
+              {inCluster() ? "Helm values are" : "The config file is"} not in use: the source set here replaces <code>{props.store.metricsView()!.default!.url}</code>. Press {resetBtnLabel()} and Save to use it again.
             </div>
           </Show>
           <Show when={fromDeployment() && props.store.metricsView()?.default?.allowRawPromQL}>
-            <div class="cl-hint" role="note">Raw PromQL is on in the Helm values (allowRawPromQL). A source saved here turns it off for this cluster.</div>
+            <div class="cl-hint" role="note">Raw PromQL is on in the {inCluster() ? "Helm values" : "config file"} (allowRawPromQL). A source saved here turns it off for this cluster.</div>
+          </Show>
+          <Show when={props.store.metricsView()?.source === "override" && !props.store.metricsRemoving()}>
+            <div class="cl-hint" role="note" data-metrics-raw-promql-off="">
+              Raw PromQL is off for console-configured metrics sources (only available via {inCluster() ? <>Helm <code>metrics.clusters.{props.store.cluster().id}.allowRawPromQL</code></> : <code>--metrics-config</code>}).
+            </div>
           </Show>
           <Show when={props.store.metricsRemoving()}>
             <div class="cl-warn" role="status">
-              The metrics source override will be removed when you Save (this cluster will fall back to the deployment's metrics source, or none).
+              The metrics source override will be removed when you Save (this cluster will fall back to {inCluster() ? "Helm values" : "the config file"}, or none).
             </div>
           </Show>
           <div class="cl-grid">
@@ -227,12 +269,16 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               <Show when={props.store.metricsView()?.source === "override" && !props.store.metricsRemoving()}>
                 <button
                   type="button"
-                  class="btn btn-danger"
+                  class={props.store.metricsView()?.default?.url ? "btn" : "btn btn-danger"}
                   disabled={props.store.busy() || props.store.metricsTesting()}
-                  title="Go back to the deployment's Prometheus, or to none (applied on Save)"
+                  title={
+                    props.store.metricsView()?.default?.url
+                      ? `Revert to ${inCluster() ? "Helm values" : "config file"} (applied on Save)`
+                      : "Remove the console metrics source (applied on Save)"
+                  }
                   onClick={() => props.store.stageMetricsRemove()}
                 >
-                  {props.store.metricsView()?.default?.url ? "<Reset to Helm values>" : "<Remove>"}
+                  {resetBtnLabel()}
                 </button>
               </Show>
               <Show when={props.store.metricsRemoving()}>

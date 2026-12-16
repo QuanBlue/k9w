@@ -1,6 +1,6 @@
 // Access tab of ClusterEditModal: per-cluster role/namespace table and collapsible RBAC YAML.
 
-import { createEffect, createSignal, For, Index, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js";
 import { ADMIN_GROUP, ADMIN_ROWS_ONLY, ALL_ROLES, nameProblem, ROLE_NOTE, roleName } from "../../access";
 import { SHARED_AUDIT_NOTE } from "../../clusters";
 import { InfoTip } from "../InfoTip";
@@ -72,7 +72,7 @@ function chipStatus(ns: string, role: AccessRow["role"], store: ClusterEditStore
           aria: isHelmPrimary ? "not allowed by Helm (rbac.accessNamespaces)" : "impersonation not allowed",
           title: isHelmPrimary
             ? `${ns}: not allowed by Helm (rbac.accessNamespaces)`
-            : `${ns}: impersonation not allowed — apply the RBAC YAML (y on the cluster row)`,
+            : `${ns}: impersonation not allowed — apply the RBAC YAML below`,
         };
       case "no_binding":
         return {
@@ -84,9 +84,10 @@ function chipStatus(ns: string, role: AccessRow["role"], store: ClusterEditStore
           nobind: true,
           unknown: false,
           aria: "no RoleBinding",
-          title: isHelmPrimary
-            ? `${ns} (${role}): no RoleBinding${chk.message ? ` (${chk.message})` : ""} — Set rbac.accessBindings: true in Helm, or apply the RoleBindings (y on the cluster row)`
-            : `${ns} (${role}): no RoleBinding${chk.message ? ` (${chk.message})` : ""} — apply the RoleBindings (y on the cluster row)`,
+          title:
+            isHelmPrimary && role !== "admin"
+              ? `${ns} (${role}): no RoleBinding${chk.message ? ` (${chk.message})` : ""} — Set rbac.accessBindings: true in Helm, or apply the RoleBindings from RBAC YAML below`
+              : `${ns} (${role}): no RoleBinding${chk.message ? ` (${chk.message})` : ""} — apply the RoleBindings from RBAC YAML below`,
         };
       case "unknown":
         return {
@@ -179,9 +180,22 @@ function RbacSection(props: { store: ClusterEditStore }): JSX.Element {
 export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
   const [copiedNs, setCopiedNs] = createSignal(false);
   const [copiedPicker, setCopiedPicker] = createSignal(false);
+  let nsTimer: ReturnType<typeof setTimeout> | undefined;
+  let pickerTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => {
+    clearTimeout(nsTimer);
+    clearTimeout(pickerTimer);
+  });
+
+  createEffect(() => {
+    props.store.acMissingSnippet();
+    clearTimeout(nsTimer);
+    setCopiedNs(false);
+  });
 
   createEffect(() => {
     props.store.acPickerSnippet();
+    clearTimeout(pickerTimer);
     setCopiedPicker(false);
   });
 
@@ -193,6 +207,8 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
       void p.then(
         () => {
           setCopiedNs(true);
+          clearTimeout(nsTimer);
+          nsTimer = setTimeout(() => setCopiedNs(false), 2000);
           props.store.getOnFlash()?.("Copied Helm values snippet.", "ok");
         },
         () => props.store.getOnFlash()?.("Could not copy to clipboard; select the snippet and press Ctrl-C.", "warn"),
@@ -208,6 +224,8 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
       void p.then(
         () => {
           setCopiedPicker(true);
+          clearTimeout(pickerTimer);
+          pickerTimer = setTimeout(() => setCopiedPicker(false), 2000);
           props.store.getOnFlash()?.("Copied Helm values snippet.", "ok");
         },
         () => props.store.getOnFlash()?.("Could not copy to clipboard; select the snippet and press Ctrl-C.", "warn"),
@@ -623,40 +641,66 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
             </span>
           </div>
           <div>
-            Apply the updated RBAC manifest (<code>y</code> on the cluster row) so this cluster&apos;s impersonator ClusterRole allows those groups.
+            Apply the updated RBAC manifest from the RBAC YAML section below so this cluster&apos;s impersonator ClusterRole allows those groups.
+            <Show when={!props.store.restricted()}>
+              {" "}
+              <button type="button" class="linklike" onClick={() => props.store.openRbacSection()}>
+                &lt;Open RBAC YAML&gt;
+              </button>
+            </Show>
           </div>
         </div>
       </Show>
       <Show when={props.store.acNoBindingItems().length > 0}>
-        <div class="cl-warn ac-bind-warn" role="note" aria-label="Missing RoleBindings for namespace rows" data-ac-no-binding="">
-          <div class="ac-ns-warn-head">
-            <span>
-              <span aria-hidden="true">⚠</span> No RoleBinding:{" "}
-              <strong>{props.store.acNoBindingItems().map((x) => `${x.namespace} (${x.role})`).join(", ")}</strong>.
-            </span>
-            <InfoTip
-              id="ac-bind-help"
-              label="About namespace RoleBindings"
-              text={
-                props.store.acAllowedNs() !== undefined
-                  ? "Impersonation succeeded for these groups, but Kubernetes RBAC denied their baseline action in the namespace (viewer: list pods; editor: list pods + patch deployments; admin: list pods + patch deployments + create rolebindings). Note: rbac.accessBindings binds viewer and editor only; admin RoleBindings come from y."
-                  : "Impersonation succeeded for these groups, but Kubernetes RBAC denied their baseline action in the namespace (viewer: list pods; editor: list pods + patch deployments; admin: list pods + patch deployments + create rolebindings)."
-              }
-            />
-          </div>
-          <div>
-            <Show
-              when={props.store.acAllowedNs() !== undefined}
-              fallback={
-                <>
-                  Apply the RoleBindings (<code>y</code> on the cluster row).
-                </>
-              }
-            >
-              Set <code>rbac.accessBindings: true</code> in Helm, or apply the RoleBindings (<code>y</code> on the cluster row).
-            </Show>
-          </div>
-        </div>
+        {(() => {
+          const hasViewerOrEditor = () => props.store.acNoBindingItems().some((x) => x.role === "viewer" || x.role === "editor");
+          const hasAdmin = () => props.store.acNoBindingItems().some((x) => x.role === "admin");
+          const isHelmPrimary = () => props.store.acAllowedNs() !== undefined;
+          return (
+            <div class="cl-warn ac-bind-warn" role="note" aria-label="Missing RoleBindings for namespace rows" data-ac-no-binding="">
+              <div class="ac-ns-warn-head">
+                <span>
+                  <span aria-hidden="true">⚠</span> No RoleBinding:{" "}
+                  <strong>{props.store.acNoBindingItems().map((x) => `${x.namespace} (${x.role})`).join(", ")}</strong>.
+                </span>
+                <InfoTip
+                  id="ac-bind-help"
+                  label="About namespace RoleBindings"
+                  text={
+                    isHelmPrimary()
+                      ? "Impersonation succeeded for these groups, but Kubernetes RBAC denied their baseline action in the namespace (viewer: list pods; editor: list pods + patch deployments; admin: list pods + patch deployments + create rolebindings). Note: rbac.accessBindings binds viewer and editor only; admin RoleBindings must be applied from RBAC YAML below."
+                      : "Impersonation succeeded for these groups, but Kubernetes RBAC denied their baseline action in the namespace (viewer: list pods; editor: list pods + patch deployments; admin: list pods + patch deployments + create rolebindings)."
+                  }
+                />
+              </div>
+              <div>
+                <Show
+                  when={isHelmPrimary() && hasViewerOrEditor()}
+                  fallback={
+                    <Show
+                      when={isHelmPrimary() && hasAdmin()}
+                      fallback={<>Apply the RoleBindings from the RBAC YAML section below.</>}
+                    >
+                      Admin RoleBindings must be applied manually from RBAC YAML below (Helm <code>rbac.accessBindings</code> only creates viewer and editor bindings).
+                    </Show>
+                  }
+                >
+                  Set <code>rbac.accessBindings: true</code> in Helm, or apply the RoleBindings from the RBAC YAML section below.
+                  <Show when={hasAdmin()}>
+                    {" "}
+                    Admin RoleBindings must be applied manually from RBAC YAML below (Helm <code>rbac.accessBindings</code> only creates viewer and editor bindings).
+                  </Show>
+                </Show>
+                <Show when={!props.store.restricted()}>
+                  {" "}
+                  <button type="button" class="linklike" onClick={() => props.store.openRbacSection()}>
+                    &lt;Open RBAC YAML&gt;
+                  </button>
+                </Show>
+              </div>
+            </div>
+          );
+        })()}
       </Show>
       <Show when={props.store.acUnknownItems().length > 0 || props.store.acCheckErr() !== ""}>
         <div class="cl-hint ac-check-unknown" role="status" aria-label="Unverified namespace access entries" data-ac-check-unknown="">
@@ -675,7 +719,7 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
       </Show>
       <Show when={props.store.acWide().length > 0}>
         <div class="cl-warn" role="note">
-          On all namespaces, kube-system and the other system namespaces included: {props.store.acWide().map((e) => `${e.name} (${e.role})`).join(", ")}. An editor there is close to cluster-admin; list the namespaces instead unless that is meant.
+          All namespaces (except system namespaces while <code>protect.systemNamespaces</code> is on): {props.store.acWide().map((e) => `${e.name} (${e.role})`).join(", ")}. An editor there is close to cluster-admin; list the namespaces instead unless that is meant.
         </div>
       </Show>
       <Show when={props.store.acRows().some((r) => r.role === "cluster-admin")}>

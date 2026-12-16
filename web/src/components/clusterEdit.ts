@@ -44,6 +44,8 @@ export interface ClusterEditExtraTab {
   discard?: () => void;
   /** Current error message on this tab, if managed inside the tab. */
   error?: () => string;
+  /** Optional tab-specific keyboard shortcuts shown in ClusterEditModal's ? help. */
+  shortcuts?: readonly (readonly [string, string])[];
   render: () => JSX.Element;
 }
 

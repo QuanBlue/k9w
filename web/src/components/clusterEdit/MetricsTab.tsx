@@ -42,13 +42,18 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
             Now: {metricsSourceText(props.store.metricsView())}.
             <Show when={props.store.metricsView()?.default && props.store.metricsView()?.source !== "override"}> The form shows the deployment's values. Saving here replaces the deployment's metrics source for this cluster.</Show>
           </div>
+          <Show when={props.store.metricsView()?.override?.problem}>
+            <div class="cl-err" role="alert" data-metrics-override-problem>
+              Stored console metrics override cannot be used: {props.store.metricsView()!.override!.problem}. Metrics queries are paused until fixed or reset.
+            </div>
+          </Show>
           <Show when={props.store.metricsView()?.source === "override" && props.store.metricsView()?.default?.url && !props.store.metricsRemoving()}>
             <div class="cl-warn" role="note" data-metrics-overrides>
               The Helm values are not in use: the source set here replaces <code>{props.store.metricsView()!.default!.url}</code>. Press &lt;Reset to Helm values&gt; and Save to use them again.
             </div>
           </Show>
-          <Show when={fromDeployment() && props.store.metricsView()?.default?.allowRawPromQL}>
-            <div class="cl-hint" role="note">Raw PromQL is on in the Helm values (allowRawPromQL). A source saved here turns it off for this cluster.</div>
+          <Show when={props.store.metricsView()?.default?.allowRawPromQL}>
+            <div class="cl-hint" role="note">Raw PromQL is enabled by Helm (<code>allowRawPromQL</code>) and remains enabled when a console override is active.</div>
           </Show>
           <Show when={props.store.metricsRemoving()}>
             <div class="cl-warn" role="status">

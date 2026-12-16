@@ -20,6 +20,7 @@ import {
   getNamespaces,
   listGroups,
   listUsers,
+  resetClusterDebug,
   type AccessCheckItem,
   type AccessEntry,
   type ClusterAIMode,
@@ -32,6 +33,7 @@ import {
   type SizingSwitch,
 } from "../../api";
 import { debugNamespaceProblem } from "../../adminSettings";
+import { withStepUp } from "../../auth/stepup";
 import { splitFieldError, type ClusterForm, type FormField } from "../../clusters";
 import { isDirty } from "../../dirty";
 import { parseKubeconfig } from "../../kubeconfig";
@@ -861,6 +863,7 @@ export function createDebugSlice(
   const [debugNodeNS, setDebugNodeNS] = createSignal("default");
   const [debugErr, setDebugErr] = createSignal("");
   const [debugTesting, setDebugTesting] = createSignal(false);
+  const [debugResetting, setDebugResetting] = createSignal(false);
   const [debugTest, setDebugTest] = createSignal<ClusterDebugTestResult | null>(null);
   // The cluster's namespaces, for the node debug namespace picker (free text stays allowed).
   const [debugSpaces, setDebugSpaces] = createSignal<string[]>([]);
@@ -919,6 +922,22 @@ export function createDebugSlice(
     setDebugTesting(false);
   }
 
+  async function resetDebugToDeployment(): Promise<void> {
+    if (busy() || debugResetting() || !debugCanEdit()) return;
+    setDebugErr("");
+    setDebugResetting(true);
+    try {
+      const next = await withStepUp(() => resetClusterDebug(props.cluster.id));
+      applyDebugView(next);
+      setDebugTest(null);
+      props.onFlash?.("Cluster debug settings reset to deployment defaults.", "ok");
+    } catch (e) {
+      setDebugErr(errorText(e).replace(/^\d+ /, ""));
+    } finally {
+      setDebugResetting(false);
+    }
+  }
+
   return {
     debugView,
     debugInit,
@@ -932,6 +951,7 @@ export function createDebugSlice(
     debugErr,
     setDebugErr,
     debugTesting,
+    debugResetting,
     debugTest,
     debugCanEdit,
     hasDebugLoader: () => !!props.onLoadDebug,
@@ -953,6 +973,7 @@ export function createDebugSlice(
       setSaveSummary("");
     },
     runDebugTest,
+    resetDebugToDeployment,
     discardDebug: () => {
       const init = debugInit();
       setDebugEnabled(init.enabled);

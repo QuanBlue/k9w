@@ -1609,6 +1609,8 @@ export interface ClusterDebugTestResult {
 export const getClusterDebug = (id: string) => request<ClusterDebugView>(`${clusterPath(id)}/debug`);
 export const putClusterDebug = (id: string, body: ClusterDebugBody) =>
   request<ClusterDebugView>(`${clusterPath(id)}/debug`, { method: "PUT", body });
+export const resetClusterDebug = (id: string) =>
+  request<ClusterDebugView>(`${clusterPath(id)}/debug`, { method: "DELETE" });
 export const testClusterDebug = (id: string, nodeNamespace?: string) =>
   request<ClusterDebugTestResult>(`${clusterPath(id)}/debug/test`, {
     method: "POST",

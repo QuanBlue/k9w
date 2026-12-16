@@ -778,7 +778,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   };
 
   async function clearShadowedChannel(channelId: string) {
-    if (!canManage() || saving()) return;
+    if (!canManageBot() || saving()) return;
     setSaving(true);
     try {
       const next = await withStepUp(() => clearShadowedAlertChannel(props.cluster.id, channelId));

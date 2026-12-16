@@ -287,3 +287,42 @@ func TestClusterDebugTestChecks(t *testing.T) {
 		}
 	})
 }
+
+func TestResetDebugAndMatchingDeploymentClearsOverride(t *testing.T) {
+	ctx := context.Background()
+	b := store.NewMemoryBackend()
+	reg, _ := newRegistry(t, b, Options{})
+	reg.SetDebugDefaults(config.Debug{
+		Clusters: map[string]config.ClusterDebugDefaults{
+			DefaultID: {Enabled: boolPtr(true), Node: &config.ClusterDebugNodeDefaults{Enabled: boolPtr(false), Namespace: "ops-dbg"}},
+		},
+	}, false)
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Saving a non-default value stores debug.default (source=web).
+	st, err := reg.SetDebug(ctx, DefaultID, DebugConfig{Enabled: true, NodeEnabled: true, NodeNamespace: "custom-dbg"}, "admin")
+	if err != nil || st.Source != "web" || !st.NodeEnabled || st.NodeNamespace != "custom-dbg" {
+		t.Fatalf("SetDebug override = %+v err=%v", st, err)
+	}
+
+	// 2. Saving values matching the deployment default deletes debug.default (source=deployment).
+	st2, err := reg.SetDebug(ctx, DefaultID, DebugConfig{Enabled: true, NodeEnabled: false, NodeNamespace: "ops-dbg"}, "admin")
+	if err != nil || st2.Source != "deployment" {
+		t.Fatalf("SetDebug matching deployment = %+v err=%v", st2, err)
+	}
+	snap, _ := b.Load(ctx)
+	if _, exists := snap.Data[debugPrefix+DefaultID]; exists {
+		t.Fatal("debug.default should have been deleted when matching deployment default")
+	}
+
+	// 3. Explicit ResetDebug deletes an active override and returns to deployment defaults.
+	if _, err := reg.SetDebug(ctx, DefaultID, DebugConfig{Enabled: false, NodeEnabled: false, NodeNamespace: "default"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	st3, err := reg.ResetDebug(ctx, DefaultID)
+	if err != nil || st3.Source != "deployment" || !st3.Enabled || st3.NodeNamespace != "ops-dbg" {
+		t.Fatalf("ResetDebug = %+v err=%v", st3, err)
+	}
+}

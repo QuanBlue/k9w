@@ -423,8 +423,12 @@ func (s *Sources) Effective(cluster string) (ep *ai.PromEndpoint, scope string, 
 	if cluster == "" {
 		cluster = clusters.DefaultID
 	}
-	if ep, sc := s.override(cluster); ep != nil {
+	if ep, sc, overrideErr := s.overrideStatus(cluster); ep != nil {
 		return ep, cluster + "#o" + sc, true
+	} else if overrideErr != "" {
+		// Stored console override is broken/unreadable: fail closed rather than
+		// silently falling back to the deployment metrics source.
+		return nil, "", false
 	}
 	if s != nil && s.o.Deployment != nil {
 		if ep := s.o.Deployment.endpoint(cluster, s.o.Net, s.o.HTTP, s.o.Proxy); ep != nil {
@@ -456,17 +460,19 @@ func (s *Sources) AssistantEndpointStatus(cluster string) (*ai.PromEndpoint, str
 	if ep != nil {
 		return ep, ""
 	}
-	var deployErr string
+	if overrideErr != "" {
+		// Fail closed and surface the broken console override instead of silently
+		// querying the deployment source.
+		return nil, overrideErr
+	}
 	if s != nil && s.o.Deployment != nil {
-		ep, deployErr = s.o.Deployment.endpointStatus(cluster, s.o.Net, s.o.HTTP, s.o.Proxy)
+		ep, deployErr := s.o.Deployment.endpointStatus(cluster, s.o.Net, s.o.HTTP, s.o.Proxy)
 		if ep != nil {
 			return ep, ""
 		}
+		return nil, deployErr
 	}
-	if overrideErr != "" {
-		return nil, overrideErr
-	}
-	return nil, deployErr
+	return nil, ""
 }
 
 // InClusterProxyTarget reports whether cluster's active metrics configuration
@@ -498,14 +504,12 @@ func (s *Sources) InClusterProxyTarget(cluster string) (InClusterTarget, bool) {
 	return target, true
 }
 
-// AllowRawPromQL reports whether cluster allows raw PromQL via its active
-// deployment metrics configuration (false when replaced by a console override).
+// AllowRawPromQL reports whether cluster allows raw PromQL via the deployment
+// metrics gate (metrics.clusters.<id>.allowRawPromQL). Saving a console metrics
+// override (for example rotating a token or filter) preserves Helm's gate.
 func (s *Sources) AllowRawPromQL(cluster string) bool {
 	if cluster == "" {
 		cluster = clusters.DefaultID
-	}
-	if ep, _ := s.override(cluster); ep != nil {
-		return false
 	}
 	return s != nil && s.o.Deployment != nil && s.o.Deployment.AllowRawPromQL(cluster)
 }
@@ -773,6 +777,24 @@ func (s *Sources) SetEnabled(ctx context.Context, on bool) error {
 		var cur rightsizing.Settings
 		_ = json.Unmarshal(data[entrySettings], &cur)
 		cur.Enabled = &on
+		raw, _ := json.Marshal(cur)
+		data[entrySettings] = raw
+		return nil
+	})
+}
+
+// SetEnabledWithDefault updates the legacy global right-sizing switch, clearing
+// the override when on matches the deployment default def so future Helm
+// upgrades to rightsizing.enabled take effect again.
+func (s *Sources) SetEnabledWithDefault(ctx context.Context, on, def bool) error {
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		var cur rightsizing.Settings
+		_ = json.Unmarshal(data[entrySettings], &cur)
+		if on == def {
+			cur.Enabled = nil
+		} else {
+			cur.Enabled = &on
+		}
 		raw, _ := json.Marshal(cur)
 		data[entrySettings] = raw
 		return nil

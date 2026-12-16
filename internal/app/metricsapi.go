@@ -337,7 +337,7 @@ func (m *metricsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess aut
 	if in.Enabled == nil {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled: true or false"}
 	}
-	if err := m.src.SetEnabled(r.Context(), *in.Enabled); err != nil {
+	if err := m.src.SetEnabledWithDefault(r.Context(), *in.Enabled, m.deployOn); err != nil {
 		m.record(r, sess, audit.RightSizingSwitch, "rightsizing", "", err, "")
 		return m.fail(err)
 	}

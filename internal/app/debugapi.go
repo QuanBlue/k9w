@@ -43,6 +43,7 @@ type debugAPI struct {
 func (d *debugAPI) mount(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/clusters/{id}/debug", d.svc.Scoped(false, d.get))
 	adm.Handle("PUT /api/admin/clusters/{id}/debug", d.svc.AdminOnlyBody(maxDebugBody, d.put))
+	adm.Handle("DELETE /api/admin/clusters/{id}/debug", d.svc.AdminOnly(true, d.reset))
 	adm.Handle("POST /api/admin/clusters/{id}/debug/test", d.svc.ScopedBody(maxDebugBody, d.test))
 }
 
@@ -178,6 +179,28 @@ func (d *debugAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session
 	}
 	detail := fmt.Sprintf("enabled=%s node=%s ns=%s", onOff(st.Enabled), onOff(st.NodeEnabled), st.NodeNamespace)
 	outcome := audit.Success
+	if err != nil {
+		outcome, detail = audit.Failure, ""
+	}
+	d.audit.Record(audit.Event{
+		Time: d.now(), User: sess.Username, SourceIP: d.svc.ClientIP(r),
+		Action: audit.ClusterDebugSettings, Resource: "clusters", Name: auditName(id),
+		Outcome: outcome, Detail: detail,
+	})
+	if err != nil {
+		return d.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, d.view(st, true))
+	return nil
+}
+
+func (d *debugAPI) reset(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	if _, err := d.reg.AdminGet(id); err != nil {
+		return d.fail(err)
+	}
+	st, err := d.reg.ResetDebug(r.Context(), id)
+	outcome, detail := audit.Success, "reset to deployment default"
 	if err != nil {
 		outcome, detail = audit.Failure, ""
 	}

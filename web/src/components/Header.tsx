@@ -181,6 +181,12 @@ function NoMetrics(): JSX.Element {
   );
 }
 
+/** The browser tab title: "k9w · <label>" when the selected cluster has a label, else "k9w". */
+export function tabTitle(label: string | undefined): string {
+  const l = visible(label ?? "").trim();
+  return l ? `k9w · ${l}` : "k9w";
+}
+
 export function Header(props: HeaderProps): JSX.Element {
   const me = () => props.me;
   const alert = () => usageAlert(props.usage);
@@ -193,6 +199,14 @@ export function Header(props: HeaderProps): JSX.Element {
   };
   // The listed name follows a rename; /api/me has the one of when the page loaded.
   const clusterName = () => visible(props.cluster?.displayName || me()?.cluster || "n/a");
+  // The browser tab adds the cluster's label, so a "Prod" tab is told apart from the lab.
+  createEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = tabTitle(props.cluster?.label);
+  });
+  onCleanup(() => {
+    if (typeof document !== "undefined") document.title = "k9w";
+  });
   // A clock for the countdown, ticking only while there is a session end to count to.
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {

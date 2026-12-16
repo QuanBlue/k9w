@@ -539,7 +539,7 @@ export const en: Section[] = [
               [":bm", "List the bookmarks (or click `★ Bookmarks` in the footer)"],
               ["Enter", "Open one"],
               ["r", "Rename"],
-              ["ctrl-d", "Delete"],
+              ["ctrl-d / Delete", "Delete"],
             ],
           },
           { tip: "Bookmarks stay in this browser, one list per account, at most 100." },
@@ -830,7 +830,7 @@ export const en: Section[] = [
         need: "write",
         keys: [
           ["e", "Edit the YAML ([[editor]])"],
-          ["ctrl-d", "Delete; type the name, choose the propagation ([[bulk]])"],
+          ["ctrl-d / Delete", "Delete; type the name, choose the propagation ([[bulk]])"],
           ["ctrl-k", "Kill a pod (force delete)"],
           ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` is the shell"],
           ["r", "Rollout restart (deployments, statefulsets, daemonsets)"],

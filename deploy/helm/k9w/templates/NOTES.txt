@@ -18,15 +18,23 @@
 {{- $mmNP := include "k9w.netpolMM" . | fromJson -}}
 {{- $mmClusters := ($mmPlan.config | default dict).clusters | default dict -}}
 {{- $mmConfigured := or (not (empty $mmClusters)) (not (empty $mmPlan.valueTokens)) (not (empty $mmPlan.clusterSecrets)) (ne ($mmPlan.existingSecrets | default "") "") $mmNP.enabled (not (empty $mmNP.to)) $mmPlan.tuned -}}
-k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
+k9w {{ .Chart.AppVersion }} is {{ ternary "installed" "upgraded" .Release.IsInstall }} in namespace {{ $ns }}.
+{{- if .Release.IsInstall }}
 
 ╭─ NEXT STEPS ────────────────────────────────────────────────────
 │
 │  1. Create the first admin. It prints a one-time link to set the password and two-factor:
 │
 │       kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user add admin --group {{ ternary "k9w:super-admin" (first .Values.auth.groups) (has "k9w:super-admin" .Values.auth.groups) }}
+{{- if $u.loopback }}
+│
+│  2. Forward the Service locally, then open the link and sign in at {{ include "k9w.externalURL" . }}:
+│
+│       kubectl -n {{ $ns }} port-forward svc/{{ include "k9w.fullname" . }} {{ $u.port | default "8080" }}:{{ .Values.service.port }}
+{{- else }}
 │
 │  2. Open the link, then sign in at {{ include "k9w.externalURL" . }}
+{{- end }}
 {{- if .Values.ai.enabled }}
 │
 {{- if .Values.ai.config }}
@@ -34,11 +42,27 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 │
 │       kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w ai check
 {{- else }}
-│  3. AI has no provider yet: add one in Admin console > AI.
+│  3. AI has no provider yet: add one in Admin > AI.
 {{- end }}
 {{- end }}
 │
 ╰────────────────────────────────────────────────────────────────
+{{- else }}
+
+╭─ UPGRADE NOTES ─────────────────────────────────────────────────
+│
+│  • URL: {{ include "k9w.externalURL" . }}
+{{- if $u.loopback }}
+│  • Local port-forward:
+│       kubectl -n {{ $ns }} port-forward svc/{{ include "k9w.fullname" . }} {{ $u.port | default "8080" }}:{{ .Values.service.port }}
+{{- end }}
+│  • Console overrides in Secrets k9w-settings, k9w-ai, k9w-clusters, and k9w-alerts
+│    take precedence over values.yaml. To restore chart values for an overridden
+│    section, use <Reset to Helm> in Admin.
+│  • Back up before major upgrades: Admin > Backup, or `k9w backup`.
+│
+╰────────────────────────────────────────────────────────────────
+{{- end }}
 
 ╭─ ADMIN PASSWORD / TWO-FACTOR ───────────────────────────────────
 │  Replace admin with the account name. link, passwd and reset-2fa end its sessions.
@@ -55,7 +79,10 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 │  • List accounts:            kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user list
 ╰────────────────────────────────────────────────────────────────
 {{- $w := list }}
-{{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}
+{{- if ne (toString ((.Values.uninstall | default dict).keepData)) "true" }}
+{{- $w = append $w "uninstall.keepData=false: `helm uninstall` will PERMANENTLY DELETE all k9w Secrets (users, clusters, settings, AI keys/conversations, alerts, stats) and chart PVCs. Set uninstall.keepData=true to keep data." }}
+{{- end }}
+{{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) (not $u.loopback) }}
 {{- $w = append $w (printf "No Ingress/HTTPRoute: route %s%s to Service %s:%v over TLS yourself." $u.host ($u.path | default "/") (include "k9w.fullname" .) .Values.service.port) }}
 {{- end }}
 {{- if and $u.path (or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal .Values.features.portForward) }}
@@ -151,21 +178,21 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- end }}
 {{- end }}
 │
-│  Configure each cluster in Admin > Clusters > Alerts:
+│  Configure each cluster in Admin > Clusters > Edit > Alerts:
 │    • API URL:       bot gateway if there is one (e.g.
 │                     https://bot-gateway.example.com), else the
 │                     chat server (e.g. https://chat.example.com).
 │    • WebSocket URL: optional chat server wss://chat.example.com/api/v4/websocket
 │                     (empty derives it from the API URL; most deployments only need API URL).
-│    • Channel:       link via one-time code (@<bot> link <code>) in Admin > Clusters > Alerts,
+│    • Channel:       link via one-time code (@<bot> link <code>) in Admin > Clusters > Edit > Alerts,
 │                     or set a 26-char Channel ID (empty: direct messages only).
 │    • Bot token:     stored encrypted in k9w-alerts and never
 │                     shown again (or mounted from deployment).
 │
 │  Security & limits:
-│    • On platforms where the bot owner can read everything the
-│      bot sent, k9w never sends Secret values to this channel
-│      (Secrets use one-time k9w links only).
+│    • By default k9w sends one-time k9w links for Secrets (never Secret values).
+│      Super-admins can optionally enable inline DM Secret delivery (auto-deleted
+│      after 60 s) in Admin > Clusters > Edit > Alerts.
 │    • Default limits are intentionally low ({{ int $mmPlan.requestsPerMinute }} req/min, burst {{ int $mmPlan.burst }},
 │      {{ int $mmPlan.postsPerMinute }} posts/min, {{ $mmPlan.editInterval }} progress edits, {{ $mmPlan.suspendDuration }} suspend)
 │      because gateways suspend bots after repeated limit hits.
@@ -184,9 +211,7 @@ Good to know:
   - Anyone who can create pods or read Secrets in {{ $ns }} can act as k9w: treat it as cluster-admin.
 {{- if eq (toString ((.Values.uninstall | default dict).keepData)) "true" }}
   - `helm uninstall` keeps k9w's data (uninstall.keepData=true).
-{{- else }}
-  - `helm uninstall` DELETES all k9w data (accounts, settings). Set uninstall.keepData=true to keep it.
 {{- end }}
-  - Runtime settings (features, session, exec and state timeouts, log level, timezone) can be changed live by k9w:super-admin in Admin > Security / Server (Secret k9w-settings, no pod restart); deployment settings need `helm upgrade`.
-  - Back up before upgrades: Admin console > Backup, or `k9w backup` (docs: "Backup and restore").
+  - Runtime settings (features, debug.*, session, exec and state timeouts, log level, timezone) can be changed live by k9w:super-admin in Admin > Server (Secret k9w-settings, no pod restart); deployment settings need `helm upgrade`.
+  - Back up before upgrades: Admin > Backup, or `k9w backup` (docs: "Backup and restore").
   - Docs: https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md

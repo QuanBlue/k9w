@@ -35,13 +35,17 @@ takes it in place of `deploy/helm/k9w`. From the release after 0.1.0 the package
 OCI artifact, listed on [Artifact Hub](https://artifacthub.io/):
 `helm install k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w --create-namespace`.
 
+**(A) Local trial (`kubectl port-forward`)** — fastest way to try k9w without setting up TLS or an Ingress:
+
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set image.tag=edge \
-  --set externalURL=https://k9w.example.com
+  --set externalURL=http://localhost:8080
+
+kubectl -n k9w port-forward svc/k9w 8080:80
 ```
 
-With an Ingress (TLS is required; rendering fails without `ingress.tls.secretName`):
+**(B) Production with Ingress** (TLS is required; rendering fails without `ingress.tls.secretName`):
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
@@ -51,7 +55,9 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
 ```
 
 `ingress.host` (with `ingress.path` for a sub path) sets the address: `externalURL` is
-derived from it as `https://<host><path>` and can stay empty.
+derived from it as `https://<host><path>` and can stay empty. If you terminate TLS outside
+the chart (an external load balancer or reverse proxy without an Ingress or HTTPRoute), set
+`--set externalURL=https://k9w.example.com` and route it to `Service k9w:80`.
 
 With Gateway API instead, see [Gateway API](#gateway-api).
 

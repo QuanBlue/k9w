@@ -1,4 +1,13 @@
 # k9w chart values. Unknown keys are refused. Reference: docs/deploy.md, "Values".
+#
+# QUICK START — minimum values to set (pick ONE URL option):
+#   Option A (local trial via port-forward):
+#     externalURL: http://localhost:8080
+#   Option B (production Ingress — externalURL is inferred from ingress.host):
+#     ingress: { enabled: true, host: k9w.example.com, className: nginx, tls: { secretName: k9w-tls } }
+#   Option C (Gateway API — externalURL is inferred from httpRoute.hostname):
+#     httpRoute: { enabled: true, hostname: k9w.example.com, parentRefs: [{ name: public }] }
+#   Optional: rbac.namespaces: [app-a, app-b]  # namespaces where editors may write
 
 # Leave empty when ingress.host or httpRoute.hostname is set (derived as https://<host><path>).
 externalURL: ""          # required without ingress/httpRoute (e.g. http://localhost:8080 for port-forward trial)
@@ -19,13 +28,13 @@ auth:
   sessionAbsoluteTimeout: 12h   # max 12h
   groups: [k9w:viewer, k9w:editor, k9w:super-admin]
 
-# Runtime feature defaults (all live-editable in Admin > Security / Server, no restart).
+# Runtime feature defaults (all live-editable in Admin > Server, no restart).
 features:
   readOnly: true         # false: allow edit, delete, scale, restart, drain
   exec: false            # shell into containers
   secretReveal: false    # show Secret values
   portForward: false     # open a pod's HTTP port in the browser
-  debug: false           # master switch for debug containers (needs exec too)
+  debug: false           # master switch for debug containers (needs exec too); must be true in Helm at least once so the chart creates pods/ephemeralcontainers RBAC (can still be toggled off live in Admin > Server)
 
 # Debug containers (docs/deploy.md, "Debug containers across multiple clusters").
 # Global settings live-editable in Admin > Server; per-cluster switches in Admin > Clusters > Debug.
@@ -62,9 +71,8 @@ state:
   readTimeout: 20s       # 5s to 2m, live in Admin > Server > State
   unreadableAfter: 2m    # 30s to 15m, at least readTimeout
 
-# AI assistant: sends cluster data the user can read to the model provider (docs/deploy.md, "AI assistant").
-# Must be enabled at pod start before toggling live in Admin > Security (else needs helm upgrade).
-# AI assistant (docs/deploy.md, "AI assistant"). Read-only: it reads the cluster as the asking user.
+# AI assistant (docs/deploy.md, "AI assistant"). Read-only: it reads the cluster as the asking user and sends data they can read to the model provider.
+# Must be enabled in Helm (`ai.enabled: true`) before toggling live in Admin > Server > Features or Admin > AI.
 # How to use:
 #   1. kubectl -n <ns> create secret generic k9w-ai-keys --from-literal=anthropic=<api key>
 #   2. set enabled: true, existingSecret: k9w-ai-keys, and the providers below (or leave config
@@ -140,7 +148,7 @@ pulses:
   history: true
 
 # Right-sizing defaults; console per-cluster switch wins (docs/deploy.md, "Right-sizing").
-# enabled: true also renders the metrics-server ClusterRole (Prometheus sources need none).
+# Must be true in Helm at least once so the chart creates the metrics-server ClusterRole (Prometheus sources need none); can still be toggled off live in Admin > Clusters > Edit > General.
 rightsizing:
   enabled: false
   sampleInterval: 1m       # 30s to 10m (metrics-server sampling)
@@ -196,7 +204,7 @@ volumeStats:
 # In a Mattermost-compatible channel ask "@<bot> ask <question>" or reply to an alert; "/ask" is taken by
 # the chat server as its own slash command and never reaches the bot. AI answers need `ai` set up.
 alerts:
-  enabled: false           # primary default switch (console wins) + primary pod/node RBAC and Telegram egress
+  enabled: false           # primary default switch (console wins); must be true in Helm at least once so the chart creates alert RBAC and NetworkPolicy egress (can still be toggled off live in Admin > Clusters > Edit > Alerts)
   telegram:
     existingSecrets: ""    # existing Secret keyed by cluster id; excludes inline tokens
     clusters: {}           # {<clusterId>: {token | existingSecret+secretKey, chatId?, name?, receive?}}; wins over console and legacy keys

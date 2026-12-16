@@ -181,10 +181,10 @@ function NoMetrics(): JSX.Element {
   );
 }
 
-/** The browser tab title: "<label> · k9w" when the selected cluster has a label, else "k9w". */
+/** The browser tab title: "k9w · <label>" when the selected cluster has a label, else "k9w". */
 export function tabTitle(label: string | undefined): string {
   const l = visible(label ?? "").trim();
-  return l ? `${l} · k9w` : "k9w";
+  return l ? `k9w · ${l}` : "k9w";
 }
 
 export function Header(props: HeaderProps): JSX.Element {
@@ -199,7 +199,7 @@ export function Header(props: HeaderProps): JSX.Element {
   };
   // The listed name follows a rename; /api/me has the one of when the page loaded.
   const clusterName = () => visible(props.cluster?.displayName || me()?.cluster || "n/a");
-  // The browser tab names the cluster's label first, so a "Prod" tab is told apart from the lab.
+  // The browser tab adds the cluster's label, so a "Prod" tab is told apart from the lab.
   createEffect(() => {
     if (typeof document === "undefined") return;
     document.title = tabTitle(props.cluster?.label);

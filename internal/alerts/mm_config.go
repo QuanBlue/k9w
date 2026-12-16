@@ -471,8 +471,9 @@ func (s *Service) mmEffectiveConfig(data map[string][]byte, cluster string) (cfg
 		if fc.channelID != "" {
 			return out, SourceFile, SourceFile, "", nil
 		}
-		// File set apiUrl without channelId: allow a console/link-code linked channel.
-		if stored, serr := decode[mmConfig](data, clusterKey(cluster, keyMM)); serr == nil && stored.ChannelID != "" {
+		// File set apiUrl without channelId: allow a console/link-code linked channel
+		// only if it was bound to this same API URL (never cross-wire across servers).
+		if stored, serr := decode[mmConfig](data, clusterKey(cluster, keyMM)); serr == nil && mmChannelBoundOK(stored, fc.apiURL) {
 			out.ChannelID = stored.ChannelID
 			out.ChannelName = stored.ChannelName
 			out.LinkedAt = stored.LinkedAt
@@ -485,6 +486,12 @@ func (s *Service) mmEffectiveConfig(data map[string][]byte, cluster string) (cfg
 	cfg, err = decode[mmConfig](data, clusterKey(cluster, keyMM))
 	if err != nil {
 		return mmConfig{}, "", "", "", err
+	}
+	if cfg.ChannelID != "" && !mmChannelBoundOK(cfg, cfg.APIURL) {
+		cfg.ChannelID = ""
+		cfg.ChannelName = ""
+		cfg.LinkedAt = time.Time{}
+		cfg.LinkedBy = ""
 	}
 	if cfg.APIURL != "" || cfg.ChannelID != "" {
 		cfgSrc = SourceWeb

@@ -119,10 +119,12 @@ func (r *Registry) applyLocked(ctx context.Context, snap store.Snapshot) error {
 	current := r.snapshotEntriesLocked()
 
 	next := map[string]*entry{}
+	shadowed := map[string]bool{}
 	added := r.populateStaticLocked(next, current)
 	for _, c := range r.store.parse(snap) {
 		if _, isStatic := r.static[c.ID]; isStatic {
-			r.opt.Logger.Info("clusters: ignoring stored cluster overridden by --clusters-config", "cluster", c.ID)
+			shadowed[c.ID] = true
+			r.opt.Logger.Warn("clusters: Helm-managed cluster is shadowing a stored console cluster in k9w-clusters", "cluster", c.ID)
 			continue
 		}
 		c.Access = r.allowedOnly(c.Access)
@@ -148,6 +150,7 @@ func (r *Registry) applyLocked(ctx context.Context, snap store.Snapshot) error {
 	}
 	r.mu.Lock()
 	r.entries = next
+	r.shadowed = shadowed
 	r.mu.Unlock()
 	for id, old := range current {
 		e := next[id]

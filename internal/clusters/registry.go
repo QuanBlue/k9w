@@ -74,7 +74,8 @@ type AdminInfo struct {
 	FromKubeconfig bool   `json:"fromKubeconfig"`
 	CAFingerprint  string `json:"caFingerprint"`
 	Insecure       bool   `json:"insecure"`
-	Managed        bool   `json:"managed,omitempty"`
+	Managed              bool   `json:"managed,omitempty"`
+	ShadowedConsoleState bool   `json:"shadowedConsoleState,omitempty"`
 	// AllowedGroups are the group subjects of Access (the old field).
 	AllowedGroups []string `json:"allowedGroups"`
 	// Access is the access table; RBACStale: the manifest changed since the admin
@@ -255,8 +256,9 @@ type Registry struct {
 	debugDefaults config.Debug // guarded by wmu before serving
 	debugDev      bool
 
-	mu      sync.RWMutex
-	entries map[string]*entry
+	mu       sync.RWMutex
+	entries  map[string]*entry
+	shadowed map[string]bool // static cluster ids that shadow a stored record in k9w-clusters
 
 	// With a shared store: the version of the snapshot applied last, when the
 	// store was last read, and whether it has held a table of the primary
@@ -519,10 +521,12 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.version.Store(&snap.Version)
 	current := r.snapshotEntriesLocked()
 	next := map[string]*entry{}
+	shadowed := map[string]bool{}
 	added := r.populateStaticLocked(next, current)
 	for _, c := range list {
 		if _, isStatic := r.static[c.ID]; isStatic {
-			r.opt.Logger.Info("clusters: ignoring stored cluster overridden by --clusters-config", "cluster", c.ID)
+			shadowed[c.ID] = true
+			r.opt.Logger.Warn("clusters: Helm-managed cluster is shadowing a stored console cluster in k9w-clusters", "cluster", c.ID)
 			continue
 		}
 		f, err := r.build(c)
@@ -536,6 +540,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	r.entries = next
+	r.shadowed = shadowed
 	r.mu.Unlock()
 	for id, old := range current {
 		if next[id] != old {
@@ -870,6 +875,9 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	a.CAFingerprint = e.stored.Creds.Fingerprint()
 	a.Insecure = e.stored.Creds.Insecure
 	a.Managed = e.managed
+	if e.managed {
+		a.ShadowedConsoleState = r.isShadowed(e.id)
+	}
 	a.CreatedAt, a.UpdatedAt = e.stored.CreatedAt, e.stored.UpdatedAt
 	return a
 }
@@ -1267,6 +1275,36 @@ func (r *Registry) remove(ctx context.Context, id string) error {
 	r.mu.Unlock()
 	stopEntry(old)
 	r.gone(id)
+	return nil
+}
+
+func (r *Registry) isShadowed(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.shadowed[id]
+}
+
+// ClearShadowed deletes the stale stored console record in k9w-clusters for a
+// Helm-managed cluster without touching the live Helm-managed cluster entry.
+func (r *Registry) ClearShadowed(ctx context.Context, id string) error {
+	if r.store == nil {
+		return ErrNoStore
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
+	e := r.lookup(id)
+	if e == nil || !e.managed {
+		return ErrUnknown
+	}
+	if err := r.store.Delete(ctx, id); err != nil && !errors.Is(err, ErrUnknown) {
+		return err
+	}
+	r.mu.Lock()
+	delete(r.shadowed, id)
+	r.mu.Unlock()
 	return nil
 }
 

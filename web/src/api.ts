@@ -1344,6 +1344,8 @@ export interface AdminCluster extends ClusterInfo {
   insecure?: boolean;
   /** True when the cluster is declared via --clusters-config (Helm clusters.remote) and read-only here. */
   managed?: boolean;
+  /** True when this Helm-managed cluster shadows a stale console-saved record in k9w-clusters. */
+  shadowedConsoleState?: boolean;
   allowedGroups?: string[];
   /** The access table: who may use the cluster, with which role and in which namespaces. */
   access?: AccessEntry[];
@@ -1438,6 +1440,8 @@ export const checkClusterAccess = (id: string, o: { refresh?: boolean; backgroun
 /** Says the RBAC manifest of the cluster, as it is now, was applied. */
 export const markRbacApplied = (id: string) => request<{ cluster: AdminCluster }>(`${clusterPath(id)}/rbac-applied`, { method: "POST", body: {} });
 export const deleteCluster = (id: string) => request<object>(clusterPath(id), { method: "DELETE" });
+/** Clears stale console-saved cluster data in k9w-clusters shadowed by a Helm clusters.remote entry. */
+export const clearClusterShadowed = (id: string) => request<object>(`${clusterPath(id)}/shadowed`, { method: "DELETE" });
 /** Tests the credentials of an add form. */
 export const testNewCluster = (body: ClusterBody) => request<ClusterTest>("/api/admin/clusters/test", { method: "POST", body });
 /** Tests a stored cluster; fields in the body override the stored ones for this test. */

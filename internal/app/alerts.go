@@ -469,6 +469,7 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/mattermost", s.svc.AdminOnly(true, s.deleteMattermost))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/mattermost/test", s.svc.AdminAction(s.testMattermost))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/channels", s.svc.AdminOnly(true, s.putChannels))
+	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/channels/{cid}/shadowed", s.svc.AdminOnly(true, s.clearShadowedChannel))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/test", s.svc.ScopedAction(s.test))
 }
 
@@ -871,6 +872,25 @@ func (s *alertsAPI) putChannels(w http.ResponseWriter, r *http.Request, sess aut
 		}
 	}
 	s.record(r, sess, audit.AlertSettings, id, audit.Success, fmt.Sprintf("channels=%d enabled=%d", len(in.Channels), enabledCount))
+	return s.writeView(w, r, id)
+}
+
+func (s *alertsAPI) clearShadowedChannel(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		return err
+	}
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	cid := r.PathValue("cid")
+	if err := s.alerts.ClearShadowedChannelFields(r.Context(), id, cid); err != nil {
+		if errors.Is(err, alerts.ErrInvalid) {
+			return settingsErr(http.StatusBadRequest, "invalid_settings", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
+		}
+		return s.failed(err)
+	}
+	s.record(r, sess, audit.AlertSettings, id, audit.Success, "action=clear_shadowed_fields channel="+cid)
 	return s.writeView(w, r, id)
 }
 

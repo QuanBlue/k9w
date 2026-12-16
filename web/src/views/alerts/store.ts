@@ -6,6 +6,7 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount } from "soli
 import { errorText, getNamespaces } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import {
+  clearShadowedAlertChannel,
   DEFAULT_MAX_PER_HOUR,
   DEFAULT_REPEAT_HOURS,
   defaultRule,
@@ -776,6 +777,21 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     }
   };
 
+  async function clearShadowedChannel(channelId: string) {
+    if (!canManage() || saving()) return;
+    setSaving(true);
+    try {
+      const next = await withStepUp(() => clearShadowedAlertChannel(props.cluster.id, channelId));
+      if (!flags.alive) return;
+      setView(next);
+      flash("cleared shadowed console alert fields", "ok");
+    } catch (e) {
+      flash(`clear shadowed fields: ${e instanceof Error ? e.message : String(e)}`, "err");
+    } finally {
+      if (flags.alive) setSaving(false);
+    }
+  }
+
   return {
     view,
     err,
@@ -783,6 +799,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     channels,
     savedChannels,
     savedChannelFor,
+    clearShadowedChannel,
     addChannel,
     removeChannel,
     updateChannel,

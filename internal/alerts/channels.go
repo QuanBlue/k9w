@@ -150,6 +150,10 @@ type ChannelView struct {
 	State          string `json:"state,omitempty"`
 	LastConnect    string `json:"lastConnect,omitempty"`
 	SuspendedUntil string `json:"suspendedUntil,omitempty"`
+	// ShadowedFields lists console-stored fields on this primary channel that
+	// are currently shadowed by Helm deployment values and would resurface if
+	// those Helm values are removed.
+	ShadowedFields []string `json:"shadowedFields,omitempty"`
 }
 
 // ChannelSummary is the compact per-channel state included in Summary (GET /api/admin/alerts).
@@ -182,9 +186,42 @@ type resolvedChannel struct {
 	mmCfgSrc      string
 	mmChanSrc     string
 	mmCfgErr      string
-	fileManagedTG bool
-	fileManagedMM bool
-	initialized   bool
+	fileManagedTG  bool
+	fileManagedMM  bool
+	initialized    bool
+	shadowedFields []string
+}
+
+func isEmptyPrimaryTGStub(c ChannelRecord) bool {
+	return c.ID == ChannelTelegram && c.Type == ChannelTelegram &&
+		(c.Name == "" || c.Name == "Telegram") &&
+		(c.Token == nil || len(c.Token.Sealed) == 0) &&
+		(c.Link == nil || (c.Link.ChatID == 0 && c.Link.CodeHash == "")) &&
+		!c.SendOnly
+}
+
+func isEmptyPrimaryMMStub(c ChannelRecord) bool {
+	return c.ID == ChannelMattermost && c.Type == ChannelMattermost &&
+		(c.Name == "" || c.Name == "Mattermost-compatible") &&
+		(c.MMToken == nil || len(c.MMToken.Sealed) == 0) &&
+		(c.MM == nil || (c.MM.APIURL == "" && c.MM.WSURL == "" && c.MM.ChannelID == "")) &&
+		c.CodeHash == ""
+}
+
+func (s *Service) warnLegacyDeliveryOnce(cluster, delivery string) {
+	if delivery == "" {
+		return
+	}
+	s.cfgFileMu.Lock()
+	if s.deliveryWarned == nil {
+		s.deliveryWarned = map[string]bool{}
+	}
+	already := s.deliveryWarned[cluster]
+	s.deliveryWarned[cluster] = true
+	s.cfgFileMu.Unlock()
+	if !already && s.log != nil {
+		s.log.Warn("alerts: deployment mattermostCompatible.clusters.<id>.delivery is ignored because per-channel settings are initialized in k9w-alerts", "cluster", cluster, "delivery", delivery)
+	}
 }
 
 func tokenAADForChannel(cluster, chID string) []byte {
@@ -335,10 +372,22 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 	if err != nil {
 		return nil, false, err
 	}
+	hasTGFile := s.tokenFromFile(cluster) || s.tgLinkFromFile(cluster)
+	hasMMFile := s.mmTokenFromFile(cluster) || s.mmConfigFromFile(cluster)
 	var records []ChannelRecord
 	if cs.Initialized {
+		if del := s.defaultDeliveryFromData(cluster); del != "" {
+			s.warnLegacyDeliveryOnce(cluster, del)
+		}
 		records = make([]ChannelRecord, 0, len(cs.Channels))
 		for _, c := range cs.Channels {
+			// Prune ghost stubs left after a Helm-only primary channel was removed from Helm.
+			if !hasTGFile && isEmptyPrimaryTGStub(c) {
+				continue
+			}
+			if !hasMMFile && isEmptyPrimaryMMStub(c) {
+				continue
+			}
 			records = append(records, cloneChannelRecord(c))
 		}
 	} else {
@@ -420,7 +469,6 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 	}
 
 	// Ensure deployment-file channels are represented even if not yet persisted in channelStore.
-	hasTGFile := s.tokenFromFile(cluster) || s.tgLinkFromFile(cluster)
 	if hasTGFile && !slices.ContainsFunc(records, func(c ChannelRecord) bool { return c.ID == ChannelTelegram }) {
 		records = slices.Insert(records, 0, ChannelRecord{
 			ID:      ChannelTelegram,
@@ -429,7 +477,6 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 			Enabled: true,
 		})
 	}
-	hasMMFile := s.mmTokenFromFile(cluster) || s.mmConfigFromFile(cluster)
 	if hasMMFile && !slices.ContainsFunc(records, func(c ChannelRecord) bool { return c.ID == ChannelMattermost }) {
 		records = append(records, ChannelRecord{
 			ID:      ChannelMattermost,
@@ -450,6 +497,9 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 			if tok, ok, err := s.readFileToken(cluster); ok {
 				out.tok, out.tokSrc, out.tokErr = tok, SourceFile, err
 				out.fileManagedTG = true
+				if rec.Token != nil && len(rec.Token.Sealed) > 0 {
+					out.shadowedFields = append(out.shadowedFields, "token")
+				}
 			} else {
 				out.tok, out.tokSrc, out.tokErr = s.openChannelTGToken(cluster, rec.ID, rec.Token)
 			}
@@ -467,12 +517,21 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 			if fc, ok := s.tgFileCluster(cluster); ok {
 				if fc.receiveSet {
 					out.sendOnly, out.sendOnlySrc = !fc.receive, SourceFile
+					if rec.SendOnly != !fc.receive {
+						out.shadowedFields = append(out.shadowedFields, "receive")
+					}
 				}
 				if fc.name != "" {
+					if rec.Name != "" && rec.Name != "Telegram" && rec.Name != fc.name {
+						out.shadowedFields = append(out.shadowedFields, "name")
+					}
 					out.rec.Name = fc.name
 					out.nameSrc = SourceFile
 				}
 				if fc.hasChatID {
+					if storedLink.ChatID != 0 {
+						out.shadowedFields = append(out.shadowedFields, "chatId")
+					}
 					out.fileManagedTG = true
 					out.linkSrc = SourceFile
 					if fc.valid {
@@ -507,6 +566,9 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 		isPrimary := rec.ID == ChannelMattermost
 		if isPrimary && s.mmTokenFromFile(cluster) {
 			out.fileManagedMM = true
+			if rec.MMToken != nil && len(rec.MMToken.Sealed) > 0 {
+				out.shadowedFields = append(out.shadowedFields, "token")
+			}
 			tok, ok := s.mmDirToken(cluster)
 			if !ok {
 				out.tokSrc, out.tokErr = SourceFile, errNoMMToken
@@ -524,10 +586,19 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 		if isPrimary {
 			if fc, gen, ok := s.mmFileCluster(cluster); ok {
 				if fc.name != "" {
+					if rec.Name != "" && rec.Name != "Mattermost-compatible" && rec.Name != fc.name {
+						out.shadowedFields = append(out.shadowedFields, "name")
+					}
 					out.rec.Name = fc.name
 					out.nameSrc = SourceFile
 				}
 				if fc.hasConfig {
+					if storedCfg.APIURL != "" {
+						out.shadowedFields = append(out.shadowedFields, "apiUrl")
+					}
+					if storedCfg.WSURL != "" {
+						out.shadowedFields = append(out.shadowedFields, "wsUrl")
+					}
 					out.fileManagedMM = true
 					out.mmCfgSrc = SourceFile
 					if !fc.valid {
@@ -541,16 +612,22 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 							Gen:       gen,
 						}
 						if fc.channelID != "" {
+							if storedCfg.ChannelID != "" {
+								out.shadowedFields = append(out.shadowedFields, "channelId")
+							}
 							out.mmCfg = cfg
 							out.mmChanSrc = SourceFile
 						} else {
-							if storedCfg.ChannelID != "" {
+							if mmChannelBoundOK(storedCfg, fc.apiURL) {
 								cfg.ChannelID = storedCfg.ChannelID
 								cfg.ChannelName = storedCfg.ChannelName
 								cfg.LinkedAt = storedCfg.LinkedAt
 								cfg.LinkedBy = storedCfg.LinkedBy
 								cfg.Gen = gen + storedCfg.Gen
 								out.mmChanSrc = SourceWeb
+							} else if storedCfg.ChannelID != "" {
+								// Console channelId was bound to a different API URL; do not cross-wire.
+								out.shadowedFields = append(out.shadowedFields, "channelId")
 							}
 							out.mmCfg = cfg
 						}
@@ -559,6 +636,13 @@ func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec Cha
 					return out
 				}
 			}
+		}
+		if storedCfg.ChannelID != "" && !mmChannelBoundOK(storedCfg, storedCfg.APIURL) {
+			// Channel was linked against a removed Helm apiUrl; never pair it with a stale console apiUrl.
+			storedCfg.ChannelID = ""
+			storedCfg.ChannelName = ""
+			storedCfg.LinkedAt = time.Time{}
+			storedCfg.LinkedBy = ""
 		}
 		out.mmCfg = storedCfg
 		if storedCfg.APIURL != "" || storedCfg.ChannelID != "" {
@@ -751,12 +835,13 @@ func setStoredJSON(data map[string][]byte, key string, v any) error {
 
 func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string, clusterEnabled bool, ch resolvedChannel) ChannelView {
 	cv := ChannelView{
-		ID:         ch.rec.ID,
-		Name:       ch.rec.Name,
-		NameSource: ch.nameSrc,
-		Type:       ch.rec.Type,
-		Enabled:    ch.rec.Enabled,
-		Storable:   ch.storable,
+		ID:             ch.rec.ID,
+		Name:           ch.rec.Name,
+		NameSource:     ch.nameSrc,
+		Type:           ch.rec.Type,
+		Enabled:        ch.rec.Enabled,
+		Storable:       ch.storable,
+		ShadowedFields: slices.Clone(ch.shadowedFields),
 	}
 	switch ch.rec.Type {
 	case ChannelTelegram:
@@ -1178,18 +1263,33 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 						mmCfg.LinkedAt = time.Time{}
 						mmCfg.LinkedBy = ""
 						mmCfg.Gen = prevMM.Gen + 1
+						if p.chanID != "" {
+							if fc, _, ok := s.mmFileCluster(cluster); ok {
+								mmCfg.ChannelBoundURL = normMMURL(fc.apiURL)
+							}
+						} else {
+							mmCfg.ChannelBoundURL = ""
+						}
 					}
-					rec.MM = &mmCfg
+					if mmCfg.APIURL == "" && mmCfg.WSURL == "" && mmCfg.ChannelID == "" && mmCfg.Gen == 0 {
+						rec.MM = nil
+					} else {
+						rec.MM = &mmCfg
+					}
 				} else {
 					mmCfg := mmConfig{
-						APIURL:    p.apiURL,
-						WSURL:     p.wsURL,
-						ChannelID: p.chanID,
-						At:        now,
-						By:        actor,
-						Gen:       prevMM.Gen + 1,
+						APIURL:          p.apiURL,
+						WSURL:           p.wsURL,
+						ChannelID:       p.chanID,
+						ChannelBoundURL: normMMURL(p.apiURL),
+						At:              now,
+						By:              actor,
+						Gen:             prevMM.Gen + 1,
 					}
-					if p.chanID != "" && p.chanID == prevMM.ChannelID {
+					if p.chanID == "" {
+						mmCfg.ChannelBoundURL = ""
+					}
+					if p.chanID != "" && p.chanID == prevMM.ChannelID && mmChannelBoundOK(prevMM, p.apiURL) {
 						mmCfg.ChannelName = prevMM.ChannelName
 						mmCfg.LinkedAt = prevMM.LinkedAt
 						mmCfg.LinkedBy = prevMM.LinkedBy
@@ -1538,6 +1638,7 @@ func (s *Service) claimMMLinkCode(ctx context.Context, cluster, botTokHash, code
 				prevChanID = ch.MM.ChannelID
 				ch.MM.ChannelID = mmChannelID
 				ch.MM.ChannelName = chanName
+				ch.MM.ChannelBoundURL = normMMURL(rc.mmCfg.APIURL)
 				ch.MM.LinkedAt = now.UTC()
 				ch.MM.LinkedBy = by
 				ch.MM.At = now.UTC()
@@ -1738,4 +1839,107 @@ func (s *Service) mmClientForChannel(data map[string][]byte, ch resolvedChannel)
 		c.pingInt = s.o.MMWSPing
 	}
 	return c, th, botID, nil
+}
+
+// ClearShadowedChannelFields deletes console-stored fields on a primary alert
+// channel that are currently shadowed by Helm deployment values (or bound to a
+// mismatched Mattermost apiUrl), preventing stale console values from
+// resurfacing when Helm values are later removed.
+func (s *Service) ClearShadowedChannelFields(ctx context.Context, cluster, channelID string) error {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return err
+	}
+	channelID = strings.TrimSpace(channelID)
+	if channelID != ChannelTelegram && channelID != ChannelMattermost {
+		return invalidf("only primary channels (%s, %s) can have shadowed fields", ChannelTelegram, ChannelMattermost)
+	}
+	err = s.mutateChannels(ctx, cluster, func(cur []ChannelRecord) ([]ChannelRecord, error) {
+		changed := false
+		out := make([]ChannelRecord, 0, len(cur))
+		for _, rec := range cur {
+			if rec.ID != channelID {
+				out = append(out, rec)
+				continue
+			}
+			switch rec.Type {
+			case ChannelTelegram:
+				if s.tokenFromFile(cluster) && rec.Token != nil {
+					rec.Token = nil
+					changed = true
+				}
+				if fc, ok := s.tgFileCluster(cluster); ok {
+					if fc.name != "" && rec.Name != "" && rec.Name != "Telegram" {
+						rec.Name = ""
+						changed = true
+					}
+					if fc.receiveSet && rec.SendOnly != !fc.receive {
+						rec.SendOnly = false
+						changed = true
+					}
+					if fc.hasChatID && rec.Link != nil && rec.Link.ChatID != 0 {
+						rec.Link = nil
+						changed = true
+					}
+				}
+				if rec.Enabled && (s.tokenFromFile(cluster) || s.tgLinkFromFile(cluster)) && isEmptyPrimaryTGStub(rec) {
+					changed = true
+					continue
+				}
+			case ChannelMattermost:
+				if s.mmTokenFromFile(cluster) && rec.MMToken != nil {
+					rec.MMToken = nil
+					changed = true
+				}
+				if fc, _, ok := s.mmFileCluster(cluster); ok {
+					if fc.name != "" && rec.Name != "" && rec.Name != "Mattermost-compatible" {
+						rec.Name = ""
+						changed = true
+					}
+					if fc.hasConfig && rec.MM != nil {
+						if rec.MM.APIURL != "" {
+							rec.MM.APIURL = ""
+							changed = true
+						}
+						if rec.MM.WSURL != "" {
+							rec.MM.WSURL = ""
+							changed = true
+						}
+						if fc.channelID != "" && rec.MM.ChannelID != "" {
+							rec.MM.ChannelID = ""
+							rec.MM.ChannelName = ""
+							rec.MM.ChannelBoundURL = ""
+							rec.MM.LinkedAt = time.Time{}
+							rec.MM.LinkedBy = ""
+							changed = true
+						} else if fc.channelID == "" && rec.MM.ChannelID != "" && !mmChannelBoundOK(*rec.MM, fc.apiURL) {
+							rec.MM.ChannelID = ""
+							rec.MM.ChannelName = ""
+							rec.MM.ChannelBoundURL = ""
+							rec.MM.LinkedAt = time.Time{}
+							rec.MM.LinkedBy = ""
+							changed = true
+						}
+						if rec.MM.APIURL == "" && rec.MM.WSURL == "" && rec.MM.ChannelID == "" {
+							rec.MM = nil
+						}
+					}
+				}
+				if rec.Enabled && (s.mmTokenFromFile(cluster) || s.mmConfigFromFile(cluster)) && isEmptyPrimaryMMStub(rec) {
+					changed = true
+					continue
+				}
+			}
+			out = append(out, rec)
+		}
+		if !changed {
+			return nil, errKeep
+		}
+		return out, nil
+	})
+	if err != nil {
+		return err
+	}
+	s.Kick()
+	return nil
 }

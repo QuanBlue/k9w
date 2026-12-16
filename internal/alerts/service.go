@@ -284,9 +284,10 @@ type Service struct {
 	cfgFileInit bool
 	cfgFileErr  string
 	cfgFileHash [32]byte
-	tgFileData  map[string]tgFileCluster
-	mmFileData  map[string]mmFileCluster
-	cfgFileGen  int64
+	tgFileData     map[string]tgFileCluster
+	mmFileData     map[string]mmFileCluster
+	cfgFileGen     int64
+	deliveryWarned map[string]bool
 	// tgTitleMu guards lazily resolved Telegram group titles for file chatIds.
 	tgTitleMu sync.Mutex
 	tgTitles  map[int64]tgTitleEntry

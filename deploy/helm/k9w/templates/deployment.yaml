@@ -258,7 +258,7 @@ spec:
               value: {{ join "," .Values.auth.groups | quote }}
             # Namespaces allowed for per-namespace access-table impersonation (rbac.accessNamespaces).
             - name: K9W_ACCESS_NAMESPACES
-              value: {{ join "," ((.Values.rbac).accessNamespaces | default list) | quote }}
+              value: {{ join "," ((include "k9w.accessNamespaces" . | fromJson).list) | quote }}
             - name: K9W_TOTP_ISSUER
               value: {{ .Values.auth.totpIssuer | quote }}
             - name: K9W_SESSION_IDLE_TIMEOUT

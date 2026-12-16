@@ -159,6 +159,17 @@ f="$out/access-bindings-no-defaults.yaml"
 grep -q 'name: k9w-k9w-view$' "$f" && grep -q 'name: k9w-k9w-edit$' "$f" && grep -q 'name: k9w-access-viewer$' "$f" || { echo "FAIL  access-bindings-no-defaults: view/edit ClusterRoles or RoleBinding missing"; fail=1; }
 bad access-bindings-release-ns "release namespace" "${url[@]}" --set 'rbac.accessNamespaces={k9w,team-a}' --set rbac.accessBindings=true
 bad access-bindings-dup "duplicate namespace" "${url[@]}" --set 'rbac.accessNamespaces={team-a,team-a}' --set rbac.accessBindings=true
+good access-namespaces-all-existing "${url[@]}" --set rbac.accessNamespaces=all-existing
+f="$out/access-namespaces-all-existing.yaml"
+grep -A1 'name: K9W_ACCESS_NAMESPACES$' "$f" | grep -q 'value: ""' || { echo "FAIL  access-namespaces-all-existing: K9W_ACCESS_NAMESPACES should be empty in helm template"; fail=1; }
+! grep -q '"k9w:ns:\*' "$f" && ! grep -q '"k9w:ns:all-existing:' "$f" || { echo "FAIL  access-namespaces-all-existing: must never emit wildcard or literal all-existing group"; fail=1; }
+good access-namespaces-all-existing-list "${url[@]}" --set 'rbac.accessNamespaces={all-existing,team-a}'
+f="$out/access-namespaces-all-existing-list.yaml"
+grep -A1 'name: K9W_ACCESS_NAMESPACES$' "$f" | grep -q 'value: "team-a"' || { echo "FAIL  access-namespaces-all-existing-list: K9W_ACCESS_NAMESPACES mismatch"; fail=1; }
+grep -q '"k9w:ns:team-a:viewer"' "$f" || { echo "FAIL  access-namespaces-all-existing-list: explicit namespace group missing"; fail=1; }
+! grep -q '"k9w:ns:all-existing:' "$f" || { echo "FAIL  access-namespaces-all-existing-list: literal all-existing group must not be rendered"; fail=1; }
+good access-namespaces-all-existing-bindings "${url[@]}" --set rbac.accessNamespaces=all-existing --set rbac.accessBindings=true
+bad access-namespaces-bad-string "values don't meet the specifications" "${url[@]}" --set rbac.accessNamespaces=not-all-existing
 good persistence "${url[@]}" --set persistence.enabled=true --set persistence.size=5Gi --set persistence.storageClass=fast
 good persistence-existing "${url[@]}" --set persistence.enabled=true --set persistence.existingClaim=my-data
 good persistence-legacy-minimal "${url[@]}" --set persistence.enabled=true

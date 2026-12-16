@@ -1,6 +1,6 @@
 {{- $createDefaults := .Values.rbac.createDefaultBindings -}}
 {{- $accessBindings := eq (toString ((.Values.rbac).accessBindings)) "true" -}}
-{{- $accessNS := ((.Values.rbac).accessNamespaces) | default list -}}
+{{- $accessNS := (include "k9w.accessNamespaces" . | fromJson).list -}}
 {{- if $accessBindings -}}
 {{- include "k9w.checkAccessBindings" . -}}
 {{- end -}}

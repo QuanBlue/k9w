@@ -68,7 +68,7 @@ rules:
       {{- range uniq $sent }}
       - {{ . | quote }}
       {{- end }}
-      {{- range $ns := .Values.rbac.accessNamespaces }}
+      {{- range $ns := (include "k9w.accessNamespaces" . | fromJson).list }}
       {{- range $role := list "viewer" "editor" "admin" }}
       - {{ printf "k9w:ns:%s:%s" $ns $role | quote }}
       {{- end }}

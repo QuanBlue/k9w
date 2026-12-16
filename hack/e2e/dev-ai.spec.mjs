@@ -327,7 +327,7 @@ test("slash commands: the popup, completion, unknown, goal, ns, new/history, exp
   await slash("/goal keep the pod healthy");
   await expect(page.locator(".ai-goal")).toContainText("keep the pod healthy");
   await slash(`/ns ${NS}`);
-  await expect(page.locator(".ai-ns")).toHaveText(`ns: ${NS}`);
+  await expect(page.locator(".ai-ns")).toContainText(`ns: ${NS}`);
   await ask(page, "first question [scenario:plain]");
   await idle(page);
   const body = JSON.stringify((await fake.requests()).at(-1).body.messages);

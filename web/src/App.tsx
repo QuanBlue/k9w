@@ -1161,14 +1161,29 @@ export function App(props: AppProps): JSX.Element {
   let crumbWidths: number[] = [];
   function fitCrumbs() {
     const el = crumbsEl;
-    if (!el || el.clientWidth <= 0 || crumbWidths.length === 0) {
+    if (!el || crumbWidths.length === 0) {
       setCrumbSkip(0);
       return;
     }
-    const avail = el.clientWidth;
-    const gap = 8;
+    const row = el.parentElement;
+    // .crumbs is flex: 0 1 auto; max-width: 40%, so el.clientWidth shrinks to its content and cannot
+    // be used as the available budget. Compute the budget from .footer-row so short crumbs never
+    // collapse on subpixel gap differences and collapsed crumbs expand again when widened.
+    let avail = el.clientWidth;
+    if (row && row.clientWidth > 0) {
+      const maxByPct = row.clientWidth * 0.4;
+      const toolbar = row.querySelector<HTMLElement>(".toolbar");
+      const rowGap = typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(row).columnGap) || 12 : 12;
+      const maxByRow = toolbar ? Math.max(0, row.clientWidth - toolbar.getBoundingClientRect().width - rowGap * 2) : row.clientWidth;
+      avail = Math.min(maxByPct, maxByRow);
+    }
+    if (avail <= 0) {
+      setCrumbSkip(0);
+      return;
+    }
+    const gap = typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(el).columnGap) || 8 : 8;
     const total = crumbWidths.reduce((a, w) => a + w, 0) + gap * Math.max(0, crumbWidths.length - 1);
-    if (total <= avail) {
+    if (total <= avail + 0.5) {
       setCrumbSkip(0);
       return;
     }
@@ -1188,14 +1203,17 @@ export function App(props: AppProps): JSX.Element {
     queueMicrotask(() => {
       const el = crumbsEl;
       if (!el || typeof el.querySelectorAll !== "function") return;
-      crumbWidths = [...el.querySelectorAll<HTMLElement>(".crumb:not(.crumb-more)")].map((c) => c.offsetWidth);
+      crumbWidths = [...el.querySelectorAll<HTMLElement>(".crumb:not(.crumb-more)")].map(
+        (c) => c.getBoundingClientRect().width || c.offsetWidth,
+      );
       fitCrumbs();
     });
   });
   onMount(() => {
-    if (!crumbsEl || typeof ResizeObserver === "undefined") return;
+    const target = crumbsEl?.parentElement ?? crumbsEl;
+    if (!target || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(fitCrumbs);
-    ro.observe(crumbsEl);
+    ro.observe(target);
     onCleanup(() => ro.disconnect());
   });
   const visibleCrumbs = createMemo(() => allCrumbs().slice(crumbSkip()));

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { focusables, trapTab } from "./focusTrap";
 
-function mkEl(opts: { hidden?: boolean; offsetParent?: unknown; fixed?: boolean } = {}) {
+function mkEl(opts: { hidden?: boolean; offsetParent?: unknown; fixed?: boolean; tabIndex?: number } = {}) {
   const el: any = {
     focus: vi.fn(),
     hasAttribute: (k: string) => k === "hidden" && !!opts.hidden,
+    getAttribute: (k: string) => (k === "tabindex" && opts.tabIndex !== undefined ? String(opts.tabIndex) : null),
+    tabIndex: opts.tabIndex ?? 0,
     offsetParent: opts.offsetParent === undefined ? {} : opts.offsetParent,
     _fixed: !!opts.fixed,
   };
@@ -16,6 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("focusTrap", () => {
   it("cycles Tab and Shift+Tab inside root and ignores modified or non-Tab keys", () => {
     const a = mkEl();
+    const eye = mkEl({ tabIndex: -1 });
     const b = mkEl();
     const hidden = mkEl({ hidden: true });
     const displayNone = mkEl({ offsetParent: null });
@@ -23,7 +26,7 @@ describe("focusTrap", () => {
     vi.stubGlobal("getComputedStyle", (el: any) => ({ position: el._fixed ? "fixed" : "static" }));
     const root: any = {
       focus: vi.fn(),
-      querySelectorAll: () => [a, hidden, displayNone, b, fixed],
+      querySelectorAll: () => [a, eye, hidden, displayNone, b, fixed],
     };
 
     expect(focusables(root)).toEqual([a, b, fixed]);

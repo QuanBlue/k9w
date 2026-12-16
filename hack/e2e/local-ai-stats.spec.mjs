@@ -253,7 +253,7 @@ test("f: the configuration goes back to the file's; no console errors in the adm
   }
   expect(res.status).toBe(200);
   await page.reload();
-  await expect(page.locator(".aia-source")).toHaveText("file");
+  await expect(page.locator(".aia-status .set-src")).toHaveText("file");
   await expect(page.locator(".aia-reset")).toHaveCount(0);
   expect((await stats("7d")).priced).toBe(false);
   await expectClean(page, adm.w, [/Failed to load resource: the server responded with a status of (400|401)/]); // step-up and the bad price tried in c

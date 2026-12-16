@@ -161,7 +161,8 @@ test("rollback: r in the history confirms, then a new revision copies the target
   await expect(dialog()).toHaveCount(0);
   expect(w.requests.filter((r) => r.includes("/rollback")).length).toBe(0);
   await page.keyboard.press("r");
-  await page.keyboard.press("Enter");
+  await expect(dialog().getByRole("button", { name: "<Cancel>" })).toBeFocused();
+  await dialog().getByRole("button", { name: "<Rollback>" }).click();
   await expect(flash()).toContainText("rolled k9w-hello back to revision 1 (new revision 3)");
   await expect(rows(page)).toHaveCount(3);
   await expect(rows(page).first()).toContainText("Rollback to 1");

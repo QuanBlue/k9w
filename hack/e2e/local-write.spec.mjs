@@ -509,7 +509,7 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     expect(me.body.groups).toEqual(["k9w:viewer"]); // the account's own groups; none of them is impersonated
     // Another namespace is refused by the cluster, and the picker does not offer it (nor "all").
     await command(sp, "pods kube-system");
-    await expect(sp.locator(".banner.err, .flash").first()).toContainText(/403|forbidden/i, { timeout: 15_000 });
+    await expect(sp.locator(".banner.err, .view-problem.vp-err, .flash").first()).toContainText(/403|forbidden/i, { timeout: 15_000 });
     await xshot(sp, "access-other-namespace");
     await command(sp, `pulses`);
     // The dashboard is a chunk of its own: a key pressed before it is on the screen does nothing.

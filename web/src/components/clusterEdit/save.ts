@@ -83,7 +83,7 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
       }
     } else if (id === "access") {
       const all = ctx.ac.acEntries();
-      const p = tableProblem(all);
+      const p = ctx.ac.acDraftProblem() || tableProblem(all);
       const nsErr = !p ? newAccessNamespaceProblem(ctx.ac.acBaseEntries(), all, ctx.ac.acAllowedNs()) : "";
       if (p) {
         ctx.ac.setAcErr(p);

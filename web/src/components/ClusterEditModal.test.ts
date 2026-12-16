@@ -1733,4 +1733,27 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(onResetDebug).toHaveBeenCalledTimes(1);
     mDbg.dispose();
   });
+
+  it("refuses saving an invalid namespace draft in Access tab", async () => {
+    const onSaveAccess = vi.fn(async () => ({}));
+    const m = mount({
+      initialTab: "access",
+      cluster: {
+        id: "default",
+        primary: true,
+        server: "https://k8s",
+        mode: "impersonation",
+        access: [{ subject: "group", name: "k9w:super-admin", role: "admin", namespaces: [] }],
+      } as any,
+      onSaveAccess,
+    });
+    await flush();
+    findAll(m.root, "button").find((b) => textOf(b).includes("Add entry"))!.props.onClick();
+    combos.filter((c) => c["aria-label"] === "row 2 name").at(-1)!.onInput("alice");
+    combos.filter((c) => c["aria-label"] === "row 2 add namespace").at(-1)!.onInput("Bad_NS");
+    await m.btn("Save")!.props.onClick();
+    expect(onSaveAccess).not.toHaveBeenCalled();
+    expect(textOf(m.root)).toContain('namespace "Bad_NS"');
+    m.dispose();
+  });
 });

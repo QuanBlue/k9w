@@ -7,7 +7,7 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
-## [0.15.0] - 2026-12-16
+## [0.14.1] - 2026-12-16
 
 ### Added
 
@@ -1896,8 +1896,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.15.0...HEAD
-[0.15.0]: https://github.com/QuanBlue/k9w/compare/v0.14.0...v0.15.0
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/QuanBlue/k9w/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/QuanBlue/k9w/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/QuanBlue/k9w/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/QuanBlue/k9w/compare/v0.11.0...v0.12.0

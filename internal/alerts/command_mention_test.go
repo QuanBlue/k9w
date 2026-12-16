@@ -1,10 +1,15 @@
 package alerts
 
 import (
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 func TestCommandBotNamedAllForms(t *testing.T) {
@@ -119,7 +124,7 @@ func TestPrivacyHintConditionsAndRateLimit(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 privacy hint message, got %d: %+v", len(msgs), msgs)
 	}
-	if !strings.Contains(msgs[0].Text, "Telegram passed this message to me, not to @other_bot. To reach @other_bot, write <code>/ask@other_bot …</code> with no space") {
+	if !strings.Contains(msgs[0].Text, "Telegram passed this message to me, not to @other_bot. Make every k9w bot a group admin (no rights needed) so <code>/ask @other_bot …</code> works, or write <code>/ask@other_bot …</code> with no space.") {
 		t.Fatalf("unexpected privacy hint HTML: %q", msgs[0].Text)
 	}
 	if msgs[0].Mode != "HTML" {
@@ -310,7 +315,7 @@ func TestSendHelpIncludesBotNameAndPrivacyTip(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 help message, got %d", len(msgs))
 	}
-	if !strings.Contains(msgs[0].Text, "/ask@k9w_test_bot ") || !strings.Contains(msgs[0].Text, "no space to reach") {
+	if !strings.Contains(msgs[0].Text, "/ask@k9w_test_bot ") || !strings.Contains(msgs[0].Text, "group admin") || !strings.Contains(msgs[0].Text, "with no space") {
 		t.Fatalf("help with privacy on: %q", msgs[0].Text)
 	}
 
@@ -323,7 +328,325 @@ func TestSendHelpIncludesBotNameAndPrivacyTip(t *testing.T) {
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 help messages, got %d", len(msgs))
 	}
-	if !strings.Contains(msgs[1].Text, "/ask@k9w_test_bot ") || strings.Contains(msgs[1].Text, "no space to reach") {
+	if !strings.Contains(msgs[1].Text, "/ask@k9w_test_bot ") || strings.Contains(msgs[1].Text, "group admin") {
 		t.Fatalf("help with privacy off: %q", msgs[1].Text)
+	}
+}
+
+func TestAddressedBotInMessage(t *testing.T) {
+	selfA := botSelf{id: 42, name: "a_bot"}
+	selfB := botSelf{id: 43, name: "b_bot"}
+	selfC := botSelf{id: 44, name: "c_bot"}
+
+	cases := []struct {
+		name string
+		msg  tgMessage
+		self botSelf
+		want string
+	}{
+		{"slash at", tgMessage{Text: "/ask@a_bot q"}, selfB, "a_bot"},
+		{"slash at punct", tgMessage{Text: "/ask@a_bot, q"}, selfB, "a_bot"},
+		{"slash space at", tgMessage{Text: "/ask @a_bot q"}, selfB, "a_bot"},
+		{"slash multi-space at", tgMessage{Text: "/ask     @a_bot q"}, selfB, "a_bot"},
+		{"slash trailing at", tgMessage{Text: "/ask why is it failing @a_bot?"}, selfB, "a_bot"},
+		{"plain mention", tgMessage{Text: "@a_bot, check pods"}, selfB, "a_bot"},
+		{"casual mention", tgMessage{Text: "thanks @b_bot!"}, selfA, "b_bot"},
+		{"multi bots from A", tgMessage{Text: "/ask @a_bot @b_bot status"}, selfA, "a_bot"},
+		{"multi bots from B", tgMessage{Text: "/ask @a_bot @b_bot status"}, selfB, "a_bot"},
+		{"multi bots from C", tgMessage{Text: "/ask @a_bot @b_bot status"}, selfC, "a_bot"},
+		{"slash-at + second bot from B", tgMessage{Text: "/ask@a_bot @b_bot status"}, selfB, "a_bot"},
+		{"reply to bot", tgMessage{
+			Text:    "why did it restart?",
+			ReplyTo: &tgMessage{From: &tgUser{ID: 43, IsBot: true, Username: "b_bot"}},
+		}, selfA, "b_bot"},
+		{"reply to bot overridden by named bot", tgMessage{
+			Text:    "@a_bot look at this",
+			ReplyTo: &tgMessage{From: &tgUser{ID: 43, IsBot: true, Username: "b_bot"}},
+		}, selfB, "a_bot"},
+		{"reply to self without username", tgMessage{
+			Text:    "more logs",
+			ReplyTo: &tgMessage{From: &tgUser{ID: 42, IsBot: true}},
+		}, selfA, "a_bot"},
+		{"reply to GroupAnonymousBot ignored", tgMessage{
+			Text:    "/ask why?",
+			ReplyTo: &tgMessage{From: &tgUser{ID: 1087968824, IsBot: true, Username: "GroupAnonymousBot"}},
+		}, selfA, ""},
+		{"reply to human ignored", tgMessage{
+			Text:    "/ask why?",
+			ReplyTo: &tgMessage{From: &tgUser{ID: 7, IsBot: false, Username: "alice"}},
+		}, selfA, ""},
+		{"human mention ignored", tgMessage{Text: "/ask @alice what happened"}, selfA, ""},
+		{"unnamed ask", tgMessage{Text: "/ask why is api down?"}, selfA, ""},
+		{"bare ask", tgMessage{Text: "/ask"}, selfA, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := addressedBotInMessage(&tc.msg, tc.self); got != tc.want {
+				t.Fatalf("addressedBotInMessage(%+v, %+v) = %q, want %q", tc.msg, tc.self, got, tc.want)
+			}
+		})
+	}
+}
+
+func newBotInstall(t *testing.T, tg *fakeTelegram, clk *clock, backend store.Backend, tok string) *env {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ai := &fakeAI{answer: Answer{Conv: "conv-1", Text: "Answer.", Tools: []string{"list"}}}
+	aud := &auditRecorder{}
+	logs := &syncBuffer{}
+	s, err := New(Options{
+		Backend: backend, Enabled: true, TokenFile: p, APIBase: tg.URL,
+		AI: ai, Audit: aud, Now: clk.now, Logger: slog.New(slog.NewTextHandler(logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &env{s: s, tg: tg, ai: ai, audit: aud, clock: clk, logs: logs}
+}
+
+func TestLastAddressedUnnamedAskRouting(t *testing.T) {
+	tg := newFakeTelegram(t)
+	clk := &clock{t: time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)}
+	// Both bots are group admins (privacy mode ON at BotFather, admin in group).
+	// Include a human admin with a lower ID (id=1) to verify only is_bot users count.
+	tg.mu.Lock()
+	tg.memberStatus[groupID] = "administrator"
+	tg.chatAdmins[groupID] = []tgChatMember{
+		{Status: "creator", User: tgUser{ID: 1, IsBot: false, Username: "owner"}},
+		{Status: "administrator", User: tgUser{ID: 43, IsBot: true, Username: "k9w_second_bot"}},
+		{Status: "administrator", User: tgUser{ID: 42, IsBot: true, Username: "k9w_test_bot"}},
+	}
+	tg.mu.Unlock()
+
+	botA := newBotInstall(t, tg, clk, store.NewMemoryBackend(), testToken)  // id=42, k9w_test_bot
+	botB := newBotInstall(t, tg, clk, store.NewMemoryBackend(), testToken2) // id=43, k9w_second_bot
+	botA.linkGroup(t)
+	botB.linkGroup(t)
+
+	broadcast := func(u tgUpdate) {
+		// Copy update so both bots receive the exact same human message.
+		uA, uB := u, u
+		if u.Message != nil {
+			mA, mB := *u.Message, *u.Message
+			uA.Message, uB.Message = &mA, &mB
+		}
+		botA.deliver(t, uA)
+		botB.deliver(t, uB)
+	}
+
+	// 1. Fresh start: unnamed /ask -> lowest bot admin ID (botA, 42) answers; botB (43) stays silent.
+	broadcast(update(groupID, 7, "/ask fresh question 1"))
+	if aiQuestions(botA.ai) != 1 || aiQuestions(botB.ai) != 0 {
+		t.Fatalf("fresh unnamed /ask: A=%d B=%d, want A=1 B=0", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+	tg.mu.Lock()
+	adminCalls := tg.getChatAdminsCalls
+	tg.mu.Unlock()
+	if adminCalls != 2 {
+		t.Fatalf("getChatAdminsCalls = %d, want 2 (1 per bot)", adminCalls)
+	}
+
+	// 2. Second unnamed /ask within 10m reuses cached getChatAdministrators.
+	clk.add(2 * time.Minute)
+	broadcast(update(groupID, 7, "/ask fresh question 2"))
+	if aiQuestions(botA.ai) != 2 || aiQuestions(botB.ai) != 0 {
+		t.Fatalf("second fresh unnamed /ask: A=%d B=%d, want A=2 B=0", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+	tg.mu.Lock()
+	if tg.getChatAdminsCalls != adminCalls {
+		t.Fatalf("getChatAdministrators not cached: got %d calls, want %d", tg.getChatAdminsCalls, adminCalls)
+	}
+	tg.mu.Unlock()
+
+	// 3. Fresh start bare /ask -> only botA sends "Your question?" prompt.
+	msgsBefore := len(tg.messages())
+	broadcast(update(groupID, 7, "/ask"))
+	msgs := tg.messages()[msgsBefore:]
+	if len(msgs) != 1 || msgs[0].Token != testToken || !strings.Contains(msgs[0].Text, "Your question?") {
+		t.Fatalf("fresh bare /ask messages = %+v, want 1 prompt from botA", msgs)
+	}
+
+	// 4. User addresses botB with extra spaces: /ask     @k9w_second_bot q -> botB answers, both track botB.
+	broadcast(update(groupID, 7, "/ask     @k9w_second_bot check db"))
+	if aiQuestions(botA.ai) != 2 || aiQuestions(botB.ai) != 1 {
+		t.Fatalf("named botB: A=%d B=%d, want A=2 B=1", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+
+	// 5. Unnamed /ask -> now botB answers, botA stays silent.
+	broadcast(update(groupID, 7, "/ask what about its pvc?"))
+	if aiQuestions(botA.ai) != 2 || aiQuestions(botB.ai) != 2 {
+		t.Fatalf("unnamed after botB: A=%d B=%d, want A=2 B=2", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+
+	// 6. Bare unnamed /ask -> now only botB sends "Your question?" prompt.
+	msgsBefore = len(tg.messages())
+	broadcast(update(groupID, 7, "/ask"))
+	msgs = tg.messages()[msgsBefore:]
+	if len(msgs) != 1 || msgs[0].Token != testToken2 || !strings.Contains(msgs[0].Text, "Your question?") {
+		t.Fatalf("bare /ask after botB messages = %+v, want 1 prompt from botB", msgs)
+	}
+
+	// 7. Case-insensitive address to botA -> botA answers, next unnamed goes to botA.
+	broadcast(update(groupID, 7, "/ask @K9W_TEST_BOT check api"))
+	if aiQuestions(botA.ai) != 3 || aiQuestions(botB.ai) != 2 {
+		t.Fatalf("named botA uppercase: A=%d B=%d, want A=3 B=2", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+	broadcast(update(groupID, 7, "/ask show logs"))
+	if aiQuestions(botA.ai) != 4 || aiQuestions(botB.ai) != 2 {
+		t.Fatalf("unnamed after botA: A=%d B=%d, want A=4 B=2", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+
+	// 8. Human replies to botB's message (plain text, no @mention) -> botB answers, both track botB.
+	repB := update(groupID, 7, "why did it crash?")
+	repB.Message.ReplyTo = &tgMessage{MessageID: 800, From: &tgUser{ID: 43, IsBot: true, Username: "k9w_second_bot"}, Text: "[default] Alert"}
+	broadcast(repB)
+	if aiQuestions(botA.ai) != 4 || aiQuestions(botB.ai) != 3 {
+		t.Fatalf("reply to botB: A=%d B=%d, want A=4 B=3", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+	broadcast(update(groupID, 7, "/ask follow up"))
+	if aiQuestions(botA.ai) != 4 || aiQuestions(botB.ai) != 4 {
+		t.Fatalf("unnamed after reply to botB: A=%d B=%d, want A=4 B=4", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+
+	// 9. Human replies to botA with /ask (no @mention) -> only botA answers, botB stays silent, both track botA.
+	clk.add(2 * time.Minute)
+	repAskA := update(groupID, 7, "/ask explain this alert")
+	repAskA.Message.ReplyTo = &tgMessage{MessageID: 801, From: &tgUser{ID: 42, IsBot: true, Username: "k9w_test_bot"}, Text: "[default] Alert"}
+	broadcast(repAskA)
+	if aiQuestions(botA.ai) != 5 || aiQuestions(botB.ai) != 4 {
+		t.Fatalf("/ask reply to botA: A=%d B=%d, want A=5 B=4", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+	broadcast(update(groupID, 7, "/ask another follow up"))
+	if aiQuestions(botA.ai) != 6 || aiQuestions(botB.ai) != 4 {
+		t.Fatalf("unnamed after /ask reply to botA: A=%d B=%d, want A=6 B=4", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+
+	// 10. Multiple bots named in one message: both answer it, both track the FIRST named bot (botB).
+	broadcast(update(groupID, 7, "/ask @k9w_second_bot @k9w_test_bot status"))
+	if aiQuestions(botA.ai) != 7 || aiQuestions(botB.ai) != 5 {
+		t.Fatalf("multi-bot named: A=%d B=%d, want A=7 B=5", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+	broadcast(update(groupID, 7, "/ask who is active"))
+	if aiQuestions(botA.ai) != 7 || aiQuestions(botB.ai) != 6 {
+		t.Fatalf("unnamed after multi-bot: A=%d B=%d, want A=7 B=6", aiQuestions(botA.ai), aiQuestions(botB.ai))
+	}
+}
+
+func TestLastAddressedPrivacyOffAndPrivacyOnModes(t *testing.T) {
+	// 1. Privacy mode OFF (can_read_all_group_messages=true, NOT admin) still applies last-addressed routing.
+	e := newEnv(t, nil)
+	e.linkGroup(t)
+	e.tg.mu.Lock()
+	e.tg.canReadAll[testToken] = true
+	e.tg.memberStatus[groupID] = "member"
+	e.tg.mu.Unlock()
+
+	e.deliver(t, update(groupID, 7, "/ask @other_bot check"))
+	e.deliver(t, update(groupID, 7, "/ask follow up"))
+	if aiQuestions(e.ai) != 0 {
+		t.Fatalf("privacy-off bot should stay silent when other_bot was last addressed, got %d", aiQuestions(e.ai))
+	}
+	e.deliver(t, update(groupID, 7, "/ask @k9w_test_bot check"))
+	e.deliver(t, update(groupID, 7, "/ask follow up 2"))
+	if aiQuestions(e.ai) != 2 {
+		t.Fatalf("privacy-off bot should answer when self was last addressed, got %d", aiQuestions(e.ai))
+	}
+
+	// 2. Privacy mode ON and NOT group admin keeps today's behaviour (answers unnamed /ask even if another bot was seen).
+	ePriv := newEnv(t, nil)
+	ePriv.linkGroup(t)
+	ePriv.deliver(t, update(groupID, 7, "/ask @other_bot check"))
+	ePriv.deliver(t, update(groupID, 7, "/ask unnamed in privacy mode"))
+	if aiQuestions(ePriv.ai) != 1 || ePriv.ai.questions[0].Text != "unnamed in privacy mode" {
+		t.Fatalf("privacy-mode non-admin should still answer unnamed /ask: %+v", ePriv.ai.questions)
+	}
+}
+
+func TestLastAddressedGetChatAdministratorsFailureFailsOpen(t *testing.T) {
+	tg := newFakeTelegram(t)
+	clk := &clock{t: time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)}
+	tg.mu.Lock()
+	tg.memberStatus[groupID] = "administrator"
+	tg.fail["getChatAdministrators"] = "Bad Request: chat not found"
+	tg.mu.Unlock()
+
+	botB := newBotInstall(t, tg, clk, store.NewMemoryBackend(), testToken2) // id=43
+	botB.linkGroup(t)
+
+	botB.deliver(t, update(groupID, 7, "/ask fresh when api fails"))
+	if aiQuestions(botB.ai) != 1 || botB.ai.questions[0].Text != "fresh when api fails" {
+		t.Fatalf("getChatAdministrators failure should fail open and answer: %+v", botB.ai.questions)
+	}
+}
+
+func TestLastAddressedPersistenceAndExpiry(t *testing.T) {
+	ctx := t.Context()
+	tg := newFakeTelegram(t)
+	clk := &clock{t: time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)}
+	tg.mu.Lock()
+	tg.memberStatus[groupID] = "administrator"
+	tg.chatAdmins[groupID] = []tgChatMember{
+		{Status: "administrator", User: tgUser{ID: 42, IsBot: true, Username: "k9w_test_bot"}},
+		{Status: "administrator", User: tgUser{ID: 43, IsBot: true, Username: "k9w_second_bot"}},
+	}
+	tg.mu.Unlock()
+
+	backendA := store.NewMemoryBackend()
+	backendB := store.NewMemoryBackend()
+	botA1 := newBotInstall(t, tg, clk, backendA, testToken)  // id=42
+	botB1 := newBotInstall(t, tg, clk, backendB, testToken2) // id=43
+	botA1.linkGroup(t)
+	botB1.linkGroup(t)
+
+	// Address botB (higher ID), persisting to both bots' stores.
+	u := update(groupID, 7, "/ask @k9w_second_bot check db")
+	uB := u
+	mB := *u.Message
+	uB.Message = &mB
+	botA1.deliver(t, u)
+	botB1.deliver(t, uB)
+	if aiQuestions(botA1.ai) != 0 || aiQuestions(botB1.ai) != 1 {
+		t.Fatalf("initial named botB: A=%d B=%d", aiQuestions(botA1.ai), aiQuestions(botB1.ai))
+	}
+
+	// Verify store Check passes with persisted LastAddressed.
+	for name, b := range map[string]store.Backend{"A": backendA, "B": backendB} {
+		snap, err := b.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Check(snap.Data); err != nil {
+			t.Fatalf("Check(%s) failed: %v", name, err)
+		}
+	}
+
+	// Simulate restart / another replica with empty in-memory caches on the same stores.
+	clk.add(23*time.Hour + 59*time.Minute)
+	botA2 := newBotInstall(t, tg, clk, backendA, testToken)
+	botB2 := newBotInstall(t, tg, clk, backendB, testToken2)
+
+	uAfter := update(groupID, 7, "/ask after restart before 24h")
+	uAfterB := uAfter
+	mAfterB := *uAfter.Message
+	uAfterB.Message = &mAfterB
+	botA2.deliver(t, uAfter)
+	botB2.deliver(t, uAfterB)
+	if aiQuestions(botA2.ai) != 0 || aiQuestions(botB2.ai) != 1 {
+		t.Fatalf("persisted before 24h: A=%d B=%d, want A=0 B=1", aiQuestions(botA2.ai), aiQuestions(botB2.ai))
+	}
+
+	// Cross 24h boundary -> entry expires -> falls back to lowest-ID bot admin (botA, id=42).
+	clk.add(2 * time.Minute)
+	uExp := update(groupID, 7, "/ask after 24h expiry")
+	uExpB := uExp
+	mExpB := *uExp.Message
+	uExpB.Message = &mExpB
+	botA2.deliver(t, uExp)
+	botB2.deliver(t, uExpB)
+	if aiQuestions(botA2.ai) != 1 || aiQuestions(botB2.ai) != 1 {
+		t.Fatalf("after 24h expiry: A=%d B=%d, want A=1 B=1", aiQuestions(botA2.ai), aiQuestions(botB2.ai))
 	}
 }

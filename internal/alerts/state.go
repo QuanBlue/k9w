@@ -71,14 +71,18 @@ func mmBotKey(tokHash string) string { return mmBotPrefix + tokHash }
 
 // Bounds of what is remembered per cluster/bot, far below the 1 MiB of a Secret.
 const (
-	maxDeliveries = 50
-	maxOpen       = 500
-	maxThreads    = 200
-	maxInbox      = 100
-	maxNotLinked  = 200
+	maxDeliveries    = 50
+	maxOpen          = 500
+	maxThreads       = 200
+	maxInbox         = 100
+	maxNotLinked     = 200
+	maxLastAddressed = 200
 	// activeConvTTL bounds how long consecutive /ask or @bot questions reuse
 	// the group's latest conversation without an explicit reply or /new reset.
 	activeConvTTL = 2 * time.Hour
+	// lastAddressedTTL bounds how long a group remembers which bot users last
+	// addressed before unnamed /ask falls back to the lowest-ID bot admin.
+	lastAddressedTTL = 24 * time.Hour
 )
 
 // Link is the linked group and the pending one-time code of one cluster.
@@ -211,17 +215,25 @@ type runtime struct {
 	Inbox []Event `json:"inbox,omitempty"`
 }
 
+// lastAddressedBot records which bot username humans most recently addressed in
+// a Telegram group so unnamed /ask messages route to one bot only.
+type lastAddressedBot struct {
+	Bot string    `json:"bot"`
+	At  time.Time `json:"at,omitzero"`
+}
+
 // botState is the polling state of one Telegram bot token (shared by every
 // cluster that uses the same bot token).
 type botState struct {
-	Offset                  int64                `json:"offset,omitempty"`
-	NotLinked               map[string]time.Time `json:"notLinked,omitempty"`
-	Replica                 string               `json:"replica,omitempty"`
-	BotName                 string               `json:"botName,omitempty"`
-	CanReadAllGroupMessages *bool                `json:"canReadAllGroupMessages,omitempty"`
-	LastPoll                time.Time            `json:"lastPoll,omitzero"`
-	LastError               string               `json:"lastError,omitempty"`
-	LastErrAt               time.Time            `json:"lastErrorAt,omitzero"`
+	Offset                  int64                       `json:"offset,omitempty"`
+	NotLinked               map[string]time.Time        `json:"notLinked,omitempty"`
+	LastAddressed           map[string]lastAddressedBot `json:"lastAddressed,omitempty"`
+	Replica                 string                      `json:"replica,omitempty"`
+	BotName                 string                      `json:"botName,omitempty"`
+	CanReadAllGroupMessages *bool                       `json:"canReadAllGroupMessages,omitempty"`
+	LastPoll                time.Time                   `json:"lastPoll,omitzero"`
+	LastError               string                      `json:"lastError,omitempty"`
+	LastErrAt               time.Time                   `json:"lastErrorAt,omitzero"`
 }
 
 func decode[T any](data map[string][]byte, key string) (T, error) {

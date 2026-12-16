@@ -9,7 +9,7 @@ change flags, chart values or the API.
 
 ### Added
 
-- **Telegram multi-bot groups:** recognise bot mentions in any form (`/ask@<bot> …`, `/ask @<bot> …`, `/ask … @<bot>`, `@<bot> …`, case-insensitive, trailing `,.:;!?` stripped) so only named bots answer while others stay quiet. When a privacy-mode non-admin bot receives a message naming only another bot, it replies (at most once a minute per group) with how to reach that bot. `/help` shows `/ask@<bot>` examples (and a no-space tip when privacy mode is on), and **Admin > Clusters > Edit > Alerts** exposes `can_read_all_group_messages` with an `ⓘ` tip and a visible non-error info hint when privacy mode is on.
+- **Telegram multi-bot groups:** recognise bot mentions in any form (`/ask@<bot> …`, `/ask @<bot> …` with any spaces, `/ask … @<bot>`, `@<bot> …`, case-insensitive, trailing `,.:;!?` stripped) so only named bots answer while others stay quiet. When bots can read all group messages (group admin or privacy mode off — the recommended setup), k9w tracks the last bot users addressed per chat (persisted for 24 h across restarts) so an unnamed `/ask` (with or without a question) is answered only by that bot (fresh group: the bot administrator with the lowest Telegram user ID). When a privacy-mode non-admin bot receives a message naming only another bot, it replies (at most once a minute per group) advising either making each k9w bot a group admin or writing `/ask@<bot> …` with no space. `/help` shows `/ask@<bot>` examples (and a group-admin / no-space tip when privacy mode is on), and **Admin > Clusters > Edit > Alerts** exposes `can_read_all_group_messages` with an `ⓘ` tip and a visible non-error info hint when privacy mode is on.
 
 ### Fixed
 

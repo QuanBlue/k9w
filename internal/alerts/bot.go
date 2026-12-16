@@ -307,6 +307,11 @@ type tgAdminEntry struct {
 	at    time.Time
 }
 
+type tgBotAdminsEntry struct {
+	lowestID int64
+	at       time.Time
+}
+
 func isTGUsername(s string) bool {
 	if s == "" {
 		return false
@@ -461,6 +466,214 @@ func mention(text, botName string) (string, bool) {
 	}
 	stripped, namedSelf, _ := scanBotMentions(text, botName)
 	return stripped, namedSelf
+}
+
+// firstNamedBot returns the username of the first bot explicitly named in text
+// (via /cmd@bot or any @bot token with trailing punctuation stripped).
+// Every bot in a group computes the same result for real Telegram bot usernames
+// (which end in "bot").
+func firstNamedBot(text, selfName string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	rest := trimmed
+	if strings.HasPrefix(trimmed, "/") {
+		head := trimmed
+		rest = ""
+		if i := strings.IndexAny(trimmed, " \t\n\r"); i >= 0 {
+			head, rest = trimmed[:i], trimmed[i:]
+		}
+		if i := strings.IndexByte(head, ':'); i > 0 {
+			head, rest = head[:i], head[i+1:]+rest
+		}
+		if _, at, hasAt := strings.Cut(head, "@"); hasAt {
+			if i := strings.IndexAny(at, botMentionPunct); i >= 0 {
+				at = at[:i]
+			}
+			if at != "" && isTGUsername(at) {
+				return at
+			}
+			return ""
+		}
+	}
+	for _, f := range strings.Fields(rest) {
+		raw, ok := strings.CutPrefix(f, "@")
+		if !ok {
+			continue
+		}
+		name := strings.TrimRight(raw, botMentionPunct)
+		if isBotUsername(name) || (selfName != "" && isTGUsername(name) && strings.EqualFold(name, selfName)) {
+			return name
+		}
+	}
+	return ""
+}
+
+// addressedBotInMessage returns the username of the bot a human user addressed
+// in m: the first bot named in the text (any accepted form), or the bot author
+// of reply_to_message when no bot is named in the text.
+func addressedBotInMessage(m *tgMessage, self botSelf) string {
+	if m == nil {
+		return ""
+	}
+	if name := firstNamedBot(m.Text, self.name); name != "" {
+		return name
+	}
+	if m.ReplyTo != nil && m.ReplyTo.From != nil {
+		from := m.ReplyTo.From
+		if from.IsBot && !strings.EqualFold(from.Username, "GroupAnonymousBot") {
+			if isTGUsername(from.Username) {
+				return from.Username
+			}
+			if self.id != 0 && from.ID == self.id && isTGUsername(self.name) {
+				return self.name
+			}
+		} else if self.id != 0 && from.ID == self.id && isTGUsername(self.name) {
+			return self.name
+		}
+	}
+	return ""
+}
+
+func (s *Service) recordLastAddressed(ctx context.Context, tokHash string, chatID int64, botName string) {
+	if tokHash == "" || chatID == 0 || botName == "" {
+		return
+	}
+	now := s.now().UTC()
+	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
+	s.tgHintMu.Lock()
+	if s.tgLastAddressed == nil {
+		s.tgLastAddressed = map[tgAdminKey]lastAddressedBot{}
+	} else if len(s.tgLastAddressed) >= 256 {
+		for k, e := range s.tgLastAddressed {
+			if now.Sub(e.At) >= lastAddressedTTL {
+				delete(s.tgLastAddressed, k)
+			}
+		}
+	}
+	s.tgLastAddressed[key] = lastAddressedBot{Bot: botName, At: now}
+	s.tgHintMu.Unlock()
+
+	chatKey := strconv.FormatInt(chatID, 10)
+	err := mutate(ctx, s.o.Backend, botKey(tokHash), func(bs *botState) error {
+		if bs.LastAddressed == nil {
+			bs.LastAddressed = map[string]lastAddressedBot{}
+		}
+		for k, e := range bs.LastAddressed {
+			if e.Bot == "" || e.At.IsZero() || now.Sub(e.At) >= lastAddressedTTL {
+				delete(bs.LastAddressed, k)
+			}
+		}
+		if _, exists := bs.LastAddressed[chatKey]; !exists && len(bs.LastAddressed) >= maxLastAddressed {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, e := range bs.LastAddressed {
+				if oldestKey == "" || e.At.Before(oldestAt) {
+					oldestKey, oldestAt = k, e.At
+				}
+			}
+			if oldestKey != "" {
+				delete(bs.LastAddressed, oldestKey)
+			}
+		}
+		bs.LastAddressed[chatKey] = lastAddressedBot{Bot: botName, At: now}
+		return nil
+	})
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot persist last-addressed bot", "err", err)
+	}
+}
+
+func (s *Service) lastAddressedBotFor(tokHash string, chatID int64, snapData map[string][]byte) string {
+	if tokHash == "" || chatID == 0 {
+		return ""
+	}
+	now := s.now().UTC()
+	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
+	s.tgHintMu.Lock()
+	best := s.tgLastAddressed[key]
+	s.tgHintMu.Unlock()
+
+	fromStore := false
+	if bs, err := decode[botState](snapData, botKey(tokHash)); err == nil {
+		if stored, ok := bs.LastAddressed[strconv.FormatInt(chatID, 10)]; ok && stored.Bot != "" && !stored.At.IsZero() {
+			if best.Bot == "" || best.At.IsZero() || stored.At.After(best.At) {
+				best = stored
+				fromStore = true
+			}
+		}
+	}
+	if best.Bot == "" || best.At.IsZero() || now.Sub(best.At) >= lastAddressedTTL {
+		return ""
+	}
+	if fromStore {
+		s.tgHintMu.Lock()
+		if s.tgLastAddressed == nil {
+			s.tgLastAddressed = map[tgAdminKey]lastAddressedBot{}
+		}
+		if cur := s.tgLastAddressed[key]; cur.Bot == "" || cur.At.IsZero() || best.At.After(cur.At) {
+			s.tgLastAddressed[key] = best
+		}
+		s.tgHintMu.Unlock()
+	}
+	return best.Bot
+}
+
+func (s *Service) readsAllGroupMessages(ctx context.Context, c *client, tokHash string, self botSelf, chatID int64) bool {
+	if self.canReadAllGroupMessages {
+		return true
+	}
+	admin, ok := s.isGroupAdmin(ctx, c, tokHash, self.id, chatID)
+	return ok && admin
+}
+
+// isLowestAdminBot reports whether self has the lowest Telegram user ID among
+// bot administrators of chatID (cached for tgAdminCacheTTL). On API error or
+// when no bot administrators are returned, it fails open (returns true).
+func (s *Service) isLowestAdminBot(ctx context.Context, c *client, tokHash string, self botSelf, chatID int64) bool {
+	if self.id == 0 || chatID == 0 {
+		return true
+	}
+	now := s.now()
+	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
+	s.tgHintMu.Lock()
+	if entry, found := s.tgBotAdminsCache[key]; found && now.Sub(entry.at) < tgAdminCacheTTL {
+		s.tgHintMu.Unlock()
+		return entry.lowestID == 0 || self.id == entry.lowestID
+	}
+	s.tgHintMu.Unlock()
+
+	admins, err := c.getChatAdministrators(ctx, chatID)
+	if err != nil {
+		return true
+	}
+	var lowest int64
+	for _, cm := range admins {
+		if cm.User.IsBot && cm.User.ID > 0 && (lowest == 0 || cm.User.ID < lowest) {
+			lowest = cm.User.ID
+		}
+	}
+	s.tgHintMu.Lock()
+	if s.tgBotAdminsCache == nil {
+		s.tgBotAdminsCache = map[tgAdminKey]tgBotAdminsEntry{}
+	} else if len(s.tgBotAdminsCache) >= 256 {
+		for k, e := range s.tgBotAdminsCache {
+			if now.Sub(e.at) >= tgAdminCacheTTL {
+				delete(s.tgBotAdminsCache, k)
+			}
+		}
+	}
+	s.tgBotAdminsCache[key] = tgBotAdminsEntry{lowestID: lowest, at: now}
+	s.tgHintMu.Unlock()
+	return lowest == 0 || self.id == lowest
+}
+
+func (s *Service) shouldAnswerUnnamedAsk(ctx context.Context, c *client, tokHash string, self botSelf, chatID int64, snapData map[string][]byte) bool {
+	if last := s.lastAddressedBotFor(tokHash, chatID, snapData); last != "" {
+		return self.name != "" && strings.EqualFold(last, self.name)
+	}
+	return s.isLowestAdminBot(ctx, c, tokHash, self, chatID)
 }
 
 func (s *Service) isGroupAdmin(ctx context.Context, c *client, tokHash string, selfID, chatID int64) (admin, ok bool) {
@@ -753,17 +966,34 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		return
 	}
 
+	isGroupChat := m.Chat.Type == "group" || m.Chat.Type == "supergroup"
+	if !m.edited && isGroupChat {
+		if addressed := addressedBotInMessage(m, self); addressed != "" {
+			s.recordLastAddressed(ctx, tokHash, m.Chat.ID, addressed)
+		}
+	}
+
 	toBot := m.ReplyTo != nil && m.ReplyTo.From != nil && m.ReplyTo.From.ID == self.id
 	// A reply to "Your question?" is a plain question: no thread, and the prompt is no context.
 	toPrompt := toBot && isAskPrompt(m.ReplyTo.Text)
 	if toPrompt {
 		toBot = false
 	}
+	replyToOtherBot := m.ReplyTo != nil && m.ReplyTo.From != nil &&
+		m.ReplyTo.From.IsBot && m.ReplyTo.From.ID != self.id &&
+		!strings.EqualFold(m.ReplyTo.From.Username, "GroupAnonymousBot")
 	quoted := m.hasQuote()
 	missingQuote := m.ExternalReply != nil && !quoted
 	var text string
 	switch {
 	case isCmd && cmd == "/ask":
+		if !m.edited && isGroupChat && !pc.namedSelf && !toBot && !toPrompt {
+			if s.readsAllGroupMessages(ctx, c, tokHash, self, m.Chat.ID) {
+				if replyToOtherBot || !s.shouldAnswerUnnamedAsk(ctx, c, tokHash, self, m.Chat.ID, snap.Data) {
+					return
+				}
+			}
+		}
 		text = rest
 		if text == "" {
 			if missingQuote {

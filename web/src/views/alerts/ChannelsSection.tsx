@@ -680,12 +680,12 @@ function TelegramChannelFields(props: {
         <InfoTip
           id={`al-help-tgmulti-${key()}`}
           label="Info for several bots in one group"
-          text="Several k9w bots in one Telegram group: keep them out of the group admins (privacy mode on, the default). Then /ask … goes only to the bot that posted last, and /ask@bot … (no space) goes to the named bot. A bot that is a group admin, or has privacy mode off, receives every /ask and answers unnamed ones too."
+          text="Several k9w bots in one Telegram group: make every k9w bot a group admin (no rights needed) or disable privacy mode in @BotFather. Then every form (/ask@bot, /ask @bot, /ask … @bot, @bot …) reaches the named bot, and an unnamed /ask … is answered only by the bot users talked to last (fresh group: one bot only). Without group admin (privacy mode on), use /ask@bot … with no space."
         />
       </div>
       <Show when={privacyModeOn()}>
         <p class="set-note al-tg-privacy-hint" role="note" data-privacy-hint={props.ch.id || props.ch.key}>
-          ℹ Privacy mode is on for {s()?.botName ? `@${s()!.botName}` : "this bot"}. In a group with several bots, <code>/ask …</code> reaches it only when it posted last; <code>/ask@{s()?.botName || "bot"} …</code> (no space) always reaches it.
+          ℹ Privacy mode is on for {s()?.botName ? `@${s()!.botName}` : "this bot"}. Make it a group admin (no rights needed) so every form (<code>/ask @{s()?.botName || "bot"} …</code>, <code>@{s()?.botName || "bot"} …</code>) works in a multi-bot group, or use <code>/ask@{s()?.botName || "bot"} …</code> with no space.
         </p>
       </Show>
     </div>

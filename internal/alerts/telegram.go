@@ -137,6 +137,7 @@ type tgUser struct {
 
 type tgChatMember struct {
 	Status string `json:"status"`
+	User   tgUser `json:"user"`
 }
 
 func (u tgUser) display() string {
@@ -281,6 +282,12 @@ func (c *client) getChatMember(ctx context.Context, chatID, userID int64) (tgCha
 	var cm tgChatMember
 	err := c.call(ctx, "getChatMember", map[string]any{"chat_id": chatID, "user_id": userID}, &cm)
 	return cm, err
+}
+
+func (c *client) getChatAdministrators(ctx context.Context, chatID int64) ([]tgChatMember, error) {
+	var out []tgChatMember
+	err := c.call(ctx, "getChatAdministrators", map[string]any{"chat_id": chatID}, &out)
+	return out, err
 }
 
 func (c *client) setMyCommands(ctx context.Context) error {

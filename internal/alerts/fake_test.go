@@ -74,6 +74,8 @@ type fakeTelegram struct {
 	canReadAll         map[string]bool
 	memberStatus       map[int64]string
 	getChatMemberCalls int
+	chatAdmins         map[int64][]tgChatMember
+	getChatAdminsCalls int
 	// fail maps a method to the description of an error answer; "parse"
 	// refuses only messages with a parse mode.
 	fail map[string]string
@@ -91,6 +93,7 @@ func newFakeTelegram(t *testing.T) *fakeTelegram {
 		chats:        map[int64]tgChat{},
 		canReadAll:   map[string]bool{},
 		memberStatus: map[int64]string{},
+		chatAdmins:   map[int64][]tgChatMember{},
 		fail:         map[string]string{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -175,6 +178,13 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 			status = "member"
 		}
 		reply(tgChatMember{Status: status})
+	case "getChatAdministrators":
+		f.getChatAdminsCalls++
+		admins := f.chatAdmins[p.Chat]
+		if admins == nil {
+			admins = []tgChatMember{}
+		}
+		reply(admins)
 	case "getUpdates":
 		f.polls++
 		f.pollsBy[tok]++

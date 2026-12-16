@@ -435,15 +435,15 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 	if !strings.Contains(helpSingle, "<i>Read-only in this group · default</i>") || !strings.Contains(helpSingle, "/new") || strings.Contains(helpSingle, "cluster first") {
 		t.Fatalf("single help: %s", helpSingle)
 	}
-	if !strings.Contains(helpSingle, "<code>/ask@k9w_test_bot why does") || !strings.Contains(helpSingle, "<code>/ask@k9w_test_bot …</code>") || !strings.Contains(helpSingle, "with no space to reach @k9w_test_bot") || !strings.Contains(helpSingle, "\n\n⌨️ <b>Commands</b>\n/new  ") {
+	if !strings.Contains(helpSingle, "<code>/ask@k9w_test_bot why does") || !strings.Contains(helpSingle, "<code>/ask@k9w_test_bot …</code>") || !strings.Contains(helpSingle, "group admin") || !strings.Contains(helpSingle, "with no space") || !strings.Contains(helpSingle, "\n\n⌨️ <b>Commands</b>\n/new  ") {
 		t.Fatalf("help layout: %s", helpSingle)
 	}
 	helpNoPrivacy := formatHelp([]string{"default"}, botSelf{id: 42, name: "k9w_test_bot", canReadAllGroupMessages: true})
-	if !strings.Contains(helpNoPrivacy, "<code>/ask@k9w_test_bot why does") || strings.Contains(helpNoPrivacy, "no space to reach") {
+	if !strings.Contains(helpNoPrivacy, "<code>/ask@k9w_test_bot why does") || strings.Contains(helpNoPrivacy, "group admin") {
 		t.Fatalf("no-privacy help: %s", helpNoPrivacy)
 	}
 	helpNoBotName := formatHelp([]string{"default"}, botSelf{})
-	if !strings.Contains(helpNoBotName, "<code>/ask why does") || strings.Contains(helpNoBotName, "no space to reach") {
+	if !strings.Contains(helpNoBotName, "<code>/ask why does") || strings.Contains(helpNoBotName, "group admin") {
 		t.Fatalf("no-botname help: %s", helpNoBotName)
 	}
 	helpMulti := formatHelp([]string{"default", "prod"}, botSelf{id: 42, name: "k9w_test_bot", canReadAllGroupMessages: true})

@@ -58,10 +58,10 @@ export function SaveBar(props: {
       {props.meta}
       <Show when={!props.hideButtons}>
         <span class="savebar-btns">
-          <button type="button" class={`btn btn-save ${props.saveClass ?? ""}`} tabindex="-1" disabled={!props.canSave} title="Save the edits (s)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onSave()}>
+          <button type="button" class={`btn btn-save ${props.saveClass ?? ""}`} disabled={!props.canSave} title="Save the edits (s)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onSave()}>
             &lt;s&gt; Save
           </button>
-          <button type="button" class={`btn btn-dim btn-discard ${props.discardClass ?? ""}`} tabindex="-1" disabled={!props.canDiscard} title="Discard all the edits (d)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onDiscard()}>
+          <button type="button" class={`btn btn-dim btn-discard ${props.discardClass ?? ""}`} disabled={!props.canDiscard} title="Discard all the edits (d)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onDiscard()}>
             &lt;d&gt; Discard
           </button>
         </span>

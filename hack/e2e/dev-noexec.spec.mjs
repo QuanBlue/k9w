@@ -579,10 +579,10 @@ test(":rbac opens the ClusterRoles, :rbac view its rules, Enter opens the rules 
 
   // A role that does not exist shows the normal error; the namespaced form parses.
   await command(page, "rbac nope-not-a-role");
-  await expect(page.locator(".banner.err")).toContainText("cannot read ClusterRole nope-not-a-role");
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("cannot read ClusterRole nope-not-a-role");
   await command(page, "rbac default/nope");
   await expect(page).toHaveURL(new RegExp("/ns/default/roles/nope/rules$"));
-  await expect(page.locator(".banner.err")).toContainText("cannot read Role default/nope");
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("cannot read Role default/nope");
 });
 
 test("no console errors and no CSP violations", async () => {

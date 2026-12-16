@@ -61,13 +61,13 @@ test("/-l set operators, an empty result, and a selector that is not valid", asy
 
   const before = subs().length;
   await filter(page, "-l app=(");
-  await expect(page.locator(".banner.err")).toContainText("label");
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("label");
   await expect(grid(page)).toBeVisible();
   expect(subs().slice(before).filter((s) => s.labelSelector?.includes("("))).toEqual([]);
 
   await filter(page, "-l app=does-not-exist");
   await expect(page.locator(".empty-text")).toContainText("No Pods match /-l app=does-not-exist");
-  await expect(page.locator(".banner.err")).toHaveCount(0);
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect.poll(() => rows(page).count()).toBeGreaterThan(3);
 });

@@ -245,16 +245,30 @@ func (r *Registry) recheck(ctx context.Context, e *entry) *sharedState {
 	case <-ctx.Done():
 		e.ceilMu.Lock()
 		call.waiters--
-		if call.waiters == 0 {
+		last := call.waiters == 0
+		if last {
 			call.cancel()
 			if e.ceilCall == call {
 				e.ceilCall = nil
 			}
 		}
 		e.ceilMu.Unlock()
+		if last {
+			// The read was cancelled: give it a moment to record why, so the
+			// admin view says so as soon as this returns.
+			t := time.NewTimer(cancelSettle)
+			select {
+			case <-call.done:
+			case <-t.C:
+			}
+			t.Stop()
+		}
 		return e.shared.Load()
 	}
 }
+
+// cancelSettle bounds the wait for a cancelled read to record its outcome.
+const cancelSettle = 500 * time.Millisecond
 
 // StartupModeTimeout bounds the reading of one cluster's mode by ReadModes.
 const StartupModeTimeout = 5 * time.Second

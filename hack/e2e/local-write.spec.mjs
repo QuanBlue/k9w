@@ -73,8 +73,8 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   const live = (await api(page, "GET", `/api/object/_/v1/configmaps/${NS}/lw-edit?format=yaml`)).body.yaml;
   await setYaml(page, live.replace("mode: original", "mode: viewer"));
   await page.keyboard.press("Control+s");
-  await expect(page.locator(".banner.err")).toContainText(/apply refused by Kubernetes \(403\)/);
-  await expect(page.locator(".banner.err")).toContainText(/forbidden/);
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText(/apply refused by Kubernetes \(403\)/);
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText(/forbidden/);
   await xshot(page, "rbac-edit");
   expect(getJson("-n", NS, "get", "cm", "lw-edit").data.mode).toBe("original");
   await page.keyboard.press("Escape"); // vim's: nothing leaves
@@ -119,8 +119,8 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   // Helm: the view role has no Secrets, so the release list says so, and every
   // endpoint is refused by RBAC. Nothing changes in the cluster.
   await page.goto(`${BASE}/ns/${NS}/helm`);
-  await expect(page.locator(".banner.err")).toContainText(/secrets/i);
-  await expect(page.locator(".banner.err")).toContainText(/forbidden|cannot list/i);
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText(/secrets/i);
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText(/forbidden|cannot list/i);
   for (const [m, p, b] of [
     ["GET", `/api/helm/${NS}/k9w-hello/history`],
     ["GET", `/api/helm/${NS}/k9w-hello/manifest`],

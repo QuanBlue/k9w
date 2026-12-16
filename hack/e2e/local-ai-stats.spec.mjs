@@ -237,7 +237,7 @@ test("e: an editor cannot open the section or read the API", async () => {
   await expect(page.locator(".flash")).toContainText("the admin console is for members of k9w:super-admin and k9w cluster admins");
   await expect(page).not.toHaveURL(/\/admin\//);
   await page.goto(`${BASE}/ns/_/admin/stats`);
-  await expect(page.locator(".banner.err")).toContainText("the admin console is for members of k9w:super-admin and k9w cluster admins");
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("the admin console is for members of k9w:super-admin and k9w cluster admins");
   await expect(page.locator(".st")).toHaveCount(0);
 });
 

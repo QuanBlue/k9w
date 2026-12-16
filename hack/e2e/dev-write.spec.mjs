@@ -165,7 +165,7 @@ test("deleting a line of a kubectl-applied object removes the field; :w twice sa
   await page.keyboard.press("Escape");
   await write();
   await expect(dialog()).toHaveCount(0);
-  await expect(page.locator(".banner.err")).toHaveCount(0);
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toHaveCount(0);
 });
 
 test("a change made meanwhile is never overwritten: diff, keep editing, reload", async () => {
@@ -321,8 +321,8 @@ test("masked Secret YAML is refused; e reveals the real values; editing them cha
   // Masked values typed in are refused, with the reason.
   await setYaml(page, real.replace(b64(REVEAL_VALUE), "'********'")); // as the masked view shows it
   await page.keyboard.press("Control+s");
-  await expect(page.locator(".banner.err")).toContainText("masked values (********)");
-  await expect(page.locator(".banner.err")).toContainText("Reveal the Secret");
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("masked values (********)");
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("Reveal the Secret");
 
   await setYaml(page, real.replace(b64(REVEAL_VALUE), b64(NEW_VALUE)));
   await save();

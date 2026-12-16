@@ -779,7 +779,7 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended s
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
-  await expect(page.locator(".banner.err")).toHaveCount(0);
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toHaveCount(0);
 
   // Ctrl-d on an empty prompt also leaves.
   await gotoShell(pod);

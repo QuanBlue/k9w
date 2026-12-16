@@ -81,7 +81,7 @@ test("a chunk that cannot be fetched says so, and the page keeps working", async
   });
 
   await command(page, "pulses");
-  await expect(page.locator(".banner.err")).toContainText("Cannot load the Pulses dashboard");
+  await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("Cannot load the Pulses dashboard");
   await expect(page.locator(".banner.err button")).toHaveText("reload");
   await page.keyboard.press("Escape");
   await expect(page.locator(".flash")).toContainText("top level");

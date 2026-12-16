@@ -48,11 +48,11 @@ test("/ takes a regular expression, inverts it, and plain text stays a substring
 test("a wrong expression says why and is matched as plain text; a trap does not hang the page", async () => {
   await openPods();
   await filter(page, "(multi");
-  await expect(page.locator(".frame .banner.err")).toContainText("Invalid regular expression: missing )");
+  await expect(page.locator(".frame .banner.err, .frame .view-problem.vp-err")).toContainText("Invalid regular expression: missing )");
   await expect(rows(page)).toHaveCount(0);
   await filter(page, "(a+)+(a|a)*(.*){20}!");
   await expect(rows(page)).toHaveCount(0);
-  await expect(page.locator(".frame .banner.err")).toHaveCount(0);
+  await expect(page.locator(".frame .banner.err, .frame .view-problem.vp-err")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await loaded(page, 4);
 });

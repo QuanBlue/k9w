@@ -197,8 +197,8 @@ test("the viewer lists pods and nodes", async () => {
 test("the viewer sees the RBAC 403 for Secrets inside the frame", async () => {
   await command(page, `sec ${NS}`);
   await expect(title(page)).toContainText(`Secrets(${NS})`);
-  await expect(page.locator(".frame .banner.err")).toContainText(/403.*forbidden|forbidden.*403/i);
-  await expect(page.locator(".frame .banner.err")).toContainText("secrets");
+  await expect(page.locator(".frame .banner.err, .frame .view-problem.vp-err")).toContainText(/403.*forbidden|forbidden.*403/i);
+  await expect(page.locator(".frame .banner.err, .frame .view-problem.vp-err")).toContainText("secrets");
 });
 
 test("the viewer's xray names the Secret a deployment uses, which it may not read", async () => {
@@ -358,7 +358,7 @@ test("admin: :can-i --as shows what the viewer's account may do", async () => {
   await command(page, `can-i get secrets -n ${NS}`);
   await expect(page.locator(".flash").first()).toContainText(`yes - you: get secrets`);
   await command(page, `can-i --as nobody-here`);
-  await expect(page.locator(".frame .banner.err")).toContainText("no such account");
+  await expect(page.locator(".frame .banner.err, .frame .view-problem.vp-err")).toContainText("no such account");
   // The next sign-in returns to the page left; leave the pods list.
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
@@ -650,7 +650,7 @@ test("admin: a k9w cluster admin creates an editor of one namespace on its clust
     await page.keyboard.press("Escape");
     await expect(guide).toHaveCount(0);
     await page.goto(`${BASE}/ns/_/admin/backup`);
-    await expect(page.locator(".banner.err")).toContainText("a k9w cluster admin has Users, Clusters, Statistics and Audit log");
+    await expect(page.locator(".banner.err, .view-problem.vp-err")).toContainText("a k9w cluster admin has Users, Clusters, Statistics and Audit log");
 
     // Alerts overview: alice sees only her cluster, with canManageBot false.
     const alList = await api(page, "GET", "/api/admin/alerts");

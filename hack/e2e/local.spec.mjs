@@ -230,7 +230,7 @@ test(":can-i: the viewer's own rights, one check, and no other account's", async
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
   await command(page, "can-i");
-  await expect(title(page)).toContainText(`CanI(${NS})`);
+  await expect(title(page)).toContainText(`Can I(${NS})`);
   await expect(page).toHaveURL(`${BASE}/ns/${NS}/can-i`);
   await loaded(page);
   await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name} in namespace ${NS}`);
@@ -350,7 +350,7 @@ test("admin: :can-i --as shows what the viewer's account may do", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
   await command(page, `can-i ${NS} --as ${viewer.name}`);
-  await expect(title(page)).toContainText(`CanI(${viewer.name}@${NS})`);
+  await expect(title(page)).toContainText(`Can I(${viewer.name}@${NS})`);
   await loaded(page);
   await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name}`);
   await command(page, `can-i get secrets -n ${NS} --as ${viewer.name}`);

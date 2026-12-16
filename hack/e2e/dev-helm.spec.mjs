@@ -78,7 +78,7 @@ test("r opens the history, newest first; the table has the helm history columns"
   await selectRow(page, "k9w-hello");
   await page.keyboard.press("r");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/helm/k9w-hello/history$`));
-  await expect(title(page)).toContainText("History");
+  await expect(title(page)).toContainText("Helm history");
   await loaded(page, 2);
   const cols = (await headers(page)).map((h) => h.replace(/[↑↓]/g, "").trim());
   expect(cols).toEqual(["REVISION", "UPDATED", "STATUS", "CHART", "APP VERSION", "DESCRIPTION"]);

@@ -82,7 +82,7 @@ test("the containers view offers that container's ports", async () => {
 
 test(":pf shows the Service of a forward and Delete stops it", async () => {
   await command(page, "portforwards");
-  await expect(title(page)).toContainText("PortForwards");
+  await expect(title(page)).toContainText("Port forwards");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("pf-web");
   await expect(rows(page).first()).toContainText("8080");

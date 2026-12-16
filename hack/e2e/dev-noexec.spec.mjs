@@ -542,7 +542,7 @@ test(":rbac opens the ClusterRoles, :rbac view its rules, Enter opens the rules 
 
   // The built-in view role: pods can be read, not created.
   await command(page, "rbac view");
-  await expect(title(page)).toContainText("Rbac(view)");
+  await expect(title(page)).toContainText("Rules(view)");
   await expect(page).toHaveURL(new RegExp("/ns/_/clusterroles/view/rules$"));
   await loaded(page);
   expect(await headers(page)).toEqual(expect.arrayContaining(["NAME", "APIGROUP", "GET", "LIST", "WATCH", "CREATE", "PATCH", "UPDATE", "DELETE", "DEL-LIST", "EXTRAS"]));
@@ -569,7 +569,7 @@ test(":rbac opens the ClusterRoles, :rbac view its rules, Enter opens the rules 
   await selectRow(page, "edit");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp("/ns/_/clusterroles/edit/rules$"));
-  await expect(title(page)).toContainText("Rbac(edit)");
+  await expect(title(page)).toContainText("Rules(edit)");
   await loaded(page);
   await page.keyboard.press("Escape");
   await expect(title(page)).toContainText("ClusterRoles");

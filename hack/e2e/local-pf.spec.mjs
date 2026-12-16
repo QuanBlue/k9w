@@ -221,7 +221,7 @@ test("k9w's cookie and credentials never reach the pod, the pod cannot set any, 
 test(":pf lists the forwards, enter shows a link again, ctrl-d stops one", async () => {
   await command(page, "pf");
   await expect(page).toHaveURL(/\/ns\/_\/portforwards$/);
-  await expect(title(page)).toContainText("PortForwards");
+  await expect(title(page)).toContainText("Port forwards");
   await expect(rows(page)).toHaveCount(2);
   const byPort = (port) => rows(page).filter({ has: page.locator(`[role=gridcell]:text-is("${port}")`) });
   await expect(byPort(8080)).toContainText("pf-web");

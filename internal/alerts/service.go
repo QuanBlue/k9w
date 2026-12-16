@@ -280,10 +280,10 @@ type Service struct {
 	mmHTTP   *http.Client
 	mmWSHTTP *http.Client
 	// cfgFileMu guards the cached unified deployment alerts config file.
-	cfgFileMu   sync.Mutex
-	cfgFileInit bool
-	cfgFileErr  string
-	cfgFileHash [32]byte
+	cfgFileMu      sync.Mutex
+	cfgFileInit    bool
+	cfgFileErr     string
+	cfgFileHash    [32]byte
 	tgFileData     map[string]tgFileCluster
 	mmFileData     map[string]mmFileCluster
 	cfgFileGen     int64

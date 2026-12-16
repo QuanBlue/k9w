@@ -26,11 +26,11 @@ import (
 const maxDebugBody = 16 << 10
 
 type debugAPI struct {
-	reg      *clusters.Registry
-	svc      *auth.Service
-	audit    audit.Auditor
-	now      func() time.Time
-	log      *slog.Logger
+	reg         *clusters.Registry
+	svc         *auth.Service
+	audit       audit.Auditor
+	now         func() time.Time
+	log         *slog.Logger
 	protect     *protect.Policy
 	features    func() config.Features
 	inCluster   bool
@@ -114,9 +114,9 @@ type clusterDebugView struct {
 	ExecEnabled   bool      `json:"execEnabled"`
 	Writable      bool      `json:"writable"`
 	CanEdit       bool      `json:"canEdit"`
-	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
-	By          string    `json:"by,omitempty"`
-	HelmWarning string    `json:"helmWarning,omitempty"`
+	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
+	By            string    `json:"by,omitempty"`
+	HelmWarning   string    `json:"helmWarning,omitempty"`
 }
 
 func (d *debugAPI) view(id string, st clusters.DebugState, super bool) clusterDebugView {

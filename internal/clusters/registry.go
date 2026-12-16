@@ -70,10 +70,10 @@ type AdminInfo struct {
 	Info
 	// Health is the latest monitor snapshot (docs/api.md, appendix G).
 	Health
-	AuthKind       string `json:"authKind"`
-	FromKubeconfig bool   `json:"fromKubeconfig"`
-	CAFingerprint  string `json:"caFingerprint"`
-	Insecure       bool   `json:"insecure"`
+	AuthKind             string `json:"authKind"`
+	FromKubeconfig       bool   `json:"fromKubeconfig"`
+	CAFingerprint        string `json:"caFingerprint"`
+	Insecure             bool   `json:"insecure"`
 	Managed              bool   `json:"managed,omitempty"`
 	ShadowedConsoleState bool   `json:"shadowedConsoleState,omitempty"`
 	// AllowedGroups are the group subjects of Access (the old field).
@@ -101,7 +101,7 @@ type AdminInfo struct {
 	// preserved on save until explicitly removed.
 	StaleGroups []string  `json:"staleGroups,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt        time.Time `json:"updatedAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // Options of New.

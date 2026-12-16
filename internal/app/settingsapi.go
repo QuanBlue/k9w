@@ -235,9 +235,9 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 		}
 		out := map[string]any{
 			"settings": rows, "pending": nil,
-			"file":         "Secret " + store.SettingsSecretName,
-			"restartedAt":  s.started.UTC().Format(time.RFC3339Nano),
-			"readOnly":     false, "live": true, "hint": liveClusterHint,
+			"file":        "Secret " + store.SettingsSecretName,
+			"restartedAt": s.started.UTC().Format(time.RFC3339Nano),
+			"readOnly":    false, "live": true, "hint": liveClusterHint,
 			"debugSweeper": s.sweeper(),
 		}
 		if len(warns) > 0 {

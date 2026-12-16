@@ -31,10 +31,10 @@ func mmTokenAAD(cluster string) []byte {
 
 // mmConfig stores one cluster's Mattermost-compatible channel target (never the token).
 type mmConfig struct {
-	APIURL      string    `json:"apiUrl,omitempty"`
-	WSURL       string    `json:"wsUrl,omitempty"`
-	ChannelID   string    `json:"channelId,omitempty"`
-	ChannelName string    `json:"channelName,omitempty"`
+	APIURL      string `json:"apiUrl,omitempty"`
+	WSURL       string `json:"wsUrl,omitempty"`
+	ChannelID   string `json:"channelId,omitempty"`
+	ChannelName string `json:"channelName,omitempty"`
 	// ChannelBoundURL is the normalized APIURL that ChannelID was linked against,
 	// preventing split-source cross-wiring when Helm changes apiUrl.
 	ChannelBoundURL string    `json:"channelBoundUrl,omitempty"`

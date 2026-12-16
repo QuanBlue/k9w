@@ -32,13 +32,13 @@ const (
 
 // Names of the parts of a backup.
 const (
-	PartKeys     = "keys"
-	PartUsers    = "users"
-	PartAI       = "ai"
-	PartClusters = "clusters"
-	PartStats    = "stats"
-	PartAIUsage  = "ai-usage"
-	PartPrefs    = "prefs"
+	PartKeys        = "keys"
+	PartUsers       = "users"
+	PartAI          = "ai"
+	PartClusters    = "clusters"
+	PartStats       = "stats"
+	PartAIUsage     = "ai-usage"
+	PartPrefs       = "prefs"
 	PartAlerts      = "alerts"
 	PartRightSizing = "rightsizing"
 	PartSettings    = "settings"
@@ -158,12 +158,12 @@ func LocalEnv(usersFile string) (*Env, error) {
 	}
 	keys := store.DefaultKeysFile(usersFile)
 	b := map[string]store.Backend{
-		PartUsers:    store.NewFileBackend(usersFile),
-		PartKeys:     store.NewFileBackend(keys),
-		PartAI:       store.NewFileBackend(store.DefaultAIFile(usersFile)),
-		PartClusters: store.NewFileBackend(store.DefaultClustersFile(usersFile)),
-		PartAIUsage:  store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
-		PartPrefs:    store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
+		PartUsers:       store.NewFileBackend(usersFile),
+		PartKeys:        store.NewFileBackend(keys),
+		PartAI:          store.NewFileBackend(store.DefaultAIFile(usersFile)),
+		PartClusters:    store.NewFileBackend(store.DefaultClustersFile(usersFile)),
+		PartAIUsage:     store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
+		PartPrefs:       store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
 		PartAlerts:      store.NewFileBackend(store.DefaultAlertsFile(usersFile)),
 		PartRightSizing: store.NewFileBackend(filepath.Join(dir, "rightsizing.json")),
 		PartStats:       &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},

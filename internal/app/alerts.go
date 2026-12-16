@@ -440,11 +440,11 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 //   - Everyone else gets 403.
 type alertsAPI struct {
 	// alerts is nil without accounts (dev mode).
-	alerts *alerts.Service
-	reg    *clusters.Registry
-	svc    *auth.Service
-	audit  audit.Auditor
-	now    func() time.Time
+	alerts    *alerts.Service
+	reg       *clusters.Registry
+	svc       *auth.Service
+	audit     audit.Auditor
+	now       func() time.Time
 	log       *slog.Logger
 	limit     *netLimiter // test messages per administrator
 	inCluster bool

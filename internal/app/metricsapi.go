@@ -41,7 +41,7 @@ type metricsAPI struct {
 	deployOn  bool
 	inCluster bool
 	ai        *ai.Service
-	aiOn     func() bool
+	aiOn      func() bool
 }
 
 // A super-admin sets, clears and tests the source of a cluster (an outbound URL k9w

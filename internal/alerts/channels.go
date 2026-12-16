@@ -172,20 +172,20 @@ type ChannelSummary struct {
 // resolvedChannel is the in-memory view of a ChannelRecord with file overrides applied
 // and tokens opened for runtime use (never serialized).
 type resolvedChannel struct {
-	rec           ChannelRecord
-	nameSrc       string
-	tok           string
-	tokSrc        string
-	tokErr        error
-	storable      bool
-	link          Link
-	linkSrc       string
-	sendOnly      bool
-	sendOnlySrc   string
-	mmCfg         mmConfig
-	mmCfgSrc      string
-	mmChanSrc     string
-	mmCfgErr      string
+	rec            ChannelRecord
+	nameSrc        string
+	tok            string
+	tokSrc         string
+	tokErr         error
+	storable       bool
+	link           Link
+	linkSrc        string
+	sendOnly       bool
+	sendOnlySrc    string
+	mmCfg          mmConfig
+	mmCfgSrc       string
+	mmChanSrc      string
+	mmCfgErr       string
 	fileManagedTG  bool
 	fileManagedMM  bool
 	initialized    bool

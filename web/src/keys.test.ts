@@ -88,7 +88,7 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("f"), VIEWS.logs)).toBe("fullScreen");
     expect(actionFor(ev("d", div, { ctrlKey: true }), VIEWS.forwards)).toBe("delete");
     expect(actionFor(ev("Delete"), VIEWS.forwards)).toBe("delete");
-    expect(actionFor(ev("Delete"), VIEWS.forwardPods)).toBeNull();
+    expect(actionFor(ev("Delete"), VIEWS.forwardPods)).toBe("delete"); // Delete is ctrl-d's twin: a browser or extension may take ctrl-d
     expect(actionFor(ev("Enter"), VIEWS.forwards)).toBe("select");
   });
 

@@ -263,9 +263,17 @@ func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 		t.Fatalf("no-op Update = %v, want errNothingToChange", err)
 	}
 
-	// Update with corrupt stored doc replaces it cleanly; conflict exhaustion returns settings_unwritable;
-	// loadErr with *auth.Error returns that *auth.Error directly.
-	_, _ = rsCorrupt.Update(ctx, map[string]*string{"timezone": new("UTC")})
+	// Update with corrupt stored doc MUST fail loudly (log + error) and never wipe k9w-settings!
+	logBuf.Reset()
+	if _, err := rsCorrupt.Update(ctx, map[string]*string{"timezone": new("UTC")}); err == nil || !strings.Contains(err.Error(), "could not be decoded") {
+		t.Fatalf("corrupt Update = %v, want decode error", err)
+	}
+	if !strings.Contains(logBuf.String(), "cannot decode k9w-settings") {
+		t.Fatalf("expected error log on corrupt decode, got: %s", logBuf.String())
+	}
+	if afterSnap, lerr := corruptMem.Load(ctx); lerr != nil || string(afterSnap.Data[settingsSecretDataKey]) != "{corrupt" {
+		t.Fatalf("corrupt k9w-settings was wiped: %q err=%v", string(afterSnap.Data[settingsSecretDataKey]), lerr)
+	}
 
 	conflicting := &rtTestBackend{Backend: store.NewMemoryBackend(), conflicts: 10}
 	rsConf := mustRuntimeSettings(t, conflicting, &base, new(slog.LevelVar), true, true, log)
@@ -344,4 +352,57 @@ func TestCentralStateDiscoversOptionalInClusterSecrets(t *testing.T) {
 		t.Fatalf("optional secrets not loaded: settings=%v forwards=%v", c.settings, c.forwards)
 	}
 	var _ = settings.Version
+}
+
+func TestRuntimeSettingsUpdatePreservesUntouchedOverrides(t *testing.T) {
+	ctx := context.Background()
+	extURL, _ := url.Parse("https://k9w.example.com")
+	base := config.Config{
+		ExternalURL:          extURL,
+		Features:             config.Features{ReadOnly: false, AI: false},
+		SessionIdle:          30 * time.Minute,
+		SessionMax:           1 * time.Hour, // lower than stored session-idle-timeout (2h)
+		ExecIdleTimeout:      15 * time.Minute,
+		StateReadTimeout:     5 * time.Second,
+		StateUnreadableAfter: 30 * time.Second,
+		LogLevel:             slog.LevelInfo,
+	}
+	mem := store.NewMemoryBackend()
+	snap, err := mem.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := `{"version":1,"values":{"feature-ai":"false","session-idle-timeout":"2h","future-setting":"keep-me"}}`
+	if err := mem.Save(ctx, snap, map[string][]byte{settingsSecretDataKey: []byte(initial)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// aiReady=false so feature-ai is non-live; session-idle-timeout (2h) > base.SessionMax (1h) conflicts.
+	rs := mustRuntimeSettings(t, mem, &base, new(slog.LevelVar), false, false, slog.New(slog.DiscardHandler))
+	if len(rs.Warnings()) == 0 {
+		t.Fatal("expected diagnostic warnings for non-live/conflicting stored overrides")
+	}
+
+	// Save an unrelated setting (timezone): none of the untouched overrides may be dropped!
+	if _, err := rs.Update(ctx, map[string]*string{"timezone": new("UTC")}); err != nil {
+		t.Fatalf("Update(timezone): %v", err)
+	}
+	afterSnap, err := mem.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := decodeRuntimeDoc(afterSnap.Data[settingsSecretDataKey])
+	if err != nil {
+		t.Fatalf("decode saved doc: %v", err)
+	}
+	for k, want := range map[string]string{
+		"timezone":             "UTC",
+		"feature-ai":           "false",
+		"session-idle-timeout": "2h",
+		"future-setting":       "keep-me",
+	} {
+		if saved[k] != want {
+			t.Errorf("saved[%q] = %q, want %q (all=%v)", k, saved[k], want, saved)
+		}
+	}
 }

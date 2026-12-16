@@ -221,13 +221,17 @@ func (s *settingsAPI) getManaged(w http.ResponseWriter) {
 
 func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
 	if s.runtime != nil {
-		writeSettingsJSON(w, http.StatusOK, map[string]any{
+		out := map[string]any{
 			"settings": s.rows(nil), "pending": nil,
 			"file":        "Secret " + store.SettingsSecretName,
 			"restartedAt": s.started.UTC().Format(time.RFC3339Nano),
 			"readOnly":    false, "live": true, "hint": liveClusterHint,
 			"debugSweeper": s.sweeper(),
-		})
+		}
+		if warns := s.runtime.Warnings(); len(warns) > 0 {
+			out["warnings"] = warns
+		}
+		writeSettingsJSON(w, http.StatusOK, out)
 		return nil
 	}
 	if s.managed {

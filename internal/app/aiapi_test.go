@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,7 +331,8 @@ func TestAIAdminUsesTheLiveGroupAllowlist(t *testing.T) {
 		t.Fatalf("the view lacks the new group: %s", r.body)
 	}
 
-	// The group is deleted: still no error, and the view no longer names it anywhere.
+	// The group is deleted: still no error; it is no longer in the live
+	// allowlist or active allowedGroups, and is surfaced in staleGroups.
 	if err := policy.Set(policy.Allowed()[:0:0]); err == nil {
 		t.Fatal("an empty allowlist was accepted")
 	}
@@ -343,8 +346,24 @@ func TestAIAdminUsesTheLiveGroupAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := root.do("GET", "/api/admin/ai", "")
-	if r.status != 200 || strings.Contains(string(r.body), "team-a:dev") {
-		t.Fatalf("the deleted group is still shown: %d %s", r.status, r.body)
+	if r.status != 200 {
+		t.Fatalf("GET /api/admin/ai = %d %s", r.status, r.body)
+	}
+	var view struct {
+		Config struct {
+			AllowedGroups []string `json:"allowedGroups"`
+		} `json:"config"`
+		Groups      []string `json:"groups"`
+		StaleGroups []string `json:"staleGroups"`
+	}
+	if err := json.Unmarshal(r.body, &view); err != nil {
+		t.Fatalf("decode view: %v (%s)", err, r.body)
+	}
+	if slices.Contains(view.Groups, "team-a:dev") || slices.Contains(view.Config.AllowedGroups, "team-a:dev") {
+		t.Fatalf("deleted group still active: groups=%v allowedGroups=%v", view.Groups, view.Config.AllowedGroups)
+	}
+	if !slices.Contains(view.StaleGroups, "team-a:dev") {
+		t.Fatalf("deleted group not surfaced in staleGroups: %v", view.StaleGroups)
 	}
 }
 

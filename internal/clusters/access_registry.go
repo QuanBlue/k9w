@@ -3,7 +3,9 @@ package clusters
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -254,6 +256,11 @@ func (r *Registry) storeAccessLocked(ctx context.Context, id string, clean []Acc
 	if err := checkCeiling(r.sharedOf(e), old.entries, clean); err != nil {
 		return nil, err
 	}
+	// On the in-cluster primary cluster with a known rbac.accessNamespaces list,
+	// new namespace-scoped rows outside that list are refused; existing rows stay.
+	if err := r.checkAccessNamespaces(e, old.entries, clean); err != nil {
+		return nil, err
+	}
 	next := &accessState{entries: clean, applied: r.settled(e, old)}
 	if applied != nil {
 		next.applied = *applied
@@ -482,4 +489,62 @@ func (r *Registry) AddRow(ctx context.Context, id string, row AccessEntry, deleg
 		return AdminInfo{}, ErrAdminRows
 	}
 	return r.setAccessLocked(ctx, e.id, next, nil)
+}
+
+// ErrNamespaceNotInHelm is wrapped by every AccessNamespaceError.
+var ErrNamespaceNotInHelm = errors.New("namespace is not in Helm rbac.accessNamespaces")
+
+// AccessNamespaceError refuses a new namespace-scoped access row naming a
+// namespace outside the known in-cluster Helm rbac.accessNamespaces list.
+type AccessNamespaceError struct {
+	Row        int // 1-based, in the table
+	Entry      AccessEntry
+	Namespaces []string // offending namespaces, sorted
+}
+
+func (e *AccessNamespaceError) Error() string {
+	who := e.Entry.Subject + " " + e.Entry.Name
+	return fmt.Sprintf(
+		"access: entry %d (%s, %s): namespace(s) %s not in Helm rbac.accessNamespaces; add them in Helm and run helm upgrade",
+		e.Row, who, e.Entry.Role, strings.Join(e.Namespaces, ", "),
+	)
+}
+
+func (e *AccessNamespaceError) Unwrap() error { return ErrNamespaceNotInHelm }
+
+// checkAccessNamespaces rejects new namespace-scoped rows naming namespaces
+// outside the known in-cluster Helm rbac.accessNamespaces list on the primary
+// cluster. Existing rows (and namespaces already granted on the same subject,
+// name, and role) are kept; remote clusters, shared-identity clusters, and
+// unknown lists (accessNS == nil) are unrestricted.
+func (r *Registry) checkAccessNamespaces(e *entry, old, next []AccessEntry) error {
+	if !e.primary || e.shared.Load().shared() || r.accessNS == nil {
+		return nil
+	}
+	allowed := *r.accessNS
+	for i, row := range next {
+		if row.None || len(row.Namespaces) == 0 || row.Role == RoleCustom || row.Role == RoleClusterAdmin {
+			continue
+		}
+		var bad []string
+		for _, ns := range row.Namespaces {
+			if slices.Contains(allowed, ns) || hasExistingNamespace(old, row, ns) {
+				continue
+			}
+			bad = append(bad, ns)
+		}
+		if len(bad) > 0 {
+			return &AccessNamespaceError{Row: i + 1, Entry: row, Namespaces: bad}
+		}
+	}
+	return nil
+}
+
+func hasExistingNamespace(old []AccessEntry, row AccessEntry, ns string) bool {
+	for _, o := range old {
+		if o.Subject == row.Subject && o.Name == row.Name && o.Role == row.Role && !o.None && slices.Contains(o.Namespaces, ns) {
+			return true
+		}
+	}
+	return false
 }

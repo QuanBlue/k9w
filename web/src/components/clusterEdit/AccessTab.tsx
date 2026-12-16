@@ -1,6 +1,6 @@
 // Access tab of ClusterEditModal: per-cluster role/namespace table and collapsible RBAC YAML.
 
-import { createSignal, For, Index, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Index, Show, type JSX } from "solid-js";
 import { ADMIN_GROUP, ADMIN_ROWS_ONLY, ALL_ROLES, nameProblem, ROLE_NOTE, roleName } from "../../access";
 import { SHARED_AUDIT_NOTE } from "../../clusters";
 import { InfoTip } from "../InfoTip";
@@ -158,6 +158,12 @@ function RbacSection(props: { store: ClusterEditStore }): JSX.Element {
 
 export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
   const [copiedNs, setCopiedNs] = createSignal(false);
+  const [copiedPicker, setCopiedPicker] = createSignal(false);
+
+  createEffect(() => {
+    props.store.acPickerSnippet();
+    setCopiedPicker(false);
+  });
 
   function copyMissingSnippet() {
     const text = props.store.acMissingSnippet();
@@ -167,6 +173,21 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
       void p.then(
         () => {
           setCopiedNs(true);
+          props.store.getOnFlash()?.("Copied Helm values snippet.", "ok");
+        },
+        () => props.store.getOnFlash()?.("Could not copy to clipboard; select the snippet and press Ctrl-C.", "warn"),
+      );
+    }
+  }
+
+  function copyPickerSnippet() {
+    const text = props.store.acPickerSnippet();
+    if (!text) return;
+    const p = typeof navigator !== "undefined" ? navigator.clipboard?.writeText(text) : undefined;
+    if (p) {
+      void p.then(
+        () => {
+          setCopiedPicker(true);
           props.store.getOnFlash()?.("Copied Helm values snippet.", "ok");
         },
         () => props.store.getOnFlash()?.("Could not copy to clipboard; select the snippet and press Ctrl-C.", "warn"),
@@ -333,7 +354,9 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                             props.store.restricted()
                               ? "No namespace yet: type the namespaces (a k9w cluster admin gives no row on all namespaces)."
                               : r().none
-                                ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
+                                ? props.store.acNsEmpty()
+                                  ? "No namespace yet: the row gives nothing. Click for all namespaces (no namespaces are listed in Helm rbac.accessNamespaces)."
+                                  : "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
                                 : "All namespaces, kube-system included. Click for none."
                           }
                           disabled={props.store.restricted() && r().none}
@@ -375,8 +398,22 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                       <Combobox
                         class="ac-nsin"
                         aria-label={`row ${i + 1} add namespace`}
-                        options={props.store.acSpaces().filter((n) => !r().namespaces.includes(n))}
-                        placeholder={r().namespaces.length === 0 ? (r().none ? "type to assign" : "type to limit") : "add"}
+                        options={props.store.acNsOptions(i)}
+                        disabled={props.store.acNsEmpty()}
+                        title={
+                          props.store.acNsEmpty()
+                            ? "Only namespaces in the Helm value rbac.accessNamespaces can be granted here."
+                            : undefined
+                        }
+                        placeholder={
+                          props.store.acNsEmpty()
+                            ? "none in Helm"
+                            : r().namespaces.length === 0
+                              ? r().none
+                                ? "type to assign"
+                                : "type to limit"
+                              : "add"
+                        }
                         value={r().draft}
                         onPick={(v) => {
                           props.store.acPatch(i, { draft: v });
@@ -407,7 +444,7 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                       class="btn ac-done"
                       aria-label={`done editing row ${i + 1}`}
                       title="Finish editing this entry"
-                      onClick={() => props.store.setAcEditing((p) => ({ ...p, [i]: false }))}
+                      onClick={() => props.store.acDoneEditing(i)}
                     >
                       &lt;Done&gt;
                     </button>
@@ -420,7 +457,17 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
         </Index>
       </div>
       <div class="ce-tab-acts">
-        <button type="button" class="btn" disabled={!props.store.clusterEditable() || props.store.busy()} onClick={() => props.store.acAddRow()}>
+        <button
+          type="button"
+          class="btn"
+          disabled={!props.store.clusterEditable() || props.store.busy() || (props.store.restricted() && props.store.acNsEmpty())}
+          title={
+            props.store.restricted() && props.store.acNsEmpty()
+              ? "Only namespaces in the Helm value rbac.accessNamespaces can be granted here."
+              : undefined
+          }
+          onClick={() => props.store.acAddRow()}
+        >
           &lt;Add entry&gt;
         </button>
         <Show when={!props.store.shared() && props.store.hasAccessCheck() && (props.store.acHasNsRows() || props.store.acChecking() || props.store.acCheckErr() !== "")}>
@@ -441,6 +488,49 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
           />
         </Show>
       </div>
+      <Show when={props.store.acNonExistentNs() !== ""}>
+        <div class="cl-hint" role="status" data-ac-ns-nonexistent="">
+          Namespace <code>{props.store.acNonExistentNs()}</code> is in <code>rbac.accessNamespaces</code>, but does not exist in this cluster.
+        </div>
+      </Show>
+      <Show when={props.store.acShowPickerNote()}>
+        <div class="cl-warn ac-ns-warn" role="note" aria-label="Helm rbac.accessNamespaces limit" data-ac-ns-picker-note="">
+          <Show when={props.store.acWantedNs() !== ""}>
+            <div class="ac-ns-warn-head" data-ac-ns-blocked="">
+              <span>
+                Namespace <strong>{props.store.acWantedNs()}</strong> is not in Helm <code>rbac.accessNamespaces</code> and cannot be added here.
+              </span>
+            </div>
+          </Show>
+          <div class="ac-ns-warn-head">
+            <span>
+              Only namespaces in the Helm value <code>rbac.accessNamespaces</code> can be granted here. To grant more, add them in Helm and run <code>helm upgrade</code>:
+            </span>
+            <InfoTip
+              id="ac-picker-ns-help"
+              label="About rbac.accessNamespaces"
+              text="rbac.accessNamespaces only adds impersonation of namespace-scoped groups (k9w:ns:<ns>:<role>). All-namespaces rows, k9w:super-admin, and k9w:cluster-admin stay available regardless of this list."
+            />
+          </div>
+          <div class="ac-snippet-wrap">
+            <pre class="ac-snippet" data-ac-picker-snippet="">
+              <code>{props.store.acPickerSnippet()}</code>
+            </pre>
+            <button
+              type="button"
+              class="btn ac-copy"
+              data-ac-picker-copy=""
+              title="Copy Helm values snippet"
+              onClick={copyPickerSnippet}
+            >
+              &lt;{copiedPicker() ? "Copied" : "Copy"}&gt;
+            </button>
+          </div>
+          <div>
+            Set <code>rbac.accessBindings: true</code> to let the chart create the RoleBindings.
+          </div>
+        </div>
+      </Show>
       <Show when={props.store.acRows().map((_, i) => props.store.acOver(i)).some((x) => x !== "")}>
         <div class="cl-warn" role="note" aria-label="Rows above the kubeconfig's rights">
           Exceeds the kubeconfig's rights (kept; k9w caps what these rows give to what the kubeconfig can back):

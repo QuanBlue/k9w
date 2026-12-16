@@ -13,6 +13,7 @@
 // kube-system and the protected namespaces kept out by k9w.
 
 import type { AccessEntry, AccessRole, AdminCluster, Ceiling, Me, MeAccess } from "./api";
+import type { OptIn } from "./listbox";
 
 export const ADMIN_GROUP = "k9w:super-admin";
 /** The group k9w impersonates for a cluster-admin row: never a row's subject. */
@@ -298,6 +299,105 @@ export function accessNamespacesSnippet(current: readonly string[], missing: rea
   const extra = [...new Set(missing.map((n) => n.trim()).filter((n) => n !== "" && !seen.has(n)))].sort();
   merged.push(...extra);
   return `rbac:\n  accessNamespaces: [${merged.join(", ")}]`;
+}
+
+/**
+ * Namespace picker options for an access row:
+ * - When `allowed` is undefined (remote cluster, shared-identity, or unknown list): offers all live namespaces not already on the row.
+ * - When `allowed` is known (in-cluster primary): offers ONLY namespaces in `rbac.accessNamespaces` not already on the row;
+ *   once live namespaces are loaded, any listed namespace that does not exist in the cluster is shown greyed out with "does not exist".
+ */
+export function namespacePickerOptions(
+  existing: readonly string[],
+  liveSpaces: readonly string[],
+  liveLoaded: boolean,
+  allowed: readonly string[] | undefined,
+): OptIn[] {
+  if (allowed === undefined) return liveSpaces.filter((n) => !existing.includes(n));
+  const liveSet = new Set(liveSpaces);
+  const seen = new Set<string>();
+  const out: OptIn[] = [];
+  for (const raw of allowed) {
+    const ns = raw.trim();
+    if (!ns || seen.has(ns) || existing.includes(ns)) continue;
+    seen.add(ns);
+    if (liveLoaded && !liveSet.has(ns)) {
+      out.push({ value: ns, label: ns, disabled: true, note: "does not exist" });
+    } else {
+      out.push({ value: ns, label: ns });
+    }
+  }
+  return out;
+}
+
+export type NamespacePickDecision =
+  | { kind: "empty" }
+  | { kind: "invalid"; message: string }
+  | { kind: "not_in_helm"; namespace: string }
+  | { kind: "does_not_exist"; namespace: string }
+  | { kind: "ok"; namespace: string };
+
+/** Evaluates whether a typed namespace can be added to an access row. */
+export function namespacePickerDecision(
+  input: string,
+  allowed: readonly string[] | undefined,
+  liveSpaces: readonly string[],
+  liveLoaded: boolean,
+): NamespacePickDecision {
+  const v = input.trim();
+  if (v === "") return { kind: "empty" };
+  const p = nsProblem(v);
+  if (p) return { kind: "invalid", message: `namespace "${v}": ${p}` };
+  if (allowed !== undefined) {
+    const allowSet = new Set(allowed.map((n) => n.trim()).filter(Boolean));
+    if (!allowSet.has(v)) return { kind: "not_in_helm", namespace: v };
+    if (liveLoaded && !liveSpaces.includes(v)) return { kind: "does_not_exist", namespace: v };
+  }
+  return { kind: "ok", namespace: v };
+}
+
+/**
+ * Returns a valid typed namespace that is not in `allowed` and does not match any
+ * remaining allowed namespace suggestion (so the Helm snippet note can appear live while typing).
+ */
+export function typedWantedNamespace(
+  draft: string,
+  allowed: readonly string[] | undefined,
+  existing: readonly string[],
+): string {
+  if (allowed === undefined) return "";
+  const v = draft.trim();
+  if (v === "" || nsProblem(v) !== "") return "";
+  const normAllowed = allowed.map((n) => n.trim()).filter(Boolean);
+  if (normAllowed.includes(v)) return "";
+  const lower = v.toLowerCase();
+  if (normAllowed.some((ns) => !existing.includes(ns) && ns.toLowerCase().includes(lower))) return "";
+  return v;
+}
+
+/**
+ * Client-side check matching server `checkAccessNamespaces`: rejects new namespace-scoped rows
+ * naming namespaces outside a known `rbac.accessNamespaces` list while allowing existing rows to stay.
+ */
+export function newAccessNamespaceProblem(
+  prev: readonly AccessEntry[],
+  next: readonly AccessEntry[],
+  allowed: readonly string[] | undefined,
+): string {
+  if (allowed === undefined) return "";
+  const allowSet = new Set(allowed.map((n) => n.trim()).filter(Boolean));
+  for (const [i, e] of next.entries()) {
+    if (e.none || e.namespaces.length === 0 || e.role === "custom" || e.role === "cluster-admin") continue;
+    const bad = e.namespaces.filter(
+      (ns) =>
+        !allowSet.has(ns) &&
+        !prev.some((o) => o.subject === e.subject && o.name === e.name && o.role === e.role && !o.none && o.namespaces.includes(ns)),
+    );
+    if (bad.length > 0) {
+      return `row ${i + 1} (${e.name}): namespace(s) ${bad.join(", ")} not in Helm rbac.accessNamespaces; add them in Helm and run helm upgrade`;
+    }
+  }
+  return "";
 }
 
 /** Whether the user can start pod debug sessions (ephemeral / copy pod) in ns ("" = any/all). */

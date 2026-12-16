@@ -43,15 +43,19 @@ export const rowOf = (e: AccessEntry): AccessRow => ({
   draft: "",
 });
 
-export const entriesOf = (rows: readonly AccessRow[]): AccessEntry[] =>
+export const entriesOf = (rows: readonly AccessRow[], acceptDraft?: (draft: string) => boolean): AccessEntry[] =>
   cleanTable(
-    rows.map((r) => ({
-      subject: r.subject,
-      name: r.name,
-      role: r.role,
-      namespaces: r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces,
-      none: r.none && !r.draft.trim(),
-    })),
+    rows.map((r) => {
+      const d = r.draft.trim();
+      const useDraft = d !== "" && (acceptDraft ? acceptDraft(d) : true);
+      return {
+        subject: r.subject,
+        name: r.name,
+        role: r.role,
+        namespaces: useDraft ? [...r.namespaces, d] : r.namespaces,
+        none: r.none && !useDraft,
+      };
+    }),
   );
 
 export const SUBJECTS = ["user", "group"];

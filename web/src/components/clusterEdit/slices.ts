@@ -9,9 +9,11 @@ import {
   effective,
   grantsClusterAdmin,
   missingAccessNamespaces,
-  nsProblem,
+  namespacePickerDecision,
+  namespacePickerOptions,
   roleName,
   rowMissingAccessNamespaces,
+  typedWantedNamespace,
 } from "../../access";
 import {
   errorText,
@@ -230,6 +232,8 @@ export function createAccessSlice(
   const [acUsers, setAcUsers] = createSignal<string[]>([]);
   const [acGroups, setAcGroups] = createSignal<string[]>([]);
   const [acSpaces, setAcSpaces] = createSignal<string[]>([]);
+  const [acSpacesLoaded, setAcSpacesLoaded] = createSignal(false);
+  const [acBlockedNs, setAcBlockedNs] = createSignal<{ row: number; ns: string; kind: "not_in_helm" | "does_not_exist" } | null>(null);
   const [acErr, setAcErr] = createSignal("");
   const [acChecks, setAcChecks] = createSignal<Record<string, AccessCheckItem>>({});
   const [acChecking, setAcChecking] = createSignal(false);
@@ -244,28 +248,49 @@ export function createAccessSlice(
 
   const shared = () => props.cluster.mode === "shared";
   const ceiling = () => (shared() ? props.cluster.ceiling : undefined);
-  const acRefused = () => restricted() && adminRows(entriesOf(acRows())) !== adminRows(acBase);
+  // Known in-cluster Helm rbac.accessNamespaces (primary cluster, impersonation mode only; undefined = unknown).
+  const acAllowedNs = () => (props.cluster.primary && !shared() ? props.cluster.accessNamespaces : undefined);
+  const acNsEmpty = () => {
+    const a = acAllowedNs();
+    return a !== undefined && a.length === 0;
+  };
+  const acCanAcceptDraft = (draft: string) =>
+    namespacePickerDecision(draft, acAllowedNs(), acSpaces(), acSpacesLoaded()).kind === "ok";
+  const acEntries = () => entriesOf(acRows(), acCanAcceptDraft);
+  const acBaseEntries = () => effective(acBase);
+  const acRefused = () => restricted() && adminRows(acEntries()) !== adminRows(acBase);
 
   const acOver = (i: number): string => {
     if (!shared()) return "";
-    const e = entriesOf([acRows()[i]!])[0]!;
+    const e = entriesOf([acRows()[i]!], acCanAcceptDraft)[0]!;
     return ceilingProblem(ceiling(), e.role, e.namespaces, e.none);
   };
 
   const acRoleOptions = (i: number, list: readonly AccessEntry["role"][]) =>
     list.map((x) => {
       const r = acRows()[i]!;
-      const ns = r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces;
+      const d = r.draft.trim();
+      const ns = d && acCanAcceptDraft(d) ? [...r.namespaces, d] : r.namespaces;
       const why = shared() ? ceilingProblem(ceiling(), x, x === "cluster-admin" ? [] : ns, x !== "cluster-admin" && r.none && ns.length === 0) : "";
       return { value: x, label: roleName(x), disabled: why !== "", note: why || undefined };
     });
 
+  const acNsOptions = (i: number) => {
+    const r = acRows()[i];
+    return r ? namespacePickerOptions(r.namespaces, acSpaces(), acSpacesLoaded(), acAllowedNs()) : [];
+  };
+
   const acPatch = (i: number, p: Partial<AccessRow>) => {
     setAcErr("");
     setSaveSummary("");
+    if ("draft" in p) {
+      const b = acBlockedNs();
+      if (b && b.row === i && (p.draft ?? "").trim() !== b.ns) setAcBlockedNs(null);
+    }
     setAcRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...p } : r)));
   };
   const acAddRow = () => {
+    if (restricted() && acNsEmpty()) return;
     setAcErr("");
     setSaveSummary("");
     const idx = acRows().length;
@@ -276,6 +301,7 @@ export function createAccessSlice(
   const acRemove = (i: number) => {
     setAcErr("");
     setSaveSummary("");
+    setAcBlockedNs(null);
     setAcRows((rs) => rs.filter((_, j) => j !== i));
     setAcEditing((prev) => {
       const next: Record<number, boolean> = {};
@@ -291,14 +317,74 @@ export function createAccessSlice(
     const r = acRows()[i];
     const v = r?.draft.trim() ?? "";
     if (!r || v === "") return;
-    const p = nsProblem(v);
-    if (p) return setAcErr(`namespace "${v}": ${p}`);
-    acPatch(i, { namespaces: r.namespaces.includes(v) ? r.namespaces : [...r.namespaces, v], none: false, draft: "" });
+    const decision = namespacePickerDecision(v, acAllowedNs(), acSpaces(), acSpacesLoaded());
+    if (decision.kind === "invalid") {
+      setAcBlockedNs(null);
+      return setAcErr(decision.message);
+    }
+    if (decision.kind === "not_in_helm") {
+      setAcErr("");
+      setAcBlockedNs({ row: i, ns: decision.namespace, kind: "not_in_helm" });
+      return;
+    }
+    if (decision.kind === "does_not_exist") {
+      setAcErr("");
+      setAcBlockedNs({ row: i, ns: decision.namespace, kind: "does_not_exist" });
+      return;
+    }
+    if (decision.kind === "ok") {
+      setAcBlockedNs(null);
+      acPatch(i, {
+        namespaces: r.namespaces.includes(decision.namespace) ? r.namespaces : [...r.namespaces, decision.namespace],
+        none: false,
+        draft: "",
+      });
+    }
+  };
+  const acDoneEditing = (i: number) => {
+    const r = acRows()[i];
+    if (r && r.draft.trim() !== "") {
+      if (acCanAcceptDraft(r.draft)) acCommit(i);
+      else {
+        const decision = namespacePickerDecision(r.draft, acAllowedNs(), acSpaces(), acSpacesLoaded());
+        if (decision.kind === "not_in_helm" || decision.kind === "does_not_exist") {
+          setAcBlockedNs({ row: i, ns: decision.namespace, kind: decision.kind });
+        }
+        setAcRows((rs) => rs.map((row, j) => (j === i ? { ...row, draft: "" } : row)));
+      }
+    }
+    setAcEditing((p) => ({ ...p, [i]: false }));
   };
   const acLastAdmin = (i: number) => isAdminRow(acRows()[i]!) && acRows().filter(isAdminRow).length === 1;
-  const acWide = () => entriesOf(acRows()).filter((e) => e.name !== "" && allNamespacesRow(e));
-  // Known in-cluster Helm rbac.accessNamespaces (primary cluster, impersonation mode only; undefined = unknown).
-  const acAllowedNs = () => (props.cluster.primary && !shared() ? props.cluster.accessNamespaces : undefined);
+  const acWide = () => acEntries().filter((e) => e.name !== "" && allNamespacesRow(e));
+  const acWantedNs = createMemo(() => {
+    const allowed = acAllowedNs();
+    if (allowed === undefined) return "";
+    for (const r of acRows()) {
+      const w = typedWantedNamespace(r.draft, allowed, r.namespaces);
+      if (w) return w;
+    }
+    const b = acBlockedNs();
+    return b?.kind === "not_in_helm" ? b.ns : "";
+  });
+  const acNonExistentNs = createMemo(() => {
+    const allowed = acAllowedNs();
+    if (allowed === undefined || !acSpacesLoaded()) return "";
+    const allowSet = new Set(allowed.map((n) => n.trim()).filter(Boolean));
+    for (const r of acRows()) {
+      const d = r.draft.trim();
+      if (d && allowSet.has(d) && !acSpaces().includes(d)) return d;
+    }
+    const b = acBlockedNs();
+    return b?.kind === "does_not_exist" ? b.ns : "";
+  });
+  const acShowPickerNote = createMemo(() => acAllowedNs() !== undefined && (acNsEmpty() || acWantedNs() !== ""));
+  const acPickerSnippet = createMemo(() => {
+    const allowed = acAllowedNs();
+    if (allowed === undefined) return "";
+    const wanted = acWantedNs();
+    return accessNamespacesSnippet(allowed, wanted ? [wanted] : []);
+  });
   const acCheckKey = (ns: string, role: string) => `${ns}\0${role}`;
   const acCheckOf = (ns: string, role: AccessEntry["role"]): AccessCheckItem | undefined => acChecks()[acCheckKey(ns, role)];
   const sortCheckItems = (list: AccessCheckItem[]) =>
@@ -317,12 +403,12 @@ export function createAccessSlice(
     effective(list).some(
       (e) => !e.none && e.namespaces.length > 0 && (e.role === "viewer" || e.role === "editor" || e.role === "admin"),
     );
-  const acHasNsRows = createMemo(() => hasNsScopedEntries(entriesOf(acRows())));
-  const acRowMissingNs = (i: number): string[] => rowMissingAccessNamespaces(entriesOf([acRows()[i]!])[0]!, acAllowedNs());
+  const acHasNsRows = createMemo(() => hasNsScopedEntries(acEntries()));
+  const acRowMissingNs = (i: number): string[] => rowMissingAccessNamespaces(entriesOf([acRows()[i]!], acCanAcceptDraft)[0]!, acAllowedNs());
   const acMissingNs = createMemo(() => {
     const allowed = acAllowedNs();
     if (allowed === undefined) return [];
-    const miss = new Set(missingAccessNamespaces(entriesOf(acRows()), allowed));
+    const miss = new Set(missingAccessNamespaces(acEntries(), allowed));
     for (const it of acImpersonationDeniedItems()) miss.add(it.namespace);
     return [...miss].sort();
   });
@@ -376,7 +462,7 @@ export function createAccessSlice(
     runAccessCheck(true);
   }
 
-  const accessDirty = createMemo(() => clusterEditable() && JSON.stringify(entriesOf(acRows())) !== acInitJson());
+  const accessDirty = createMemo(() => clusterEditable() && JSON.stringify(acEntries()) !== acInitJson());
 
   function ensureAccessHints() {
     ensureAccessCheck();
@@ -385,8 +471,18 @@ export function createAccessSlice(
     listUsers({ background: true }).then((r) => setAcUsers(r.users.map((u) => u.username)), () => {});
     listGroups({ background: true }).then((r) => setAcGroups(r.groups.map((g) => g.name)), () => {});
     const c = ceiling();
-    if (c?.known) setAcSpaces(c.namespaces.map((n) => n.name));
-    else getNamespaces().then(setAcSpaces, () => {});
+    if (c?.known) {
+      setAcSpaces(c.namespaces.map((n) => n.name));
+      setAcSpacesLoaded(true);
+    } else {
+      getNamespaces({ cluster: props.cluster.id, background: true }).then(
+        (list) => {
+          setAcSpaces(list);
+          setAcSpacesLoaded(true);
+        },
+        () => {},
+      );
+    }
   }
 
   function resetAccess(list: readonly AccessEntry[] | undefined) {
@@ -395,6 +491,7 @@ export function createAccessSlice(
     acBefore = next.beforeSet;
     setAcRows(next.initialRows);
     setAcEditing({});
+    setAcBlockedNs(null);
     setAcInitJson(next.json);
   }
 
@@ -402,11 +499,20 @@ export function createAccessSlice(
     shared,
     ceiling,
     acRows,
+    acEntries,
+    acBaseEntries,
     acEditing,
     setAcEditing,
     acUsers,
     acGroups,
     acSpaces,
+    acNsOptions,
+    acNsEmpty,
+    acWantedNs,
+    acNonExistentNs,
+    acShowPickerNote,
+    acPickerSnippet,
+    acDoneEditing,
     acErr,
     setAcErr,
     acRefused,

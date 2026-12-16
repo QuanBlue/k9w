@@ -3,7 +3,7 @@
 
 import type { Accessor, Setter } from "solid-js";
 import { debugNamespaceProblem } from "../../adminSettings";
-import { ADMIN_ROWS_ONLY, ceilingProblem, roleName, tableProblem } from "../../access";
+import { ADMIN_ROWS_ONLY, ceilingProblem, newAccessNamespaceProblem, roleName, tableProblem } from "../../access";
 import type { ClusterAIBody, MetricsStored, PromotedLink } from "../../api";
 import { labelProblem, type ClusterForm, type Look } from "../../clusters";
 import { metricsBody, metricsForm, metricsProblem, metricsViewForm } from "../../metrics";
@@ -17,7 +17,7 @@ import {
 } from "../clusterEdit";
 import type { PrimaryValues } from "../PrimaryDialog";
 import type { AccessSlice, AISlice, DebugSlice, GeneralSlice, MetricsSlice, SizingSlice } from "./slices";
-import { entriesOf, type ClusterEditModalProps } from "./types";
+import type { ClusterEditModalProps } from "./types";
 
 export interface ClusterEditSaveCtx {
   props: ClusterEditModalProps;
@@ -82,13 +82,17 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
         markInvalid("general");
       }
     } else if (id === "access") {
-      const all = entriesOf(ctx.ac.acRows());
+      const all = ctx.ac.acEntries();
       const p = tableProblem(all);
+      const nsErr = !p ? newAccessNamespaceProblem(ctx.ac.acBaseEntries(), all, ctx.ac.acAllowedNs()) : "";
       if (p) {
         ctx.ac.setAcErr(p);
         markInvalid("access");
       } else if (ctx.ac.acRefused()) {
         ctx.ac.setAcErr(ADMIN_ROWS_ONLY);
+        markInvalid("access");
+      } else if (nsErr) {
+        ctx.ac.setAcErr(nsErr);
         markInvalid("access");
       } else if (ctx.ac.shared()) {
         for (const [i, e] of all.entries()) {
@@ -284,7 +288,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       if (!aborted && ctx.sz.sizingDirty()) await saveSizing();
       if (!aborted && ctx.ai.aiDirty()) await saveAI();
     } else if (id === "access") {
-      const all = entriesOf(ctx.ac.acRows());
+      const all = ctx.ac.acEntries();
       const res = await ctx.props.onSaveAccess(all);
       if (res.error) {
         ctx.ac.setAcErr(res.error);

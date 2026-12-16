@@ -300,7 +300,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
   };
   const pick = (i: number) => {
     const o = shown()[i];
-    if (!o) return;
+    if (!o || o.disabled) return;
     close();
     own.onPick(o.value);
   };

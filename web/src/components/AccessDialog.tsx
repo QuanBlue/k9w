@@ -14,9 +14,29 @@
 // reason, and the rows saved before the ceiling dropped are marked "above the kubeconfig's rights" (kept,
 // and capped by the server; nothing is rewritten). The namespaces offered are those the kubeconfig reads.
 
-import { createMemo, createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
 import { getNamespaces, listGroups, listUsers, type AccessEntry, type AdminCluster } from "../api";
-import { accessNamespacesSnippet, ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, ALL_ROLES, allNamespacesRow, ceilingProblem, cleanTable, effective, grantsClusterAdmin, missingAccessNamespaces, nameProblem, nsProblem, ROLE_NOTE, roleName, tableProblem } from "../access";
+import {
+  accessNamespacesSnippet,
+  ADMIN_GROUP,
+  ADMIN_ROWS_ONLY,
+  adminRows,
+  ALL_ROLES,
+  allNamespacesRow,
+  ceilingProblem,
+  cleanTable,
+  effective,
+  grantsClusterAdmin,
+  missingAccessNamespaces,
+  nameProblem,
+  namespacePickerDecision,
+  namespacePickerOptions,
+  newAccessNamespaceProblem,
+  ROLE_NOTE,
+  roleName,
+  tableProblem,
+  typedWantedNamespace,
+} from "../access";
 import { SHARED_AUDIT_NOTE } from "../clusters";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { InfoTip } from "./InfoTip";
@@ -35,10 +55,20 @@ interface Row {
 }
 
 const rowOf = (e: AccessEntry): Row => ({ subject: e.subject, name: e.name, role: e.role as Row["role"], namespaces: [...e.namespaces], none: !!e.none, draft: "" });
-/** The rows as entries: a half-typed namespace counts. */
-const entries = (rows: readonly Row[]): AccessEntry[] =>
+/** The rows as entries: an accepted half-typed namespace counts. */
+const entries = (rows: readonly Row[], acceptDraft?: (draft: string) => boolean): AccessEntry[] =>
   cleanTable(
-    rows.map((r) => ({ subject: r.subject, name: r.name, role: r.role, namespaces: r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces, none: r.none && !r.draft.trim() })),
+    rows.map((r) => {
+      const d = r.draft.trim();
+      const useDraft = d !== "" && (acceptDraft ? acceptDraft(d) : true);
+      return {
+        subject: r.subject,
+        name: r.name,
+        role: r.role,
+        namespaces: useDraft ? [...r.namespaces, d] : r.namespaces,
+        none: r.none && !useDraft,
+      };
+    }),
   );
 const SUBJECTS = ["user", "group"];
 const isAdminRow = (r: Row) => r.subject === "group" && r.name.trim() === ADMIN_GROUP;
@@ -63,33 +93,49 @@ export function AccessDialog(props: {
   const [users, setUsers] = createSignal<string[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
   const [spaces, setSpaces] = createSignal<string[]>([]);
+  const [spacesLoaded, setSpacesLoaded] = createSignal(false);
+  const [blockedNs, setBlockedNs] = createSignal<{ row: number; ns: string; kind: "not_in_helm" | "does_not_exist" } | null>(null);
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const initial = JSON.stringify(entries(rows()));
-  const guard = useDiscardGuard(() => JSON.stringify(entries(rows())) !== initial, () => props.onCancel());
-  let add!: HTMLButtonElement;
-  /** The rows that were there and are read-only for this caller. */
-  const fixed = new WeakSet<Row>(props.restricted ? rows().filter((r) => grantsClusterAdmin(entries([r])[0]!)) : []);
-  const refused = () => !!props.restricted && adminRows(entries(rows())) !== adminRows(props.cluster.access);
   /** Shared identity: the ceiling of the kubeconfig decides which roles can be given. */
   const shared = props.cluster.mode === "shared";
   const ceiling = shared ? props.cluster.ceiling : undefined;
+  const allowedNs = () => (props.cluster.primary && !shared ? props.cluster.accessNamespaces : undefined);
+  const nsEmpty = () => {
+    const a = allowedNs();
+    return a !== undefined && a.length === 0;
+  };
+  const canAcceptDraft = (draft: string) =>
+    namespacePickerDecision(draft, allowedNs(), spaces(), spacesLoaded()).kind === "ok";
+  const currentEntries = () => entries(rows(), canAcceptDraft);
+  const initialEntries = entries(rows());
+  const initial = JSON.stringify(initialEntries);
+  const guard = useDiscardGuard(() => JSON.stringify(currentEntries()) !== initial, () => props.onCancel());
+  let add!: HTMLButtonElement;
+  /** The rows that were there and are read-only for this caller. */
+  const fixed = new WeakSet<Row>(props.restricted ? rows().filter((r) => grantsClusterAdmin(entries([r])[0]!)) : []);
+  const refused = () => !!props.restricted && adminRows(currentEntries()) !== adminRows(props.cluster.access);
   /** The rows as they were, to tell a kept row (which may exceed) from a new or changed one (which may not). */
-  const before = new Set(entries(rows()).map((e) => JSON.stringify(e)));
+  const before = new Set(initialEntries.map((e) => JSON.stringify(e)));
   /** Why row i gives more than the kubeconfig can back, "" when it does not (shared identity only). */
   const over = (i: number): string => {
     if (!shared) return "";
-    const e = entries([rows()[i]!])[0]!;
+    const e = entries([rows()[i]!], canAcceptDraft)[0]!;
     return ceilingProblem(ceiling, e.role, e.namespaces, e.none);
   };
   /** The role options of row i: those above the ceiling greyed out with the reason. */
   const roleOptions = (i: number, list: readonly AccessEntry["role"][]) =>
     list.map((x) => {
       const r = rows()[i]!;
-      const ns = r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces;
+      const d = r.draft.trim();
+      const ns = d && canAcceptDraft(d) ? [...r.namespaces, d] : r.namespaces;
       const why = shared ? ceilingProblem(ceiling, x, x === "cluster-admin" ? [] : ns, x !== "cluster-admin" && r.none && ns.length === 0) : "";
       return { value: x, label: roleName(x), disabled: why !== "", note: why || undefined };
     });
+  const nsOptions = (i: number) => {
+    const r = rows()[i];
+    return r ? namespacePickerOptions(r.namespaces, spaces(), spacesLoaded(), allowedNs()) : [];
+  };
 
   onMount(() => {
     add.focus();
@@ -97,54 +143,132 @@ export function AccessDialog(props: {
     listUsers({ background: true }).then((r) => setUsers(r.users.map((u) => u.username)), () => {});
     listGroups({ background: true }).then((r) => setGroups(r.groups.map((g) => g.name)), () => {});
     // With a shared identity only the namespaces the kubeconfig reads can be given.
-    if (ceiling?.known) setSpaces(ceiling.namespaces.map((n) => n.name));
-    else getNamespaces().then(setSpaces, () => {});
+    if (ceiling?.known) {
+      setSpaces(ceiling.namespaces.map((n) => n.name));
+      setSpacesLoaded(true);
+    } else {
+      getNamespaces({ cluster: props.cluster.id, background: true }).then(
+        (list) => {
+          setSpaces(list);
+          setSpacesLoaded(true);
+        },
+        () => {},
+      );
+    }
   });
 
   const patch = (i: number, p: Partial<Row>) => {
     setErr("");
+    if ("draft" in p) {
+      const b = blockedNs();
+      if (b && b.row === i && (p.draft ?? "").trim() !== b.ns) setBlockedNs(null);
+    }
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...p } : r)));
   };
   const addRow = () => {
+    if (props.restricted && nsEmpty()) return;
     setErr("");
     setRows((rs) => [...rs, { subject: "user", name: "", role: "viewer", namespaces: [], none: true, draft: "" }]);
     queueMicrotask(() => document.querySelectorAll<HTMLInputElement>(".ac-name").forEach((el, k, all) => k === all.length - 1 && el.focus()));
   };
-  const remove = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
+  const remove = (i: number) => {
+    setBlockedNs(null);
+    setRows((rs) => rs.filter((_, j) => j !== i));
+  };
   /** Moves the typed namespace into the chips. */
   const commit = (i: number) => {
     const r = rows()[i];
     const v = r?.draft.trim() ?? "";
     if (!r || v === "") return;
-    const p = nsProblem(v);
-    if (p) return setErr(`namespace "${v}": ${p}`);
-    patch(i, { namespaces: r.namespaces.includes(v) ? r.namespaces : [...r.namespaces, v], none: false, draft: "" });
+    const decision = namespacePickerDecision(v, allowedNs(), spaces(), spacesLoaded());
+    if (decision.kind === "invalid") {
+      setBlockedNs(null);
+      return setErr(decision.message);
+    }
+    if (decision.kind === "not_in_helm") {
+      setErr("");
+      setBlockedNs({ row: i, ns: decision.namespace, kind: "not_in_helm" });
+      return;
+    }
+    if (decision.kind === "does_not_exist") {
+      setErr("");
+      setBlockedNs({ row: i, ns: decision.namespace, kind: "does_not_exist" });
+      return;
+    }
+    if (decision.kind === "ok") {
+      setBlockedNs(null);
+      patch(i, {
+        namespaces: r.namespaces.includes(decision.namespace) ? r.namespaces : [...r.namespaces, decision.namespace],
+        none: false,
+        draft: "",
+      });
+    }
   };
   /** The only k9w:super-admin row cannot go: without it the server gives k9w:super-admin admin on all namespaces. */
   const lastAdmin = (i: number) => isAdminRow(rows()[i]!) && rows().filter(isAdminRow).length === 1;
   /** The rows on every namespace, kube-system included (the default k9w:super-admin row aside). */
-  const wide = () => entries(rows()).filter((e) => e.name !== "" && allNamespacesRow(e));
-  const allowedNs = () => (props.cluster.primary && !shared ? props.cluster.accessNamespaces : undefined);
-  const missingNs = createMemo(() => missingAccessNamespaces(entries(rows()), allowedNs()));
+  const wide = () => currentEntries().filter((e) => e.name !== "" && allNamespacesRow(e));
+  const missingNs = createMemo(() => missingAccessNamespaces(currentEntries(), allowedNs()));
   const missingSnippet = createMemo(() => (missingNs().length > 0 ? accessNamespacesSnippet(allowedNs() ?? [], missingNs()) : ""));
   const isMissingNs = (ns: string) => {
     const allowed = allowedNs();
     return allowed !== undefined && !allowed.includes(ns);
   };
+  const wantedNs = createMemo(() => {
+    const allowed = allowedNs();
+    if (allowed === undefined) return "";
+    for (const r of rows()) {
+      const w = typedWantedNamespace(r.draft, allowed, r.namespaces);
+      if (w) return w;
+    }
+    const b = blockedNs();
+    return b?.kind === "not_in_helm" ? b.ns : "";
+  });
+  const nonExistentNs = createMemo(() => {
+    const allowed = allowedNs();
+    if (allowed === undefined || !spacesLoaded()) return "";
+    const allowSet = new Set(allowed.map((n) => n.trim()).filter(Boolean));
+    for (const r of rows()) {
+      const d = r.draft.trim();
+      if (d && allowSet.has(d) && !spaces().includes(d)) return d;
+    }
+    const b = blockedNs();
+    return b?.kind === "does_not_exist" ? b.ns : "";
+  });
+  const showPickerNote = createMemo(() => allowedNs() !== undefined && (nsEmpty() || wantedNs() !== ""));
+  const pickerSnippet = createMemo(() => {
+    const allowed = allowedNs();
+    if (allowed === undefined) return "";
+    const w = wantedNs();
+    return accessNamespacesSnippet(allowed, w ? [w] : []);
+  });
   const [copiedNs, setCopiedNs] = createSignal(false);
+  const [copiedPicker, setCopiedPicker] = createSignal(false);
+  createEffect(() => {
+    pickerSnippet();
+    setCopiedPicker(false);
+  });
   function copyMissingSnippet() {
     const text = missingSnippet();
     if (!text) return;
     const p = typeof navigator !== "undefined" ? navigator.clipboard?.writeText(text) : undefined;
     if (p) void p.then(() => setCopiedNs(true), () => {});
   }
+  function copyPickerSnippet() {
+    const text = pickerSnippet();
+    if (!text) return;
+    const p = typeof navigator !== "undefined" ? navigator.clipboard?.writeText(text) : undefined;
+    if (p) void p.then(() => setCopiedPicker(true), () => {});
+  }
 
   async function save() {
     if (busy()) return;
-    const all = entries(rows());
+    const all = currentEntries();
     const p = tableProblem(all);
     if (p) return setErr(p);
     if (refused()) return setErr(ADMIN_ROWS_ONLY);
+    const nsErr = newAccessNamespaceProblem(initialEntries, all, allowedNs());
+    if (nsErr) return setErr(nsErr);
     // A new or changed row above the kubeconfig's rights is refused by the server: say so first.
     for (const [i, e] of all.entries()) {
       if (!shared || before.has(JSON.stringify(e))) continue;
@@ -233,7 +357,9 @@ export function AccessDialog(props: {
                             props.restricted
                               ? "No namespace yet: type the namespaces (a k9w cluster admin gives no row on all namespaces)."
                               : r().none
-                                ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
+                                ? nsEmpty()
+                                  ? "No namespace yet: the row gives nothing. Click for all namespaces (no namespaces are listed in Helm rbac.accessNamespaces)."
+                                  : "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
                                 : "All namespaces, kube-system included. Click for none."
                           }
                           disabled={!!props.restricted && r().none}
@@ -261,8 +387,18 @@ export function AccessDialog(props: {
                       <Combobox
                         class="ac-nsin"
                         aria-label={`row ${i + 1} add namespace`}
-                        options={spaces().filter((n) => !r().namespaces.includes(n))}
-                        placeholder={r().namespaces.length === 0 ? (r().none ? "type to assign" : "type to limit") : "add"}
+                        options={nsOptions(i)}
+                        disabled={nsEmpty()}
+                        title={nsEmpty() ? "Only namespaces in the Helm value rbac.accessNamespaces can be granted here." : undefined}
+                        placeholder={
+                          nsEmpty()
+                            ? "none in Helm"
+                            : r().namespaces.length === 0
+                              ? r().none
+                                ? "type to assign"
+                                : "type to limit"
+                              : "add"
+                        }
                         value={r().draft}
                         onPick={(v) => {
                           patch(i, { draft: v });
@@ -297,6 +433,49 @@ export function AccessDialog(props: {
               )}
             </Index>
           </div>
+          <Show when={nonExistentNs() !== ""}>
+            <div class="cl-hint" role="status" data-ac-ns-nonexistent="">
+              Namespace <code>{nonExistentNs()}</code> is in <code>rbac.accessNamespaces</code>, but does not exist in this cluster.
+            </div>
+          </Show>
+          <Show when={showPickerNote()}>
+            <div class="cl-warn ac-ns-warn" role="note" aria-label="Helm rbac.accessNamespaces limit" data-ac-ns-picker-note="">
+              <Show when={wantedNs() !== ""}>
+                <div class="ac-ns-warn-head" data-ac-ns-blocked="">
+                  <span>
+                    Namespace <strong>{wantedNs()}</strong> is not in Helm <code>rbac.accessNamespaces</code> and cannot be added here.
+                  </span>
+                </div>
+              </Show>
+              <div class="ac-ns-warn-head">
+                <span>
+                  Only namespaces in the Helm value <code>rbac.accessNamespaces</code> can be granted here. To grant more, add them in Helm and run <code>helm upgrade</code>:
+                </span>
+                <InfoTip
+                  id="ac-dlg-picker-ns-help"
+                  label="About rbac.accessNamespaces"
+                  text="rbac.accessNamespaces only adds impersonation of namespace-scoped groups (k9w:ns:<ns>:<role>). All-namespaces rows, k9w:super-admin, and k9w:cluster-admin stay available regardless of this list."
+                />
+              </div>
+              <div class="ac-snippet-wrap">
+                <pre class="ac-snippet" data-ac-picker-snippet="">
+                  <code>{pickerSnippet()}</code>
+                </pre>
+                <button
+                  type="button"
+                  class="btn ac-copy"
+                  data-ac-picker-copy=""
+                  title="Copy Helm values snippet"
+                  onClick={copyPickerSnippet}
+                >
+                  &lt;{copiedPicker() ? "Copied" : "Copy"}&gt;
+                </button>
+              </div>
+              <div>
+                Set <code>rbac.accessBindings: true</code> to let the chart create the RoleBindings.
+              </div>
+            </div>
+          </Show>
           <Show when={rows().map((_, i) => over(i)).some((x) => x !== "")}>
             <div class="cl-warn" role="note" aria-label="Rows above the kubeconfig's rights">
               Exceeds the kubeconfig's rights (kept; k9w caps what these rows give to what the kubeconfig can back):
@@ -367,7 +546,14 @@ export function AccessDialog(props: {
             <button type="submit" class="btn btn-save" disabled={busy() || refused()} title={refused() ? ADMIN_ROWS_ONLY : undefined}>
               &lt;{busy() ? "Saving…" : "Save"}&gt;
             </button>
-            <button ref={add} type="button" class="btn" onClick={addRow}>
+            <button
+              ref={add}
+              type="button"
+              class="btn"
+              disabled={!!props.restricted && nsEmpty()}
+              title={props.restricted && nsEmpty() ? "Only namespaces in the Helm value rbac.accessNamespaces can be granted here." : undefined}
+              onClick={addRow}
+            >
               &lt;Add entry&gt;
             </button>
             <button type="button" class="btn btn-dim" onClick={() => guard.request()}>

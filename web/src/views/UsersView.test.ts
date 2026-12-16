@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   signInStatus: vi.fn(),
   listTelegramPairings: vi.fn(),
   adminUnpairTelegram: vi.fn(),
+  adminUnpairMattermost: vi.fn(),
   createUser: vi.fn(),
   patchUser: vi.fn(),
   deleteUser: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock("../api", async (orig) => ({
   signInStatus: (...a: unknown[]) => h.signInStatus(...a),
   listTelegramPairings: (...a: unknown[]) => h.listTelegramPairings(...a),
   adminUnpairTelegram: (...a: unknown[]) => h.adminUnpairTelegram(...a),
+  adminUnpairMattermost: (...a: unknown[]) => h.adminUnpairMattermost(...a),
   createUser: (...a: unknown[]) => h.createUser(...a),
   patchUser: (...a: unknown[]) => h.patchUser(...a),
   deleteUser: (...a: unknown[]) => h.deleteUser(...a),
@@ -558,7 +560,7 @@ describe("UsersView", () => {
         expect(textOf(t.root)).toContain("k9w:viewer, team:dev");
         expect(textOf(t.root)).toContain("enrolled, recovery codes 5");
         const labels = h.editModalProps.items.map((i: any) => i.label);
-        expect(labels).toEqual(["edit groups", "reset password", "reset 2FA", "end sessions", "clear sign-in waits", "unpair Telegram", "disable", "remove from k9w:viewer", "delete"]);
+        expect(labels).toEqual(["edit groups", "reset password", "reset 2FA", "end sessions", "clear sign-in waits", "unpair Telegram", "unpair Mattermost", "disable", "remove from k9w:viewer", "delete"]);
         // Unpair item is hidden when not paired, and calling its handler when not paired is a safe no-op.
         const unpairItem = h.editModalProps.items.find((i: any) => i.label === "unpair Telegram");
         expect(unpairItem.hidden).toBe(true);
@@ -1058,6 +1060,51 @@ describe("UsersView in a cluster: members are changed on the users", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(h.adminUnpairTelegram).toHaveBeenCalledWith("alice");
     expect(t.flash).toHaveBeenLastCalledWith("alice: Telegram unpaired");
+    d();
+    t.dispose();
+  });
+
+  it("shows Mattermost-only pairing under Chat apps without ID undefined, unpairs Mattermost separately, and notes TOTP on Reset 2FA", async () => {
+    h.adminUnpairMattermost.mockReset().mockResolvedValue(undefined);
+    h.listUsers.mockResolvedValue({ users: [uSelf, uAlice, uBob], groups: [] });
+    h.listGroups.mockRejectedValue(new Error("no groups"));
+    h.listTelegramPairings.mockResolvedValueOnce({
+      pairings: {
+        alice: { username: "alice", mmUserId: "mm-u-1", mmUsername: "alice_mm", mmPairedAt: "2030-01-01T00:00:00Z" },
+      },
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+
+    const raRoot = createNode("ra");
+    const d = render(() => h.frameProps.rowActions("alice"), raRoot);
+    h.rowActionsProps.items[0].onClick();
+    const txt = textOf(t.root);
+    expect(h.editModalProps.head.map((x: any) => x[0])).toContain("Chat apps");
+    expect(txt).toContain("Mattermost: @alice_mm (ID mm-u-1)");
+    expect(txt).not.toContain("undefined");
+
+    const tgBtn = h.editModalProps.items.find((i: any) => i.label === "unpair Telegram");
+    const mmBtn = h.editModalProps.items.find((i: any) => i.label === "unpair Mattermost");
+    expect(tgBtn.hidden).toBe(true);
+    expect(tgBtn.key).toBe("c");
+    expect(mmBtn.hidden).toBe(false);
+    expect(mmBtn.key).toBe("m");
+
+    // Reset 2FA mentions chat pairing TOTP requirement when user is paired.
+    const reset2faBtn = h.editModalProps.items.find((i: any) => i.label === "reset 2FA");
+    reset2faBtn.onClick();
+    expect(textOf(h.confirmDlgProps.message)).toContain("private Secret viewing needs a new TOTP authenticator");
+    h.confirmDlgProps.onCancel();
+
+    // Reopen and unpair Mattermost only.
+    h.rowActionsProps.items[0].onClick();
+    h.editModalProps.items.find((i: any) => i.label === "unpair Mattermost").onClick();
+    expect(h.confirmDlgProps.title).toBe("Unpair Mattermost");
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.adminUnpairMattermost).toHaveBeenCalledWith("alice");
+    expect(t.flash).toHaveBeenLastCalledWith("alice: Mattermost unpaired");
     d();
     t.dispose();
   });

@@ -8,9 +8,10 @@ import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onC
 import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
 import { InfoTip, suppressFocusTip } from "../../components/InfoTip";
-import { SaveBar } from "../../components/SaveBar";
+import { SaveBar, type SaveBarChangedItem } from "../../components/SaveBar";
 import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
+import { settingSourceBadge, SourceBadge } from "../../components/SourceBadge";
 import { isSuperAdmin } from "../../api";
 import type { Binding } from "../../keys";
 import { adminRoute } from "../../admin";
@@ -104,6 +105,15 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   const [tried, setTried] = createSignal(false);
   const [groupPick, setGroupPick] = createSignal("");
   const [leave, setLeave] = createSignal<Leave | null>(null);
+  const [typedKeyMap, setTypedKeyMap] = createSignal<Record<number, boolean>>({});
+  const setProviderTyped = (idx: number, on: boolean) =>
+    setTypedKeyMap((prev) => {
+      if (!!prev[idx] === on) return prev;
+      const next = { ...prev };
+      if (on) next[idx] = true;
+      else delete next[idx];
+      return next;
+    });
   /** The model listing of each provider row, for the keys L (load the list) and A (add all). */
   const lists = new Map<number, { list: ModelList; addAll: () => void }>();
   /** The "check & add" of each provider's add row, for opening it (m) and Enter in one of its fields. */
@@ -124,6 +134,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   const v = () => st.view();
   const ro = () => st.readOnly();
   const isSuper = () => !!env.me && isSuperAdmin(env.me);
+  const inCluster = () => !!env.me.inCluster || !!sst.state()?.live;
   const featureSetting = createMemo(() => sst.state()?.settings.find((s) => s.key === "feature-ai"));
   const settingsUnavailable = () => {
     const err = sst.loadError();
@@ -154,18 +165,13 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
     const e = sst.edits()[s.key];
     return normalize("bool", e === undefined || e === null ? s.value : e) === "true";
   };
-  const switchSourceLabel = () => {
-    if (settingsManaged()) return "deployment";
+  const switchBadge = () => {
+    if (settingsManaged()) {
+      const s = featureSetting();
+      return settingSourceBadge(s?.source ?? (v()?.enabled ? "flag" : "default"), { readOnly: true, inCluster: inCluster() });
+    }
     const s = featureSetting();
-    if (s) return s.source;
-    return v()?.enabled ? "flag" : "default";
-  };
-  const switchSourceCls = () => {
-    if (settingsManaged()) return "set-src-flag";
-    const src = featureSetting()?.source ?? (v()?.enabled ? "flag" : "default");
-    if (src === "web") return "set-src-web";
-    if (src === "flag" || src === "env" || src === "helm") return "set-src-flag";
-    return "";
+    return settingSourceBadge(s?.source ?? (v()?.enabled ? "flag" : "default"), { readOnly: false, inCluster: inCluster() });
   };
   const switchReadOnlyReason = (): string => {
     if (!isSuper()) return "Only members of k9w:super-admin can change this.";
@@ -190,14 +196,73 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
     return !!s && canEditSwitch() && s.source === "web" && !switchReset();
   };
 
-  const rows = createMemo(() => cursorRows(st.form(), switchVal()));
+  const rows = createMemo(() => cursorRows(st.form(), switchVal() && !!v()?.enabled));
   const current = (): Cursor => rows()[Math.min(sel(), rows().length - 1)]!;
   const isSel = (id: string) => current()?.id === id;
   const status = createMemo(() => (v() ? statusLine(v()!) : null));
   const groups = () => v()?.groups ?? [];
-  const changeLabels = () => [...(switchDirty() ? ["feature-ai"] : []), ...st.changes()];
+  const typedKeyEntries = createMemo(() =>
+    Object.entries(typedKeyMap())
+      .filter(([, on]) => on)
+      .map(([k]) => {
+        const idx = Number(k);
+        const id = st.form().providers[idx]?.id.trim();
+        return { idx, label: id ? `shared key (${id})` : `shared key (#${idx + 1})` };
+      }),
+  );
+  const changeLabels = () => [
+    ...(switchDirty() ? ["feature-ai"] : []),
+    ...st.changes(),
+    ...typedKeyEntries().map((x) => x.label),
+  ];
   const nChanges = () => changeLabels().length;
-  const hasDirty = () => switchDirty() || st.dirty();
+  const hasDirty = () => switchDirty() || st.dirty() || typedKeyEntries().length > 0;
+
+  function jumpToChange(label: string) {
+    if (label === "feature-ai") {
+      moveTo("aia-row-enabled");
+      document.getElementById("aia-row-enabled")?.scrollIntoView?.({ block: "center" });
+      return;
+    }
+    const provMatch = /^(?:add|change) provider (.+)$/.exec(label);
+    if (provMatch) {
+      const targetId = provMatch[1];
+      const idx = st.form().providers.findIndex((p) => (p.id.trim() || "(new)") === targetId);
+      if (idx >= 0) {
+        moveTo(`aia-row-p${idx}`);
+        document.getElementById(`aia-row-p${idx}`)?.scrollIntoView?.({ block: "center" });
+        return;
+      }
+    }
+    const keyEntry = typedKeyEntries().find((x) => x.label === label);
+    if (keyEntry) {
+      const el = document.getElementById(`aia-key-p${keyEntry.idx}`);
+      el?.scrollIntoView?.({ block: "center" });
+      el?.focus?.();
+      return;
+    }
+    const sectionMap: [RegExp, string][] = [
+      [/provider/, '[aria-label="Providers"]'],
+      [/allowed groups/, '[aria-label="Access"]'],
+      [/limits/, '[aria-label="Limits"]'],
+      [/guardrails/, '[aria-label="Guardrails"]'],
+      [/Prometheus|metrics/, '[aria-label="Metrics"]'],
+    ];
+    for (const [re, selCss] of sectionMap) {
+      if (re.test(label)) {
+        list?.querySelector(selCss)?.scrollIntoView?.({ block: "center" });
+        return;
+      }
+    }
+  }
+
+  const changedItems = createMemo((): SaveBarChangedItem[] =>
+    changeLabels().map((label, idx) => ({
+      id: `${idx}:${label}`,
+      label,
+      onJump: () => jumpToChange(label),
+    })),
+  );
   const probs = () => st.problems();
   const bad = (path: string) => {
     const m = problemAt(probs(), path);
@@ -308,10 +373,9 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
   }
   function discardAll() {
     if (switchDirty()) sst.unedit("feature-ai");
-    if (st.dirty()) {
-      st.discard();
-      for (const kc of keyControls.values()) kc.cancel();
-    }
+    if (st.dirty()) st.discard();
+    for (const kc of keyControls.values()) kc.cancel();
+    setTypedKeyMap({});
   }
 
   async function doSave(after?: () => void): Promise<boolean> {
@@ -568,7 +632,14 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
     } else if (a.kind === "reset") {
       if (await st.reset()) {
         for (const kc of keyControls.values()) kc.cancel();
-        env.flash("back to the file configuration");
+        setTypedKeyMap({});
+        env.flash(
+          v()?.file
+            ? inCluster()
+              ? "Reverted to Helm values"
+              : "Reverted to file configuration"
+            : "Cleared console AI configuration",
+        );
       }
     } else if (await st.deleteKey(a.id)) {
       for (const kc of keyControls.values()) kc.cancel();
@@ -704,10 +775,23 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
 
   const confirmBody = (a: Ask): JSX.Element => {
     if (a.kind === "reset") {
+      const cur = v()!;
+      const provCount = cur.config.providers.length;
+      const sharedKeys = Object.values(cur.keys).filter((k) => k === "web").length;
+      const personalKeys = Object.values(cur.userKeys).reduce((sum, n) => sum + n, 0);
+      const target = cur.file ? (inCluster() ? "Helm values (ai.config)" : resetTarget(cur)) : "an empty configuration";
       return (
-        <p>
-          The configuration saved on this page is dropped and k9w goes back to {resetTarget(v()!)}. Shared and personal keys of providers that still exist there are kept; the others are deleted.
-        </p>
+        <>
+          <p>
+            The console configuration saved here ({provCount} {provCount === 1 ? "provider" : "providers"}, {sharedKeys} console shared{" "}
+            {sharedKeys === 1 ? "key" : "keys"}, {personalKeys} personal user {personalKeys === 1 ? "key" : "keys"}) is removed and k9w reverts to{" "}
+            <b>{target}</b>.
+          </p>
+          <p>
+            Shared and personal keys for providers that still match {target} are kept; keys for other providers are permanently deleted.
+          </p>
+          <p class="confirm-warn">This takes effect immediately (does not wait for Save).</p>
+        </>
       );
     }
     if (a.kind === "key") {
@@ -796,9 +880,16 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                       }
                       data={{ "data-ai-summary": "" }}
                     />
-                    <span class={`set-src ${switchSourceCls()}`} data-switch-source>
-                      {switchSourceLabel()}
-                    </span>
+                    <SourceBadge
+                      state={switchBadge().state}
+                      inCluster={inCluster()}
+                      localKind={switchBadge().localKind}
+                      helmKey="ai.enabled"
+                      secretName={inCluster() ? "k9w-settings" : undefined}
+                      baselineValue={featureSetting()?.source === "web" ? (defaultEnabled() ? "on" : "off") : undefined}
+                      tip={settingsManaged() ? switchReadOnlyReason() : undefined}
+                      data={{ "data-switch-source": "" }}
+                    />
                     <Show when={switchDirty()}>
                       <span class="set-edited">● edited</span>
                     </Show>
@@ -810,9 +901,11 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         fallback={<span>{switchReadOnlyReason()}</span>}
                       >
                         <>
-                          default {defaultEnabled() ? "on" : "off"}
+                          {inCluster() ? "Helm" : "default"} {defaultEnabled() ? "on" : "off"}
                           <Show when={switchReset()}>
-                            <span class="set-was"> · falls back to the flag, environment or default</span>
+                            <span class="set-was">
+                              {inCluster() ? " · will revert to Helm on Save" : " · falls back to the flag, environment or default"}
+                            </span>
                           </Show>
                           <Show when={switchDirty() && !switchReset()}>
                             <span class="set-was"> · was {savedEnabled() ? "on" : "off"}</span>
@@ -853,57 +946,101 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                 </span>
                 <Show when={canEditSwitch()}>
                   <span class="set-act">
-                    <button
-                      type="button"
-                      class="tool set-ico"
-                      tabindex="-1"
-                      disabled={!canResetSwitchToDefault()}
-                      title={`Reset to default (${defaultEnabled() ? "on" : "off"})`}
-                      aria-label="Reset AI assistant switch to default"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        moveTo("aia-row-enabled");
-                        resetSwitchToDefault();
-                      }}
+                    <Show
+                      when={inCluster()}
+                      fallback={
+                        <>
+                          <button
+                            type="button"
+                            class="tool set-ico"
+                            tabindex="-1"
+                            disabled={!canResetSwitchToDefault()}
+                            title={`Reset to default (${defaultEnabled() ? "on" : "off"})`}
+                            aria-label="Reset AI assistant switch to default"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              moveTo("aia-row-enabled");
+                              resetSwitchToDefault();
+                            }}
+                          >
+                            ↺
+                          </button>
+                          <button
+                            type="button"
+                            class="tool set-ico"
+                            tabindex="-1"
+                            disabled={!switchDirty()}
+                            title="Undo AI assistant switch change"
+                            aria-label="Undo AI assistant switch change"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              moveTo("aia-row-enabled");
+                              undoSwitch();
+                            }}
+                          >
+                            ↶
+                          </button>
+                          <button
+                            type="button"
+                            class="tool set-ico"
+                            tabindex="-1"
+                            disabled={!canRemoveWebSwitch()}
+                            title="Remove the web value: back to the flag, environment or default"
+                            aria-label="Remove the web value of feature-ai"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              moveTo("aia-row-enabled");
+                              removeWebSwitch();
+                            }}
+                          >
+                            ×
+                          </button>
+                        </>
+                      }
                     >
-                      ↺
-                    </button>
-                    <button
-                      type="button"
-                      class="tool set-ico"
-                      tabindex="-1"
-                      disabled={!switchDirty()}
-                      title="Undo AI assistant switch change"
-                      aria-label="Undo AI assistant switch change"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        moveTo("aia-row-enabled");
-                        undoSwitch();
-                      }}
-                    >
-                      ↶
-                    </button>
-                    <button
-                      type="button"
-                      class="tool set-ico"
-                      tabindex="-1"
-                      disabled={!canRemoveWebSwitch()}
-                      title="Remove the web value: back to the flag, environment or default"
-                      aria-label="Remove the web value of feature-ai"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        moveTo("aia-row-enabled");
-                        removeWebSwitch();
-                      }}
-                    >
-                      ×
-                    </button>
+                      <button
+                        type="button"
+                        class="tool set-ico"
+                        tabindex="-1"
+                        disabled={!canRemoveWebSwitch()}
+                        title={`Revert to Helm (${defaultEnabled() ? "on" : "off"}) — removes console override`}
+                        aria-label="Revert feature-ai to Helm"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          moveTo("aia-row-enabled");
+                          removeWebSwitch();
+                        }}
+                      >
+                        ↺
+                      </button>
+                      <button
+                        type="button"
+                        class="tool set-ico"
+                        tabindex="-1"
+                        disabled={!switchDirty()}
+                        title="Undo AI assistant switch change"
+                        aria-label="Undo AI assistant switch change"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          moveTo("aia-row-enabled");
+                          undoSwitch();
+                        }}
+                      >
+                        ↶
+                      </button>
+                    </Show>
                   </span>
                 </Show>
               </div>
             </section>
 
-            <Show when={switchVal()}>
+            <Show when={switchVal() && v() && !v()!.enabled}>
+              <div class="cl-hint" role="status" data-ai-save-to-enable="">
+                Save this change (s) to enable the assistant and edit providers below.
+              </div>
+            </Show>
+
+            <Show when={switchVal() && v()!.enabled}>
               <section class="set-group aia-status" aria-label="Status">
             <h3 class="set-group-title">Status</h3>
             <div class="aia-line">
@@ -913,14 +1050,42 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
               <span class="aia-status-text">{status()!.text}</span>
             </div>
             <div class="aia-line">
-              Configuration from <b class={`aia-source aia-source-${status()!.source}`}>{status()!.source}</b>: {status()!.sourceText}.
+              Configuration source:{" "}
+              <SourceBadge
+                state={v()!.source === "web" ? (v()!.file ? "override" : "console") : v()!.source === "file" ? "helm" : "default"}
+                inCluster={inCluster()}
+                localKind="file"
+                helmKey="ai.config"
+                secretName={inCluster() ? "k9w-ai" : undefined}
+              />{" "}
+              <span class="aia-source-text">{status()!.sourceText}.</span>
             </div>
-            <Show when={v()!.source === "web" && v()!.file}>
+            <Show when={v()!.source === "web"}>
               <div class="cl-warn" role="note" data-ai-overrides>
-                ai.config of the Helm values is not in use: what was saved on this page replaces all of it, so a helm upgrade changes nothing here.{" "}
-                <button type="button" class="btn aia-to-helm" disabled={ro() || !status()!.canReset} title="Reset to the Helm values (r)" onClick={() => setAsk({ kind: "reset" })}>
-                  &lt;Reset to Helm values&gt;
-                </button>
+                <Show
+                  when={v()!.file}
+                  fallback={
+                    <>
+                      AI configuration is stored in the console{inCluster() ? " (Secret k9w-ai)" : ""}.{" "}
+                      <button type="button" class="btn aia-to-helm" disabled={ro() || !status()!.canReset} title="Clear console AI configuration (r)" onClick={() => setAsk({ kind: "reset" })}>
+                        &lt;Clear console config&gt;
+                      </button>
+                    </>
+                  }
+                >
+                  {inCluster()
+                    ? "ai.config in Helm values is not in use: what was saved here overrides all of it, so future helm upgrades will not change AI config until reset."
+                    : "The config file is not in use: what was saved here overrides all of it until reset."}{" "}
+                  <button
+                    type="button"
+                    class="btn aia-to-helm"
+                    disabled={ro() || !status()!.canReset}
+                    title={inCluster() ? "Reset to Helm values (r)" : "Reset to file config (r)"}
+                    onClick={() => setAsk({ kind: "reset" })}
+                  >
+                    {inCluster() ? "<Reset to Helm>" : "<Reset to file>"}
+                  </button>
+                </Show>
               </div>
             </Show>
           </section>
@@ -980,6 +1145,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                   const el = keyEl();
                   if (el) el.value = "";
                   setTyped(false);
+                  setProviderTyped(i, false);
                   setKeyTest(null);
                   setEditingKey(false);
                   if (refocus) focusList();
@@ -1035,6 +1201,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                   keyTestSeq++;
                   setKeyTest(null);
                   setTyped(false);
+                  setProviderTyped(i, false);
                   if (ok) {
                     setEditingKey(false);
                     focusList();
@@ -1050,10 +1217,14 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                     keyTestSeq++;
                     setKeyTest(null);
                     setTyped(false);
+                    setProviderTyped(i, false);
                     setEditingKey(false);
                   },
                 });
-                onCleanup(() => keyControls.delete(i));
+                onCleanup(() => {
+                  keyControls.delete(i);
+                  setProviderTyped(i, false);
+                });
 
                 // The add row: collapsed when models already exist, opened on demand or automatically when empty.
                 const [addingModelOpen, setAddingModelOpen] = createSignal(false);
@@ -1287,7 +1458,9 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                               onInput={(e) => {
                                 keyTestSeq++;
                                 setKeyTest(null);
-                                setTyped(e.currentTarget.value.trim() !== "");
+                                const hasVal = e.currentTarget.value.trim() !== "";
+                                setTyped(hasVal);
+                                setProviderTyped(i, hasVal);
                                 if (!hasConfiguredKey()) setTick((n) => n + 1);
                               }}
                             />
@@ -1327,12 +1500,14 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                         <span class="aia-key-masked" aria-label={`Shared API key of ${p().id || "the provider"} is configured`} title="Shared key is configured (never shown)">
                           ••••••••••••
                         </span>
-                        <span
+                        <SourceBadge
+                          state={keyOf(p().id) === "file" ? "helm" : "override"}
+                          inCluster={inCluster()}
+                          localKind="file"
+                          helmKey="ai.existingSecret"
+                          secretName={inCluster() ? "k9w-ai" : undefined}
                           class={`aia-key-status aia-keystate-${keyOf(p().id)}`}
-                          title={keyOf(p().id) === "file" ? "From the config file; saving a key here takes its place" : "Saved in k9w"}
-                        >
-                          {keyOf(p().id) === "web" ? "saved" : "from file"}
-                        </span>
+                        />
                         <button type="button" class="btn aia-key-edit" disabled={ro() || st.keyBusy() !== null} title="Edit the shared key (w)" onClick={startEditKey}>
                           &lt;Edit&gt;
                         </button>
@@ -1844,13 +2019,15 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
             </Show>
           </div>
         </Show>
-        <Show when={switchVal() && v() && !v()!.enabled}>
-          <Banner level="info">
-            Save to turn on the AI assistant{sst.state()?.live ? "" : " (k9w restarts)"}; providers, keys, and limits can be edited once it is on.
-          </Banner>
-        </Show>
         <Show when={switchVal() && v() && v()!.enabled && !v()!.writable}>
           <Banner level="warn">This page is read-only: changes cannot be saved. {v()!.storeProblem}</Banner>
+        </Show>
+        <Show when={v()?.source === "file" && (st.dirty() || typedKeyEntries().length > 0)}>
+          <Banner level="warn">
+            {inCluster()
+              ? "Saving creates a console override in Secret k9w-ai. Future helm upgrades to ai.config will not apply to this section until you Reset to Helm."
+              : "Saving creates a console override. Future changes to the config file will not apply to this section until you Reset to file."}
+          </Banner>
         </Show>
         <Show when={st.error() || sst.error()}>
           <div class="auth-err set-error aia-error" role="alert">
@@ -1867,7 +2044,8 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
           statusClass="aia-save-state"
           state={st.busy() || sst.busy() ? "saving" : st.error() || sst.error() ? "error" : hasDirty() ? "dirty" : saved() ? "saved" : "clean"}
           statusTitle={changeLabels().join("\n")}
-          canSave={!st.busy() && !sst.busy() && ((switchDirty() && canEditSwitch()) || (st.dirty() && !ro()))}
+          changedItems={changedItems()}
+          canSave={!st.busy() && !sst.busy() && ((switchDirty() && canEditSwitch()) || ((st.dirty() || typedKeyEntries().length > 0) && !ro()))}
           canDiscard={hasDirty() && !st.busy() && !sst.busy()}
           saveClass="aia-save"
           discardClass="aia-discard"
@@ -1902,8 +2080,18 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
         <Show when={ask()} keyed>
           {(a) => (
             <ConfirmDialog
-              title={a.kind === "reset" ? "Reset to the file" : a.kind === "key" ? "Delete the shared key" : "Delete the provider"}
-              confirmLabel={a.kind === "reset" ? "Reset" : "Delete"}
+              title={
+                a.kind === "reset"
+                  ? v()?.file
+                    ? inCluster()
+                      ? "Reset to Helm values"
+                      : "Reset to file config"
+                    : "Clear console AI configuration"
+                  : a.kind === "key"
+                    ? "Delete the shared key"
+                    : "Delete the provider"
+              }
+              confirmLabel={a.kind === "reset" ? (v()?.file ? "Reset" : "Clear") : "Delete"}
               danger
               message={confirmBody(a)}
               onConfirm={() => void confirmAsk()}

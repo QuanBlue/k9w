@@ -10,6 +10,7 @@ import {
   CLUSTER_ADMIN_ONLY,
   type PromotedLink,
   type TelegramPairing,
+  adminUnpairMattermost,
   adminUnpairTelegram,
   createGroup,
   createUser,
@@ -571,18 +572,23 @@ export function UsersView(): JSX.Element {
         });
       case "userReset2fa":
         if (!(u = target("reset 2FA"))) return;
-        return confirm({
-          title: "Reset two-factor",
-          label: "Reset 2FA",
-          danger: true,
-          message: (
-            <p>
-              Remove the authenticator, the passkeys and the recovery codes of <b>{u.username}</b>? Their sessions end; at the next sign-in they set up a
-              second factor again. Do this when they lost their phone or security key.
-            </p>
-          ),
-          run: () => change("reset 2FA", () => userOp(u!.username, "reset-2fa"), `${u!.username}: two-factor removed, they set it up again at the next sign-in`),
-        });
+        {
+          const paired = pairings()[u.username];
+          const hasChat = Boolean(paired && ((paired.tgUserId ?? 0) > 0 || paired.mmUserId));
+          return confirm({
+            title: "Reset two-factor",
+            label: "Reset 2FA",
+            danger: true,
+            message: (
+              <p>
+                Remove the authenticator, the passkeys and the recovery codes of <b>{u.username}</b>? Their sessions end; at the next sign-in they set up a
+                second factor again. Do this when they lost their phone or security key.
+                {hasChat ? " Their chat pairing stays linked, but private Secret viewing needs a new TOTP authenticator (passkeys cannot be used in chat)." : ""}
+              </p>
+            ),
+            run: () => change("reset 2FA", () => userOp(u!.username, "reset-2fa"), `${u!.username}: two-factor removed, they set it up again at the next sign-in`),
+          });
+        }
       case "userRevoke":
         if (!(u = target("end sessions"))) return;
         return confirm({
@@ -641,7 +647,7 @@ export function UsersView(): JSX.Element {
 
   function askUnpairTelegram(u: AdminUser) {
     const p = pairings()[u.username];
-    if (!p) return;
+    if (!p || !(p.tgUserId && p.tgUserId > 0)) return;
     setEditing(null);
     confirm({
       title: "Unpair Telegram",
@@ -649,11 +655,29 @@ export function UsersView(): JSX.Element {
       danger: true,
       message: (
         <p>
-          Unpair Telegram account <b>{p.tgName || p.tgUsername || p.tgUserId}</b> (ID <code>{p.tgUserId}</code>) from <b>{u.username}</b>? Any active
-          private-chat session and pending Secret links end at once.
+          Unpair Telegram account <b>{p.tgName || (p.tgUsername ? `@${p.tgUsername}` : p.tgUserId)}</b> (ID <code>{p.tgUserId}</code>) from <b>{u.username}</b>? Any active
+          Telegram private-chat session and pending Secret links end at once.{p.mmUserId ? " Their Mattermost pairing is kept." : ""}
         </p>
       ),
       run: () => change("unpair Telegram", () => adminUnpairTelegram(u.username), `${u.username}: Telegram unpaired`),
+    });
+  }
+
+  function askUnpairMattermost(u: AdminUser) {
+    const p = pairings()[u.username];
+    if (!p || !p.mmUserId) return;
+    setEditing(null);
+    confirm({
+      title: "Unpair Mattermost",
+      label: "Unpair",
+      danger: true,
+      message: (
+        <p>
+          Unpair Mattermost account <b>{p.mmUsername ? `@${p.mmUsername}` : p.mmUserId}</b> (ID <code>{p.mmUserId}</code>) from <b>{u.username}</b>? Any active
+          Mattermost direct-message session and pending Secret links end at once.{p.tgUserId && p.tgUserId > 0 ? " Their Telegram pairing is kept." : ""}
+        </p>
+      ),
+      run: () => change("unpair Mattermost", () => adminUnpairMattermost(u.username), `${u.username}: Mattermost unpaired`),
     });
   }
 
@@ -662,13 +686,17 @@ export function UsersView(): JSX.Element {
     const { user, t } = rowUser(uid);
     if (!user || user.self) return [];
     const go = (action: Action) => () => onRow(uid, action);
+    const p = pairings()[user.username];
+    const hasTg = Boolean(p && p.tgUserId && p.tgUserId > 0);
+    const hasMm = Boolean(p && p.mmUserId);
     const items: BarItem[] = [
       { key: "e", label: "edit groups", title: scoped ? "Groups are for members of k9w:super-admin" : "Edit groups (e)", disabled: scoped, onClick: go("userGroups") },
       { key: "p", label: "reset password", title: "Reset password (p)", onClick: go("userPassword") },
       { key: "t", label: "reset 2FA", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
       { key: "x", label: "end sessions", title: "End sessions (x)", onClick: go("userRevoke") },
       { key: "u", label: "clear sign-in waits", title: "Clear sign-in waits (u)", hidden: !waiting().has(user.username), onClick: go("userUnlock") },
-      { label: "unpair Telegram", title: "Unpair Telegram account", hidden: scoped || !pairings()[user.username], danger: true, onClick: () => askUnpairTelegram(user) },
+      { key: "c", label: "unpair Telegram", title: "Unpair Telegram account (c)", hidden: scoped || !hasTg, danger: true, onClick: () => askUnpairTelegram(user) },
+      { key: "m", label: "unpair Mattermost", title: "Unpair Mattermost account (m)", hidden: scoped || !hasMm, danger: true, onClick: () => askUnpairMattermost(user) },
       { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },
       { key: "-", label: t ? `remove from ${t.group.name}` : "remove from group", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
       { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
@@ -791,7 +819,15 @@ export function UsersView(): JSX.Element {
               {(p) => (
                 <div class="us-warn" role="alert">
                   <b>Untrusted proxy:</b> {p().peer} sends X-Forwarded-For or Forwarded but is not in trusted-proxies, so every client behind it shares one
-                  address. Add it to trusted-proxies (Admin › Server → trusted-proxies); until then its limit per address is relaxed.{" "}
+                  address.{" "}
+                  <Show
+                    when={env.me.inCluster}
+                    fallback={
+                      <>Add it to trusted-proxies (Admin &gt; Server &gt; trusted-proxies); until then its limit per address is relaxed.{" "}</>
+                    }
+                  >
+                    Set <code>trustedProxies</code> in Helm values (<code>helm upgrade --set trustedProxies=…</code>); until then its limit per address is relaxed.{" "}
+                  </Show>
                   <Show when={isSuperAdmin(env.me) && env.router?.navigate}>
                     <button
                       type="button"
@@ -801,7 +837,7 @@ export function UsersView(): JSX.Element {
                         env.router.navigate(adminRoute("server"));
                       }}
                     >
-                      Open Server →
+                      {env.me.inCluster ? "Inspect in Server →" : "Open Server →"}
                     </button>
                   </Show>
                 </div>
@@ -817,7 +853,11 @@ export function UsersView(): JSX.Element {
             <Show when={passkeyHostLine(signin())}>
               {(t) => (
                 <div class="us-warn" role="status" aria-label="Passkeys of another host name">
-                  {t()}{" "}
+                  {t()}
+                  <Show when={env.me.inCluster}>
+                    {" "}
+                    (Set <code>externalURL</code> in Helm values with <code>helm upgrade --set externalURL=…</code>.)
+                  </Show>{" "}
                   <Show when={isSuperAdmin(env.me) && env.router?.navigate}>
                     <button
                       type="button"
@@ -827,7 +867,7 @@ export function UsersView(): JSX.Element {
                         env.router.navigate(adminRoute("server"));
                       }}
                     >
-                      Open Server →
+                      {env.me.inCluster ? "Inspect in Server →" : "Open Server →"}
                     </button>
                   </Show>
                 </div>
@@ -999,15 +1039,26 @@ export function UsersView(): JSX.Element {
                   ...(!scoped
                     ? [
                         [
-                          "Telegram",
+                          "Chat apps",
                           (() => {
                             const p = pairings()[u().username];
-                            return p ? (
+                            const hasTg = Boolean(p && p.tgUserId && p.tgUserId > 0);
+                            const hasMm = Boolean(p && p.mmUserId);
+                            if (!hasTg && !hasMm) return <span class="cl-dim">not paired</span>;
+                            return (
                               <span>
-                                {p.tgName || p.tgUsername || "paired"} (ID {p.tgUserId})
+                                {hasTg ? (
+                                  <span>
+                                    Telegram: {p!.tgName || (p!.tgUsername ? `@${p!.tgUsername}` : "paired")} (ID {p!.tgUserId})
+                                  </span>
+                                ) : null}
+                                {hasTg && hasMm ? " · " : null}
+                                {hasMm ? (
+                                  <span>
+                                    Mattermost: {p!.mmUsername ? `@${p!.mmUsername}` : "paired"} (ID {p!.mmUserId})
+                                  </span>
+                                ) : null}
                               </span>
-                            ) : (
-                              <span class="cl-dim">not paired</span>
                             );
                           })(),
                         ] as [string, JSX.Element],

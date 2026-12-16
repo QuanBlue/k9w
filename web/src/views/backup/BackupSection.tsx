@@ -280,7 +280,7 @@ export default function BackupSection(): JSX.Element {
             {
               id: "bk-export",
               name: "Export backup",
-              tip: "A backup holds every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).",
+              tip: "A backup holds every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305). Not included: Secret revision history (k9w-history-*) and right-sizing samples (k9w-rightsizing).",
               meta: `passphrase ${MIN_PASSPHRASE}+ characters, never stored`,
               actions: [
                 {
@@ -335,7 +335,10 @@ export default function BackupSection(): JSX.Element {
               name: "Command line",
               tip: (
                 <>
-                  <code>k9w backup</code> and <code>k9w restore</code> do the same (docs/deploy.md, &quot;Backup and restore&quot;).
+                  <code>k9w backup</code> and <code>k9w restore</code> perform the same encrypted export/import from the CLI or pod.{" "}
+                  <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#backup-and-restore" target="_blank" rel="noreferrer">
+                    Backup documentation
+                  </a>
                 </>
               ),
               control: (
@@ -829,7 +832,7 @@ export function PreviewDialog(props: { a: Shown; /** The backup comes from the b
       : ["AI conversations", String(b().conversations), String(c().conversations)],
     ["AI providers", list(b().aiProviders), list(c().aiProviders)],
     ["AI API keys", String(b().aiKeys), String(c().aiKeys)],
-    ["settings.json", b().settings ? "yes" : "-", c().settings ? "yes" : "-"],
+    [c().mode === "kubernetes" ? "Server settings (k9w-settings)" : "settings.json", b().settings ? "yes" : "-", c().settings ? "yes" : "-"],
   ];
   const others = () => pv().parts.filter((p) => p.action !== "replace");
   return (

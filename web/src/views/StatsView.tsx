@@ -231,7 +231,7 @@ export function StatsSection(): JSX.Element {
           </p>
           <Show when={isEmpty(v()!)}>
             <p class="st-empty" id="stats-empty">
-              no data yet: the numbers appear as people use k9w.
+              No data yet: the numbers appear as people use k9w.
             </p>
           </Show>
 
@@ -259,6 +259,10 @@ export function StatsSection(): JSX.Element {
           <Show when={!v()!.ai && !v()!.clusters}>
             <p class="st-note">
               The assistant is off on this server: the AI numbers stay empty.
+              <Show when={env.me?.inCluster}>
+                {" "}
+                Enable <code>ai.enabled=true</code> in Helm values if not yet initialized.
+              </Show>
               <Show when={!!env.me && isSuperAdmin(env.me)}>
                 {" "}
                 <button
@@ -269,7 +273,7 @@ export function StatsSection(): JSX.Element {
                     env.router.navigate(adminRoute("server"));
                   }}
                 >
-                  Open Server → feature-ai
+                  {env.me.inCluster ? "Inspect Server > feature-ai" : "Open Server > feature-ai"}
                 </button>
               </Show>
             </p>
@@ -307,7 +311,24 @@ export function StatsSection(): JSX.Element {
               />
             </Panel>
             <Panel title="Estimated cost" sub="estimate from the prices set per model (AI section)" wide>
-              <Show when={v()!.priced} fallback={<p class="sc-empty">no price set: enter USD per 1M input and output tokens for a model in Admin, AI, models.</p>}>
+              <Show
+                when={v()!.priced}
+                fallback={
+                  <p class="sc-empty">
+                    No price set: enter USD per 1M input and output tokens for a model in Admin &gt; AI &gt; Models.
+                    <Show when={!!env.me && isSuperAdmin(env.me) && env.router?.navigate}>
+                      {" "}
+                      <button
+                        type="button"
+                        class="btn banner-jump"
+                        onClick={() => env.router.navigate(adminRoute("ai"))}
+                      >
+                        Open AI →
+                      </button>
+                    </Show>
+                  </p>
+                }
+              >
                 <BarChart label="Estimated cost" times={times()} step={step()} fmt={fmtCost} series={[{ key: "cost", label: "estimated cost (USD)", color: "var(--pending)", values: series((p) => p.cost) }]} />
               </Show>
             </Panel>

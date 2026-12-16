@@ -8,7 +8,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { SaveBar } from "../components/SaveBar";
 import { Check } from "../components/Check";
-import { ADMIN_GROUP, listUsers, type SettingInfo, type SettingSource } from "../api";
+import { ADMIN_GROUP, listUsers, type SettingInfo } from "../api";
 import {
   cidrListProblem,
   debugImageListProblem,
@@ -37,6 +37,7 @@ import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Di
 import { Banner, Frame } from "../components/Frame";
 import { InfoTip } from "../components/InfoTip";
 import { Select } from "../components/Select";
+import { settingSourceBadge, SourceBadge } from "../components/SourceBadge";
 import type { Binding, KeyCtx } from "../keys";
 import { DialogBox, Hints } from "../components/MenuBox";
 import { useEnv } from "./env";
@@ -45,14 +46,6 @@ import { DebugImagesField, DebugImagesReadOnly } from "./DebugImagesField";
 import type { SettingsStore } from "./settingsStore";
 
 const TITLES: Record<SectionId, string> = { security: "Security", server: "Server", backup: "Backup" };
-
-const SOURCE_TITLES: Record<SettingSource, string> = {
-  default: "the built-in default: no flag, environment variable or web value sets it",
-  env: "set by an environment variable",
-  flag: "set by a command-line flag",
-  web: "set from this page (settings.json); removing it brings back the flag, environment or default",
-  helm: "set by the Helm chart's values: change it with helm upgrade",
-};
 
 const GROUPS_ADMIN_ONLY = "Only members of k9w:super-admin can change the group allowlist.";
 const inputId = (key: string) => `set-in-${key}`;
@@ -157,6 +150,7 @@ export function SettingsSection(props: {
 }): JSX.Element {
   const env = useEnv();
   const st = props.store;
+  const inCluster = () => !!env.me.inCluster || !!st.state()?.live;
   const pageTitle = () => props.title ?? TITLES[props.section];
   const resetKey = () => props.resetKey ?? "r";
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
@@ -328,8 +322,20 @@ export function SettingsSection(props: {
     if (rowReadOnly(s)) return env.flash(s.readOnlyReason || st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
     if (edited(s) === null) return withPair(s).forEach((x) => st.unedit(x.key));
     if (s.source !== "web") {
-      const from = s.source === "default" ? "the default" : s.source === "env" ? "the environment" : "a flag";
-      return env.flash(`${s.key} has no web value to remove: it comes from ${from}. ↺ default sets the default instead`, "warn");
+      const from =
+        s.source === "default"
+          ? "the default"
+          : s.source === "helm"
+            ? "Helm values"
+            : s.source === "env"
+              ? "the environment"
+              : "a flag";
+      return env.flash(
+        inCluster()
+          ? `${s.key} has no console override to remove: it comes from ${from}.`
+          : `${s.key} has no web value to remove: it comes from ${from}. ↺ default sets the default instead`,
+        "warn",
+      );
     }
     for (const x of withPair(s)) {
       st.edit(x, null);
@@ -658,9 +664,19 @@ export function SettingsSection(props: {
                           <Show when={desc().text}>
                             <InfoTip id={helpId} for={inputId(s.key)} label={`Info for ${s.key}`} text={desc().text} data={{ "data-setting-help": s.key }} />
                           </Show>
-                          <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
-                            {s.source}
-                          </span>
+                          {(() => {
+                            const b = settingSourceBadge(s.source, { readOnly: rowReadOnly(s), inCluster: inCluster() });
+                            return (
+                              <SourceBadge
+                                state={b.state}
+                                inCluster={inCluster()}
+                                localKind={b.localKind}
+                                secretName={inCluster() ? "k9w-settings" : undefined}
+                                baselineValue={s.source === "web" ? showValue(s.kind, s.default) : undefined}
+                                tip={s.readOnly && s.readOnlyReason ? s.readOnlyReason : undefined}
+                              />
+                            );
+                          })()}
                           <Show when={s.confirm && !rowReadOnly(s) && !st.state()?.live}>
                             <span class="set-tag" title="Changing it restarts k9w and needs a confirmation within 60 s, or it rolls back">
                               restart
@@ -685,9 +701,13 @@ export function SettingsSection(props: {
                           </Show>
                           <span class="set-meta">
                             <Show when={desc().env}>{(e) => <span>{e()} · </span>}</Show>
-                            <span>default {showValue(s.kind, s.default)}</span>
+                            <span>
+                              {inCluster() ? "Helm" : "default"} {showValue(s.kind, s.default)}
+                            </span>
                             <Show when={reset()}>
-                              <span class="set-was"> · falls back to the flag, environment or default</span>
+                              <span class="set-was">
+                                {inCluster() ? " · will revert to Helm on Save" : " · falls back to the flag, environment or default"}
+                              </span>
                             </Show>
                             <Show when={dirty(s) && !reset()}>
                               <span class="set-was"> · was {s.kind === "secret" ? (s.set ? "set" : "not set") : showValue(s.kind, s.value)}</span>
@@ -696,6 +716,11 @@ export function SettingsSection(props: {
                               <span> · {s.readOnlyReason}</span>
                             </Show>
                           </span>
+                          <Show when={inCluster() && s.key === "feature-debug" && normalize("bool", s.default) === "false" && isOn(s) && !reset()}>
+                            <span class="set-help set-note-warn" role="note" data-helm-rbac-warn="feature-debug">
+                              ⚠ Helm was installed with <code>features.debug=false</code>, so the pod ServiceAccount lacks <code>pods/ephemeralcontainers</code> RBAC. Run <code>helm upgrade --set features.debug=true</code> to grant it.
+                            </span>
+                          </Show>
                           <Show when={problem() && s.kind !== "json-list"}>
                             <span class="set-problem" role="alert">
                               {problem()}
@@ -936,27 +961,83 @@ export function SettingsSection(props: {
                         </Show>
                       </span>
                         <span class="set-act">
-                          <button
-                            type="button"
-                            class="tool set-ico"
-                            tabindex="-1"
-                            disabled={reset() || adminOnly(s) || s.kind === "secret" || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
-                            title={adminOnly(s) ? GROUPS_ADMIN_ONLY : `Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
-                            aria-label={`Reset ${s.key} to default`}
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              selectRow();
-                              st.edit(s, s.default);
-                            }}
+                          <Show
+                            when={inCluster()}
+                            fallback={
+                              <>
+                                <button
+                                  type="button"
+                                  class="tool set-ico"
+                                  tabindex="-1"
+                                  disabled={reset() || adminOnly(s) || s.kind === "secret" || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
+                                  title={adminOnly(s) ? GROUPS_ADMIN_ONLY : `Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
+                                  aria-label={`Reset ${s.key} to default`}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    selectRow();
+                                    st.edit(s, s.default);
+                                  }}
+                                >
+                                  ↺
+                                </button>
+                                <button
+                                  type="button"
+                                  class="tool set-ico"
+                                  tabindex="-1"
+                                  disabled={!dirty(s)}
+                                  title="Undo: drop the edit of this row (u)"
+                                  aria-label={`Undo the edit of ${s.key}`}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    selectRow();
+                                    undo(s);
+                                  }}
+                                >
+                                  ↶
+                                </button>
+                                <button
+                                  type="button"
+                                  class="tool set-ico"
+                                  tabindex="-1"
+                                  disabled={adminOnly(s) || !(s.source === "web" && !reset())}
+                                  title={`Remove the web value: back to the flag, environment or default (${resetKey()})`}
+                                  aria-label={`Remove the web value of ${s.key}`}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    selectRow();
+                                    toggleReset(s);
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </>
+                            }
                           >
-                            ↺
-                          </button>
+                            <button
+                              type="button"
+                              class="tool set-ico"
+                              tabindex="-1"
+                              disabled={adminOnly(s) || !(s.source === "web" && !reset())}
+                              title={
+                                adminOnly(s)
+                                  ? GROUPS_ADMIN_ONLY
+                                  : `Revert to Helm (${showValue(s.kind, s.default)}) — removes console override (${resetKey()})`
+                              }
+                              aria-label={`Revert ${s.key} to Helm`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                selectRow();
+                                toggleReset(s);
+                              }}
+                            >
+                              ↺
+                            </button>
                             <button
                               type="button"
                               class="tool set-ico"
                               tabindex="-1"
                               disabled={!dirty(s)}
-                              title="Undo: drop the edit of this row (u)"
+                              title="Undo: drop the unsaved edit of this row (u)"
                               aria-label={`Undo the edit of ${s.key}`}
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => {
@@ -966,21 +1047,7 @@ export function SettingsSection(props: {
                             >
                               ↶
                             </button>
-                            <button
-                              type="button"
-                              class="tool set-ico"
-                              tabindex="-1"
-                              disabled={adminOnly(s) || !(s.source === "web" && !reset())}
-                              title={`Remove the web value: back to the flag, environment or default (${resetKey()})`}
-                              aria-label={`Remove the web value of ${s.key}`}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => {
-                                selectRow();
-                                toggleReset(s);
-                              }}
-                            >
-                              ×
-                            </button>
+                          </Show>
                         </span>
                       </Show>
                     </div>
@@ -1016,7 +1083,12 @@ export function SettingsSection(props: {
                               {sw().enabled ? "on" : "off"}
                             </span>
                           </span>
-                          <span class="set-src set-src-helm">read-only</span>
+                          <SourceBadge
+                            state="locked"
+                            inCluster={inCluster()}
+                            localKind="flag"
+                            helmKey="debug.sweeper.enabled"
+                          />
                         </div>
                         <div class="set-sub">
                           <span class="set-help">
@@ -1093,10 +1165,7 @@ export function SettingsSection(props: {
             message={`Leaving drops what you changed here: ${st.changes().map((c) => c.key).join(", ")}.`}
             onSave={() => {
               setLeave(null);
-              void (async () => {
-                if (props.beforeSave && !(await props.beforeSave())) return;
-                st.requestSave(l.go);
-              })();
+              void requestSaveValidated(l.go);
             }}
             onDiscard={() => {
               setLeave(null);
@@ -1155,7 +1224,12 @@ export function SettingsOverlays(props: { store: SettingsStore }): JSX.Element {
                   <For each={cs}>
                     {(c) => (
                       <li>
-                        <b>{c.key}</b>: {showValue(c.kind, c.from)} → {c.to === null ? "(remove the web value: flag, environment or default)" : showValue(c.kind, c.to)}
+                        <b>{c.key}</b>: {showValue(c.kind, c.from)} →{" "}
+                        {c.to === null
+                          ? live()
+                            ? "(remove console override: revert to Helm)"
+                            : "(remove the web value: flag, environment or default)"
+                          : showValue(c.kind, c.to)}
                       </li>
                     )}
                   </For>

@@ -545,7 +545,9 @@ func (s *Service) supervise(ctx context.Context) {
 
 // release gives up the claim, if this replica holds it.
 func (s *Service) release() {
-	_ = mutate(context.Background(), s.o.Backend, keyLease, func(l *lease) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = mutate(ctx, s.o.Backend, keyLease, func(l *lease) error {
 		if l.Holder != s.o.Replica {
 			return errKeep
 		}

@@ -290,7 +290,7 @@ func (s *Server) rightSizeObject(w http.ResponseWriter, r *http.Request, c *kube
 		return badRequest("unknown_container", err.Error())
 	}
 	auditNote(r, "resources="+strings.Join(notes, ";"))
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.SetResources(ctx, t.gvr, t.ns, t.name, patch); err != nil {
 		return explainWrite(err)

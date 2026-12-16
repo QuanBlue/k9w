@@ -285,7 +285,7 @@ func (c *Client) watchPodUntilRunning(ctx context.Context, listPath []string, po
 		"resourceVersion": {rv},
 		"timeoutSeconds":  {strconv.Itoa(int(max(time.Second, debugWaitTimeout) / time.Second))},
 	}
-	resp, err := c.get(ctx, listPath, q, "application/json")
+	resp, err := c.getStream(ctx, listPath, q, "application/json")
 	if err != nil {
 		return err
 	}

@@ -48,7 +48,7 @@ func (c *Client) Logs(ctx context.Context, ns, pod string, o LogOptions) (io.Rea
 	if o.SinceSeconds > 0 {
 		q.Set("sinceSeconds", strconv.FormatInt(o.SinceSeconds, 10))
 	}
-	resp, err := c.get(ctx, []string{"api", "v1", "namespaces", ns, "pods", pod, "log"}, q, "text/plain, */*")
+	resp, err := c.getStream(ctx, []string{"api", "v1", "namespaces", ns, "pods", pod, "log"}, q, "text/plain, */*")
 	if err != nil {
 		return nil, err
 	}

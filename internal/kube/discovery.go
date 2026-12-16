@@ -53,22 +53,87 @@ type aggregatedList struct {
 	} `json:"items"`
 }
 
+type discCall struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int // guarded by c.discMu
+	rs      []APIResource
+	err     error
+}
+
 // Resources returns every listable resource type, each once, in the most
 // preferred version of its group that serves it (as kubectl api-resources
 // does). Subresources are left out. The result is cached for DiscoveryTTL;
-// callers must not modify it.
+// callers must not modify it. Concurrent callers share one in-flight fetch
+// without holding a lock across network I/O, and cancelling all waiting
+// callers cancels the underlying fetch.
 func (c *Client) Resources(ctx context.Context) ([]APIResource, error) {
+	if ctx == nil {
+		return c.fetchResources(ctx)
+	}
 	c.discMu.Lock()
-	defer c.discMu.Unlock()
 	if c.disc != nil && time.Since(c.discAt) < c.discTTL {
-		return c.disc, nil
+		rs := c.disc
+		c.discMu.Unlock()
+		return rs, nil
 	}
-	rs, err := c.fetchResources(ctx)
-	if err != nil {
-		return nil, err
+	call := c.discCall
+	if call == nil {
+		fctx, fcancel := context.WithTimeout(context.Background(), DefaultReadTimeout)
+		call = &discCall{done: make(chan struct{}), cancel: fcancel, waiters: 1}
+		c.discCall = call
+		go func() {
+			defer fcancel()
+			rs, err := c.fetchResources(fctx)
+			c.discMu.Lock()
+			if err == nil {
+				c.disc, c.discAt = rs, time.Now()
+			}
+			call.rs, call.err = rs, err
+			if c.discCall == call {
+				c.discCall = nil
+			}
+			c.discMu.Unlock()
+			close(call.done)
+		}()
+	} else {
+		call.waiters++
 	}
-	c.disc, c.discAt = rs, time.Now()
-	return rs, nil
+	c.discMu.Unlock()
+
+	select {
+	case <-call.done:
+		return call.rs, call.err
+	case <-ctx.Done():
+		c.discMu.Lock()
+		call.waiters--
+		if call.waiters == 0 {
+			call.cancel()
+			if c.discCall == call {
+				c.discCall = nil
+			}
+		}
+		c.discMu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+// ScopeCached reports whether gvr is namespaced using only the in-memory
+// discovery cache, never touching the network. cached is false when discovery
+// has not been populated yet.
+func (c *Client) ScopeCached(gvr GVR) (namespaced, found, cached bool) {
+	c.discMu.Lock()
+	rs := c.disc
+	c.discMu.Unlock()
+	if rs == nil {
+		return false, false, false
+	}
+	for _, r := range rs {
+		if r.Group == gvr.Group && r.Resource == gvr.Resource {
+			return r.Namespaced, true, true
+		}
+	}
+	return false, false, true
 }
 
 // Lookup returns the discovery entry for gvr's group and resource (any

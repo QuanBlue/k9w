@@ -289,7 +289,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		writeError(w, rf.status, rf.code, rf.msg)
 		return
 	}
-	limit := apiTimeout
+	limit := s.apiTimeout()
 	if a.timeout > 0 {
 		limit = a.timeout
 	}
@@ -348,8 +348,8 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 // mutationContext is the context of a call that changes the cluster. A client
 // that disconnects, or a shutdown, must not abandon a write on its way: the
 // audit line has to carry the API server's answer. apiTimeout still bounds it.
-func mutationContext(r *http.Request) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(r.Context()), apiTimeout)
+func (s *Server) mutationContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), s.apiTimeout())
 }
 
 // auditCSRFDenied records a write refused by the CSRF check. The target is
@@ -593,7 +593,7 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if err := checkProposalFresh(r, c, t, submitted, submittedRV); err != nil {
 		return err
 	}
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	res, err := c.Apply(ctx, t.gvr, t.ns, t.name, payload, force)
 	if err != nil {
@@ -677,7 +677,7 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Force: body.Force, GracePeriodSeconds: body.GracePeriodSeconds, PropagationPolicy: body.PropagationPolicy}); err != nil {
 		return err
 	}
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.Delete(ctx, t.gvr, t.ns, t.name, grace, body.PropagationPolicy); err != nil {
 		return err
@@ -707,7 +707,7 @@ func (s *Server) scaleObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if err := claimProposal(r, ai.Executed{Kind: ai.ActionScale, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Replicas: &replicas}); err != nil {
 		return err
 	}
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	n, err := c.Scale(ctx, t.gvr, t.ns, t.name, replicas)
 	if err != nil {
@@ -728,7 +728,7 @@ func (s *Server) restartObject(w http.ResponseWriter, r *http.Request, c *kube.C
 		return err
 	}
 	at := time.Now().UTC().Truncate(time.Second)
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.Restart(ctx, t.gvr, t.ns, t.name, at); err != nil {
 		return err

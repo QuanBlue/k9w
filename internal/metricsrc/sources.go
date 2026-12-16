@@ -34,6 +34,9 @@ const (
 	// snapshotTTL is how long the entries read from the store are reused. A
 	// change another replica made applies within it; one made here, at once.
 	snapshotTTL = 15 * time.Second
+	// hotColdWait bounds how long a hot path (/api/me) waits on a cold cache
+	// before failing closed and letting the singleflight load finish asynchronously.
+	hotColdWait = 150 * time.Millisecond
 )
 
 // ErrSecretRequired: a source with authentication needs its secret (typed now,
@@ -103,15 +106,25 @@ type DefaultInfo struct {
 	AllowRawPromQL bool `json:"allowRawPromQL,omitempty"`
 }
 
+type sourcesLoad struct {
+	done    chan struct{}
+	started time.Time
+	data    map[string][]byte
+	err     error
+}
+
 // Sources holds the metrics sources of the clusters. It is safe for concurrent
 // use.
 type Sources struct {
 	o Options
 
-	mu    sync.Mutex
-	snap  map[string][]byte
-	snapT time.Time
-	eps   map[string]cachedEndpoint
+	mu       sync.Mutex
+	snap     map[string][]byte
+	snapT    time.Time
+	failAt   time.Time
+	lastErr  error
+	loadCall *sourcesLoad
+	eps      map[string]cachedEndpoint
 }
 
 type cachedEndpoint struct {
@@ -154,7 +167,36 @@ func checkCluster(cluster string) error {
 
 // ---- reading ----
 
+func (s *Sources) startLoadLocked() *sourcesLoad {
+	if s.loadCall != nil {
+		return s.loadCall
+	}
+	call := &sourcesLoad{done: make(chan struct{}), started: time.Now()}
+	s.loadCall = call
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+		defer cancel()
+		snap, err := s.o.Backend.Load(ctx)
+		now := s.o.Now()
+		s.mu.Lock()
+		if err == nil {
+			s.snap, s.snapT, s.failAt, s.lastErr = snap.Data, now, time.Time{}, nil
+			call.data = snap.Data
+		} else {
+			s.failAt, s.lastErr = now, err
+			call.err = err
+		}
+		if s.loadCall == call {
+			s.loadCall = nil
+		}
+		s.mu.Unlock()
+		close(call.done)
+	}()
+	return call
+}
+
 // entries returns the entries of the store, from the snapshot when it is fresh.
+// Concurrent misses share one bounded Backend.Load without holding s.mu over I/O.
 func (s *Sources) entries(ctx context.Context) (map[string][]byte, error) {
 	if s == nil || s.o.Backend == nil {
 		return nil, nil
@@ -165,22 +207,65 @@ func (s *Sources) entries(ctx context.Context) (map[string][]byte, error) {
 		s.mu.Unlock()
 		return m, nil
 	}
+	call := s.startLoadLocked()
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
-	defer cancel()
-	snap, err := s.o.Backend.Load(ctx)
-	if err != nil {
-		return nil, err
+	select {
+	case <-call.done:
+		return call.data, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// entriesHot returns the cached snapshot without blocking hot paths (such as
+// /api/me) when the store Secret is slow or unreachable. A warm snapshot serves
+// immediately and triggers a background refresh past snapshotTTL. A cold cache
+// waits at most hotColdWait for a singleflight load, then fails closed.
+func (s *Sources) entriesHot() (map[string][]byte, error) {
+	if s == nil || s.o.Backend == nil {
+		return nil, nil
 	}
 	s.mu.Lock()
-	s.snap, s.snapT = snap.Data, s.o.Now()
+	now := s.o.Now()
+	if s.snap != nil {
+		m := s.snap
+		if now.Sub(s.snapT) >= snapshotTTL && (s.failAt.IsZero() || now.Sub(s.failAt) >= snapshotTTL) {
+			s.startLoadLocked()
+		}
+		s.mu.Unlock()
+		return m, nil
+	}
+	if !s.failAt.IsZero() && now.Sub(s.failAt) < snapshotTTL {
+		err := s.lastErr
+		s.mu.Unlock()
+		return nil, err
+	}
+	call := s.startLoadLocked()
+	wait := hotColdWait - time.Since(call.started)
 	s.mu.Unlock()
-	return snap.Data, nil
+	if wait <= 0 {
+		select {
+		case <-call.done:
+			return call.data, call.err
+		default:
+			return nil, context.DeadlineExceeded
+		}
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-call.done:
+		return call.data, call.err
+	case <-t.C:
+		return nil, context.DeadlineExceeded
+	}
 }
 
 func (s *Sources) forget() {
 	s.mu.Lock()
 	s.snap = nil
+	s.failAt = time.Time{}
+	s.lastErr = nil
 	s.mu.Unlock()
 }
 
@@ -694,19 +779,7 @@ func (s *Sources) SetEnabled(ctx context.Context, on bool) error {
 	})
 }
 
-// ClusterRightSizingWithError reports whether cluster has an explicit web
-// override for right-sizing on/off. The default cluster falls back to the
-// legacy global metrics.settings.enabled value when no per-cluster key exists
-// yet. Any store read error or corrupt record fails closed (enabled=false,
-// set=true) with a non-nil error.
-func (s *Sources) ClusterRightSizingWithError(ctx context.Context, cluster string) (enabled, set bool, err error) {
-	if s == nil || s.o.Backend == nil {
-		return false, false, nil
-	}
-	if cluster == "" {
-		cluster = clusters.DefaultID
-	}
-	data, err := s.entries(ctx)
+func (s *Sources) clusterRightSizingFrom(cluster string, data map[string][]byte, err error) (enabled, set bool, retErr error) {
 	if err != nil {
 		s.o.Log.Warn("metrics sources: cannot read cluster right-sizing switch; using deployment default", "cluster", cluster, "err", err)
 		return false, false, err
@@ -734,10 +807,34 @@ func (s *Sources) ClusterRightSizingWithError(ctx context.Context, cluster strin
 	return false, false, nil
 }
 
+// ClusterRightSizingWithError reports whether cluster has an explicit web
+// override for right-sizing on/off. The default cluster falls back to the
+// legacy global metrics.settings.enabled value when no per-cluster key exists
+// yet. Any store read error or corrupt record fails closed (enabled=false,
+// set=true) with a non-nil error.
+func (s *Sources) ClusterRightSizingWithError(ctx context.Context, cluster string) (enabled, set bool, err error) {
+	if s == nil || s.o.Backend == nil {
+		return false, false, nil
+	}
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	data, err := s.entries(ctx)
+	return s.clusterRightSizingFrom(cluster, data, err)
+}
+
 // ClusterRightSizing reports whether cluster has an explicit web override for
-// right-sizing on/off. Any store read error or corrupt record fails closed.
+// right-sizing on/off without blocking hot paths (such as /api/me) on store I/O.
+// Any store read error or corrupt record fails closed.
 func (s *Sources) ClusterRightSizing(cluster string) (enabled, set bool) {
-	on, ok, _ := s.ClusterRightSizingWithError(context.Background(), cluster)
+	if s == nil || s.o.Backend == nil {
+		return false, false
+	}
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	data, err := s.entriesHot()
+	on, ok, _ := s.clusterRightSizingFrom(cluster, data, err)
 	return on, ok
 }
 

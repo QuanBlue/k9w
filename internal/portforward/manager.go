@@ -495,7 +495,9 @@ func (m *Manager) stop(reason string, held func(*forward) bool, stored func(Reco
 		m.stopWhere(reason, held)
 		return
 	}
-	_, _ = m.removeWhere(context.Background(), reason, stored) // logged there
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = m.removeWhere(ctx, reason, stored) // logged there
 	// What is still held ends here; the checks end the records that stayed.
 	for _, f := range m.all(held) {
 		m.drop(f)
@@ -691,7 +693,9 @@ func (m *Manager) Close() {
 		for _, f := range held {
 			f.cut(ReasonShutdown)
 		}
-		m.publish(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		m.publish(ctx)
+		cancel()
 		for _, f := range held {
 			m.drop(f)
 		}

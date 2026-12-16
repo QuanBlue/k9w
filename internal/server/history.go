@@ -248,7 +248,7 @@ func (s *Server) restoreVersion(w http.ResponseWriter, r *http.Request, c *kube.
 	if err != nil {
 		return badRequest("bad_request", "cannot encode the object")
 	}
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if _, err := c.Update(ctx, t.gvr, t.ns, t.name, payload); err != nil {
 		if se, ok := kube.AsStatus(err); ok && se.Code == http.StatusConflict {

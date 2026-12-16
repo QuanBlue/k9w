@@ -182,9 +182,11 @@ type entry struct {
 	// modeErr says why the last reading of the mode failed (nil: it did not):
 	// the admin view shows it while the mode is not known.
 	modeErr atomic.Pointer[string]
-	// ceilMu: one reading of the ceiling at a time; ceilAt is when the last one
-	// was installed and refusedAt when a refused write last asked for one (Unix ns).
+	// ceilMu guards ceilCall and state transitions (never held across network I/O);
+	// ceilAt is when the last one was installed and refusedAt when a refused write
+	// last asked for one (Unix ns).
 	ceilMu    sync.Mutex
+	ceilCall  *ceilCall
 	ceilAt    atomic.Int64
 	refusedAt atomic.Int64
 

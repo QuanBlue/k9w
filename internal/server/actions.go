@@ -115,7 +115,7 @@ func (s *Server) setUnschedulable(w http.ResponseWriter, r *http.Request, c *kub
 			return err
 		}
 	}
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.SetUnschedulable(ctx, t.name, on); err != nil {
 		return err
@@ -268,7 +268,7 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, c *kube.Clien
 			msg: "node " + t.name + " is already being drained: wait for that drain to end"}
 	}
 	defer s.drains.Delete(key)
-	cordon, cancelCordon := mutationContext(r)
+	cordon, cancelCordon := s.mutationContext(r)
 	err = c.SetUnschedulable(cordon, t.name, true)
 	cancelCordon()
 	if err != nil {
@@ -524,7 +524,7 @@ func (s *Server) undoRollout(w http.ResponseWriter, r *http.Request, c *kube.Cli
 		return &refusal{status: status, code: code, msg: err.Error(), outcome: audit.Failure}
 	}
 	auditNote(r, fmt.Sprintf("revision=%d", to))
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.PatchWorkload(ctx, t.gvr, t.ns, t.name, contentType, patch); err != nil {
 		return err
@@ -570,7 +570,7 @@ func (s *Server) setImage(w http.ResponseWriter, r *http.Request, c *kube.Client
 		return badRequest("unknown_container", err.Error())
 	}
 	auditNote(r, fmt.Sprintf("containers=%d", len(body.Containers)))
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.SetImages(ctx, t.gvr, t.ns, t.name, patch); err != nil {
 		return err
@@ -603,7 +603,7 @@ func (s *Server) triggerCronJob(w http.ResponseWriter, r *http.Request, c *kube.
 		return &refusal{status: http.StatusConflict, code: "no_template", msg: err.Error(), outcome: audit.Failure}
 	}
 	auditNote(r, "job="+name)
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.CreateJob(ctx, t.ns, job); err != nil {
 		return err
@@ -627,7 +627,7 @@ func (s *Server) setSuspend(w http.ResponseWriter, r *http.Request, c *kube.Clie
 	if err := requireCronJob(t); err != nil {
 		return err
 	}
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.SetSuspend(ctx, t.gvr, t.ns, t.name, on); err != nil {
 		return err

@@ -19,7 +19,7 @@ type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)
 
 // api wraps a GET API handler: authentication, the cluster the request names
 // (see scoped), timeout, no caching.
-func (s *Server) api(h apiHandler) http.Handler { return s.apiTimed(apiTimeout, h) }
+func (s *Server) api(h apiHandler) http.Handler { return s.apiTimed(s.apiTimeout(), h) }
 
 // apiTimed is api with its own timeout.
 func (s *Server) apiTimed(timeout time.Duration, h apiHandler) http.Handler {
@@ -97,7 +97,7 @@ func (s *Server) meAPI() http.Handler {
 		if s.denyPath(w, r2, id2) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r2.Context(), apiTimeout)
+		ctx, cancel := context.WithTimeout(r2.Context(), s.apiTimeout())
 		defer cancel()
 		s.handleMe(w, r2.WithContext(ctx), id2)
 	}))
@@ -179,12 +179,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 	if s.cfg.Dev {
 		mode = "dev"
 	}
-	// The API server version is public information; a failure leaves it empty.
+	// The API server version is public information; serve from cache without
+	// blocking /api/me on a slow or unreachable API server.
 	sc := requestScope(r)
-	k8s, err := sc.factory.ServerVersion(r.Context())
-	if err != nil {
-		s.log.Debug("server version", "err", err)
-	}
+	k8s := sc.factory.ServerVersionFast(r.Context())
 	var stepUp string
 	if !s.cfg.Dev {
 		if t, ok := s.auth.StepUp(r); ok && !t.IsZero() {
@@ -503,22 +501,49 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusServiceUnavailable, "not_ready", "not ready")
 }
 
+type readyCall struct {
+	done chan struct{}
+	ok   bool
+}
+
 func (s *Server) ready(ctx context.Context) bool {
 	s.readyMu.Lock()
-	defer s.readyMu.Unlock()
 	if time.Since(s.readyAt) < s.readyTTL {
-		return s.readyOK
+		ok := s.readyOK
+		s.readyMu.Unlock()
+		return ok
 	}
-	// The result is shared by every caller, so a caller that goes away must
-	// not cancel the check and leave "not ready" cached.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	err := s.readyFunc(ctx)
-	if err != nil {
-		s.log.Warn("readiness check failed", "err", err)
+	call := s.readyCall
+	if call == nil {
+		call = &readyCall{done: make(chan struct{})}
+		s.readyCall = call
+		fn := s.readyFunc
+		go func() {
+			// The result is shared by every caller, so a caller that goes away
+			// must not cancel the check and leave "not ready" cached.
+			pctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			err := fn(pctx)
+			if err != nil {
+				s.log.Warn("readiness check failed", "err", err)
+			}
+			s.readyMu.Lock()
+			call.ok = err == nil
+			s.readyOK, s.readyAt = call.ok, time.Now()
+			if s.readyCall == call {
+				s.readyCall = nil
+			}
+			s.readyMu.Unlock()
+			close(call.done)
+		}()
 	}
-	s.readyOK, s.readyAt = err == nil, time.Now()
-	return s.readyOK
+	s.readyMu.Unlock()
+	select {
+	case <-call.done:
+		return call.ok
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func apiNotFound(w http.ResponseWriter, _ *http.Request) {
@@ -526,14 +551,27 @@ func apiNotFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 }
 
-// kubeError passes Kubernetes errors through with their status. Other
-// errors (network, decoding) become 502 with a generic message.
+// kubeError passes Kubernetes errors through with their status. API server
+// timeouts become 504 apiserver_timeout; unreachable/transport errors become
+// 503 apiserver_unavailable.
 func (s *Server) kubeError(w http.ResponseWriter, r *http.Request, err error) {
 	if se, ok := kube.AsStatus(err); ok && se.Code >= 400 && se.Code < 600 {
+		if se.Code == http.StatusGatewayTimeout {
+			writeError(w, http.StatusGatewayTimeout, "apiserver_timeout", se.Message)
+			return
+		}
 		if se.Code == http.StatusForbidden {
 			markClusterRefusal(r)
 		}
 		writeError(w, se.Code, snake(se.Reason), se.Message)
+		return
+	}
+	if kube.IsTimeout(err) {
+		s.log.Warn("kubernetes request timed out", "path", r.URL.Path, "err", err)
+		if !errors.Is(r.Context().Err(), context.Canceled) {
+			s.clusters.Suspect(requestScope(r).info.ID)
+		}
+		writeError(w, http.StatusGatewayTimeout, "apiserver_timeout", "the Kubernetes API server did not answer in time")
 		return
 	}
 	s.log.Error("kubernetes request failed", "err", err)
@@ -541,7 +579,7 @@ func (s *Server) kubeError(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() == nil {
 		s.clusters.Suspect(requestScope(r).info.ID)
 	}
-	writeError(w, http.StatusBadGateway, "upstream_error", "cannot reach the Kubernetes API server")
+	writeError(w, http.StatusServiceUnavailable, "apiserver_unavailable", "cannot reach the Kubernetes API server")
 }
 
 // snake turns a Kubernetes reason ("NotFound") into an error code ("not_found").

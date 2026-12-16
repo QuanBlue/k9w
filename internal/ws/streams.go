@@ -204,13 +204,23 @@ func (c *conn) execEnabled() bool {
 }
 
 func streamErrFrame(id string, err error) []byte {
+	if kube.IsTimeout(err) {
+		msg := "the Kubernetes API server did not answer in time"
+		if se, ok := kube.AsStatus(err); ok && se.Message != "" {
+			msg = se.Message
+		}
+		return errReasonFrame(id, http.StatusGatewayTimeout, ReasonAPIServerTimeout, msg)
+	}
 	if se, ok := kube.AsStatus(err); ok {
+		if se.Code == http.StatusServiceUnavailable {
+			return errReasonFrame(id, http.StatusServiceUnavailable, ReasonAPIServerUnavailable, se.Message)
+		}
 		return errFrame(id, se.Code, se.Message)
 	}
 	if kube.IsIdentityError(err) {
 		return errFrame(id, http.StatusForbidden, "not allowed for this user")
 	}
-	return errFrame(id, http.StatusBadGateway, "cannot reach the Kubernetes API server")
+	return errReasonFrame(id, http.StatusServiceUnavailable, ReasonAPIServerUnavailable, "cannot reach the Kubernetes API server")
 }
 
 func validTarget(m ClientMsg) string {

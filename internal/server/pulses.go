@@ -103,10 +103,32 @@ func (s *Server) handlePulsesHistory(w http.ResponseWriter, r *http.Request, id 
 	writeJSON(w, http.StatusOK, hist)
 }
 
+const (
+	pulsesAccessTimeout = 10 * time.Second
+	pulsesAccessWorkers = 8
+)
+
 func checkPulsesAccess(ctx context.Context, c *kube.Client, ns string, scopedNS []string) *pulsesAccess {
+	ctx, cancel := context.WithTimeout(ctx, pulsesAccessTimeout)
+	defer cancel()
+
 	acc := &pulsesAccess{}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	sem := make(chan struct{}, pulsesAccessWorkers)
+	run := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			fn()
+		}()
+	}
 
 	// Check each of the 8 Pulses resource kinds.
 	if ns == "" && scopedNS != nil {
@@ -115,28 +137,25 @@ func checkPulsesAccess(ctx context.Context, c *kube.Client, ns string, scopedNS 
 		for i := range pulses.Kinds {
 			spec := pulses.Kinds[i]
 			if !spec.Namespaced {
-				wg.Add(1)
-				go func(spec pulses.KindSpec) {
-					defer wg.Done()
+				run(func() {
 					if ok, err := c.Can(ctx, kube.Access{Verb: "list", Group: spec.GVR.Group, Version: spec.GVR.Version, Resource: spec.GVR.Resource}); err == nil && ok {
 						mu.Lock()
 						acc.kinds[spec.Kind] = true
 						mu.Unlock()
 					}
-				}(spec)
+				})
 				continue
 			}
 			for _, targetNS := range scopedNS {
-				wg.Add(1)
-				go func(spec pulses.KindSpec, targetNS string) {
-					defer wg.Done()
+				targetNS := targetNS
+				run(func() {
 					if ok, err := c.Can(ctx, kube.Access{Verb: "list", Group: spec.GVR.Group, Version: spec.GVR.Version, Resource: spec.GVR.Resource, Namespace: targetNS}); err == nil && ok {
 						mu.Lock()
 						acc.kinds[spec.Kind] = true
 						perKind[spec.Kind] = append(perKind[spec.Kind], targetNS)
 						mu.Unlock()
 					}
-				}(spec, targetNS)
+				})
 			}
 		}
 	} else {
@@ -146,37 +165,32 @@ func checkPulsesAccess(ctx context.Context, c *kube.Client, ns string, scopedNS 
 			if spec.Namespaced {
 				checkNS = ns
 			}
-			wg.Add(1)
-			go func(spec pulses.KindSpec, checkNS string) {
-				defer wg.Done()
+			run(func() {
 				if ok, err := c.Can(ctx, kube.Access{Verb: "list", Group: spec.GVR.Group, Version: spec.GVR.Version, Resource: spec.GVR.Resource, Namespace: checkNS}); err == nil && ok {
 					mu.Lock()
 					acc.kinds[spec.Kind] = true
 					mu.Unlock()
 				}
-			}(spec, checkNS)
+			})
 		}
 	}
 
 	// Check cluster usage access: requires listing both nodes and metrics.k8s.io/nodes.
 	var canNodes, canMetrics bool
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	run(func() {
 		if ok, err := c.Can(ctx, kube.Access{Verb: "list", Version: "v1", Resource: "nodes"}); err == nil && ok {
 			mu.Lock()
 			canNodes = true
 			mu.Unlock()
 		}
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	run(func() {
 		if ok, err := c.Can(ctx, kube.Access{Verb: "list", Group: "metrics.k8s.io", Version: "v1beta1", Resource: "nodes"}); err == nil && ok {
 			mu.Lock()
 			canMetrics = true
 			mu.Unlock()
 		}
-	}()
+	})
 	wg.Wait()
 	acc.usage = canNodes && canMetrics
 	return acc

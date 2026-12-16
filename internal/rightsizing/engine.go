@@ -66,8 +66,9 @@ type Engine struct {
 
 	flushMu sync.Mutex
 
-	promMu sync.Mutex
-	prom   map[promCacheKey]promAnswer
+	promMu    sync.Mutex
+	prom      map[promCacheKey]promAnswer
+	promCalls map[promCacheKey]*promCall
 
 	runMu sync.Mutex
 	stop  context.CancelFunc
@@ -164,6 +165,7 @@ func (e *Engine) Pause() {
 	e.mu.Unlock()
 	e.promMu.Lock()
 	e.prom = nil
+	e.promCalls = nil
 	e.promMu.Unlock()
 }
 
@@ -371,14 +373,20 @@ func (e *Engine) UsageFrom(ctx context.Context, scope string, q Query, p Period)
 	}}, nil
 }
 
+type promCall struct {
+	done  chan struct{}
+	usage map[promKey]Usage
+	err   error
+}
+
 func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window time.Duration) (map[promKey]Usage, error) {
-	e.promMu.Lock()
-	defer e.promMu.Unlock()
 	now := e.o.Now()
+	key := promCacheKey{scope, window}
+
+	e.promMu.Lock()
 	if e.prom == nil {
 		e.prom = map[promCacheKey]promAnswer{}
 	}
-	key := promCacheKey{scope, window}
 	if len(e.prom) > 64 {
 		clear(e.prom)
 	}
@@ -388,13 +396,40 @@ func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window tim
 		ttl = promFailed
 	}
 	if ok && now.Sub(a.at) < ttl {
+		e.promMu.Unlock()
 		return a.usage, a.err
 	}
-	// One answer is shared: a caller that goes away must not fail the others.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
-	defer cancel()
-	a.usage, a.err = promUsage(ctx, q, window)
-	a.at = now
-	e.prom[key] = a
-	return a.usage, a.err
+	if e.promCalls == nil {
+		e.promCalls = map[promCacheKey]*promCall{}
+	}
+	call := e.promCalls[key]
+	if call == nil {
+		call = &promCall{done: make(chan struct{})}
+		e.promCalls[key] = call
+		go func() {
+			// One answer is shared: a caller that goes away must not fail the others.
+			pctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			defer cancel()
+			usage, err := promUsage(pctx, q, window)
+			e.promMu.Lock()
+			if e.prom == nil {
+				e.prom = map[promCacheKey]promAnswer{}
+			}
+			e.prom[key] = promAnswer{usage: usage, err: err, at: now}
+			call.usage, call.err = usage, err
+			if e.promCalls[key] == call {
+				delete(e.promCalls, key)
+			}
+			e.promMu.Unlock()
+			close(call.done)
+		}()
+	}
+	e.promMu.Unlock()
+
+	select {
+	case <-call.done:
+		return call.usage, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }

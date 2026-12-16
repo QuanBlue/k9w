@@ -29,6 +29,8 @@ type Object = map[string]any
 // GetObject fetches one object. ns is "" for cluster-scoped objects. The
 // object is returned to the caller and not retained.
 func (c *Client) GetObject(ctx context.Context, gvr GVR, ns, name string) (Object, error) {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
 	resp, err := c.get(ctx, append(gvr.path(ns), name), nil, "application/json")
 	if err != nil {
 		return nil, err
@@ -61,8 +63,10 @@ func (c *Client) EachObject(ctx context.Context, gvr GVR, ns string, sel Selecto
 		if cont != "" {
 			q.Set("continue", cont)
 		}
-		resp, err := c.get(ctx, gvr.path(ns), q, "application/json")
+		pctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+		resp, err := c.get(pctx, gvr.path(ns), q, "application/json")
 		if err != nil {
+			cancel()
 			return err
 		}
 		var page struct {
@@ -75,6 +79,7 @@ func (c *Client) EachObject(ctx context.Context, gvr GVR, ns string, sel Selecto
 		dec.UseNumber()
 		err = dec.Decode(&page)
 		resp.Body.Close()
+		cancel()
 		if err != nil {
 			return fmt.Errorf("decode %s list: %w", gvr, err)
 		}

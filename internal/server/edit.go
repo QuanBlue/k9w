@@ -54,7 +54,7 @@ func (s *Server) editObject(w http.ResponseWriter, r *http.Request, c *kube.Clie
 	if err != nil {
 		return badRequest("bad_request", "cannot encode the object")
 	}
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	res, err := c.Update(ctx, t.gvr, t.ns, t.name, payload)
 	if err != nil {

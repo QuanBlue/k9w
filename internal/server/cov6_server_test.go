@@ -151,12 +151,12 @@ func TestCov6ApiServerDown(t *testing.T) {
 
 	// The workloads cannot be listed at all: the report fails as a whole.
 	e := szEnv(t, cov6Proxy(t, good.srv.URL, cov6Drop("deployments")), src(), []string{"k9w:viewer"})
-	if w, _ := getReport(t, e, "?sections=workloads"); w.Code != http.StatusBadGateway {
+	if w, _ := getReport(t, e, "?sections=workloads"); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("report: %d %s", w.Code, w.Body)
 	}
 	// So does the projection that reads the cluster.
 	body := `{"users":{"current":10,"targets":[{"label":"x2","users":20}]}}`
-	if w, _ := post(t, e, body); w.Code != http.StatusBadGateway {
+	if w, _ := post(t, e, body); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("projection: %d %s", w.Code, w.Body)
 	}
 

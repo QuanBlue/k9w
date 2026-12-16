@@ -165,9 +165,11 @@ type Factory struct {
 	probe     *Client
 	probeErr  error
 
-	verMu sync.Mutex
-	ver   string
-	verAt time.Time
+	verMu       sync.Mutex
+	ver         string
+	verAt       time.Time
+	verFailedAt time.Time
+	verCall     *verCall
 
 	// shared: the cluster is served in shared-identity mode (shared.go): every
 	// account with the factory's own credential, k9w enforcing the roles.
@@ -519,13 +521,46 @@ func (f *Factory) Ready(ctx context.Context) error {
 	return c.Ready(ctx)
 }
 
-// ServerVersion returns the API server's gitVersion, cached for 10 minutes.
-func (f *Factory) ServerVersion(ctx context.Context) (string, error) {
-	f.verMu.Lock()
-	defer f.verMu.Unlock()
-	if f.ver != "" && time.Since(f.verAt) < 10*time.Minute {
-		return f.ver, nil
+const (
+	serverVersionTTL         = 10 * time.Minute
+	serverVersionFailBackoff = 30 * time.Second
+	serverVersionFastWait    = 150 * time.Millisecond
+)
+
+type verCall struct {
+	done    chan struct{}
+	started time.Time
+	ver     string
+	err     error
+}
+
+func (f *Factory) startVersionFetchLocked() *verCall {
+	if f.verCall != nil {
+		return f.verCall
 	}
+	call := &verCall{done: make(chan struct{}), started: time.Now()}
+	f.verCall = call
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), DefaultReadTimeout)
+		defer cancel()
+		ver, err := f.fetchServerVersion(ctx)
+		f.verMu.Lock()
+		if err == nil {
+			f.ver, f.verAt, f.verFailedAt = ver, time.Now(), time.Time{}
+		} else {
+			f.verFailedAt = time.Now()
+		}
+		call.ver, call.err = ver, err
+		if f.verCall == call {
+			f.verCall = nil
+		}
+		f.verMu.Unlock()
+		close(call.done)
+	}()
+	return call
+}
+
+func (f *Factory) fetchServerVersion(ctx context.Context) (string, error) {
 	c, err := f.probeClient()
 	if err != nil {
 		return "", err
@@ -541,8 +576,78 @@ func (f *Factory) ServerVersion(ctx context.Context) (string, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v); err != nil {
 		return "", err
 	}
-	f.ver, f.verAt = v.GitVersion, time.Now()
-	return f.ver, nil
+	return v.GitVersion, nil
+}
+
+// ServerVersion returns the API server's gitVersion, cached for 10 minutes.
+// Concurrent callers share one in-flight request without holding a lock over
+// network I/O.
+func (f *Factory) ServerVersion(ctx context.Context) (string, error) {
+	if ctx == nil {
+		return f.fetchServerVersion(ctx)
+	}
+	f.verMu.Lock()
+	if f.ver != "" && time.Since(f.verAt) < serverVersionTTL {
+		v := f.ver
+		f.verMu.Unlock()
+		return v, nil
+	}
+	call := f.startVersionFetchLocked()
+	f.verMu.Unlock()
+	select {
+	case <-call.done:
+		return call.ver, call.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// ServerVersionFast returns the cached API server gitVersion without blocking
+// hot paths (such as /api/me) when the API server is slow or unreachable. On a
+// warm cache it returns immediately and refreshes asynchronously past TTL. On a
+// cold cache it waits briefly for a singleflight fetch, then returns "" while
+// the fetch completes in the background.
+func (f *Factory) ServerVersionFast(ctx context.Context) string {
+	f.verMu.Lock()
+	if f.ver != "" {
+		v := f.ver
+		if time.Since(f.verAt) >= serverVersionTTL &&
+			(f.verFailedAt.IsZero() || time.Since(f.verFailedAt) >= serverVersionFailBackoff) {
+			f.startVersionFetchLocked()
+		}
+		f.verMu.Unlock()
+		return v
+	}
+	if !f.verFailedAt.IsZero() && time.Since(f.verFailedAt) < serverVersionFailBackoff {
+		f.verMu.Unlock()
+		return ""
+	}
+	call := f.startVersionFetchLocked()
+	wait := serverVersionFastWait - time.Since(call.started)
+	f.verMu.Unlock()
+	if wait <= 0 {
+		select {
+		case <-call.done:
+			if call.err == nil {
+				return call.ver
+			}
+		default:
+		}
+		return ""
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-call.done:
+		if call.err == nil {
+			return call.ver
+		}
+		return ""
+	case <-t.C:
+		return ""
+	case <-ctx.Done():
+		return ""
+	}
 }
 
 // clientCache is a small LRU of clients keyed by identity.

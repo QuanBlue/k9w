@@ -232,7 +232,7 @@ func (s *Server) helmRollback(w http.ResponseWriter, r *http.Request, c *kube.Cl
 		return err
 	}
 	// A client that goes away must not stop the rollback half-way.
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	n, err := c.HelmRollback(ctx, ns, name, *body.Revision, s.manifestGuard(r))
 	if err != nil {
@@ -247,7 +247,7 @@ func (s *Server) helmUninstall(w http.ResponseWriter, r *http.Request, c *kube.C
 		return err
 	}
 	// A client that goes away must not stop the uninstall half-way.
-	ctx, cancel := mutationContext(r)
+	ctx, cancel := s.mutationContext(r)
 	defer cancel()
 	if err := c.HelmUninstall(ctx, ns, name, s.manifestGuard(r)); err != nil {
 		return err

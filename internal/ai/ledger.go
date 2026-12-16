@@ -197,9 +197,9 @@ type ledger struct {
 	gen     uint64
 	started time.Time
 
-	// writing serialises the writes, reading the reads.
-	writing sync.Mutex
-	reading sync.Mutex
+	// writing serialises the writes; readCall deduplicates reads without holding a lock over I/O.
+	writing  sync.Mutex
+	readCall *ledgerRead
 
 	kick chan struct{}
 	stop chan struct{}
@@ -386,42 +386,60 @@ func (l *ledger) sweep(now time.Time) {
 	l.delta.prune(now)
 }
 
+type ledgerRead struct {
+	done chan struct{}
+}
+
 // refresh reads the central counts unless that was done a moment ago. A read
-// that fails leaves the old ones (see usable).
+// that fails leaves the old ones (see usable). Concurrent callers share one
+// bounded load without holding a lock across I/O.
 func (l *ledger) refresh(ctx context.Context) {
 	if l.b == nil {
 		return
 	}
-	l.reading.Lock()
-	defer l.reading.Unlock()
 	now := l.now()
 	l.mu.Lock()
-	gen := l.gen
 	fresh := l.base != nil && now.Sub(l.readAt) < usageFresh
 	// While the store fails, one try per usageFresh: turns do not queue on it.
 	skip := fresh || now.Sub(l.triedAt) < usageFresh && !l.triedAt.IsZero() && l.triedAt.After(l.readAt)
-	l.mu.Unlock()
 	if skip {
+		l.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageReadTimeout)
-	defer cancel()
-	snap, err := l.b.Load(ctx)
-	var d *usageDoc
-	if err == nil {
-		d, err = decodeUsage(snap.Data[usageDataKey])
+	call := l.readCall
+	if call == nil {
+		gen := l.gen
+		call = &ledgerRead{done: make(chan struct{})}
+		l.readCall = call
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), usageReadTimeout)
+			defer cancel()
+			snap, err := l.b.Load(rctx)
+			var d *usageDoc
+			if err == nil {
+				d, err = decodeUsage(snap.Data[usageDataKey])
+			}
+			l.mu.Lock()
+			l.triedAt = now
+			if err != nil {
+				l.log.Warn("ai: cannot read the usage counters", "err", err)
+			} else if l.gen == gen {
+				// A write in the meantime has seen something newer.
+				l.base, l.readAt = d, now
+				l.gen++
+			}
+			if l.readCall == call {
+				l.readCall = nil
+			}
+			l.mu.Unlock()
+			close(call.done)
+		}()
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.triedAt = now
-	if err != nil {
-		l.log.Warn("ai: cannot read the usage counters", "err", err)
-		return
-	}
-	// A write in the meantime has seen something newer.
-	if l.gen == gen {
-		l.base, l.readAt = d, now
-		l.gen++
+	l.mu.Unlock()
+
+	select {
+	case <-call.done:
+	case <-ctx.Done():
 	}
 }
 

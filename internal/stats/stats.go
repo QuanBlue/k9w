@@ -154,9 +154,9 @@ type Collector struct {
 	gen     uint64
 	started time.Time
 
-	// writing serialises the flushes, reading the reads for queries.
-	writing sync.Mutex
-	reading sync.Mutex
+	// writing serialises the flushes; readCall deduplicates central reads without holding a lock over I/O.
+	writing  sync.Mutex
+	readCall *statsRead
 
 	stop chan struct{}
 	done chan struct{}

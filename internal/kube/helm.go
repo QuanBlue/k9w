@@ -421,7 +421,7 @@ type HelmWatcher struct {
 func (c *Client) WatchHelm(ctx context.Context, ns, rv string) (*HelmWatcher, error) {
 	q := url.Values{"labelSelector": {helmLabelOwner}, "watch": {"1"}, "resourceVersion": {rv}, "allowWatchBookmarks": {"true"}}
 	q.Set("timeoutSeconds", strconv.Itoa(300+int(time.Now().UnixNano()%300)))
-	resp, err := c.get(ctx, secretsGVR.path(ns), q, "application/json")
+	resp, err := c.getStream(ctx, secretsGVR.path(ns), q, "application/json")
 	if err != nil {
 		return nil, forbiddenHint(err)
 	}

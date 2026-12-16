@@ -562,35 +562,59 @@ func decode(raw []byte) (*document, error) {
 
 // ---- reading ----
 
+type statsRead struct {
+	done  chan struct{}
+	stale bool
+}
+
 // refresh reads the central document unless that was done a moment ago. It
-// reports whether what is shown may be out of date.
+// reports whether what is shown may be out of date. Concurrent queries share
+// one bounded store load without holding a lock across I/O.
 func (c *Collector) refresh(ctx context.Context) (stale bool) {
-	c.reading.Lock()
-	defer c.reading.Unlock()
 	c.mu.Lock()
-	gen := c.gen
-	fresh := c.base != nil && c.now().Sub(c.baseAt) < readFresh
-	c.mu.Unlock()
-	if fresh {
+	if c.base != nil && c.now().Sub(c.baseAt) < readFresh {
+		c.mu.Unlock()
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
-	snap, err := c.b.Load(ctx)
-	var d *document
-	if err == nil {
-		d, err = decode(snap.Data[dataKey])
+	call := c.readCall
+	if call == nil {
+		gen := c.gen
+		call = &statsRead{done: make(chan struct{})}
+		c.readCall = call
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+			defer cancel()
+			snap, err := c.b.Load(rctx)
+			var d *document
+			if err == nil {
+				d, err = decode(snap.Data[dataKey])
+			}
+			if err != nil {
+				c.log.Warn("stats: cannot read the statistics; the totals shown may be out of date", "store", c.kind, "err", err)
+			}
+			c.mu.Lock()
+			if err == nil {
+				// A flush in the meantime has seen something newer.
+				if c.gen == gen {
+					c.base, c.baseAt = d, c.now()
+					c.gen++
+				}
+			} else {
+				call.stale = true
+			}
+			if c.readCall == call {
+				c.readCall = nil
+			}
+			c.mu.Unlock()
+			close(call.done)
+		}()
 	}
-	if err != nil {
-		c.log.Warn("stats: cannot read the statistics; the totals shown may be out of date", "store", c.kind, "err", err)
+	c.mu.Unlock()
+
+	select {
+	case <-call.done:
+		return call.stale
+	case <-ctx.Done():
 		return true
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// A flush in the meantime has seen something newer.
-	if c.gen == gen {
-		c.base, c.baseAt = d, c.now()
-		c.gen++
-	}
-	return false
 }

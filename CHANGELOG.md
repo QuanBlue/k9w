@@ -9,6 +9,7 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- A slow or unreachable Kubernetes API server no longer freezes k9w: removed locks held across network and state-store I/O, bounded all API server calls with timeouts (default `20s`) and request-cancellation propagation, kept `/api/me`, static assets, and session checks off blocking API calls, and eliminated WebSocket subscription head-of-line blocking on discovery. REST requests now return `504 apiserver_timeout` on timeouts and `503 apiserver_unavailable` when the API server is unreachable; WebSocket table subscriptions emit per-subscription `stale` frames with the same codes/reasons and keep retrying with backoff until recovery (ADR 0028).
 - Telegram `/ask` uses the text you quote, including with **Reply in another chat**, and explains how to share the text if the quote is missing.
 
 ## [0.12.0] - 2026-12-15

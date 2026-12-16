@@ -99,6 +99,12 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       e.preventDefault();
       e.stopPropagation();
       store.discardAll();
+      return;
+    }
+    if (e.key === "r" && store.active() === "access" && !store.shared() && store.hasAccessCheck() && !store.acChecking() && !store.busy()) {
+      e.preventDefault();
+      e.stopPropagation();
+      store.recheckAccess();
     }
   }
 
@@ -110,6 +116,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       ["s", "save"],
       ["d", "discard"],
     ];
+    if (store.active() === "access" && !store.shared() && store.hasAccessCheck()) hints.push(["r", "recheck"]);
     if (store.active() === "access" && !store.restricted()) hints.push(["j/k", "yaml"]);
     hints.push(["?", "keys"], ["esc", "close"]);
     return hints;
@@ -125,6 +132,9 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       ["s", "Save all changed tabs"],
       ["d", "Discard all unsaved changes"],
     ];
+    if (store.active() === "access" && !store.shared() && store.hasAccessCheck()) {
+      list.push(["r", "Recheck namespace impersonation and RoleBindings"]);
+    }
     if (store.active() === "access" && !store.restricted()) {
       list.push(["j / k", "Scroll RBAC YAML manifest"], ["PgUp / PgDn", "Page RBAC YAML manifest"], ["g / G", "Top / bottom of RBAC YAML"]);
     }

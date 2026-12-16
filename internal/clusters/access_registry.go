@@ -262,6 +262,7 @@ func (r *Registry) storeAccessLocked(ctx context.Context, id string, clean []Acc
 		return nil, err
 	}
 	e.acc.Store(next)
+	e.invalidateAccessCheck()
 	if !sameAccess(old.entries, next.entries) {
 		r.accessChanged(e.id)
 	}
@@ -325,6 +326,7 @@ func (r *Registry) MarkApplied(ctx context.Context, id string) (AdminInfo, error
 		return AdminInfo{}, err
 	}
 	e.acc.Store(next)
+	e.invalidateAccessCheck()
 	return r.adminInfo(e), nil
 }
 

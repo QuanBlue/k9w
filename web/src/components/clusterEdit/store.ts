@@ -297,6 +297,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     onRbacAppliedDone: () => {
       setLocalStale(false);
       if (!anyDirty()) props.onClose();
+      else ac.runAccessCheck(true);
     },
     getOnFlash: () => props.onFlash,
     selectTab,

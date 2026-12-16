@@ -13,6 +13,7 @@ import { adminRows, CONNECTION_ADMIN_ONLY } from "../access";
 import {
   addCluster,
   ApiError,
+  checkClusterAccess,
   clearMetricsSource,
   deleteCluster,
   errorText,
@@ -723,6 +724,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               onSaveGeneral={(f, force) => onEditSaveGeneral(d.cluster.id, f, force)}
               onSavePrimary={savePrimary}
               onSaveAccess={(access) => onEditSaveAccess(d.cluster.id, access)}
+              onCheckAccess={(refresh) => checkClusterAccess(d.cluster.id, { refresh })}
               onSaveLook={(look) => onEditSaveLook(d.cluster.id, look)}
               onLoadMetrics={() => getMetricsSource(d.cluster.id)}
               onSaveMetrics={(body) => onEditSaveMetrics(d.cluster.id, body)}

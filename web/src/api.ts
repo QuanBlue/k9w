@@ -1405,12 +1405,36 @@ export interface ClusterTest {
 
 const clusterPath = (id: string) => `/api/admin/clusters/${encodeURIComponent(id)}`;
 
+export type AccessCheckStatus = "ok" | "impersonation_not_allowed" | "no_binding" | "unknown";
+
+export interface AccessCheckItem {
+  namespace: string;
+  role: AccessRole;
+  group: string;
+  status: AccessCheckStatus;
+  message?: string;
+}
+
+export interface AccessCheckResult {
+  cluster: string;
+  mode?: ClusterMode;
+  checkedAt?: string;
+  cached?: boolean;
+  items: AccessCheckItem[];
+}
+
 export const listAdminClusters = (o: { background?: boolean; signal?: AbortSignal } = {}) =>
   request<{ clusters: AdminCluster[]; writable: boolean; storeProblem?: string }>("/api/admin/clusters", o);
 export const addCluster = (body: ClusterBody) => request<{ cluster: AdminCluster; promoted?: PromotedLink[] }>("/api/admin/clusters", { method: "POST", body });
 export const updateCluster = (id: string, body: ClusterBody) => request<{ cluster: AdminCluster }>(clusterPath(id), { method: "PUT", body });
 /** Saves the access table of a cluster (the primary one is "default"); step-up needed. */
 export const putClusterAccess = (id: string, access: AccessEntry[]) => request<{ cluster: AdminCluster; promoted?: PromotedLink[] }>(clusterPath(id), { method: "PUT", body: { access } });
+/** Checks per-(namespace, role) impersonation and RoleBindings via live SSARs (cached 2m; refresh bypasses cache). */
+export const checkClusterAccess = (id: string, o: { refresh?: boolean; background?: boolean; signal?: AbortSignal } = {}) =>
+  request<AccessCheckResult>(`${clusterPath(id)}/access/check${o.refresh ? "?refresh=1" : ""}`, {
+    background: o.background ?? true,
+    signal: o.signal,
+  });
 /** Says the RBAC manifest of the cluster, as it is now, was applied. */
 export const markRbacApplied = (id: string) => request<{ cluster: AdminCluster }>(`${clusterPath(id)}/rbac-applied`, { method: "POST", body: {} });
 export const deleteCluster = (id: string) => request<object>(clusterPath(id), { method: "DELETE" });

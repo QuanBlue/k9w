@@ -1234,6 +1234,7 @@ export const en: Section[] = [
           {
             list: [
               "Roles: `viewer`, `editor`, `admin`, `cluster-admin`, on all namespaces or a list. A new row has `none` until you choose. A k9w cluster admin gives only `viewer` and `editor` in listed namespaces.",
+              "Each saved namespace-scoped chip is checked live when the Access tab opens, after Save, and via `<Recheck>` (`r`, bypassing the 2-minute cache): `✓` ready, `⚠` impersonation not allowed or missing RoleBinding (with fix guidance), or `?` unknown.",
               "People not named do not see the cluster.",
               "`shared identity` (MODE column): the cluster's credentials cannot impersonate. Everyone uses the kubeconfig, k9w enforces the roles, and roles above what the kubeconfig can do are greyed out with the reason. A row marked `exceeds the kubeconfig's rights` is kept but capped.",
             ],

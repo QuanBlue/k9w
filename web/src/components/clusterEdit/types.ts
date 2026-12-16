@@ -1,6 +1,7 @@
 // Shared types and row helpers for the tabbed ClusterEditModal.
 
 import type {
+  AccessCheckResult,
   AccessEntry,
   AdminCluster,
   ClusterAIBody,
@@ -99,6 +100,7 @@ export interface ClusterEditModalProps {
   onSaveGeneral: (f: ClusterForm, force: boolean) => Promise<SaveFailure | null>;
   onSavePrimary: (v: PrimaryValues) => void;
   onSaveAccess: (access: AccessEntry[]) => Promise<{ error?: string; rbacStale?: boolean; promoted?: PromotedLink[] }>;
+  onCheckAccess?: (refresh?: boolean) => Promise<AccessCheckResult>;
   onSaveLook: (look: Look) => Promise<string | null>;
   onLoadMetrics: () => Promise<MetricsView>;
   onSaveMetrics: (body: MetricsBody) => Promise<string | null>;

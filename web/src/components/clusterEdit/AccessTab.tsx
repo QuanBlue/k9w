@@ -9,6 +9,92 @@ import { Combobox, Select } from "../Select";
 import type { ClusterEditStore } from "./store";
 import { SUBJECTS, wholeCluster, type AccessRow } from "./types";
 
+function chipStatus(ns: string, role: AccessRow["role"], store: ClusterEditStore) {
+  if (store.shared()) {
+    return {
+      status: undefined as string | undefined,
+      mark: "",
+      markCls: "",
+      missing: false,
+      ok: false,
+      nobind: false,
+      unknown: false,
+      title: undefined as string | undefined,
+      aria: undefined as string | undefined,
+    };
+  }
+  const chk = store.acCheckOf(ns, role);
+  const isHelmPrimary = store.acAllowedNs() !== undefined;
+  const staticMissing = store.acIsMissingNs(ns);
+  if (chk) {
+    switch (chk.status) {
+      case "ok":
+        return {
+          status: "ok",
+          mark: "✓",
+          markCls: "ac-st ac-st-ok",
+          missing: false,
+          ok: true,
+          nobind: false,
+          unknown: false,
+          aria: "ready",
+          title: `${ns} (${role}): ready`,
+        };
+      case "impersonation_not_allowed":
+        return {
+          status: "impersonation_not_allowed",
+          mark: "⚠",
+          markCls: "ac-st ac-st-warn",
+          missing: true,
+          ok: false,
+          nobind: false,
+          unknown: false,
+          aria: isHelmPrimary ? "not allowed by Helm (rbac.accessNamespaces)" : "impersonation not allowed",
+          title: isHelmPrimary
+            ? `${ns}: not allowed by Helm (rbac.accessNamespaces)`
+            : `${ns}: impersonation not allowed — apply the RBAC YAML (y on the cluster row)`,
+        };
+      case "no_binding":
+        return {
+          status: "no_binding",
+          mark: "⚠",
+          markCls: "ac-st ac-st-warn",
+          missing: false,
+          ok: false,
+          nobind: true,
+          unknown: false,
+          aria: "no RoleBinding",
+          title: isHelmPrimary
+            ? `${ns} (${role}): no RoleBinding${chk.message ? ` (${chk.message})` : ""} — Set rbac.accessBindings: true in Helm, or apply the RoleBindings (y on the cluster row)`
+            : `${ns} (${role}): no RoleBinding${chk.message ? ` (${chk.message})` : ""} — apply the RoleBindings (y on the cluster row)`,
+        };
+      case "unknown":
+        return {
+          status: "unknown",
+          mark: "?",
+          markCls: "ac-st ac-st-unknown",
+          missing: false,
+          ok: false,
+          nobind: false,
+          unknown: true,
+          aria: "unknown",
+          title: `${ns} (${role}): unknown${chk.message ? ` — ${chk.message}` : ""}`,
+        };
+    }
+  }
+  return {
+    status: undefined,
+    mark: "",
+    markCls: "",
+    missing: staticMissing,
+    ok: false,
+    nobind: false,
+    unknown: false,
+    aria: undefined,
+    title: staticMissing ? `${ns} is not in Helm rbac.accessNamespaces` : undefined,
+  };
+}
+
 function RbacSection(props: { store: ClusterEditStore }): JSX.Element {
   return (
     <Show when={!props.store.restricted()}>
@@ -158,15 +244,29 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                             }
                           >
                             <For each={r().namespaces}>
-                              {(n) => (
-                                <span
-                                  class="ac-chip"
-                                  classList={{ "ac-chip-missing": props.store.acIsMissingNs(n) }}
-                                  title={props.store.acIsMissingNs(n) ? `${n} is not in Helm rbac.accessNamespaces` : undefined}
-                                >
-                                  {n}
-                                </span>
-                              )}
+                              {(n) => {
+                                const st = () => chipStatus(n, r().role, props.store);
+                                return (
+                                  <span
+                                    class="ac-chip"
+                                    classList={{
+                                      "ac-chip-missing": st().missing,
+                                      "ac-chip-ok": st().ok,
+                                      "ac-chip-nobind": st().nobind,
+                                      "ac-chip-unknown": st().unknown,
+                                    }}
+                                    data-ac-status={st().status}
+                                    title={st().title}
+                                  >
+                                    {n}
+                                    <Show when={st().mark}>
+                                      <span class={st().markCls} aria-label={st().aria}>
+                                        {st().mark}
+                                      </span>
+                                    </Show>
+                                  </span>
+                                );
+                              }}
                             </For>
                           </Show>
                         </Show>
@@ -244,18 +344,32 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
                       </Show>
                     </Show>
                     <For each={r().namespaces}>
-                      {(n) => (
-                        <span
-                          class="ac-chip"
-                          classList={{ "ac-chip-missing": props.store.acIsMissingNs(n) }}
-                          title={props.store.acIsMissingNs(n) ? `${n} is not in Helm rbac.accessNamespaces` : undefined}
-                        >
-                          {n}
-                          <button type="button" aria-label={`remove namespace ${n}`} title="Remove this namespace" onClick={() => props.store.acPatch(i, { namespaces: r().namespaces.filter((x) => x !== n) })}>
-                            ×
-                          </button>
-                        </span>
-                      )}
+                      {(n) => {
+                        const st = () => chipStatus(n, r().role, props.store);
+                        return (
+                          <span
+                            class="ac-chip"
+                            classList={{
+                              "ac-chip-missing": st().missing,
+                              "ac-chip-ok": st().ok,
+                              "ac-chip-nobind": st().nobind,
+                              "ac-chip-unknown": st().unknown,
+                            }}
+                            data-ac-status={st().status}
+                            title={st().title}
+                          >
+                            {n}
+                            <Show when={st().mark}>
+                              <span class={st().markCls} aria-label={st().aria}>
+                                {st().mark}
+                              </span>
+                            </Show>
+                            <button type="button" aria-label={`remove namespace ${n}`} title="Remove this namespace" onClick={() => props.store.acPatch(i, { namespaces: r().namespaces.filter((x) => x !== n) })}>
+                              ×
+                            </button>
+                          </span>
+                        );
+                      }}
                     </For>
                     <Show when={!wholeCluster(r().role)}>
                       <Combobox
@@ -309,6 +423,23 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
         <button type="button" class="btn" disabled={!props.store.clusterEditable() || props.store.busy()} onClick={() => props.store.acAddRow()}>
           &lt;Add entry&gt;
         </button>
+        <Show when={!props.store.shared() && props.store.hasAccessCheck() && (props.store.acHasNsRows() || props.store.acChecking() || props.store.acCheckErr() !== "")}>
+          <button
+            type="button"
+            class="btn ac-recheck"
+            data-ac-recheck=""
+            disabled={props.store.acChecking() || props.store.busy()}
+            title="Recheck namespace impersonation and RoleBindings (r)"
+            onClick={() => props.store.recheckAccess()}
+          >
+            &lt;{props.store.acChecking() ? "Checking…" : "Recheck"}&gt;
+          </button>
+          <InfoTip
+            id="ac-check-help"
+            label="About live access checks"
+            text="Verifies each saved namespace-scoped (namespace, role) group by impersonating k9w:ns:<ns>:<role> and running SelfSubjectAccessReview (✓ ready, ⚠ not allowed or no RoleBinding, ? unknown). Cached for 2 minutes; Recheck (r) queries live."
+          />
+        </Show>
       </div>
       <Show when={props.store.acRows().map((_, i) => props.store.acOver(i)).some((x) => x !== "")}>
         <div class="cl-warn" role="note" aria-label="Rows above the kubeconfig's rights">
@@ -331,7 +462,7 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
         <div class="cl-warn ac-ns-warn" role="note" aria-label="Namespaces missing from Helm rbac.accessNamespaces" data-ac-missing-ns="">
           <div class="ac-ns-warn-head">
             <span>
-              Namespace(s) not in Helm <code>rbac.accessNamespaces</code>: <strong>{props.store.acMissingNs().join(", ")}</strong>.
+              <span aria-hidden="true">⚠</span> Not allowed by Helm (<code>rbac.accessNamespaces</code>): <strong>{props.store.acMissingNs().join(", ")}</strong>.
             </span>
             <InfoTip
               id="ac-ns-help"
@@ -356,6 +487,65 @@ export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
               &lt;{copiedNs() ? "Copied" : "Copy"}&gt;
             </button>
           </div>
+        </div>
+      </Show>
+      <Show when={props.store.acRemoteImpersonationDenied().length > 0}>
+        <div class="cl-warn ac-ns-warn" role="note" aria-label="Impersonation not allowed on this cluster" data-ac-remote-imp="">
+          <div class="ac-ns-warn-head">
+            <span>
+              <span aria-hidden="true">⚠</span> Impersonation not allowed:{" "}
+              <strong>{props.store.acRemoteImpersonationDenied().map((x) => `${x.namespace} (${x.role})`).join(", ")}</strong>.
+            </span>
+          </div>
+          <div>
+            Apply the updated RBAC manifest (<code>y</code> on the cluster row) so this cluster&apos;s impersonator ClusterRole allows those groups.
+          </div>
+        </div>
+      </Show>
+      <Show when={props.store.acNoBindingItems().length > 0}>
+        <div class="cl-warn ac-bind-warn" role="note" aria-label="Missing RoleBindings for namespace rows" data-ac-no-binding="">
+          <div class="ac-ns-warn-head">
+            <span>
+              <span aria-hidden="true">⚠</span> No RoleBinding:{" "}
+              <strong>{props.store.acNoBindingItems().map((x) => `${x.namespace} (${x.role})`).join(", ")}</strong>.
+            </span>
+            <InfoTip
+              id="ac-bind-help"
+              label="About namespace RoleBindings"
+              text={
+                props.store.acAllowedNs() !== undefined
+                  ? "Impersonation succeeded for these groups, but Kubernetes RBAC denied their baseline action in the namespace (viewer: list pods; editor: list pods + patch deployments; admin: list pods + patch deployments + create rolebindings). Note: rbac.accessBindings binds viewer and editor only; admin RoleBindings come from y."
+                  : "Impersonation succeeded for these groups, but Kubernetes RBAC denied their baseline action in the namespace (viewer: list pods; editor: list pods + patch deployments; admin: list pods + patch deployments + create rolebindings)."
+              }
+            />
+          </div>
+          <div>
+            <Show
+              when={props.store.acAllowedNs() !== undefined}
+              fallback={
+                <>
+                  Apply the RoleBindings (<code>y</code> on the cluster row).
+                </>
+              }
+            >
+              Set <code>rbac.accessBindings: true</code> in Helm, or apply the RoleBindings (<code>y</code> on the cluster row).
+            </Show>
+          </div>
+        </div>
+      </Show>
+      <Show when={props.store.acUnknownItems().length > 0 || props.store.acCheckErr() !== ""}>
+        <div class="cl-hint ac-check-unknown" role="status" aria-label="Unverified namespace access entries" data-ac-check-unknown="">
+          <Show when={props.store.acUnknownItems().length > 0}>
+            <div>
+              <span aria-hidden="true">?</span> Unknown status:{" "}
+              {props.store.acUnknownItems().map((x) => `${x.namespace} (${x.role})${x.message ? `: ${x.message}` : ""}`).join("; ")}.
+            </div>
+          </Show>
+          <Show when={props.store.acCheckErr() !== ""}>
+            <div>
+              <span aria-hidden="true">?</span> Access check failed: {props.store.acCheckErr()}.
+            </div>
+          </Show>
         </div>
       </Show>
       <Show when={props.store.acWide().length > 0}>

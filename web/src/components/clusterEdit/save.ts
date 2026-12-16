@@ -291,6 +291,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
         failTab("access", res.error);
       } else {
         ctx.ac.applyAccessSaved(all);
+        ctx.ac.runAccessCheck(true);
         if (res.rbacStale !== undefined) {
           ctx.setLocalStale(res.rbacStale);
           rbacStaleResult = res.rbacStale;

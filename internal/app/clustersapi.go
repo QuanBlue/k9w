@@ -69,6 +69,9 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	// does not exist yet (the Add dialog), or a stored one.
 	adm.Handle("GET /api/admin/clusters/rbac.yaml", c.svc.AdminOnly(false, c.rbac))
 	adm.Handle("GET /api/admin/clusters/{id}/rbac.yaml", c.svc.AdminOnly(false, c.rbac))
+	// Live impersonation + RoleBinding readiness check for namespace-scoped rows
+	// (read-only, cached 2m per cluster, ?refresh=1 bypasses cache).
+	adm.Handle("GET /api/admin/clusters/{id}/access/check", c.svc.Scoped(false, c.accessCheck))
 }
 
 // throttle refuses the call (429 rate_limited, with Retry-After) when the
@@ -117,6 +120,24 @@ func (c *clustersAPI) rbac(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, y)
+	return nil
+}
+
+// accessCheck verifies, per namespace-scoped (namespace, role) entry of cluster
+// id's access table, whether impersonation and baseline RBAC bindings work.
+func (c *clustersAPI) accessCheck(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	sc := auth.ScopeOf(r)
+	if !sc.Has(id) && !(id == "" && sc.Has(clusters.DefaultID)) {
+		return errNotYours
+	}
+	q := r.URL.Query().Get("refresh")
+	refresh := q == "1" || strings.EqualFold(q, "true")
+	res, err := c.reg.CheckAccess(r.Context(), id, sess.Username, refresh)
+	if err != nil {
+		return c.clusterError(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, res)
 	return nil
 }
 

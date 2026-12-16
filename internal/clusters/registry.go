@@ -195,6 +195,10 @@ type entry struct {
 	ceilAt    atomic.Int64
 	refusedAt atomic.Int64
 
+	// acCheckMu guards acCheck (per-cluster access-check cache; never held across network I/O).
+	acCheckMu sync.Mutex
+	acCheck   *accessCheckCache
+
 	// stop ends the monitor of this entry; guarded by Registry.wmu.
 	stop context.CancelFunc
 

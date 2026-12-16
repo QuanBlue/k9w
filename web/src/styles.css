@@ -4896,14 +4896,40 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   border: 1px solid var(--border, currentColor);
   border-radius: 3px;
 }
-.ac-chip-missing {
+.ac-chip-missing,
+.ac-chip-nobind {
   border-color: var(--msg-warn);
   color: var(--msg-warn);
 }
-.ac-ns-warn {
+.ac-chip-ok {
+  border-color: color-mix(in srgb, var(--on) 55%, var(--border, currentColor));
+}
+.ac-chip-unknown {
+  border-color: var(--dim);
+}
+.ac-st {
+  font-weight: 600;
+  line-height: 1;
+}
+.ac-st-ok {
+  color: var(--on);
+}
+.ac-st-warn {
+  color: var(--msg-warn);
+}
+.ac-st-unknown {
+  color: var(--dim);
+}
+.ac-ns-warn,
+.ac-bind-warn {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.ac-check-unknown {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .ac-ns-warn-head {
   display: flex;

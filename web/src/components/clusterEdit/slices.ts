@@ -1,6 +1,6 @@
 // Per-tab reactive state slices for ClusterEditModal, composed by createClusterEditStore.
 
-import { createEffect, createMemo, createSignal, on, type Accessor, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor, type Setter } from "solid-js";
 import {
   accessNamespacesSnippet,
   adminRows,
@@ -18,6 +18,7 @@ import {
   getNamespaces,
   listGroups,
   listUsers,
+  type AccessCheckItem,
   type AccessEntry,
   type ClusterAIMode,
   type ClusterAIView,
@@ -230,7 +231,16 @@ export function createAccessSlice(
   const [acGroups, setAcGroups] = createSignal<string[]>([]);
   const [acSpaces, setAcSpaces] = createSignal<string[]>([]);
   const [acErr, setAcErr] = createSignal("");
+  const [acChecks, setAcChecks] = createSignal<Record<string, AccessCheckItem>>({});
+  const [acChecking, setAcChecking] = createSignal(false);
+  const [acCheckErr, setAcCheckErr] = createSignal("");
   let acHintsLoaded = false;
+  let acCheckStarted = false;
+  let acCheckSeq = 0;
+  let acDisposed = false;
+  onCleanup(() => {
+    acDisposed = true;
+  });
 
   const shared = () => props.cluster.mode === "shared";
   const ceiling = () => (shared() ? props.cluster.ceiling : undefined);
@@ -289,8 +299,33 @@ export function createAccessSlice(
   const acWide = () => entriesOf(acRows()).filter((e) => e.name !== "" && allNamespacesRow(e));
   // Known in-cluster Helm rbac.accessNamespaces (primary cluster, impersonation mode only; undefined = unknown).
   const acAllowedNs = () => (props.cluster.primary && !shared() ? props.cluster.accessNamespaces : undefined);
+  const acCheckKey = (ns: string, role: string) => `${ns}\0${role}`;
+  const acCheckOf = (ns: string, role: AccessEntry["role"]): AccessCheckItem | undefined => acChecks()[acCheckKey(ns, role)];
+  const sortCheckItems = (list: AccessCheckItem[]) =>
+    list.sort((a, b) => (a.namespace === b.namespace ? a.role.localeCompare(b.role) : a.namespace.localeCompare(b.namespace)));
+  const acImpersonationDeniedItems = createMemo(() =>
+    sortCheckItems(Object.values(acChecks()).filter((x) => x.status === "impersonation_not_allowed")),
+  );
+  const acRemoteImpersonationDenied = createMemo(() => (acAllowedNs() === undefined ? acImpersonationDeniedItems() : []));
+  const acNoBindingItems = createMemo(() =>
+    sortCheckItems(Object.values(acChecks()).filter((x) => x.status === "no_binding")),
+  );
+  const acUnknownItems = createMemo(() =>
+    sortCheckItems(Object.values(acChecks()).filter((x) => x.status === "unknown")),
+  );
+  const hasNsScopedEntries = (list: readonly AccessEntry[] | undefined): boolean =>
+    effective(list).some(
+      (e) => !e.none && e.namespaces.length > 0 && (e.role === "viewer" || e.role === "editor" || e.role === "admin"),
+    );
+  const acHasNsRows = createMemo(() => hasNsScopedEntries(entriesOf(acRows())));
   const acRowMissingNs = (i: number): string[] => rowMissingAccessNamespaces(entriesOf([acRows()[i]!])[0]!, acAllowedNs());
-  const acMissingNs = createMemo(() => missingAccessNamespaces(entriesOf(acRows()), acAllowedNs()));
+  const acMissingNs = createMemo(() => {
+    const allowed = acAllowedNs();
+    if (allowed === undefined) return [];
+    const miss = new Set(missingAccessNamespaces(entriesOf(acRows()), allowed));
+    for (const it of acImpersonationDeniedItems()) miss.add(it.namespace);
+    return [...miss].sort();
+  });
   const acMissingSnippet = createMemo(() => {
     const miss = acMissingNs();
     return miss.length > 0 ? accessNamespacesSnippet(acAllowedNs() ?? [], miss) : "";
@@ -300,9 +335,51 @@ export function createAccessSlice(
     return allowed !== undefined && !allowed.includes(ns);
   };
 
+  function runAccessCheck(refresh = false) {
+    if (shared() || !props.onCheckAccess) return;
+    if (!hasNsScopedEntries(acBase)) {
+      acCheckSeq++;
+      setAcChecks({});
+      setAcCheckErr("");
+      setAcChecking(false);
+      return;
+    }
+    const seq = ++acCheckSeq;
+    setAcChecking(true);
+    setAcCheckErr("");
+    props.onCheckAccess(refresh).then(
+      (res) => {
+        if (acDisposed || seq !== acCheckSeq) return;
+        const map: Record<string, AccessCheckItem> = {};
+        for (const item of res.items ?? []) {
+          map[acCheckKey(item.namespace, item.role)] = item;
+        }
+        setAcChecks(map);
+        setAcChecking(false);
+      },
+      (e) => {
+        if (acDisposed || seq !== acCheckSeq) return;
+        setAcCheckErr(errorText(e).replace(/^\d+ /, "") || "could not check namespace access");
+        setAcChecking(false);
+      },
+    );
+  }
+
+  function ensureAccessCheck() {
+    if (acCheckStarted) return;
+    acCheckStarted = true;
+    runAccessCheck(false);
+  }
+
+  function recheckAccess() {
+    acCheckStarted = true;
+    runAccessCheck(true);
+  }
+
   const accessDirty = createMemo(() => clusterEditable() && JSON.stringify(entriesOf(acRows())) !== acInitJson());
 
   function ensureAccessHints() {
+    ensureAccessCheck();
     if (acHintsLoaded) return;
     acHintsLoaded = true;
     listUsers({ background: true }).then((r) => setAcUsers(r.users.map((u) => u.username)), () => {});
@@ -348,6 +425,17 @@ export function createAccessSlice(
     acMissingNs,
     acMissingSnippet,
     acIsMissingNs,
+    hasAccessCheck: () => !!props.onCheckAccess,
+    acChecking,
+    acCheckErr,
+    acCheckOf,
+    acHasNsRows,
+    acRemoteImpersonationDenied,
+    acNoBindingItems,
+    acUnknownItems,
+    ensureAccessCheck,
+    runAccessCheck,
+    recheckAccess,
     accessDirty,
     ensureAccessHints,
     applyAccessSaved: (all: AccessEntry[]) => {

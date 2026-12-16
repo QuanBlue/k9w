@@ -97,6 +97,8 @@ describe("ContextMenu", () => {
     expect(e.preventDefault).toHaveBeenCalled();
     const box = t.box()!;
     expect(box.props["aria-label"]).toBe("pod web-1");
+    // Visual title header is rendered inside the menu box
+    expect(findAll(box, "div").some((d) => d.props.class === "ctx-title" && textOf(d) === "pod web-1")).toBe(true);
     // 1000 - 14 - 120 = 866; 800 - 14 - 300 = 486; the window is 800 - 28 = 772 tall
     expect(box.props.style).toEqual({ left: "866px", top: "486px", "max-height": "772px" });
     expect(dom.focused).toContain(box);

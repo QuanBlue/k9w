@@ -354,12 +354,18 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
   const warned = createMemo(() => st().s === "app" && phaseAt(sessionEnd(), now()) === "warn");
   createEffect(on(warned, (w) => w && void checkSession(true), { defer: true }));
   const [extending, setExtending] = createSignal(false);
+  const [extendErr, setExtendErr] = createSignal<string | null>(null);
+  createEffect(() => {
+    if (!warning()) setExtendErr(null);
+  });
   async function extendSession() {
     if (extending()) return;
     setExtending(true);
+    setExtendErr(null);
     try {
       const v = await checkSession(false);
       if (v === "ok") setDismissed(undefined);
+      else if (v === "retry") setExtendErr("Could not reach the server to extend your session. Try again.");
     } finally {
       setExtending(false);
     }
@@ -443,7 +449,7 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
           {(m) => <ErrorScreen message={m()} onRetry={() => dispatch({ e: "retry" })} />}
         </Match>
         <Match when={st().s === "denied" && (st() as { message: string }).message}>
-          {(m) => <DeniedScreen message={m()} onRetry={() => dispatch({ e: "retry" })} />}
+          {(m) => <DeniedScreen message={m()} onRetry={() => dispatch({ e: "retry" })} onSignOut={() => dispatch({ e: "loggedOut" })} />}
         </Match>
       </Switch>
       <Show when={warning()}>
@@ -469,6 +475,13 @@ export function Root(props: { enroll?: string; tgSecret?: string; router?: Route
                 Dismiss
               </button>
             </span>
+            <Show when={extendErr()}>
+              {(err) => (
+                <span class="session-warn-err" role="alert">
+                  {err()}
+                </span>
+              )}
+            </Show>
           </div>
         )}
       </Show>

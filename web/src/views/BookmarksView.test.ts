@@ -79,7 +79,11 @@ vi.mock("./TableView", () => ({
   tableKeys: (...args: unknown[]) => h.tableKeys(...args),
   TableFrame: (props: any) => {
     h.frameProps = props;
-    return [createNode("table-frame", `${props.title} ${props.scope}`), props.bar];
+    return [
+      () => createNode("table-frame", `${props.title} ${props.extra ?? props.scope ?? ""}`),
+      props.bar,
+      () => (props.m?.total() === 0 && props.empty ? createNode("empty", `${props.empty.text} ${props.empty.hint ?? ""}`) : null),
+    ];
   },
 }));
 
@@ -193,8 +197,10 @@ describe("BookmarkDialog", () => {
 });
 
 describe("BookmarksView", () => {
-  it("shows empty banner, responds to storage events, opens, renames, and deletes bookmarks", () => {
+  it("shows empty state via extra (not scope), responds to storage events, opens, renames, and deletes bookmarks", () => {
     const t = setupView();
+    expect(h.frameProps.scope).toBeUndefined();
+    expect(h.frameProps.extra).toContain("0/100 in this browser");
     expect(textOf(t.root)).toContain("No bookmarks yet");
     expect(h.focusGrid).toHaveBeenCalled();
 

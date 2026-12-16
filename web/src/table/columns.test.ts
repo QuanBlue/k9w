@@ -38,6 +38,16 @@ describe("narrowCols", () => {
     expect(named(ev, narrowCols(ev, [0, 1, 2, 3], [8, 80, 10, 10], 55))).toEqual(["Last Seen", "Message", "ExtraA"]);
     expect(narrowCols(cols("Name"), [0, 99], [40], 20)).toEqual([0]);
   });
+  it("drops low-priority %CPU/%MEM columns on 1024px-class frames when natural widths overflow by >25%", () => {
+    const rich = cols("NAMESPACE", "NAME", "READY", "STATUS", "RESTARTS", "IP", "NODE", "CPU", "MEM", "%CPU/R", "%CPU/L", "%MEM/R", "%MEM/L", "AGE");
+    const w = [14, 34, 6, 16, 14, 15, 18, 6, 6, 6, 6, 6, 6, 5]; // sum + gaps = 158 + 42 = 200ch > 125*1.25
+    const idxs = rich.map((_, i) => i);
+    const kept = named(rich, narrowCols(rich, idxs, w, 125));
+    expect(kept).toContain("NAME");
+    expect(kept).toContain("IP");
+    expect(kept).not.toContain("%CPU/R");
+    expect(kept).not.toContain("%MEM/L");
+  });
 });
 
 describe("events order", () => {

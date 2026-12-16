@@ -1,7 +1,7 @@
 // k9s header: cluster info, namespace hotkeys and key hints in columns of at most six
 // rows, and the logo on the right. Columns that do not fit are dropped from the right.
 
-import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { roleLabel } from "../access";
@@ -18,6 +18,8 @@ import { clockText, countdownText, phaseAt, sessionEnd } from "../auth/sessionEn
 export interface Hint {
   key: string;
   label: string;
+  /** Full description for hover tooltip when label is abbreviated. */
+  title?: string;
   /** The binding's key as keyName() spells it ("d", "C-d", "Escape"); a click presses it. */
   press?: string;
   /** Numeric namespace hotkeys are drawn in the k9s fuchsia. */
@@ -59,12 +61,46 @@ export interface HeaderProps {
 
 export const ROWS = 6;
 
-/** The current view's key hints, sorted by action name as k9s does. Hidden actions (disabled on the server) are left out. */
+/** Order everyday Kubernetes actions first so narrower viewports keep core actions visible. */
+const HINT_PRIORITY: Partial<Record<string, number>> = {
+  logs: 10,
+  shell: 11,
+  describe: 12,
+  yaml: 13,
+  edit: 14,
+  delete: 15,
+  prevLogs: 16,
+  allLogs: 17,
+  scale: 18,
+  restart: 19,
+  portForward: 20,
+  debug: 21,
+  decode: 22,
+  reveal: 23,
+  values: 24,
+  history: 25,
+  rules: 26,
+  xray: 27,
+  kill: 28,
+  setImage: 29,
+  markRow: 30,
+  help: 40,
+  ai: 41,
+};
+
+/** The current view's key hints, prioritizing core actions then alphabetical. Hidden actions are left out. */
 export function hintsFrom(bs: readonly Binding[], labels: Partial<Record<string, string>> = {}, hidden: readonly string[] = []): Hint[] {
   return bs
     .filter((b) => b.hint && !hidden.includes(b.action))
-    .map((b) => ({ key: displayKey(b.keys[0]!), label: labels[b.action] ?? b.help, press: b.keys[0]! }))
-    .sort((a, b) => a.label.localeCompare(b.label, "en"));
+    .map((b) => ({
+      key: displayKey(b.keys[0]!),
+      label: labels[b.action] ?? b.hintLabel ?? b.help,
+      title: labels[b.action] ?? b.help,
+      press: b.keys[0]!,
+      prio: HINT_PRIORITY[b.action] ?? 50,
+    }))
+    .sort((a, b) => a.prio - b.prio || a.label.localeCompare(b.label, "en"))
+    .map(({ prio: _, ...h }) => h);
 }
 
 /** Top to bottom, then left to right. */
@@ -84,7 +120,7 @@ function Col(props: { hints: Hint[]; num?: boolean; first?: boolean; onPress?: (
               type="button"
               class="menu-btn"
               tabindex="-1"
-              title={`${h.label} (${h.key})`}
+              title={`${h.title ?? h.label} (${h.key})`}
               disabled={!h.press || !props.onPress}
               // Keep the focus on the view, so the keyboard goes on working after a click.
               onMouseDown={(e) => e.preventDefault()}
@@ -164,6 +200,33 @@ export function Header(props: HeaderProps): JSX.Element {
     const t = setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => clearInterval(t));
   });
+  let menuEl: HTMLDivElement | undefined;
+  const [hiddenHints, setHiddenHints] = createSignal(0);
+  const measureMenu = () => {
+    const el = menuEl;
+    if (!el || typeof el.querySelectorAll !== "function" || el.clientHeight <= 0) {
+      setHiddenHints(0);
+      return;
+    }
+    let hidden = 0;
+    for (const col of el.querySelectorAll<HTMLElement>(".menu-col")) {
+      if (col.offsetTop >= el.clientHeight - 2 || col.offsetLeft >= el.clientWidth - 2) {
+        hidden += col.querySelectorAll("li").length;
+      }
+    }
+    setHiddenHints(hidden);
+  };
+  createEffect(() => {
+    void props.nsHints;
+    void props.hints;
+    queueMicrotask(measureMenu);
+  });
+  onMount(() => {
+    if (!menuEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measureMenu);
+    ro.observe(menuEl);
+    onCleanup(() => ro.disconnect());
+  });
   return (
     <header class={`header ${lookClass(props.cluster?.color)}`}>
       <dl class="info" aria-label="Cluster info">
@@ -231,9 +294,23 @@ export function Header(props: HeaderProps): JSX.Element {
         <dt>MEM:</dt>
         <UsageRow name="MEM" key="mem" history={props.usageHistory ?? []} now={props.usage?.mem ?? null} />
       </dl>
-      <div class="menu" aria-label="Key hints">
-        <For each={columns(props.nsHints)}>{(col, i) => <Col hints={col} num first={i() === 0} onPress={props.onPress} />}</For>
-        <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} onPress={props.onPress} />}</For>
+      <div class="menu-wrap">
+        <div ref={menuEl} class="menu" aria-label="Key hints">
+          <For each={columns(props.nsHints)}>{(col, i) => <Col hints={col} num first={i() === 0} onPress={props.onPress} />}</For>
+          <For each={columns(props.hints)}>{(col, i) => <Col hints={col} first={i() === 0} onPress={props.onPress} />}</For>
+        </div>
+        <Show when={hiddenHints() > 0}>
+          <button
+            type="button"
+            class="menu-more"
+            tabindex="-1"
+            title="Show all keys (?)"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => props.onPress?.("?")}
+          >
+            +{hiddenHints()} more (&lt;?&gt;)
+          </button>
+        </Show>
       </div>
       {/* The charts, and under them the one-line cluster diagnostic. */}
       <div class="pulse-col">
@@ -261,6 +338,11 @@ export function Header(props: HeaderProps): JSX.Element {
             </span>
           )}
         </Show>
+        <Show when={props.onDiag}>
+          <div class="diag-compact">
+            <DiagLineView report={props.diag ?? null} failed={props.diagFailed ?? false} onOpen={() => props.onDiag?.()} />
+          </div>
+        </Show>
         {/* One line: the countdown, then logout on its right. */}
         <Show when={me()?.mode === "local"}>
           <div class="sess-row">
@@ -276,7 +358,7 @@ export function Header(props: HeaderProps): JSX.Element {
               )}
             </Show>
             <Show when={props.onLogout}>
-              <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
+              <button type="button" class="link logout" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onLogout?.()} title="Sign out (:logout)">
                 logout
               </button>
             </Show>

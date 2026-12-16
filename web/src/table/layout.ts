@@ -38,20 +38,23 @@ export const MIN_FIT_CH = 8;
 
 /**
  * Natural widths (characters) squeezed so that the columns, their gaps and reservePx fit in availPx: the
- * widest column gives way first (the first column last) (its text is cut with an ellipsis). Columns narrower than MIN_FIT_CH stay
- * as they are; when even that does not fit, the table scrolls sideways. Before the frame is measured
- * (availPx or chPx 0) nothing changes.
+ * widest column gives way first (the protected column — NAME by default — last) (its text is cut with an ellipsis).
+ * Columns narrower than MIN_FIT_CH stay as they are; when even that does not fit, the table scrolls sideways.
+ * Before the frame is measured (availPx or chPx 0) nothing changes.
  */
-export function fitWidths(widths: readonly number[], availPx: number, chPx: number, reservePx = 0): number[] {
+export function fitWidths(widths: readonly number[], availPx: number, chPx: number, reservePx = 0, protectIdx = 0): number[] {
   const out = [...widths];
   if (chPx <= 0 || availPx <= 0 || out.length === 0) return out;
   const room = Math.floor((availPx - reservePx) / chPx);
   let over = out.reduce((a, w) => a + w + GAP_CH, 0) - room;
-  // The first column (the name) gives way last: the others are squeezed to the minimum before it is.
-  for (const from of [1, 0]) {
+  // The protected column (NAME) gives way last: every other column is squeezed to the minimum before it is.
+  for (const includeProtected of [false, true]) {
     while (over > 0) {
       let at = -1;
-      for (let i = from; i < out.length; i++) if (out[i]! > MIN_FIT_CH && (at < 0 || out[i]! > out[at]!)) at = i;
+      for (let i = 0; i < out.length; i++) {
+        if (!includeProtected && i === protectIdx) continue;
+        if (out[i]! > MIN_FIT_CH && (at < 0 || out[i]! > out[at]!)) at = i;
+      }
       if (at < 0) break;
       out[at]!--;
       over--;

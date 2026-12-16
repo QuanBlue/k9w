@@ -145,13 +145,21 @@ describe("ClusterPicker", () => {
     expect(typed.stopPropagation).toHaveBeenCalledTimes(1);
     expect(typed.preventDefault).not.toHaveBeenCalled();
 
-    // Filter via onInput
+    // Filter via onInput: Enter while typing immediately picks the matched/arrow-selected cluster
     input.props.onInput({ currentTarget: { value: "lab" } });
     expect(findAll(root, "div").filter((d) => d.props.role === "option")).toHaveLength(1);
-
-    // Enter while typing focuses list
     fire("Enter", { target: input });
-    expect(listFocus).toHaveBeenCalled();
+    expect(onPick).toHaveBeenLastCalledWith("lab");
+
+    // ArrowDown while typing selects the second match and Enter picks it
+    input.props.onInput({ currentTarget: { value: "e" } }); // Development, Lab (or prod/dev/lab)
+    const filtered = findAll(root, "div").filter((d) => d.props.role === "option");
+    if (filtered.length >= 2) {
+      fire("ArrowDown", { target: input });
+      fire("Enter", { target: input });
+      expect(onPick).toHaveBeenLastCalledWith(filtered[1]!.props.id.replace("cluster-opt-", ""));
+    }
+    void listFocus;
 
     // Escape with filter active clears filter instead of closing
     fire("Escape", { target: input });

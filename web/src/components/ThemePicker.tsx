@@ -60,6 +60,7 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
   const ids = createMemo(() => rows().flatMap((r) => ("id" in r ? [r.id] : [])));
   const [sel, setSel] = createSignal(start);
   const [pair, setPair] = createSignal<AutoPair>({ ...autoPair() });
+  const [note, setNote] = createSignal("");
   const idx = () => ids().indexOf(sel());
   const cur = () => (idx() >= 0 ? sel() : (ids()[0] ?? start));
   const label = (id: string) => (id === "auto" ? `auto (${themeById(pair().dark)!.name} / ${themeById(pair().light)!.name})` : themeById(id)!.name);
@@ -80,6 +81,12 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
     });
   });
 
+  function setAuto(id: string) {
+    const t = themeById(id);
+    if (!t) return;
+    setPair((p) => ({ ...p, [t.scheme]: t.id }));
+    setNote(`Auto ${t.scheme} set to ${t.name}`);
+  }
   function keep() {
     if (!ids().length) return;
     setTheme(cur(), pair());
@@ -109,15 +116,11 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
     else if (e.key === "ArrowUp" || (!typing && e.key === "k")) move((i) => i - 1);
     else if (e.key === "Home" || (!typing && e.key === "g")) move(() => 0);
     else if (e.key === "End" || (!typing && e.key === "G")) move((_, n) => n - 1);
-    else if (e.key === "Enter") {
-      if (typing) list.focus({ preventScroll: true });
-      else keep();
-    } else if (e.key === "Escape" || (!typing && e.key === "q")) escape();
+    else if (e.key === "Enter") keep();
+    else if (e.key === "Escape" || (!typing && e.key === "q")) escape();
     else if (e.key === "/" && !typing) filterInput.focus();
-    else if (e.key === "a" && !typing && cur() !== "auto") {
-      const t = themeById(cur())!;
-      setPair((p) => ({ ...p, [t.scheme]: t.id }));
-    } else handled = false;
+    else if (e.key === "a" && !typing && cur() !== "auto") setAuto(cur());
+    else handled = false;
     if (!handled) return;
     e.preventDefault();
     e.stopPropagation();
@@ -172,12 +175,35 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
                   <span class="theme-name">
                     {r.id === start ? "* " : "  "}
                     {label(r.id)}
-                  </span>
-                  <span class="swatches">
-                    <Show when={r.id === "auto"} fallback={<Swatch id={r.id} />}>
-                      <Swatch id={pair().dark} />
-                      <Swatch id={pair().light} />
+                    <Show when={r.id !== "auto" && pair().dark === r.id}>
+                      <span class="theme-auto-tag"> [auto-dark]</span>
                     </Show>
+                    <Show when={r.id !== "auto" && pair().light === r.id}>
+                      <span class="theme-auto-tag"> [auto-light]</span>
+                    </Show>
+                  </span>
+                  <span class="theme-right">
+                    <Show when={r.id !== "auto" && pair().dark !== r.id && pair().light !== r.id}>
+                      <button
+                        type="button"
+                        class="theme-auto-btn"
+                        tabindex="-1"
+                        title={`Use ${themeById(r.id)!.name} for auto ${themeById(r.id)!.scheme} (a)`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSel(r.id);
+                          setAuto(r.id);
+                        }}
+                      >
+                        auto
+                      </button>
+                    </Show>
+                    <span class="swatches">
+                      <Show when={r.id === "auto"} fallback={<Swatch id={r.id} />}>
+                        <Swatch id={pair().dark} />
+                        <Swatch id={pair().light} />
+                      </Show>
+                    </span>
                   </span>
                 </div>
               )
@@ -187,6 +213,11 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
             <div class="picker-note">  no theme matches "{q()}"</div>
           </Show>
         </div>
+        <Show when={note()}>
+          <div class="theme-note" role="status">
+            {note()}
+          </div>
+        </Show>
     </MenuBox>
   );
 }

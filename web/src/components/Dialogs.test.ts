@@ -117,6 +117,17 @@ describe("Modal", () => {
     await Promise.resolve();
     expect(prevEl.focus).toHaveBeenCalledWith({ preventScroll: true });
 
+    // Two stacked Modals get distinct aria-labelledby IDs (A-27)
+    const m1 = mount(Modal, { title: "First", onCancel: vi.fn(), children: "a" });
+    const m2 = mount(Modal, { title: "Second", onCancel: vi.fn(), children: "b" });
+    const id1 = findAll(m1.root, "div").find((d) => d.props["data-modal"] === "")!.props["aria-labelledby"];
+    const id2 = findAll(m2.root, "div").find((d) => d.props["data-modal"] === "")!.props["aria-labelledby"];
+    expect(id1).toBeTruthy();
+    expect(id2).toBeTruthy();
+    expect(id1).not.toBe(id2);
+    m1.dispose();
+    m2.dispose();
+
     // noFoot option
     const nf = mount(Modal, { title: "No Foot", noFoot: true, onCancel, children: null });
     expect(findAll(nf.root, "dialogbox")[0]!.props.hasFoot).toBe(false);

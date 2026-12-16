@@ -30,12 +30,13 @@ function labels(r: Route, prev: Route | null): string[] {
   let view = r.view === "logs" && r.previous ? "logs(previous)" : (r.view ?? "describe");
   // Helm release views: describe shows the notes, yaml the manifest.
   if (res === "helm") view = ({ describe: "notes", yaml: "manifest" } as Record<string, string>)[view] ?? view;
+  const sameObj = prev?.resource === r.resource && prev?.ns === r.ns && prev?.name === r.name;
   if ((r.view === "logs" || r.view === "shell") && r.container === "*") view = "logs(all)";
   else if ((r.view === "logs" || r.view === "shell") && r.container) {
-    if (prev?.view === "containers" && prev.name === r.name) return [r.container, view];
+    if (sameObj) return [r.container, view];
     return [r.name, r.container, view];
   }
-  return [r.name, view];
+  return sameObj ? [view] : [r.name, view];
 }
 
 export function crumbsFor(loc: Loc): Crumb[] {

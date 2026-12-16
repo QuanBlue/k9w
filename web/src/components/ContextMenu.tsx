@@ -16,6 +16,10 @@ export interface CtxItem {
   info?: string;
   run: () => void;
   danger?: boolean;
+  /** Thin top divider separating this group (e.g. destructive actions or Clear marks). */
+  divider?: boolean;
+  /** Visually dimmed (e.g. single-row actions while rows are marked). */
+  disabled?: boolean;
 }
 
 export interface CtxMenu {
@@ -170,6 +174,11 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
         aria-label={props.m.title}
         style={{ left: `${pos().left}px`, top: `${pos().top}px`, "max-height": pos().maxH ? `${pos().maxH}px` : undefined }}
       >
+        <Show when={props.m.title}>
+          <div class="ctx-title" title={props.m.title}>
+            {props.m.title}
+          </div>
+        </Show>
         <div class="menu-body" onMouseLeave={() => setTipAt(null)}>
           <For each={items}>
             {(it, i) => (
@@ -177,7 +186,8 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
                 ref={(el) => (rowEls[i()] = el)}
                 role="menuitem"
                 class="picker-item ctx-item"
-                classList={{ sel: at() === i(), "ctx-danger": !!it.danger }}
+                classList={{ sel: at() === i(), "ctx-danger": !!it.danger, "ctx-sep": !!it.divider, "ctx-disabled": !!it.disabled }}
+                aria-disabled={it.disabled ? "true" : undefined}
                 aria-describedby={tipIdx() === i() ? TIP_ID : undefined}
                 onMouseEnter={() => hover(i())}
                 onMouseMove={() => hover(i())}

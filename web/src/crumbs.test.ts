@@ -39,5 +39,17 @@ describe("crumbsFor", () => {
     ]);
     // Default view when view is omitted
     expect(crumbsFor({ route: { ns: "shop", resource: "pods", name: "p1" }, stack: [] }).map((c) => c.label)).toEqual(["p1", "describe"]);
+    // Switching views on the same object elides the repeated object name
+    expect(
+      crumbsFor({
+        route: { ns: "shop", resource: "pods", name: "p1", view: "edit" },
+        stack: ["/ns/shop/pods", "/ns/shop/pods/p1/describe"],
+      }),
+    ).toEqual([
+      { label: "pods", at: 0 },
+      { label: "p1", at: 1 },
+      { label: "describe", at: 1 },
+      { label: "edit", at: -1 },
+    ]);
   });
 });

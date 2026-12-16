@@ -216,6 +216,7 @@ describe("keyboard dispatcher", () => {
     expect(displayKey("C-f")).toBe("ctrl-f");
     expect(displayKey("N")).toBe("shift-n");
     expect(displayKey("Enter")).toBe("enter");
+    expect(displayKey("Tab")).toBe("tab");
     expect(displayKey("Escape")).toBe("esc");
     expect(displayKey("d")).toBe("d");
     expect(displayKey("Delete")).toBe("del");

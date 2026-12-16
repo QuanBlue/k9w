@@ -41,7 +41,13 @@ export interface ViewHandle {
    * What the right-click menu of the row under the cursor leaves out and names differently, on top of
    * `hidden` and `labels` (a list with two kinds of rows). Read when the menu opens; the hints and the help do not use it.
    */
-  rowMenu?(): { hidden: readonly Action[]; labels: Partial<Record<Action, string>> };
+  rowMenu?(): {
+    hidden: readonly Action[];
+    labels: Partial<Record<Action, string>>;
+    title?: string;
+    disabled?: readonly Action[];
+    extra?: readonly { label: string; key?: string; press: string; divider?: boolean }[];
+  };
   /** The row under the cursor of a list, for the assistant's context chip. */
   selection?(): { ns: string; name: string } | undefined;
   /** The areas Tab moves between inside the view (panes.ts); with the assistant open it joins the cycle. */

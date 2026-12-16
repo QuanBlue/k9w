@@ -104,8 +104,18 @@ describe("ThemePicker", () => {
     await Promise.resolve();
     expect(scrollIntoView).toHaveBeenCalled();
 
-    // 'a' stages current theme for Auto pair
+    // 'a' stages current theme for Auto pair, tags it, and shows a confirmation note
     fireKey("a");
+    expect(textOf(root)).toContain("Auto ");
+    expect(textOf(root)).toContain("[auto-");
+    // Clicking the 'auto' button on another row stages it without closing the picker
+    const autoBtns = findAll(root, "button").filter((b) => textOf(b) === "auto");
+    expect(autoBtns.length).toBeGreaterThan(0);
+    const stopProp = vi.fn();
+    autoBtns[0]!.props.onClick({ stopPropagation: stopProp });
+    expect(stopProp).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+
     fireKey("ArrowDown");
     fireKey("k");
     fireKey("ArrowUp");
@@ -115,42 +125,45 @@ describe("ThemePicker", () => {
     fireKey("Home");
     fireKey("End");
 
-    // "/" focuses filter, typing stops propagation, Enter moves focus back to list
+    // "/" focuses filter, typing stops propagation, Enter while typing immediately keeps the selected theme
     const focusInput = vi.spyOn(input, "focus");
-    const focusList = vi.spyOn(list, "focus");
     fireKey("/");
     expect(focusInput).toHaveBeenCalledTimes(1);
     const typed = fireKey("d", { target: input });
     expect(typed.stopPropagation).toHaveBeenCalledTimes(1);
     expect(typed.preventDefault).not.toHaveBeenCalled();
 
-    fireKey("Enter", { target: input });
-    expect(focusList).toHaveBeenCalled();
-
     // Filter with no match shows message and movement/Enter do not keep
     input.props.onInput({ currentTarget: { value: "zzzzzz-no-theme" } });
     expect(textOf(root)).toContain('no theme matches "zzzzzz-no-theme"');
     fireKey("j");
+    fireKey("Enter", { target: input });
     fireKey("Enter");
     expect(themeMock.setTheme).not.toHaveBeenCalled();
+
+    // Filter with match + Enter while typing immediately keeps the selected theme
+    input.props.onInput({ currentTarget: { value: THEMES[0]!.name } });
+    fireKey("Enter", { target: input });
+    expect(themeMock.setTheme).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenLastCalledWith(true);
 
     // Escape clears filter first; second Escape (or q) cancels and resets preview
     fireKey("Escape", { target: input });
     expect(input.blur).toHaveBeenCalledTimes(1);
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
     fireKey("q");
     expect(themeMock.previewTheme).toHaveBeenLastCalledWith(null);
     expect(onClose).toHaveBeenCalledWith(false);
 
     // Enter keeps selected theme
     fireKey("Enter");
-    expect(themeMock.setTheme).toHaveBeenCalledTimes(1);
+    expect(themeMock.setTheme).toHaveBeenCalledTimes(2);
     expect(onClose).toHaveBeenLastCalledWith(true);
 
     // Click on an option selects and keeps
     const opts = all(root, (n) => n.props.role === "option");
     opts[1]!.props.onClick();
-    expect(themeMock.setTheme).toHaveBeenCalledTimes(2);
+    expect(themeMock.setTheme).toHaveBeenCalledTimes(3);
 
     // Detached list check on microtask
     docContains = false;

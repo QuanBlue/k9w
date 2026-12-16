@@ -250,7 +250,7 @@ export function profileTimezoneOptions(current?: string): Opt[] {
   const out: Opt[] = [
     {
       value: "",
-      label: srv ? `Server default (${srv})` : local ? `Server default (browser local: ${local})` : "Server default (browser local)",
+      label: srv ? `Server default (${srv})` : local ? `Auto (${local})` : "Auto (browser local)",
       note: srvOff || undefined,
       keywords: srv ? [srvOff.startsWith("GMT") ? `UTC${srvOff.slice(3)}` : "", ...(CANONICAL_ALIASES[srv] ?? [])].filter(Boolean).join(" ") || undefined : localKeywords,
     },

@@ -112,7 +112,7 @@ export default function PortForwardsView(): JSX.Element {
     env.setView({
       ctxs: withRetryCtx(["global", "nav", "table", "pfview"], !!problem()),
       labels: { select: "Link" },
-      helpTitle: "Port Forwards",
+      helpTitle: "Port forwards",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
     });
@@ -122,7 +122,7 @@ export default function PortForwardsView(): JSX.Element {
     <>
       <TableFrame
         m={m}
-        title="PortForwards"
+        title="Port forwards"
         extra={limit()}
         label="Port forwards"
         error={problem()?.title ?? null}

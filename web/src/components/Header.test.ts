@@ -52,18 +52,23 @@ afterEach(() => {
 });
 
 describe("hintsFrom and columns", () => {
-  it("filters, overrides labels, and sorts hints", () => {
+  it("filters, uses short hintLabel, overrides labels, and prioritizes core actions", () => {
     const bindings: Binding[] = [
       { keys: ["d"], action: "describe", help: "Describe", hint: true, ctx: "table", group: "resource" },
       { keys: ["C-d"], action: "delete", help: "Delete", hint: true, ctx: "table", group: "resource" },
+      { keys: ["l"], action: "logs", help: "Logs", hint: true, ctx: "pod", group: "resource" },
       { keys: ["s"], action: "shell", help: "Shell", hint: true, ctx: "table", group: "resource" },
+      { keys: ["c"], action: "ovReason", help: "Needs attention: show one reason (cycle)", hintLabel: "Cycle reason", hint: true, ctx: "overview", group: "resource" },
       { keys: ["j"], action: "down", help: "Down", hint: false, ctx: "table", group: "navigation" },
     ];
     const hs = hintsFrom(bindings, { describe: "Inspect" }, ["shell"]);
     expect(hs.map((h) => [h.label, h.press])).toEqual([
-      ["Delete", "C-d"],
+      ["Logs", "l"],
       ["Inspect", "d"],
+      ["Delete", "C-d"],
+      ["Cycle reason", "c"],
     ]);
+    expect(hs[3]?.title).toBe("Needs attention: show one reason (cycle)");
   });
 
   it("chunks items into columns of ROWS", () => {
@@ -152,7 +157,9 @@ describe("Header", () => {
     expect(onProfile).toHaveBeenCalledTimes(1);
     expect(findAll(root, "button").some((b) => String(b.props.class).includes("hdr-passkeys") || String(b.props.class).includes("hdr-telegram"))).toBe(false);
 
-    findAll(root, "button").find((b) => b.props.class === "link logout")!.props.onClick();
+    const logoutBtn = findAll(root, "button").find((b) => b.props.class === "link logout")!;
+    expect(logoutBtn.props.tabindex).toBe("-1");
+    logoutBtn.props.onClick();
     expect(onLogout).toHaveBeenCalledTimes(1);
 
     // Hint buttons

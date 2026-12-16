@@ -1484,6 +1484,16 @@ describe("App: less common routes, commands and keys", () => {
     expect(stopImm).toHaveBeenCalledTimes(1);
     expect(findAll(m.root, "div").some((d) => String(d.props.class ?? "").includes("flash-full"))).toBe(false);
 
+    // Warning flash has an explicit dismiss button that clears the toast without opening flash-full
+    captured.env!.flash("something needs attention", "warn");
+    const dismissBtn = findAll(m.root, "button").find((b) => String(b.props.class ?? "").includes("flash-dismiss"))!;
+    expect(dismissBtn).toBeDefined();
+    const stopProp = vi.fn();
+    dismissBtn.props.onClick({ stopPropagation: stopProp });
+    expect(stopProp).toHaveBeenCalledTimes(1);
+    expect(findAll(m.root, "span").some((s) => String(s.props.class ?? "").includes("flash-warn"))).toBe(false);
+    expect(findAll(m.root, "div").some((d) => String(d.props.class ?? "").includes("flash-full"))).toBe(false);
+
     // Socket error flash: click expands, click on dialog closes
     m.setLastError("websocket broken");
     const errEl = findAll(m.root, "span").find((s) => String(s.props.class ?? "").includes("flash-err"))!;

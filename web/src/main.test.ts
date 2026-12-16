@@ -612,7 +612,17 @@ describe("main root", () => {
     expect(toast.style.right).toBe("28px");
     expect(toast.style.bottom).toBe("28px");
 
-    // Clicking <Extend session> sends non-background /api/me, ignores concurrent clicks, and clears warning once server slides idleExpiresAt
+    // First, a transient 5xx failure shows an inline error inside the session warning
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (String(path).endsWith("/api/me")) return new Response("err", { status: 503 });
+      return jsonRes({});
+    });
+    const extBtn0 = findAll(h.root!, "button").find((b) => textOf(b).includes("Extend session"))!;
+    extBtn0.props.onClick();
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+    expect(textOf(h.root!)).toContain("Could not reach the server to extend your session. Try again.");
+
+    // Clicking <Extend session> sends non-background /api/me, ignores concurrent clicks, clears the error, and clears warning once server slides idleExpiresAt
     let holdExtend!: (r: Response) => void;
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
       const p = String(path);

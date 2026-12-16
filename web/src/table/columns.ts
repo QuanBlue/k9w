@@ -28,21 +28,24 @@ export function defaultCols(cols: readonly Col[], wide: boolean): number[] {
 
 /** A frame narrower than this (characters) drops columns instead of scrolling. */
 export const NARROW_CH = 90;
+/** Also collapse low-priority columns when natural widths exceed room by more than 25% (e.g. 1024px laptops). */
+export const OVERFLOW_RATIO = 1.25;
 
 /** What stays on a narrow screen, most wanted first; other names follow in table order. */
-const RANK = ["NAME", "OBJECT", "STATUS", "PHASE", "STATE", "READY", "REASON", "TYPE", "MESSAGE", "NAMESPACE", "RESTARTS", "AGE", "LAST SEEN", "COUNT"];
+const RANK = ["NAME", "OBJECT", "STATUS", "PHASE", "STATE", "READY", "REASON", "TYPE", "MESSAGE", "NAMESPACE", "RESTARTS", "AGE", "IP", "NODE", "CPU", "MEM", "LAST SEEN", "COUNT"];
 /** Never dropped. */
 const KEEP = new Set(["NAME", "STATUS", "READY"]);
 const KEEP_CH = 24;
 const MESSAGE_CH = 20;
 
 /**
- * The columns of shown that fit a narrow frame of roomCh characters. A wide
- * enough (or not yet measured) frame keeps them all.
+ * The columns of shown that fit a narrow frame of roomCh characters, or a laptop frame whose
+ * natural widths exceed roomCh by more than OVERFLOW_RATIO. A wide enough (or unmeasured) frame keeps them all.
  */
 export function narrowCols(cols: readonly Col[], shown: number[], widths: readonly number[], roomCh: number): number[] {
   const width = (i: number) => widths[i] ?? 0;
-  if (roomCh <= 0 || roomCh >= NARROW_CH || shown.reduce((a, i) => a + width(i) + GAP_CH, 0) <= roomCh) return shown;
+  const total = shown.reduce((a, i) => a + width(i) + GAP_CH, 0);
+  if (roomCh <= 0 || total <= roomCh || (roomCh >= NARROW_CH && total <= roomCh * OVERFLOW_RATIO)) return shown;
   const names = shown.map((i) => upper(cols[i]));
   const must = shown.filter((_, at) => KEEP.has(names[at]!) || (at === 0 && !names.includes("NAME")));
   const rank = (i: number) => {

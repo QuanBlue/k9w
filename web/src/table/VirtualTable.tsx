@@ -7,8 +7,8 @@ import { fuzzyMatch, fuzzyRuns } from "../filter";
 import { paintHits } from "./paintHits";
 import { AGE_COLS, liveAge } from "./age";
 import { formatCell, usedClass } from "./format";
-import { NARROW_CH, narrowCols } from "./columns";
-import { columnTemplate, fitWidths, isNumericCol } from "./layout";
+import { NARROW_CH, narrowCols, OVERFLOW_RATIO } from "./columns";
+import { columnTemplate, fitWidths, GAP_CH, isNumericCol, MIN_FIT_CH } from "./layout";
 import { ROW_H, type TableModel } from "./model";
 import { rowState, type RowState } from "./status";
 import { createWheelStepper } from "./wheel";
@@ -75,18 +75,29 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
       visRight();
     });
   });
-  // A narrow screen keeps the columns that matter (columns.ts) instead of scrolling; "w" shows all.
+  // A narrow screen (or laptop frame overflowing >25%) keeps the columns that matter (columns.ts) instead of crushing NAME; "w" shows all.
   // Admin multi-button rows (>= 64px) keep their full columns and fitWidths; compact "⋯" buttons still collapse columns.
-  const narrow = () => (!props.rowActions || actsW() < 64) && !m.wide() && room().ch > 0 && (room().avail - actsW()) / room().ch < NARROW_CH;
+  const narrow = () => {
+    if ((props.rowActions && actsW() >= 64) || m.wide() || room().ch <= 0) return false;
+    const roomCh = (room().avail - actsW()) / room().ch;
+    if (roomCh < NARROW_CH) return true;
+    const natCh = m.visibleCols().reduce((a, ci) => a + (m.widths()[ci] ?? 0) + GAP_CH, 0);
+    return natCh > roomCh * OVERFLOW_RATIO;
+  };
   const shown = createMemo(() => (narrow() ? narrowCols(m.cols(), m.visibleCols(), m.widths(), (room().avail - actsW()) / room().ch) : m.visibleCols()));
   const template = createMemo(() => {
     const w = m.widths();
     const { avail, ch } = room();
     // Two characters of space between the last cell and the buttons.
     const reserve = actsW() > 0 ? actsW() + Math.ceil(2 * ch) : 0;
-    // A table with row buttons, and one on a narrow screen, fits its frame: the widest columns give way (their text ends in an ellipsis).
-    const nat = shown().map((ci) => w[ci] ?? 0);
-    const t = columnTemplate(props.rowActions || narrow() ? fitWidths(nat, avail, ch, reserve) : nat, Math.max(0, avail - reserve), ch);
+    // Wide mode uses natural widths with horizontal scrolling; non-wide tables with row buttons or narrow frames fit inside avail, protecting NAME last.
+    const cols = m.cols();
+    const vis = shown();
+    const nat = vis.map((ci) => w[ci] ?? 0);
+    const namePos = vis.findIndex((ci) => cols[ci]?.name.toUpperCase() === "NAME");
+    const protectIdx = namePos >= 0 ? namePos : 0;
+    const fit = !m.wide() && (!!props.rowActions || narrow());
+    const t = columnTemplate(fit ? fitWidths(nat, avail, ch, reserve, protectIdx) : nat, Math.max(0, avail - reserve), ch);
     return t && reserve > 0 ? `${t} ${reserve}px` : t;
   });
   /** A name with the characters a "-f" filter matched marked. */
@@ -271,7 +282,11 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                         <div
                           role="gridcell"
                           class={`td${numeric().has(ci) ? " num" : ""} ${cellExtra(m.cols()[ci]?.name.toUpperCase() ?? "", text(), k)}`.trimEnd()}
-                          title={text().length > 12 ? text() : undefined}
+                          title={text().length > MIN_FIT_CH ? text() : undefined}
+                          onMouseEnter={(e) => {
+                            const c = e.currentTarget;
+                            if (c.scrollWidth > c.clientWidth) c.title = text();
+                          }}
                         >
                           {m.fuzzy() && m.cols()[ci]?.name.toUpperCase() === "NAME" ? marked(text(), m.fuzzy()) : text()}
                         </div>

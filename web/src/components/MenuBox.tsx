@@ -5,6 +5,7 @@
 // these (MenuBox for lists, DialogBox for forms and documents): one dim, one frame, one close.
 
 import { For, Show, type JSX } from "solid-js";
+import { trapTab } from "./focusTrap";
 import "./menu.css";
 
 /** One key hint of a footer: "<j/k> move". */
@@ -58,8 +59,10 @@ export interface MenuBoxProps {
 }
 
 export function MenuBox(props: MenuBoxProps): JSX.Element {
+  let el!: HTMLDivElement;
   return (
     <div
+      ref={el}
       class="menu-backdrop menu-page"
       classList={{ overlay: !!props.overlay }}
       role={props.modal ? "dialog" : undefined}
@@ -71,6 +74,9 @@ export function MenuBox(props: MenuBoxProps): JSX.Element {
           e.preventDefault();
           props.onClose();
         }
+      }}
+      onKeyDown={(e) => {
+        if (props.modal) trapTab(el, e);
       }}
     >
       <div class={`menu-box ${props.class ?? ""}`}>

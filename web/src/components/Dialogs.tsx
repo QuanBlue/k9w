@@ -2,8 +2,9 @@
 // restart, scale, apply conflict, discard changes. Each is modal: the app
 // leaves keys alone while one is open ([data-modal]); Esc cancels.
 
-import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, createUniqueId, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { closeAction } from "../dirty";
+import { trapTab } from "./focusTrap";
 import { DialogBox, Hints } from "./MenuBox";
 
 const HINT_ESC = [["tab", "next"], ["esc", "cancel"]] as const;
@@ -11,14 +12,19 @@ const HINT_ESC = [["tab", "next"], ["esc", "cancel"]] as const;
 /** noFoot: no footer of key hints, for a dialog whose own row of actions names its keys. */
 export function Modal(props: { title: string; onCancel: () => void; children: JSX.Element; danger?: boolean; foot?: JSX.Element; noFoot?: boolean; class?: string }): JSX.Element {
   let el!: HTMLDivElement;
+  const titleId = `modal-title-${createUniqueId()}`;
   const prev = document.activeElement as HTMLElement | null;
   onCleanup(() => queueMicrotask(() => prev?.isConnected && prev.focus({ preventScroll: true })));
   // The focus can fall out of the dialog (a step-up closed over a disabled button):
-  // Esc still cancels the topmost dialog, unless another overlay is open.
+  // Esc still cancels the topmost dialog, and Tab pulls focus back in, unless another overlay is open.
   const stray = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || el.contains(document.activeElement)) return;
+    if ((e.key !== "Escape" && e.key !== "Tab") || el.contains(document.activeElement)) return;
     const modals = document.querySelectorAll("[data-modal]");
     if (modals[modals.length - 1] !== el || document.querySelector("[data-stepup]")) return;
+    if (e.key === "Tab") {
+      trapTab(el, e);
+      return;
+    }
     e.preventDefault();
     props.onCancel();
   };
@@ -31,7 +37,7 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
       data-modal=""
       role="dialog"
       aria-modal="true"
-      aria-labelledby="modal-title"
+      aria-labelledby={titleId}
       onMouseDown={(e) => e.target === el && (e.preventDefault(), props.onCancel())}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -40,10 +46,11 @@ export function Modal(props: { title: string; onCancel: () => void; children: JS
           props.onCancel();
           return;
         }
+        if (trapTab(el, e)) return;
         moveBetweenButtons(el, e);
       }}
     >
-      <DialogBox title={props.title} titleId="modal-title" class={`dialog-confirm ${props.class ?? ""}`} danger={props.danger} foot={props.noFoot ? undefined : (props.foot ?? <Hints items={HINT_ESC} />)}>
+      <DialogBox title={props.title} titleId={titleId} class={`dialog-confirm ${props.class ?? ""}`} danger={props.danger} foot={props.noFoot ? undefined : (props.foot ?? <Hints items={HINT_ESC} />)}>
         {props.children}
       </DialogBox>
     </div>

@@ -20,7 +20,6 @@ import {
   type Bookmark,
 } from "../bookmarks";
 import { ConfirmDialog, Modal, useDiscardGuard } from "../components/Dialogs";
-import { Banner } from "../components/Frame";
 import { Hints } from "../components/MenuBox";
 import type { Binding } from "../keys";
 import { formatRoute, type Route } from "../router";
@@ -193,13 +192,9 @@ export default function BookmarksView(): JSX.Element {
       <TableFrame
         m={m}
         title="Bookmarks"
-        scope={`${list().length}/${MAX_BOOKMARKS} in this browser`}
+        extra={`${list().length}/${MAX_BOOKMARKS} in this browser`}
         label="Bookmarks"
-        bar={
-          <Show when={list().length === 0}>
-            <Banner level="info">No bookmarks yet: press shift-b on a list to keep it.</Banner>
-          </Show>
-        }
+        empty={{ text: "No bookmarks yet", hint: "press shift-b on a list to keep it" }}
         onActivate={open}
       />
       <Show when={dlg()} keyed>

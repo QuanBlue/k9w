@@ -111,7 +111,7 @@ describe("PortForwardsView", () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
 
-    expect(h.listPortForwards).toHaveBeenCalledWith({ background: false });
+    expect(h.listPortForwards).toHaveBeenCalledWith({ background: false, signal: expect.any(AbortSignal) });
     expect(h.focusGrid).toHaveBeenCalled();
     expect(h.frameProps.extra).toBe("<1 of 10>");
     expect(h.frameProps.error).toBeNull();
@@ -120,7 +120,7 @@ describe("PortForwardsView", () => {
 
     // Background refresh after 3s
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(h.listPortForwards).toHaveBeenLastCalledWith({ background: true });
+    expect(h.listPortForwards).toHaveBeenLastCalledWith({ background: true, signal: expect.any(AbortSignal) });
 
     // tableKeys returning true short-circuits act
     h.tableKeys.mockReturnValueOnce(true);

@@ -334,7 +334,7 @@ describe("RightSizingView", () => {
 
     t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs", { background: false });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs", { background: false, signal: expect.any(AbortSignal) });
     expect(colNames()).toEqual(["NAME", "STORAGECLASS", "PHASE", "SIZE", "USED", "P95", "MAX", "GROWTH/D", "AFTER", "DIFF", "VERDICT"]);
     expect(h.model.keys()).toHaveLength(1);
     expect(h.frameProps.extra).toBeUndefined();
@@ -424,7 +424,7 @@ describe("RightSizingView", () => {
     expect(h.optionsProps.params).toEqual(params);
     h.optionsProps.onApply({ headroom: "30", horizon: "180", vcpu: "8", ramGiB: "32", target: "75" });
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=workloads&headroom=30&horizon=180&target=75&vcpu=8&ramGiB=32", { background: false });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=workloads&headroom=30&horizon=180&target=75&vcpu=8&ramGiB=32", { background: false, signal: expect.any(AbortSignal) });
     expect(JSON.parse(store.get("k9w.sizing.opts")!)).toEqual({ headroom: "30", horizon: "180", vcpu: "8", ramGiB: "32", target: "75" });
     t.dispose();
     // A new view starts from what was remembered.
@@ -499,7 +499,7 @@ describe("RightSizingView", () => {
     await vi.advanceTimersByTimeAsync(10);
     t.act("rsPeriod");
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=30d&sections=workloads", { background: false });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=30d&sections=workloads", { background: false, signal: expect.any(AbortSignal) });
     // Own samples answer 1d, 7d and 30d only: 90d and 180d are skipped, with the reason.
     h.request.mockImplementation((path: string) => Promise.resolve({ ...reportFor(path), source: "metrics-server", periods: ["1d", "7d", "30d"], workloads: { ...workloads, coveredHours: 72 } }));
     t.act("rsRefresh");
@@ -509,7 +509,7 @@ describe("RightSizingView", () => {
     expect(renderBar().meta).toContain("source metrics-server");
     t.act("rsPeriod");
     expect(t.flash).toHaveBeenLastCalledWith("90d and 180d need a Prometheus", "info");
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=1d&sections=workloads", { background: false });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=1d&sections=workloads", { background: false, signal: expect.any(AbortSignal) });
     // Skipping a single period uses singular "needs".
     h.request.mockImplementation((path: string) => Promise.resolve({ ...reportFor(path), source: "metrics-server", periods: ["1d", "7d", "30d", "180d"] }));
     t.act("rsPeriod"); // 1d -> 7d
@@ -517,7 +517,7 @@ describe("RightSizingView", () => {
     await vi.advanceTimersByTimeAsync(10);
     t.act("rsPeriod"); // 30d -> 180d, skipping only 90d
     expect(t.flash).toHaveBeenLastCalledWith("90d needs a Prometheus", "info");
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=180d&sections=workloads", { background: false });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=180d&sections=workloads", { background: false, signal: expect.any(AbortSignal) });
     t.dispose();
   });
 
@@ -655,7 +655,7 @@ describe("RightSizingView: the rest", () => {
     expect(h.frameProps.m.loading()).toBe(false);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(h.request).toHaveBeenCalledTimes(2);
-    expect(h.request).toHaveBeenLastCalledWith(wlPath, { background: true });
+    expect(h.request).toHaveBeenLastCalledWith(wlPath, { background: true, signal: expect.any(AbortSignal) });
     expect(h.frameProps.error).toBeNull();
     // An answer that ends after the period changed belongs to the old one: dropped (an error too).
     let first!: (r: unknown) => void;

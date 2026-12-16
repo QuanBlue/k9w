@@ -5,15 +5,18 @@
 // fetched with its values (reveal), which live only in this view.
 
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { ApiError, applyYaml, errorText, getObjectYaml, objectPath, revealSecret } from "../api";
+import { ApiError, applyYaml, getObjectYaml, objectPath, revealSecret } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
 import { Banner, Frame } from "../components/Frame";
 import { LeaveDialog } from "../components/Dialogs";
+import { ViewProblem, ViewWaiting } from "../components/ViewStatus";
 import type { Editor } from "../editor/cm";
 import type ConflictDialogType from "../editor/ConflictDialog";
-import type { Binding } from "../keys";
+import { withRetryCtx, type Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import type { Route } from "../router";
+import { trackViewLoading, useSlowWait } from "../viewLoad";
 import { disabledReason, hiddenActions, isSecretRes, takeReveal, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
 import { goneText, useGone } from "./gone";
@@ -41,6 +44,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
 
   const [phase, setPhase] = createSignal<Phase>(reason ? "disabled" : secret && !takeReveal(path) ? "confirm" : "loading");
   const [err, setErr] = createSignal<string | null>(reason);
+  const [loadProblem, setLoadProblem] = createSignal<ViewProblemInfo | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [dirty, setDirty] = createSignal(false);
   const [vimOn, setVimOn] = createSignal(readVimPref());
@@ -50,30 +54,39 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
     { kind: "conflict"; message: string; theirs: string; mine: string; View: typeof ConflictDialogType } | { kind: "leave"; go: () => void } | null
   >(null);
   const gone = useGone(env, props.res, ns, name, !reason);
+  const isWaiting = () => phase() === "loading";
+  trackViewLoading(isWaiting);
+  const wait = useSlowWait(isWaiting);
   let host!: HTMLDivElement;
   let ed: Editor | undefined;
   let original = "";
   let alive = true;
+  let loadCtrl: AbortController | undefined;
   onCleanup(() => {
     alive = false;
+    loadCtrl?.abort();
     ed?.destroy();
     ed = undefined;
     original = "";
   });
 
-  async function fetchYaml(): Promise<string> {
-    if (secret) return (await withStepUp(() => revealSecret(path), `reveal ${props.res.kind} ${scope}`)).yaml;
-    const r = await getObjectYaml(path);
+  async function fetchYaml(signal?: AbortSignal): Promise<string> {
+    if (secret) return (await withStepUp(() => revealSecret(path, { signal }), `reveal ${props.res.kind} ${scope}`)).yaml;
+    const r = await getObjectYaml(path, { signal });
     if (r.masked) throw new Error("the server masked some values; this object cannot be edited here");
     return r.yaml;
   }
 
   async function load() {
+    loadCtrl?.abort();
+    const ctrl = new AbortController();
+    loadCtrl = ctrl;
     setPhase("loading");
     setErr(null);
+    setLoadProblem(null);
     try {
-      const [mod, text] = await Promise.all([import("../editor/cm"), fetchYaml()]);
-      if (!alive) return;
+      const [mod, text] = await Promise.all([import("../editor/cm"), fetchYaml(ctrl.signal)]);
+      if (!alive || ctrl.signal.aborted) return;
       original = text;
       ed = mod.createEditor(
         host,
@@ -91,9 +104,14 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       setPhase("ready");
       ed.focus();
     } catch (e) {
-      if (!alive) return;
+      if (!alive || ctrl.signal.aborted || isAbortError(e)) return;
       setPhase("error");
-      setErr(secret ? writeErrorText("reveal", e) : `cannot read ${props.res.kind} ${scope}: ${errorText(e)}`);
+      const p = classifyApiError(e, { prefix: `cannot read ${props.res.kind} ${scope}: ` });
+      const finalProb: ViewProblemInfo = secret && p.kind === "error" ? { kind: "error", title: writeErrorText("reveal", e) } : p;
+      setLoadProblem(finalProb);
+      setErr(finalProb.title);
+    } finally {
+      if (loadCtrl === ctrl) loadCtrl = undefined;
     }
   }
   onMount(() => phase() === "loading" && void load());
@@ -265,6 +283,9 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       case "reveal":
         if (phase() === "confirm") void load();
         return;
+      case "retry":
+        if (phase() === "error") void load();
+        return;
       case "escape":
         // In Vim mode Esc stays in Vim while editing; in standard mode (or non-ready phases) Esc goes back.
         if (phase() !== "ready" || !vimOn()) leave();
@@ -274,7 +295,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
 
   createEffect(() =>
     env.setView({
-      ctxs: phase() === "confirm" ? ["global", "reveal", "editor"] : ["global", "editor"],
+      ctxs: withRetryCtx(phase() === "confirm" ? ["global", "reveal", "editor"] : ["global", "editor"], phase() === "error"),
       helpTitle: "Edit",
       act,
       hidden: phase() === "ready" ? hiddenActions(props.res, env.me.features) : ["apply", ...hiddenActions(props.res, env.me.features)],
@@ -288,8 +309,11 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
 
   return (
     <Frame title={{ name: "Edit", scope, count: dirty() ? "modified" : undefined, extra: gone() ? "[deleted]" : undefined, hint: phase() === "ready" ? (vimOn() ? "<ctrl-s> Apply  <:w> Save  <:wq> Apply+Back  <:q> Back" : "<ctrl-s> Apply & Back  <esc> Back") : undefined }} class="frame-edit">
-      <Show when={err()}>
+      <Show when={err() && phase() !== "error"}>
         <Banner level="err">{err()}</Banner>
+      </Show>
+      <Show when={phase() === "error" && loadProblem()}>
+        {(p) => <ViewProblem problem={p()} onRetry={() => void load()} retryKey backHint />}
       </Show>
       <Show when={gone()}>
         {(g) => <Banner level="warn">{goneText(g(), `${props.res.kind} ${scope}`)} The text is kept so you can copy it; it cannot be saved. &lt;:q&gt; leaves.</Banner>}
@@ -303,7 +327,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
         <Banner level="warn">Secret values are shown in clear (base64 in data). They are not stored; leaving this view drops them.</Banner>
       </Show>
       <Show when={phase() === "loading"}>
-        <Banner level="info">Loading…</Banner>
+        <ViewWaiting slow={wait.slow()} elapsed={wait.elapsed()} label="Loading…" skeleton />
       </Show>
       <Show when={busy()}>
         <Banner level="info">Applying…</Banner>

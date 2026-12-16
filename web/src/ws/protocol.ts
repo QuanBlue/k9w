@@ -146,12 +146,13 @@ export interface ErrFrame {
   cleanup?: DebugCleanup;
 }
 
-/** The table is not being updated (the API server does not answer); a new cols frame ends it. */
+/** The table is not being updated (the API server does not answer); fresh data ends it. */
 export interface StaleFrame {
   id: string;
   t: "stale";
   code: number;
   message: string;
+  reason?: string;
 }
 
 export interface LogFrame {
@@ -243,19 +244,55 @@ export function parseFrame(text: string): ServerFrame | null {
     case "diff":
       return f as unknown as DiffFrame;
     case "err": {
+      let code = typeof f.code === "number" ? f.code : 0;
+      let reason = typeof f.reason === "string" && f.reason !== "" ? f.reason : undefined;
+      if (typeof f.code === "string" && f.code !== "") {
+        if (f.code === "apiserver_timeout") {
+          code = 504;
+          reason ??= "apiserver_timeout";
+        } else if (f.code === "apiserver_unavailable") {
+          code = 503;
+          reason ??= "apiserver_unavailable";
+        } else {
+          const n = Number(f.code);
+          if (Number.isFinite(n) && n > 0) code = n;
+          else reason ??= f.code;
+        }
+      }
       const e: ErrFrame = {
         id: f.id,
         t: "err",
-        code: typeof f.code === "number" ? f.code : 0,
+        code,
         message: typeof f.message === "string" ? f.message : "",
       };
-      if (typeof f.reason === "string" && f.reason !== "") e.reason = f.reason;
+      if (reason) e.reason = reason;
       const cl = parseDebugCleanup(f.cleanup);
       if (cl) e.cleanup = cl;
       return e;
     }
-    case "stale":
-      return { id: f.id, t: "stale", code: typeof f.code === "number" ? f.code : 0, message: typeof f.message === "string" ? f.message : "" };
+    case "stale": {
+      let code = typeof f.code === "number" ? f.code : 0;
+      let reason = typeof f.reason === "string" && f.reason !== "" ? f.reason : undefined;
+      if (typeof f.code === "string" && f.code !== "") {
+        if (f.code === "apiserver_timeout") {
+          code = 504;
+          reason ??= "apiserver_timeout";
+        } else if (f.code === "apiserver_unavailable") {
+          code = 503;
+          reason ??= "apiserver_unavailable";
+        } else {
+          reason ??= f.code;
+        }
+      }
+      const st: StaleFrame = {
+        id: f.id,
+        t: "stale",
+        code,
+        message: typeof f.message === "string" ? f.message : "",
+      };
+      if (reason) st.reason = reason;
+      return st;
+    }
     case "log":
       return Array.isArray(f.lines) ? { id: f.id, t: "log", lines: f.lines.map((l) => (typeof l === "string" ? l : String(l))) } : null;
     case "end":

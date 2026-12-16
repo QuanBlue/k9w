@@ -3,6 +3,7 @@
 // of a table subscription, classifying a row, sampling, time-range formatting, and the bar
 // geometry. The view (views/PulsesView.tsx) wires it to the server history, sockets and page.
 
+import { isApiServerWsReason } from "./apiProblem";
 import { levelOf, push, type Level } from "./components/pulse";
 import { isNamespace, PULSES_RES } from "./names";
 import { rowState, stateCols, statusClass } from "./table/status";
@@ -128,7 +129,9 @@ export class Tally {
   ok = 0;
   bad = 0;
   loading = true;
-  error: { code: number; message: string } | null = null;
+  hasData = false;
+  error: { code: number; message: string; reason?: string } | null = null;
+  stale: { code: number; message: string; reason?: string } | null = null;
   private rows = new Map<string, Health>();
   private judge: ((cells: readonly unknown[]) => Health) | null = null;
 
@@ -164,19 +167,36 @@ export class Tally {
         this.ok = this.bad = 0;
         this.loading = true;
         this.error = null;
+        this.stale = null;
         break;
       case "rows":
+        this.error = null;
+        this.stale = null;
         for (const r of f.rows) this.set(r);
-        if (!f.more) this.loading = false;
+        if (!f.more) {
+          this.loading = false;
+          this.hasData = true;
+        }
         break;
       case "diff":
+        this.error = null;
+        this.stale = null;
         for (const r of f.add ?? []) this.set(r);
         for (const r of f.upd ?? []) this.set(r);
         for (const uid of f.del ?? []) this.del(uid);
         break;
+      case "stale":
+        if (this.hasData) this.stale = { code: f.code, message: f.message, ...(f.reason ? { reason: f.reason } : {}) };
+        break;
       case "err":
-        this.error = { code: f.code, message: f.message };
-        this.loading = false;
+        if (this.hasData && (isApiServerWsReason(f.reason) || f.code === 504 || f.code === 503)) {
+          this.stale = { code: f.code, message: f.message, ...(f.reason ? { reason: f.reason } : {}) };
+          this.loading = false;
+        } else {
+          this.error = { code: f.code, message: f.message, ...(f.reason ? { reason: f.reason } : {}) };
+          this.stale = null;
+          this.loading = false;
+        }
         break;
     }
   }

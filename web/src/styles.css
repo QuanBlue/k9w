@@ -5461,6 +5461,159 @@ mark.fh {
   opacity: 0;
   animation: view-spin-in 0.1s ease 0.3s forwards;
 }
+/* ---- Per-view slow API server waiting, inline problem panel & stale badge ---- */
+.cl-slow {
+  color: var(--pending);
+  font-weight: 500;
+}
+.view-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px 16px;
+  color: var(--dim);
+  text-align: center;
+}
+.view-wait.view-wait-overlay {
+  position: absolute;
+  inset: var(--row-h) 0 0 0;
+  padding-bottom: 12vh;
+  pointer-events: none;
+}
+.view-wait.view-wait-full {
+  position: absolute;
+  inset: 0;
+  padding-bottom: 12vh;
+  pointer-events: none;
+}
+.view-wait-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6ch;
+  color: var(--dim);
+}
+.view-wait-line.view-wait-slow {
+  color: var(--pending);
+}
+.view-wait-spin {
+  color: var(--title);
+}
+.view-wait-line.view-wait-slow .view-wait-spin {
+  color: var(--pending);
+}
+.view-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(44ch, 80%);
+  margin-top: 4px;
+}
+.skel-row {
+  display: block;
+  height: 8px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--sep) 55%, var(--bg));
+  animation: skel-pulse 1.6s ease-in-out infinite;
+}
+@keyframes skel-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel-row {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+.view-problem {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 68ch;
+  margin: 16px auto;
+  padding: 12px 16px;
+  border: 1px solid var(--sep);
+  border-left-width: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--sep) 20%, var(--bg));
+  text-align: left;
+}
+.view-problem.vp-err {
+  border-left-color: var(--error);
+}
+.view-problem.vp-warn {
+  border-left-color: var(--msg-warn);
+}
+.vp-title {
+  color: var(--text);
+  font-weight: 600;
+}
+.view-problem.vp-err .vp-title {
+  color: var(--error);
+}
+.view-problem.vp-warn .vp-title {
+  color: var(--msg-warn);
+}
+.vp-detail {
+  color: var(--dim);
+  word-break: break-word;
+}
+.vp-note {
+  color: var(--dim);
+  font-size: 0.94em;
+}
+.vp-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.2ch;
+  margin-top: 4px;
+}
+.vp-retry {
+  margin-top: 0;
+}
+.vp-key,
+.vp-hint {
+  color: var(--dim);
+  font-size: 0.92em;
+}
+.stale-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8ch;
+}
+.stale-bar.banner.warn::before {
+  content: none;
+}
+.stale-badge {
+  display: inline-block;
+  padding: 0 0.7ch;
+  border: 1px solid var(--msg-warn);
+  border-radius: 2px;
+  color: var(--msg-warn);
+  background: color-mix(in srgb, var(--msg-warn) 14%, var(--bg));
+  font-size: 0.9em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.stale-msg {
+  color: var(--text);
+}
+.pt-stale {
+  color: var(--pending);
+  font-size: 0.85em;
+  font-weight: 500;
+}
 @keyframes view-spin-in {
   to {
     opacity: 1;

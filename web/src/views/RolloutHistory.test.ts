@@ -99,7 +99,7 @@ describe("RolloutHistory", () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
 
-    expect(h.getRollout).toHaveBeenCalledWith("apps/v1/deployments/default/web");
+    expect(h.getRollout).toHaveBeenCalledWith("apps/v1/deployments/default/web", { background: false, signal: expect.any(AbortSignal) });
     // Default selection is newest non-current revision (2)
     expect(h.frameProps.m.selectedRow()?.name).toBe("2");
     expect(h.focusGrid).toHaveBeenCalled();

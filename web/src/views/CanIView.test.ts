@@ -90,7 +90,7 @@ describe("CanIView", () => {
     const t = setup({ ns: "default", resource: "cani" });
     await flush();
 
-    expect(h.getCanIRules).toHaveBeenCalledWith("default", undefined);
+    expect(h.getCanIRules).toHaveBeenCalledWith("default", undefined, { signal: expect.any(AbortSignal) });
     expect(h.focusGrid).toHaveBeenCalled();
     expect(h.frameProps.scope).toBe("default");
     expect(textOf(t.root)).toContain("Rights of alice in namespace default, cluster-wide grants included.");

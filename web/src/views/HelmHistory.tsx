@@ -3,17 +3,19 @@
 // so changes made with the helm CLI show up too.
 
 import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
-import { errorText, getHelmHistory, rollbackHelm, type HelmRevision } from "../api";
+import { getHelmHistory, rollbackHelm, type HelmRevision } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
 import { ConfirmDialog } from "../components/Dialogs";
 import { disabledReason, writeErrorText } from "../writes";
 import { helmHidden, HISTORY_COLS, historyRows } from "../helm";
-import type { Binding } from "../keys";
+import type { Binding, KeyCtx } from "../keys";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
 import { currentTimezone, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
+import { isPageHidden, onVisibilityChange } from "../viewLoad";
 
 const REFRESH_MS = 5000;
 
@@ -21,7 +23,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [revs, setRevs] = createSignal<HelmRevision[] | null>(null);
   const [dlg, setDlg] = createSignal<{ rev: number } | null>(null);
   const ns = () => props.route.ns;
@@ -34,18 +36,24 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
       let alive = true;
       let first = true;
       let inflight = false;
+      let ctrl: AbortController | undefined;
       const cursor = env.recallCursor(path());
       m.clear(false);
       // Newest revision first.
       m.toggleSort("REVISION");
       m.toggleSort("REVISION");
-      setErr(null);
-      const load = () => {
-        if (inflight) return;
+      setProblem(null);
+      const load = (manual = false) => {
+        if (inflight) {
+          if (!manual) return;
+          ctrl?.abort();
+        }
         inflight = true;
-        getHelmHistory(ns(), name())
+        const c = new AbortController();
+        ctrl = c;
+        getHelmHistory(ns(), name(), { background: !first && !manual, signal: c.signal })
           .then((r) => {
-            if (!alive) return;
+            if (!alive || c.signal.aborted) return;
             const sel = m.selectedRow();
             setRevs(r.revisions);
             m.apply({ id: "", t: "cols", cols: HISTORY_COLS });
@@ -53,22 +61,39 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
             const want = sel ?? (first && cursor ? { name: cursor.name } : undefined);
             if (want) m.selectKeyWhere((row) => row.name === want.name);
             first = false;
-            setErr(null);
+            setProblem(null);
           })
           .catch((e) => {
-            if (!alive) return;
-            setErr(`cannot read the history of ${name()}: ${errorText(e)}`);
+            if (!alive || c.signal.aborted || isAbortError(e)) return;
+            setProblem(classifyApiError(e, { prefix: `cannot read the history of ${name()}: `, retrying: true }));
             if (first) m.apply({ id: "", t: "rows", rows: [] });
             first = false;
           })
-          .finally(() => (inflight = false));
+          .finally(() => {
+            if (ctrl === c) {
+              ctrl = undefined;
+              inflight = false;
+            }
+          });
       };
-      reload = load;
-      load();
-      const timer = setInterval(load, REFRESH_MS);
+      reload = () => {
+        setProblem(null);
+        if (m.total() === 0) m.clear(false);
+        load(true);
+      };
+      load(false);
+      const timer = setInterval(() => {
+        if (!isPageHidden()) load(false);
+      }, REFRESH_MS);
+      const offVis = onVisibilityChange(() => {
+        if (isPageHidden()) ctrl?.abort();
+        else load(false);
+      });
       onCleanup(() => {
         alive = false;
+        ctrl?.abort();
         clearInterval(timer);
+        offVis();
       });
       focusGrid();
     }),
@@ -120,6 +145,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
   }
 
   function act(b: Binding) {
+    if (b.action === "retry") return reload?.();
     if (b.action === "sortName") {
       m.toggleSort("REVISION");
       env.flash(`sorted by REVISION ${m.sort().desc ? "descending" : "ascending"}`);
@@ -134,9 +160,11 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
     }
   }
 
+  const canRetryKey = () => !!problem() && m.total() === 0;
   createEffect(() => {
+    const ctxs: KeyCtx[] = canRetryKey() ? ["global", "nav", "table", "retry"] : ["global", "nav", "table", "helmhist"];
     env.setView({
-      ctxs: ["global", "nav", "table", "helmhist"],
+      ctxs,
       labels: { select: "Values", sortName: "Sort Revision" },
       helpTitle: "History",
       act,
@@ -152,7 +180,10 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
         title="History"
         scope={`${ns()}/${name()}`}
         label={`History of ${name()}`}
-        error={err()}
+        error={problem()?.title ?? null}
+        problem={problem()}
+        onRetry={() => reload?.()}
+        retryKey={canRetryKey()}
         bar={
           <div class="adm-toolbar">
             <span />

@@ -177,7 +177,8 @@ export type Action =
   | "markRow"
   | "markRange"
   | "markAll"
-  | "markClear";
+  | "markClear"
+  | "retry";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -283,7 +284,8 @@ export type KeyCtx =
   | "backup"
   | "pf"
   | "pfview"
-  | "rightsizing";
+  | "rightsizing"
+  | "retry";
 
 export type HelpGroup = "resource" | "general" | "navigation";
 
@@ -639,6 +641,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Escape"], action: "escape", help: "Back, before the editor opens", ctx: "editor", group: "general" },
   // finished shell
   { keys: ["Escape", "Enter"], action: "escape", help: "Back", ctx: "ended", group: "general", hint: true },
+  // inline problem panel retry (enabled only when "r" does not clash with the view's own keys)
+  { keys: ["r"], action: "retry", help: "Retry", ctx: "retry", group: "general", hint: true },
 ];
 
 export interface KeyEventLike {
@@ -713,6 +717,17 @@ function shadowed(b: Binding, ctxs: readonly KeyCtx[], keys: readonly string[] =
 /** Bindings active for a set of contexts, in table order. */
 export function bindingsFor(ctxs: readonly KeyCtx[]): Binding[] {
   return BINDINGS.filter((b) => ctxs.includes(b.ctx) && !shadowed(b, ctxs));
+}
+
+/** True when "r" is free in `ctxs` and can be bound to inline retry without clashing. */
+export function canBindRetry(ctxs: readonly KeyCtx[]): boolean {
+  return !bindingsFor(ctxs).some((b) => b.ctx !== "retry" && b.keys.includes("r"));
+}
+
+/** Adds the "retry" context when `active` and "r" does not clash with existing bindings in `ctxs`. */
+export function withRetryCtx(ctxs: readonly KeyCtx[], active: boolean): KeyCtx[] {
+  if (!active || ctxs.includes("retry") || !canBindRetry(ctxs)) return [...ctxs];
+  return [...ctxs, "retry"];
 }
 
 /** Maps an event to a binding, or null if the app must not handle it. */

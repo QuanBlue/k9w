@@ -81,7 +81,7 @@ describe("MultiLogsView", () => {
     const podObj = { metadata: { name: "api-0" }, spec: { containers: [{ name: "app" }] } };
     h.getObjectJson.mockResolvedValueOnce({ object: podObj });
     await expect(h.aggOpts.getPod("prod", "api-0")).resolves.toEqual(podObj);
-    expect(h.getObjectJson).toHaveBeenCalledWith("_/v1/pods/prod/api-0");
+    expect(h.getObjectJson).toHaveBeenCalledWith("_/v1/pods/prod/api-0", { signal: undefined });
 
     h.getObjectJson.mockRejectedValueOnce(new Error("boom"));
     await expect(h.aggOpts.getPod("prod", "api-0")).rejects.toThrow("boom");

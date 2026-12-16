@@ -22,6 +22,8 @@ export interface VirtualTableProps {
   label: string;
   onActivate?: (key: string) => void;
   empty?: JSX.Element;
+  /** Suppresses the empty-list note when the parent frame renders an inline waiting or problem panel. */
+  hideEmpty?: boolean;
   /** An extra class for a cell, from its column name (upper case), its text and the key of its row. */
   cellClass?: (col: string, text: string, key: string) => string | undefined;
   /** Overrides the whole-row state class derived from the table's STATUS/READY columns. */
@@ -280,7 +282,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
         </div>
       </div>
       {/* Under the headers, centred in the free area: the headers stay as in k9s. */}
-      <Show when={m.keys().length === 0 && !m.loading() && !m.error()}>
+      <Show when={!props.hideEmpty && m.keys().length === 0 && !m.loading() && !m.error()}>
         <div class="empty" role="status">
           {props.empty ?? "No resources"}
         </div>

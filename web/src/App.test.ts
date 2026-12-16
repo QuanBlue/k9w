@@ -1104,9 +1104,10 @@ describe("App: less common routes, commands and keys", () => {
         "/api/cani": () => new Response(JSON.stringify(cani), { status: 200 }),
       },
     });
-    // Before discovery answers, a command does nothing.
+    // Before discovery answers, navigation commands like Overview still work immediately.
     captured.headerProps.onOverview();
-    expect(m.router.route().resource).toBe("pods");
+    expect(m.router.route().resource).toBe("overview");
+    m.router.navigate({ ns: "default", resource: "pods" });
     await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
     const route = () => m.router.route();
     const says = (t: string) => expect(textOf(m.root)).toContain(t);
@@ -1221,9 +1222,10 @@ describe("App: less common routes, commands and keys", () => {
   it("keys: who else has them, help to the guide, Tab into the assistant, and the prompt's edges", async () => {
     vi.useFakeTimers();
     const m = mountApp({ path: "/ns/default/pods" });
-    // before discovery answers there is no view for keys, but the diagnostic opens
+    // Before discovery answers, global keys (":", "?", "!") still work so the UI never freezes.
     press(":");
-    expect(captured.promptProps).toBeNull();
+    expect(captured.promptProps).not.toBeNull();
+    captured.promptProps.onCancel();
     captured.headerProps.onDiag();
     expect(captured.dialogs.has("the diagnostic panel")).toBe(true);
     captured.dialogs.get("the diagnostic panel").onClose();
@@ -1566,9 +1568,9 @@ describe("App: less common routes, commands and keys", () => {
     m.dispose();
   });
 
-  it("opens the row context menu, runs its actions, blocks keys while open, and handles empty completions before discovery", async () => {
+  it("opens the row context menu, runs its actions, blocks keys while open, and keeps fallback completions before discovery", async () => {
     vi.useFakeTimers();
-    // Before /api/resources resolves: openRowMenu with no view returns early, and Prompt completions return []
+    // Before /api/resources resolves: openRowMenu with no view returns early, while Prompt offers fallback completions.
     const mWait = mountApp({
       fetchOver: { "/api/resources": () => new Promise<Response>(() => {}) as any },
     });
@@ -1577,7 +1579,7 @@ describe("App: less common routes, commands and keys", () => {
     expect(captured.ctxMenu).toBeNull();
     captured.env!.setView({ ctxs: ["global"], helpTitle: "Wait", act: () => {} });
     press(":");
-    expect(captured.promptProps.suggest("po")).toEqual([]);
+    expect(captured.promptProps.suggest("po")).toContain("pods");
     captured.promptProps.onCancel();
     mWait.dispose();
 

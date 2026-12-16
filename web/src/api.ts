@@ -237,14 +237,94 @@ interface ReqOpts {
   cluster?: string;
   /** Extra request headers (X-K9w-AI-Proposal). */
   headers?: Record<string, string>;
-  /** Ends the request (a drain that is stopped). */
+  /** Ends the request (a drain that is stopped, or a view that unmounted / navigated). */
   signal?: AbortSignal;
+  /** Client-side timeout in ms (GET reads default to DEFAULT_READ_TIMEOUT_MS; 0 disables). */
+  timeoutMs?: number;
   /** Answers the Response of a successful call, unread (a stream). */
   raw?: boolean;
   /** A multipart body (an upload) instead of JSON; the browser sets its Content-Type. */
   form?: FormData;
   /** Lets the request finish after the page is gone (a last save of the preferences). */
   keepalive?: boolean;
+}
+
+/** Client-side timeout for read requests so a hung API server cannot hold browser connections open forever. */
+export const DEFAULT_READ_TIMEOUT_MS = 25_000;
+
+/** Kubernetes & cluster read endpoints coalesced when identical concurrent GETs are in flight. */
+const DEDUPE_PREFIXES = [
+  "/api/resources",
+  "/api/namespaces",
+  "/api/clusters",
+  "/api/diag",
+  "/api/overview",
+  "/api/object/",
+  "/api/describe/",
+  "/api/xray/",
+  "/api/helm/",
+  "/api/rollout/",
+  "/api/history/",
+  "/api/cani",
+  "/api/rightsizing/",
+  "/api/pulses/",
+  "/api/portforward",
+];
+
+function isDedupableRead(path: string): boolean {
+  return DEDUPE_PREFIXES.some((p) => path === p || path.startsWith(p.endsWith("/") ? p : `${p}?`));
+}
+
+interface InflightEntry {
+  ctrl: AbortController;
+  promise: Promise<unknown>;
+  waiters: number;
+}
+const inflightGets = new Map<string, InflightEntry>();
+
+function abortedError(): ApiError {
+  return new ApiError(0, "aborted", "request cancelled");
+}
+
+function awaitShared<T>(key: string, entry: InflightEntry, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    entry.waiters--;
+    if (entry.waiters <= 0) {
+      if (inflightGets.get(key) === entry) inflightGets.delete(key);
+      entry.ctrl.abort();
+    }
+    return Promise.reject(abortedError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.waiters--;
+      if (entry.waiters <= 0) {
+        if (inflightGets.get(key) === entry) inflightGets.delete(key);
+        entry.ctrl.abort();
+      }
+      reject(abortedError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        entry.waiters--;
+        resolve(val as T);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        entry.waiters--;
+        reject(err);
+      },
+    );
+  });
 }
 
 export function parseRetryAfter(v: string | null, now = Date.now()): number | undefined {
@@ -281,6 +361,41 @@ async function refreshSession(background?: boolean): Promise<boolean> {
 // crossed it is refused before it does anything (401, or 403 for the old CSRF
 // token), so it is repeated once with the new session.
 export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
+  const method = o.method ?? "GET";
+  // Coalesce identical concurrent Kubernetes/cluster GET reads so parallel polls/views never pile up connections.
+  if (method === "GET" && !o.auth && !o.raw && !o.keepalive && !o.headers && o.timeoutMs === undefined && isDedupableRead(path)) {
+    if (o.signal?.aborted) throw abortedError();
+    const cluster = o.cluster ?? currentCluster();
+    const key = `${cluster}\0${path}\0${o.background ? "1" : "0"}`;
+    const existing = inflightGets.get(key);
+    if (existing) {
+      existing.waiters++;
+      return awaitShared<T>(key, existing, o.signal);
+    }
+    const ctrl = new AbortController();
+    const entry: InflightEntry = { ctrl, promise: null!, waiters: 1 };
+    const clear = () => {
+      if (inflightGets.get(key) === entry) inflightGets.delete(key);
+    };
+    entry.promise = requestInner<T>(path, { ...o, signal: ctrl.signal }).then(
+      (val) => {
+        clear();
+        return val;
+      },
+      (err) => {
+        clear();
+        throw err;
+      },
+    );
+    // Suppress unhandled rejection when all waiters abort before the underlying promise rejects.
+    entry.promise.catch(() => {});
+    inflightGets.set(key, entry);
+    return awaitShared<T>(key, entry, o.signal);
+  }
+  return requestInner<T>(path, o);
+}
+
+async function requestInner<T>(path: string, o: ReqOpts = {}): Promise<T> {
   const own = ROTATING_PATHS.has(path);
   if (rotating && !own) await rotating;
   try {
@@ -308,6 +423,7 @@ export async function request<T>(path: string, o: ReqOpts = {}): Promise<T> {
 }
 
 async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
+  if (o.signal?.aborted) throw abortedError();
   const method = o.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json", ...o.headers };
   if (o.background) headers["X-K9w-Background"] = "1";
@@ -318,42 +434,70 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
     if (!o.form) headers["Content-Type"] = "application/json";
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
   }
-  let res: Response;
+  const timeoutMs = o.timeoutMs !== undefined ? o.timeoutMs : method === "GET" && !o.raw ? DEFAULT_READ_TIMEOUT_MS : 0;
+  let ctrl: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const onParentAbort = () => ctrl?.abort();
+  if (timeoutMs > 0) {
+    ctrl = new AbortController();
+    o.signal?.addEventListener("abort", onParentAbort, { once: true });
+    timer = setTimeout(() => {
+      timedOut = true;
+      ctrl?.abort();
+    }, timeoutMs);
+  }
+  const fetchSignal = ctrl ? ctrl.signal : o.signal;
   try {
-    res = await fetch(withBase(path), {
-      method,
-      headers,
-      credentials: "same-origin",
-      cache: "no-store",
-      body: o.form ?? (o.body === undefined ? undefined : JSON.stringify(o.body)),
-      signal: o.signal,
-      keepalive: o.keepalive,
-    });
-  } catch {
-    throw new ApiError(0, "network", "server unreachable");
-  }
-  if (!o.background) lastRequest = Date.now();
-  if (!res.ok) {
-    let code = String(res.status);
-    let message = res.statusText;
-    let detail: unknown;
+    let res: Response;
     try {
-      const body = (await res.json()) as { error?: { code?: string; message?: string }; message?: string };
-      detail = body;
-      code = body.error?.code ?? code;
-      message = body.error?.message ?? body.message ?? message;
+      res = await fetch(withBase(path), {
+        method,
+        headers,
+        credentials: "same-origin",
+        cache: "no-store",
+        body: o.form ?? (o.body === undefined ? undefined : JSON.stringify(o.body)),
+        signal: fetchSignal,
+        keepalive: o.keepalive,
+      });
     } catch {
-      // non-JSON error body; keep the status text
+      if (timedOut) throw new ApiError(0, "timeout", "The API server did not answer in time.");
+      if (o.signal?.aborted) throw abortedError();
+      throw new ApiError(0, "network", "server unreachable");
     }
-    throw new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")), detail);
+    if (!o.background) lastRequest = Date.now();
+    if (!res.ok) {
+      let code = String(res.status);
+      let message = res.statusText;
+      let detail: unknown;
+      try {
+        const body = (await res.json()) as { error?: { code?: string; message?: string }; message?: string };
+        detail = body;
+        code = body.error?.code ?? code;
+        message = body.error?.message ?? body.message ?? message;
+      } catch {
+        // non-JSON error body; keep the status text
+      }
+      throw new ApiError(res.status, code, message || `HTTP ${res.status}`, parseRetryAfter(res.headers.get("Retry-After")), detail);
+    }
+    if (o.raw) return res as T;
+    if (res.status === 204) return {} as T;
+    let text: string;
+    try {
+      text = await res.text();
+    } catch {
+      if (timedOut) throw new ApiError(0, "timeout", "The API server did not answer in time.");
+      if (o.signal?.aborted) throw abortedError();
+      throw new ApiError(0, "network", "server unreachable");
+    }
+    return (text ? JSON.parse(text) : {}) as T;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (ctrl) o.signal?.removeEventListener("abort", onParentAbort);
   }
-  if (o.raw) return res as T;
-  if (res.status === 204) return {} as T;
-  const text = await res.text();
-  return (text ? JSON.parse(text) : {}) as T;
 }
 
-export async function getMe(o: { background?: boolean; cluster?: string } = {}): Promise<Me> {
+export async function getMe(o: { background?: boolean; cluster?: string; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Me> {
   const me = await request<Me>("/api/me", { ...o, auth: true });
   setCsrfToken(me.csrfToken ?? "");
   username = me.username;
@@ -365,16 +509,20 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
 }
 
 /** Whether there is a session, answered 200 either way; `code` says why not (docs/api.md B.2). */
-export const getSession = () => request<{ authenticated: boolean; code?: string }>("/api/session", { auth: true });
+export const getSession = (o: { signal?: AbortSignal; timeoutMs?: number } = {}) =>
+  request<{ authenticated: boolean; code?: string }>("/api/session", { ...o, auth: true });
 
-export async function getNamespaces(o?: { cluster?: string; background?: boolean }): Promise<string[]> {
+export async function getNamespaces(o?: { cluster?: string; background?: boolean; signal?: AbortSignal }): Promise<string[]> {
   const path = o?.cluster ? `/api/namespaces?cluster=${encodeURIComponent(o.cluster)}` : "/api/namespaces";
-  const body = await request<{ namespaces: string[] }>(path, o?.background ? { background: true } : undefined);
+  const opts: ReqOpts = {};
+  if (o?.background) opts.background = true;
+  if (o?.signal) opts.signal = o.signal;
+  const body = await request<{ namespaces: string[] }>(path, opts);
   return [...body.namespaces].sort();
 }
 
-export async function getResources(): Promise<ApiResource[]> {
-  const body = await request<{ resources: ApiResource[] }>("/api/resources");
+export async function getResources(o: { signal?: AbortSignal } = {}): Promise<ApiResource[]> {
+  const body = await request<{ resources: ApiResource[] }>("/api/resources", o);
   return body.resources ?? [];
 }
 
@@ -391,7 +539,7 @@ export interface PulsesHistory {
 }
 
 /** Reads the server's stored Pulses history for `ns` ("_all" or "" for all namespaces) and `range`. */
-export const getPulsesHistory = (ns: string, range: PulsesHistory["range"], o: { background?: boolean } = {}) => {
+export const getPulsesHistory = (ns: string, range: PulsesHistory["range"], o: { background?: boolean; signal?: AbortSignal } = {}) => {
   const q = new URLSearchParams();
   if (ns) q.set("ns", ns);
   q.set("range", range);
@@ -404,14 +552,19 @@ export function objectPath(r: { group: string; version: string; resource: string
   return `${seg(r.group || "_")}/${seg(r.version)}/${seg(r.resource)}/${seg(ns || "_")}/${seg(name)}`;
 }
 
-export const getObjectYaml = (path: string) => request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml`);
-export const getObjectJson = <T = unknown>(path: string, o: { background?: boolean } = {}) =>
+export const getObjectYaml = (path: string, o: { signal?: AbortSignal } = {}) =>
+  request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml`, o);
+export const getObjectJson = <T = unknown>(path: string, o: { background?: boolean; signal?: AbortSignal } = {}) =>
   request<{ object: T; masked?: boolean }>(`/api/object/${path}`, o);
-export const getDescribe = (path: string) => request<{ text: string }>(`/api/describe/${path}`);
+export const getDescribe = (path: string, o: { signal?: AbortSignal } = {}) => request<{ text: string }>(`/api/describe/${path}`, o);
 
 /** The xray of one object, or without a name of every object of r in ns ("_all": in all). */
-export const getXRay = (r: { group: string; version: string; resource: string }, ns: string, name: string | undefined, o: { background?: boolean } = {}) =>
-  request<XTree>(`/api/xray/${[r.group || "_", r.version, r.resource, ns, ...(name ? [name] : [])].map(encodeURIComponent).join("/")}`, o);
+export const getXRay = (
+  r: { group: string; version: string; resource: string },
+  ns: string,
+  name: string | undefined,
+  o: { background?: boolean; signal?: AbortSignal } = {},
+) => request<XTree>(`/api/xray/${[r.group || "_", r.version, r.resource, ns, ...(name ? [name] : [])].map(encodeURIComponent).join("/")}`, o);
 
 // ---- writes (D.2) ----
 
@@ -420,8 +573,10 @@ export const objectAction = <T = object>(verb: string, path: string, body: objec
   request<T>(`/api/${verb}/${path}`, { method: "POST", body, ...o });
 
 /** Secret with real values (needs secretReveal and a step-up). Kept by the caller's view only. */
-export const revealSecret = (path: string) => request<{ yaml: string }>(`/api/object/${path}?format=yaml&reveal=true`);
-export const revealSecretJson = <T = unknown>(path: string) => request<{ object: T }>(`/api/object/${path}?reveal=true`);
+export const revealSecret = (path: string, o: { signal?: AbortSignal } = {}) =>
+  request<{ yaml: string }>(`/api/object/${path}?format=yaml&reveal=true`, o);
+export const revealSecretJson = <T = unknown>(path: string, o: { signal?: AbortSignal } = {}) =>
+  request<{ object: T }>(`/api/object/${path}?reveal=true`, o);
 export const applyYaml = (path: string, yaml: string, force = false, headers?: Record<string, string>) =>
   request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml${force ? "&force=true" : ""}`, { method: "PUT", body: { yaml }, headers });
 /** What happens to the objects the deleted one owns; Background is the default. */
@@ -452,14 +607,18 @@ export interface HelmRevision {
 const helmBase = (ns: string, name: string) => `/api/helm/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`;
 const revQuery = (rev?: number) => (rev ? `revision=${rev}` : "");
 
-export const getHelmHistory = (ns: string, name: string) => request<{ revisions: HelmRevision[] }>(`${helmBase(ns, name)}/history`);
-export const getHelmManifest = (ns: string, name: string, rev?: number) =>
-  request<{ yaml: string; masked: boolean; revision: number }>(`${helmBase(ns, name)}/manifest?${revQuery(rev)}`);
-export const getHelmNotes = (ns: string, name: string, rev?: number) =>
-  request<{ text: string; revision: number }>(`${helmBase(ns, name)}/notes?${revQuery(rev)}`);
+export const getHelmHistory = (ns: string, name: string, o: { background?: boolean; signal?: AbortSignal } = {}) =>
+  request<{ revisions: HelmRevision[] }>(`${helmBase(ns, name)}/history`, o);
+export const getHelmManifest = (ns: string, name: string, rev?: number, o: { signal?: AbortSignal } = {}) =>
+  request<{ yaml: string; masked: boolean; revision: number }>(`${helmBase(ns, name)}/manifest?${revQuery(rev)}`, o);
+export const getHelmNotes = (ns: string, name: string, rev?: number, o: { signal?: AbortSignal } = {}) =>
+  request<{ text: string; revision: number }>(`${helmBase(ns, name)}/notes?${revQuery(rev)}`, o);
 /** Values in clear: needs secretReveal and a step-up. Kept by the caller's view only. */
-export const getHelmValues = (ns: string, name: string, o: { rev?: number; all?: boolean } = {}) =>
-  request<{ yaml: string; revision: number; all: boolean }>(`${helmBase(ns, name)}/values?${[revQuery(o.rev), o.all ? "all=true" : ""].filter(Boolean).join("&")}`);
+export const getHelmValues = (ns: string, name: string, o: { rev?: number; all?: boolean; signal?: AbortSignal } = {}) =>
+  request<{ yaml: string; revision: number; all: boolean }>(
+    `${helmBase(ns, name)}/values?${[revQuery(o.rev), o.all ? "all=true" : ""].filter(Boolean).join("&")}`,
+    o.signal ? { signal: o.signal } : {},
+  );
 export const rollbackHelm = (ns: string, name: string, revision: number, headers?: Record<string, string>) =>
   request<{ revision: number }>(`${helmBase(ns, name)}/rollback`, { method: "POST", body: { revision }, headers });
 export const uninstallHelm = (ns: string, name: string) => request<object>(helmBase(ns, name), { method: "DELETE", body: {} });
@@ -490,7 +649,7 @@ export interface PortForward {
 export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number; tcp?: boolean }) =>
   request<PortForward>("/api/portforward", { method: "POST", body: q });
 /** The caller's own forwards, on every cluster. */
-export const listPortForwards = (o: { background?: boolean } = {}) =>
+export const listPortForwards = (o: { background?: boolean; signal?: AbortSignal } = {}) =>
   request<{ forwards: PortForward[]; limit: number; idleTimeoutSeconds: number }>("/api/portforward", o);
 export const stopPortForward = (id: string) => request<object>(`/api/portforward/${encodeURIComponent(id)}`, { method: "DELETE", body: {} });
 
@@ -508,13 +667,13 @@ export interface CanIRules {
   readOnly?: boolean;
 }
 
-export const getCanIRules = (namespace: string, user?: string) =>
-  request<CanIRules>(`/api/cani?${new URLSearchParams({ namespace, ...(user ? { user } : {}) }).toString()}`);
+export const getCanIRules = (namespace: string, user?: string, o: { signal?: AbortSignal } = {}) =>
+  request<CanIRules>(`/api/cani?${new URLSearchParams({ namespace, ...(user ? { user } : {}) }).toString()}`, o);
 
-export const getCanI = (q: { namespace: string; verb: string; group: string; resource: string; name?: string; user?: string }) => {
+export const getCanI = (q: { namespace: string; verb: string; group: string; resource: string; name?: string; user?: string }, o: { signal?: AbortSignal } = {}) => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
-  return request<{ user: string; allowed: boolean; reason?: string }>(`/api/cani?${p.toString()}`);
+  return request<{ user: string; allowed: boolean; reason?: string }>(`/api/cani?${p.toString()}`, o);
 };
 
 // ---- auth (B.2) ----
@@ -762,6 +921,8 @@ export function errorText(e: unknown): string {
     if (e.code === "locked") return `too many failed sign-ins: try again in ${waitText(e.retryAfter)}, or ask an administrator to unlock the account`;
     if (e.code === "busy") return `the server is busy checking passwords, try again in ${waitText(e.retryAfter)}`;
     if (e.code === "invalid_credentials") return "invalid username or password";
+    if (e.code === "apiserver_timeout" || e.code === "timeout") return "The API server did not answer in time.";
+    if (e.code === "apiserver_unavailable") return "The API server is unreachable.";
     return e.status ? `${e.status} ${e.message}` : e.message;
   }
   return e instanceof Error ? e.message : String(e);
@@ -1150,7 +1311,7 @@ export interface Ceiling {
   hidden: number;
 }
 
-export const listClusters = (o: { background?: boolean } = {}) => request<{ clusters: ClusterInfo[] }>("/api/clusters", o);
+export const listClusters = (o: { background?: boolean; signal?: AbortSignal } = {}) => request<{ clusters: ClusterInfo[] }>("/api/clusters", o);
 
 /** A cluster as the admin API shows it: never a credential. */
 export interface AdminCluster extends ClusterInfo {
@@ -1220,7 +1381,7 @@ export interface ClusterTest {
 
 const clusterPath = (id: string) => `/api/admin/clusters/${encodeURIComponent(id)}`;
 
-export const listAdminClusters = (o: { background?: boolean } = {}) =>
+export const listAdminClusters = (o: { background?: boolean; signal?: AbortSignal } = {}) =>
   request<{ clusters: AdminCluster[]; writable: boolean; storeProblem?: string }>("/api/admin/clusters", o);
 export const addCluster = (body: ClusterBody) => request<{ cluster: AdminCluster; promoted?: PromotedLink[] }>("/api/admin/clusters", { method: "POST", body });
 export const updateCluster = (id: string, body: ClusterBody) => request<{ cluster: AdminCluster }>(clusterPath(id), { method: "PUT", body });

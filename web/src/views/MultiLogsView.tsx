@@ -31,11 +31,11 @@ export default function MultiLogsView(props: { route: Route; res: ResourceInfo }
     kind: res.kind.toLowerCase(),
     fileName: `${res.kind.toLowerCase()}-${name}`,
     cap: LOG_CAP,
-    query: () =>
+    query: (signal) =>
       onePod
         ? Promise.resolve({ ns, fieldSelector: `metadata.name=${name}`, label: name })
-        : plain(getObjectJson(objectPath(res, ns, name))).then(({ object }) => podQueryFor(res, object as Parameters<typeof podQueryFor>[1])),
-    getPod: (podNs, pod) => plain(getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, podNs, pod))).then((r) => r.object),
+        : plain(getObjectJson(objectPath(res, ns, name), { signal })).then(({ object }) => podQueryFor(res, object as Parameters<typeof podQueryFor>[1])),
+    getPod: (podNs, pod, signal) => plain(getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, podNs, pod), { signal })).then((r) => r.object),
   });
   onCleanup(() => feed.dispose());
   return <LogsView route={route} source={feed} />;

@@ -6,10 +6,13 @@
 import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { App } from "./App";
 import { ApiError, errorText, getMe, listClusters, logout, setClusterGoneHandler, type ClusterInfo, type Me } from "./api";
+import { classifyApiError } from "./apiProblem";
 import { BASE } from "./base";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { Banner, Frame } from "./components/Frame";
+import { ViewWaiting } from "./components/ViewStatus";
 import { DEFAULT_ROUTE, type Router } from "./router";
+import { useSlowWait } from "./viewLoad";
 import { wsURL, type WsClient } from "./ws/client";
 
 export interface ClusterHostProps {
@@ -48,7 +51,15 @@ function ClusterApp(props: ClusterHostProps & { id: string }): JSX.Element {
   // Before anything of the new app asks for data: the old socket and its streams are gone.
   props.ws.rebind(wsURL(window.location, BASE, props.id));
   const known = (props.me.clusterId ?? DEFAULT_CLUSTER) === props.id;
-  const [me, { refetch }] = createResource<Me>(() => (known ? Promise.resolve(props.me) : getMe()));
+  let ctrl: AbortController | undefined;
+  onCleanup(() => ctrl?.abort());
+  const [me, { refetch }] = createResource<Me>(() => {
+    if (known) return Promise.resolve(props.me);
+    ctrl?.abort();
+    ctrl = new AbortController();
+    return getMe({ signal: ctrl.signal });
+  });
+  const wait = useSlowWait(() => !known && me.loading);
   return (
     <Show
       when={me.state === "ready" && me()}
@@ -58,6 +69,14 @@ function ClusterApp(props: ClusterHostProps & { id: string }): JSX.Element {
           fallback={
             <Frame title={{ name: "k9w" }}>
               <Banner level="info">Switching to cluster {props.id}…</Banner>
+              <ViewWaiting slow={wait.slow()} elapsed={wait.elapsed()} label={`Connecting to ${props.id}…`} />
+              <Show when={props.id !== DEFAULT_CLUSTER}>
+                <div class="cluster-gone">
+                  <button type="button" class="btn btn-dim" onClick={() => leave(props.router)}>
+                    &lt;Default cluster&gt;
+                  </button>
+                </div>
+              </Show>
             </Frame>
           }
         >
@@ -79,6 +98,7 @@ function Failed(props: { id: string; error: unknown; onRetry: () => void; onDefa
   const unknown = () => props.error instanceof ApiError && props.error.code === "unknown_cluster";
   // 503 cluster_checking: just after a start, the cluster's credentials are still being read.
   const checking = () => props.error instanceof ApiError && props.error.code === "cluster_checking";
+  const prob = () => classifyApiError(props.error);
   let btn!: HTMLButtonElement;
   onMount(() => btn.focus());
   return (
@@ -88,7 +108,9 @@ function Failed(props: { id: string; error: unknown; onRetry: () => void; onDefa
           ? `cluster "${props.id}" does not exist, or you may not use it`
           : checking()
             ? `cluster "${props.id}": ${errorText(props.error)}`
-            : `cannot reach cluster "${props.id}": ${errorText(props.error)}`}
+            : prob().kind === "timeout" || prob().kind === "unavailable"
+              ? `cluster "${props.id}": ${prob().title}`
+              : `cannot reach cluster "${props.id}": ${errorText(props.error)}`}
       </Banner>
       <div class="cluster-gone">
         <button ref={btn} type="button" class="btn" onClick={() => props.onRetry()}>

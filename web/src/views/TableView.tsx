@@ -2,6 +2,7 @@
 
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm, type Propagation } from "../api";
+import { classifyApiError, classifyWsError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { isClusterLevelAdmin } from "../access";
 import { withStepUp } from "../auth/stepup";
 import type { ForwardTarget } from "../components/PortForwardDialog";
@@ -15,7 +16,7 @@ import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers"
 import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
 import { helmHidden, isHelmRes, valuesKey } from "../helm";
-import type { Binding, KeyCtx } from "../keys";
+import { canBindRetry, withRetryCtx, type Binding, type KeyCtx } from "../keys";
 import { ownedFrame, ownerOf, resourceOfCrd, resourceOfKind, xrayable, type OwnerRef } from "../nav";
 import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
@@ -25,13 +26,14 @@ import { fieldEquals, joinSelectors } from "../selector";
 import { parseSort, sortParam } from "../table/sort";
 import { Banner, Frame } from "../components/Frame";
 import { lazyDialog } from "../components/Lazy";
+import { StaleBanner, ViewProblem, ViewWaiting } from "../components/ViewStatus";
 import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
 import type { RowState } from "../table/status";
 import { VirtualTable } from "../table/VirtualTable";
 import { armDebug, armReveal, armShell, disabledReason, hiddenActions, isHistoryRes, isPodRes, writeCtxs, writeErrorText, type DebugLaunch } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
-import { trackViewLoading } from "../viewLoad";
+import { trackViewLoading, useSlowWait } from "../viewLoad";
 
 const GRID_ID = "main-grid";
 // Set image and drain are forms of their own: a chunk fetched the first time one opens.
@@ -166,6 +168,8 @@ export function TableFrame(props: {
   extra?: string;
   label: string;
   error?: string | null;
+  /** Structured API problem (timeout, unreachable, error); overrides plain `error` when given. */
+  problem?: ViewProblemInfo | null;
   /** A problem that leaves the rows in place (a filter that is not applied). */
   notice?: string | null;
   /** Said before the server's error, when it comes from what the view asked for. */
@@ -184,13 +188,27 @@ export function TableFrame(props: {
   markable?: boolean;
   /** Called by the "<Clear filter>" button when a filter hides every row. */
   onClearFilter?: () => void;
-  /** Called by the "<Reconnect now>" button on stale or watch-error banners. */
+  /** Called by the "<Retry>" button on stale or error states. */
   onReconnect?: () => void;
+  /** Alias for onReconnect for HTTP-backed views. */
+  onRetry?: () => void;
+  /** True when the "r" key triggers Retry in this view. */
+  retryKey?: boolean;
 }): JSX.Element {
   const m = props.m;
   const env = useEnv();
+  const activeProblem = createMemo<ViewProblemInfo | null>(() => {
+    if (props.problem) return props.problem;
+    const merr = m.error();
+    if (merr) return classifyWsError(merr, { prefix: props.explain?.(merr.code) });
+    if (props.error) return { kind: "error", title: props.error };
+    return null;
+  });
+  const extraPropErr = () => (props.error && props.error !== activeProblem()?.title ? props.error : null);
+  const isWaiting = () => m.loading() && !activeProblem();
   // The shell keeps the previous screen and shows its spinner while this one waits for its rows.
-  trackViewLoading(() => m.loading() && !m.error() && !props.error);
+  trackViewLoading(isWaiting);
+  const wait = useSlowWait(isWaiting);
   const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced), missingNs: props.namespaced ? env.missingNs?.() : undefined });
   // Rows that stopped updating say so, with their age.
   const [now, setNow] = createSignal(Date.now());
@@ -200,9 +218,32 @@ export function TableFrame(props: {
     const t = setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => clearInterval(t));
   });
+  const staleAge = () => {
+    const s = m.stale();
+    return s ? Math.max(0, Math.floor((now() - s.since) / 1000)) : 0;
+  };
   const staleTag = () => {
     const s = m.stale();
-    return s && !m.loading() ? `[stale ${Math.max(0, Math.floor((now() - s.since) / 1000))}s]` : undefined;
+    if (s && !m.loading()) return `[stale · retrying ${staleAge()}s]`;
+    const p = activeProblem();
+    if (p && m.total() > 0) return p.retrying !== false ? "[stale · retrying]" : "[stale]";
+    return undefined;
+  };
+  const hasRetry = () => !!(props.onRetry || props.onReconnect || env.ws?.retryNow);
+  const doRetry = () => {
+    if (props.onRetry) props.onRetry();
+    else if (props.onReconnect) props.onReconnect();
+    else env.ws?.retryNow?.();
+  };
+  const staleMsg = () => {
+    const s = m.stale();
+    if (!s) return "";
+    const cls = classifyWsError(s, { retrying: true });
+    return cls.kind === "timeout" || cls.kind === "unavailable"
+      ? cls.detail
+        ? `${cls.title} (${cls.detail})`
+        : cls.title
+      : s.message;
   };
   return (
     <Frame title={{ name: props.title, scope: props.titleScope ?? props.scope, namespaced: props.namespaced, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
@@ -210,51 +251,41 @@ export function TableFrame(props: {
       <div style={{ display: "contents" }}>
         <Show when={m.stale()}>
           {(s) => (
-            <Banner level="warn">
-              {m.loading() ? "Still waiting: " : "Not updating, these rows are old: "}
-              {s().message}. Trying again.
-              <Show when={props.onReconnect || env.ws?.retryNow}>
-                {" "}
-                <button
-                  type="button"
-                  class="btn banner-jump"
-                  tabindex="-1"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => (props.onReconnect ? props.onReconnect() : env.ws?.retryNow?.())}
-                >
-                  &lt;Reconnect now&gt;
-                </button>
-              </Show>
-            </Banner>
+            <Show
+              when={!m.loading() && m.total() > 0}
+              fallback={
+                <Banner level="warn">
+                  Still waiting: {s().message}. Trying again.
+                  <Show when={hasRetry()}>
+                    {" "}
+                    <button
+                      type="button"
+                      class="btn banner-jump"
+                      tabindex="-1"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={doRetry}
+                    >
+                      &lt;Retry&gt;
+                    </button>
+                  </Show>
+                </Banner>
+              }
+            >
+              <StaleBanner retrying ageSec={staleAge()} message={staleMsg()} onRetry={hasRetry() ? doRetry : undefined} retryKey={props.retryKey} />
+            </Show>
           )}
         </Show>
-        <Show when={props.error}>
-          <Banner level="err">{props.error}</Banner>
+        <Show when={extraPropErr()}>
+          <Banner level="err">{extraPropErr()}</Banner>
         </Show>
-        <Show when={m.error()}>
-          {(err) => (
-            <Banner level="err">
-              {props.explain?.(err().code)}
-              {err().code ? `${err().code}: ` : ""}
-              {err().message}
-              {m.total() > 0 ? ". These rows are old." : ""}
-              <Show when={props.onReconnect || env.ws?.retryNow}>
-                {" "}
-                <button
-                  type="button"
-                  class="btn banner-jump"
-                  tabindex="-1"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => (props.onReconnect ? props.onReconnect() : env.ws?.retryNow?.())}
-                >
-                  &lt;Reconnect now&gt;
-                </button>
-              </Show>
-            </Banner>
-          )}
+        <Show when={m.total() > 0 && activeProblem()}>
+          {(p) => {
+            const msg = () => (p().detail ? `${p().title} (${p().detail})` : p().title);
+            return <StaleBanner retrying={p().retrying !== false} message={msg()} onRetry={hasRetry() ? doRetry : undefined} retryKey={props.retryKey} />;
+          }}
         </Show>
         {/* Rows kept under an error or a stalled watch are dimmed (styles.css). */}
-        <Show when={m.total() > 0 && (m.error() || m.stale())}>
+        <Show when={m.total() > 0 && (activeProblem() || m.stale())}>
           <span class="rows-old" hidden />
         </Show>
         <Show when={props.notice}>
@@ -265,6 +296,12 @@ export function TableFrame(props: {
         </Show>
         {/* The view's own bar (toolbar, notices, filters), set off from the column headers by a rule. */}
         <div class="tf-bar">{props.bar}</div>
+        <Show when={m.total() === 0 && activeProblem()}>
+          {(p) => <ViewProblem problem={p()} onRetry={hasRetry() ? doRetry : undefined} retryKey={props.retryKey} />}
+        </Show>
+        <Show when={m.total() === 0 && m.loading() && !activeProblem()}>
+          <ViewWaiting slow={wait.slow()} elapsed={wait.elapsed()} skeleton />
+        </Show>
         <VirtualTable
           model={m}
           id={GRID_ID}
@@ -273,6 +310,7 @@ export function TableFrame(props: {
           rowState={props.rowState}
           rowActions={props.rowActions}
           markable={props.markable}
+          hideEmpty={!!activeProblem() || m.loading()}
           onActivate={() => props.onActivate?.()}
           empty={
             <>
@@ -314,6 +352,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   });
   const [query, setQuery] = createSignal<PodQuery | null>(null);
   const [qErr, setQErr] = createSignal<string | null>(null);
+  const [qProblem, setQProblem] = createSignal<ViewProblemInfo | null>(null);
+  const actionCtrl = new AbortController();
+  onCleanup(() => actionCtrl.abort());
   /** This page, whatever its filter and order: what the cursor memory is keyed by. */
   const base = formatRoute(withoutListState(props.route));
   const path = () => base;
@@ -361,17 +402,24 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
 
   let focused = false;
   const [reconnectTick, setReconnectTick] = createSignal(0);
+  const retryList = () => {
+    env.ws?.retryNow?.();
+    setReconnectTick((n) => n + 1);
+  };
   createEffect(
     on([labelSel, reconnectTick], ([labels]) => {
       const r = props.route;
       const lr = listRes();
       let unsub: (() => void) | undefined;
       let alive = true;
+      const ctrl = new AbortController();
       onCleanup(() => {
         alive = false;
+        ctrl.abort();
         unsub?.();
       });
       setQErr(null);
+      setQProblem(null);
       setQuery(null);
       setSelErr(null);
       let restored = false;
@@ -396,7 +444,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return;
       }
       m.clear(false, true);
-      getObjectJson(objectPath(props.res, wireNs(r.ns), r.name!))
+      getObjectJson(objectPath(props.res, wireNs(r.ns), r.name!), { signal: ctrl.signal })
         .then(({ object }) => {
           if (!alive) return;
           if (r.view === "jobs") {
@@ -409,6 +457,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
           const q = podQueryFor(props.res, object as Parameters<typeof podQueryFor>[1]);
           if ("error" in q) {
             setQErr(q.error);
+            setQProblem({ kind: "error", title: q.error });
             m.apply({ id: "", t: "rows", rows: [] });
             return;
           }
@@ -421,8 +470,10 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
           unsub = env.ws.subscribe(lr.gvr, q.ns, onFrame, { labelSelector, fieldSelector: q.fieldSelector });
         })
         .catch((e) => {
-          if (!alive) return;
-          setQErr(`cannot read ${props.res.kind} ${r.name}: ${errorText(e)}`);
+          if (!alive || isAbortError(e)) return;
+          const p = classifyApiError(e, { prefix: `cannot read ${props.res.kind} ${r.name}: ` });
+          setQErr(p.title);
+          setQProblem(p);
           m.apply({ id: "", t: "rows", rows: [] });
           env.flash(errorText(e), "err");
         });
@@ -432,7 +483,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
 
   const isPods = () => isPodRes(listRes());
   const helm = () => isHelmRes(listRes());
-  const ctxs = createMemo<KeyCtx[]>(() => {
+  const hasProblem = () => !!(qProblem() || qErr() || m.error() || m.stale());
+  const baseCtxs = createMemo<KeyCtx[]>(() => {
     const c: KeyCtx[] = ["global", "nav", "table", "res"];
     if (!drill() && listRes().namespaced) c.push("nsKeys");
     if (isPods()) c.push("pod", "alllogs");
@@ -448,6 +500,18 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     c.push(...writeCtxs(listRes()));
     if (env.me.features.history && isHistoryRes(listRes())) c.push("changes");
     return c;
+  });
+  const canRetryKey = createMemo(() => {
+    if (!hasProblem()) return false;
+    if (canBindRetry(baseCtxs())) return true;
+    // When no rows exist yet, row-only "r" bindings (restart, helm history, rbac rules) cannot act anyway.
+    return m.total() === 0;
+  });
+  const ctxs = createMemo<KeyCtx[]>(() => {
+    const base = baseCtxs();
+    if (!canRetryKey()) return base;
+    if (canBindRetry(base)) return withRetryCtx(base, true);
+    return [...base.filter((x) => x !== "restart" && x !== "helm" && x !== "rbac"), "retry"];
   });
 
   type Row = { ns: string; name: string };
@@ -510,11 +574,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   /** s on a CronJob: suspend or resume, whichever changes it. */
   function openSuspend(row: Row) {
     const at = path();
-    getObjectJson<{ spec?: { suspend?: boolean } }>(rowPath(row)).then(
+    getObjectJson<{ spec?: { suspend?: boolean } }>(rowPath(row), { signal: actionCtrl.signal }).then(
       ({ object }) => {
         if (path() === at && !dlg()) setDlg({ kind: object?.spec?.suspend ? "resume" : "suspend", row });
       },
-      (e) => env.flash(errorText(e), "err"),
+      (e) => {
+        if (!isAbortError(e)) env.flash(errorText(e), "err");
+      },
     );
   }
 
@@ -550,7 +616,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         setScaleCurrent(undefined);
         const d0: Dlg = { kind: "scale", row };
         setDlg(d0);
-        getObjectJson<{ spec?: { replicas?: number } }>(rowPath(row)).then(
+        getObjectJson<{ spec?: { replicas?: number } }>(rowPath(row), { signal: actionCtrl.signal }).then(
           ({ object }) => {
             const n = object?.spec?.replicas;
             if (dlg() === d0) setScaleCurrent(typeof n === "number" ? n : null);
@@ -615,7 +681,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   /** shift-j: the list of the row's controlling owner, with the cursor on it. */
   function jumpOwner(row: Row) {
     const at = path();
-    getObjectJson<{ metadata?: { ownerReferences?: OwnerRef[]; namespace?: string } }>(rowPath(row)).then(
+    getObjectJson<{ metadata?: { ownerReferences?: OwnerRef[]; namespace?: string } }>(rowPath(row), { signal: actionCtrl.signal }).then(
       ({ object }) => {
         if (path() !== at || env.router.route().resource !== props.route.resource) return;
         const owner = ownerOf(object);
@@ -632,13 +698,15 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         if (formatRoute(list) === path()) m.selectKeyWhere((r) => r.name === owner.name && r.ns === ns);
         else env.router.navigate(list, { child: true });
       },
-      (e) => env.flash(errorText(e), "err"),
+      (e) => {
+        if (!isAbortError(e)) env.flash(errorText(e), "err");
+      },
     );
   }
 
   /** r on a (Cluster)RoleBinding: the rules of the role its roleRef names. */
   function openRoleRules(row: Row) {
-    getObjectJson(rowPath(row)).then(
+    getObjectJson(rowPath(row), { signal: actionCtrl.signal }).then(
       ({ object }) => {
         const t = roleRefTarget(object);
         if (!t) return env.flash(`${rowText(row)} has no usable roleRef`, "err");
@@ -646,11 +714,14 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         env.rememberCursor(path(), row.ns, row.name);
         env.router.navigate({ ns: t.clusterScoped ? "_" : t.ns, resource: res?.urlName ?? (t.clusterScoped ? "clusterroles" : "roles"), name: t.name, view: "rules" }, { child: true });
       },
-      (e) => env.flash(errorText(e), "err"),
+      (e) => {
+        if (!isAbortError(e)) env.flash(errorText(e), "err");
+      },
     );
   }
 
   function act(b: Binding, e: KeyboardEvent) {
+    if (b.action === "retry") return retryList();
     if (b.action === "escape" && m.filter()) {
       m.setFilter("");
       commitFilter("");
@@ -792,6 +863,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         extra={extra()}
         label={`${listRes().title}${scope() ? " in " + scope() : ""}`}
         error={qErr()}
+        problem={qProblem()}
         notice={notice()}
         explain={(code) => (code === 400 && labelSel() ? "The cluster refused the label filter. " : "")}
         onActivate={activate}
@@ -799,10 +871,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
           m.setFilter("");
           commitFilter("");
         }}
-        onReconnect={() => {
-          env.ws?.retryNow?.();
-          setReconnectTick((n) => n + 1);
-        }}
+        onReconnect={retryList}
+        retryKey={canRetryKey()}
         rowActions={(key) => (
           <span class="adm-row-acts" role="group" aria-label="Row actions">
             <button
@@ -972,21 +1042,23 @@ export function ContainersList(props: { route: Route }): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [forward, setForward] = createSignal<ForwardTarget | null>(null);
   const [debug, setDebug] = createSignal<DebugTarget | null>(null);
   const ns = () => wireNs(props.route.ns);
   const pod = () => props.route.name!;
   const path = () => formatRoute(props.route);
+  let retryLoad: (() => void) | undefined;
 
   createEffect(
     on(path, () => {
       let alive = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let ctrl: AbortController | undefined;
       let inflight = false;
       let again = false;
       m.clear(false);
-      setErr(null);
+      setProblem(null);
       const p = objectPath({ group: "", version: "v1", resource: "pods" }, ns(), pod());
       const cursor = env.recallCursor(path());
       let first = true;
@@ -997,7 +1069,10 @@ export function ContainersList(props: { route: Route }): JSX.Element {
           return;
         }
         inflight = true;
-        getObjectJson<PodLike>(p, { background })
+        ctrl?.abort();
+        const c = new AbortController();
+        ctrl = c;
+        getObjectJson<PodLike>(p, { background, signal: c.signal })
           .then(({ object }) => {
             if (!alive) return;
             const sel = m.selectedRow();
@@ -1006,20 +1081,26 @@ export function ContainersList(props: { route: Route }): JSX.Element {
             const want = sel ?? (first && cursor ? { ns: cursor.ns, name: cursor.name } : undefined);
             if (want) m.selectKeyWhere((r) => r.name === want.name);
             first = false;
-            setErr(null);
+            setProblem(null);
           })
           .catch((e) => {
-            if (!alive) return;
-            setErr(`cannot read pod ${pod()}: ${errorText(e)}`);
+            if (!alive || isAbortError(e)) return;
+            setProblem(classifyApiError(e, { prefix: `cannot read pod ${pod()}: `, retrying: !first }));
             if (first) m.apply({ id: "", t: "rows", rows: [] });
           })
           .finally(() => {
+            if (ctrl === c) ctrl = undefined;
             inflight = false;
             if (again && alive) {
               again = false;
               timer = setTimeout(() => load(true), 1000);
             }
           });
+      };
+      retryLoad = () => {
+        setProblem(null);
+        if (first) m.clear(false);
+        load(false);
       };
       load(false);
       // Live updates: the pod's table row changes trigger a (throttled) re-read.
@@ -1033,6 +1114,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
       );
       onCleanup(() => {
         alive = false;
+        ctrl?.abort();
         clearTimeout(timer);
         unsub();
       });
@@ -1050,6 +1132,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
   }
 
   function act(b: Binding) {
+    if (b.action === "retry") return retryLoad?.();
     if (tableKeys(env, m, b)) return;
     switch (b.action) {
       case "select":
@@ -1076,8 +1159,9 @@ export function ContainersList(props: { route: Route }): JSX.Element {
   }
 
   createEffect(() => {
+    const base: KeyCtx[] = env.me.features.portForward ? ["global", "nav", "table", "pod", "alllogs", "pf"] : ["global", "nav", "table", "pod", "alllogs"];
     env.setView({
-      ctxs: env.me.features.portForward ? ["global", "nav", "table", "pod", "alllogs", "pf"] : ["global", "nav", "table", "pod", "alllogs"],
+      ctxs: withRetryCtx(base, !!problem()),
       labels: { select: "Logs" },
       helpTitle: "Containers",
       act,
@@ -1088,7 +1172,17 @@ export function ContainersList(props: { route: Route }): JSX.Element {
 
   return (
     <>
-      <TableFrame m={m} title="Containers" scope={`${ns() ? ns() + "/" : ""}${pod()}`} label={`Containers of ${pod()}`} error={err()} onActivate={() => forContainer("logs")} />
+      <TableFrame
+        m={m}
+        title="Containers"
+        scope={`${ns() ? ns() + "/" : ""}${pod()}`}
+        label={`Containers of ${pod()}`}
+        error={problem()?.title ?? null}
+        problem={problem()}
+        onRetry={() => retryLoad?.()}
+        retryKey={!!problem()}
+        onActivate={() => forContainer("logs")}
+      />
       <Show when={forward()} keyed>
         {(t) => (
           <ForwardDialog

@@ -3,8 +3,9 @@
 // reports a change to it.
 
 import { createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
-import { errorText, getObjectJson, objectPath } from "../api";
-import type { Binding } from "../keys";
+import { getObjectJson, objectPath } from "../api";
+import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
+import { withRetryCtx, type Binding } from "../keys";
 import { RBAC_COLS, rbacRows, verbClass, type PolicyRule } from "../rbac";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
@@ -16,20 +17,22 @@ export function RulesView(props: { route: Route; res: ResourceInfo }): JSX.Eleme
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(null);
+  const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const ns = () => wireNs(props.route.ns);
   const role = () => props.route.name!;
   const path = () => formatRoute(props.route);
   const scope = () => (ns() ? `${ns()}/${role()}` : role());
+  let retryLoad: (() => void) | undefined;
 
   createEffect(
     on(path, () => {
       let alive = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let ctrl: AbortController | undefined;
       let inflight = false;
       let again = false;
       m.clear(false);
-      setErr(null);
+      setProblem(null);
       const p = objectPath(props.res, ns(), role());
       let first = true;
       // background: a re-read the watch triggered, which is not user activity.
@@ -39,28 +42,37 @@ export function RulesView(props: { route: Route; res: ResourceInfo }): JSX.Eleme
           return;
         }
         inflight = true;
-        getObjectJson<{ rules?: PolicyRule[] }>(p, { background })
+        ctrl?.abort();
+        const c = new AbortController();
+        ctrl = c;
+        getObjectJson<{ rules?: PolicyRule[] }>(p, { background, signal: c.signal })
           .then(({ object }) => {
-            if (!alive) return;
+            if (!alive || c.signal.aborted) return;
             const sel = m.selectedRow();
             m.apply({ id: "", t: "cols", cols: RBAC_COLS });
             m.apply({ id: "", t: "rows", rows: rbacRows(object?.rules) });
             if (sel) m.selectKeyWhere((r) => r.uid === sel.uid);
             first = false;
-            setErr(null);
+            setProblem(null);
           })
           .catch((e) => {
-            if (!alive) return;
-            setErr(`cannot read ${props.res.kind} ${scope()}: ${errorText(e)}`);
+            if (!alive || c.signal.aborted || isAbortError(e)) return;
+            setProblem(classifyApiError(e, { prefix: `cannot read ${props.res.kind} ${scope()}: `, retrying: !first }));
             if (first) m.apply({ id: "", t: "rows", rows: [] });
           })
           .finally(() => {
+            if (ctrl === c) ctrl = undefined;
             inflight = false;
             if (again && alive) {
               again = false;
               timer = setTimeout(() => load(true), 1000);
             }
           });
+      };
+      retryLoad = () => {
+        setProblem(null);
+        if (first) m.clear(false);
+        load(false);
       };
       load(false);
       const unsub = env.ws.subscribe(
@@ -73,6 +85,7 @@ export function RulesView(props: { route: Route; res: ResourceInfo }): JSX.Eleme
       );
       onCleanup(() => {
         alive = false;
+        ctrl?.abort();
         clearTimeout(timer);
         unsub();
       });
@@ -81,6 +94,7 @@ export function RulesView(props: { route: Route; res: ResourceInfo }): JSX.Eleme
   );
 
   function act(b: Binding) {
+    if (b.action === "retry") return retryLoad?.();
     if (tableKeys(env, m, b)) return;
     if (b.action === "describe" || b.action === "yaml") {
       env.router.navigate({ ns: props.route.ns, resource: props.route.resource, name: role(), view: b.action }, { child: true });
@@ -89,7 +103,7 @@ export function RulesView(props: { route: Route; res: ResourceInfo }): JSX.Eleme
 
   createEffect(() => {
     env.setView({
-      ctxs: ["global", "nav", "table", "res"],
+      ctxs: withRetryCtx(["global", "nav", "table", "res"], !!problem()),
       helpTitle: "Rules",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
@@ -97,5 +111,17 @@ export function RulesView(props: { route: Route; res: ResourceInfo }): JSX.Eleme
     });
   });
 
-  return <TableFrame m={m} title="Rbac" scope={scope()} label={`Rules of ${props.res.kind} ${scope()}`} error={err()} cellClass={verbClass} />;
+  return (
+    <TableFrame
+      m={m}
+      title="Rbac"
+      scope={scope()}
+      label={`Rules of ${props.res.kind} ${scope()}`}
+      error={problem()?.title ?? null}
+      problem={problem()}
+      onRetry={() => retryLoad?.()}
+      retryKey={!!problem()}
+      cellClass={verbClass}
+    />
+  );
 }

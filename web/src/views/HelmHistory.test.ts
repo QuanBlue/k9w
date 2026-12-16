@@ -103,7 +103,7 @@ describe("HelmHistory", () => {
     const t = setup({ cursor: { ns: "default", name: "1" } });
     await vi.advanceTimersByTimeAsync(10);
 
-    expect(h.getHelmHistory).toHaveBeenCalledWith("default", "my-rel");
+    expect(h.getHelmHistory).toHaveBeenCalledWith("default", "my-rel", { background: false, signal: expect.any(AbortSignal) });
     expect(h.frameProps.m.selectedRow()?.name).toBe("1");
     expect(h.focusGrid).toHaveBeenCalled();
 

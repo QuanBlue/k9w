@@ -38,25 +38,26 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
   const canPickNs = () => !!props.title.namespaced && !props.title.strong && !!env?.openNsPicker;
   return (
     <main class={`frame ${props.class ?? ""}`} ref={(el) => props.ref?.(el)} aria-label={titleText(props.title)}>
-      <div class="frame-title" aria-hidden="true">
-        <span class="t-name">{props.title.name}</span>
+      <div class="frame-title">
+        <span class="t-name" aria-hidden="true">{props.title.name}</span>
         <Show when={props.title.scope !== undefined}>
-          (
+          <span aria-hidden="true">(</span>
           <Show
             when={canPickNs()}
             fallback={
-              <>
+              <span aria-hidden="true">
                 <span class={props.title.strong ? "t-name" : "t-ns"}>{props.title.scope}</span>
                 <Show when={props.title.strong}>
                   :<span class="t-strong">{props.title.strong}</span>
                 </Show>
-              </>
+              </span>
             }
           >
             <button
               type="button"
               class="frame-scope-btn"
               tabindex="-1"
+              aria-label={`Switch namespace (${props.title.scope})`}
               title="Switch namespace (:ns)"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => env?.openNsPicker?.()}
@@ -65,19 +66,21 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
               <span class="frame-scope-caret" aria-hidden="true" />
             </button>
           </Show>
-          )
+          <span aria-hidden="true">)</span>
         </Show>
         <Show when={props.title.count !== undefined}>
-          [<span class="t-count">{props.title.count}</span>]
+          <span aria-hidden="true">
+            [<span class="t-count">{props.title.count}</span>]
+          </span>
         </Show>
         <Show when={props.title.extra}>
-          <span class="t-extra"> {props.title.extra}</span>
+          <span class="t-extra" aria-hidden="true"> {props.title.extra}</span>
         </Show>
         <Show when={props.title.filter}>
-          <span class="t-filter"> &lt;/{props.title.filter}&gt;</span>
+          <span class="t-filter" aria-hidden="true"> &lt;/{props.title.filter}&gt;</span>
         </Show>
         <Show when={props.title.hint}>
-          <span class="t-hint"> {props.title.hint}</span>
+          <span class="t-hint" aria-hidden="true"> {props.title.hint}</span>
         </Show>
       </div>
       <h1 class="sr-only">

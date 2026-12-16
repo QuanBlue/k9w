@@ -52,7 +52,7 @@
 }
 .prof-select {
   min-width: 24ch;
-  max-width: 42ch;
+  max-width: 48ch;
 }
 .prof-val {
   color: var(--text);

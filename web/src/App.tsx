@@ -1111,7 +1111,7 @@ export function App(props: AppProps): JSX.Element {
     if (!v) return;
     const own = v.rowMenu?.();
     const acts = rowMenuItems(bindingsFor(v.ctxs), { ...v.labels, ...own?.labels }, [...(v.hidden ?? []), ...(own?.hidden ?? []), ...denied()], v.infos);
-    const disabledSet = new Set(own?.disabled ?? []);
+    const disabledSet = new Set<string>(own?.disabled ?? []);
     const sel = v.selection?.();
     const normal = acts.filter((a) => !DANGER_ACTIONS.has(a.action));
     const danger = acts.filter((a) => DANGER_ACTIONS.has(a.action));

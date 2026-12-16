@@ -358,7 +358,7 @@ export function Header(props: HeaderProps): JSX.Element {
               )}
             </Show>
             <Show when={props.onLogout}>
-              <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
+              <button type="button" class="link logout" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onLogout?.()} title="Sign out (:logout)">
                 logout
               </button>
             </Show>

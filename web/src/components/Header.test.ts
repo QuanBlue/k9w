@@ -157,7 +157,9 @@ describe("Header", () => {
     expect(onProfile).toHaveBeenCalledTimes(1);
     expect(findAll(root, "button").some((b) => String(b.props.class).includes("hdr-passkeys") || String(b.props.class).includes("hdr-telegram"))).toBe(false);
 
-    findAll(root, "button").find((b) => b.props.class === "link logout")!.props.onClick();
+    const logoutBtn = findAll(root, "button").find((b) => b.props.class === "link logout")!;
+    expect(logoutBtn.props.tabindex).toBe("-1");
+    logoutBtn.props.onClick();
     expect(onLogout).toHaveBeenCalledTimes(1);
 
     // Hint buttons

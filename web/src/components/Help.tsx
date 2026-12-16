@@ -5,6 +5,7 @@ import { For, onMount, type JSX } from "solid-js";
 import { COMMANDS as SLASH } from "../ai/slash";
 import { commandRows, type CommandHelpOpts } from "../helpCommands";
 import { displayKey, type Binding, type HelpGroup } from "../keys";
+import { trapTab } from "./focusTrap";
 import { DialogBox, Hint } from "./MenuBox";
 
 const GROUPS: [HelpGroup, string][] = [
@@ -54,6 +55,9 @@ export function Help(props: HelpProps): JSX.Element {
           e.preventDefault();
           props.onClose();
         }
+      }}
+      onKeyDown={(e) => {
+        trapTab(el, e);
       }}
     >
       <DialogBox

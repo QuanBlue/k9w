@@ -114,7 +114,7 @@ export function RulesView(props: { route: Route; res: ResourceInfo }): JSX.Eleme
   return (
     <TableFrame
       m={m}
-      title="Rbac"
+      title="Rules"
       scope={scope()}
       label={`Rules of ${props.res.kind} ${scope()}`}
       error={problem()?.title ?? null}

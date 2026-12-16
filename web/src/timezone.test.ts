@@ -225,6 +225,11 @@ describe("timezone helpers", () => {
     expect(opts[1]!.label).toContain("Browser local");
     expect(opts.some((o) => o.value === "Asia/Saigon")).toBe(true);
 
+    // Without a server timezone, the default option uses a concise Auto (<local>) label (A-28)
+    noteServerTimezone("");
+    const autoOpts = profileTimezoneOptions();
+    expect(autoOpts[0]!.label).toMatch(/^Auto \(/);
+
     stop();
   });
 });

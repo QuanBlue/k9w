@@ -255,6 +255,13 @@ describe("Frame and Banner", () => {
     );
     const scopeBtn = findAll(pickRoot, "button").find((b) => b.props.class === "frame-scope-btn")!;
     expect(scopeBtn).toBeDefined();
+    expect(scopeBtn.props["aria-label"]).toBe("Switch namespace (default)");
+    // Interactive button must never sit inside an aria-hidden ancestor (A-27)
+    let p = scopeBtn.parent;
+    while (p) {
+      expect(p.props["aria-hidden"]).not.toBe("true");
+      p = p.parent;
+    }
     const scopePrevent = vi.fn();
     scopeBtn.props.onMouseDown({ preventDefault: scopePrevent });
     expect(scopePrevent).toHaveBeenCalledTimes(1);

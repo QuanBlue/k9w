@@ -533,7 +533,7 @@ describe("RightSizingView", () => {
 
   it("shows hints in the style of the other lists", () => {
     const hints = hintsFrom(bindingsFor(["global", "nav", "table", "nsKeys", "rightsizing"]));
-    expect(hints.map((x) => x.label).sort()).toEqual(["Apply", "Describe", "Export the report: XLSX or CSV", "Group the rows: all, by namespace, by StorageClass (volumes)", "Help", "Next / previous tab", "Options: headroom, horizon, machine size, target utilisation", "Period", "Read again"].sort());
+    expect(hints.map((x) => x.label).sort()).toEqual(["Apply", "Describe", "Export", "Group rows", "Help", "Next/prev tab", "Options", "Period", "Read again"].sort());
   });
 
   it("sorts the plain figures of its tables by value", async () => {

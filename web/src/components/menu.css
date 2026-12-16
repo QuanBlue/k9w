@@ -56,6 +56,15 @@
   overflow-y: auto;
   padding: 2px 1ch 6px;
 }
+/* Show a subtle scroll thumb in scrollable dialogs and menus even without mouse hover (keyboard users). */
+.menu-body,
+.menu-dialog-body {
+  scrollbar-color: color-mix(in srgb, var(--scroll-thumb) 75%, transparent) transparent;
+}
+.menu-body::-webkit-scrollbar-thumb,
+.menu-dialog-body::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--scroll-thumb) 75%, transparent);
+}
 .menu-body > .picker-list {
   margin: 0;
 }

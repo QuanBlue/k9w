@@ -6,6 +6,7 @@
 import { createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
 import { chunkText, orElse } from "../components/ChunkFailed";
 import { moveBetweenButtons } from "../components/Dialogs";
+import { trapTab } from "../components/focusTrap";
 import { DialogBox, Hints } from "../components/MenuBox";
 import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, waitText, type AuthMethods } from "../api";
 import { appHost, readBase } from "../base";
@@ -908,6 +909,7 @@ export function StepUpDialog(): JSX.Element {
           finishStepUp(false);
           return;
         }
+        if (trapTab(root, e)) return;
         moveBetweenButtons(root, e);
       }}
     >

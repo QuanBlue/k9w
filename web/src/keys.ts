@@ -756,6 +756,7 @@ export function displayKey(k: string): string {
     ArrowUp: "↑",
     Escape: "esc",
     Enter: "enter",
+    Tab: "tab",
     Home: "home",
     End: "end",
     PageDown: "pgdn",

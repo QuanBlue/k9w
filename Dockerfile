@@ -2,7 +2,7 @@
 
 # Frontend build. Runs on the build platform; the output is architecture independent.
 # Base images are tag@digest: the digest decides what is built, the tag lets Renovate update it.
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:c6834eda01ece9cb38a4d7fac12d334f212bc6361196d8f2346a79ee2b8677bf AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci

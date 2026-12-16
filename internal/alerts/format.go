@@ -690,20 +690,39 @@ func formatTestMessage(cluster, displayName, publicURL string) string {
 	return out
 }
 
+func formatPrivacyHint(botName string) string {
+	x := escape(botName)
+	return "ℹ️ If @" + x + " does not answer, Telegram did not pass the message to it: make @" + x + " a group admin (no rights needed), or write <code>/ask@" + x + " …</code>."
+}
+
 // formatUsage is how to talk to the bot: a title and one or two short lines per
 // thing to do. /new and /help are not in <code>: Telegram then makes them
 // tappable.
 func formatUsage(linkedClusters []string) string {
+	return formatUsageFor(linkedClusters, botSelf{})
+}
+
+func formatUsageFor(linkedClusters []string, self botSelf) string {
 	cluster, pick := "", ""
 	if n := len(linkedClusters); n > 1 {
 		cluster = linkedClusters[n-1] + " "
 		pick = "Name the cluster first: " + escape(strings.Join(linkedClusters, ", ")) + ".\n"
 	}
+	askCmd := "/ask"
+	if self.name != "" {
+		askCmd = "/ask@" + escape(self.name)
+	}
+	privacyTip := ""
+	if self.name != "" && !self.canReadAllGroupMessages {
+		x := escape(self.name)
+		privacyTip = "Tip: make @" + x + " a group admin (no rights needed) so <code>/ask @" + x + " …</code> and <code>@" + x + " …</code> also reach it.\n"
+	}
 	return "💬 <b>Ask a question</b>\n" +
-		"<code>/ask " + escape(cluster) + "why does pod api-1 keep restarting?</code>\n" +
+		"<code>" + askCmd + " " + escape(cluster) + "why does pod api-1 keep restarting?</code>\n" +
 		pick +
-		"Reply to any message with <code>/ask …</code> to ask about it.\n" +
-		"To continue, reply to any alert or answer.\n\n" +
+		"Reply to any message with <code>" + askCmd + " …</code> to ask about it.\n" +
+		"To continue, reply to any alert or answer.\n" +
+		privacyTip + "\n" +
 		"🔑 <b>See a Secret</b>\n" +
 		"<code>/secret " + escape(cluster) + "my-namespace/my-secret</code>\n" +
 		"Only you see it, in the private chat.\n\n" +
@@ -721,13 +740,13 @@ func formatLinked(cluster, displayName string) string {
 		formatFooter("Read-only", cluster, displayName)
 }
 
-func formatHelp(linkedClusters []string) string {
+func formatHelp(linkedClusters []string, self botSelf) string {
 	footer := "Read-only in this group · "
 	if len(linkedClusters) > 1 {
 		footer += "clusters: "
 	}
 	return "🤖 <b>k9w bot</b>\n\n" +
-		formatUsage(linkedClusters) +
+		formatUsageFor(linkedClusters, self) +
 		"<i>" + footer + escape(strings.Join(linkedClusters, ", ")) + "</i>"
 }
 

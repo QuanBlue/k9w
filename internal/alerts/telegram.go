@@ -127,11 +127,16 @@ func (c *client) call(ctx context.Context, method string, params, out any) error
 }
 
 type tgUser struct {
-	ID        int64  `json:"id"`
-	IsBot     bool   `json:"is_bot"`
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Username  string `json:"username"`
+	ID                      int64  `json:"id"`
+	IsBot                   bool   `json:"is_bot"`
+	FirstName               string `json:"first_name"`
+	LastName                string `json:"last_name"`
+	Username                string `json:"username"`
+	CanReadAllGroupMessages bool   `json:"can_read_all_group_messages,omitempty"`
+}
+
+type tgChatMember struct {
+	Status string `json:"status"`
 }
 
 func (u tgUser) display() string {
@@ -270,6 +275,12 @@ func (c *client) getChat(ctx context.Context, chatID int64) (tgChat, error) {
 	var ch tgChat
 	err := c.call(ctx, "getChat", map[string]any{"chat_id": chatID}, &ch)
 	return ch, err
+}
+
+func (c *client) getChatMember(ctx context.Context, chatID, userID int64) (tgChatMember, error) {
+	var cm tgChatMember
+	err := c.call(ctx, "getChatMember", map[string]any{"chat_id": chatID, "user_id": userID}, &cm)
+	return cm, err
 }
 
 func (c *client) setMyCommands(ctx context.Context) error {

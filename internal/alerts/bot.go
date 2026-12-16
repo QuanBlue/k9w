@@ -33,8 +33,9 @@ const (
 
 // botSelf is the identity of one bot, from getMe.
 type botSelf struct {
-	id   int64
-	name string
+	id                      int64
+	name                    string
+	canReadAllGroupMessages bool
 }
 
 // ask is a question waiting for the assistant.
@@ -88,7 +89,11 @@ func (s *Service) pollToken(ctx context.Context, tok, tokHash string, getCluster
 			if c, err = newClient(s.o.APIBase, tok, s.o.HTTPClient); err == nil {
 				var me tgUser
 				if me, err = c.getMe(ctx); err == nil {
-					self = botSelf{id: me.ID, name: me.Username}
+					self = botSelf{
+						id:                      me.ID,
+						name:                    me.Username,
+						canReadAllGroupMessages: me.CanReadAllGroupMessages,
+					}
 					if cerr := c.setMyCommands(ctx); cerr != nil && ctx.Err() == nil {
 						s.log.Warn("alerts: cannot register bot commands", "err", cerr)
 					}
@@ -109,7 +114,7 @@ func (s *Service) pollToken(ctx context.Context, tok, tokHash string, getCluster
 			continue
 		}
 		s.log.Warn("alerts: polling Telegram failed", "err", err)
-		s.setBotStatus(ctx, tokHash, self.name, err)
+		s.setBotStatusSelf(ctx, tokHash, self, err)
 		var ae *apiError
 		if !errors.As(err, &ae) || ae.Code == http.StatusUnauthorized || ae.Code == http.StatusNotFound {
 			c = nil
@@ -128,11 +133,19 @@ func (s *Service) pollToken(ctx context.Context, tok, tokHash string, getCluster
 }
 
 func (s *Service) setBotStatus(ctx context.Context, tokHash, botName string, perr error) {
+	s.setBotStatusSelf(ctx, tokHash, botSelf{name: botName}, perr)
+}
+
+func (s *Service) setBotStatusSelf(ctx context.Context, tokHash string, self botSelf, perr error) {
 	err := mutate(ctx, s.o.Backend, botKey(tokHash), func(bs *botState) error {
 		now := s.now().UTC()
 		bs.Replica = s.o.Replica
-		if botName != "" {
-			bs.BotName = botName
+		if self.name != "" {
+			bs.BotName = self.name
+		}
+		if self.id != 0 {
+			v := self.canReadAllGroupMessages
+			bs.CanReadAllGroupMessages = &v
 		}
 		if perr != nil {
 			bs.LastError, bs.LastErrAt = pollErrorText(perr), now
@@ -173,7 +186,7 @@ func (s *Service) pollOnce(ctx context.Context, c *client, tokHash string, self 
 	if err != nil {
 		return err
 	}
-	s.setBotStatus(ctx, tokHash, self.name, nil)
+	s.setBotStatusSelf(ctx, tokHash, self, nil)
 	if len(updates) == 0 {
 		return nil
 	}
@@ -278,42 +291,167 @@ const (
 // isAskPrompt reports whether text (a message's plain text) is askPromptHTML.
 func isAskPrompt(text string) bool { return strings.HasPrefix(text, "💬 Your question?") }
 
-// command splits "/cmd@bot rest". ok is false for a command of another bot.
-func command(text, botName string) (cmd, rest string, ok bool) {
-	if !strings.HasPrefix(text, "/") {
-		return "", "", false
+const (
+	botMentionPunct   = ",.:;!?"
+	tgAdminCacheTTL   = 10 * time.Minute
+	tgPrivacyHintWait = 10 * time.Minute
+)
+
+type tgAdminKey struct {
+	tokHash string
+	chatID  int64
+}
+
+type tgAdminEntry struct {
+	admin bool
+	at    time.Time
+}
+
+func isTGUsername(s string) bool {
+	if s == "" {
+		return false
 	}
-	head, rest, _ := strings.Cut(text, " ")
-	if i := strings.IndexByte(head, '\n'); i >= 0 {
-		head, rest = head[:i], head[i+1:]+" "+rest
-	}
-	// "/ask: question" and "/ask:question": a colon after the command is
-	// punctuation, not part of the command name.
-	if i := strings.IndexByte(head, ':'); i > 0 {
-		head, rest = head[:i], head[i+1:]+" "+rest
-	}
-	head, at, has := strings.Cut(head, "@")
-	if has && !strings.EqualFold(at, botName) {
-		return "", "", false
-	}
-	rest = strings.TrimSpace(rest)
-	if !has {
-		// "/ask @bot question" with a space: Telegram sends the command to every bot
-		// in the group, and "@bot" is only text. Read it as "/ask@bot": the named bot
-		// answers without its name in the question, and other bots stay quiet. Only
-		// a bot username (Telegram ends them in "bot") counts, not a person's.
-		first, after, _ := strings.Cut(rest, " ")
-		if name, ok := strings.CutPrefix(first, "@"); ok {
-			name = strings.TrimRight(name, ",.:;!?")
-			switch {
-			case strings.EqualFold(name, botName):
-				rest = strings.TrimSpace(after)
-			case strings.HasSuffix(strings.ToLower(name), "bot"):
-				return "", "", false
-			}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
 		}
 	}
-	return strings.ToLower(head), rest, true
+	return true
+}
+
+func isBotUsername(s string) bool {
+	return isTGUsername(s) && strings.HasSuffix(strings.ToLower(s), "bot")
+}
+
+func appendUniqueFold(dst []string, name string) []string {
+	for _, existing := range dst {
+		if strings.EqualFold(existing, name) {
+			return dst
+		}
+	}
+	return append(dst, name)
+}
+
+// scanBotMentions finds bot mentions anywhere in text (tokens "@name" with
+// trailing punctuation ",.:;!?" stripped). A token matching botName
+// (case-insensitive) sets namedSelf and is removed from stripped; any other
+// token ending in "bot" is recorded in otherBots and kept in stripped.
+func scanBotMentions(text, botName string) (stripped string, namedSelf bool, otherBots []string) {
+	lines := strings.Split(text, "\n")
+	changedAny := false
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		lineChanged := false
+		kept := make([]string, 0, len(fields))
+		for _, f := range fields {
+			if raw, ok := strings.CutPrefix(f, "@"); ok {
+				name := strings.TrimRight(raw, botMentionPunct)
+				switch {
+				case botName != "" && strings.EqualFold(name, botName):
+					namedSelf = true
+					lineChanged = true
+					changedAny = true
+					continue
+				case isBotUsername(name):
+					otherBots = appendUniqueFold(otherBots, name)
+				}
+			}
+			kept = append(kept, f)
+		}
+		if lineChanged {
+			lines[i] = strings.Join(kept, " ")
+		}
+	}
+	if !changedAny {
+		return text, false, otherBots
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n")), namedSelf, otherBots
+}
+
+type parsedCommand struct {
+	cmd       string
+	rest      string
+	ok        bool
+	cmdTarget string
+	namedSelf bool
+	otherBots []string
+}
+
+// unreachedOtherBot returns the first other bot named in pc that was not
+// already explicitly targeted via /cmd@bot (which Telegram delivers even in
+// privacy mode).
+func (pc parsedCommand) unreachedOtherBot() string {
+	for _, b := range pc.otherBots {
+		if pc.cmdTarget != "" && strings.EqualFold(b, pc.cmdTarget) {
+			continue
+		}
+		return b
+	}
+	return ""
+}
+
+// parseCommand splits "/cmd@bot rest" and scans rest for bot mentions anywhere
+// in the text. ok is false when one or more bots are named and botName is not
+// among them.
+func parseCommand(text, botName string) parsedCommand {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "/") {
+		return parsedCommand{}
+	}
+	head, rest := text, ""
+	if i := strings.IndexAny(text, " \t\n\r"); i >= 0 {
+		head, rest = text[:i], text[i:]
+	}
+	// "/ask: question", "/ask:question", and "/ask@bot: question": a colon
+	// after the command or bot name is punctuation, not part of the name.
+	if i := strings.IndexByte(head, ':'); i > 0 {
+		head, rest = head[:i], head[i+1:]+rest
+	}
+	cmdPart, at, hasAt := strings.Cut(head, "@")
+	var pc parsedCommand
+	pc.cmd = strings.ToLower(cmdPart)
+	if hasAt {
+		if i := strings.IndexAny(at, botMentionPunct); i >= 0 {
+			tail := strings.TrimLeft(at[i:], botMentionPunct)
+			at = at[:i]
+			if tail != "" {
+				rest = tail + rest
+			}
+		}
+		if at == "" {
+			return parsedCommand{}
+		}
+		pc.cmdTarget = at
+		if botName != "" && strings.EqualFold(at, botName) {
+			pc.namedSelf = true
+		} else {
+			pc.otherBots = appendUniqueFold(pc.otherBots, at)
+		}
+	}
+	rest = strings.TrimSpace(rest)
+	stripped, restSelf, restOthers := scanBotMentions(rest, botName)
+	pc.rest = stripped
+	if restSelf {
+		pc.namedSelf = true
+	}
+	for _, b := range restOthers {
+		pc.otherBots = appendUniqueFold(pc.otherBots, b)
+	}
+	pc.ok = pc.namedSelf || len(pc.otherBots) == 0
+	return pc
+}
+
+// command splits "/cmd@bot rest". ok is false when the message names only other bots.
+func command(text, botName string) (cmd, rest string, ok bool) {
+	pc := parseCommand(text, botName)
+	if !pc.ok {
+		return "", "", false
+	}
+	return pc.cmd, pc.rest, true
 }
 
 // mention removes "@bot" from text and reports whether it was there.
@@ -321,19 +459,85 @@ func mention(text, botName string) (string, bool) {
 	if botName == "" {
 		return text, false
 	}
-	want := "@" + strings.ToLower(botName)
-	fields := strings.Fields(text)
-	found := false
-	kept := fields[:0]
-	for _, f := range fields {
-		low := strings.ToLower(f)
-		if tail := strings.TrimPrefix(low, want); tail != low && strings.Trim(tail, ",.:;!?") == "" {
-			found = true
-			continue
-		}
-		kept = append(kept, f)
+	stripped, namedSelf, _ := scanBotMentions(text, botName)
+	return stripped, namedSelf
+}
+
+func (s *Service) isGroupAdmin(ctx context.Context, c *client, tokHash string, selfID, chatID int64) (admin, ok bool) {
+	if selfID == 0 || chatID == 0 {
+		return false, false
 	}
-	return strings.Join(kept, " "), found
+	now := s.now()
+	key := tgAdminKey{tokHash: tokHash, chatID: chatID}
+	s.tgHintMu.Lock()
+	if entry, found := s.tgAdminCache[key]; found && now.Sub(entry.at) < tgAdminCacheTTL {
+		s.tgHintMu.Unlock()
+		return entry.admin, true
+	}
+	s.tgHintMu.Unlock()
+
+	cm, err := c.getChatMember(ctx, chatID, selfID)
+	if err != nil {
+		return false, false
+	}
+	isAdmin := cm.Status == "administrator" || cm.Status == "creator"
+	s.tgHintMu.Lock()
+	if s.tgAdminCache == nil {
+		s.tgAdminCache = map[tgAdminKey]tgAdminEntry{}
+	} else if len(s.tgAdminCache) >= 256 {
+		for k, e := range s.tgAdminCache {
+			if now.Sub(e.at) >= tgAdminCacheTTL {
+				delete(s.tgAdminCache, k)
+			}
+		}
+	}
+	s.tgAdminCache[key] = tgAdminEntry{admin: isAdmin, at: now}
+	s.tgHintMu.Unlock()
+	return isAdmin, true
+}
+
+// maybeHintPrivacy replies at most once per chat per tgPrivacyHintWait when
+// this bot is in privacy mode and not a group admin, and received a message
+// naming only another bot.
+func (s *Service) maybeHintPrivacy(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, otherBot string) {
+	if otherBot == "" || m.edited || self.canReadAllGroupMessages || self.id == 0 {
+		return
+	}
+	if m.Chat.Type != "group" && m.Chat.Type != "supergroup" {
+		return
+	}
+	now := s.now()
+	key := tgAdminKey{tokHash: tokHash, chatID: m.Chat.ID}
+	s.tgHintMu.Lock()
+	if last, ok := s.tgPrivacyHintAt[key]; ok && now.Sub(last) < tgPrivacyHintWait {
+		s.tgHintMu.Unlock()
+		return
+	}
+	s.tgHintMu.Unlock()
+
+	admin, ok := s.isGroupAdmin(ctx, c, tokHash, self.id, m.Chat.ID)
+	if !ok || admin {
+		return
+	}
+
+	s.tgHintMu.Lock()
+	if last, exists := s.tgPrivacyHintAt[key]; exists && now.Sub(last) < tgPrivacyHintWait {
+		s.tgHintMu.Unlock()
+		return
+	}
+	if s.tgPrivacyHintAt == nil {
+		s.tgPrivacyHintAt = map[tgAdminKey]time.Time{}
+	} else if len(s.tgPrivacyHintAt) >= 256 {
+		for k, at := range s.tgPrivacyHintAt {
+			if now.Sub(at) >= tgPrivacyHintWait {
+				delete(s.tgPrivacyHintAt, k)
+			}
+		}
+	}
+	s.tgPrivacyHintAt[key] = now
+	s.tgHintMu.Unlock()
+
+	s.reply(ctx, c, m.Chat.ID, m.MessageID, formatPrivacyHint(otherBot))
 }
 
 // alertCluster parses "[<cluster>]" from an alert message's first line.
@@ -499,8 +703,10 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	if m.From.IsBot && m.From.Username != "GroupAnonymousBot" {
 		return
 	}
-	cmd, rest, isCmd := command(strings.TrimSpace(m.Text), self.name)
-	if m.edited && strings.HasPrefix(strings.TrimSpace(m.Text), "/") &&
+	trimmed := strings.TrimSpace(m.Text)
+	pc := parseCommand(trimmed, self.name)
+	cmd, rest, isCmd := pc.cmd, pc.rest, pc.ok
+	if m.edited && strings.HasPrefix(trimmed, "/") &&
 		(!isCmd || rest == "" || (cmd != "/ask" && cmd != "/new" && cmd != "/reset")) {
 		return
 	}
@@ -541,7 +747,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		}
 	}
 	if len(linkedClusters) == 0 {
-		if !m.edited {
+		if !m.edited && !(!isCmd && len(pc.otherBots) > 0) {
 			s.notLinked(ctx, tokHash, c, m.Chat.ID)
 		}
 		return
@@ -612,10 +818,17 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	case isCmd && (cmd == "/help" || cmd == "/start"):
 		s.sendHelp(ctx, c, self, m, linkedClusters)
 		return
-	case isCmd || strings.HasPrefix(m.Text, "/"):
+	case isCmd || strings.HasPrefix(trimmed, "/"):
+		if !isCmd {
+			s.maybeHintPrivacy(ctx, c, tokHash, self, m, pc.unreachedOtherBot())
+		}
 		return
 	default:
-		t, mentioned := mention(m.Text, self.name)
+		t, mentioned, otherBots := scanBotMentions(m.Text, self.name)
+		if !mentioned && len(otherBots) > 0 {
+			s.maybeHintPrivacy(ctx, c, tokHash, self, m, otherBots[0])
+			return
+		}
 		if !mentioned && !toBot && !toPrompt && !m.edited {
 			return
 		}

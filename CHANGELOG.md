@@ -7,8 +7,13 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Telegram multi-bot groups:** recognise bot mentions in any form (`/ask@<bot> …`, `/ask @<bot> …`, `/ask … @<bot>`, `@<bot> …`, case-insensitive, trailing `,.:;!?` stripped) so only named bots answer while others stay quiet. When a privacy-mode non-admin bot receives a message naming only another bot, it replies once per 10 minutes with a hint. `/help` shows `/ask@<bot>` examples (and an admin tip when privacy mode is on), and **Admin > Clusters > Edit > Alerts** exposes `can_read_all_group_messages` with an `ⓘ` tip and a visible non-error info hint when privacy mode is on.
+
 ### Fixed
 
+- Telegram `/ask@<bot>, <question>` (punctuation directly after `@<bot>`) is now recognised instead of ignored.
 - Telegram `/ask` uses the text you quote, including with **Reply in another chat**, and explains how to share the text if the quote is missing.
 
 ## [0.12.0] - 2026-12-15

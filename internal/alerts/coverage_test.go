@@ -1419,7 +1419,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		update(groupID, 1, "/start"),
 		update(groupID, 1, "@k9w_test_bot"),
 	)
-	wantHelp := formatHelp([]string{primaryID})
+	wantHelp := formatHelp([]string{primaryID}, botSelf{id: 42, name: "k9w_test_bot"})
 	if got := e.tg.messages()[before:]; len(got) != 4 {
 		t.Fatalf("help replies: %d", len(got))
 	} else {

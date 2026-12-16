@@ -1072,6 +1072,43 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(plain(rowF)).toContain("deployment");
   });
 
+  it("shows permanent multi-bot InfoTip on Telegram channels and visible non-error info hint only when privacy mode is on", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [
+        defaultTGChannel({ id: "tg-priv-on", name: "Privacy On", botName: "prod_a_bot", canReadAllGroupMessages: false }),
+        defaultTGChannel({ id: "tg-priv-off", name: "Privacy Off", botName: "prod_b_bot", canReadAllGroupMessages: true }),
+        defaultTGChannel({ id: "tg-unknown", name: "Unknown", botName: "prod_c_bot", canReadAllGroupMessages: undefined }),
+        defaultTGChannel({ id: "tg-sendonly", name: "Send Only", botName: "prod_d_bot", receive: false, canReadAllGroupMessages: false }),
+      ],
+    });
+    const { root } = mountDialog();
+    await tick();
+
+    for (const id of ["tg-priv-on", "tg-priv-off", "tg-unknown", "tg-sendonly"]) {
+      const row = one(root, "id", `al-row-channel:${id}`);
+      const tip = one(row, "id", `al-help-tgmulti-${id}`);
+      expect(tip.props.role).toBe("tooltip");
+      expect(plain(tip)).toContain("group admin");
+      expect(plain(tip)).toContain("/ask @bot");
+    }
+
+    // Privacy mode ON + receiving: visible non-error info hint shown.
+    const privOnRow = one(root, "id", "al-row-channel:tg-priv-on");
+    const hint = one(privOnRow, "data-privacy-hint", "tg-priv-on");
+    expect(hint.props.role).toBe("note");
+    expect(String(hint.props.class)).toContain("set-note");
+    expect(String(hint.props.class)).not.toContain("set-note-warn");
+    expect(String(hint.props.class)).not.toContain("al-bad");
+    expect(plain(hint)).toContain("@prod_a_bot");
+    expect(plain(hint)).toContain("group admin");
+    expect(plain(hint)).toContain("/ask @bot");
+
+    // Privacy mode OFF, unknown, or send-only: no visible privacy hint.
+    expect(byProp(one(root, "id", "al-row-channel:tg-priv-off"), "data-privacy-hint")).toHaveLength(0);
+    expect(byProp(one(root, "id", "al-row-channel:tg-unknown"), "data-privacy-hint")).toHaveLength(0);
+    expect(byProp(one(root, "id", "al-row-channel:tg-sendonly"), "data-privacy-hint")).toHaveLength(0);
+  });
+
   it("shows a warn note when alerts are on and the cluster still has a default display name", async () => {
     const warnText =
       "Give this cluster a name or label (General tab) so alert messages say which cluster they come from; the footer also shows this k9w's address.";

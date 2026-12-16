@@ -733,15 +733,18 @@ Telegram (and the **Ask AI** button) and private pairing / Secret view through t
 If another channel of the same k9w uses the same bot with **Receive messages** on, k9w reads that bot
 once, for that channel. Or give each k9w its own bot. Mattermost-compatible channels are not affected.
 
-**Privacy mode.** With BotFather's privacy mode on (the default), a bot in a group receives
-commands (`/ask`, `/link`) and replies to its own messages. Reply to any message in the group with
-`/ask@botname …` to ask about it, even if k9w never received the original separately.
-With **Reply in another chat**, select the text to quote first because Telegram only sends k9w the quoted part.
-To have plain `@botname` mentions
-answered too, turn privacy mode off (`/setprivacy`) or make the bot a group admin, then remove
-it from the group and add it again. When several clusters share a group, replying to a cluster's
-alert message routes the follow-up to that cluster automatically; for a new question, start with
-`<cluster-id> <question>` (for example `/ask <cluster-id> …` or `@botname <cluster-id> …`) to pick a cluster.
+**Privacy mode and several bots in one group.** With BotFather's privacy mode on (the default), a
+bot in a group receives `/cmd@thisbot`, replies to its own messages, and general `/cmd` only when it
+was the last bot to post. When several k9w bots share one Telegram group, make each bot a group admin
+(no rights needed) or turn privacy mode off in `@BotFather` (`/setprivacy` → Disable, then remove
+and re-add the bot) so `/ask @bot …`, `/ask … @bot`, and `@bot …` always reach the named bot while
+other bots stay quiet (`/ask@bot …` works even in privacy mode; unnamed `/ask …` is answered by
+every bot that receives it). Reply to any message in the group with `/ask@botname …` to ask about
+it, even if k9w never received the original separately. With **Reply in another chat**, select the
+text to quote first because Telegram only sends k9w the quoted part. When several clusters share a
+group under one bot, replying to a cluster's alert message routes the follow-up to that cluster
+automatically; for a new question, start with `<cluster-id> <question>` (for example
+`/ask <cluster-id> …` or `@botname <cluster-id> …`) to pick a cluster.
 
 **Codes sent to the group by mistake.** The bot cancels a `/pair` code it sees in a group and points
 to the private chat. To let it also delete the message, make the bot a group admin with the right to

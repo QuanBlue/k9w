@@ -209,10 +209,11 @@ func (s *Service) token(ctx context.Context, cluster string) (tok, source string
 // TokenTestResult is the outcome of checking a candidate Telegram bot token
 // with getMe without storing it. Error never carries the token.
 type TokenTestResult struct {
-	OK      bool
-	BotName string
-	Took    time.Duration
-	Error   string
+	OK                      bool
+	BotName                 string
+	CanReadAllGroupMessages bool
+	Took                    time.Duration
+	Error                   string
 }
 
 // TestToken checks a candidate bot token with Telegram's getMe without
@@ -256,7 +257,7 @@ func (s *Service) testResolvedToken(ctx context.Context, tok string) (TokenTestR
 	if err != nil {
 		return TokenTestResult{Error: c.scrub(err.Error())}, nil
 	}
-	return TokenTestResult{OK: true, BotName: me.Username, Took: time.Since(start)}, nil
+	return TokenTestResult{OK: true, BotName: me.Username, CanReadAllGroupMessages: me.CanReadAllGroupMessages, Took: time.Since(start)}, nil
 }
 
 // SetToken seals and stores cluster's bot token. by is the administrator.

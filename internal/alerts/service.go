@@ -290,6 +290,10 @@ type Service struct {
 	// tgTitleMu guards lazily resolved Telegram group titles for file chatIds.
 	tgTitleMu sync.Mutex
 	tgTitles  map[int64]tgTitleEntry
+	// tgHintMu guards cached group-admin lookups and privacy-hint rate limits.
+	tgHintMu        sync.Mutex
+	tgAdminCache    map[tgAdminKey]tgAdminEntry
+	tgPrivacyHintAt map[tgAdminKey]time.Time
 	// reveal reads a Secret as a paired person (SetReveal).
 	reveal atomic.Pointer[RevealFunc]
 
@@ -1153,6 +1157,10 @@ func mergeBotStatus(st Status, bs botState) Status {
 	}
 	if bs.BotName != "" {
 		st.BotName = bs.BotName
+	}
+	if bs.CanReadAllGroupMessages != nil {
+		v := *bs.CanReadAllGroupMessages
+		st.CanReadAllGroupMessages = &v
 	}
 	if !bs.LastPoll.IsZero() || bs.LastError != "" {
 		st.LastPoll = bs.LastPoll

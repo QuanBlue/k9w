@@ -102,11 +102,12 @@ type lease struct {
 
 // Status is what the poller and engine last saw, for the admin console.
 type Status struct {
-	Replica   string    `json:"replica,omitempty"`
-	BotName   string    `json:"botName,omitempty"`
-	LastPoll  time.Time `json:"lastPoll,omitzero"`
-	LastError string    `json:"lastError,omitempty"`
-	LastErrAt time.Time `json:"lastErrorAt,omitzero"`
+	Replica                 string    `json:"replica,omitempty"`
+	BotName                 string    `json:"botName,omitempty"`
+	CanReadAllGroupMessages *bool     `json:"canReadAllGroupMessages,omitempty"`
+	LastPoll                time.Time `json:"lastPoll,omitzero"`
+	LastError               string    `json:"lastError,omitempty"`
+	LastErrAt               time.Time `json:"lastErrorAt,omitzero"`
 	// RuleErrors says why a rule could not be checked.
 	RuleErrors map[string]string `json:"ruleErrors,omitempty"`
 }
@@ -213,13 +214,14 @@ type runtime struct {
 // botState is the polling state of one Telegram bot token (shared by every
 // cluster that uses the same bot token).
 type botState struct {
-	Offset    int64                `json:"offset,omitempty"`
-	NotLinked map[string]time.Time `json:"notLinked,omitempty"`
-	Replica   string               `json:"replica,omitempty"`
-	BotName   string               `json:"botName,omitempty"`
-	LastPoll  time.Time            `json:"lastPoll,omitzero"`
-	LastError string               `json:"lastError,omitempty"`
-	LastErrAt time.Time            `json:"lastErrorAt,omitzero"`
+	Offset                  int64                `json:"offset,omitempty"`
+	NotLinked               map[string]time.Time `json:"notLinked,omitempty"`
+	Replica                 string               `json:"replica,omitempty"`
+	BotName                 string               `json:"botName,omitempty"`
+	CanReadAllGroupMessages *bool                `json:"canReadAllGroupMessages,omitempty"`
+	LastPoll                time.Time            `json:"lastPoll,omitzero"`
+	LastError               string               `json:"lastError,omitempty"`
+	LastErrAt               time.Time            `json:"lastErrorAt,omitzero"`
 }
 
 func decode[T any](data map[string][]byte, key string) (T, error) {

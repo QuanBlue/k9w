@@ -117,6 +117,8 @@ export interface AlertChannelView {
   linkedAt?: string;
   codeExpires?: string;
   botName?: string;
+  /** Telegram getMe can_read_all_group_messages; false means privacy mode is on (absent = not checked or send-only). */
+  canReadAllGroupMessages?: boolean;
   lastPoll?: string;
   lastError?: string;
   lastErrorAt?: string;
@@ -276,6 +278,8 @@ export interface ClusterAlertSummary {
   linked: boolean;
   chatTitle?: string;
   botName?: string;
+  /** Telegram getMe can_read_all_group_messages; false means privacy mode is on (absent = not checked or send-only). */
+  canReadAllGroupMessages?: boolean;
   lastPoll?: string;
   lastError?: string;
   lastErrorAt?: string;
@@ -319,7 +323,7 @@ export interface AlertsView {
   chatTitle?: string;
   linkedAt?: string;
   codeExpires?: string;
-  status: { replica?: string; botName?: string; lastPoll?: string; lastError?: string; lastErrorAt?: string; ruleErrors?: Partial<Record<Kind, string>> };
+  status: { replica?: string; botName?: string; canReadAllGroupMessages?: boolean; lastPoll?: string; lastError?: string; lastErrorAt?: string; ruleErrors?: Partial<Record<Kind, string>> };
   deliveries: Delivery[];
   open: number;
   openObjects?: AlertObject[];

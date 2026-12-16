@@ -167,6 +167,7 @@ export function effectiveSavedChannels(
       linkedAt: v.linkedAt,
       codeExpires: v.codeExpires,
       botName: v.status?.botName,
+      canReadAllGroupMessages: v.status?.canReadAllGroupMessages,
       lastPoll: v.status?.lastPoll,
       lastError: v.status?.lastError,
       lastErrorAt: v.status?.lastErrorAt,

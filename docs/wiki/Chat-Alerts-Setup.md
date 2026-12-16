@@ -132,6 +132,27 @@ To reuse one bot, keep **Receive messages** on in only one place and turn it off
 
 A send-only channel only sends alerts (and the `▶` / **Test** buttons still work). k9w never reads the bot for it, so these need incoming messages and are off for that channel: the **Link code** (`/link`), bot commands, the assistant in Telegram (including the **Ask AI** button on alerts), and private pairing or Secret view through that bot. If another channel in the same k9w uses the same bot with **Receive messages** on, k9w reads that bot once for that channel only. Mattermost-compatible channels are not affected. The other way out is to give each k9w its own bot.
 
+### Several bots in one group
+
+One Telegram alert group can hold several k9w bots — for example, one bot per cluster or per k9w install.
+
+**Why Telegram privacy mode matters:** Telegram bots start in **privacy mode** by default (`getMe` returns `can_read_all_group_messages: false`). In privacy mode, a bot in a group only receives `/cmd@thisbot`, replies to its own messages, and general `/cmd` (such as `/ask @otherbot question` with a space) only when it was the last bot to post in the group. As a result, `/ask @bot_a question` often never reaches `@bot_a`. When another k9w bot receives a message naming only another bot while in privacy mode and not a group admin, it replies at most once every 10 minutes with a hint pointing to the fix below. **Admin > Clusters > Edit > Alerts** also shows a non-error info hint on a Telegram channel whenever privacy mode is on for that bot.
+
+**Recommended setup** (pick either option for every k9w bot in the group):
+
+1. **Make each k9w bot a group admin (easiest):** open the group's admin list and promote each k9w bot. No admin permissions need to be enabled (turn on **Delete messages** only if you also want automatic cleanup of leaked `/pair` or TOTP codes).
+2. **Or disable privacy mode in `@BotFather`:** send `/setprivacy` to `@BotFather`, pick the bot, choose **Disable**, then **remove the bot from the group and add it back** so Telegram applies the change.
+
+**Accepted `/ask` and mention forms** (bot usernames are matched case-insensitively and trailing punctuation `,.:;!?` is stripped):
+
+- `/ask@<bot> <question>`, `/ask@<bot>, <question>`, `/ask@<bot>: <question>` (works even in privacy mode)
+- `/ask @<bot> <question>`, `/ask @<bot>, <question>`, `/ask <question> @<bot>`
+- `@<bot> <question>` (needs group admin or privacy mode disabled)
+
+A bot username (`@…bot`) anywhere in the message counts as naming that bot. When one or more bots are named, only the named bot(s) answer (each strips its own `@<bot>` from the question and answers only for its own cluster) and the other bots stay quiet.
+
+**Unnamed `/ask` and replies:** If no bot is named (for example `/ask why is api crashing?`), every bot that receives the message answers for its own cluster(s). Replying directly to a bot's alert or answer continues going only to that bot.
+
 ### 4. Legacy Telegram keys and how to migrate
 
 The flat v0.4 keys (`token`, `tokens`, `existingSecret`/`tokenKey`, `existingTokensSecret`) still work for upgrades, print a deprecation warning in `NOTES.txt`, and are overridden per cluster by `alerts.telegram.clusters.<id>`. Migrate them as follows:
@@ -538,7 +559,7 @@ The status strip at the top of each **Mattermost-compatible** channel card in **
 | HTTP `401` / badge `unauthorized` | Bot token is invalid, expired, revoked, or the bot account is disabled on the platform. k9w stops retrying in a loop. | Verify or regenerate the token on the chat platform, then replace it in **Admin > Clusters > Alerts** (`<Replace>` → `<Test>` → Save) or update your Helm Secret / `alerts.mattermostCompatible.*`. |
 | HTTP `403` / `api.bot.endpoint_not_allowed` / badge `forbidden` | Bot is not a member of the channel, lacks posting/DM capability on a gateway, or (for DMs) the user is not in the public bot's recipient list (or the bot is private). | Add the bot to the channel; check its capability scopes (`messaging:read\|write\|dm`, `channels:read\|write`, `users:read`); for DMs from other users, make the bot public and add users to its recipient list. |
 | HTTP `429` / badge `suspended` | Chat server or bot gateway rate limit hit. On REST `429`, k9w waits for `Retry-After` / `X-Ratelimit-Reset` (default `1s`, capped at `15m`; only WebSocket reconnects use jittered exponential backoff); 3× `429` in 5 minutes (or a suspension error) pauses the token for `suspendDuration` (`15m`). | Wait until `Suspended until` passes; if it recurs, reduce traffic (share fewer noisy clusters on one token, tune rules/hourly cap) or lower `alerts.mattermostCompatible.requestsPerMinute` / `postsPerMinute` / raise `editInterval`. |
-| Bot is silent in a group or channel | The group/channel is not linked (Mattermost stays completely silent in unconfigured channels), the post did not `@mention` the bot or reply to its message, or (Telegram) BotFather privacy mode is still on. | Check **Linked group** / **Alert channel** in Admin > Clusters > Alerts; `@mention` the bot or reply to its post; on Telegram use `/ask` or turn off `/setprivacy` (and re-add the bot). |
+| Bot is silent in a group or channel | The group/channel is not linked (Mattermost stays completely silent in unconfigured channels), the post did not `@mention` the bot or reply to its message, or (Telegram) BotFather privacy mode is still on. | Check **Linked group** / **Alert channel** in Admin > Clusters > Alerts; `@mention` the bot or reply to its post; on Telegram use `/ask@<bot> …`, make the bot a group admin, or turn off `/setprivacy` (and re-add the bot). See [Several bots in one group](#several-bots-in-one-group). |
 | Link code is ignored | Code expired (10 min) or locked out (10 wrong tries), message lacked `@<bot>` on Mattermost (must be `@<bot> link <CODE>`), code was sent in a DM instead of a channel, cluster **Alerts** switch is off, or target is already locked in Helm. | Ensure the cluster's **Alerts** switch is on and saved, check that the channel is not `deployment`-locked, generate a fresh code (**`Link code`**), and send `/link <CODE>` (Telegram) or `@<bot> link <CODE>` (Mattermost) inside the channel. |
 | Fields show `deployment` and are read-only (`409 config_from_file` / `409 token_from_file`) | A deployment ConfigMap (`<fullname>-alerts-config`) or mounted token Secret (`alerts.telegram.*` / `alerts.mattermostCompatible.*`) owns that cluster's primary channel target or token. | Edit the values or Secret in Helm and run `helm upgrade` (k9w re-reads mounted files automatically), or add extra console-managed channels with **`<Add channel>`**. Note: omitting `channelId` in Helm keeps **`Link code`** editable in Admin while locking URLs. |
 | WebSocket keeps reconnecting (`error` badge) | Missing or wrong `wsUrl` on a bot-gateway platform (derived URL pointed at the REST gateway instead of the chat server), reverse proxy dropping WebSocket upgrades or idle connections, or `networkPolicy.mattermostCompatible` blocking the chat server host. | Set **WebSocket URL** explicitly to `wss://chat.example.com/api/v4/websocket`, verify your proxy allows WebSocket upgrades and 20 s pings, and include both gateway and chat server ranges in `networkPolicy.mattermostCompatible.to`. |

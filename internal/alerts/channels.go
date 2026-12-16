@@ -119,19 +119,20 @@ type ChannelView struct {
 	Storable   bool   `json:"storable"`
 
 	// Telegram fields:
-	TokenSet     bool   `json:"tokenSet,omitempty"`
-	TokenProblem string `json:"tokenProblem,omitempty"`
-	TokenSource  string `json:"tokenSource,omitempty"`
-	Linked       bool   `json:"linked,omitempty"`
-	LinkSource   string `json:"linkSource,omitempty"`
-	ChatID       string `json:"chatId,omitempty"`
-	ChatTitle    string `json:"chatTitle,omitempty"`
-	LinkedAt     string `json:"linkedAt,omitempty"`
-	CodeExpires  string `json:"codeExpires,omitempty"`
-	BotName      string `json:"botName,omitempty"`
-	LastPoll     string `json:"lastPoll,omitempty"`
-	LastError    string `json:"lastError,omitempty"`
-	LastErrorAt  string `json:"lastErrorAt,omitempty"`
+	TokenSet                bool   `json:"tokenSet,omitempty"`
+	TokenProblem            string `json:"tokenProblem,omitempty"`
+	TokenSource             string `json:"tokenSource,omitempty"`
+	Linked                  bool   `json:"linked,omitempty"`
+	LinkSource              string `json:"linkSource,omitempty"`
+	ChatID                  string `json:"chatId,omitempty"`
+	ChatTitle               string `json:"chatTitle,omitempty"`
+	LinkedAt                string `json:"linkedAt,omitempty"`
+	CodeExpires             string `json:"codeExpires,omitempty"`
+	BotName                 string `json:"botName,omitempty"`
+	CanReadAllGroupMessages *bool  `json:"canReadAllGroupMessages,omitempty"`
+	LastPoll                string `json:"lastPoll,omitempty"`
+	LastError               string `json:"lastError,omitempty"`
+	LastErrorAt             string `json:"lastErrorAt,omitempty"`
 	// Receive is set for Telegram channels: false means send-only (k9w never
 	// reads this bot's messages for the channel). ReceiveSource is "file" when
 	// the deployment sets it.
@@ -774,6 +775,10 @@ func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string
 				// The poll status is about reading messages: a send-only
 				// channel never polls, so an old poll error is not its own.
 				if !ch.sendOnly {
+					if bs.CanReadAllGroupMessages != nil {
+						v := *bs.CanReadAllGroupMessages
+						cv.CanReadAllGroupMessages = &v
+					}
 					if !bs.LastPoll.IsZero() {
 						cv.LastPoll = bs.LastPoll.UTC().Format(time.RFC3339)
 					}

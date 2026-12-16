@@ -345,6 +345,7 @@ function TelegramChannelFields(props: {
   const linkSrcLabel = () => (s()?.linkSource === "file" ? "deployment" : s()?.linked ? "web" : "not linked");
   const linkSrcCls = () => (s()?.linkSource === "web" ? "set-src-web" : s()?.linkSource === "file" ? "set-src-flag" : "");
   const receiveFromFile = () => s()?.receiveSource === "file";
+  const privacyModeOn = () => props.ch.receive && s()?.canReadAllGroupMessages === false;
   const activeCode = () => {
     const c = props.store.code();
     return c && c.channel === "telegram" && c.channelId === props.ch.id && props.ch.receive ? c : null;
@@ -672,6 +673,21 @@ function TelegramChannelFields(props: {
           </Show>
         </div>
       </div>
+
+      {/* Multi-bot group help behind ⓘ + visible non-error info hint when privacy mode is on */}
+      <div class="al-tg-multi-help">
+        <span class="set-meta">Several bots in one group</span>
+        <InfoTip
+          id={`al-help-tgmulti-${key()}`}
+          label="Info for several bots in one group"
+          text="When several k9w bots share one Telegram group, make each bot a group admin (no rights needed) or disable privacy mode in @BotFather (/setprivacy → Disable, then remove and re-add the bot) so /ask @bot … reaches the named bot."
+        />
+      </div>
+      <Show when={privacyModeOn()}>
+        <p class="set-note al-tg-privacy-hint" role="note" data-privacy-hint={props.ch.id || props.ch.key}>
+          ℹ Privacy mode is on for {s()?.botName ? `@${s()!.botName}` : "this bot"}. With several bots in one group, make each k9w bot a group admin (no rights needed) or disable privacy mode in @BotFather so <code>/ask @bot …</code> reaches the named bot.
+        </p>
+      </Show>
     </div>
   );
 }

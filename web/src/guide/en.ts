@@ -1266,13 +1266,14 @@ export const en: Section[] = [
           {
             list: [
               "Each cluster can deliver alerts to Telegram, a Mattermost-compatible channel, or both, with per-kind rules and hourly limits.",
-              "In a linked Telegram group, reply to any message with `/ask …` to ask about it. In a Mattermost-compatible channel, reply in the thread with `@<botname> ask …`.",
+              "In a linked Telegram group, reply to any message with `/ask …` to ask about it. When several k9w bots share a group, name the bot (`/ask@<bot> …`, `/ask @<bot> …`, `/ask … @<bot>`, or `@<bot> …`) so only that bot answers. In a Mattermost-compatible channel, reply in the thread with `@<botname> ask …`.",
             ],
           },
           {
             need: "super-admin",
             list: [
               "Configure Telegram (bot token and group link) or a Mattermost-compatible channel: API URL (or bot gateway URL such as `https://bot-gateway.example.com`), optional WebSocket URL, 26-character Channel ID (channel menu > View Info), and a write-only bot token.",
+              "When several k9w Telegram bots share one group, make each bot a group admin (no rights needed) or disable privacy mode in `@BotFather` (`/setprivacy`, then remove and re-add the bot) so `/ask @<bot> …` and `@<bot> …` reach the named bot.",
               "Secret values are never sent in a Mattermost-compatible channel; paired users open one-time links in k9w instead.",
             ],
           },

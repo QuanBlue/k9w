@@ -221,7 +221,7 @@ func (s *Service) sendHelp(ctx context.Context, c *client, self botSelf, m *tgMe
 	if self.name != "" && s.privateAvailable() {
 		buttons = []button{{Text: "Open private chat", URL: "https://t.me/" + self.name + "?start=help"}}
 	}
-	if _, err := c.send(ctx, m.Chat.ID, formatHelp(clusters), m.MessageID, buttons); err != nil && ctx.Err() == nil {
+	if _, err := c.send(ctx, m.Chat.ID, formatHelp(clusters, self), m.MessageID, buttons); err != nil && ctx.Err() == nil {
 		s.log.Warn("alerts: cannot reply in Telegram", "err", err)
 	}
 }

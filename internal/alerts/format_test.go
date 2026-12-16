@@ -431,15 +431,23 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 		t.Fatalf("linked message: %s", linked)
 	}
 
-	helpSingle := formatHelp([]string{"default"})
+	helpSingle := formatHelp([]string{"default"}, botSelf{id: 42, name: "k9w_test_bot", canReadAllGroupMessages: false})
 	if !strings.Contains(helpSingle, "<i>Read-only in this group · default</i>") || !strings.Contains(helpSingle, "/new") || strings.Contains(helpSingle, "cluster first") {
 		t.Fatalf("single help: %s", helpSingle)
 	}
-	if !strings.Contains(helpSingle, "<code>/ask why does") || !strings.Contains(helpSingle, "\n\n⌨️ <b>Commands</b>\n/new  ") {
+	if !strings.Contains(helpSingle, "<code>/ask@k9w_test_bot why does") || !strings.Contains(helpSingle, "<code>/ask@k9w_test_bot …</code>") || !strings.Contains(helpSingle, "make @k9w_test_bot a group admin") || !strings.Contains(helpSingle, "\n\n⌨️ <b>Commands</b>\n/new  ") {
 		t.Fatalf("help layout: %s", helpSingle)
 	}
-	helpMulti := formatHelp([]string{"default", "prod"})
-	if !strings.Contains(helpMulti, "Name the cluster first: default, prod.") || !strings.Contains(helpMulti, "<code>/ask prod why does") || !strings.Contains(helpMulti, "<i>Read-only in this group · clusters: default, prod</i>") {
+	helpNoPrivacy := formatHelp([]string{"default"}, botSelf{id: 42, name: "k9w_test_bot", canReadAllGroupMessages: true})
+	if !strings.Contains(helpNoPrivacy, "<code>/ask@k9w_test_bot why does") || strings.Contains(helpNoPrivacy, "group admin") {
+		t.Fatalf("no-privacy help: %s", helpNoPrivacy)
+	}
+	helpNoBotName := formatHelp([]string{"default"}, botSelf{})
+	if !strings.Contains(helpNoBotName, "<code>/ask why does") || strings.Contains(helpNoBotName, "group admin") {
+		t.Fatalf("no-botname help: %s", helpNoBotName)
+	}
+	helpMulti := formatHelp([]string{"default", "prod"}, botSelf{id: 42, name: "k9w_test_bot", canReadAllGroupMessages: true})
+	if !strings.Contains(helpMulti, "Name the cluster first: default, prod.") || !strings.Contains(helpMulti, "<code>/ask@k9w_test_bot prod why does") || !strings.Contains(helpMulti, "<i>Read-only in this group · clusters: default, prod</i>") {
 		t.Fatalf("multi help: %s", helpMulti)
 	}
 

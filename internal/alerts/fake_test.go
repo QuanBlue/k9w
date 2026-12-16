@@ -57,20 +57,23 @@ type deletedMessage struct {
 // bot sends.
 type fakeTelegram struct {
 	*httptest.Server
-	mu           sync.Mutex
-	tokens       map[string]string // token -> bot username
-	updates      map[string][]tgUpdate
-	offsets      []int64
-	polls        int
-	pollsBy      map[string]int
-	sent         []sentMessage
-	edits        []editedMessage
-	deleted      []deletedMessage
-	callbacks    []string
-	commands     [][]tgCommand
-	nextID       int64
-	chats        map[int64]tgChat
-	getChatCalls int
+	mu                 sync.Mutex
+	tokens             map[string]string // token -> bot username
+	updates            map[string][]tgUpdate
+	offsets            []int64
+	polls              int
+	pollsBy            map[string]int
+	sent               []sentMessage
+	edits              []editedMessage
+	deleted            []deletedMessage
+	callbacks          []string
+	commands           [][]tgCommand
+	nextID             int64
+	chats              map[int64]tgChat
+	getChatCalls       int
+	canReadAll         map[string]bool
+	memberStatus       map[int64]string
+	getChatMemberCalls int
 	// fail maps a method to the description of an error answer; "parse"
 	// refuses only messages with a parse mode.
 	fail map[string]string
@@ -81,12 +84,14 @@ type fakeTelegram struct {
 
 func newFakeTelegram(t *testing.T) *fakeTelegram {
 	f := &fakeTelegram{
-		tokens:  map[string]string{testToken: "k9w_test_bot", testToken2: "k9w_second_bot"},
-		updates: map[string][]tgUpdate{},
-		pollsBy: map[string]int{},
-		nextID:  1000,
-		chats:   map[int64]tgChat{},
-		fail:    map[string]string{},
+		tokens:       map[string]string{testToken: "k9w_test_bot", testToken2: "k9w_second_bot"},
+		updates:      map[string][]tgUpdate{},
+		pollsBy:      map[string]int{},
+		nextID:       1000,
+		chats:        map[int64]tgChat{},
+		canReadAll:   map[string]bool{},
+		memberStatus: map[int64]string{},
+		fail:         map[string]string{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
@@ -155,7 +160,7 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		if tok == testToken2 {
 			id = 43
 		}
-		reply(tgUser{ID: id, IsBot: true, Username: botName})
+		reply(tgUser{ID: id, IsBot: true, Username: botName, CanReadAllGroupMessages: f.canReadAll[tok]})
 	case "getChat":
 		f.getChatCalls++
 		if ch, ok := f.chats[p.Chat]; ok {
@@ -163,6 +168,13 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		} else {
 			reply(tgChat{ID: p.Chat, Type: "supergroup", Title: "Ops Group"})
 		}
+	case "getChatMember":
+		f.getChatMemberCalls++
+		status := f.memberStatus[p.Chat]
+		if status == "" {
+			status = "member"
+		}
+		reply(tgChatMember{Status: status})
 	case "getUpdates":
 		f.polls++
 		f.pollsBy[tok]++
@@ -415,12 +427,15 @@ func (e *env) deliverClusters(t *testing.T, tokenCluster string, clusterIDs []st
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.tg.mu.Lock()
 	botName := e.tg.tokens[tok]
+	canReadAll := e.tg.canReadAll[tok]
+	e.tg.mu.Unlock()
 	botID := int64(42)
 	if tok == testToken2 {
 		botID = 43
 	}
-	if err := e.s.pollOnce(t.Context(), c, tokenHash(tok), botSelf{id: botID, name: botName}, clusterIDs); err != nil {
+	if err := e.s.pollOnce(t.Context(), c, tokenHash(tok), botSelf{id: botID, name: botName, canReadAllGroupMessages: canReadAll}, clusterIDs); err != nil {
 		t.Fatal(err)
 	}
 	for {

@@ -4,6 +4,7 @@ import { Show, type JSX } from "solid-js";
 import { METRICS_AUTHS, metricsSourceText, type MetricsForm } from "../../metrics";
 import { Check } from "../Check";
 import { InfoTip } from "../InfoTip";
+import { OverrideButton, OverrideNotice } from "../OverrideLock";
 import { Select } from "../Select";
 import { SourceBadge } from "../SourceBadge";
 import type { ClusterEditStore } from "./store";
@@ -16,6 +17,8 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
     props.store.metricsF().direct === !!props.store.metricsStored()?.direct;
 
   const fromDeployment = () => props.store.metricsView()?.source === "default";
+  /** Helm / file source in use and not unlocked: text stays selectable (readonly), choices are disabled. */
+  const locked = () => props.store.metricsLock.locked();
   const inCluster = () => props.store.inCluster();
   const metricsBadgeState = () => {
     const mv = props.store.metricsView();
@@ -60,6 +63,17 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               secretName={inCluster() ? "k9w-clusters" : undefined}
               baselineValue={props.store.metricsView()?.source === "override" ? props.store.metricsView()?.default?.url : undefined}
             />{" "}
+            <Show when={props.store.metricsLock.locked()}>
+              <OverrideButton
+                id="ms-override"
+                inCluster={inCluster()}
+                helmKey={`metrics.clusters.${props.store.cluster().id}`}
+                localSource="--metrics-config"
+                keyHint="o"
+                disabled={props.store.busy()}
+                onUnlock={() => props.store.metricsLock.unlock()}
+              />{" "}
+            </Show>
             Now: {metricsSourceText(props.store.metricsView())}.
             <Show when={props.store.metricsRemoving()}>
               {" "}
@@ -77,12 +91,16 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               Stored console metrics override cannot be used: {props.store.metricsView()!.override!.problem}. Metrics queries are paused until fixed or reset.
             </div>
           </Show>
-          <Show when={fromDeployment() && props.store.metricsDirty() && !props.store.metricsRemoving()}>
-            <div class="cl-warn" role="note" data-metrics-shadow-warn="">
-              {inCluster()
-                ? `Saving creates a console override in Secret k9w-clusters. Future helm upgrades to metrics.clusters.${props.store.cluster().id} will not apply until you Reset to Helm.`
-                : "Saving creates a console override. Future changes to --metrics-config will not apply until you Reset to file."}
-            </div>
+          <Show when={props.store.metricsLock.unlocked() && !props.store.metricsRemoving()}>
+            <OverrideNotice
+              inCluster={inCluster()}
+              helmKey={`metrics.clusters.${props.store.cluster().id}`}
+              secretName={inCluster() ? "k9w-clusters" : undefined}
+              localSource="--metrics-config"
+              scope="this cluster"
+              data={{ "data-metrics-shadow-warn": "" }}
+              onCancel={() => props.store.discardMetrics()}
+            />
           </Show>
           <Show when={props.store.metricsView()?.source === "override" && props.store.metricsView()?.default?.url && !props.store.metricsRemoving()}>
             <div class="cl-warn" role="note" data-metrics-overrides>
@@ -98,7 +116,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
             </div>
           </Show>
           <div class="cl-grid">
-            <fieldset class="cl-conn" disabled={!props.store.writable() || props.store.metricsRemoving()}>
+            <fieldset class="cl-conn" disabled={!props.store.writable() || props.store.metricsRemoving()} data-override-locked={locked() ? "" : undefined}>
               <span class="cl-label info-tip-label">
                 <label for="ms-url">Address</label>
                 <InfoTip
@@ -111,6 +129,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               <div class="cl-ctl">
                 <input
                   id="ms-url"
+                  readOnly={locked()}
                   autocomplete="off"
                   spellcheck={false}
                   placeholder="http://prometheus.monitoring:9090"
@@ -122,7 +141,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               <Show when={!props.store.primary()}>
                 <span class="cl-label">Routing</span>
                 <div class="cl-ctl">
-                  <Check id="ms-direct" class="check" checked={props.store.metricsF().direct} onChange={(v) => props.store.setMetric("direct", v)}>
+                  <Check id="ms-direct" class="check" disabled={locked()} checked={props.store.metricsF().direct} onChange={(v) => props.store.setMetric("direct", v)}>
                     <span class="acct-group">direct connection (do not proxy via Kubernetes API server)</span>
                   </Check>
                   <Show when={props.store.isRemoteSvc()}>
@@ -142,6 +161,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               <div class="cl-ctl">
                 <input
                   id="ms-filter"
+                  readOnly={locked()}
                   autocomplete="off"
                   spellcheck={false}
                   placeholder='cluster="prod"'
@@ -152,12 +172,12 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               </div>
               <label for="ms-auth">Authentication</label>
               <div class="cl-ctl">
-                <Select id="ms-auth" disabled={props.store.isRemoteSvc()} value={props.store.metricsF().authType} options={METRICS_AUTHS} onChange={(v) => props.store.setMetric("authType", v as MetricsForm["authType"])} />
+                <Select id="ms-auth" disabled={props.store.isRemoteSvc() || locked()} value={props.store.metricsF().authType} options={METRICS_AUTHS} onChange={(v) => props.store.setMetric("authType", v as MetricsForm["authType"])} />
               </div>
               <Show when={props.store.metricsF().authType === "basic"}>
                 <label for="ms-user">User</label>
                 <div class="cl-ctl">
-                  <input id="ms-user" autocomplete="off" spellcheck={false} value={props.store.metricsF().username} onInput={(e) => props.store.setMetric("username", e.currentTarget.value)} />
+                  <input id="ms-user" readOnly={locked()} autocomplete="off" spellcheck={false} value={props.store.metricsF().username} onInput={(e) => props.store.setMetric("username", e.currentTarget.value)} />
                 </div>
               </Show>
               <Show when={props.store.metricsF().authType !== "none"}>
@@ -182,6 +202,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                           type="button"
                           class="btn sec-masked-edit"
                           aria-label="edit metrics secret"
+                          disabled={locked()}
                           onClick={() => props.store.setEditingMetricsSecret(true)}
                         >
                           &lt;Edit&gt;
@@ -192,6 +213,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                     <div class={canMask() ? "sec-masked-editor" : undefined}>
                       <input
                         id="ms-secret"
+                        readOnly={locked()}
                         type="password"
                         autocomplete="new-password"
                         spellcheck={false}
@@ -229,6 +251,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               <div class="cl-ctl">
                 <textarea
                   id="ms-ca"
+                  readOnly={locked()}
                   class="cl-area"
                   rows="3"
                   spellcheck={false}
@@ -241,11 +264,11 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               </div>
               <label for="ms-timeout">Timeout</label>
               <div class="cl-ctl">
-                <input id="ms-timeout" autocomplete="off" spellcheck={false} placeholder="10s" value={props.store.metricsF().timeout} onInput={(e) => props.store.setMetric("timeout", e.currentTarget.value)} />
+                <input id="ms-timeout" readOnly={locked()} autocomplete="off" spellcheck={false} placeholder="10s" value={props.store.metricsF().timeout} onInput={(e) => props.store.setMetric("timeout", e.currentTarget.value)} />
               </div>
               <span class="cl-label">TLS</span>
               <div class="cl-ctl">
-                <Check id="ms-insecure" class="check" checked={props.store.metricsF().insecure} onChange={(v) => props.store.setMetric("insecure", v)}>
+                <Check id="ms-insecure" class="check" disabled={locked()} checked={props.store.metricsF().insecure} onChange={(v) => props.store.setMetric("insecure", v)}>
                   <span class="acct-group">skip certificate check</span>
                 </Check>
                 <Show when={props.store.metricsF().insecure}>

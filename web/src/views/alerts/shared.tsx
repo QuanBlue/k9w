@@ -86,6 +86,7 @@ export const DIALOG_KEYS: readonly (readonly [string, string])[] = [
   ["d", "Discard all changes"],
   ["u", "Undo focused row's change"],
   ["R", "Reset focused row to default"],
+  ["o", "Override in console: unlock the Alerts switch when it comes from Helm"],
   ["x", "Toggle clear bot token (applied on Save; super-admin)"],
   ["l", "Generate link code (super-admin)"],
   ["U", "Unlink focused channel (super-admin)"],

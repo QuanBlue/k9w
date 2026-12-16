@@ -2,6 +2,7 @@
 
 import { Show, useContext, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
+import { OverrideButton, OverrideNotice } from "../../components/OverrideLock";
 import { SourceBadge } from "../../components/SourceBadge";
 import { EnvCtx } from "../env";
 import { DEFAULT_DISPLAY_NAME_WARN, noMouseFocus, RowEditIcons } from "./shared";
@@ -11,7 +12,9 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
   const v = () => props.store.view()!;
   const env = useContext(EnvCtx);
   const inCluster = () => !!env?.me?.inCluster;
-  const badgeState = () => (v().enabledSource === "web" ? "override" : v().enabledSource === "deployment" ? "helm" : "default");
+  // Like Right-sizing: a deployment value of off is the chart default, not a Helm choice to protect.
+  const badgeState = () => (v().enabledSource === "web" ? "override" : v().enabledSource === "deployment" && v().deploymentEnabled ? "helm" : "default");
+  const locked = () => props.store.enabledLock.locked();
 
   return (
     <section class="set-group" aria-label="Alerts">
@@ -50,6 +53,22 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
               baselineValue={v().enabledSource === "web" ? (v().deploymentEnabled ? "on" : "off") : undefined}
               data={{ "data-switch-source": "" }}
             />
+            <Show when={locked()}>
+              <OverrideButton
+                id="al-override"
+                inCluster={inCluster()}
+                helmKey="alerts.enabled"
+                localSource="the --alerts flag"
+                keyHint="o"
+                tabIndex={-1}
+                keepFocus
+                onUnlock={() => {
+                  props.store.setSelRow("enabled");
+                  props.store.enabledLock.unlock();
+                  props.store.focusList();
+                }}
+              />
+            </Show>
             <Show when={props.store.enabledDirty()}>
               <span class="set-edited">● edited</span>
             </Show>
@@ -61,6 +80,25 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
                 <span class="set-was"> · was {v().enabled ? "on" : "off"}</span>
               </Show>
             </span>
+            <Show when={props.store.enabledLock.unlocked()}>
+              <OverrideNotice
+                inCluster={inCluster()}
+                helmKey="alerts.enabled"
+                secretName={inCluster() ? "k9w-alerts" : undefined}
+                localSource="the --alerts flag"
+                localReset="Reset to default"
+                scope="this cluster"
+                class="set-help set-note-warn"
+                tabIndex={-1}
+                keepFocus
+                data={{ "data-alerts-override-warn": "" }}
+                onCancel={() => {
+                  props.store.setSelRow("enabled");
+                  props.store.undoRow("enabled");
+                  props.store.focusList();
+                }}
+              />
+            </Show>
           </div>
         </div>
         <span class="set-edit">
@@ -73,6 +111,7 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
             aria-describedby="al-help-enabled"
             class={`set-bool ${props.store.enabledVal() ? "set-bool-on" : "set-bool-off"}`}
             tabindex="-1"
+            disabled={locked()}
             onMouseDown={noMouseFocus}
             onClick={() => {
               props.store.setSelRow("enabled");
@@ -84,7 +123,7 @@ export function AlertsSwitchSection(props: { store: AlertsPanelStore }): JSX.Ele
           </button>
         </span>
         <RowEditIcons
-          resetDisabled={props.store.enabledVal() === v().deploymentEnabled}
+          resetDisabled={locked() || props.store.enabledVal() === v().deploymentEnabled}
           resetTitle={`Reset to default (${v().deploymentEnabled ? "on" : "off"}) (R)`}
           resetLabel="Reset alerts switch to default"
           onReset={() => {

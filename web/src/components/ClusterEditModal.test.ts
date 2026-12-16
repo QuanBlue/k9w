@@ -1757,3 +1757,226 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     m.dispose();
   });
 });
+
+describe("ClusterEditModal: Helm defaults need Override in console", () => {
+  const btnById = (root: any, id: string) => findAll(root, "button").find((b) => b.props.id === id);
+  const inputById = (root: any, id: string) => findAll(root, "input").find((i) => i.props.id === id);
+  const divWith = (root: any, attr: string) => findAll(root, "div").find((d) => attr in d.props);
+
+  it("Metrics source from Helm: read-only, o unlocks with a warning, edits, Discard and Cancel lock again; Save makes an editable override", async () => {
+    const m = mount({ initialTab: "metrics", inCluster: true });
+    await flush();
+    // Locked: the values show, nothing edits.
+    expect(m.byId("ms-url")!.props.value).toBe("http://prom:9090");
+    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
+    expect(m.byId("ms-filter")!.props.readOnly).toBe(true);
+    expect(m.byId("ms-ca")!.props.readOnly).toBe(true);
+    expect(inputById(m.root, "ms-insecure")!.props.disabled).toBe(true);
+    expect(selects.findLast((s) => s.id === "ms-auth")!.disabled).toBe(true);
+    expect(textOf(btnById(m.root, "ms-override")!)).toContain("Override in console");
+    expect(divWith(m.root, "data-metrics-shadow-warn")).toBeUndefined();
+    // Test still works on the deployment's source.
+    expect(m.btn("Test")!.props.disabled).toBe(false);
+
+    // o unlocks: the fields edit and the warning names the Helm key.
+    const ev = m.fireKey("o");
+    expect(ev.preventDefault).toHaveBeenCalled();
+    expect(btnById(m.root, "ms-override")).toBeUndefined();
+    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
+    expect(inputById(m.root, "ms-insecure")!.props.disabled).toBe(false);
+    expect(textOf(divWith(m.root, "data-metrics-shadow-warn")!)).toContain(
+      "Console override (stored in Secret k9w-clusters): after Save, future helm upgrade changes to metrics.clusters.prod will not apply to this cluster until you Reset to Helm.",
+    );
+    // o again does nothing (no locked section left on the tab).
+    expect(m.fireKey("o").preventDefault).not.toHaveBeenCalled();
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8481/select/0/prometheus" } });
+    expect(textOf(m.tabs()[2]!)).toContain("*");
+
+    // Discard (d) drops the edit and locks again.
+    m.fireKey("d");
+    expect(m.byId("ms-url")!.props.value).toBe("http://prom:9090");
+    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
+    expect(btnById(m.root, "ms-override")).toBeDefined();
+
+    // The button unlocks too; <Cancel> in the warning locks again.
+    btnById(m.root, "ms-override")!.props.onClick({ stopPropagation: vi.fn() });
+    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://other:9090" } });
+    findAll(divWith(m.root, "data-metrics-shadow-warn")!, "button")[0]!.props.onClick({ stopPropagation: vi.fn() });
+    expect(m.byId("ms-url")!.props.value).toBe("http://prom:9090");
+    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
+
+    // Unlocked with nothing typed: d still locks again.
+    m.fireKey("o");
+    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
+    expect(m.fireKey("d").preventDefault).toHaveBeenCalled();
+    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
+    expect(m.fireKey("d").preventDefault).not.toHaveBeenCalled();
+
+    // Unlock, edit, Save: the source is the console override now, editable as before (no lock, no button).
+    m.fireKey("o");
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8481/select/0/prometheus" } });
+    m.fireKey("s");
+    for (let i = 0; i < 5; i++) await flush();
+    expect(m.props.onSaveMetrics).toHaveBeenCalled();
+    expect(btnById(m.root, "ms-override")).toBeUndefined();
+    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
+    expect(divWith(m.root, "data-metrics-shadow-warn")).toBeUndefined();
+    expect(textOf(m.root)).toContain("<Reset to Helm>");
+    m.dispose();
+  });
+
+  it("Metrics source: a saved override, no source, or a read-only store has no lock", async () => {
+    const ov = mount({
+      initialTab: "metrics",
+      onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({
+        cluster: "prod",
+        source: "override",
+        override: { url: "http://vm:8481", authType: "none", secret: "not set", insecureSkipTLSVerify: false },
+        default: { url: "http://prom:9090", authType: "none" },
+        writable: true,
+      })),
+    });
+    await flush();
+    expect(btnById(ov.root, "ms-override")).toBeUndefined();
+    expect(ov.byId("ms-url")!.props.readOnly).toBe(false);
+    expect(ov.fireKey("o").preventDefault).not.toHaveBeenCalled();
+    ov.dispose();
+
+    const none = mount({ initialTab: "metrics", onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({ cluster: "prod", source: "none", writable: true })) });
+    await flush();
+    expect(btnById(none.root, "ms-override")).toBeUndefined();
+    expect(none.byId("ms-url")!.props.readOnly).toBe(false);
+    none.dispose();
+
+    const ro = mount({ initialTab: "metrics", writable: false });
+    await flush();
+    expect(btnById(ro.root, "ms-override")).toBeUndefined();
+    ro.dispose();
+  });
+
+  it("Debug from Helm: switches disabled, Enter says how to unlock, o unlocks with a warning, Discard locks again", async () => {
+    const view: ClusterDebugView = { enabled: true, nodeEnabled: false, nodeNamespace: "default", source: "deployment", execEnabled: true, globalEnabled: true, writable: true, canEdit: true };
+    const m = mount({ initialTab: "debug", inCluster: true, onLoadDebug: vi.fn(async () => view) });
+    await flush();
+    expect(btnById(m.root, "cdbg-enabled")!.props.disabled).toBe(true);
+    expect(btnById(m.root, "cdbg-node-enabled")!.props.disabled).toBe(true);
+    expect(textOf(btnById(m.root, "cdbg-override")!)).toContain("Override in console");
+    const list = findAll(m.root, "div").find((d) => d.props.class === "set-list cdbg-list")!;
+    const enter = { key: "Enter", ctrlKey: false, metaKey: false, altKey: false, target: { tagName: "DIV", closest: () => null }, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    list.props.onKeyDown(enter);
+    expect(m.props.onFlash).toHaveBeenLastCalledWith("Debug comes from Helm (debug.clusters.prod): press o or <Override in console> to edit it here", "warn");
+    expect(textOf(m.tabs()[3]!)).not.toContain("*");
+
+    m.fireKey("o");
+    expect(btnById(m.root, "cdbg-override")).toBeUndefined();
+    expect(btnById(m.root, "cdbg-enabled")!.props.disabled).toBe(false);
+    expect(textOf(divWith(m.root, "data-debug-shadow-warn")!)).toContain("future helm upgrade changes to debug.clusters.prod will not apply to this cluster until you Reset to Helm.");
+    list.props.onKeyDown({ ...enter, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(textOf(m.tabs()[3]!)).toContain("*");
+    m.fireKey("d");
+    expect(btnById(m.root, "cdbg-enabled")!.props.disabled).toBe(true);
+    expect(btnById(m.root, "cdbg-override")).toBeDefined();
+    expect(divWith(m.root, "data-debug-shadow-warn")).toBeUndefined();
+
+    // Built-in defaults (no Helm value) and a saved override edit freely.
+    for (const source of ["default", "web"] as const) {
+      const d = mount({ initialTab: "debug", onLoadDebug: vi.fn(async () => ({ ...view, source })) });
+      await flush();
+      expect(btnById(d.root, "cdbg-override")).toBeUndefined();
+      expect(btnById(d.root, "cdbg-enabled")!.props.disabled).toBe(false);
+      d.dispose();
+    }
+    m.dispose();
+  });
+
+  it("Right-sizing on from Helm: the switch is locked, o unlocks on General, Cancel locks again; off from Helm is a plain default", async () => {
+    const m = mount({ inCluster: true, onLoadSizing: vi.fn(async (): Promise<SizingSwitch> => ({ enabled: true, enabledSource: "deployment", deploymentEnabled: true, writable: true })) });
+    await flush();
+    expect(inputById(m.root, "rs-enabled")!.props.disabled).toBe(true);
+    expect(textOf(btnById(m.root, "rs-override")!)).toContain("Override in console");
+    m.fireKey("o");
+    expect(inputById(m.root, "rs-enabled")!.props.disabled).toBe(false);
+    expect(textOf(divWith(m.root, "data-rightsizing-override-warn")!)).toContain("future helm upgrade changes to rightsizing.enabled will not apply to this cluster until you Reset to Helm.");
+    inputById(m.root, "rs-enabled")!.props.onChange({ currentTarget: { checked: false } });
+    expect(textOf(m.tabs()[0]!)).toContain("*");
+    findAll(divWith(m.root, "data-rightsizing-override-warn")!, "button")[0]!.props.onClick({ stopPropagation: vi.fn() });
+    expect(textOf(m.tabs()[0]!)).not.toContain("*");
+    expect(inputById(m.root, "rs-enabled")!.props.disabled).toBe(true);
+    m.dispose();
+
+    const off = mount();
+    await flush();
+    expect(btnById(off.root, "rs-override")).toBeUndefined();
+    expect(inputById(off.root, "rs-enabled")!.props.disabled).toBe(false);
+    off.dispose();
+  });
+
+  it("Alerts on from Helm (primary): the switch is locked, Enter says how, o unlocks; off from the deployment is a default", async () => {
+    const baseRules = Object.fromEntries(KINDS.map((k) => [k, defaultRule(k)])) as AlertsView["settings"]["rules"];
+    const base: AlertsView = {
+      cluster: "default",
+      displayName: "Primary",
+      primary: true,
+      enabled: true,
+      enabledSource: "deployment",
+      deploymentEnabled: true,
+      tokenSet: false,
+      tokenStorable: true,
+      canManageBot: true,
+      linked: false,
+      status: {},
+      deliveries: [],
+      open: 0,
+      ai: false,
+      models: [],
+      publicURL: "",
+      limits: { questionsPerHour: 20, questionsPerUserPerMinute: 5 },
+      settings: { rules: baseRules, repeatHours: 4, maxPerHour: 20, chat: true, identity: { role: "viewer", namespaces: [] }, model: "" },
+    };
+    const run = async (v: AlertsView) => {
+      apiMocks.alertsView = v;
+      const onFlash = vi.fn();
+      const root = createNode("root");
+      const dispose = render(
+        () => createComponent(ClusterAlertsPanel as any, { cluster: { id: "default", displayName: "Primary", primary: true }, embedded: true, onFlash }) as any,
+        root,
+      );
+      await flush();
+      const wrap = findAll(root, "div").find((d) => typeof d.props.class === "string" && d.props.class.includes("al-dlg-wrap"))!;
+      const key = (k: string) => {
+        const e = { key: k, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: "DIV", closest: () => null }, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+        wrap.props.onKeyDown(e);
+        return e;
+      };
+      return { root, onFlash, key, dispose };
+    };
+
+    const a = await run(base);
+    const sw = () => btnById(a.root, "al-in-enabled")!;
+    expect(sw().props.disabled).toBe(true);
+    expect(findAll(a.root, "span").find((s) => s.props["data-source-state"] !== undefined)!.props["data-source-state"]).toBe("helm");
+    expect(textOf(btnById(a.root, "al-override")!)).toContain("Override in console");
+    a.key("Enter");
+    expect(a.onFlash).toHaveBeenLastCalledWith("alerts.enabled comes from Helm: press o or <Override in console> to switch it here", "warn");
+    expect(sw().props["aria-checked"]).toBe(true);
+    a.key("o");
+    expect(sw().props.disabled).toBe(false);
+    expect(divWith(a.root, "data-alerts-override-warn")).toBeDefined();
+    a.key("Enter");
+    expect(sw().props["aria-checked"]).toBe(false);
+    a.key("u"); // undo the row: back to the Helm value, locked
+    expect(sw().props["aria-checked"]).toBe(true);
+    expect(sw().props.disabled).toBe(true);
+    expect(a.key("o").preventDefault).toHaveBeenCalled();
+    expect(sw().props.disabled).toBe(false);
+    a.dispose();
+
+    const b = await run({ ...base, enabled: false, deploymentEnabled: false });
+    expect(btnById(b.root, "al-in-enabled")!.props.disabled).toBe(false);
+    expect(btnById(b.root, "al-override")).toBeUndefined();
+    expect(findAll(b.root, "span").find((s) => s.props["data-source-state"] !== undefined)!.props["data-source-state"]).toBe("default");
+    expect(b.key("o").preventDefault).not.toHaveBeenCalled();
+    b.dispose();
+  });
+});

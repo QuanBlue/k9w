@@ -8,6 +8,8 @@
 // - [ / ]: previous / next tab (ArrowLeft / ArrowRight also switch when focused on a tab)
 // - s: Save all changed tabs in a safe order
 // - d: Discard all unsaved changes across tabs
+// - o: Override in console: unlock the Helm-default section of the tab (Metrics source, Debug,
+//   Right-sizing on General) for editing
 // - Esc (or click backdrop): close, asking first when any tab has unsaved changes
 // - On the RBAC YAML tab: j/k, arrows, PgUp/PgDn, g/G, Home/End, Ctrl-f/b, Space scroll the manifest.
 
@@ -102,12 +104,38 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       store.discardAll();
       return;
     }
+    if (e.key === "d" && !store.busy()) {
+      // Nothing typed yet, but a section was unlocked: Discard locks it again.
+      const open = [store.metricsLock, store.debugLock, store.sizingLock].filter((l) => l.unlocked());
+      if (open.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        for (const l of open) l.relock();
+        return;
+      }
+    }
+    if (e.key === "o" && !store.busy()) {
+      const lock = activeLock();
+      if (lock) {
+        e.preventDefault();
+        e.stopPropagation();
+        lock.unlock();
+        return;
+      }
+    }
     if (e.key === "r" && store.active() === "access" && !store.shared() && store.hasAccessCheck() && !store.acChecking() && !store.busy()) {
       e.preventDefault();
       e.stopPropagation();
       store.recheckAccess();
     }
   }
+
+  /** The locked Helm-default section of the active tab, which o (Override in console) unlocks. */
+  const activeLock = () => {
+    const id = store.active();
+    const lock = id === "metrics" ? store.metricsLock : id === "debug" ? store.debugLock : id === "general" ? store.sizingLock : undefined;
+    return lock?.locked() ? lock : undefined;
+  };
 
   const footHints = createMemo((): readonly (readonly [string, string])[] => {
     const n = store.tabs().length;
@@ -117,6 +145,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       ["s", "save"],
       ["d", "discard"],
     ];
+    if (activeLock()) hints.push(["o", "override"]);
     if (store.active() === "access" && !store.shared() && store.hasAccessCheck()) hints.push(["r", "recheck"]);
     if (store.active() === "access" && !store.restricted()) hints.push(["j/k", "yaml"]);
     hints.push(["?", "keys"], ["esc", "close"]);
@@ -141,6 +170,9 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     }
     if (store.active() === "debug") {
       list.push(["j / k / ↑ / ↓", "Move between debug rows"], ["Enter / Space", "Toggle or edit focused row"]);
+    }
+    if (activeLock()) {
+      list.push(["o", "Override in console: unlock the values that come from Helm (Save then creates a console override)"]);
     }
     const extraShortcuts = store.extraTab(store.active())?.shortcuts;
     if (extraShortcuts?.length) {

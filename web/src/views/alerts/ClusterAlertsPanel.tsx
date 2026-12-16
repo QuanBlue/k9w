@@ -53,6 +53,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   function activateRow(id: RowId) {
     if (id === "enabled") {
+      if (store.enabledLock.locked()) return store.flash("alerts.enabled comes from Helm: press o or <Override in console> to switch it here", "warn");
       store.setDraftEnabled(!store.enabledVal());
       return;
     }
@@ -198,6 +199,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.preventDefault();
         e.stopPropagation();
         return store.resetRowToDefault(id);
+      case "o":
+        if (id !== "enabled" || !store.enabledLock.locked()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        return store.enabledLock.unlock();
       case "?":
         if (props.embedded) return;
         e.preventDefault();

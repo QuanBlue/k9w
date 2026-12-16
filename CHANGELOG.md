@@ -20,6 +20,9 @@ change flags, chart values or the API.
 - **Telegram privacy hint says why:** the hint in a multi-bot group explains why Telegram sent the message to this bot (it was the last bot to speak there, or the message replies to it) instead of to the bot named.
 - **Clearer proxy errors in the web console:** a 502, 503 or 504 without k9w's JSON error body now reads "k9w server not reachable through the proxy (HTTP 502)" instead of a bare "HTTP 502".
 - **Docs and chart:** the Chat alerts setup page covers Add to Telegram group, Groups this bot sees, and group migrations; the `chatId` comment in `values.yaml` recommends console linking because a Helm `chatId` does not follow a group migration.
+### Changed
+
+- **Explicit `<Override in console>` for Helm defaults:** a value the console may override but that currently comes from Helm (badge `Helm`; outside a cluster `file`, `flag` or `env`) is now read-only until you press `<Override in console>` (key `o`) next to its badge. The fields keep showing the value (text stays selectable); the button unlocks them and shows a warning that, after Save, future `helm upgrade` changes to the named Helm key no longer apply until **Reset to Helm** (outside a cluster **Reset to file** or removing the web value). Discard (`d`), the warning's `<Cancel>` or closing without saving locks them again; a saved override keeps the `override` badge and Reset button and edits as before. Covers **Admin > Clusters > Edit** (**Metrics source**, **Debug**, **General > Right-sizing**, the primary cluster's **Alerts** switch), every **Admin > Server / Security** row from Helm, and **Admin > AI** (the `feature-ai` switch, and the whole configuration while it is `ai.config` without console overrides; saving still stores only the changed fields). Locked `🔒 Helm` values are unchanged. The Alerts switch now shows `default` (not `Helm`) when the deployment leaves alerts off, like Right-sizing.
 
 ## [0.13.0] - 2026-12-16
 

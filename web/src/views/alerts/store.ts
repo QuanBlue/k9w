@@ -2,6 +2,7 @@
 // inside the panel's reactive owner so all drafts, effects, and polling stay coupled cleanly.
 
 import { suppressFocusTip } from "../../components/InfoTip";
+import { createOverrideLock } from "../../components/OverrideLock";
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { errorText, getNamespaces } from "../../api";
 import { withStepUp } from "../../auth/stepup";
@@ -204,6 +205,11 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const savedChannelFor = (d: ChannelDraft): AlertChannelView | undefined => (d.id ? savedById().get(d.id) : undefined);
 
   const enabledVal = () => draftEnabled() ?? view()?.enabled ?? false;
+  /** Alerts on from Helm alerts.enabled (or --alerts): the switch is read-only until <Override in console> (o). */
+  const enabledLock = createOverrideLock(() => {
+    const v = view();
+    return !!v && v.enabledSource === "deployment" && v.deploymentEnabled;
+  });
   const defaultNameWarn = createMemo(() => {
     if (!enabledVal()) return false;
     const v = view();
@@ -352,6 +358,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   function clearDrafts() {
     setDraftEnabled(null);
+    enabledLock.relock();
     setDraftChannels(null);
     clearChannelDraftStates();
     setDraftSettings(null);
@@ -687,7 +694,10 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   }
 
   function discardAll() {
-    if (changeCount() === 0) return flash("no changes to discard", "warn");
+    if (changeCount() === 0) {
+      enabledLock.relock();
+      return flash("no changes to discard", "warn");
+    }
     clearDrafts();
     flash("changes discarded");
   }
@@ -733,7 +743,10 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   function undoRow(id: RowId) {
     const v = view();
     if (!v) return;
-    if (id === "enabled") return setDraftEnabled(null);
+    if (id === "enabled") {
+      enabledLock.relock();
+      return setDraftEnabled(null);
+    }
     if (id.startsWith("channel:")) {
       const key = id.slice(8);
       const saved = savedChannels().find((c) => c.id === key);
@@ -780,7 +793,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   function resetRowToDefault(id: RowId) {
     const v = view();
     if (!v) return;
-    if (id === "enabled") return setDraftEnabled(v.deploymentEnabled);
+    if (id === "enabled") return enabledLock.locked() ? undefined : setDraftEnabled(v.deploymentEnabled);
     if (id.startsWith("rule:")) {
       const k = id.slice(5) as Kind;
       return editSettings((s) => void (s.rules[k] = defaultRule(k, v.forecastMetricsConfigured)));
@@ -829,6 +842,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     view,
     tgChats,
     err,
+    enabledLock,
     setDraftEnabled,
     channels,
     savedChannels,

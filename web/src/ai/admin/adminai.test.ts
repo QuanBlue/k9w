@@ -469,6 +469,27 @@ describe("AdminAI", () => {
     m.act("aiaReset");
     expect(m.flash).toHaveBeenCalledWith("the configuration is the file already", "warn");
 
+    // Back on the file's configuration: read-only until Override in console (o).
+    m.act("top");
+    m.act("down"); // provider 0
+    m.act("down"); // model 0
+    m.act("aiaDelete");
+    expect(m.flash).toHaveBeenLastCalledWith("the AI configuration comes from --ai-config: press o or <Override in console> to edit it here", "warn");
+    expect(all(m.root, (n) => n.props.id === "aia-override")).toHaveLength(1);
+    expect(textOf(m.root)).not.toContain("after Save, future changes to");
+    m.act("aiaOverride");
+    expect(all(m.root, (n) => n.props.id === "aia-override")).toHaveLength(0);
+    expect(textOf(m.root)).toContain("Web override: after Save, future changes to --ai-config will not apply until you Reset to file.");
+    m.act("aiaOverride");
+    expect(m.flash).toHaveBeenLastCalledWith("the AI configuration is unlocked already", "warn");
+    // Discard locks the file's configuration again; o unlocks it for the edits below.
+    m.act("aiaAdd");
+    m.act("aiaDiscard");
+    expect(all(m.root, (n) => n.props.id === "aia-override")).toHaveLength(1);
+    m.act("aiaAdd");
+    expect(m.keep.store!.dirty()).toBe(false);
+    m.act("aiaOverride");
+
     // Delete model row, delete limit row, and delete provider via confirm dialog.
     m.act("top");
     m.act("down"); // provider 0
@@ -1723,5 +1744,44 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(textOf(mWeb.root)).toContain("2 personal keys");
     expect(textOf(mWeb.root)).toContain("This takes effect immediately");
     mWeb.cleanup();
+  });
+});
+
+describe("AdminAI: the feature-ai switch from a flag needs Override in console", () => {
+  it("is disabled with a button, Enter says how, o on its row unlocks with a warning, Discard and Cancel lock it again", async () => {
+    const m = mountAdmin(); // on by --feature-ai: source flag
+    await flush();
+    const sw = () => find(m.root, (n) => n.props.id === "aia-in-enabled")!;
+    const warn = () => find(m.root, (n) => "data-switch-override-warn" in n.props);
+    expect(sw().props.disabled).toBe(true);
+    expect(textOf(find(m.root, (n) => n.props.id === "aia-switch-override")!)).toContain("Override in console");
+    m.act("top");
+    m.act("aiaEdit");
+    expect(m.flash).toHaveBeenLastCalledWith("feature-ai comes from the --feature-ai flag: press o or <Override in console> to edit it here", "warn");
+    expect(m.sst!.changes()).toHaveLength(0);
+
+    m.act("aiaOverride");
+    expect(sw().props.disabled).toBe(false);
+    expect(find(m.root, (n) => n.props.id === "aia-switch-override")).toBeUndefined();
+    expect(textOf(warn()!)).toContain("Web override: after Save, future changes to the --feature-ai flag will not apply until you remove the web value (×).");
+    m.act("aiaOverride");
+    expect(m.flash).toHaveBeenLastCalledWith("feature-ai is unlocked already", "warn");
+    m.act("aiaEdit");
+    expect(m.sst!.changes()).toHaveLength(1);
+    m.act("aiaDiscard");
+    expect(m.sst!.changes()).toHaveLength(0);
+    expect(sw().props.disabled).toBe(true);
+
+    // The button unlocks; <Cancel> in the warning locks again.
+    find(m.root, (n) => n.props.id === "aia-switch-override")!.props.onClick({ stopPropagation: vi.fn() });
+    expect(sw().props.disabled).toBe(false);
+    find(warn()!, (n) => n.tag === "button")!.props.onClick({ stopPropagation: vi.fn() });
+    expect(sw().props.disabled).toBe(true);
+
+    // o on another row: the configuration is a console one here (not from the file): nothing to override.
+    m.act("down");
+    m.act("aiaOverride");
+    expect(m.flash).toHaveBeenLastCalledWith(expect.stringContaining("nothing to override"), "warn");
+    m.cleanup();
   });
 });

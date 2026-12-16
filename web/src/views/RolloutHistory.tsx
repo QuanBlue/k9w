@@ -12,11 +12,12 @@ import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
 import { visible } from "../text/visible";
-import { getRollout, imageChanges, imagesText, ROLLOUT_COLS, rolloutRows, undoRollout, type Revision } from "../workload";
+import { getRollout, imageChanges, ROLLOUT_COLS, rolloutRows, undoRollout, type Revision } from "../workload";
 import { disabledReason, hiddenActions, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 import { isPageHidden, onVisibilityChange } from "../viewLoad";
+import "./changes.css";
 
 const REFRESH_MS = 5000;
 
@@ -32,6 +33,7 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
   const path = () => objectPath(props.res, ns(), name());
   const what = () => `${props.res.kind} ${ns()}/${name()}`;
   let reload: (() => void) | undefined;
+  let detailEl: HTMLPreElement | undefined;
 
   createEffect(
     on(
@@ -131,6 +133,58 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
     reload?.();
   }
 
+  function focusDetail() {
+    if (!selected()) return;
+    detailEl?.focus?.({ preventScroll: true });
+  }
+
+  function onDetailKeyDown(e: KeyboardEvent) {
+    const el = e.currentTarget as HTMLPreElement;
+    const step = 36;
+    const page = Math.max(step, el.clientHeight * 0.85);
+    switch (e.key) {
+      case "j":
+      case "ArrowDown":
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop += step;
+        return;
+      case "k":
+      case "ArrowUp":
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop -= step;
+        return;
+      case "PageDown":
+      case " ":
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop += page;
+        return;
+      case "PageUp":
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop -= page;
+        return;
+      case "Home":
+      case "g":
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop = 0;
+        return;
+      case "End":
+      case "G":
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollTop = el.scrollHeight;
+        return;
+      case "Escape":
+        e.preventDefault();
+        e.stopPropagation();
+        focusGrid();
+    }
+  }
+
   function act(b: Binding) {
     if (b.action === "retry") return reload?.();
     if (b.action === "sortName") {
@@ -140,11 +194,8 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
     }
     if (tableKeys(env, m, b)) return;
     switch (b.action) {
-      case "select": {
-        const r = selected();
-        if (r) env.flash(`revision ${r.revision} (${r.name}): ${imagesText(r)}${r.changeCause ? ` — ${r.changeCause}` : ""}`);
-        return;
-      }
+      case "select":
+        return focusDetail();
       case "undo":
         return undoKey();
     }
@@ -174,6 +225,36 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
         problem={problem()}
         onRetry={() => reload?.()}
         retryKey={canRetryKey()}
+        onActivate={focusDetail}
+        foot={
+          <Show when={selected()}>
+            {(r) => (
+              <div class="chg-detail">
+                <div class="chg-title">
+                  revision {r().revision} ({visible(r().name)}){r().current ? " · current" : ""}
+                </div>
+                <pre
+                  ref={(el) => (detailEl = el)}
+                  class="chg-diff"
+                  tabindex="0"
+                  aria-label={`Details of revision ${r().revision}`}
+                  onKeyDown={onDetailKeyDown}
+                >
+                  <For each={r().images}>
+                    {(img) => (
+                      <div>
+                        {visible(img.name)}: {visible(img.image)}
+                      </div>
+                    )}
+                  </For>
+                  <Show when={r().changeCause}>
+                    <div>change-cause: {visible(r().changeCause!)}</div>
+                  </Show>
+                </pre>
+              </div>
+            )}
+          </Show>
+        }
       />
       <Show when={dlg()} keyed>
         {(d) => (

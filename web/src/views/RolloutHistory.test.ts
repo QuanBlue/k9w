@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import type { Route } from "../router";
-import { createComponent, createNode, render, textOf } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import type { Revision } from "../workload";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import RolloutHistory from "./RolloutHistory";
@@ -39,7 +39,7 @@ vi.mock("./TableView", () => ({
   tableKeys: (...args: unknown[]) => h.tableKeys(...args),
   TableFrame: (props: any) => {
     h.frameProps = props;
-    return createNode("table-frame", `${props.title} ${props.scope} ${props.label} ${props.error ?? ""}`);
+    return [createNode("table-frame", `${props.title} ${props.scope} ${props.label} ${props.error ?? ""}`), props.foot];
   },
 }));
 
@@ -120,9 +120,34 @@ describe("RolloutHistory", () => {
     t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
     expect(t.flash).toHaveBeenCalledTimes(2);
 
-    // select on revision 2 (no changeCause)
+    // Persistent foot panel shows selected revision's full images, and both Enter and onActivate focus it
+    expect(textOf(t.root)).toContain("revision 2 (web-rev2)");
+    expect(textOf(t.root)).toContain("app: nginx:1.24");
+    expect(typeof h.frameProps.onActivate).toBe("function");
     t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
-    expect(t.flash).toHaveBeenLastCalledWith("revision 2 (web-rev2): nginx:1.24");
+    h.frameProps.onActivate();
+    // Detail pane supports j/k scrolling and Escape back to grid
+    const detailPre = findAll(t.root, "pre")[0] as any;
+    expect(detailPre).toBeDefined();
+    detailPre.scrollTop = 0;
+    detailPre.clientHeight = 100;
+    detailPre.scrollHeight = 500;
+    const mkEv = (key: string) => ({ key, currentTarget: detailPre, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    detailPre.props.onKeyDown(mkEv("j"));
+    expect(detailPre.scrollTop).toBe(36);
+    detailPre.props.onKeyDown(mkEv("k"));
+    expect(detailPre.scrollTop).toBe(0);
+    detailPre.props.onKeyDown(mkEv("PageDown"));
+    expect(detailPre.scrollTop).toBeGreaterThan(0);
+    detailPre.props.onKeyDown(mkEv("Home"));
+    expect(detailPre.scrollTop).toBe(0);
+    detailPre.props.onKeyDown(mkEv("End"));
+    expect(detailPre.scrollTop).toBe(500);
+    detailPre.props.onKeyDown(mkEv("PageUp"));
+    expect(detailPre.scrollTop).toBeLessThan(500);
+    h.focusGrid.mockClear();
+    detailPre.props.onKeyDown(mkEv("Escape"));
+    expect(h.focusGrid).toHaveBeenCalledTimes(1);
 
     // undo opens ConfirmDialog with from & to
     t.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
@@ -150,10 +175,11 @@ describe("RolloutHistory", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("forbidden"), "err");
 
-    // Select revision 3 (current, with changeCause)
+    // Select revision 3 (current, with changeCause) updates persistent foot panel
     h.frameProps.m.selectKeyWhere((row: any) => row.name === "3");
-    t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
-    expect(t.flash).toHaveBeenLastCalledWith("revision 3 (web-rev3): nginx:1.25 — bump nginx");
+    expect(textOf(t.root)).toContain("revision 3 (web-rev3) · current");
+    expect(textOf(t.root)).toContain("app: nginx:1.25");
+    expect(textOf(t.root)).toContain("change-cause: bump nginx");
 
     // undo on current revision warns
     t.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);

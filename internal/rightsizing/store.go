@@ -22,7 +22,11 @@ import (
 
 const (
 	dataKey = "rightsizing"
+	// DataKey is the key of the right-sizing document in its store.
+	DataKey = dataKey
 	version = 1
+	// Schema is the stored right-sizing format version this build reads and writes.
+	Schema = version
 	// MaxStored bounds the compressed document in a Secret, well below the
 	// 1 MiB an object may have.
 	MaxStored = 900 << 10
@@ -83,6 +87,33 @@ func decode(raw []byte) (data, error) {
 		out[k] = list
 	}
 	return out, nil
+}
+
+// Check validates a stored right-sizing map (k9w-rightsizing / rightsizing.json).
+func Check(rawMap map[string][]byte) error {
+	raw := rawMap[dataKey]
+	if len(raw) == 0 {
+		return nil
+	}
+	if _, err := decode(raw); err != nil {
+		if errors.Is(err, errNewer) {
+			return store.ErrNewerSchema
+		}
+		return err
+	}
+	return nil
+}
+
+// ForSecret compresses and bounds raw for storage in a Kubernetes Secret.
+func ForSecret(raw []byte) ([]byte, error) {
+	d, err := decode(raw)
+	if err != nil {
+		if errors.Is(err, errNewer) {
+			return nil, store.ErrNewerSchema
+		}
+		return nil, err
+	}
+	return encode(d, MaxStored)
 }
 
 // kib rounds up, so a stored peak is never below the observed one.

@@ -39,12 +39,14 @@ type StoredSummary struct {
 func CheckStored(data map[string][]byte, key []byte) (StoredSummary, error) {
 	var sum StoredSummary
 	if raw, ok := data[entryConfig]; ok {
-		d, err := DecodeDoc(raw)
+		ov, err := DecodeOverride(raw)
 		if err != nil {
 			return sum, fmt.Errorf("the assistant configuration is unreadable: %w", err)
 		}
-		for _, p := range d.Providers {
-			sum.Providers = append(sum.Providers, p.ID+" ("+p.Type+")")
+		if ov.Providers != nil {
+			for _, p := range *ov.Providers {
+				sum.Providers = append(sum.Providers, p.ID+" ("+p.Type+")")
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(data)) {

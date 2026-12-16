@@ -233,8 +233,8 @@ func summarize(p map[string]map[string][]byte) Summary {
 		}
 	}
 	if raw, ok := p[PartAI]["config"]; ok {
-		if d, err := ai.DecodeDoc(raw); err == nil {
-			for _, pr := range d.Providers {
+		if ov, err := ai.DecodeOverride(raw); err == nil && ov.Providers != nil {
+			for _, pr := range *ov.Providers {
 				s.AIProviders = append(s.AIProviders, pr.ID+" ("+pr.Type+")")
 			}
 		}

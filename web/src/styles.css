@@ -414,6 +414,11 @@ body.splitting .admin-main {
 .session-warn .btn-extend:hover:not(:disabled) {
   background: color-mix(in srgb, var(--pending) 34%, var(--bg));
 }
+.session-warn-err {
+  flex: 1 0 100%;
+  color: var(--error);
+  font-size: var(--font-sm);
+}
 .secret-row {
   display: flex;
   align-items: center;
@@ -3047,6 +3052,12 @@ p.confirm-warn:not(:empty)::before,
 .pw-eye:hover,
 .pw-eye[aria-pressed="true"] {
   color: var(--title);
+}
+.auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 .auth-form .link {
   align-self: center;

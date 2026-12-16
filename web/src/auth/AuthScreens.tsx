@@ -211,12 +211,12 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
     if (busy() || rl.wait() > 0) return;
     const u = user.value.trim();
     let p = pass.value;
-    pass.value = "";
     if (!u || !p) {
       setErr("enter a username and a password");
       (u ? pass : user).focus();
       return;
     }
+    pass.value = "";
     setBusy(true);
     setErr(null);
     try {
@@ -780,17 +780,35 @@ export function ErrorScreen(props: { message: string; onRetry: () => void }): JS
 }
 
 /** /api/me said 403 forbidden: the account exists but may not use k9w. No auto-retry. */
-export function DeniedScreen(props: { message: string; onRetry: () => void }): JSX.Element {
+export function DeniedScreen(props: { message: string; onRetry: () => void; onSignOut?: () => void }): JSX.Element {
   let btn!: HTMLButtonElement;
+  const [signingOut, setSigningOut] = createSignal(false);
   onMount(() => btn.focus());
+  async function signOut() {
+    if (signingOut()) return;
+    setSigningOut(true);
+    try {
+      await logout();
+    } catch {
+      // The session may already be gone; signing out still returns to the sign-in screen.
+    }
+    props.onSignOut?.();
+  }
   return (
     <AuthBox title="Access denied">
       <p class="auth-err" role="alert">
         {props.message}
       </p>
-      <button ref={btn} type="button" class="btn" onClick={() => props.onRetry()}>
-        &lt;Retry&gt;
-      </button>
+      <div class="auth-actions">
+        <button ref={btn} type="button" class="btn" disabled={signingOut()} onClick={() => props.onRetry()}>
+          &lt;Retry&gt;
+        </button>
+        <Show when={props.onSignOut}>
+          <button type="button" class="btn btn-dim" disabled={signingOut()} onClick={() => void signOut()}>
+            {signingOut() ? "<Signing out…>" : "<Sign out>"}
+          </button>
+        </Show>
+      </div>
     </AuthBox>
   );
 }

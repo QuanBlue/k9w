@@ -153,6 +153,13 @@ describe("LoginScreen", () => {
     await form.props.onSubmit({ preventDefault: vi.fn() });
     expect(textOf(root)).toContain("enter a username and a password");
 
+    // Missing username keeps typed password intact
+    (user as any).value = "";
+    (pass as any).value = "keep-me";
+    await form.props.onSubmit({ preventDefault: vi.fn() });
+    expect(textOf(root)).toContain("enter a username and a password");
+    expect((pass as any).value).toBe("keep-me");
+
     // Username present, password missing
     (user as any).value = "alice";
     (pass as any).value = "";
@@ -786,7 +793,7 @@ describe("RecoveryScreen, ErrorScreen, DeniedScreen", () => {
     dispose();
   });
 
-  it("ErrorScreen retries on click and after 5s; DeniedScreen retries on click only", () => {
+  it("ErrorScreen retries on click and after 5s; DeniedScreen retries on click only and can sign out", async () => {
     const onRetry = vi.fn();
     const root1 = createNode("root");
     const d1 = render(() => createComponent(ErrorScreen as any, { message: "offline", onRetry }) as any, root1);
@@ -797,14 +804,23 @@ describe("RecoveryScreen, ErrorScreen, DeniedScreen", () => {
     expect(onRetry).toHaveBeenCalledTimes(2);
     d1();
 
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
     const onRetry2 = vi.fn();
+    const onSignOut = vi.fn();
     const root2 = createNode("root");
-    const d2 = render(() => createComponent(DeniedScreen as any, { message: "forbidden", onRetry: onRetry2 }) as any, root2);
+    const d2 = render(() => createComponent(DeniedScreen as any, { message: "forbidden", onRetry: onRetry2, onSignOut }) as any, root2);
     expect(textOf(root2)).toContain("forbidden");
     vi.advanceTimersByTime(10_000);
     expect(onRetry2).not.toHaveBeenCalled();
     findAll(root2, "button")[0]!.props.onClick();
     expect(onRetry2).toHaveBeenCalledTimes(1);
+    const signOutBtn = findAll(root2, "button").find((b) => textOf(b).includes("Sign out"))!;
+    expect(signOutBtn).toBeDefined();
+    signOutBtn.props.onClick();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({ method: "POST" }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
     d2();
   });
 });

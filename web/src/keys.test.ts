@@ -108,6 +108,8 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("n"), VIEWS.text)).toBe("searchNext");
     expect(actionFor(ev("N"), VIEWS.text)).toBe("searchPrev");
     expect(actionFor(ev("w"), VIEWS.text)).toBe("wrap");
+    expect(actionFor(ev("c"), VIEWS.text)).toBe("copy");
+    expect(actionFor(ev("s", div, { ctrlKey: true }), VIEWS.text)).toBe("save");
     for (const v of [VIEWS.text, VIEWS.logs]) {
       expect(actionFor(ev("h"), v)).toBe("left");
       expect(actionFor(ev("ArrowLeft"), v)).toBe("left");

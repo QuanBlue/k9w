@@ -7,6 +7,8 @@ import { ALL_CONTAINERS, type Route } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { formatLogTimestamp, noteServerTimezone, setUtcOverrideMode } from "../timezone";
+import { notifyPrefsApplied } from "../prefsBus";
+import { WRAP_KEY } from "../text/wrap";
 import { LOG_CAP, LogsView } from "./LogsView";
 
 const h = vi.hoisted(() => ({
@@ -568,5 +570,42 @@ describe("LogsView: the last paths", () => {
     expect(textOf(t.root)).toContain("new-19");
     expect(findAll(t.root, "button").find((b) => textOf(b).startsWith("Paused:"))).toBeUndefined();
     t.dispose();
+  });
+
+  it("omits range hints and Autoscroll on previous logs, allows Esc while resolving, and honours saved Wrap pref", () => {
+    // Saved wrap preference is honoured on open and persisted on toggle
+    const store = new Map<string, string>([[WRAP_KEY, "1"]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+
+    const tPrev = setup({ ns: "default", resource: "pods", name: "app-0", view: "logs", container: "main", previous: true });
+    expect(tPrev.view().numHints).toEqual([]);
+    expect(tPrev.view().hidden).toContain("autoscroll");
+    expect(findAll(tPrev.root, "button").some((b) => textOf(b).startsWith("Autoscroll:"))).toBe(false);
+    expect(tPrev.el.props.classList.wrap).toBe(true);
+    // Toggling wrap persists to localStorage and notifies
+    tPrev.view().act({ action: "wrap" } as Binding, {} as KeyboardEvent);
+    expect(tPrev.el.props.classList.wrap).toBe(false);
+    expect(store.has(WRAP_KEY)).toBe(false);
+    // Synced account preference updates wrap live
+    store.set(WRAP_KEY, "1");
+    notifyPrefsApplied();
+    expect(tPrev.el.props.classList.wrap).toBe(true);
+    // Autoscroll action is a no-op on previous logs
+    tPrev.flash.mockClear();
+    tPrev.view().act({ action: "autoscroll" } as Binding, {} as KeyboardEvent);
+    expect(tPrev.flash).not.toHaveBeenCalled();
+    tPrev.dispose();
+
+    // Resolving phase allows Esc to go back immediately
+    h.getObjectJson.mockImplementationOnce(() => new Promise(() => {}));
+    const tRes = setup({ ns: "default", resource: "pods", name: "slow-pod", view: "logs" });
+    expect(tRes.view().ctxs).toContain("ended");
+    tRes.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    expect(tRes.back).toHaveBeenCalledTimes(1);
+    tRes.dispose();
   });
 });

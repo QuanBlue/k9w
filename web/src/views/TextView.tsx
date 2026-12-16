@@ -5,9 +5,10 @@
 
 import { trackViewLoading, useSlowWait } from "../viewLoad";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { ApiError, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
+import { ApiError, errorText, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
 import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
+import { count } from "../count";
 import { EdgeCues } from "../components/EdgeCues";
 import { hideWhenIdle, REVEAL_SECONDS } from "../text/autohide";
 import { Banner, Frame } from "../components/Frame";
@@ -317,6 +318,32 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
         return measure();
       case "wrap":
         return setWrap(!wrap());
+      case "copy": {
+        if (sensitive) return env.flash("copy is disabled on revealed values", "warn");
+        const ls = lines();
+        if (ls.length === 0) return;
+        navigator.clipboard.writeText(ls.join("\n")).then(
+          () => env.flash(`copied ${count(ls.length, "line")} to the clipboard`),
+          (x) => env.flash(`copy failed: ${errorText(x)}`, "err"),
+        );
+        return;
+      }
+      case "save": {
+        if (sensitive) return env.flash("save is disabled on revealed values", "warn");
+        const ls = lines();
+        if (ls.length === 0) return;
+        const base = scope().replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "object";
+        const ext = props.kind === "yaml" || props.kind === "manifest" ? "yaml" : "txt";
+        const name = `${base}-${props.kind}.${ext}`;
+        const url = URL.createObjectURL(new Blob([ls.join("\n") + "\n"], { type: "text/plain" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        env.flash(`saved ${count(ls.length, "line")} as ${name}`);
+        return;
+      }
       case "searchNext":
         return jump(1);
       case "searchPrev":
@@ -378,15 +405,16 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
     else base = secret ? ["global", "nav", "text", "edit", "secret"] : ["global", "nav", "text", "edit"];
     return withRetryCtx(base, canRetry());
   };
-  createEffect(() =>
+  createEffect(() => {
+    const baseHidden = helm ? helmHidden(env.me.features) : hiddenActions(props.res, env.me.features);
     env.setView({
       ctxs: ctxs(),
       helpTitle: title(),
       act,
       filter: { value: query, set: setSearch, label: "Search" },
-      hidden: helm ? helmHidden(env.me.features) : hiddenActions(props.res, env.me.features),
-    }),
-  );
+      hidden: sensitive ? [...baseHidden, "copy", "save"] : baseHidden,
+    });
+  });
 
   const countText = () => {
     if (!query()) return undefined;
@@ -410,6 +438,14 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
           <Show when={!decode && !helm && !hiddenActions(props.res, env.me.features).includes("edit") && !isViewer(env.me.access, ns())}>
             <Key k="e">
               <kbd>&lt;e&gt;</kbd> Edit
+            </Key>
+          </Show>
+          <Show when={!sensitive && lines().length > 0}>
+            <Key k="c">
+              <kbd>&lt;c&gt;</kbd> Copy
+            </Key>
+            <Key k="s" ctrl>
+              <kbd>&lt;ctrl-s&gt;</kbd> Save
             </Key>
           </Show>
           <Key k="w">
@@ -513,14 +549,14 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
 }
 
 /** An indicator entry that presses its key when clicked, through the same keydown path as the keyboard. */
-function Key(props: { k: string; children: JSX.Element }): JSX.Element {
+function Key(props: { k: string; ctrl?: boolean; children: JSX.Element }): JSX.Element {
   return (
     <button
       type="button"
       class="ind-key"
       tabindex="-1"
       onMouseDown={(e) => e.preventDefault()}
-      onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: props.k, bubbles: true, cancelable: true }))}
+      onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: props.k, ctrlKey: !!props.ctrl, bubbles: true, cancelable: true }))}
     >
       {props.children}
     </button>

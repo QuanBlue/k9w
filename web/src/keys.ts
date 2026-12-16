@@ -608,6 +608,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["N"], action: "searchPrev", help: "Previous match", ctx: "text", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "text", group: "general", hint: true },
   { keys: ["w"], action: "wrap", help: "Toggle Wrap", ctx: "text", group: "general", hint: true },
+  { keys: ["c"], action: "copy", help: "Copy", ctx: "text", group: "resource", hint: true },
+  { keys: ["C-s"], action: "save", help: "Save", ctx: "text", group: "resource", hint: true },
   { keys: ["h", "ArrowLeft"], action: "left", help: "Scroll left", ctx: "text", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "right", help: "Scroll right", ctx: "text", group: "navigation" },
   // logs (the k9s log view keys; the range presets 0-6 have their own header column)

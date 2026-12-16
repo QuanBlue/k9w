@@ -473,4 +473,64 @@ describe("TextView: the last paths", () => {
     h.wrapPref = false;
     t.dispose();
   });
+
+  it("supports Copy and Save on non-sensitive views and disables them on revealed Secret/Values views", async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("blocked"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const createObjectURL = vi.fn(() => "blob:yaml");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+    const click = vi.fn();
+    const anchor = { href: "", download: "", click };
+    vi.stubGlobal("document", {
+      createElement: () => anchor,
+      dispatchEvent: vi.fn(),
+    });
+
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web-0\n" });
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "yaml" }, podRes, "yaml");
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Indicator bar renders Copy and Save buttons
+    const btns = findAll(t.root, "button").map((b) => textOf(b));
+    expect(btns.some((s) => s.includes("Copy"))).toBe(true);
+    expect(btns.some((s) => s.includes("Save"))).toBe(true);
+    expect(t.view().hidden).not.toContain("copy");
+    expect(t.view().hidden).not.toContain("save");
+
+    // Copy full text (regardless of virtualization)
+    act(t, "copy");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(writeText).toHaveBeenCalledWith("apiVersion: v1\nkind: Pod\nmetadata:\n  name: web-0");
+    expect(t.flash).toHaveBeenLastCalledWith("copied 4 lines to the clipboard");
+
+    // Copy failure flashes error
+    act(t, "copy");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("copy failed: blocked", "err");
+
+    // Save downloads .yaml
+    act(t, "save");
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(anchor.download).toBe("default-web-0-yaml.yaml");
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(t.flash).toHaveBeenLastCalledWith("saved 4 lines as default-web-0-yaml.yaml");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:yaml");
+    t.dispose();
+
+    // Sensitive decode view hides and blocks Copy and Save
+    armReveal(objectPath(secretRes, "default", "my-sec"));
+    h.revealSecretJson.mockResolvedValueOnce({ object: { data: { k: btoa("secret") } } });
+    const tSec = setup({ ns: "default", resource: "secrets", name: "my-sec", view: "decode" }, secretRes, "decode");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tSec.view().hidden).toContain("copy");
+    expect(tSec.view().hidden).toContain("save");
+    expect(findAll(tSec.root, "button").some((b) => textOf(b).includes("Copy"))).toBe(false);
+    act(tSec, "copy");
+    expect(tSec.flash).toHaveBeenLastCalledWith("copy is disabled on revealed values", "warn");
+    act(tSec, "save");
+    expect(tSec.flash).toHaveBeenLastCalledWith("save is disabled on revealed values", "warn");
+    tSec.dispose();
+  });
 });

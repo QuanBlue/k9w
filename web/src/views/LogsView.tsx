@@ -21,6 +21,8 @@ import { ALL_CONTAINERS, formatRoute, type Route } from "../router";
 import { ROW_H } from "../table/model";
 import { cuesFor, sameCues } from "../text/edges";
 import { visible } from "../text/visible";
+import { readWrap, writeWrap } from "../text/wrap";
+import { onPrefsApplied } from "../prefsBus";
 import type { LogsMsg } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { formatLogTimestamp, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
@@ -60,7 +62,13 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   const [autoscroll, setAutoscroll] = createSignal(true);
   const [pending, setPending] = createSignal(0);
   const [showTs, setShowTs] = createSignal(false);
-  const [wrap, setWrap] = createSignal(false);
+  const [wrap, setWrap] = createSignal(readWrap());
+  onCleanup(
+    onPrefsApplied(() => {
+      setWrap(readWrap());
+      schedule();
+    }),
+  );
   const [preset, setPreset] = createSignal(0);
   const [colLock, setColLock] = createSignal(false);
   const [full, setFull] = createSignal(false);
@@ -88,7 +96,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   let raf = 0;
   let progTop = -1;
   let lastRev = -1;
-  let lastWrap = false;
+  let lastWrap = wrap();
   let lastShowTs = false;
 
   function setFollow(on: boolean) {
@@ -433,15 +441,20 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         setFollow(true);
         return schedule();
       case "autoscroll":
+        if (previous()) return;
         setFollow(!autoscroll());
         env.flash(`Autoscroll ${autoscroll() ? "on" : "off"}`);
         return schedule();
       case "timestamps":
         setShowTs(!showTs());
         return schedule();
-      case "wrap":
-        setWrap(!wrap());
+      case "wrap": {
+        const next = !wrap();
+        setWrap(next);
+        writeWrap(next);
+        env.flash(`Wrap ${next ? "on" : "off"}`);
         return schedule();
+      }
       case "prefix":
         setPrefix(!prefix());
         buf.setMatchTags(prefix());
@@ -505,14 +518,14 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   }
 
   // The status line doubles as buttons: a click does what the key does.
-  const TOGGLES = [
-    { label: "Autoscroll", key: "s", action: "autoscroll", on: autoscroll },
+  const toggles = createMemo(() => [
+    ...(!previous() ? ([{ label: "Autoscroll", key: "s", action: "autoscroll", on: autoscroll }] as const) : []),
     { label: "ColumnLock", key: "L", action: "columnLock", on: colLock },
     { label: "FullScreen", key: "f", action: "fullScreen", on: full },
     { label: "Timestamps", key: "t", action: "timestamps", on: showTs },
     { label: "Wrap", key: "w", action: "wrap", on: wrap },
     ...(props.source ? ([{ label: "Prefix", key: "p", action: "prefix", on: prefix }] as const) : []),
-  ] as const;
+  ]);
 
   function setFullScreen(on: boolean) {
     setFull(on);
@@ -537,8 +550,18 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
     return buf.length > 0;
   };
   createEffect(() => {
-    if (phase() === "pick" || phase() === "resolving") {
+    if (phase() === "pick") {
       env.setView({ ctxs: ["global"], helpTitle: "Logs", act: () => {} });
+      return;
+    }
+    if (phase() === "resolving") {
+      env.setView({
+        ctxs: ["global", "ended"],
+        helpTitle: "Logs",
+        act(b) {
+          if (b.action === "escape") env.back();
+        },
+      });
       return;
     }
     const base: KeyCtx[] = ["global", "nav", "logs", ...(source ? (["mlogs"] as const) : [])];
@@ -546,7 +569,8 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       ctxs: withRetryCtx(base, !!activeProblem()),
       helpTitle: "Logs",
       act,
-      numHints: RANGE_HINTS,
+      numHints: previous() ? [] : RANGE_HINTS,
+      hidden: previous() ? ["autoscroll", "tail"] : undefined,
       filter: { value: filter, set: setLogFilter, label: "Filter" },
     });
   });
@@ -570,7 +594,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       }}
     >
       <div class="log-indicator" role="status" aria-live="off">
-        <For each={TOGGLES}>
+        <For each={toggles()}>
           {(t) => (
             <button
               type="button"

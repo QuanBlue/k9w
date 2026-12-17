@@ -428,6 +428,10 @@ export function ShellView(props: { route: Route }): JSX.Element {
               Run <code>chroot /host</code> to use the node's own tools (systemctl, journalctl, crictl).
             </span>{" "}
             <span class="shell-tip-line">
+              If the node's shell setup prints errors at each prompt (such as <code>grep: tty: No such file or directory</code>), use{" "}
+              <code>chroot /host bash --norc</code>: it skips the node's bashrc.
+            </span>{" "}
+            <span class="shell-tip-line">
               On a control-plane node, kubectl needs the admin kubeconfig: <code>kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes</code>.
             </span>{" "}
             <span class="shell-tip-line">

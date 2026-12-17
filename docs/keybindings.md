@@ -348,7 +348,7 @@ Needs `--feature-exec` (`feature-exec`), global `--feature-debug` (`feature-debu
 - **Target container** (ephemeral): defaults to the first running container (or the selected container from Containers), or `(none)`.
 - **Command**: defaults to `sh` (split into arguments, supporting single and double quotes).
 - **Copy options**: share processes (on), strip labels (on), strip probes (on), set image per container, replace the command of one container (default `sleep infinity`), and choose whether to attach to the debug container or that container.
-- **Node debug**: the shell runs in the debug image with the node's `/` mounted at `/host`. Run `chroot /host` to use the node's own tools (`systemctl`, `journalctl`, `crictl`); on a control-plane node `kubectl` needs `--kubeconfig /etc/kubernetes/admin.conf`.
+- **Node debug**: the shell runs in the debug image with the node's `/` mounted at `/host`. Run `chroot /host` to use the node's own tools (`systemctl`, `journalctl`, `crictl`); on a control-plane node `kubectl` needs `--kubeconfig /etc/kubernetes/admin.conf`. `chroot /host bash --norc` skips the node's bashrc when its prompt script prints errors.
 
 | Key | In the debug dialog / session |
 |---|---|

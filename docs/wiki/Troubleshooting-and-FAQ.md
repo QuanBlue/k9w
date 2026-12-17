@@ -88,6 +88,7 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 | Characters look garbled or duplicated when typing in a shell | An input method that composes characters sends composed keystrokes as backspace plus replacement. Switch off composing input methods while using the browser terminal |
 | Node debug cannot find `systemctl`, `journalctl`, or `crictl` | The debug shell runs inside the debug container image, with the node's filesystem at `/host`. Run `chroot /host` to use the node's own tools (`exit` leaves the chroot) |
 | `kubectl` inside a control-plane node debug session refuses to connect | Pass the admin kubeconfig: `kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes` |
+| `grep: a: No such file or directory` and `grep: tty: No such file or directory` at each prompt after `chroot /host` | A prompt script in the node's bashrc runs `tty`, which prints `not a tty` inside the chroot (the debug terminal is not in the node's `/dev/pts`). Harmless; use `chroot /host bash --norc` to skip the node's bashrc, or guard the script on the node with `tty -s &&` |
 
 ## AI assistant
 

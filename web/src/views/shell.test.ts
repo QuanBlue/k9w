@@ -618,7 +618,7 @@ describe("ShellView full coverage", () => {
     const tip = findAll(tNode.root, "div").find((d) => d.props["data-shell-tip"] === "node")!;
     expect(tip).toBeDefined();
     expect(textOf(tip).replace(/\s+/g, " ").trim()).toBe(
-      "This shell runs in the debug image, not on the node: the node's filesystem is at /host. Run chroot /host to use the node's own tools (systemctl, journalctl, crictl). On a control-plane node, kubectl needs the admin kubeconfig: kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes. exit leaves the chroot.",
+      "This shell runs in the debug image, not on the node: the node's filesystem is at /host. Run chroot /host to use the node's own tools (systemctl, journalctl, crictl). If the node's shell setup prints errors at each prompt (such as grep: tty: No such file or directory), use chroot /host bash --norc: it skips the node's bashrc. On a control-plane node, kubectl needs the admin kubeconfig: kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes. exit leaves the chroot.",
     );
     tNode.dispose();
 

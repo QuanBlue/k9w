@@ -195,6 +195,14 @@ second line`, lastErrorAt: "2026-01-01T00:00:00Z" };
     expect(errorDetail(back, Date.parse("2026-01-01T00:05:00Z")).startsWith("prod: reachable again; the last error was (5m ago): dial tcp: ")).toBe(true);
     expect(errorRecovered({ ...back, status: "unreachable" as const })).toBe(false);
     expect(errorRecovered({ ...back, checkedAt: "2025-12-31T23:59:00Z" })).toBe(false);
+    // Answering again and the error 10 minutes old: no longer shown.
+    const tenMin = Date.parse("2026-01-01T00:10:00Z");
+    expect(errorDetail(back, tenMin)).toBe("");
+    expect(errorText(back, 48, tenMin)).toBe("-");
+    // Still failing: shown however old.
+    const down = { ...long, status: "unreachable" as const, checkedAt: "2026-01-01T00:04:00Z" };
+    expect(errorDetail(down, tenMin).startsWith("prod: dial tcp: ")).toBe(true);
+    expect(errorText(down, 48, tenMin)).not.toBe("-");
   });
 });
 

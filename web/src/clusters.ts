@@ -62,9 +62,9 @@ export const pctText = (p: number | undefined): string => (p === undefined ? "-"
 export const latencyText = (c: AdminCluster): string => (c.checkedAt === undefined ? "-" : `${c.latencyMs ?? 0}ms`);
 
 /** LAST ERROR cell: the first line, cut to a short text; the full text is in the detail line. */
-export function errorText(c: AdminCluster, max = 48): string {
+export function errorText(c: AdminCluster, max = 48, now = Date.now()): string {
   const e = (c.lastError ?? "").split("\n")[0]!.trim();
-  if (e === "") return "-";
+  if (e === "" || errorStale(c, now)) return "-";
   return e.length > max ? `${e.slice(0, max - 1)}…` : e;
 }
 
@@ -74,10 +74,18 @@ export function errorRecovered(c: AdminCluster | undefined): boolean {
   return Date.parse(c.checkedAt) > Date.parse(c.lastErrorAt);
 }
 
+/** How long a past error stays shown once the cluster answers again. */
+export const STALE_ERROR_MS = 10 * 60_000;
+
+/** True when the cluster answers again and its last error is older than STALE_ERROR_MS: no longer shown. */
+export function errorStale(c: AdminCluster | undefined, now = Date.now()): boolean {
+  return errorRecovered(c) && now - Date.parse(c!.lastErrorAt!) >= STALE_ERROR_MS;
+}
+
 /** The detail line of a hovered or selected row: the full last error with its age, said to be
- * past when the cluster has answered since. */
+ * past when the cluster has answered since; hidden once that error is stale. */
 export function errorDetail(c: AdminCluster | undefined, now = Date.now()): string {
-  if (!c || !c.lastError) return "";
+  if (!c || !c.lastError || errorStale(c, now)) return "";
   const at = c.lastErrorAt ? ` (${ago(c.lastErrorAt, now)} ago)` : "";
   if (errorRecovered(c)) return `${c.id}: reachable again; the last error was${at}: ${c.lastError}`;
   return `${c.id}: ${c.lastError}${at}`;

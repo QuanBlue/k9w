@@ -15,6 +15,7 @@ change flags, chart values or the API.
 - **Telegram: edited `/secret`:** editing a `/secret` command in the private chat (to fix a typo) runs it again.
 - **Telegram chat ID is tested before Save:** a typed chat ID gets a **Test** button that asks Telegram whether the bot is in that chat and shows the checklist for it, and Save refuses a chat ID the bot is not in (left, removed or not found) instead of saving it as linked.
 - **AI tool calls per turn:** the default rises from 25 to 40, so a chat question about several workloads is investigated to the end.
+- **Clusters: past errors fade out:** once a cluster answers again, its last error (LAST ERROR column and the detail line) is hidden 10 minutes after it happened; a cluster still failing keeps showing it.
 
 ### Fixed
 

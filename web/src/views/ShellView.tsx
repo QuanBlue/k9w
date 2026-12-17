@@ -29,7 +29,6 @@ export function ShellView(props: { route: Route }): JSX.Element {
   let frameEl: HTMLElement | undefined;
   const [phase, setPhase] = createSignal<Phase>("resolving");
   const [endText, setEndText] = createSignal("");
-  const [endLevel, setEndLevel] = createSignal<"info" | "warn" | "err">("err");
   const [cleanupText, setCleanupText] = createSignal("");
   const [disabledText, setDisabledText] = createSignal("Shell is disabled on this server (features.exec is false). No request was sent. Esc to go back.");
   const [debugSpec, setDebugSpec] = createSignal<DebugLaunch | null>(null);
@@ -66,7 +65,6 @@ export function ShellView(props: { route: Route }): JSX.Element {
   function ended(text: string, code?: number) {
     handle = undefined;
     setEndText(text);
-    setEndLevel(code === 0 ? "info" : "err");
     setCleanupText("");
     setPhase("ended");
     if (term) {
@@ -80,18 +78,20 @@ export function ShellView(props: { route: Route }): JSX.Element {
     env.back();
   }
 
-  /** Debug sessions stay on an end screen so the user sees what happened to the pod or ephemeral container. */
+  /** Debug sessions stay on the ended terminal (its output can still be read; Esc or Enter goes back) and say what
+   * happened to the pod or ephemeral container in the usual flash at the bottom right, not in a card over the terminal. */
   function endDebug(text: string, level: "info" | "warn" | "err", cleanup?: DebugCleanup) {
     handle = undefined;
+    const clean = debugCleanupText(cleanup);
     setEndText(text);
-    setEndLevel(level);
-    setCleanupText(debugCleanupText(cleanup));
+    setCleanupText(clean);
     setPhase("ended");
     if (term) {
       term.term.options.disableStdin = true;
       term.term.blur();
     }
     queueMicrotask(() => frameEl?.focus({ preventScroll: true }));
+    env.flash([text.replace(/\n/g, " "), clean].filter(Boolean).join(" "), level === "info" ? "ok" : level);
   }
 
   function onFrame(f: StreamFrame) {
@@ -338,7 +338,11 @@ export function ShellView(props: { route: Route }): JSX.Element {
   const frameTitle = () => {
     const count = phase() === "running" ? "live" : phase();
     const hint =
-      phase() === "ended" || phase() === "disabled" ? undefined : phase() === "starting" ? "<esc>/<ctrl-c> cancel" : `<${displayKey(SHELL_EXIT)}> close`;
+      phase() === "ended" && isDebug()
+        ? "<esc>/<enter> back"
+        : phase() === "ended" || phase() === "disabled"
+          ? undefined
+          : phase() === "starting" ? "<esc>/<ctrl-c> cancel" : `<${displayKey(SHELL_EXIT)}> close`;
     if (!isDebug()) return { name: "Shell", scope: scope(), count, hint };
     const r = readyTarget();
     if (r) return { name: `debug ${r.pod}/${r.container}`, scope: r.ns || undefined, count, hint };
@@ -370,37 +374,6 @@ export function ShellView(props: { route: Route }): JSX.Element {
           {endText()}
           {" · press Esc or Enter to go back"}
         </Banner>
-      </Show>
-      {/* A debug session's end card: what happened first, then what is left behind, then the way back. */}
-      <Show when={phase() === "ended" && isDebug()}>
-        <div class="shell-end" data-shell-end="" data-level={endLevel()} role={endLevel() === "err" ? "alert" : "status"}>
-          <span class="shell-end-ico" aria-hidden="true">
-            {endLevel() === "info" ? "✔︎" : endLevel() === "warn" ? "⚠︎" : "✖︎"}
-          </span>
-          <div class="shell-end-body">
-            <div class="shell-end-title">{endText().split("\n")[0]}</div>
-            <Show when={endText().includes("\n")}>
-              <div class="shell-end-detail">{endText().slice(endText().indexOf("\n") + 1)}</div>
-            </Show>
-            <Show when={cleanupText()}>
-              <div class="shell-end-text">{cleanupText()}</div>
-            </Show>
-          </div>
-          <div class="shell-end-acts">
-            <button
-              type="button"
-              class="btn shell-end-back"
-              tabindex="-1"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => env.back()}
-            >
-              &lt;Back&gt;
-            </button>
-            <span class="shell-end-keys">
-              <kbd>Esc</kbd> or <kbd>Enter</kbd> to go back
-            </span>
-          </div>
-        </div>
       </Show>
       <Show when={!isDebug() && phase() === "pick"}>
         <Picker

@@ -221,6 +221,7 @@ test("d: both themes: the page is drawn in the dark k9s theme and in solarized-l
   test.setTimeout(120_000);
   const { page } = adm;
   await page.setViewportSize({ width: 1400, height: 1100 });
+  await command(page, "stats"); // c may stop on the AI section (fixme)
   const root = page.locator("#stats-root");
   for (const theme of ["k9s", "solarized-light"]) {
     await command(page, `theme ${theme}`);

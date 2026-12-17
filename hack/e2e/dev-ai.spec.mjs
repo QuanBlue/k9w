@@ -1133,7 +1133,7 @@ test("the tool-call limit ends the turn with the server's note, the same after a
   await ask(page, "[scenario:loop] read forever");
   await expect(U.notes.last()).toContainText("limit of tool calls", { timeout: 30_000 });
   await idle(page);
-  await expect(U.tools).toHaveCount(25);
+  await expect(U.tools).toHaveCount(40); // DefaultToolCallsPerTurn
   const text = await logText(page);
   const id = await convId(page);
   await reopenPanel();

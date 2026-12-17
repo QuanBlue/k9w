@@ -5197,13 +5197,23 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 
 /* The mark an administrator gives a cluster (Admin > Clusters, m): the label wherever the cluster
-   is named, in the theme's own colours. No stripe over the header: it sat on the page's edge. */
-.look-red { --look: var(--term-red); }
-.look-orange { --look: var(--pending); }
-.look-yellow { --look: var(--term-yellow); }
-.look-green { --look: var(--term-green); }
-.look-blue { --look: var(--term-blue); }
-.look-magenta { --look: var(--term-magenta); }
+   is named. Fixed colours, not the theme's ANSI ones: some themes paint --term-blue orange, and a
+   mark must look the same on every theme. --look-fg is the text on the filled badge. No stripe
+   over the header: it sat on the page's edge. */
+.look-red { --look: #e5484d; --look-fg: #fff; }
+.look-orange { --look: #f76b15; --look-fg: #111; }
+.look-yellow { --look: #f5c518; --look-fg: #111; }
+.look-lime { --look: #9ccc3c; --look-fg: #111; }
+.look-green { --look: #2fa86b; --look-fg: #111; }
+.look-teal { --look: #12a594; --look-fg: #111; }
+.look-cyan { --look: #22c5e8; --look-fg: #111; }
+.look-blue { --look: #2f7cf6; --look-fg: #fff; }
+.look-indigo { --look: #5b5bd6; --look-fg: #fff; }
+.look-purple { --look: #8e4ec6; --look-fg: #fff; }
+.look-magenta { --look: #d23fbd; --look-fg: #fff; }
+.look-pink { --look: #f06fa8; --look-fg: #111; }
+.look-brown { --look: #a0703c; --look-fg: #fff; }
+.look-gray { --look: #8b8d98; --look-fg: #111; }
 .cl-mark {
   border: 1px solid var(--text);
   padding: 0 0.5ch;
@@ -5213,7 +5223,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .cl-mark[class*="look-"] {
   border-color: var(--look);
   background: var(--look);
-  color: var(--bg);
+  color: var(--look-fg);
 }
 
 /* Role info (Users): the button in the bar, the ⓘ beside a group, and the dialog. */

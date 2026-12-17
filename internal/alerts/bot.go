@@ -2,6 +2,8 @@ package alerts
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1114,7 +1116,7 @@ func telegramReplyContext(m *tgMessage) (tag, data string) {
 }
 
 func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, clusterIDs []string) {
-	if m.edited {
+	if m.edited && !editedPrivateSecret(m, self.name) {
 		private, ok := s.editedQuestion(m.questionSource(tokHash))
 		if from, _ := m.migration(); !ok || private != (m.Chat.Type == "private") || from != 0 {
 			return
@@ -1220,6 +1222,12 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName, self))
 				return
 			}
+		}
+		// A live code of another bot of this k9w: that bot claims it (or is
+		// not in the group yet). Stay silent and count no wrong try, so a
+		// bot sharing the group does not answer "Invalid link code" to it.
+		if pendingTGCodeElsewhere(snap.Data, rest, s.now()) {
+			return
 		}
 		// No cluster matched: count a wrong attempt against active pending codes of this bot.
 		for _, cid := range clusterIDs {
@@ -2531,4 +2539,39 @@ func (l *limiter) allow(user string, now time.Time) (ok, first bool, why string)
 		l.told[user] = now
 	}
 	return false, first, why
+}
+
+// pendingTGCodeElsewhere reports whether code is a live link code of any stored
+// Telegram channel. Called after this bot's own channels did not claim it, so a
+// match means the code belongs to another bot of this k9w.
+func pendingTGCodeElsewhere(data map[string][]byte, code string, now time.Time) bool {
+	h := hashCode(code)
+	for k, raw := range data {
+		if !strings.HasPrefix(k, clusterPrefix) || !strings.HasSuffix(k, "."+keyChannels) {
+			continue
+		}
+		var cs channelStore
+		if json.Unmarshal(raw, &cs) != nil {
+			continue
+		}
+		for _, ch := range cs.Channels {
+			if ch.Type != ChannelTelegram || ch.Link == nil || ch.Link.CodeHash == "" || !now.Before(ch.Link.CodeExpires) {
+				continue
+			}
+			if subtle.ConstantTimeCompare([]byte(h), []byte(ch.Link.CodeHash)) == 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// editedPrivateSecret: a /secret command edited in the private chat (a typo in
+// the namespace or name fixed) runs again, with the same checks as a new one.
+func editedPrivateSecret(m *tgMessage, botName string) bool {
+	if !m.edited || m.Chat.Type != "private" {
+		return false
+	}
+	cmd, rest, ok := command(strings.TrimSpace(m.Text), botName)
+	return ok && cmd == "/secret" && rest != ""
 }

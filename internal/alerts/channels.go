@@ -708,17 +708,13 @@ func (s *Service) mutateChannelsWithData(ctx context.Context, cluster string, fn
 				return err
 			}
 		}
-		var cur []ChannelRecord
-		if cs.Initialized {
-			cur = make([]ChannelRecord, 0, len(cs.Channels))
-			for _, c := range cs.Channels {
-				cur = append(cur, cloneChannelRecord(c))
-			}
-		} else {
-			cur, _, err = s.loadChannelRecords(snap.Data, cluster)
-			if err != nil {
-				return err
-			}
+		// The same list the console shows: stored records plus the Helm-file
+		// channels not persisted yet. Reading cs.Channels alone made a write to a
+		// Helm-only channel (link code, unlink) fail with "unknown channel"
+		// once another channel had initialized the store.
+		cur, _, err := s.loadChannelRecords(snap.Data, cluster)
+		if err != nil {
+			return err
 		}
 		next, err := fn(snap.Data, cur)
 		if err != nil {

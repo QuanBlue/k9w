@@ -286,7 +286,7 @@ describe("Header", () => {
 
 describe("tabTitle", () => {
   it("adds the cluster label, else plain k9w", () => {
-    expect(tabTitle("Staging")).toBe("k9w · Staging");
+    expect(tabTitle("Staging")).toBe("Staging · k9w");
     expect(tabTitle("  ")).toBe("k9w");
     expect(tabTitle(undefined)).toBe("k9w");
   });

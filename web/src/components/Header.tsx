@@ -181,10 +181,10 @@ function NoMetrics(): JSX.Element {
   );
 }
 
-/** The browser tab title: "k9w · <label>" when the selected cluster has a label, else "k9w". */
+/** The browser tab title: "<label> · k9w" when the selected cluster has a label (the label first, so it shows in a narrow tab), else "k9w". */
 export function tabTitle(label: string | undefined): string {
   const l = visible(label ?? "").trim();
-  return l ? `k9w · ${l}` : "k9w";
+  return l ? `${l} · k9w` : "k9w";
 }
 
 export function Header(props: HeaderProps): JSX.Element {

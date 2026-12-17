@@ -7,6 +7,18 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Cluster colours:** the label colour no longer follows the theme's ANSI palette (some themes painted `blue` orange); each colour is a fixed hue on every theme, and there are more: red, orange, yellow, lime, green, teal, cyan, blue, indigo, purple, magenta, pink, brown, gray.
+- **Browser tab title:** now `<label> · k9w`, label first so it shows in a narrow tab.
+- **Chat assistant and Secrets:** when asked for a Secret, the answer gives ready `/secret <namespace>/<name>` commands with the real names read from the workload, never a placeholder.
+- **Telegram: edited `/secret`:** editing a `/secret` command in the private chat (to fix a typo) runs it again.
+
+### Fixed
+
+- **Link code for a Helm Telegram channel:** a channel whose token comes from Helm (no chat ID) failed with `400 unknown channel` once another channel had been saved in the console.
+- **Several bots in one group:** a bot no longer answers "Invalid link code" to a live code meant for another bot of the same k9w.
+
 ## [0.14.1] - 2026-12-16
 
 ### Added

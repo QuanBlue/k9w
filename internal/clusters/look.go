@@ -19,7 +19,7 @@ const lookPrefix = "look."
 
 // LookColors are the colours a cluster may have, "" for none. They are names of the
 // theme, never CSS.
-var LookColors = []string{"", "red", "orange", "yellow", "green", "blue", "magenta"}
+var LookColors = []string{"", "red", "orange", "yellow", "lime", "green", "teal", "cyan", "blue", "indigo", "purple", "magenta", "pink", "brown", "gray"}
 
 // reLabel keeps a label to plain ASCII: it cannot read as something else.
 var reLabel = regexp.MustCompile(`^[A-Za-z0-9._ -]{0,16}$`)

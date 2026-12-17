@@ -428,7 +428,7 @@
               "id": {"type": "string", "maxLength": 40, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "not": {"const": "default"}},
               "displayName": {"type": "string", "maxLength": 64},
               "label": {"type": "string", "pattern": "^[A-Za-z0-9._ -]{0,16}$"},
-              "color": {"type": "string", "enum": ["", "red", "orange", "yellow", "green", "blue", "magenta"]},
+              "color": {"type": "string", "enum": ["", "red", "orange", "yellow", "lime", "green", "teal", "cyan", "blue", "indigo", "purple", "magenta", "pink", "brown", "gray"]},
               "insecure": {"type": "boolean"},
               "context": {"type": "string", "maxLength": 253},
               "server": {"type": "string", "pattern": "^(https?://.+)?$"},

@@ -1753,7 +1753,7 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
  "access":[{"subject":"group","name":"k9w:ops","role":"editor","namespaces":[]}],   // G.5; absent: admins only. PUT: absent keeps
  "label":"PROD", "color":"red",  // shown in the header. label: at most 16 of A-Z a-z 0-9 . _ - and space;
-                                // color: red, orange, yellow, green, blue or magenta; "" removes; absent keeps
+                                // color: red, orange, yellow, lime, green, teal, cyan, blue, indigo, purple, magenta, pink, brown or gray; "" removes; absent keeps
  "allowedGroups":["k9w:ops"],    // the old form of access, still read: each group becomes an entry (G.5). Not together with "access"
  "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
  "force":false}                  // save even if the connection test fails

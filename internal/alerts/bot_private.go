@@ -479,7 +479,7 @@ func (s *Service) onPrivateMessage(ctx context.Context, c *client, tokHash strin
 	text := strings.TrimSpace(m.Text)
 	cmd, rest, isCmd := command(text, self.name)
 	otp, isOTP := otpOf(text)
-	if m.edited && (isOTP || strings.HasPrefix(text, "/")) {
+	if m.edited && (isOTP || strings.HasPrefix(text, "/")) && !editedPrivateSecret(m, self.name) {
 		return
 	}
 	if ok, first := s.direct.allow(m.From.ID, s.now()); !ok {

@@ -64,14 +64,18 @@ var _ ai.Reader = (*groupReader)(nil)
 const (
 	noSecretsBase        = "Secrets are never read in the Telegram group, whoever asks. This is a rule of the group chat, not about the person's account rights. Do not suggest kubectl as a way round. "
 	noSecretsOff         = noSecretsBase + "Tell them to open k9w to see it."
-	noSecretsOn          = noSecretsBase + "A button to view the Secret privately in a direct chat with the bot will be added to your answer."
+	noSecretsOn          = noSecretsBase + "A button to view the Secret privately in a direct chat with the bot will be added to your answer. " + secretExactNames
 	noSecretsPrivateBase = "Secrets are never read in Telegram chat, whoever asks. This is a rule of the Telegram chat, not about the person's account rights. Do not suggest kubectl as a way round. "
 	noSecretsPrivateOff  = noSecretsPrivateBase + "Tell them to open k9w to see it."
-	noSecretsPrivateOn   = noSecretsPrivateBase + "A button to see it will be added, or they can send /secret <namespace>/<name>."
+	noSecretsPrivateOn   = noSecretsPrivateBase + "A button to see it will be added, or they can send /secret <namespace>/<name>. " + secretExactNames
 	noSecretsMMBase      = "Secrets are never read in chat, whoever asks. This is a rule of the chat channel, not about the person's account rights. Do not suggest kubectl as a way round. "
 	noSecretsMMOff       = noSecretsMMBase + "Tell them to open k9w to see it."
-	noSecretsMMOn        = noSecretsMMBase + "Tell them to send `secret <namespace>/<name>` in a direct message to this bot to get a one-time k9w link."
+	noSecretsMMOn        = noSecretsMMBase + "Tell them to send `secret <namespace>/<name>` in a direct message to this bot to get a one-time k9w link. " + secretExactNames
 )
+
+// secretExactNames makes the answer name the real Secrets: people mistype
+// namespaces and names, so a template command is no help.
+const secretExactNames = "The workload itself can still be read: read it (list the namespace when the name given is not exact), take the Secret names from its env, envFrom, volumes and projected sources, and give one ready command per Secret with the real namespace and name. Never answer with a placeholder or an example name."
 
 func refuse(msg string) error {
 	return &ai.GuardError{Message: msg}

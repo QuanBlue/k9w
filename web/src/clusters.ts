@@ -249,7 +249,7 @@ export function matchClusters(list: readonly ClusterInfo[], q: string): ClusterI
 // ---- the label and colour of the header ----
 
 /** The colours a cluster may have ("" none); the server accepts no other. */
-export const LOOK_COLORS = ["", "red", "orange", "yellow", "green", "blue", "magenta"] as const;
+export const LOOK_COLORS = ["", "red", "orange", "yellow", "lime", "green", "teal", "cyan", "blue", "indigo", "purple", "magenta", "pink", "brown", "gray"] as const;
 
 export interface Look {
   label: string;

@@ -67,8 +67,8 @@ The kubeconfig is checked as on the web: no exec plugin, no file reference, no
 proxy. Its credentials are sealed with the key in the keys file next to the
 users file. --groups limits the cluster to those k9w groups (default: all);
 --insecure accepts an http server or insecure-skip-tls-verify.
-A label (at most 16 of A-Z, a-z, 0-9, space, '.', '_' and '-') and a colour (red, orange,
-yellow, green, blue or magenta) tell a cluster apart in the header and in ":ctx".
+A label (at most 16 of A-Z, a-z, 0-9, space, '.', '_' and '-') and a colour (red, orange, yellow,
+lime, green, teal, cyan, blue, indigo, purple, magenta, pink, brown or gray) tell a cluster apart in the header and in ":ctx".
 An access entry is {"subject":"user"|"group","name":N,"role":"viewer"|"editor"|"admin"|"custom"|"cluster-admin",
 "namespaces":[...]} (empty: all namespaces) or with "none":true (no namespace yet).
 Without --users-file the Secrets of the pod's namespace (k9w-clusters, k9w-keys) are used.

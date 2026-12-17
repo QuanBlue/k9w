@@ -99,6 +99,9 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
     await sw.click();
     await expect(sw).toHaveAttribute("aria-checked", "true");
   }
+  // The Alerts tab shows one section at a time (its sidebar): channels are added under Channels.
+  const pick = (m, name) => m.getByRole("listbox", { name: "Alerts sections" }).getByRole("option", { name }).click();
+  await pick(modal, /^Channels/);
   await modal.locator('[data-act="add-channel"]').click();
   const card = modal.locator(".al-chan").last();
   await card.locator('[aria-label="Channel name"]').fill("Primary MM");
@@ -143,6 +146,7 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
   await defaultRow.click();
   await page.keyboard.press("n");
   const modal2 = page.locator("[data-modal]").last();
+  await pick(modal2, /^Primary MM/);
   const card2 = modal2.locator(".al-chan").first();
   await expect(card2.locator(".al-token-masked")).toBeVisible();
   await expect(card2.locator('[aria-label="Mattermost-compatible bot token"]')).toHaveCount(0);
@@ -159,6 +163,7 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
   expect(testPost.message).not.toContain(MM_TOKEN);
 
   // Verify Delivery log shows the channel label and sent result.
+  await pick(modal2, /^Delivery log/);
   await expect(modal2.locator("table.al-log")).toContainText("Primary MM");
 
   // Close the Edit cluster modal.

@@ -277,13 +277,13 @@ func (c *conn) debug(m ClientMsg) {
 	}
 	done := func() {}
 	if c.h != nil {
-		free, ok := c.h.takeShell(c.id.Username)
+		free, limit, ok := c.h.takeShell(c.id.Username)
 		if !ok {
 			st.cancel()
 			st.kill()
-			ev.Outcome = "denied: too_many_shells"
+			ev.Outcome = "denied: " + ReasonTooManyTerminals
 			c.audit(ev)
-			c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "too_many_shells", "you have too many shells open; close one first"))
+			c.enqueue(tooManyTerminals(m.ID, limit))
 			return
 		}
 		done = free
@@ -292,9 +292,9 @@ func (c *conn) debug(m ClientMsg) {
 		st.cancel()
 		st.kill()
 		done()
-		ev.Outcome = "denied: too_many_shells"
+		ev.Outcome = "denied: " + ReasonTooManyTerminals
 		c.audit(ev)
-		c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "too_many_shells", "too many shell sessions on this connection"))
+		c.enqueue(tooManyTerminals(m.ID, c.maxExec()))
 		return
 	}
 	st.sizes <- kube.TerminalSize{Cols: uint16(cols), Rows: uint16(rows)}
@@ -304,6 +304,7 @@ func (c *conn) debug(m ClientMsg) {
 		defer c.wg.Done()
 		defer done()
 		defer c.endStream(st)
+		defer c.dropTerm(st)
 		c.runDebug(st, dbgSrc, m, cmd, targetNS, dbg, ev)
 	}()
 }
@@ -681,6 +682,7 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 	sendReady := func() {
 		readyOnce.Do(func() {
 			c.sendStream(st, outFrame{b: debugReadyFrame(st.id, targetNS, createdPod, createdContainer)})
+			c.openTerm(st, targetNS, createdPod, createdContainer)
 		})
 	}
 	st.onUp = sendReady

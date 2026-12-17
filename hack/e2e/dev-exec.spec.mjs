@@ -46,6 +46,8 @@ test.afterAll(async () => page?.context().close());
 
 /** busybox sh prompt ("/ # "). */
 const PROMPT = /[#$]\s*$/m;
+// Every shell is a tab of the terminal area.
+const TERMS = /\/ns\/_\/k9w-terminals$/;
 
 async function openPods(ns = NS) {
   await page.goto(`${BASE}/ns/${ns}/pods`);
@@ -437,7 +439,7 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
   await selectRow(page, pod);
   await page.keyboard.press("s");
-  await expect(page).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
+  await expect(page).toHaveURL(TERMS);
   await waitTerm(page, new RegExp(`@${pod}:.*#\\s*$`, "m"));
   expect(w.sent.some((s) => s.includes('"op":"exec"'))).toBe(true);
 
@@ -510,10 +512,15 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await page.waitForTimeout(300);
   await shot(page, "shell");
 
+  // exit ends the shell: the tab stays, marked ended, with its scrollback; Esc goes back.
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
+  await expect(page.locator(".flash").first()).toContainText("shell ended (exit 0)");
+  expect(await termText(page)).toMatch(/shell-ok/);
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
-  await expect(page.locator(".xterm")).toHaveCount(0);
+  await expect(page.locator(".term-slot .xterm")).toHaveCount(0);
 });
 
 test("a shell address never starts a shell by itself: reload, Back, Forward", async () => {
@@ -526,9 +533,18 @@ test("a shell address never starts a shell by itself: reload, Back, Forward", as
     await waitTerm(page, PROMPT);
     return execs();
   };
+  // The shell address of a pod still resolves: it asks first and starts nothing.
   const asks = async (started, how) => {
     await expect(page, how).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
     await expect(page.getByRole("dialog"), how).toContainText("opened by a link, a reload or the browser history");
+    await page.waitForTimeout(500);
+    expect(execs(), how).toBe(started);
+  };
+  // A reload of the terminal area brings the tabs back closed: nothing starts until Enter.
+  const closed = async (started, how) => {
+    await expect(page, how).toHaveURL(TERMS);
+    await expect(page.locator(".term-tab-active"), how).toHaveClass(/term-tab-closed/);
+    await expect(page.locator("[data-term-closed]"), how).toBeVisible();
     await page.waitForTimeout(500);
     expect(execs(), how).toBe(started);
   };
@@ -539,17 +555,31 @@ test("a shell address never starts a shell by itself: reload, Back, Forward", as
   };
 
   let started = await pressS();
+  await expect(page).toHaveURL(TERMS);
   await page.reload();
-  await asks(started, "reload");
+  await closed(started, "reload");
   await backToPods();
   await page.goForward();
-  await asks(started, "forward after a reload");
+  await closed(started, "forward after a reload");
+  // Enter reopens the closed tab: a new shell.
+  await page.keyboard.press("Enter");
+  await waitTerm(page, PROMPT);
+  expect(execs()).toBe(started + 1);
+  started = execs();
   await backToPods();
 
+  // Back and Forward in the app show the running tab again; no second shell starts.
   started = await pressS();
   await backToPods();
   await page.goForward();
-  await asks(started, "forward in the app");
+  await expect(page).toHaveURL(TERMS);
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-live/);
+  await page.waitForTimeout(500);
+  expect(execs()).toBe(started);
+
+  // The old shell address, typed or from the history.
+  await page.goto(`${BASE}/ns/${NS}/pods/${pod}/shell`);
+  await asks(execs(), "address");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
 });
@@ -576,8 +606,13 @@ test("closing a shell ends its processes in the container", async () => {
   await page.keyboard.type("/bin/sleep 987");
   await page.keyboard.press("Enter");
   await expect.poll(processes).toContain("/bin/sleep 987");
-  await page.goBack();
-  await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+  // alt-w closes the tab (Ctrl-Shift-X would only go back and leave it running); it asks first.
+  const id = await page.locator(".term-tab-active").getAttribute("data-term-tab");
+  await page.keyboard.press("Alt+KeyW");
+  const confirm = page.locator(".dialog-confirm").filter({ hasText: "Close terminal" });
+  await expect(confirm).toContainText("Closing the tab ends the shell.");
+  await confirm.getByRole("button", { name: "<Close>" }).click();
+  await expect(page.locator(`[data-term-tab="${id}"]`)).toHaveCount(0);
   await expect.poll(processes, { timeout: 15_000 }).toEqual(before);
 });
 
@@ -585,7 +620,9 @@ test("a container without a shell goes back with the error in the status line", 
   await gotoShell("noshell");
   await expect(page.locator(".flash-err")).toContainText("no shell in this container: /bin/sh was not found", { timeout: 20_000 });
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  // No broken tab stays behind.
   await expect(page.locator(".xterm")).toHaveCount(0);
+  await expect(page.locator(".term-tab-starting, .term-tab-loading")).toHaveCount(0);
 });
 
 test("an idle shell is closed by the server with the idle_timeout reason", async () => {
@@ -595,6 +632,10 @@ test("an idle shell is closed by the server with the idle_timeout reason", async
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await expect(page.locator(".flash-err")).toContainText("idle timeout", { timeout: Number(process.env.E2E_EXEC_IDLE) * 1000 + 20_000 });
+  // The shell was live: its tab stays, marked ended, until closed; Esc goes back.
+  await expect(page).toHaveURL(TERMS);
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 
@@ -746,45 +787,73 @@ test("container picker and help overlay: keys work even after a click elsewhere"
   await expect(page.locator(".dialog-help")).toHaveCount(0);
 });
 
-test("running shell: Esc reaches the program, Ctrl-Shift-X closes it; an ended shell goes back on Esc", async () => {
+test("running shell: Esc reaches the program, Ctrl-Shift-X goes back and leaves it running, alt-w closes it; an ended tab goes back on Esc", async () => {
   await openPods();
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
-  await expect(title(page)).toContainText("<ctrl-shift-x> close");
-  await expect(page.locator(".menu")).toContainText("Close shell");
+  await expect(page).toHaveURL(TERMS);
+  await expect(title(page)).toContainText("Terminals(");
+  await expect(title(page)).toContainText("<ctrl-shift-x> back");
+  await expect(page.locator(".menu")).toContainText("Close tab");
   // cat -v prints Esc as ^[ : the key went to the container and the view stayed.
   await page.keyboard.type("cat -v");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
   await waitTerm(page, /\^\[/);
-  await expect(page).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
+  await expect(page).toHaveURL(TERMS);
   await page.keyboard.press("Control+c");
   // Focus outside the terminal (a click): Esc brings it back instead of leaving.
   await page.locator(".header").click({ position: { x: 2, y: 2 } });
   await page.keyboard.press("Escape");
-  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
-  await expect(page).toHaveURL(new RegExp(`/pods/${pod}/shell$`));
+  await expect(page.locator(".term-slot .xterm-helper-textarea")).toBeFocused();
+  await expect(page).toHaveURL(TERMS);
+
+  // Ctrl-Shift-X goes back; the shell keeps running and the header leads back to it.
+  const id = await page.locator(".term-tab-active").getAttribute("data-term-tab");
   await page.keyboard.press("Control+Shift+X");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
-  await expect(page.locator(".xterm")).toHaveCount(0);
+  await expect(page.locator(".term-slot .xterm")).toHaveCount(0);
+  await page.locator("[data-hdr-terms]").click();
+  await expect(page).toHaveURL(TERMS);
+  await expect(page.locator(`[data-term-tab="${id}"]`)).toHaveClass(/term-tab-live/);
+  await page.locator(".term-slot .term-host").click();
+  await page.keyboard.type("echo still-$((1+2))");
+  await page.keyboard.press("Enter");
+  await waitTerm(page, /^still-3\s*$/m);
 
+  // alt-w asks first while it runs; Cancel keeps it, Close ends it.
+  await page.keyboard.press("Alt+KeyW");
+  const confirm = page.locator(".dialog-confirm").filter({ hasText: "Close terminal" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "<Cancel>" }).click();
+  await expect(page.locator(`[data-term-tab="${id}"]`)).toHaveClass(/term-tab-live/);
+  await page.keyboard.press("Alt+KeyW");
+  await confirm.getByRole("button", { name: "<Close>" }).click();
+  await expect(page.locator(`[data-term-tab="${id}"]`)).toHaveCount(0);
+
+  // A non-zero status (here after Ctrl-c, then exit) ends the tab without an error; Esc goes back.
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
-  // A non-zero status (here after Ctrl-c, then exit) still goes straight back.
   await page.keyboard.type("sleep 30");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+c");
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
+  await expect(page.locator(".flash").first()).toContainText("shell ended (exit");
+  await expect(page.locator(".flash-err, .banner.err, .view-problem.vp-err")).toHaveCount(0);
+  await expect(title(page)).toContainText("<esc>/<enter> back");
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
-  await expect(page.locator(".banner.err, .view-problem.vp-err")).toHaveCount(0);
 
-  // Ctrl-d on an empty prompt also leaves.
+  // Ctrl-d on an empty prompt ends it too; Enter goes back.
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await page.keyboard.press("Control+d");
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 

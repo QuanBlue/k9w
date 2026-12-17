@@ -192,6 +192,21 @@ export interface DebugReadyFrame {
   ns: string;
 }
 
+/**
+ * A shell (exec) or debug session is ready. `session` is an opaque token (128 bits, base64url) that names this live
+ * session to the file transfer routes (POST /api/terminal/{session}/upload, GET /api/terminal/{session}/download); it
+ * dies when the stream ends. `container` is empty when the shell runs in the pod's default container.
+ */
+export interface TermFrame {
+  id: string;
+  t: "term";
+  session: string;
+  cluster: string;
+  ns: string;
+  pod: string;
+  container: string;
+}
+
 /** Percent of allocatable; null with a reason when metrics are unavailable or forbidden. */
 export interface StatsFrame {
   id: string;
@@ -207,8 +222,8 @@ export interface StatsFrame {
 export type AiFrame = { id: string; t: "ai" } & AiEvent;
 
 export type TableFrame = ColsFrame | RowsFrame | DiffFrame | ErrFrame | StaleFrame;
-export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame | AiFrame | DebugStatusFrame | DebugReadyFrame;
-export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame | AiFrame | DebugStatusFrame | DebugReadyFrame;
+export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame | AiFrame | DebugStatusFrame | DebugReadyFrame | TermFrame;
+export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame | AiFrame | DebugStatusFrame | DebugReadyFrame | TermFrame;
 
 const DEBUG_CLEANUPS: ReadonlySet<string> = new Set<DebugCleanup>(["deleted", "kept", "failed", "ephemeral"]);
 
@@ -225,6 +240,14 @@ export function parseDebugStatus(f: Record<string, unknown>, id: string): DebugS
 export function parseDebugReady(f: Record<string, unknown>, id: string): DebugReadyFrame | null {
   return typeof f.pod === "string" && typeof f.container === "string" && typeof f.ns === "string"
     ? { id, t: "debugReady", pod: f.pod, container: f.container, ns: f.ns }
+    : null;
+}
+
+/** Parses a term frame object, or returns null when malformed (no session token). */
+export function parseTerm(f: Record<string, unknown>, id: string): TermFrame | null {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  return typeof f.session === "string" && f.session !== ""
+    ? { id, t: "term", session: f.session, cluster: str(f.cluster), ns: str(f.ns), pod: str(f.pod), container: str(f.container) }
     : null;
 }
 
@@ -320,6 +343,8 @@ export function parseFrame(text: string): ServerFrame | null {
       return parseDebugStatus(f, f.id);
     case "debugReady":
       return parseDebugReady(f, f.id);
+    case "term":
+      return parseTerm(f, f.id);
     case "ai":
       return typeof f.ev === "string" ? (f as unknown as AiFrame) : null;
     default:

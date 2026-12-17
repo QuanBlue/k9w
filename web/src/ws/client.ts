@@ -20,6 +20,7 @@ import {
   type StreamFrame,
   type SubMsg,
   type TableFrame,
+  type TermFrame,
 } from "./protocol";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -50,6 +51,8 @@ export interface StreamHandlers {
    * delivers an err frame with reason "disconnected".
    */
   onReconnect?: () => LogsMsg | ExecMsg | DebugMsg | null;
+  /** The terminal is ready: its session token for file transfers (exec and debug streams). */
+  onTerm?: (f: TermFrame) => void;
 }
 
 export interface StreamHandle {
@@ -376,6 +379,11 @@ export class WsClient {
       }
       const f = parseFrame(ev.data);
       if (!f) return;
+      // The "term" frame of a terminal stream: its session token names it to the file transfer routes.
+      if (f.t === "term") {
+        this.streams.get(f.id)?.h.onTerm?.(f);
+        return;
+      }
       if (f.t === "err" && f.reason === "unknown_cluster") reportClusterGone();
       if (f.id === "") {
         if (f.t === "err") this.setLastError(`${f.code} ${f.message}`);

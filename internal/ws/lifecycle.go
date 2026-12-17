@@ -4,6 +4,7 @@ package ws
 // everything on a connection whose session is over.
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -178,17 +179,39 @@ func (c *conn) watchShell(st *ioStream) {
 	}
 }
 
-// takeShell counts one more shell of user, unless the user has the maximum
-// already. The returned function gives the slot back.
-func (h *Handler) takeShell(user string) (func(), bool) {
-	limit := h.MaxExecPerUser
-	if limit <= 0 {
-		limit = defaultMaxUserExec
+// userExecLimit is the live cap on one user's terminals.
+func (h *Handler) userExecLimit() int {
+	if h == nil {
+		return defaultMaxUserExec
 	}
+	if h.MaxExecPerUserFn != nil {
+		if n := h.MaxExecPerUserFn(); n > 0 {
+			return n
+		}
+	}
+	if h.MaxExecPerUser > 0 {
+		return h.MaxExecPerUser
+	}
+	return defaultMaxUserExec
+}
+
+// tooManyTerminals is the err frame of a terminal over the user's limit.
+func tooManyTerminals(id string, limit int) []byte {
+	return errReasonFrame(id, http.StatusTooManyRequests, ReasonTooManyTerminals, fmt.Sprintf("at most %d terminals at once; close one", limit))
+}
+
+// ReasonTooManyTerminals refuses a shell or debug session over the per-user cap.
+const ReasonTooManyTerminals = "too_many_terminals"
+
+// takeShell counts one more terminal (shell or debug session) of user, unless
+// the user has the maximum already. The returned function gives the slot back;
+// limit is the cap that applied.
+func (h *Handler) takeShell(user string) (free func(), limit int, ok bool) {
+	limit = h.userExecLimit()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.shells[user] >= limit {
-		return nil, false
+		return nil, limit, false
 	}
 	if h.shells == nil {
 		h.shells = map[string]int{}
@@ -200,7 +223,7 @@ func (h *Handler) takeShell(user string) (func(), bool) {
 		if h.shells[user]--; h.shells[user] <= 0 {
 			delete(h.shells, user)
 		}
-	}, true
+	}, limit, true
 }
 
 // CloseShells ends every open shell: shell access was switched off at runtime.

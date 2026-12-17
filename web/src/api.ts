@@ -92,6 +92,8 @@ export interface Me {
   topRole?: "" | AccessRole | "cluster-admin";
   /** Server-configured IANA timezone for timestamps ("": browser local). */
   timezone?: string;
+  /** Terminal tabs: how many may run at once, and the largest file a terminal transfers. Absent on older servers (8, 20 MiB). */
+  terminal?: { maxSessions?: number; fileMaxBytes?: number };
 }
 
 /** The highest role of the account, whether a role covers every namespace, and the namespaces of its namespace-scoped roles. */
@@ -194,6 +196,9 @@ let lastRequest = 0;
 
 /** Epoch ms of the last answered request that the server counts as session activity. */
 export const lastRequestAt = () => lastRequest;
+
+/** The CSRF token for a write sent outside request() (a terminal upload, which needs XMLHttpRequest for its progress). */
+export const csrfTokenNow = (): string => csrfToken;
 
 export function setCsrfToken(t: string) {
   csrfToken = t;
@@ -586,7 +591,7 @@ export function objectPath(r: { group: string; version: string; resource: string
 
 export const getObjectYaml = (path: string, o: { signal?: AbortSignal } = {}) =>
   request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml`, o);
-export const getObjectJson = <T = unknown>(path: string, o: { background?: boolean; signal?: AbortSignal } = {}) =>
+export const getObjectJson = <T = unknown>(path: string, o: { background?: boolean; signal?: AbortSignal; cluster?: string } = {}) =>
   request<{ object: T; masked?: boolean }>(`/api/object/${path}`, o);
 export const getDescribe = (path: string, o: { signal?: AbortSignal } = {}) => request<{ text: string }>(`/api/describe/${path}`, o);
 

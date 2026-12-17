@@ -175,7 +175,7 @@ func readAny(t *testing.T, c *websocket.Conn, d time.Duration) (frame, []byte, b
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	typ, b, err := c.Read(ctx)
+	typ, b, err := readSkipTerm(ctx, c)
 	if err != nil {
 		return frame{}, nil, false
 	}
@@ -531,7 +531,7 @@ func TestExecSession(t *testing.T) {
 
 func TestExecLimitAndClose(t *testing.T) {
 	fs := &fakeStreamer{}
-	c, _ := streamServer(t, fs, func(h *Handler) { h.ExecEnabled = true })
+	c, _ := streamServer(t, fs, func(h *Handler) { h.ExecEnabled = true; h.MaxExecPerUser = 2 })
 	write(t, c, execMsg("a"))
 	write(t, c, execMsg("b"))
 	write(t, c, execMsg("c"))

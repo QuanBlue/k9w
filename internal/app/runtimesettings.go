@@ -130,6 +130,20 @@ func (s *runtimeSettings) ExecIdle() time.Duration {
 	return s.effective.ExecIdleTimeout
 }
 
+// TerminalMaxSessions is the live per-user terminal cap.
+func (s *runtimeSettings) TerminalMaxSessions() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effective.TerminalSessions()
+}
+
+// TerminalFileMaxBytes is the live cap of one terminal file transfer.
+func (s *runtimeSettings) TerminalFileMaxBytes() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effective.TerminalFileMax()
+}
+
 func (s *runtimeSettings) StateTimeouts() (read, unreadableAfter time.Duration) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -244,7 +258,8 @@ func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	case "read-only", "feature-exec", "feature-secret-reveal", "feature-debug",
 		"debug-images", "debug-sysadmin-profile", "debug-node-role", "debug-pod-ttl",
 		"state-read-timeout", "state-unreadable-after",
-		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone":
+		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone",
+		"terminal-max-sessions", "terminal-file-max-bytes":
 		return true, ""
 	case "log-level":
 		if s.logLevel == nil {
@@ -422,6 +437,26 @@ func (s *runtimeSettings) applyOverridesWarn(base config.Config, values map[stri
 			}
 			cfg.ExecIdleTimeout = d
 			clean[k] = d.String()
+		case "terminal-max-sessions":
+			n, err := config.ParseTerminalMaxSessions(v)
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", err.Error()); e != nil {
+					return cfg, nil, nil, e
+				}
+				continue
+			}
+			cfg.TerminalMaxSessions = n
+			clean[k] = strconv.Itoa(n)
+		case "terminal-file-max-bytes":
+			n, err := config.ParseTerminalFileMaxBytes(v)
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", err.Error()); e != nil {
+					return cfg, nil, nil, e
+				}
+				continue
+			}
+			cfg.TerminalFileMaxBytes = n
+			clean[k] = strconv.FormatInt(n, 10)
 		case "log-level":
 			lv := strings.ToLower(strings.TrimSpace(v))
 			if !slices.Contains(settings.LogLevels, lv) {

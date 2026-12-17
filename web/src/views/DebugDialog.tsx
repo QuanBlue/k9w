@@ -35,6 +35,8 @@ export type { DebugTarget };
 export interface DebugDialogProps {
   target: DebugTarget;
   features: DebugFeatures;
+  /** The cluster of the target when it is not the one of the page (the terminal picker). */
+  cluster?: string;
   /** Optional API or WebSocket refusal error to surface clearly inside the dialog (e.g. Pod Security or missing namespace in node mode). */
   error?: { code?: number; message: string; reason?: string } | string | null;
   onStart: (msg: DebugLaunch) => void;
@@ -83,7 +85,7 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
   onMount(() => {
     suppressFocusTip(() => firstFocus?.focus());
     if (isNode) return;
-    getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, props.target.ns ?? "", props.target.name)).then(
+    getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, props.target.ns ?? "", props.target.name), props.cluster ? { cluster: props.cluster } : {}).then(
       ({ object }) => {
         if (!alive) return;
         setContainers(podContainers(object));

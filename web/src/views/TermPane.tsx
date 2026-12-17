@@ -1,0 +1,178 @@
+// One pane of the terminal area: the session's progress, the k9s shell bar and the terminal itself.
+// The terminal (xterm in its host element) belongs to the session manager; the pane only shows it,
+// so switching tabs or leaving the area keeps it running.
+
+import { createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Banner } from "../components/Frame";
+import { terminals, type TermSession } from "../term/sessions";
+import { spinnerAt, SPINNER_MS } from "../viewLoad";
+
+export interface TermPaneProps {
+  session: TermSession;
+  /** The pane has the keyboard (split view marks it). */
+  focused: boolean;
+  split: boolean;
+  onFocus: () => void;
+  onReopen: () => void;
+  /** A file dropped on the terminal: the upload dialog takes it. */
+  onDropFile: (f: File) => void;
+}
+
+export function TermPane(props: TermPaneProps): JSX.Element {
+  const m = terminals();
+  const s = props.session;
+  let slot!: HTMLDivElement;
+  let ro: ResizeObserver | undefined;
+  let raf = 0;
+  const [dragging, setDragging] = createSignal(false);
+  onMount(() => {
+    m.attach(s.id, slot);
+    if (typeof ResizeObserver === "undefined") return;
+    ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => s.fit());
+    });
+    ro.observe(slot);
+  });
+  onCleanup(() => {
+    ro?.disconnect();
+    cancelAnimationFrame(raf);
+    m.detach(s.id, slot);
+  });
+  const state = s.state;
+  const showBanner = () => (s.debug ? s.ready() !== null && (state() === "live" || state() === "ended") : state() === "live" || state() === "ended");
+  const { ns = "", pod = "", container = "" } = s.target;
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...(e.dataTransfer.types ?? [])].includes("Files");
+  return (
+    <div
+      class="term-pane"
+      classList={{ "term-pane-focus": props.focused && props.split, "term-pane-drop": dragging() }}
+      data-term-pane={s.id}
+      onMouseDown={() => props.onFocus()}
+      onDragOver={(e) => {
+        if (!hasFiles(e) || state() !== "live") return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        setDragging(false);
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        e.preventDefault();
+        props.onDropFile(f);
+      }}
+    >
+      <Show when={state() === "closed"}>
+        <div class="term-closed" data-term-closed="">
+          <span>
+            {s.label}: closed — press Enter or click to reopen (a new {s.debug ? "debug session" : "shell"})
+          </span>{" "}
+          <button type="button" class="btn" onClick={() => props.onReopen()}>
+            &lt;Reopen&gt;
+          </button>
+        </div>
+      </Show>
+      <Show when={state() === "loading" || (state() === "starting" && !s.debug)}>
+        <Banner level="info">{s.debug ? "Starting debug session…" : "Starting shell…"}</Banner>
+      </Show>
+      <Show when={s.debug && state() === "starting"}>
+        <DebugStartStatus lines={s.statusLines()} />
+      </Show>
+      <Show when={state() === "stepup"}>
+        <Banner level="warn">{s.debug ? "The debug session needs a recent two-factor verification." : "The shell needs a recent two-factor verification."}</Banner>
+      </Show>
+      {/* As k9s: one bar over the terminal naming the pod and the container. */}
+      <Show when={showBanner()}>
+        <div class="shell-banner" data-shell-banner>
+          <Show when={s.debug && s.ready()} fallback={<>{"<<K9w-Shell>>"} Pod: {ns}/{pod} | Container: {container || "(default)"}</>}>
+            {(r) => (
+              <>
+                {"<<K9w-Debug>>"} Pod: {r().ns ? `${r().ns}/` : ""}
+                {r().pod} | Container: {r().container}
+              </>
+            )}
+          </Show>
+        </div>
+        {/* The debug image has its own tools only; the node's live under /host. */}
+        <Show when={s.debug && s.ready() && s.target.mode === "node"}>
+          <div class="shell-tip" data-shell-tip="node">
+            {/* One step a line, so each can be read at a glance. */}
+            <span class="shell-tip-line">This shell runs in the debug image, not on the node: the node's filesystem is at /host.</span>{" "}
+            <span class="shell-tip-line">
+              Run <code>chroot /host</code> to use the node's own tools (systemctl, journalctl, crictl).
+            </span>{" "}
+            <span class="shell-tip-line">
+              If the node's shell setup prints errors at each prompt (such as <code>grep: tty: No such file or directory</code>), use{" "}
+              <code>chroot /host bash --norc</code>: it skips the node's bashrc.
+            </span>{" "}
+            <span class="shell-tip-line">
+              On a control-plane node, kubectl needs the admin kubeconfig: <code>kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes</code>.
+            </span>{" "}
+            <span class="shell-tip-line">
+              <code>exit</code> leaves the chroot.
+            </span>
+          </div>
+        </Show>
+      </Show>
+      <div
+        ref={slot}
+        class="term-slot"
+        classList={{ ended: state() === "ended", "term-slot-closed": state() === "closed" }}
+        aria-label={s.debug ? s.label : `Shell in ${ns ? ns + "/" : ""}${pod}${container ? ":" + container : ""}`}
+      />
+      <div class="sr-only" role="status">
+        {s.endText()} {s.cleanupText()}
+      </div>
+    </div>
+  );
+}
+
+/** Progress panel while a debug session starts: completed steps get ✓, the active step gets the braille spinner + elapsed seconds. */
+export function DebugStartStatus(props: { lines: readonly string[] }): JSX.Element {
+  const t0 = Date.now();
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const [frame, setFrame] = createSignal(reduced ? "…" : spinnerAt(0));
+  const [elapsed, setElapsed] = createSignal(0);
+  if (!reduced) {
+    const spinId = setInterval(() => setFrame(spinnerAt(Date.now() - t0)), SPINNER_MS);
+    onCleanup(() => clearInterval(spinId));
+  }
+  const secId = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+  onCleanup(() => clearInterval(secId));
+  const displayLines = () => (props.lines.length > 0 ? props.lines : ["Starting debug session…"]);
+  return (
+    <div class="debug-status" role="status" data-debug-status="">
+      <Index each={displayLines()}>
+        {(line, idx) => {
+          const isLast = () => idx === displayLines().length - 1;
+          return (
+            <div class="debug-status-line" classList={{ "debug-status-line-done": !isLast(), "debug-status-line-active": isLast() }}>
+              <Show
+                when={isLast()}
+                fallback={
+                  <span class="debug-status-done" aria-hidden="true">
+                    ✓
+                  </span>
+                }
+              >
+                <span class="debug-status-spin" data-debug-spin="" aria-hidden="true">
+                  {reduced ? "…" : frame()}
+                </span>
+              </Show>
+              <span class="debug-status-text">{line()}</span>
+              <Show when={isLast()}>
+                <span class="debug-status-elapsed" data-debug-elapsed="">
+                  {elapsed()}s
+                </span>
+              </Show>
+            </div>
+          );
+        }}
+      </Index>
+      <div class="debug-status-hint" data-debug-hint="">
+        This can take a minute the first time the image is pulled to the node (later sessions reuse it). Press Esc or Ctrl+C to cancel.
+      </div>
+    </div>
+  );
+}

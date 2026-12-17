@@ -42,6 +42,10 @@ type AuditEvent struct {
 	Pod     string // created debug pod (copy/node)
 	Node    string // node debug target node
 	Cleanup string // "deleted", "kept", "failed", "ephemeral"
+
+	// Detail is the ready "key=value" note of a terminal_file record (only
+	// characters the audit log keeps, at most 160 bytes).
+	Detail string
 }
 
 // Auditor records audit events. The audit package replaces the default.
@@ -85,6 +89,9 @@ func (a SlogAuditor) Audit(ctx context.Context, e AuditEvent) {
 	}
 	if e.Cleanup != "" {
 		attrs = append(attrs, slog.String("cleanup", e.Cleanup))
+	}
+	if e.Detail != "" {
+		attrs = append(attrs, slog.String("detail", e.Detail))
 	}
 	a.Logger.LogAttrs(ctx, slog.LevelInfo, "audit", attrs...)
 }

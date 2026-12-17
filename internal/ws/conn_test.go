@@ -80,7 +80,7 @@ func readFrame(t *testing.T, c *websocket.Conn) frame {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, b, err := c.Read(ctx)
+	_, b, err := readSkipTerm(ctx, c)
 	if err != nil {
 		t.Fatal(err)
 	}

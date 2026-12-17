@@ -119,7 +119,8 @@ type Handler struct {
 	// RecheckFresh is how long a passed re-check also covers new
 	// subscriptions and log streams (default 5 s).
 	RecheckFresh time.Duration
-	// MaxExec is the per-connection exec limit (default 2).
+	// MaxExec is the per-connection exec limit (default 2). It is raised to the
+	// per-user limit: one browser tab may hold all the terminals of its user.
 	MaxExec int
 	// ExecIdleTimeout ends an exec session without input (default 15 min).
 	// ExecIdleFn, when set, overrides ExecIdleTimeout dynamically at runtime.
@@ -127,9 +128,21 @@ type Handler struct {
 	ExecIdleFn      func() time.Duration
 	// ExecMaxLifetime ends an exec session however busy (default 4 h).
 	ExecMaxLifetime time.Duration
-	// MaxExecPerUser limits the shells of one user over all sockets and
-	// clusters of this process (default 8).
-	MaxExecPerUser int
+	// MaxExecPerUser limits the terminals (shells and debug sessions) of one
+	// user over all sockets and clusters of this process (default 8).
+	// MaxExecPerUserFn, when set, overrides it at runtime
+	// (terminal-max-sessions).
+	MaxExecPerUser   int
+	MaxExecPerUserFn func() int
+	// TerminalFileMax caps one file transfer through a terminal (default
+	// 20 MiB); TerminalFileMaxFn, when set, overrides it at runtime
+	// (terminal-file-max-bytes).
+	TerminalFileMax   int64
+	TerminalFileMaxFn func() int64
+	// TermResolve returns the identity the caller of a file transfer has now
+	// on cluster (the session's). It must equal the session's identity, or
+	// the session is not theirs any more. Nil: id with that cluster.
+	TermResolve func(r *http.Request, id kube.Identity, cluster string) (kube.Identity, error)
 	// Auditor records exec start and end (default: slog to Logger).
 	Auditor Auditor
 	// ClientIP returns the client address for audit records (default RemoteAddr).
@@ -159,8 +172,12 @@ type Handler struct {
 	closing bool
 	done    sync.WaitGroup // one per live connection
 
-	shells  map[string]int       // open shells by user
-	logSeen map[string]time.Time // log reads recorded lately
+	shells map[string]int // open shells by user
+	// terms are the live terminal sessions by token (terminal.go), and
+	// transfers the file transfers running by user.
+	terms     map[string]*termSession
+	transfers map[string]int
+	logSeen   map[string]time.Time // log reads recorded lately
 	// hangupWait is how long a shell gets to end after a hang-up (tests).
 	hangupWait time.Duration
 }

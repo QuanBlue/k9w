@@ -20,6 +20,8 @@ export type Command =
   | { kind: "overview" }
   /** The bookmarks of this browser (aliases bm, bookmark). */
   | { kind: "bookmarks" }
+  /** The terminal area: the tabs of shells and debug sessions (aliases terminals, terms). */
+  | { kind: "terminals" }
   /** The xray of every object of a resource; ns as for a resource. */
   | { kind: "xray"; res: ResourceInfo; ns?: string }
   /** The rules of a role: no name opens the ClusterRoles list; ns set means a Role of that namespace. */
@@ -61,7 +63,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "activity", "passwd", "passkeys", "sessions", "chat", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
+export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "activity", "passwd", "passkeys", "sessions", "chat", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "term", "terms", "terminals", "xray", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 export const RIGHTSIZING_WORDS = ["rightsizing", "rsz"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
@@ -126,6 +128,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   }
   if (cmd === "overview" || cmd === "ov" || cmd === "home") return args.length === 0 ? { kind: "overview" } : { kind: "error", message: "usage: :overview" };
   if (cmd === "bm" || cmd === "bookmarks" || cmd === "bookmark") return args.length === 0 ? { kind: "bookmarks" } : { kind: "error", message: "usage: :bm (shift-b on a list adds a bookmark)" };
+  if (cmd === "term" || cmd === "terms" || cmd === "terminals") return args.length === 0 ? { kind: "terminals" } : { kind: "error", message: "usage: :term (s on a pod opens a shell, shift-d debugs a pod or node)" };
   if (cmd === "guide" || cmd === "manual" || cmd === "tutorial" || cmd === "docs") return { kind: "guide" };
   if (cmd === "about" || cmd === "version") return { kind: "about" };
   if (cmd === "q" || cmd === "quit" || cmd === "q!" || cmd === "exit") return { kind: "quit" };

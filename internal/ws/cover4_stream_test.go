@@ -71,7 +71,11 @@ func TestSendForReplacedStream(t *testing.T) {
 }
 
 func TestMaxExecFromHandler(t *testing.T) {
-	if n := (&conn{h: &Handler{MaxExec: 3}}).maxExec(); n != 3 {
+	// Never below the per-user limit (default 8): one tab may hold them all.
+	if n := (&conn{h: &Handler{MaxExec: 3, MaxExecPerUser: 2}}).maxExec(); n != 3 {
+		t.Fatalf("maxExec %d", n)
+	}
+	if n := (&conn{h: &Handler{MaxExec: 3}}).maxExec(); n != 8 {
 		t.Fatalf("maxExec %d", n)
 	}
 }

@@ -5,6 +5,7 @@ import { createComponent, createNode, findAll, render, textOf } from "../test/re
 import { EnvCtx, type Env } from "./env";
 import { ShellView } from "./ShellView";
 import { ContainersList, openShell } from "./TableView";
+import { createTerminalManager, setTerminalsForTest } from "../term/sessions";
 
 const h = vi.hoisted(() => ({
   gets: [] as { background?: boolean }[],
@@ -53,6 +54,18 @@ function setup(url: string) {
     rememberCursor() {},
     recallCursor: () => undefined,
   } as unknown as Env;
+  // The shell route hands over to a terminal tab: its streams go through the manager's socket.
+  setTerminalsForTest(
+    createTerminalManager({
+      client: () => ({ openStream: (o: any, hd: any) => (env as any).ws.openStream(o, hd), start() {}, stop() {}, sessionReplaced() {} }),
+      loadXterm: () => import("../term/xterm"),
+      makeHost: () => null,
+      park() {},
+      stepUp: async () => false,
+      storage: () => null,
+      base: "",
+    }),
+  );
   const root = createNode("root");
   const mount = (view: (p: { route: any }) => unknown) =>
     render(
@@ -83,6 +96,7 @@ beforeEach(() => {
   vi.stubGlobal("cancelAnimationFrame", () => {});
 });
 afterEach(() => {
+  setTerminalsForTest(undefined);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

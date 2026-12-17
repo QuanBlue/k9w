@@ -1,0 +1,258 @@
+/* The terminal area (:term): tab bar, one or two panes, the "+" picker and the file dialogs.
+   Theme colours only (CSS variables); the cluster badge takes the look-* colours of the header. */
+
+.term-tabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 2px;
+}
+.term-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.6ch;
+  max-width: 34ch;
+  padding: 0 0.6ch;
+  border: 1px solid var(--sep);
+  color: var(--dim);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+.term-tab:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+.term-tab-active {
+  border-color: var(--border-focus);
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.term-tab-active:hover {
+  color: var(--cursor-fg);
+}
+/* Shown in the other pane of the split view. */
+.term-tab-other {
+  border-color: var(--border-focus);
+  border-style: dashed;
+  color: var(--text);
+}
+.term-tab-num {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+.term-tab-active .term-tab-num {
+  color: inherit;
+}
+.term-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.cl-mark.term-tab-cluster {
+  font-size: 0.85em;
+  font-weight: normal;
+  padding: 0 0.4ch;
+  line-height: 1.2;
+}
+.term-tab-state {
+  flex: none;
+  font-size: 0.85em;
+}
+.term-tab-live .term-tab-state {
+  color: var(--on);
+}
+.term-tab-active.term-tab-live .term-tab-state {
+  color: inherit;
+}
+.term-tab-ended .term-tab-name,
+.term-tab-closed .term-tab-name {
+  text-decoration: line-through;
+  text-decoration-color: var(--dim);
+}
+.term-tab-ended .term-tab-state,
+.term-tab-closed .term-tab-state {
+  color: var(--pending);
+}
+.term-tab-active.term-tab-ended .term-tab-state,
+.term-tab-active.term-tab-closed .term-tab-state {
+  color: inherit;
+}
+.term-tab-x,
+.term-tab-add,
+.term-tool {
+  flex: none;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 0 0.4ch;
+  cursor: pointer;
+}
+.term-tab-x:hover,
+.term-tab-add:hover:not(:disabled),
+.term-tool:hover:not(:disabled) {
+  color: var(--error);
+}
+.term-tab-add {
+  border: 1px dashed var(--sep);
+  color: var(--menu-key);
+  font-weight: bold;
+  padding: 0 1ch;
+}
+.term-tab-add:hover:not(:disabled),
+.term-tool:hover:not(:disabled) {
+  color: var(--title-hl);
+}
+.term-tab-add:disabled,
+.term-tool:disabled {
+  color: var(--off);
+  cursor: not-allowed;
+}
+.term-tab-tools {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+  padding-left: 1ch;
+}
+.term-tool {
+  color: var(--menu-key);
+  border: 1px solid var(--sep);
+}
+.term-tool-on {
+  border-color: var(--border-focus);
+  color: var(--title);
+}
+
+/* ---- panes ---- */
+.term-panes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 4px;
+}
+.term-pane-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid transparent;
+}
+.term-split .term-pane-wrap {
+  border-color: var(--sep);
+}
+.term-split .term-pane-wrap-focus {
+  border-color: var(--border-focus);
+}
+.term-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.term-pane-drop {
+  outline: 2px dashed var(--border-focus);
+  outline-offset: -2px;
+}
+.term-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.term-slot > .term-host {
+  flex: 1;
+  min-width: 0;
+}
+.term-slot.ended .term-host {
+  opacity: 0.55;
+}
+.term-slot-closed {
+  display: none;
+}
+.term-closed,
+.term-empty {
+  padding: 1em 1ch;
+  color: var(--dim);
+}
+.term-closed {
+  color: var(--text);
+}
+
+/* The terminals no pane shows: laid out (so they keep their size) but out of sight. */
+.term-park {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 800px;
+  height: 480px;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.term-park > .term-host {
+  width: 100%;
+  height: 100%;
+}
+
+/* ---- the "+" picker ---- */
+.term-picker {
+  width: min(90ch, 96vw);
+}
+.term-pick-modes {
+  display: flex;
+  gap: 1ch;
+  margin-bottom: 4px;
+}
+.term-pick-list {
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+}
+.term-pick-row {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term-pick-kind {
+  color: var(--dim);
+  display: inline-block;
+  min-width: 5ch;
+}
+
+/* ---- file dialogs ---- */
+.dialog-confirm.term-file-dialog.menu-dialog {
+  width: min(70ch, 100%);
+}
+.term-file-name {
+  color: var(--dim);
+}
+.term-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+}
+.term-progress {
+  flex: 1;
+  height: 0.8em;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.term-progress > i {
+  display: block;
+  height: 100%;
+  background: var(--on);
+  transition: width 0.15s linear;
+}
+.term-progress > i.term-progress-unknown {
+  opacity: 0.4;
+}
+.term-progress-text {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

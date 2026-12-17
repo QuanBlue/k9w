@@ -44,6 +44,7 @@ func ReferenceValues(cfg *config.Config) ([]byte, error) {
 		"ai":                  map[string]any{"enabled": cfg.Features.AI},
 		"portForwardOrigin":   cfg.PortForwardOrigin,
 		"execIdleTimeout":     cfg.ExecIdleTimeout.String(),
+		"terminal":            map[string]any{"maxSessions": cfg.TerminalSessions(), "fileMaxBytes": cfg.TerminalFileMax()},
 		"trustedProxies":      prefixes(cfg.TrustedProxies),
 		"logLevel":            cfg.LogLevel.String(),
 		"protectedNamespaces": nonNil(cfg.ProtectedNamespaces),

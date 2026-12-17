@@ -63,8 +63,14 @@ portForwardOrigin: ""    # recommended separate https host for forwarded pages; 
 
 execIdleTimeout: 15m     # live-editable in Admin > Security
 execMaxLifetime: 4h      # 1s to 24h
-maxShellsPerUser: 8      # 1 to 100 per replica
+maxShellsPerUser: null   # deprecated: use terminal.maxSessions; applies (cut to 32) only while that is left at 8
 streamRecheckInterval: 60s   # 5s to 10m
+
+# Terminals: shells and debug sessions, kept open as tabs. Both live-editable in Admin > Server > Features
+# while left at these defaults; a value set here is read-only in the console.
+terminal:
+  maxSessions: 8            # 1 to 32 terminals per user over all their browser tabs, on each replica
+  fileMaxBytes: 20971520    # 1048576 (1 MiB) to 104857600 (100 MiB): largest file uploaded or downloaded through a terminal
 
 # Raise these when the API server is slow (log "the keys cannot be read ... context deadline exceeded").
 state:

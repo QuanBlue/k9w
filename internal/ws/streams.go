@@ -66,6 +66,11 @@ type ioStream struct {
 	stdinFree chan struct{} // signalled when the shell has read some input
 	sizes     chan kube.TerminalSize
 	lastInput atomic.Int64 // unix nanoseconds
+
+	// term is the token of the live terminal session (terminal.go), and
+	// termOver says it may not get one any more; both under Handler.mu.
+	term     string
+	termOver bool
 }
 
 // connected records, at the first use of the terminal, that the exec is open:
@@ -177,11 +182,17 @@ func (c *conn) start(st *ioStream) bool {
 	return true
 }
 
+// maxExec is the per-connection terminal limit: never below the per-user one,
+// since one browser tab may hold all of its user's terminals.
 func (c *conn) maxExec() int {
+	n := defaultMaxExec
 	if c.h != nil && c.h.MaxExec > 0 {
-		return c.h.MaxExec
+		n = c.h.MaxExec
 	}
-	return defaultMaxExec
+	if c.h != nil {
+		n = max(n, c.h.userExecLimit())
+	}
+	return n
 }
 
 func (c *conn) execIdle() time.Duration {
@@ -517,13 +528,13 @@ func (c *conn) exec(m ClientMsg) {
 	st.ns, st.pod, st.container = m.NS, m.Pod, m.Container
 	done := func() {}
 	if c.h != nil {
-		free, ok := c.h.takeShell(c.id.Username)
+		free, limit, ok := c.h.takeShell(c.id.Username)
 		if !ok {
 			st.cancel()
 			st.kill()
-			ev.Outcome = "denied: too_many_shells"
+			ev.Outcome = "denied: " + ReasonTooManyTerminals
 			c.audit(ev)
-			c.enqueue(errReasonFrame(m.ID, http.StatusTooManyRequests, "too_many_shells", "you have too many shells open; close one first"))
+			c.enqueue(tooManyTerminals(m.ID, limit))
 			return
 		}
 		done = free
@@ -532,7 +543,9 @@ func (c *conn) exec(m ClientMsg) {
 		st.cancel()
 		st.kill()
 		done()
-		c.enqueue(errFrame(m.ID, http.StatusTooManyRequests, "too many shell sessions on this connection"))
+		ev.Outcome = "denied: " + ReasonTooManyTerminals
+		c.audit(ev)
+		c.enqueue(tooManyTerminals(m.ID, c.maxExec()))
 		return
 	}
 	st.sizes <- kube.TerminalSize{Cols: uint16(cols), Rows: uint16(rows)}
@@ -541,6 +554,7 @@ func (c *conn) exec(m ClientMsg) {
 		defer c.wg.Done()
 		defer done()
 		defer c.endStream(st)
+		defer c.dropTerm(st)
 		c.runExec(st, src, m, ev)
 	}()
 }
@@ -558,7 +572,10 @@ func (c *conn) runExec(st *ioStream, src Streamer, m ClientMsg, ev AuditEvent) {
 	started := func() {
 		once.Do(func() { c.audit(opened) })
 	}
-	st.onUp = started
+	st.onUp = func() {
+		started()
+		c.openTerm(st, m.NS, m.Pod, m.Container)
+	}
 	go c.watchShell(st)
 	returned := make(chan struct{})
 	go st.hangUp(c.hangupWait(), returned)

@@ -314,7 +314,7 @@ Shown for logs and shell when a pod has more than one container. The shell picke
 
 Needs `--feature-exec` on the server. Without it, pressing `s` shows a message and sends nothing; a direct link to a shell view shows a banner.
 
-`s` and the container picker start the shell at once. A shell view reached any other way (a link, a reload, browser back or forward, a breadcrumb) first asks, naming the namespace, pod and container. `<Cancel>` has the focus: `Tab` or `Shift-Tab` to `<Open shell>` and press `Enter`; `Esc` goes back.
+`s` and the container picker start the shell at once, in a new tab of the terminal area (see [Terminal tabs](#terminal-tabs)). A shell link reached any other way (a link, a reload, browser back or forward, a breadcrumb) first asks, naming the namespace, pod and container. `<Cancel>` has the focus: `Tab` or `Shift-Tab` to `<Open shell>` and press `Enter`; `Esc` goes back.
 
 While the terminal runs, every key goes to the container, including `Esc` (vim, less and readline need it) and `:`. The shell is `bash` if the image has it, otherwise `sh`. Interactive pod, debug and node shells start with an Ubuntu-style colored `user@host:path$` prompt (`#` for root) that stays active in any `bash` started later (such as after `chroot /host` in node debug), and add `ls` colors and `ll` when missing.
 
@@ -324,14 +324,13 @@ As you type on a normal prompt line, dim ghost command suggestions appear from c
 |---|---|
 | `Tab` or `→` | Accept the shown ghost command suggestion (otherwise sent to the shell) |
 | `Esc` | Dismiss the shown ghost command suggestion (otherwise sent to the shell; with focus outside the terminal, puts focus back in the terminal) |
-| `Ctrl-Shift-X` | Close the shell and go back. Shown in the frame title and the header. Terminal programs see the same code as `Ctrl-x` (with or without Shift), so k9w takes only the Shift form. Browsers do not reserve it (Firefox uses it to flip text direction in text fields; k9w blocks that in the terminal) |
+| `Ctrl-Shift-X` | Go back to the previous view; the terminal keeps running in its tab. Shown in the frame title and the header. Terminal programs see the same code as `Ctrl-x` (with or without Shift), so k9w takes only the Shift form. Browsers do not reserve it (Firefox uses it to flip text direction in text fields; k9w blocks that in the terminal) |
 | `:` `?` with focus outside the terminal | Command bar and help |
 
 | Event | Result |
 |---|---|
-| The process exits with code 0 (`exit`, `Ctrl-d` inside the shell) | The view closes and you return to the previous one |
-| The session ends any other way (error, non-zero exit, idle timeout, lost connection) | A banner says why. `Esc` or `Enter` goes back |
-| `Ctrl-Shift-X` | The session is closed and you return to the previous view |
+| The session ends (`exit`, `Ctrl-d`, an error, idle timeout, lost connection) | The tab gets the ended mark and keeps its scrollback; a flash at the bottom right says why (`shell ended (exit 0)`). `Esc` or `Enter` goes back; `alt-w` closes the tab |
+| `Ctrl-Shift-X` | You return to the previous view; the shell keeps running |
 | The server needs a recent two-factor verification | A "Verify it's you" dialog opens; see below |
 
 A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idle-timeout`) is closed by the server, and every shell after the maximum lifetime (default 4 hours, `--exec-max-lifetime`).
@@ -355,10 +354,34 @@ Needs `--feature-exec` (`feature-exec`), global `--feature-debug` (`feature-debu
 | `Tab` `Shift-Tab` | Next or previous field or button |
 | `Enter` | `<OK>` (start the debug session) |
 | `Esc`, click outside | Cancel the dialog |
-| `Ctrl-Shift-X` | Close the running debug session |
-| `Esc` `Enter` | Leave the end screen after the session finishes |
+| `Esc` `Ctrl-c` while it starts | Cancel the debug session |
+| `Ctrl-Shift-X` | Go back; the debug session keeps running in its tab |
+| `alt-w` | Close the tab (asks first while the session runs; ends it and deletes a copy or node debug pod) |
+| `Esc` `Enter` | Go back after the session finished |
 
-While the container starts, progress lines (`debugStatus`) appear above the terminal; once attached, the title shows `debug <pod>/<container>`. When the session ends, an end screen reports what happened to the pod or container: copy and node debug pods are deleted (or kept/failed, with their TTL as a safety net), while an ephemeral container stays in the pod until the pod is replaced and is visible in the Containers view (`EPHEMERAL` column) and the logs/shell pickers.
+Each debug session opens in a new tab of the terminal area (see [Terminal tabs](#terminal-tabs)). While the container starts, progress lines (`debugStatus`) appear above the terminal; once attached, the title shows `debug <pod>/<container>`. When the session ends, the tab gets the ended mark and a flash says what happened to the pod or container: copy and node debug pods are deleted (or kept/failed, with their TTL as a safety net), while an ephemeral container stays in the pod until the pod is replaced and is visible in the Containers view (`EPHEMERAL` column) and the logs/shell pickers.
+
+## Terminal tabs
+
+Every shell and debug session (pod, copy pod, node) is a tab of the terminal area, like the terminals of Teleport. `s` and `Shift-d` open a new tab and switch to the area; the other tabs keep running. The area is `:term` (also `:terms`, `:terminals`); leaving it (`Ctrl-Shift-X`, `Esc` on an ended tab, any other view) keeps every tab running, and the header shows `⌨ N terminals` (only while there are tabs), which leads back.
+
+The tab bar shows each tab's number, its target (`pod/container`, `node/<name>`, `debug <pod>`), the cluster in the cluster's label and colour, and its state: `●` live, a spinner while it starts, `ended` once it finished. `×` closes a tab. Ended tabs stay, with their scrollback, until you close them.
+
+| Key | Action |
+|---|---|
+| `alt-1`-`alt-9`, click | Switch to tab 1-9 |
+| `alt-←` `alt-→` | Previous or next tab |
+| `alt-t`, `+` | New terminal: a picker over the pods and nodes of every cluster you can see; type to find, `Tab` toggles between **Shell in a pod** and **Debug a pod or node**, `Enter` opens (then the container picker or the Debug dialog) |
+| `alt-w` | Close the tab (asks first while it runs) |
+| `alt-\` | Split view: two panes side by side, each fitted to its half |
+| `alt-Tab` or `alt-o`, click | Move the focus to the other pane (in split view) |
+| `Enter` on a closed tab | Reopen it: a new session |
+
+The `alt` keys work while the terminal has the focus; the terminal does not see them. Many systems take `alt-Tab` for the window switcher, hence `alt-o`. At most 8 terminals run at once (the server's limit, `terminal.maxSessions` in `/api/me`); `+` and `alt-t` are disabled at the limit, and a refusal by the server leaves no tab behind.
+
+**Files.** `⬆` uploads a file of your computer into the active tab's container: pick it or drop it on the terminal, choose the directory (default `/tmp`), and a progress bar follows the upload. `⬇` asks for an absolute path in the container and saves the file through the browser, with progress when its size is known. Files above the server's limit (`terminal.fileMaxBytes`, default 20 MiB) are refused before anything is sent, and so are file names with `..`, `/` or longer than 255 bytes. At most 3 transfers per user run at once. The container needs `sh` and `cat` for this (and `stat` or `wc` to download); a distroless image is refused with that reason.
+
+**After a reload** the tabs come back closed ("closed — press Enter or click to reopen"); nothing opens by itself, and reopening starts a new session (a debug tab makes a new debug pod). The list is kept in the browser's `localStorage` per user and address: only the targets (cluster, pod or node, container, debug image and profile), never a token or the output. Signing out closes every tab.
 
 ## Port forwarding
 

@@ -100,7 +100,7 @@ Every value is described in `values.yaml` and checked by `values.schema.json`; t
 reference is the [deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values).
 
 A `k9w:super-admin` can change runtime settings (`features.*`, global `debug.images` / `debug.sysadminProfile` / `debug.podTTL`, `auth.sessionIdleTimeout`,
-`auth.sessionAbsoluteTimeout`, `execIdleTimeout`, `state.readTimeout`, `state.unreadableAfter`, `logLevel`, `timezone`) live in **Admin > Security** and
+`auth.sessionAbsoluteTimeout`, `execIdleTimeout`, `terminal.maxSessions`, `terminal.fileMaxBytes`, `state.readTimeout`, `state.unreadableAfter`, `logLevel`, `timezone`) live in **Admin > Security** and
 **Admin > Server** (stored in Secret `k9w-settings`, synced across replicas without restarting
 pods), and per-cluster debug switches (`enabled`, `node.enabled`, `node.namespace`) in **Admin > Clusters > Edit > Debug**;
 deployment settings (`ingress.*`, `externalURL`, `trustedProxies`, `auth.groups`,

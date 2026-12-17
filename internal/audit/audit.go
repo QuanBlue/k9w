@@ -82,18 +82,23 @@ var (
 	ExecEnd        = Action{"exec_end"}
 	DebugStart     = Action{"debug_start"}
 	DebugEnd       = Action{"debug_end"}
-	LogRead        = Action{"logs"}
-	SecretReveal   = Action{"secret_reveal"}
-	ObjectApply    = Action{"apply"}
-	ObjectDelete   = Action{"delete"}
-	ObjectScale    = Action{"scale"}
-	ObjectRestart  = Action{"restart"}
-	ObjectRestore  = Action{"restore"}
-	NodeCordon     = Action{"node_cordon"}
-	NodeUncordon   = Action{"node_uncordon"}
-	NodeDrain      = Action{"node_drain"}
-	RolloutUndo    = Action{"rollout_undo"}
-	SetImage       = Action{"set_image"}
+	// TerminalFile is a file uploaded to or downloaded from a container through
+	// an open terminal (Resource "pods", Namespace and Name the pod, Detail "dir=up|down
+	// path=<cleaned path> size=<bytes> container=<c> cluster=<id>", and
+	// "reason=<code>" on a refusal or failure). The file content is never logged.
+	TerminalFile  = Action{"terminal_file"}
+	LogRead       = Action{"logs"}
+	SecretReveal  = Action{"secret_reveal"}
+	ObjectApply   = Action{"apply"}
+	ObjectDelete  = Action{"delete"}
+	ObjectScale   = Action{"scale"}
+	ObjectRestart = Action{"restart"}
+	ObjectRestore = Action{"restore"}
+	NodeCordon    = Action{"node_cordon"}
+	NodeUncordon  = Action{"node_uncordon"}
+	NodeDrain     = Action{"node_drain"}
+	RolloutUndo   = Action{"rollout_undo"}
+	SetImage      = Action{"set_image"}
 	// ObjectResources is a right-sizing apply: requests and limits of a workload.
 	ObjectResources  = Action{"set_resources"}
 	CronJobTrigger   = Action{"cronjob_trigger"}
@@ -294,7 +299,7 @@ var (
 func Actions() []string {
 	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, RecoveryCodesRenew, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
-		UserRevoke, PasswordChange, ExecStart, ExecEnd, DebugStart, DebugEnd, LogRead, SecretReveal, ObjectApply, ObjectDelete,
+		UserRevoke, PasswordChange, ExecStart, ExecEnd, DebugStart, DebugEnd, TerminalFile, LogRead, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, ObjectRestore, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, ObjectResources, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,

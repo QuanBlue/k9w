@@ -57,6 +57,10 @@ export interface HeaderProps {
   onPress?: (key: string) => void;
   /** True while some visible view has been waiting on the API server for > 3s. */
   apiSlow?: boolean;
+  /** Terminal tabs (running or not); the header names them only when there are some. */
+  terminals?: number;
+  /** Shows the terminal area (:term). */
+  onTerminals?: () => void;
 }
 
 export const ROWS = 6;
@@ -281,6 +285,11 @@ export function Header(props: HeaderProps): JSX.Element {
             <span class="cl-status cl-slow" role="status" data-api-slow="" title="A visible view has been waiting for the Kubernetes API server for more than 3 seconds">
               API server slow
             </span>
+          </Show>
+          <Show when={(props.terminals ?? 0) > 0 && props.onTerminals}>
+            <button type="button" class="link hdr-terms" tabindex="-1" data-hdr-terms="" title="Terminal tabs: they keep running in the background (:term)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onTerminals?.()}>
+              ⌨ {props.terminals} {props.terminals === 1 ? "terminal" : "terminals"}
+            </button>
           </Show>
         </dd>
         <dt>User:</dt>

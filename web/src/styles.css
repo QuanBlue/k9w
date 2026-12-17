@@ -389,6 +389,16 @@ body.splitting .admin-main {
   color: var(--title-hl);
   text-decoration: underline;
 }
+.info .hdr-terms {
+  margin-left: 0.6ch;
+  color: var(--menu-key);
+  white-space: nowrap;
+}
+.info .hdr-terms:hover,
+.info .hdr-terms:focus-visible {
+  color: var(--title-hl);
+  text-decoration: underline;
+}
 .info .hdr-switch {
   display: inline-flex;
   align-items: center;

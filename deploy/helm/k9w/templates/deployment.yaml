@@ -327,10 +327,19 @@ spec:
             - name: K9W_EXEC_MAX_LIFETIME
               value: {{ . | quote }}
             {{- end }}
+            {{- $term := .Values.terminal | default dict }}
+            {{- $termMax := int ($term.maxSessions | default 8) }}
+            {{- /* The deprecated maxShellsPerUser applies only while terminal.maxSessions is left at 8. */}}
+            {{- if or (ne $termMax 8) (not .Values.maxShellsPerUser) }}
+            - name: K9W_TERMINAL_MAX_SESSIONS
+              value: {{ $termMax | quote }}
+            {{- end }}
             {{- with .Values.maxShellsPerUser }}
             - name: K9W_MAX_SHELLS_PER_USER
               value: {{ . | quote }}
             {{- end }}
+            - name: K9W_TERMINAL_FILE_MAX_BYTES
+              value: {{ int64 ($term.fileMaxBytes | default 20971520) | quote }}
             {{- with .Values.streamRecheckInterval }}
             - name: K9W_STREAM_RECHECK_INTERVAL
               value: {{ . | quote }}

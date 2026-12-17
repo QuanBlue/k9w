@@ -79,6 +79,7 @@ Server → client:
 {"id":"3","t":"exit","code":0}
 {"id":"4","t":"debugStatus","text":"pulling image busybox:1.36"}
 {"id":"4","t":"debugReady","ns":"default","pod":"x","container":"debugger-ab12c"}
+{"id":"4","t":"term","session":"q2N4b3BxcnN0dXZ3eHl6MA","cluster":"default","ns":"default","pod":"x","container":"debugger-ab12c"}
 ```
 
 Requirements:
@@ -183,7 +184,8 @@ Refusals that are not about signing in keep their status.
  "k8sVersion":"v1.34.0",
  "stepUpValidUntil":"2026-01-01T00:00:00Z",   // absent when no recent step-up; absent in dev
  "expiresAt":"2026-01-01T12:00:00Z",         // absolute end of the session; absent in dev
- "idleExpiresAt":"2026-01-01T12:00:00Z"}     // end if the user stays idle, never after expiresAt; absent in dev
+ "idleExpiresAt":"2026-01-01T12:00:00Z",    // end if the user stays idle, never after expiresAt; absent in dev
+ "terminal":{"maxSessions":8,"fileMaxBytes":20971520}}  // live terminal limits (Appendix Q)
 ```
 
 Without a full session `/api/me` answers `401` with `error.code` one of
@@ -342,8 +344,11 @@ namespace of cluster-scoped objects, e.g. `/api/object/_/v1/pods/default/web-0`,
   own limit.
 - There is no operation for the logs of several pods: the aggregated view opens one `logs`
   stream per container, each checked like any other.
-- `exec` reasons on `err`: `feature_disabled` (403), `stepup_required` (401),
-  `too_many_shells` (429); for a running one `idle_timeout` and `max_lifetime` (408).
+- `exec` (and `debug`) reasons on `err`: `feature_disabled` (403), `stepup_required` (401),
+  `too_many_terminals` (429, "at most N terminals at once; close one": N is `terminal-max-sessions`,
+  counted per user over all their connections, shells and debug sessions together; one connection may
+  hold all of them); for a running one `idle_timeout` and `max_lifetime` (408). A ready one gets a
+  `term` frame (Appendix Q).
 - An open `exec` gets `err` 403 with reason `feature_disabled` when shells are switched off in the admin console.
 - Open watches, `logs` and `exec` get `err` 403 with reason `access_removed` when the cluster
   no longer allows them, or `access_unverified` when it gave no answer several times.
@@ -460,7 +465,7 @@ Editable keys (anything else is `400 unknown_setting`):
 
 | group | keys |
 |---|---|
-| features | `read-only`, `feature-exec`, `feature-secret-reveal`, `feature-port-forward`, `feature-ai` |
+| features | `read-only`, `feature-exec`, `terminal-max-sessions`, `terminal-file-max-bytes`, `feature-secret-reveal`, `feature-port-forward`, `feature-ai` |
 | sessions | `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
 | access | `groups` |
 | network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
@@ -2849,3 +2854,100 @@ Five global settings in group `debug` are exposed in `GET`/`PUT /api/admin/setti
 ### P.5 Audit
 
 Audit actions: `debug_start`, `debug_end` (counted alongside `exec_start` in activity statistics and change-action filters; `debug_end` is quiet in security feeds like `exec_end`), `cluster_debug_settings`, and `cluster_debug_test`. Detail for `debug_start`/`debug_end` includes `mode`, `profile`, `image`, `pod`, `container`, `target`, `node`, `cleanup`, `end`, `exit`, `ms`, and `session` (bounded to 160 characters).
+
+## Appendix Q. Terminal sessions and file transfer
+
+Shells (`op: "exec"`) and debug sessions (`op: "debug"`, every mode) are terminals. A user may
+keep several open at once, as tabs that stay alive while the page shows other views.
+
+### Q.1 Limits
+
+- At most `terminal-max-sessions` terminals per user (default 8, 1 to 32), counted over all
+  the user's connections and browser tabs, shells and debug sessions together, on each replica.
+  The connection limit is never lower: one connection may hold all of them. Over the limit the
+  `exec` or `debug` gets `{"id":..,"t":"err","code":429,"reason":"too_many_terminals","message":"at most 8 terminals at once; close one"}`
+  and is audited `denied: too_many_terminals`. A shell still closes after `exec-idle-timeout`
+  (15 min) without input and after `exec-max-lifetime`.
+- Both settings are live (in-cluster: no restart) in Admin > Server > Features,
+  `kind: "string"` holding a whole number: `terminal-max-sessions` (`--terminal-max-sessions`,
+  `K9W_TERMINAL_MAX_SESSIONS`, Helm `terminal.maxSessions`) and `terminal-file-max-bytes`
+  (`--terminal-file-max-bytes`, `K9W_TERMINAL_FILE_MAX_BYTES`, Helm `terminal.fileMaxBytes`;
+  default 20971520 = 20 MiB, 1048576 to 104857600). Another value is `400 invalid_setting`. A value
+  the Helm chart sets (other than the default) is read-only in the console: a change answers
+  `409 helm_managed`. `--max-shells-per-user` (`K9W_MAX_SHELLS_PER_USER`, Helm
+  `maxShellsPerUser`) is a deprecated alias, used (cut to 32) only when `terminal-max-sessions`
+  is not set.
+- `GET /api/me` carries the live values: `"terminal":{"maxSessions":8,"fileMaxBytes":20971520}`.
+
+### Q.2 The `term` frame
+
+When a shell is accepted by the API server, or a debug container is attached (right after
+`debugReady`), the server sends:
+
+```jsonc
+{"id":"3","t":"term","session":"q2N4b3BxcnN0dXZ3eHl6MA","cluster":"default","ns":"default","pod":"web-0","container":"app"}
+```
+
+- `session` is an opaque token, 128 random bits in base64url without padding (22 characters).
+  It names the live session server-side: its owner, cluster, namespace, pod, container, and the
+  identity (impersonation) the shell runs as. It dies when the stream ends (exit, close, idle
+  timeout, access removed, socket gone); it is never sent again and is not valid on another replica.
+- `cluster` is the cluster id (`default` for the primary one). For a debug session `ns`, `pod`
+  and `container` are the debug container's (the copy or node pod for those modes). `container`
+  is empty when a shell was opened without one (the pod's default container).
+
+### Q.3 Upload: `POST /api/terminal/{session}/upload?dir=<abs dir>&name=<file name>`
+
+The body is the raw file. Same rules as every other `POST /api/...`: session cookie,
+same origin, `X-CSRF-Token`; outside dev mode a two-factor step-up as for opening a shell
+(`401 stepup_required`). The file is written in the session's container, as the session's
+identity (`pods/exec`), by `sh -c '[ -d "$1" ] || exit 3; cat > "$2"' sh <dir> <dir>/<name>`:
+the path is an argument, never part of the script. An existing file is replaced.
+
+- `Content-Length` is required (`411 length_required`) and at most `terminal-file-max-bytes`
+  (`413 file_too_large`, before anything is read). The generic 1 MiB body limit does not apply.
+- `name`: 1 to 255 bytes of UTF-8, no `/`, no `..`, no NUL or other control character, not `.`
+  (`400 invalid_name`). `dir`: absolute, no NUL, at most 4096 bytes (`400 invalid_path`).
+- `200 {"path":"/tmp/notes.txt","size":13}` on success. The directory must exist
+  (`404 not_found`); a write the container refuses (permissions, a full disk, a directory of that
+  name) is `422 write_failed` with the shell's error line; a body shorter than its
+  `Content-Length` is `400 incomplete_body`.
+
+### Q.4 Download: `GET /api/terminal/{session}/download?path=<abs path>`
+
+Same session, origin and step-up rules. First `sh -c` checks the path and prints its size
+(`stat -c %s`, else `wc -c`), the path as an argument; then `cat <path>` streams it.
+
+- `path`: absolute, no NUL, not ending in `/` (`400 invalid_path`). A missing path, a directory
+  or anything but a regular file is `404 not_found` with a message; a file the shell's user cannot
+  read is `403 not_readable`.
+- A file larger than `terminal-file-max-bytes` is `413 file_too_large` before any byte is sent.
+  The bytes copied are capped too: a file that grows past the limit while it is sent ends the
+  response early (the connection is cut, so a partial file never looks complete).
+- `200` with `Content-Type: application/octet-stream`,
+  `Content-Disposition: attachment; filename="<ASCII name>"; filename*=UTF-8''<name>` and
+  `X-K9w-File-Size: <bytes>` (the size measured first; there is no `Content-Length`).
+
+### Q.5 Errors common to both
+
+`{"error":{"code":..,"message":..}}` as everywhere:
+
+| Status | Code | When |
+|---|---|---|
+| 404 | `unknown_session` | the token is not a live session of the caller (another user's token is the same), it ended, or the caller's identity on its cluster changed since it was opened |
+| 403 | `feature_disabled` | shells are switched off (`feature-exec`) |
+| 401 | `stepup_required` | no recent two-factor step-up (not in dev mode) |
+| 403 | `namespace_protected` | the namespace is protected for the caller |
+| 403 | `forbidden` | the cluster refused `pods/exec` for the session's identity |
+| 422 | `no_tools` | the image has no `sh`, `cat` or `stat`/`wc`: "the container image has no shell tools ..." |
+| 422 | `read_failed` | the file could not be read (the shell's error line follows) |
+| 429 | `too_many_transfers` | the user already runs 3 transfers |
+| 404 | `not_found` | the pod or container is gone, or (above) the file or directory |
+| 502 | `exec_failed` | the exec could not run; `504` when the transfer took over 10 minutes |
+| 405 | `method_not_allowed` | upload is `POST`, download `GET` |
+
+Every transfer, done or refused, writes an audit line: action `terminal_file`, resource `pods`,
+namespace and name the session's pod (none when the session is unknown), outcome `success`,
+`denied` or `failure`, and detail `dir=up|down path=<path> size=<bytes> container=<c or -> cluster=<id>`,
+plus `reason=<code>` on a refusal or failure. The path keeps letters, digits and `-_.:/` (others
+become `_`) and is cut to fit the 160-byte detail. The file content is never logged.

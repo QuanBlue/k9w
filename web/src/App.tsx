@@ -39,6 +39,7 @@ import { themeById } from "./themes";
 import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
+import { DEFAULT_FILE_MAX_BYTES, DEFAULT_MAX_SESSIONS, terminals } from "./term/sessions";
 import { ContainersList, ResourceList } from "./views/TableView";
 import { LoadSpinner, PendingView } from "./components/LoadSpinner";
 import { isPageHidden, onVisibilityChange, restoreScrolls, retainable, RETAIN_MAX_MS, snapshotScreen, viewsLoading, viewsSlow } from "./viewLoad";
@@ -46,7 +47,7 @@ import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { prefChanged } from "./prefsBus";
-import { OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, XRAY_RES } from "./names";
+import { OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, TERMINALS_RES, XRAY_RES } from "./names";
 import { deniedActions, isHistoryRes, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { RIGHTSIZING_RES } from "./rightsizing";
@@ -131,6 +132,7 @@ const KeysDialog = lazyDialog(
 const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i view");
 // So is the list of port forwards (:pf), which only some servers offer.
 const RightSizingView = lazyView(() => import("./views/RightSizingView"), "Right-sizing", "the right-sizing suggestions");
+const TerminalsView = lazyView(() => import("./views/TerminalsView").then((m) => ({ default: m.TerminalsView })), "Terminals", "the terminal area");
 const PortForwardsView = lazyView(() => import("./views/PortForwardsView"), "PortForwards", "the list of port forwards");
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
@@ -170,6 +172,7 @@ type ViewSpec =
   | { kind: "pulses" }
   | { kind: "overview" }
   | { kind: "bookmarks" }
+  | { kind: "terminals" }
   | { kind: "portforwards" }
   | { kind: "rightsizing" }
   | { kind: "cani" }
@@ -460,6 +463,15 @@ export function App(props: AppProps): JSX.Element {
     if (r.resource === BOOKMARKS_RES) {
       return r.name === undefined ? { kind: "bookmarks" } : { kind: "error", message: "bookmarks have no object views; open them with :bm" };
     }
+    // Nor is the terminal area: /ns/_/k9w-terminals (its tabs belong to no cluster).
+    if (r.resource === TERMINALS_RES) {
+      if (r.name !== undefined) return { kind: "error", message: "the terminals have no object views; open them with :term" };
+      if (r.ns !== CLUSTER_NS) {
+        queueMicrotask(() => router.navigate({ ...r, ns: CLUSTER_NS, filter: undefined, sort: undefined }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "terminals" };
+    }
     // Nor is the cluster overview: /ns/_/overview.
     if (r.resource === OVERVIEW_RES) {
       // /ns/_/overview/<block>: the detail of one block of it.
@@ -585,6 +597,19 @@ export function App(props: AppProps): JSX.Element {
       case "decode":
         return hit.group === "" && hit.resource === "secrets" ? { kind: "text", res: hit, text: "decode" } : { kind: "error", message: "decode exists only for Secrets" };
     }
+  });
+
+  // The terminal tabs live outside this app (a cluster switch rebuilds it): they report here, and
+  // take the account's limits and the node debug namespaces of the clusters from here.
+  createEffect(() => {
+    const t = props.me.terminal;
+    terminals().configure({
+      username: props.me.username,
+      maxSessions: t?.maxSessions ?? DEFAULT_MAX_SESSIONS,
+      fileMaxBytes: t?.fileMaxBytes ?? DEFAULT_FILE_MAX_BYTES,
+      flash: setFlash,
+      nodeNamespace: (c) => (featuresFor(c) ?? (c === myCluster ? props.me.features : undefined))?.debug?.nodeNamespace,
+    });
   });
 
   const env: Env = {
@@ -767,6 +792,7 @@ export function App(props: AppProps): JSX.Element {
       return;
     }
     forgetLinks();
+    terminals().closeAll();
     props.onLoggedOut();
   }
 
@@ -858,6 +884,10 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "overview":
         router.navigate({ ns: CLUSTER_NS, resource: OVERVIEW_RES });
+        return;
+      case "terminals":
+        // On top of the view it was opened from, so Esc goes back there (the terminals keep running).
+        if (route().resource !== TERMINALS_RES) router.navigate({ ns: CLUSTER_NS, resource: TERMINALS_RES }, { child: true });
         return;
       case "xray": {
         const ns = c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns;
@@ -1235,7 +1265,7 @@ export function App(props: AppProps): JSX.Element {
         >
           Skip to the view
         </button>
-        <Header me={env.me} cluster={clusterInfo()} apiSlow={viewsSlow() > 0} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={(k) => { if (prompt()) closePrompt(prompt() === ":"); press(k); }} />
+        <Header me={env.me} cluster={clusterInfo()} apiSlow={viewsSlow() > 0} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} terminals={terminals().tabs().length} onTerminals={() => runCommand("term")} onPress={(k) => { if (prompt()) closePrompt(prompt() === ":"); press(k); }} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -1315,6 +1345,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "bookmarks"}>
                 <BookmarksView />
+              </Match>
+              <Match when={spec().kind === "terminals"}>
+                <TerminalsView />
               </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
@@ -1590,7 +1623,8 @@ export function App(props: AppProps): JSX.Element {
               setThemeOpen(false);
               if (kept) setFlash(`theme: ${describeTheme()}`);
               // Back to the terminal when a shell is open, else to the view.
-              const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");
+              // (The terminal of the focused pane; the parked ones of other tabs are not in a pane.)
+              const term = document.querySelector<HTMLElement>(".term-pane-wrap-focus .xterm-helper-textarea") ?? document.querySelector<HTMLElement>(".term-slot .xterm-helper-textarea");
               if (term) queueMicrotask(() => term.focus());
               else focusView();
             }}
@@ -1689,7 +1723,8 @@ export function App(props: AppProps): JSX.Element {
               setGuideFrom(undefined);
               setGuideOpen(false);
               // Back to the terminal when a shell is open, else to the view.
-              const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");
+              // (The terminal of the focused pane; the parked ones of other tabs are not in a pane.)
+              const term = document.querySelector<HTMLElement>(".term-pane-wrap-focus .xterm-helper-textarea") ?? document.querySelector<HTMLElement>(".term-slot .xterm-helper-textarea");
               if (term) queueMicrotask(() => term.focus());
               else focusView();
             }}

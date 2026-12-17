@@ -1617,6 +1617,8 @@ T("alerts: per-cluster configuration and permissions", async () => {
     await expect(dlg).toBeVisible();
     await expect(dlg.locator('[data-act="add-channel"]')).toHaveCount(0);
     await dlg.locator("#al-in-enabled").click();
+    // The tab shows one section at a time (its sidebar): the channels are under Channels.
+    await dlg.getByRole("listbox", { name: "Alerts sections" }).getByRole("option", { name: /^Channels/ }).click();
     // Channels (bot tokens, chat links) are super-admin only: <Add channel> is disabled and no token input is editable.
     const addCh = dlg.locator('[data-act="add-channel"]');
     await expect(addCh).toBeVisible();

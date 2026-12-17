@@ -24,6 +24,7 @@ import { finishStepUp, stepUpPending } from "./auth/stepup";
 import { BASE, withBase } from "./base";
 import { createRouter, DEFAULT_ROUTE, type Router } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
+import { terminals } from "./term/sessions";
 import "./styles.css";
 import "./themes.css";
 
@@ -64,9 +65,14 @@ const ws = new WsClient(wsURL(window.location, BASE, currentCluster()));
 window.addEventListener("online", () => ws.retryNow());
 // A step-up replaces the session cookie for every tab. What is open stays open (ws.sessionReplaced).
 const tabs = typeof BroadcastChannel === "function" ? new BroadcastChannel(`k9w-session${BASE}`) : undefined;
-tabs?.addEventListener("message", () => ws.sessionReplaced());
+tabs?.addEventListener("message", () => {
+  ws.sessionReplaced();
+  terminals().sessionReplaced();
+});
 setSessionRotatedHandler(() => {
   ws.sessionReplaced();
+  // The terminal tabs have sockets of their own (one per cluster).
+  terminals().sessionReplaced();
   tabs?.postMessage("rotated");
 });
 

@@ -37,7 +37,7 @@ func readDebugAny(t *testing.T, c *websocket.Conn, d time.Duration) (debugFrame,
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	typ, b, err := c.Read(ctx)
+	typ, b, err := readSkipTerm(ctx, c)
 	if err != nil {
 		return debugFrame{}, nil, false
 	}
@@ -481,10 +481,11 @@ func TestDebugGateOrder(t *testing.T) {
 	})
 
 	// Shell limit shared between exec and debug.
-	t.Run("too_many_shells shared with exec", func(t *testing.T) {
+	t.Run("too_many_terminals shared with exec", func(t *testing.T) {
 		ds := newFakeDebugStreamer()
 		c, _, aud := debugServer(t, ds, func(h *Handler) {
 			h.MaxExec = 1
+			h.MaxExecPerUser = 1
 		})
 		// Open 1 exec session.
 		write(t, c, `{"op":"exec","id":"e1","ns":"default","pod":"p","container":"c","command":["sh"],"cols":80,"rows":24}`)
@@ -494,23 +495,23 @@ func TestDebugGateOrder(t *testing.T) {
 		if !ok || bin == nil {
 			t.Fatal("exec did not respond")
 		}
-		// Debug session must hit too_many_shells and create nothing.
+		// Debug session must hit too_many_terminals and create nothing.
 		write(t, c, `{"op":"debug","id":"d1","mode":"ephemeral","ns":"default","pod":"p","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
-		if f := readDebugFrame(t, c); f.T != "err" || f.Code != 429 || f.Reason != "too_many_shells" {
-			t.Fatalf("got %+v, want 429 too_many_shells", f)
+		if f := readDebugFrame(t, c); f.T != "err" || f.Code != 429 || f.Reason != "too_many_terminals" {
+			t.Fatalf("got %+v, want 429 too_many_terminals", f)
 		}
 		if ds.totalCreates() != 0 {
-			t.Fatal("created on too_many_shells")
+			t.Fatal("created on too_many_terminals")
 		}
 		evs := waitAuditCount(t, aud, 2)
 		found := false
 		for _, ev := range evs {
-			if ev.Action == "debug.start" && ev.Outcome == "denied: too_many_shells" {
+			if ev.Action == "debug.start" && ev.Outcome == "denied: too_many_terminals" {
 				found = true
 			}
 		}
 		if !found {
-			t.Fatalf("missing too_many_shells audit: %+v", evs)
+			t.Fatalf("missing too_many_terminals audit: %+v", evs)
 		}
 		write(t, c, `{"op":"close","id":"e1"}`)
 	})

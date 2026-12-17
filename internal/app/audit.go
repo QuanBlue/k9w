@@ -35,6 +35,20 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 	if ip, err := netip.ParseAddr(e.SourceIP); err == nil {
 		ev.SourceIP = ip.Unmap()
 	}
+	if e.Action == "terminal_file" {
+		// The detail is built (and cleaned) by the ws package.
+		ev.Action, ev.Detail = audit.TerminalFile, e.Detail
+		switch {
+		case e.Outcome == "success":
+			ev.Outcome = audit.Success
+		case strings.HasPrefix(e.Outcome, "denied"):
+			ev.Outcome = audit.Denied
+		default:
+			ev.Outcome = audit.Failure
+		}
+		b.Auditor.Record(ev)
+		return
+	}
 	switch e.Action {
 	case "exec.start":
 		ev.Action = audit.ExecStart

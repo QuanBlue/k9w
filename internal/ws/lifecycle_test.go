@@ -128,10 +128,10 @@ func TestShellsPerUser(t *testing.T) {
 	}
 	t.Cleanup(func() { c3.CloseNow() })
 	write(t, c3, execMsg("c"))
-	if f := readFrame(t, c3); f.T != "err" || f.ID != "c" || f.Code != 429 || f.Reason != "too_many_shells" {
+	if f := readFrame(t, c3); f.T != "err" || f.ID != "c" || f.Code != 429 || f.Reason != "too_many_terminals" {
 		t.Fatalf("got %+v", f)
 	}
-	if last := aud.events()[len(aud.events())-1]; last.Outcome != "denied: too_many_shells" {
+	if last := aud.events()[len(aud.events())-1]; last.Outcome != "denied: too_many_terminals" {
 		t.Fatalf("audit %+v", last)
 	}
 	write(t, c, `{"op":"close","id":"a"}`)

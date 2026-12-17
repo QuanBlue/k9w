@@ -108,12 +108,13 @@ func isLoopbackName(h string) bool {
 
 // ownBodyLimit are the routes whose handler bounds the body itself, above
 // maxBodyBytes: the upload of a backup to restore (auth.AdminUpload, 64 MiB;
-// docs/api.md H). The generic limit would refuse any backup over 1 MiB.
+// docs/api.md H), and a terminal upload (isTerminalUpload). The generic limit
+// would refuse any backup or file over 1 MiB.
 var ownBodyLimit = map[string]bool{"POST /api/admin/backup/preview": true}
 
 func (s *Server) limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ownBodyLimit[r.Method+" "+r.URL.Path] {
+		if ownBodyLimit[r.Method+" "+r.URL.Path] || isTerminalUpload(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

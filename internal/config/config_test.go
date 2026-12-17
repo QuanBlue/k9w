@@ -394,6 +394,55 @@ func TestLoad(t *testing.T) {
 			wantErr: "invalid number",
 		},
 		{
+			name:    "no terminals per user",
+			args:    []string{"--dev-kubeconfig", "--terminal-max-sessions", "0"},
+			wantErr: "terminal-max-sessions must be between 1 and 32",
+		},
+		{
+			name:    "too many terminals per user",
+			args:    []string{"--dev-kubeconfig"},
+			env:     map[string]string{"K9W_TERMINAL_MAX_SESSIONS": "33"},
+			wantErr: "terminal-max-sessions must be between 1 and 32",
+		},
+		{
+			name:    "terminal file limit below 1 MiB",
+			args:    []string{"--dev-kubeconfig", "--terminal-file-max-bytes", "1048575"},
+			wantErr: "terminal-file-max-bytes",
+		},
+		{
+			name:    "terminal file limit above 100 MiB",
+			args:    []string{"--dev-kubeconfig"},
+			env:     map[string]string{"K9W_TERMINAL_FILE_MAX_BYTES": "104857601"},
+			wantErr: "terminal-file-max-bytes",
+		},
+		{
+			name:    "terminal file limit not a number",
+			args:    []string{"--dev-kubeconfig"},
+			env:     map[string]string{"K9W_TERMINAL_FILE_MAX_BYTES": "20MiB"},
+			wantErr: "invalid number",
+		},
+		{
+			name: "terminal limits",
+			args: []string{"--dev-kubeconfig", "--terminal-max-sessions", "12"},
+			env:  map[string]string{"K9W_TERMINAL_FILE_MAX_BYTES": "52428800", "K9W_MAX_SHELLS_PER_USER": "3"},
+			check: func(t *testing.T, c *Config) {
+				// The deprecated alias does not win over the new setting.
+				if c.TerminalMaxSessions != 12 || c.TerminalFileMaxBytes != 50<<20 || c.Sources["terminal-max-sessions"] != "flag" || c.Sources["terminal-file-max-bytes"] != "env" {
+					t.Errorf("terminal: %d %d %v", c.TerminalMaxSessions, c.TerminalFileMaxBytes, c.Sources)
+				}
+			},
+		},
+		{
+			name: "terminal defaults and the old shell cap",
+			args: []string{"--dev-kubeconfig", "--max-shells-per-user", "50"},
+			check: func(t *testing.T, c *Config) {
+				// Alone, the old cap applies, cut to the new maximum.
+				if c.TerminalMaxSessions != 32 || c.TerminalFileMaxBytes != DefaultTerminalFileMaxBytes {
+					t.Errorf("terminal: %d %d", c.TerminalMaxSessions, c.TerminalFileMaxBytes)
+				}
+			},
+		},
+		{
 			name:    "stream recheck too often",
 			args:    []string{"--dev-kubeconfig", "--stream-recheck-interval", "1s"},
 			wantErr: "stream-recheck-interval",
@@ -403,7 +452,7 @@ func TestLoad(t *testing.T) {
 			args: []string{"--dev-kubeconfig", "--exec-max-lifetime", "30m"},
 			env:  map[string]string{"K9W_MAX_SHELLS_PER_USER": "3", "K9W_STREAM_RECHECK_INTERVAL": "15s"},
 			check: func(t *testing.T, c *Config) {
-				if c.ExecMaxLifetime != 30*time.Minute || c.MaxShellsPerUser != 3 || c.StreamRecheckInterval != 15*time.Second {
+				if c.ExecMaxLifetime != 30*time.Minute || c.MaxShellsPerUser != 3 || c.TerminalMaxSessions != 3 || c.StreamRecheckInterval != 15*time.Second {
 					t.Errorf("limits: %v %d %v", c.ExecMaxLifetime, c.MaxShellsPerUser, c.StreamRecheckInterval)
 				}
 				if c.Sources["exec-max-lifetime"] != "flag" || c.Sources["max-shells-per-user"] != "env" {

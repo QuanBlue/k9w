@@ -67,6 +67,11 @@ type ExecOptions struct {
 	Stdout    io.Writer
 	// Resize blocks until the next size and returns false when there are no more.
 	Resize func() (TerminalSize, bool)
+	// Raw runs the command without a TTY, for byte-exact input and output
+	// (file transfer): stdin is opened only when Stdin is set, and Stderr, when
+	// set, gets the error output apart from Stdout. Resize is ignored.
+	Raw    bool
+	Stderr io.Writer
 }
 
 type sizeQueue func() (TerminalSize, bool)
@@ -96,6 +101,11 @@ func (c *Client) Exec(ctx context.Context, ns, pod string, o ExecOptions) (int, 
 	}
 	u := c.base.JoinPath("api", "v1", "namespaces", ns, "pods", pod, "exec")
 	q := url.Values{"command": o.Command, "stdin": {"true"}, "stdout": {"true"}, "tty": {"true"}}
+	if o.Raw {
+		q.Set("tty", "false")
+		q.Set("stdin", strconv.FormatBool(o.Stdin != nil))
+		q.Set("stderr", strconv.FormatBool(o.Stderr != nil))
+	}
 	if o.Container != "" {
 		q.Set("container", o.Container)
 	}
@@ -121,7 +131,9 @@ func (c *Client) Exec(ctx context.Context, ns, pod string, o ExecOptions) (int, 
 
 func (c *Client) runExec(ctx context.Context, cfg *rest.Config, u *url.URL, o ExecOptions) (int, error) {
 	opts := remotecommand.StreamOptions{Stdin: o.Stdin, Stdout: o.Stdout, Tty: true}
-	if o.Resize != nil {
+	if o.Raw {
+		opts = remotecommand.StreamOptions{Stdin: o.Stdin, Stdout: o.Stdout, Stderr: o.Stderr}
+	} else if o.Resize != nil {
 		opts.TerminalSizeQueue = sizeQueue(o.Resize)
 	}
 	// Executors are not safe for concurrent use; build them per session.

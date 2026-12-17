@@ -184,6 +184,10 @@ type Options struct {
 	ClusterDebugFn func(cluster string) ws.ClusterDebug
 	// ExecIdleFn, when set, overrides Config.ExecIdleTimeout dynamically.
 	ExecIdleFn func() time.Duration
+	// TerminalMaxSessionsFn and TerminalFileMaxBytesFn, when set, override
+	// Config.TerminalMaxSessions and Config.TerminalFileMaxBytes at runtime.
+	TerminalMaxSessionsFn  func() int
+	TerminalFileMaxBytesFn func() int64
 	// TimezoneFn, when set, supplies Config.Timezone dynamically at runtime.
 	TimezoneFn func() string
 	// Sizing gives the sizing report the metrics source of each cluster and the
@@ -427,18 +431,21 @@ func New(o Options) (*Server, error) {
 			}
 			return nil
 		},
-		Recheck:         recheck,
-		RecheckInterval: o.WSRecheckInterval,
-		RecheckFresh:    o.WSRecheckFresh,
-		MaxExec:         o.Config.MaxExecSessions,
-		ExecIdleTimeout: o.Config.ExecIdleTimeout,
-		ExecIdleFn:      o.ExecIdleFn,
-		ExecMaxLifetime: o.Config.ExecMaxLifetime,
-		MaxExecPerUser:  o.Config.MaxShellsPerUser,
-		AccessInterval:  o.Config.StreamRecheckInterval,
-		Auditor:         o.Auditor,
-		ClientIP:        s.clientIP,
-		AI:              assistant,
+		Recheck:           recheck,
+		RecheckInterval:   o.WSRecheckInterval,
+		RecheckFresh:      o.WSRecheckFresh,
+		MaxExec:           o.Config.MaxExecSessions,
+		ExecIdleTimeout:   o.Config.ExecIdleTimeout,
+		ExecIdleFn:        o.ExecIdleFn,
+		ExecMaxLifetime:   o.Config.ExecMaxLifetime,
+		MaxExecPerUser:    o.Config.TerminalSessions(),
+		MaxExecPerUserFn:  o.TerminalMaxSessionsFn,
+		TerminalFileMax:   o.Config.TerminalFileMax(),
+		TerminalFileMaxFn: o.TerminalFileMaxBytesFn,
+		AccessInterval:    o.Config.StreamRecheckInterval,
+		Auditor:           o.Auditor,
+		ClientIP:          s.clientIP,
+		AI:                assistant,
 		Refused: func(r *http.Request, upgrade bool, user string) {
 			kind := stats.SecForbidden
 			if upgrade {
@@ -466,6 +473,7 @@ func New(o Options) (*Server, error) {
 	wsh.Protect = s.wsProtect
 	o.Hub.SetHidden(s.protect.Hidden)
 	s.ws = wsh
+	wsh.TermResolve = s.termResolve
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/me", s.meAPI())
@@ -487,6 +495,7 @@ func New(o Options) (*Server, error) {
 	s.historyRoutes(mux)
 	s.helmRoutes(mux)
 	s.portForwardRoutes(mux)
+	mux.Handle("/api/terminal/{session}/{op}", http.HandlerFunc(s.handleTerminalFile))
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
 	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}", s.api(s.handleXRay))
 	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleXRay))

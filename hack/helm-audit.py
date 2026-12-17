@@ -565,7 +565,7 @@ def main() -> int:
         ("auth.sessionAbsoluteTimeout", "DefaultSessionAbsolute", "internal/config/config.go", "dur"),
         ("execIdleTimeout", "DefaultExecIdle", "internal/config/config.go", "dur"),
         ("execMaxLifetime", "DefaultExecMaxLifetime", "internal/config/config.go", "dur"),
-        ("maxShellsPerUser", "DefaultMaxShellsPerUser", "internal/config/config.go", "int"),
+        ("terminal.maxSessions", "DefaultTerminalMaxSessions", "internal/config/config.go", "int"),
         ("streamRecheckInterval", "DefaultStreamRecheck", "internal/config/config.go", "dur"),
         ("state.readTimeout", "DefaultStateReadTimeout", "internal/config/config.go", "dur"),
         ("state.unreadableAfter", "DefaultStateUnreadableAfter", "internal/config/config.go", "dur"),

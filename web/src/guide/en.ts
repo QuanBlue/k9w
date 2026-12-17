@@ -65,7 +65,7 @@ export const en: Section[] = [
             ],
           },
           { list: ["`ctrl-a` marks every row shown."], need: "write" },
-          { list: ["`ctrl-shift-x` closes a shell."], need: "exec" },
+          { list: ["`ctrl-shift-x` leaves a shell running in its tab; `alt-w` closes it."], need: "exec" },
           { list: ["`shift-f` makes a link, not a local port."], need: "pf" },
         ],
       },
@@ -723,8 +723,25 @@ export const en: Section[] = [
           {
             keys: [
               ["s", "Open the shell"],
-              ["ctrl-shift-x", "Close it and go back"],
-              ["exit / ctrl-d", "End it from inside"],
+              ["ctrl-shift-x", "Go back; it keeps running in its tab"],
+              ["exit / ctrl-d", "End it from inside; the tab stays, marked ended"],
+            ],
+          },
+          { h: "Terminal tabs" },
+          {
+            keys: [
+              [":term", "The terminal area; the header shows `⌨ N terminals`"],
+              ["alt-1 … alt-9", "Switch to a tab (or click it)"],
+              ["alt-← / alt-→", "Previous or next tab"],
+              ["alt-t", "New terminal: find a pod or node on any cluster"],
+              ["alt-w", "Close the tab (asks while it runs)"],
+              ["alt-\\", "Two panes side by side; alt-o moves between them"],
+            ],
+          },
+          {
+            list: [
+              "`⬆` and `⬇` in the tab bar upload a file (default `/tmp`, or drop it on the terminal) and download one by its path.",
+              "After a reload the tabs come back closed: `Enter` reopens one as a new session.",
             ],
           },
           {
@@ -732,7 +749,7 @@ export const en: Section[] = [
               "Every key goes to the container, `Esc` and `:` included, so vim and less work.",
               "A shell opened from a link or reload asks first.",
               "It closes after 15 minutes without input, after 4 hours at most, and soon after your access is removed.",
-              "At most 8 shells at once by default.",
+              "At most 8 terminals at once by default.",
             ],
           },
           { warn: "The server needs `--feature-exec`. Closing sends Ctrl-C and end of input; a full-screen program may keep running." },
@@ -791,8 +808,9 @@ export const en: Section[] = [
             keys: [
               ["shift-d", "Open the debug dialog on a pod or container", "debug"],
               ["shift-d", "Open the node debug dialog on a node (admin / cluster-admin)", "nodeDebug"],
-              ["ctrl-shift-x", "Close the running debug session"],
-              ["exit / ctrl-d", "End the session and show the cleanup status"],
+              ["ctrl-shift-x", "Go back; the session keeps running in its tab"],
+              ["alt-w", "Close the tab: ends the session and deletes a copy or node pod"],
+              ["exit / ctrl-d", "End the session; the flash shows the cleanup status"],
             ],
           },
           { h: "Pod modes", need: "debug" },

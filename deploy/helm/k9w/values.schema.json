@@ -257,7 +257,15 @@
     },
     "execIdleTimeout": {"$ref": "#/definitions/duration"},
     "execMaxLifetime": {"$ref": "#/definitions/duration"},
-    "maxShellsPerUser": {"type": "integer", "minimum": 1, "maximum": 100},
+    "maxShellsPerUser": {"description": "Deprecated: use terminal.maxSessions. Used only while terminal.maxSessions is 8; cut to 32.", "type": ["integer", "null"], "minimum": 1, "maximum": 100},
+    "terminal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxSessions": {"description": "Terminals (shells and debug sessions) one user may have open at once, over all their browser tabs.", "type": "integer", "minimum": 1, "maximum": 32},
+        "fileMaxBytes": {"description": "Largest file uploaded to or downloaded from a container through a terminal, in bytes.", "type": "integer", "minimum": 1048576, "maximum": 104857600}
+      }
+    },
     "streamRecheckInterval": {"$ref": "#/definitions/duration"},
     "state": {
       "type": "object",

@@ -25,6 +25,7 @@ const COMMANDS: Row[] = [
   [":rightsizing [ns|all]", "Requests and limits against real use, with suggestions (also :rsz)", "rightSizing"],
   [":overview", "Cluster overview, the page k9w opens on (also :ov, :home)"],
   [":bm", "Bookmarks of this browser (also :bookmarks); shift-b on a list adds one"],
+  [":term", "Terminal tabs: shells and debug sessions, which keep running in the background (also :terms, :terminals)"],
   [":ctx [id]", "Cluster picker, or switch to cluster <id> (also :context, :cluster)"],
   [":theme", "Theme picker (live preview)"],
   [":theme <name>|auto", "Set a theme; auto follows the OS"],

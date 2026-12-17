@@ -254,14 +254,22 @@ test("personal profile: all sections, single Esc hint in Statistics, and Select 
   await expectClean(page, w);
 });
 
-test("shell exit chord (Ctrl-Shift-X) closes a running shell", async () => {
+test("shell back chord (Ctrl-Shift-X) leaves a running shell in its tab; alt-w closes it", async () => {
   await command(page, `pods ${NS}`);
   await loaded(page);
   await selectRow(page, "restarted");
   await page.keyboard.press("s");
-  await expect(title(page)).toContainText(/Shell/);
+  await expect(title(page)).toContainText(/Terminals\(/);
+  await expect(title(page)).toContainText("<ctrl-shift-x> back");
   await waitTerm(page, /[$#]\s*$/);
   await page.keyboard.press("Control+Shift+X");
   await expect(title(page)).toContainText(/Pods/);
+  // Still running: the header leads back to it.
+  await expect(page.locator("[data-hdr-terms]")).toContainText(/\d+ terminals?/);
+  await page.locator("[data-hdr-terms]").click();
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-live/);
+  await page.keyboard.press("Alt+KeyW");
+  await page.locator(".dialog-confirm").getByRole("button", { name: "<Close>" }).click();
+  await expect(page.locator(".term-tab-live")).toHaveCount(0);
   await expectClean(page, w);
 });

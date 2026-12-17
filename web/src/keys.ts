@@ -178,6 +178,13 @@ export type Action =
   | "markRange"
   | "markAll"
   | "markClear"
+  | "termTab"
+  | "termStep"
+  | "termClose"
+  | "termSplit"
+  | "termPane"
+  | "termNew"
+  | "termReopen"
   | "retry";
 
 /**
@@ -198,6 +205,9 @@ export type Action =
  * - logs: log view toggles
  * - ended: a finished shell session
  * - shell: a shell view that is starting or running (keys outside the terminal)
+ * - term: the terminal area (:term), its tabs and panes. Alt chords, read even while the terminal
+ *   has the keyboard (the area's own listener; keyName() leaves Alt to the browser)
+ * - termClosed: the active tab was restored after a reload and is closed: Enter opens it again
  * - edit, delete, kill, scale, restart, secret: write actions for the resource (D.2);
  *   bound even when the server disables them, so the key can say so
  * - editor: the YAML editor, with focus outside CodeMirror (inside, CodeMirror maps the same keys)
@@ -244,6 +254,8 @@ export type KeyCtx =
   | "logs"
   | "ended"
   | "shell"
+  | "term"
+  | "termClosed"
   | "edit"
   | "delete"
   | "kill"
@@ -308,6 +320,7 @@ export interface Binding {
 export const SHELL_EXIT = "C-S-x";
 
 const digits = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
+const digitsAlt = (from: number, to: number) => digits(from, to).map((d) => `A-${d}`);
 
 export const BINDINGS: readonly Binding[] = [
   // navigation
@@ -632,7 +645,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Escape"], action: "escape", help: "Back / leave full screen", ctx: "logs", group: "general" },
   // shell: Esc belongs to the program in the terminal, so leaving needs a chord that
   // terminal programs do not use and browsers do not reserve.
-  { keys: [SHELL_EXIT], action: "leave", help: "Close shell", ctx: "shell", group: "general", hint: true },
+  { keys: [SHELL_EXIT], action: "leave", help: "Back to the view (the terminals keep running)", hintLabel: "Back", ctx: "shell", group: "general", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back to the terminal (focus outside it)", ctx: "shell", group: "general" },
   // YAML editor, focus outside CodeMirror (inside it is vim: :w applies and stays, :wq / :x apply and go back,
   // :q goes back, Ctrl-s applies and goes back; Esc is vim's alone and never leaves the editor. The ":" entries
@@ -643,6 +656,15 @@ export const BINDINGS: readonly Binding[] = [
   { keys: [":q"], action: "exQuit", help: "Back (vim; asks first when changed)", ctx: "editor", group: "general", hint: true },
   // Before the editor is open (reveal, loading, error) there is no vim: Esc goes back.
   { keys: ["Escape"], action: "escape", help: "Back, before the editor opens", ctx: "editor", group: "general" },
+  // the terminal area (:term): tabs and panes. Alt chords, so that they work inside the terminal too.
+  { keys: digitsAlt(1, 9), action: "termTab", help: "Terminal tab 1-9", ctx: "term", group: "navigation" },
+  { keys: ["A-ArrowRight", "A-ArrowLeft"], action: "termStep", help: "Next / previous terminal tab", hintLabel: "Next/prev tab", ctx: "term", group: "navigation", hint: true },
+  { keys: ["A-t"], action: "termNew", help: "New terminal: pick a node or pod (any cluster)", hintLabel: "New terminal", ctx: "term", group: "resource", hint: true },
+  { keys: ["A-w"], action: "termClose", help: "Close the terminal tab (asks first while it runs)", hintLabel: "Close tab", ctx: "term", group: "resource", hint: true },
+  { keys: ["A-\\"], action: "termSplit", help: "Split view: two panes side by side, or one", hintLabel: "Split", ctx: "term", group: "general", hint: true },
+  { keys: ["A-Tab", "A-o"], action: "termPane", help: "Other pane (split view)", hintLabel: "Other pane", ctx: "term", group: "navigation" },
+  { keys: ["Enter"], action: "termReopen", help: "Reopen the closed terminal (a new session)", hintLabel: "Reopen", ctx: "termClosed", group: "resource", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "termClosed", group: "general" },
   // finished shell
   { keys: ["Escape", "Enter"], action: "escape", help: "Back", ctx: "ended", group: "general", hint: true },
   // inline problem panel retry (enabled only when "r" does not clash with the view's own keys)
@@ -677,6 +699,22 @@ export function keyName(e: KeyEventLike): string | null {
     return (e.shiftKey && /^[a-z]$/i.test(ch) ? "C-S-" : "C-") + ch.toLowerCase();
   }
   return e.key;
+}
+
+/** Alt chords by physical key (macOS gives Option+1 as "¡"): "A-1", "A-w", "A-\\", "A-ArrowLeft", "A-Tab". */
+const ALT_CODES: Record<string, string> = { Backslash: "\\", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", Tab: "Tab" };
+
+/** The name of an Alt chord ("A-1"), or null for anything else (Ctrl or Meta held too). Only the terminal area reads these. */
+export function altKeyName(e: Pick<KeyEventLike, "key" | "code" | "ctrlKey" | "metaKey" | "altKey">): string | null {
+  if (!e.altKey || e.ctrlKey || e.metaKey) return null;
+  const c = e.code ?? "";
+  let k: string | undefined;
+  if (/^Digit\d$/.test(c)) k = c.slice(5);
+  else if (/^Key[A-Z]$/.test(c)) k = c.slice(3).toLowerCase();
+  else if (ALT_CODES[c]) k = ALT_CODES[c];
+  else if (e.key.length === 1) k = e.key.toLowerCase();
+  else if (["ArrowLeft", "ArrowRight", "Tab"].includes(e.key)) k = e.key;
+  return k ? `A-${k}` : null;
 }
 
 interface ElementLike {
@@ -765,6 +803,10 @@ export function displayKey(k: string): string {
     Delete: "del",
     PageUp: "pgup",
   };
+  if (k.startsWith("A-")) {
+    const rest = k.slice(2);
+    return "alt-" + (rest === "ArrowLeft" ? "←" : rest === "ArrowRight" ? "→" : rest === "Tab" ? "tab" : rest);
+  }
   if (k === " ") return "space";
   if (k === "C- ") return "ctrl-space";
   if (k.startsWith("C-S-")) return "ctrl-shift-" + k.slice(4);

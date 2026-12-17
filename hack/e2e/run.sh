@@ -436,7 +436,7 @@ run_mode() {
     local-debug)
       debug_fixtures || { result[$mode]=1; return 0; }
       add_users "$work/local-debug/users.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --debug-images=busybox:1.36 --cluster-allow-cidrs 127.0.0.0/8
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
       ;;
     local-passkey)
       add_users "$work/local-passkey/users.json"

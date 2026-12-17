@@ -82,7 +82,18 @@ const (
 	// DefaultExecMaxLifetime closes a shell however busy it is.
 	DefaultExecMaxLifetime = 4 * time.Hour
 	// DefaultMaxShellsPerUser caps the shells one user has open at once.
+	// Deprecated: --max-shells-per-user is an alias of --terminal-max-sessions.
 	DefaultMaxShellsPerUser = 8
+	// DefaultTerminalMaxSessions caps the terminals (shells and debug
+	// sessions) one user has open at once, over all their connections.
+	DefaultTerminalMaxSessions = 8
+	MinTerminalMaxSessions     = 1
+	MaxTerminalMaxSessions     = 32
+	// DefaultTerminalFileMaxBytes is the largest file uploaded to or
+	// downloaded from a container through a terminal.
+	DefaultTerminalFileMaxBytes int64 = 20 << 20
+	MinTerminalFileMaxBytes     int64 = 1 << 20
+	MaxTerminalFileMaxBytes     int64 = 100 << 20
 	// DefaultStreamRecheck is how often what is open (shells, log follows,
 	// watches) is checked against the cluster's RBAC again.
 	DefaultStreamRecheck = 60 * time.Second
@@ -231,6 +242,12 @@ type Config struct {
 	// MaxShellsPerUser is the cap on one user's open shells, over all sockets of
 	// this replica.
 	MaxShellsPerUser int
+	// TerminalMaxSessions caps the terminals (shells and debug sessions) of
+	// one user, over all their connections (live: terminal-max-sessions).
+	TerminalMaxSessions int
+	// TerminalFileMaxBytes caps one file transfer through a terminal (live:
+	// terminal-file-max-bytes).
+	TerminalFileMaxBytes int64
 	// StreamRecheckInterval is how often open streams are checked against RBAC.
 	StreamRecheckInterval time.Duration
 
@@ -492,6 +509,18 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 			return nil, fmt.Errorf("K9W_MAX_SHELLS_PER_USER: invalid number %q", v)
 		}
 	}
+	termSessions := DefaultTerminalMaxSessions
+	if v := getenv("K9W_TERMINAL_MAX_SESSIONS"); v != "" {
+		if termSessions, err = strconv.Atoi(strings.TrimSpace(v)); err != nil {
+			return nil, fmt.Errorf("K9W_TERMINAL_MAX_SESSIONS: invalid number %q", v)
+		}
+	}
+	termFileMax := DefaultTerminalFileMaxBytes
+	if v := getenv("K9W_TERMINAL_FILE_MAX_BYTES"); v != "" {
+		if termFileMax, err = strconv.ParseInt(strings.TrimSpace(v), 10, 64); err != nil {
+			return nil, fmt.Errorf("K9W_TERMINAL_FILE_MAX_BYTES: invalid number %q", v)
+		}
+	}
 	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a two-factor step-up outside dev mode (env K9W_READ_ONLY)")
 	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a two-factor step-up outside dev mode (env K9W_FEATURE_EXEC)")
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a two-factor step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
@@ -506,7 +535,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login; default and maximum 12h (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
 	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env K9W_EXEC_IDLE_TIMEOUT)")
 	fs.DurationVar(&execLife, "exec-max-lifetime", execLife, "close a shell that has been open this long, busy or not (env K9W_EXEC_MAX_LIFETIME)")
-	fs.IntVar(&shells, "max-shells-per-user", shells, "how many shells one user may have open at once, on each replica (env K9W_MAX_SHELLS_PER_USER)")
+	fs.IntVar(&shells, "max-shells-per-user", shells, "deprecated alias of --terminal-max-sessions, used when that is not set (env K9W_MAX_SHELLS_PER_USER)")
+	fs.IntVar(&termSessions, "terminal-max-sessions", termSessions, "how many terminals (shells and debug sessions) one user may have open at once over all their browser tabs, 1 to 32, on each replica (env K9W_TERMINAL_MAX_SESSIONS)")
+	fs.Int64Var(&termFileMax, "terminal-file-max-bytes", termFileMax, "largest file uploaded to or downloaded from a container through a terminal, 1048576 (1 MiB) to 104857600 (100 MiB) (env K9W_TERMINAL_FILE_MAX_BYTES)")
 	fs.DurationVar(&stateRead, "state-read-timeout", stateRead, "time allowed to read the keys for each restore check, 5s to 2m (env K9W_STATE_READ_TIMEOUT)")
 	fs.DurationVar(&stateUnreadable, "state-unreadable-after", stateUnreadable, "pause new requests after continuous keys read failures, 30s to 15m and at least the read timeout (env K9W_STATE_UNREADABLE_AFTER)")
 	fs.DurationVar(&streamRecheck, "stream-recheck-interval", streamRecheck, "how often open shells, log follows and watches are checked against the cluster's RBAC again (env K9W_STREAM_RECHECK_INTERVAL)")
@@ -516,6 +547,18 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if fs.NArg() > 0 {
 		return nil, fmt.Errorf("unexpected argument %q (use --dev-kubeconfig=PATH, with '=')", fs.Arg(0))
+	}
+	if termSessions == 0 {
+		termSessions = -1 // refused below: zero is not a setting
+	}
+	if err := ValidateTerminalMaxSessions(termSessions); err != nil {
+		return nil, err
+	}
+	if termFileMax == 0 {
+		termFileMax = -1
+	}
+	if err := ValidateTerminalFileMaxBytes(termFileMax); err != nil {
+		return nil, err
 	}
 	if historyDays < 1 || historyDays > 365 {
 		return nil, errors.New("--history-retention-days must be between 1 and 365")
@@ -556,6 +599,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		ExecMaxLifetime:  execLife,
 		MaxShellsPerUser: shells,
 
+		TerminalMaxSessions:  termSessions,
+		TerminalFileMaxBytes: termFileMax,
+
 		StreamRecheckInterval: streamRecheck,
 		StateReadTimeout:      stateRead,
 		StateUnreadableAfter:  stateUnreadable,
@@ -589,6 +635,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 			c.Sources[f.Name] = "env"
 		}
 	})
+	// The old per-user shell cap still applies when only it is set; above the
+	// new range it is cut to the maximum.
+	if s := c.Sources["max-shells-per-user"]; (s == "flag" || s == "env") && c.Sources["terminal-max-sessions"] == "default" &&
+		c.MaxShellsPerUser >= 1 && c.MaxShellsPerUser <= 100 {
+		c.TerminalMaxSessions = min(c.MaxShellsPerUser, MaxTerminalMaxSessions)
+	}
 	switch {
 	case dev.set && *kubeconfig != "":
 		return nil, errors.New("--dev-kubeconfig and --kubeconfig exclude each other")
@@ -791,6 +843,12 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxShellsPerUser < 1 || c.MaxShellsPerUser > 100 {
 		return errors.New("--max-shells-per-user must be between 1 and 100")
+	}
+	if err := ValidateTerminalMaxSessions(c.TerminalMaxSessions); err != nil {
+		return err
+	}
+	if err := ValidateTerminalFileMaxBytes(c.TerminalFileMaxBytes); err != nil {
+		return err
 	}
 	// The floor keeps the reviews from loading the API server; the ceiling keeps
 	// "removed access closes the stream" true in a useful time.

@@ -39,7 +39,7 @@ export function Help(props: HelpProps): JSX.Element {
   let el!: HTMLDivElement;
   onMount(() => el.focus());
   const keysOf = (b: Binding) => {
-    if (b.keys.length > 3 && b.keys.every((k) => /^\d$/.test(k))) return `<${b.keys[0]}>-<${b.keys.at(-1)}>`;
+    if (b.keys.length > 3 && b.keys.every((k) => /^(A-)?\d$/.test(k))) return `<${displayKey(b.keys[0]!)}>-<${displayKey(b.keys.at(-1)!)}>`;
     return b.keys.map((k) => `<${displayKey(k)}>`).join(" ");
   };
   return (

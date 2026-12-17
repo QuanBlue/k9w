@@ -253,8 +253,11 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// for the user guide only (it hides what the account can do nowhere).
 		TopRole  string `json:"topRole"`
 		Timezone string `json:"timezone,omitempty"`
+		// Terminal holds the live terminal limits: sessions per user, and the
+		// largest file a terminal uploads or downloads.
+		Terminal terminalInfo `json:"terminal"`
 	}{id.Username, groups, s.meFeatures(features, id, true), s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id),
-		s.accessNamespacesFor(sc.info.ID, superAdmin, adminCl), superAdmin, adminCl, s.topRole(id.Username, groups), s.timezone()})
+		s.accessNamespacesFor(sc.info.ID, superAdmin, adminCl), superAdmin, adminCl, s.topRole(id.Username, groups), s.timezone(), s.terminalInfo()})
 }
 
 // accessNamespacesFor returns the known in-cluster rbac.accessNamespaces list

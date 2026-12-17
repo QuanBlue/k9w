@@ -103,9 +103,10 @@ export async function selectRow(page, name) {
 }
 
 /** Terminal screen, one line per row. */
-export const termText = (page) => page.evaluate(() => document.querySelector(".xterm-rows")?.innerText ?? "");
+// The shown terminal: terminal tabs that are not shown are parked outside .term-slot.
+export const termText = (page) => page.evaluate(() => (document.querySelector(".term-slot .xterm-rows") ?? document.querySelector(".xterm-rows"))?.innerText ?? "");
 export async function waitTerm(page, re, timeout = 20_000) {
-  await page.waitForFunction(([src, flags]) => new RegExp(src, flags).test(document.querySelector(".xterm-rows")?.innerText ?? ""), [re.source, re.flags], { timeout });
+  await page.waitForFunction(([src, flags]) => new RegExp(src, flags).test((document.querySelector(".term-slot .xterm-rows") ?? document.querySelector(".xterm-rows"))?.innerText ?? ""), [re.source, re.flags], { timeout });
 }
 
 /** Natural order (digit runs by value), case-insensitive, as the name sort should be. */

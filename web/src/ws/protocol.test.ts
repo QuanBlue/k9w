@@ -79,6 +79,23 @@ describe("parseFrame", () => {
       container: "debugger-ab12c",
       ns: "default",
     });
+    expect(
+      parseFrame('{"id":"7","t":"term","session":"q2N4b3BxcnN0dXZ3eHl6MA","cluster":"default","ns":"web","pod":"api-0","container":"app"}'),
+    ).toEqual({ id: "7", t: "term", session: "q2N4b3BxcnN0dXZ3eHl6MA", cluster: "default", ns: "web", pod: "api-0", container: "app" });
+    // The pod's default container: an empty container name.
+    expect(parseFrame('{"id":"7","t":"term","session":"tok","cluster":"prod","ns":"web","pod":"api-0","container":""}')).toEqual({
+      id: "7",
+      t: "term",
+      session: "tok",
+      cluster: "prod",
+      ns: "web",
+      pod: "api-0",
+      container: "",
+    });
+    // No token: nothing to transfer files with.
+    expect(parseFrame('{"id":"7","t":"term","cluster":"default","ns":"web","pod":"api-0","container":"app"}')).toBeNull();
+    expect(parseFrame('{"id":"7","t":"term","session":"","cluster":"default"}')).toBeNull();
+    expect(parseFrame('{"id":"7","t":"term","session":42}')).toBeNull();
     for (const cleanup of ["deleted", "kept", "failed", "ephemeral"] as const) {
       expect(parseFrame(`{"id":"6","t":"exit","code":0,"cleanup":"${cleanup}"}`)).toEqual({
         id: "6",

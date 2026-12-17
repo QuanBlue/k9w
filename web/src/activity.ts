@@ -73,6 +73,7 @@ const CHANGE_ACTIONS = new Set([
   "exec_end",
   "debug_start",
   "debug_end",
+  "terminal_file",
   "port_forward",
   "helm_rollback",
   "helm_uninstall",
@@ -181,6 +182,7 @@ const ACTION_LABELS: Record<string, string> = {
   exec_end: "Ended pod shell",
   debug_start: "Started debug session",
   debug_end: "Ended debug session",
+  terminal_file: "Terminal file transfer",
   port_forward: "Port forward",
   logs: "Viewed logs",
   secret_reveal: "Revealed Secret",
@@ -251,6 +253,11 @@ export function activityWhat(ev: AuditEvent, opts: { has2FA?: boolean } = {}): s
     if (/\bstep=replaced\b/.test(d)) return "Authenticator app moved";
     if (/\bstep=removed\b/.test(d)) return "Authenticator app removed";
     return "Authenticator app set up";
+  }
+  if (ev.action === "terminal_file") {
+    const d = ev.detail ?? "";
+    if (/\bdir=up\b/.test(d)) return "Uploaded a file into a terminal";
+    if (/\bdir=down\b/.test(d)) return "Downloaded a file from a terminal";
   }
   const known = ACTION_LABELS[ev.action];
   if (known) return known;

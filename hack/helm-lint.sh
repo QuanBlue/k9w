@@ -72,6 +72,8 @@ good httproute --set externalURL=https://admin.example.com/m/k9w --set httpRoute
   --set 'httpRoute.parentRefs[0].name=public' --set 'httpRoute.parentRefs[0].namespace=gateway-system'
 good features "${url[@]}" --set features.exec=true --set features.readOnly=false --set auth.totpIssuer='Acme Corp' \
   --set execIdleTimeout=5m --set 'trustedProxies={10.244.0.0/16,10.0.0.1}'
+good terminal "${url[@]}" --set terminal.maxSessions=16 --set terminal.fileMaxBytes=104857600
+good terminal-old-shell-cap "${url[@]}" --set maxShellsPerUser=3
 good no-netpol-no-bindings "${url[@]}" --set networkPolicy.enabled=false --set rbac.createDefaultBindings=false
 good netpol-strict "${url[@]}" --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 good netpol-locked "${url[@]}" --set 'networkPolicy.apiServer.cidrs={172.18.0.2/32}' \
@@ -98,6 +100,8 @@ fi
 grep -A1 'name: K9W_STATE_READ_TIMEOUT$' "$out/state-timeouts.yaml" | grep -q 'value: "1m15s"' || { echo "FAIL  state-timeouts: wrong read timeout"; fail=1; }
 grep -A1 'name: K9W_STATE_UNREADABLE_AFTER$' "$out/state-timeouts.yaml" | grep -q 'value: "3m"' || { echo "FAIL  state-timeouts: wrong failure window"; fail=1; }
 bad host-aliases-no-name "hostnames" "${url[@]}" --set "hostAliases[0].ip=10.0.6.54"
+bad terminal-sessions-high "maxSessions" "${url[@]}" --set terminal.maxSessions=33
+bad terminal-file-small "fileMaxBytes" "${url[@]}" --set terminal.fileMaxBytes=1000
 bad state-read-text "readTimeout" "${url[@]}" --set state.readTimeout=slow
 bad state-after-text "unreadableAfter" "${url[@]}" --set state.unreadableAfter=2min
 bad state-read-short "state.readTimeout" "${url[@]}" --set state.readTimeout=4999ms

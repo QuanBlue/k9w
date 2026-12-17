@@ -499,6 +499,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.FeaturesFn = a.runtime.Features
 		opts.DebugFn = a.runtime.Debug
 		opts.ExecIdleFn = a.runtime.ExecIdle
+		opts.TerminalMaxSessionsFn = a.runtime.TerminalMaxSessions
+		opts.TerminalFileMaxBytesFn = a.runtime.TerminalFileMaxBytes
 		opts.TimezoneFn = a.runtime.Timezone
 	}
 	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)

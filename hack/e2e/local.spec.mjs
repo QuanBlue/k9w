@@ -335,12 +335,15 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await page.keyboard.type("echo admin-$((20+22))");
   await page.keyboard.press("Enter");
   await waitTerm(page, /^admin-42$/m);
-  // A step-up rotates the session ID and revokes the old one (security audit run-1), so the
-  // socket bound to the old session is replaced by one on the new cookie.
-  expect(sockets, "one new WebSocket, on the rotated session").toBe(socketsBefore + 1);
+  // A step-up rotates the session ID and revokes the old one (security audit run-1), so every
+  // socket bound to the old session is replaced by one on the new cookie: the terminals have a
+  // socket of their own (opened for this shell), and both it and the list's socket move over.
+  expect(sockets, "the terminals' socket, then both sockets again on the rotated session").toBe(socketsBefore + 3);
   expect(w.sent.filter((s) => s.includes('"op":"exec"')).length - execsBefore, "exec sent, refused, sent again").toBe(2);
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
   await signOut();
 });
@@ -2204,6 +2207,8 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.keyboard.press("1");
   await expect(editTabs.nth(0)).toHaveAttribute("aria-selected", "true");
   await expect(clEdit).toContainText("Right-sizing");
+  // General shows one section at a time (its sidebar): the label is under Label & colour.
+  await clEdit.getByRole("option", { name: "Label & colour" }).click();
   await page.fill("#lk-label", "TMP");
   await expect(editTabs.nth(0)).toContainText("*");
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeEnabled();
@@ -2561,8 +2566,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.keyboard.press("/");
   await page.keyboard.type("same");
   await expect(picker.locator(".cp-row[role=option]")).toHaveCount(1);
-  await page.keyboard.press("Enter"); // back to the list
-  await page.keyboard.press("Enter"); // switch
+  await page.keyboard.press("Enter"); // Enter in the filter switches to the highlighted row
   await expect(page).toHaveURL(`${BASE}/c/${id}/ns/_/overview`);
   await expect(title(page)).toContainText("Overview"); // the switch reloads the view: a key pressed meanwhile is lost
   await command(page, "ctx default");
@@ -2663,6 +2667,8 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await expect(markCell).toHaveText("PROD");
   await expect(markCell).toHaveClass(/look-red/);
   await rows(page).first().getByRole("button", { name: "edit", exact: true }).click();
+  // General opens on its first section; the preview is under Label & colour.
+  await page.locator(".dialog-cluster-edit").getByRole("option", { name: "Label & colour" }).click();
   await expect(page.locator(".dialog-cluster-edit .ce-preview .cl-mark")).toHaveText("PROD");
   await uiShot(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
@@ -2943,7 +2949,6 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
   const dialog = () => page.getByRole("dialog");
   const al2 = "e2e-al2";
   const fakeToken = "987654321:E2E_FAKE_ALERTS_TOKEN_DO_NOT_LEAK_7x";
-  const fakeChatId = "-1001234567890";
   const shotsDir = process.env.E2E_ALERTS_SHOTS;
   const stub = await startStubCluster("e2e-stub-alerts");
   let added = false;
@@ -2993,7 +2998,15 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(ce).toBeVisible();
     await expect(ce).toContainText(`Edit cluster ${al2}`);
     await expect(ce.locator('.ce-tabs [role="tab"]', { hasText: "Alerts" })).toHaveAttribute("aria-selected", "true");
-    // Off state shows only the ALERTS switch + one-line explanation; no ? keys hint and no ⓘ icon.
+    // The Alerts tab shows one section at a time, picked in its sidebar (SectionNav).
+    const nav = ce.getByRole("listbox", { name: "Alerts sections" });
+    const navNames = () => nav.locator(".side-name");
+    const pick = async (name) => {
+      await nav.getByRole("option", { name }).click();
+      await expect(nav.getByRole("option", { name })).toHaveAttribute("aria-selected", "true");
+    };
+    // Off state: the sidebar has only Alerts; the section shows only the ALERTS switch + one-line explanation; no ? keys hint and no ⓘ icon.
+    await expect(navNames()).toHaveText(["Alerts"]);
     await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText(["ALERTS"]);
     await expect(ce.locator(".al-dlg-wrap .set-keyhint")).toHaveCount(0);
     await expect(ce.locator(".al-chan")).toHaveCount(0);
@@ -3008,19 +3021,27 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     const defaultRulesOn = Object.entries(defaultAlerts.body.settings.rules)
       .filter(([kind, rule]) => rule.enabled && !primaryOnly.has(kind)).length;
     await ce.locator("#al-in-enabled").click();
-    await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([
-      "ALERTS",
-      "CHANNELS (0)",
-      `RULES (${defaultRulesOn} ON · 0 ALERTS OPEN)`,
-      "LIMITS",
-      "ASSISTANT IN THE GROUP",
-      "MUTED (0)",
-      "DELIVERY LOG (0)",
-    ]);
+    // On: every section gets its entry; each shows its own heading.
+    await expect(navNames()).toHaveText(["Alerts", "Channels (0)", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
+    for (const [name, heading] of [
+      [/^Channels/, "CHANNELS (0)"],
+      [/^Rules/, `RULES (${defaultRulesOn} ON · 0 ALERTS OPEN)`],
+      [/^Limits/, "LIMITS"],
+      [/^Assistant in the group/, "ASSISTANT IN THE GROUP"],
+      [/^Muted/, "MUTED (0)"],
+      [/^Delivery log/, "DELIVERY LOG (0)"],
+    ]) {
+      await pick(name);
+      await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([heading]);
+    }
+    await pick(/^Channels/);
     await expect(ce.locator(".al-chan")).toHaveCount(0);
     await ce.locator('[data-act="add-channel"]').click();
+    // The new channel gets its own entry under Channels, and the tab shows it.
+    await expect(navNames()).toHaveText(["Alerts", "Channels (1)", "Telegram", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
+    await expect(nav.getByRole("option", { name: /^Telegram/ })).toHaveAttribute("aria-selected", "true");
     await expect(ce.locator(".al-chan")).toHaveCount(1);
-    await expect(ce.locator(".al-dlg-wrap .set-group-title").nth(1)).toHaveText("CHANNELS (1)");
+    await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText(["CHANNELS (1)"]);
     const chan = ce.locator(".al-chan").first();
     await expect(chan).toHaveAttribute("data-channel-type", "telegram");
     await expect(chan).toContainText("● new");
@@ -3028,13 +3049,15 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(chan.locator(".al-ch-name")).toBeFocused();
     await page.waitForTimeout(300);
     await expect(ce.locator(".info-tip-open")).toHaveCount(0);
-    // A second channel of the other type can sit next to it; removing it before Save drops it.
+    // A second channel of the other type can sit next to it (Channels lists both); removing it before Save drops it.
     await ce.locator('[data-act="add-channel"]').click();
+    await pick(/^Channels \(2\)/);
     await expect(ce.locator(".al-chan")).toHaveCount(2);
     await choose(ce.locator(".al-chan").nth(1).locator(".al-ch-type"), "mattermost");
     await expect(ce.locator(".al-chan").nth(1)).toHaveAttribute("data-channel-type", "mattermost");
     await ce.locator(".al-chan").nth(1).locator('[data-act="remove-channel"]').click();
     await expect(ce.locator(".al-chan")).toHaveCount(1);
+    await expect(navNames()).toHaveText(["Alerts", "Channels (1)", "Telegram", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
 
     if (shotsDir) {
       mkdirSync(shotsDir, { recursive: true });
@@ -3059,14 +3082,21 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await page.route(`**/api/admin/clusters/${al2}/alerts/token/test`, (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, botName: "e2e_bot", ms: 5 }) }),
     );
-    // Configure the channel (name + write-only bot token + optional Telegram chat ID) and distinct limits, then turn the switch back OFF before Save.
+    // Configure the channel (name + write-only bot token) and distinct limits, then turn the switch back OFF before Save.
+    // No chat ID: Save checks a typed chat ID against Telegram with the bot token, which a fake token cannot pass.
+    await pick(/^Channels \(1\)/);
     await chan.locator(".al-ch-name").fill("E2E group");
     await chan.locator(".al-token-in").fill(fakeToken);
-    await chan.locator('[aria-label="Telegram chat ID"]').fill(fakeChatId);
+    // The channel's entry follows its name and marks the unsaved change.
+    await expect(nav.getByRole("option", { name: /^E2E group/ })).toHaveClass(/ce-subnav-dirty/);
+    await pick(/^Limits/);
     await ce.locator("#al-in-repeat").fill("2");
     await ce.locator("#al-in-max").fill("30");
     await ce.locator("#al-in-max").press("Enter");
+    await expect(nav.getByRole("option", { name: /^Limits/ })).toHaveClass(/ce-subnav-dirty/);
+    await pick(/^Alerts/);
     await ce.locator("#al-in-enabled").click();
+    await expect(navNames()).toHaveText(["Alerts"]);
     await expect(ce.locator(".savebar")).toContainText("1 tab changed");
     await expect(ce.locator('.ce-tabs [role="tab"]', { hasText: "Alerts" })).toContainText("*");
     await ce.getByRole("button", { name: "<s> Save" }).click();
@@ -3079,14 +3109,17 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await ce.locator("#al-in-enabled").click();
+    await expect(navNames()).toHaveText(["Alerts", "Channels (1)", "E2E group", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
+    await pick(/^E2E group/);
     await expect(ce.locator(".al-chan")).toHaveCount(1);
     await expect(chan.locator(".al-ch-name")).toHaveValue("E2E group");
-    await expect(chan.locator('[aria-label="Telegram chat ID"]')).toHaveValue(fakeChatId);
-    await expect(chan).toContainText(`linked to ${fakeChatId}`);
+    await expect(chan.locator('[aria-label="Telegram chat ID"]')).toHaveValue("");
+    await expect(chan).toContainText("not linked");
     await expect(chan).toContainText("console");
     await expect(chan.locator(".al-token-masked")).toBeVisible();
     await expect(chan.locator('[data-act="token-replace"]')).toBeVisible();
     await expect(chan.locator(".al-token-in")).toHaveCount(0);
+    await pick(/^Limits/);
     await expect(ce.locator("#al-in-repeat")).toHaveValue("2");
     await expect(ce.locator("#al-in-max")).toHaveValue("30");
     await ce.getByRole("button", { name: "<d> Discard" }).click();
@@ -3101,8 +3134,11 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(ce).toBeVisible();
     // Turn switch ON on 'default' with no channel (zero Telegram calls), change repeatHours=6, maxPerHour=15, disable oomkilled.
     await ce.locator("#al-in-enabled").click();
+    await pick(/^Channels \(0\)/);
     await expect(ce.locator(".al-chan")).toHaveCount(0);
+    await pick(/^Rules/);
     await ce.locator("#al-on-oomkilled").click();
+    await pick(/^Limits/);
     await ce.locator("#al-in-repeat").fill("6");
     await ce.locator("#al-in-max").fill("15");
     await ce.locator("#al-in-max").press("Enter");
@@ -3140,25 +3176,22 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     expect(vAl2.channels[0].name).toBe("E2E group");
     expect(vAl2.channels[0].tokenSet).toBe(true);
     expect(vAl2.channels[0].tokenSource).toBe("web");
-    expect(vAl2.channels[0].linked).toBe(true);
-    expect(vAl2.channels[0].linkSource).toBe("web");
-    expect(vAl2.channels[0].chatId).toBe(fakeChatId);
-    expect(vAl2.channels[0].chatTitle).toBe(fakeChatId);
-    expect(vAl2.linked).toBe(true);
-    expect(vAl2.chatId).toBe(fakeChatId);
+    expect(vAl2.channels[0].linked ?? false).toBe(false);
+    expect(vAl2.channels[0].chatId).toBeUndefined();
     expect(vAl2.settings.repeatHours).toBe(2);
     expect(vAl2.settings.maxPerHour).toBe(30);
     expect(vAl2.settings.rules.oomkilled.enabled).toBe(true);
     expect(JSON.stringify(vAl2)).not.toContain(fakeToken);
 
-    // Clear the channel's bot token and chat ID on the second cluster + Save.
+    // Clear the channel's bot token on the second cluster + Save.
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await ce.locator("#al-in-enabled").click();
+    await pick(/^E2E group/);
     await chan.locator('[data-act="token-clear"]').click();
     await expect(chan).toContainText("cleared on Save");
-    await chan.locator('[aria-label="Telegram chat ID"]').fill("");
+    await pick(/^Alerts/);
     await ce.locator("#al-in-enabled").click();
     await ce.getByRole("button", { name: "<s> Save" }).click();
     await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} saved (Alerts)` }));
@@ -3172,6 +3205,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await ce.locator("#al-in-enabled").click();
+    await pick(/^E2E group/);
     await expect(chan).toContainText("not set");
     await expect(chan).toContainText("not linked");
     await expect(chan.locator('[aria-label="Telegram chat ID"]')).toHaveValue("");

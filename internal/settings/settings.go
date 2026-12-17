@@ -90,6 +90,9 @@ var LogLevels = []string{"debug", "info", "warn", "error"}
 var Keys = []Key{
 	{"read-only", GroupFeatures, KindBool, "true", false, nil},
 	{"feature-exec", GroupFeatures, KindBool, "false", false, nil},
+	// Whole numbers: KindString, checked by config (as backup-keep).
+	{"terminal-max-sessions", GroupFeatures, KindString, strconv.Itoa(config.DefaultTerminalMaxSessions), false, nil},
+	{"terminal-file-max-bytes", GroupFeatures, KindString, strconv.FormatInt(config.DefaultTerminalFileMaxBytes, 10), false, nil},
 	{"feature-secret-reveal", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-port-forward", GroupFeatures, KindBool, "false", false, nil},
 	{"feature-ai", GroupFeatures, KindBool, "false", false, nil},
@@ -207,6 +210,10 @@ func Value(cfg *config.Config, key string) string {
 		return strconv.FormatBool(cfg.Features.PortForward)
 	case "feature-ai":
 		return strconv.FormatBool(cfg.Features.AI)
+	case "terminal-max-sessions":
+		return strconv.Itoa(cfg.TerminalSessions())
+	case "terminal-file-max-bytes":
+		return strconv.FormatInt(cfg.TerminalFileMax(), 10)
 	case "feature-debug":
 		return strconv.FormatBool(cfg.Features.Debug)
 	case "debug-images":

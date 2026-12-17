@@ -219,7 +219,9 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `portForwardOrigin` | `""` | With `features.portForward`: a separate origin for the forwarded pages, such as `https://pf.example.com` (`K9W_PORT_FORWARD_ORIGIN`; `https`, no path). Route that host to the same Service |
 | `execIdleTimeout` | `15m` | Close a shell without input |
 | `execMaxLifetime` | `4h` | Close a shell that has been open this long, busy or not (`K9W_EXEC_MAX_LIFETIME`; 1s to 24h) |
-| `maxShellsPerUser` | `8` | Shells one user may have open at once, on each replica (`K9W_MAX_SHELLS_PER_USER`; 1 to 100) |
+| `maxShellsPerUser` | `null` | Deprecated: use `terminal.maxSessions`. Applies (cut to 32) only while that is left at 8 (`K9W_MAX_SHELLS_PER_USER`; 1 to 100) |
+| `terminal.maxSessions` | `8` | Terminals (shells and debug sessions) one user may have open at once over all their browser tabs, on each replica (`K9W_TERMINAL_MAX_SESSIONS`; 1 to 32). Live in Admin > Server > Features while left at 8 |
+| `terminal.fileMaxBytes` | `20971520` | Largest file uploaded to or downloaded from a container through a terminal, in bytes (`K9W_TERMINAL_FILE_MAX_BYTES`; 1048576 to 104857600). Live in Admin > Server > Features while left at the default |
 | `state.readTimeout` | `20s` | Time allowed for each restore check to read `k9w-keys` (5s to 2m, `K9W_STATE_READ_TIMEOUT`) |
 | `state.unreadableAfter` | `2m` | Continuous failed polls before new requests get `503 state_unreadable` (30s to 15m, at least `state.readTimeout`, `K9W_STATE_UNREADABLE_AFTER`) |
 | `streamRecheckInterval` | `60s` | How often open shells, log follows and watches are checked against RBAC again (`K9W_STREAM_RECHECK_INTERVAL`; 5s to 10m) |

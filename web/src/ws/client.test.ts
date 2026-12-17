@@ -315,6 +315,20 @@ describe("WsClient streams (logs, exec)", () => {
     expect(new TextDecoder().decode(all)).toBe(paste);
   });
 
+  it("hands a term frame (the session token of a terminal) to its stream only", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    const onTerm = vi.fn();
+    const onFrame = vi.fn();
+    const h = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame, onTerm });
+    FakeWS.last!.recv({ t: "term", id: h.id, session: "tok", cluster: "default", ns: "d", pod: "p", container: "c" });
+    FakeWS.last!.recv({ t: "term", id: "nope", session: "x" });
+    expect(onTerm).toHaveBeenCalledTimes(1);
+    expect(onTerm).toHaveBeenCalledWith({ t: "term", id: h.id, session: "tok", cluster: "default", ns: "d", pod: "p", container: "c" });
+    expect(onFrame).not.toHaveBeenCalled();
+  });
+
   it("sends selectors on sub", () => {
     const c = make();
     c.start();

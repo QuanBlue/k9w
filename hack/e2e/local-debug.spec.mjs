@@ -189,7 +189,8 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   expect(meOff.features.exec).toBe(true);
   expect(meOff.features.debug.enabled).toBe(false);
   expect(meOff.features.debug.node).toBe(false);
-  expect(meOff.features.debug.images).toEqual([{ image: "busybox:1.36", description: "" }]);
+  // No --debug-images flag (a flag would lock the field against the console edit below): the defaults.
+  expect(meOff.features.debug.images.map((i) => i.image)).toEqual(["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"]);
 
   // Flag off: Debug (D) is hidden from pod hints and Shift+D flashes disabled without opening dialog.
   await selectRow(page, TARGET_POD);
@@ -515,7 +516,7 @@ test("admin node debug sees /host/etc/os-release and deletes pod on exit", async
   await expect(page.locator("[data-shell-banner]")).toContainText("<<K9w-Debug>>", { timeout: 60_000 });
   await waitTerm(page, new RegExp(`@${nodeName}:.*#\\s*$`, "m"), 30_000);
 
-  await page.locator(".term-host").click();
+  await page.locator(".term-slot .term-host").click();
   // Node debug ghost suggestion: chroot /host
   await page.keyboard.type("chroot /h");
   const ghost = page.locator(".term-ghost");
@@ -528,8 +529,10 @@ test("admin node debug sees /host/etc/os-release and deletes pod on exit", async
   await waitTerm(page, /PRETTY_NAME=|ID=/, 20_000);
 
   await page.keyboard.type("exit\r");
-  await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
-  await expect(page.locator("[data-shell-end]")).toContainText("Debug pod deleted.");
+  // The tab gets the ended mark; the reason and the cleanup show in the flash.
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/, { timeout: 30_000 });
+  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).");
+  await expect(page.locator(".flash").first()).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods("default", "node"), { timeout: 30_000 }).toEqual([]);
 
   await page.keyboard.press("Escape");
@@ -559,12 +562,13 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
 
   await expect(page.locator("[data-shell-banner]")).toContainText(`Pod: ${DBG_NS}/${TARGET_POD}`, { timeout: 60_000 });
   await waitTerm(page, new RegExp(`@${TARGET_POD}:.*#\\s*$`, "m"), 30_000);
-  await page.locator(".term-host").click();
+  await page.locator(".term-slot .term-host").click();
   await page.keyboard.type("echo ok-ephemeral-e2e\r");
   await waitTerm(page, /ok-ephemeral-e2e/, 20_000);
   await page.keyboard.type("exit\r");
-  await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
-  await expect(page.locator("[data-shell-end]")).toContainText("The ephemeral container stays in the pod until the pod is replaced.");
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/, { timeout: 30_000 });
+  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).");
+  await expect(page.locator(".flash").first()).toContainText("The ephemeral container stays in the pod until the pod is replaced.");
   await page.keyboard.press("Escape");
 
   // Ephemeral container is visible in Containers view.
@@ -597,12 +601,14 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   const copyLabels = kubectl("-n", DBG_NS, "get", "pod", activeCopies[0], "-o", "jsonpath={.metadata.labels.app\\.kubernetes\\.io/managed-by}").trim();
   expect(copyLabels).toBe("k9w");
 
-  await page.locator(".term-host").click();
+  await page.locator(".term-slot .term-host").click();
   await page.keyboard.type("echo ok-copy-e2e\r");
   await waitTerm(page, /ok-copy-e2e/, 20_000);
   await page.keyboard.type("exit\r");
-  await expect(page.locator("[data-shell-end]")).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
-  await expect(page.locator("[data-shell-end]")).toContainText("Debug pod deleted.");
+  // The tab gets the ended mark; the reason and the cleanup show in the flash.
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/, { timeout: 30_000 });
+  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).");
+  await expect(page.locator(".flash").first()).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods(DBG_NS, "copy"), { timeout: 30_000 }).toEqual([]);
   await page.keyboard.press("Escape");
 
@@ -678,7 +684,8 @@ test("viewer: D is hidden and ephemeral, copy, and node debug are refused", asyn
   await page.keyboard.press("Shift+D");
   await expect(dialog()).toBeVisible();
   await dialog().getByRole("button", { name: "<OK>" }).click();
-  await expect(page.locator('[data-shell-end][data-level="err"]')).toContainText(/refused by Kubernetes RBAC/i, { timeout: 20_000 });
+  await expect(page.locator(".flash.flash-err").first()).toContainText(/refused by Kubernetes RBAC/i, { timeout: 20_000 });
+  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
   await page.keyboard.press("Escape");
 
   // Audit log recorded allowed, denied, and per-cluster debug admin events.

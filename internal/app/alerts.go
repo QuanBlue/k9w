@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -920,7 +921,14 @@ func (s *alertsAPI) telegramChats(w http.ResponseWriter, r *http.Request, _ auth
 	if s.alerts == nil {
 		return errAlertsOff
 	}
-	v, err := s.alerts.TelegramChats(r.Context(), id, r.PathValue("cid"))
+	// ?chatId= tests a typed chat ID before it is saved.
+	var chatID int64
+	if raw := r.URL.Query().Get("chatId"); raw != "" {
+		if chatID, err = strconv.ParseInt(raw, 10, 64); err != nil || chatID >= 0 {
+			return settingsErr(http.StatusBadRequest, "invalid", "chatId must be a negative group chat ID")
+		}
+	}
+	v, err := s.alerts.TelegramChatsFor(r.Context(), id, r.PathValue("cid"), chatID)
 	if err != nil {
 		if errors.Is(err, alerts.ErrInvalid) {
 			return settingsErr(http.StatusNotFound, "unknown_channel", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))

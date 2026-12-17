@@ -13,6 +13,8 @@ change flags, chart values or the API.
 - **Browser tab title:** now `<label> · k9w`, label first so it shows in a narrow tab.
 - **Chat assistant and Secrets:** when asked for a Secret, the answer gives ready `/secret <namespace>/<name>` commands with the real names read from the workload, never a placeholder.
 - **Telegram: edited `/secret`:** editing a `/secret` command in the private chat (to fix a typo) runs it again.
+- **Telegram chat ID is tested before Save:** a typed chat ID gets a **Test** button that asks Telegram whether the bot is in that chat and shows the checklist for it, and Save refuses a chat ID the bot is not in (left, removed or not found) instead of saving it as linked.
+- **AI tool calls per turn:** the default rises from 25 to 40, so a chat question about several workloads is investigated to the end.
 
 ### Fixed
 

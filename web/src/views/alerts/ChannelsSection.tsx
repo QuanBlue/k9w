@@ -28,6 +28,7 @@ import {
   tokenTestText,
   when,
 } from "./shared";
+import { getTelegramChats, type TelegramChatsView } from "./api";
 import type { AlertsPanelStore } from "./store";
 import { CHECK_MARK, helmChatIdCommand, helmChatIdKey, memberText, startGroupUrl, telegramChecklist } from "./telegram";
 
@@ -383,7 +384,28 @@ function TelegramChannelFields(props: {
   };
   // Groups this bot sees and the status checklist: super-admin only (the store never asks otherwise).
   const chats = () => (props.canManage && props.ch.id ? props.store.tgChats()[props.ch.id] : undefined);
-  const checklist = () => telegramChecklist(s(), chats(), when);
+  // A typed chat ID that differs from the saved one is tested before Save (Save refuses a chat the bot is not in).
+  const typedChat = () => props.ch.chatId.trim();
+  const chatDirty = () => typedChat() !== "" && typedChat() !== (s()?.chatId ?? "");
+  const [chatTest, setChatTest] = createSignal<{ chatId: string; view?: TelegramChatsView; error?: string; running?: boolean } | null>(null);
+  const testedChat = () => {
+    const t = chatTest();
+    return t && t.chatId === typedChat() ? t : null;
+  };
+  async function testChat() {
+    const id = typedChat();
+    setChatTest({ chatId: id, running: true });
+    try {
+      const view = await getTelegramChats(clusterId(), props.ch.id, { chatId: id });
+      if (typedChat() === id) setChatTest({ chatId: id, view });
+    } catch (e) {
+      if (typedChat() === id) setChatTest({ chatId: id, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  const checklist = () => {
+    const t = testedChat();
+    return t?.view ? telegramChecklist(s(), t.view, when) : telegramChecklist(s(), chats(), when);
+  };
   const [copiedHelm, setCopiedHelm] = createSignal(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(copyTimer));
@@ -713,6 +735,20 @@ function TelegramChannelFields(props: {
               onKeyDown={props.store.inputBlurKeys}
             />
             <Show when={props.canManage && !props.tgLinkFromFile}>
+              <Show when={chatDirty() && props.ch.id && s()?.tokenSet}>
+                <button
+                  type="button"
+                  class="btn"
+                  tabindex="-1"
+                  data-act="test-chat"
+                  disabled={testedChat()?.running}
+                  title="Check with Telegram that the bot is in this chat (Save refuses a chat it is not in)"
+                  onMouseDown={noMouseFocus}
+                  onClick={() => void testChat()}
+                >
+                  Test
+                </button>
+              </Show>
               <Show when={props.ch.receive}>
                 <button
                   type="button"
@@ -774,7 +810,12 @@ function TelegramChannelFields(props: {
               );
             }}
           </Show>
-          <Show when={props.canManage && s()?.linked && s()?.tokenSet}>
+          <Show when={testedChat()?.running || testedChat()?.error}>
+            <div class="set-sub" data-tg-chat-test={props.ch.id}>
+              <span class={`set-meta${testedChat()?.error ? " al-bad" : ""}`}>{testedChat()?.error || `testing chat ${typedChat()}…`}</span>
+            </div>
+          </Show>
+          <Show when={props.canManage && s()?.tokenSet && (testedChat()?.view || (s()?.linked && !chatDirty()))}>
             <div class="al-tg-check" data-tg-checklist={props.ch.id}>
               <For each={checklist()}>
                 {(it, i) => (

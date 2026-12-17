@@ -403,8 +403,12 @@ export const muteClusterAlert = (cluster: string, body: AlertObject & { duration
   request<void>(`${clusterBase(cluster)}/mutes`, { method: "POST", body });
 export const unmuteClusterAlert = (cluster: string, body: AlertObject) =>
   request<void>(`${clusterBase(cluster)}/mutes`, { method: "DELETE", body });
-export const getTelegramChats = (cluster: string, channelId: string, o: { background?: boolean } = {}) =>
-  request<TelegramChatsView>(`${clusterBase(cluster)}/channels/${encodeURIComponent(channelId)}/telegram-chats`, o);
+/** chatId: test a typed (unsaved) chat ID instead of the saved one; the server asks Telegram afresh. */
+export const getTelegramChats = (cluster: string, channelId: string, o: { background?: boolean; chatId?: string } = {}) =>
+  request<TelegramChatsView>(
+    `${clusterBase(cluster)}/channels/${encodeURIComponent(channelId)}/telegram-chats${o.chatId ? `?chatId=${encodeURIComponent(o.chatId)}` : ""}`,
+    { background: o.background },
+  );
 export const newClusterLinkCode = (cluster: string, channel?: AlertChannelType, channelId?: string) =>
   request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code${linkQuery(channel, channelId)}`, { method: "POST", body: {} });
 export const unlinkClusterGroup = (cluster: string, channel?: AlertChannelType, channelId?: string) =>

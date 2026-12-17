@@ -127,7 +127,7 @@ func defaultLimits() Limits {
 }
 
 // DefaultToolCallsPerTurn is the tool call cap of one turn when none is set.
-const DefaultToolCallsPerTurn = 25
+const DefaultToolCallsPerTurn = 40
 
 // migrateGroupNames rewrites the group names of older releases in an
 // allowlist and its group limits (changed in place): k9w:admin is

@@ -451,6 +451,13 @@ func (s *Service) tgMemberStatus(ctx context.Context, c *client, tokHash string,
 // sees, with the bot's status in each (super-admin only: chat titles and IDs
 // of every group the bot is in, including other clusters').
 func (s *Service) TelegramChats(ctx context.Context, cluster, channelID string) (TGChatsView, error) {
+	return s.TelegramChatsFor(ctx, cluster, channelID, 0)
+}
+
+// TelegramChatsFor is TelegramChats with Linked about chatID instead of the
+// stored chat ID when chatID is not 0: the console tests a typed chat ID
+// before it is saved, with a fresh getChatMember (no cache).
+func (s *Service) TelegramChatsFor(ctx context.Context, cluster, channelID string, chatID int64) (TGChatsView, error) {
 	out := TGChatsView{Chats: []TGChatView{}}
 	cluster, err := normCluster(cluster)
 	if err != nil {
@@ -521,17 +528,21 @@ func (s *Service) TelegramChats(ctx context.Context, cluster, channelID string) 
 		}
 		out.Chats = append(out.Chats, cv)
 	}
-	if ch.link.ChatID != 0 {
-		lv := &TGLinkedChatView{ChatID: strconv.FormatInt(ch.link.ChatID, 10)}
+	linkChat := ch.link.ChatID
+	if chatID != 0 {
+		linkChat = chatID
+	}
+	if linkChat != 0 {
+		lv := &TGLinkedChatView{ChatID: strconv.FormatInt(linkChat, 10)}
 		for _, sc := range list {
-			if sc.ID == ch.link.ChatID {
+			if sc.ID == linkChat {
 				lv.Seen = !sc.LastSeen.IsZero()
 				if lv.Seen {
 					lv.LastSeen = sc.LastSeen.UTC().Format(time.RFC3339)
 				}
 			}
 		}
-		if to := chatMovedTo(bs.Migrations, ch.link.ChatID); to != 0 {
+		if to := chatMovedTo(bs.Migrations, linkChat); to != 0 {
 			lv.MigratedTo = strconv.FormatInt(to, 10)
 		}
 		out.Linked = lv
@@ -549,9 +560,59 @@ func (s *Service) TelegramChats(ctx context.Context, cluster, channelID string) 
 			wg.Go(func() { out.Chats[i].Member = s.tgMemberStatus(lctx, c, tokHash, me.ID, id) })
 		}
 		if out.Linked != nil && out.Linked.MigratedTo == "" {
-			wg.Go(func() { out.Linked.Member = s.tgMemberStatus(lctx, c, tokHash, me.ID, ch.link.ChatID) })
+			if chatID != 0 {
+				wg.Go(func() { out.Linked.Member = memberStatus(c.getChatMember(lctx, linkChat, me.ID)) })
+			} else {
+				wg.Go(func() { out.Linked.Member = s.tgMemberStatus(lctx, c, tokHash, me.ID, linkChat) })
+			}
 		}
 		wg.Wait()
 	}
 	return out, nil
+}
+
+// checkTGChatJoined refuses a typed chat ID the bot is not in: a wrong or
+// mistyped ID would be saved as linked and every alert to it would fail.
+// An unchanged chat ID is not asked about again. tok is the token typed with
+// it, else the channel's stored or Helm token.
+func (s *Service) checkTGChatJoined(ctx context.Context, cluster, channelID, tok string, chatID int64) error {
+	if tok == "" && channelID != "" {
+		snap, err := s.loadSnap(ctx)
+		if err != nil {
+			return err
+		}
+		chs, err := s.channelsFromData(snap.Data, cluster)
+		if err != nil {
+			return err
+		}
+		if i := slices.IndexFunc(chs, func(c resolvedChannel) bool { return c.rec.ID == channelID }); i >= 0 {
+			if chs[i].link.ChatID == chatID {
+				return nil
+			}
+			tok = chs[i].tok
+		}
+	}
+	if tok == "" {
+		return invalidf("set the bot token first: k9w checks that the bot is in group %d before saving it", chatID)
+	}
+	c, err := newClient(s.o.APIBase, tok, s.o.HTTPClient)
+	if err != nil {
+		return invalidf("%s", err.Error())
+	}
+	lctx, cancel := context.WithTimeout(ctx, tgChatsLookupTimeout)
+	defer cancel()
+	me, err := s.tgMe(lctx, c, tokenHash(tok))
+	if err != nil {
+		return invalidf("cannot check chat %d: getMe failed (%v)", chatID, err)
+	}
+	switch st := memberStatus(c.getChatMember(lctx, chatID, me.ID)); st {
+	case "creator", "administrator", "member", "restricted":
+		return nil
+	case "left", "kicked":
+		return invalidf("@%s is not in chat %d (%s): add the bot to the group first, or use Link code", me.Username, chatID, st)
+	case "not_found":
+		return invalidf("chat %d not found for @%s: check the ID (a group ID starts with -100), or use Link code", chatID, me.Username)
+	default:
+		return invalidf("cannot check that @%s is in chat %d (Telegram did not answer): try again", me.Username, chatID)
+	}
 }

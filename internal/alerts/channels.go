@@ -1072,6 +1072,14 @@ func (s *Service) SetChannels(ctx context.Context, cluster string, in ChannelsIn
 		}
 	}
 
+	for _, p := range prep {
+		if p.in.Type == ChannelTelegram && p.chatIDSet && p.chatID != 0 {
+			if err := s.checkTGChatJoined(ctx, cluster, strings.TrimSpace(p.in.ID), p.tok, p.chatID); err != nil {
+				return err
+			}
+		}
+	}
+
 	now := s.now().UTC()
 	actor := clipRunes(by, 64)
 

@@ -3,6 +3,8 @@ package alerts
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +90,31 @@ func TestEditedPrivateSecret(t *testing.T) {
 		if got := editedPrivateSecret(m, "k9w_test_bot"); got != c.want {
 			t.Errorf("%s %q edited=%v: got %v", c.chat, c.text, c.edited, got)
 		}
+	}
+}
+
+func TestSetChannelsRefusesChatTheBotIsNotIn(t *testing.T) {
+	ctx := t.Context()
+	e := newEnv(t, func(o *Options) { o.TokenKey = mmTestKey(); o.TokenFile = "" })
+	bad := strconv.FormatInt(groupID2, 10)
+	e.tg.mu.Lock()
+	e.tg.memberStatus[groupID2] = "left"
+	e.tg.mu.Unlock()
+	err := e.s.SetChannels(ctx, primaryID, ChannelsInput{Channels: []ChannelInput{
+		{ID: "tg-1", Name: "T", Type: ChannelTelegram, Enabled: true, Token: testToken, ChatID: &bad},
+	}}, "admin")
+	if err == nil || !strings.Contains(err.Error(), "is not in chat") {
+		t.Fatalf("want refusal, got %v", err)
+	}
+	good := strconv.FormatInt(groupID, 10)
+	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{Channels: []ChannelInput{
+		{ID: "tg-1", Name: "T", Type: ChannelTelegram, Enabled: true, Token: testToken, ChatID: &good},
+	}}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// The typed chat is tested before Save: Linked is about it, not the saved one.
+	v, err := e.s.TelegramChatsFor(ctx, primaryID, "tg-1", groupID2)
+	if err != nil || v.Linked == nil || v.Linked.ChatID != bad || v.Linked.Member != "left" {
+		t.Fatalf("typed chat test: %+v %v", v.Linked, err)
 	}
 }

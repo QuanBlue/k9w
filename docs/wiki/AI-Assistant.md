@@ -64,7 +64,7 @@ Check the keys with `k9w ai check`.
 
 - `requestsPerMinute` and `tokensPerDay`: global, per group, per user and for personal keys. `0` means unlimited.
 - When unset, the defaults are 20 requests per minute and 2,000,000 tokens per day per user. Set a spending cap at your provider too.
-- One running turn per user, at most 25 tool calls per turn by default.
+- One running turn per user, at most 40 tool calls per turn by default.
 
 <p align="center">
 <img src="images/ai-usage.png" alt="AI usage and stored conversations per user" width="800"><br>

@@ -1447,7 +1447,7 @@ fields are refused, and so is a body above 64 KiB:
   the limits are `userLimits[user]` if present, else, for each number, the most permissive
   value among the `groupLimits` of the user's groups (0 beats any number), else `limits`. A
   turn on the user's own key uses `ownKeyLimits`, and its usage is counted apart.
-  `toolCallsPerTurn` (1 to 100, default 25) is global.
+  `toolCallsPerTurn` (1 to 100, default 40) is global.
 - Memory of a long conversation (F.8): a model's `contextTokens` (8000 to 2000000, default 128000 when
   absent or 0, left out of the document when unset) is its context window; `limits.compactAt`
   (50 to 95, default 75) is the percent of it at which older turns are summarised, and

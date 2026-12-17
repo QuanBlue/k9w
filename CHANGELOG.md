@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-17
+
 ### Added
 
 - **Terminal tabs:** every shell and debug session (pod, copy pod, node) is now a tab of a terminal area (`:term`) that keeps running when you leave it, on any cluster. `s` and `Shift-d` open a new tab; `alt-1`-`alt-9`, `alt-←`/`alt-→` or a click switch, `alt-t` (or `+`) picks a pod or node on any cluster you can see, `alt-w` closes (asking first while the session runs), and `alt-\` splits two tabs side by side (`alt-Tab` or `alt-o` moves between them). A tab shows its target, the cluster's label and colour, and whether it is live, starting or ended; an ended tab keeps its scrollback, and why it ended shows in the flash. The header shows `⌨ N terminals` and leads back. `⬆`/`⬇` upload a file into the container (file picker or drag and drop, `/tmp` by default) and download one by path, with progress, up to `terminal.fileMaxBytes` (default 20 MiB). At most `terminal.maxSessions` (default 8) run at once. After a reload the tabs come back closed and open only on request; the browser keeps only the list of targets per user, never a token or output.
@@ -1917,7 +1919,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/QuanBlue/k9w/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/QuanBlue/k9w/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/QuanBlue/k9w/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/QuanBlue/k9w/compare/v0.12.0...v0.13.0

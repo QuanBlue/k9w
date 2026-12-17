@@ -199,7 +199,7 @@ def extract_go_flags() -> list[dict]:
         f for f in glob.glob(str(ROOT / "internal" / "config" / "*.go"))
         if not f.endswith("_test.go")
     )
-    pat = re.compile(r'\bfs\.(String|Bool|Int|Duration|StringVar|BoolVar|IntVar|DurationVar|Var)\(')
+    pat = re.compile(r'\bfs\.(String|Bool|Int|Int64|Duration|StringVar|BoolVar|IntVar|Int64Var|DurationVar|Var)\(')
     for cf in cfg_files:
         txt = Path(cf).read_text(encoding="utf-8")
         for m in pat.finditer(txt):

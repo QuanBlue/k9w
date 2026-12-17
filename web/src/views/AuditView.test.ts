@@ -359,4 +359,26 @@ describe("AuditView", () => {
 
     t.dispose();
   });
+
+  it("opens on the window Statistics counted and pages inside it", async () => {
+    const after = "2026-12-10T17:00:00.000Z";
+    const before = "2026-12-17T17:00:00.000Z";
+    presetAuditFilter({ user: "tuannv112", after, before });
+    h.auditActions.mockResolvedValueOnce({ actions: [], outcomes: [] });
+    h.listAudit.mockResolvedValueOnce({ events: [ev1], more: true });
+
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listAudit).toHaveBeenCalledWith(expect.objectContaining({ user: "tuannv112", after, before }), { background: false });
+    const chip = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("audit-window"))!;
+    expect(textOf(chip)).toContain("from ");
+    expect(textOf(chip)).toContain("to ");
+
+    h.listAudit.mockResolvedValueOnce({ events: [ev1], more: false });
+    chip.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listAudit).toHaveBeenLastCalledWith(expect.objectContaining({ user: "tuannv112", after: "", before: undefined }), { background: false });
+    expect(findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("audit-window"))).toBeUndefined();
+    t.dispose();
+  });
 });

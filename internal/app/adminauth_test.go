@@ -180,6 +180,7 @@ func TestSettingsRefuseExecKubeconfig(t *testing.T) {
 	var checks atomic.Int32
 	check := func(context.Context, *config.Config) error { checks.Add(1); return nil }
 	e, sup := newSettingsEnvDeps(t, true, check, nil, func(d *Deps) { d.KubeconfigPolicy = nil })
+	sup.dropArgs("kubeconfig")
 	c := adminClient(t, e)
 
 	expect(t, put(c, `{"values":{"kubeconfig":"`+exec+`"}}`), 400, "kubeconfig_refused")

@@ -566,7 +566,7 @@ func TestTelegramSecretEndToEndAndSecurityMatrix(t *testing.T) {
 
 	// 10. features.secretReveal switched off LIVE between OTP and redeem refuses already-sent link!
 	tokOffFeat := aliceTok("app/db-pass")
-	expect(t, put(root, `{"values":{"feature-secret-reveal":"false"}}`), http.StatusOK, "")
+	storeLiveOverride(t, e, "feature-secret-reveal", "false")
 	if r, b := redeemRaw(e.origin, "", tokOffFeat); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), "feature_disabled") {
 		t.Fatalf("secretReveal off live redeem: %d %s", r.StatusCode, b)
 	}
@@ -615,7 +615,7 @@ func TestTelegramSecretEndToEndAndSecurityMatrix(t *testing.T) {
 		t.Fatal("a viewer saw a Secret in the chat")
 	}
 	inChat(700, "Alice", "k9w/k9w-keys", "Could not show Secret")
-	expect(t, put(root, `{"values":{"feature-secret-reveal":"false"}}`), http.StatusOK, "")
+	storeLiveOverride(t, e, "feature-secret-reveal", "false")
 	inChat(700, "Alice", "app/db-pass", "Could not show Secret")
 	expect(t, put(root, `{"values":{"feature-secret-reveal":"true"}}`), http.StatusOK, "")
 	if _, rerr := e.app.tgAPI.revealForChat(t.Context(), alerts.SecretTicket{Username: "alice", TGUserID: 800, Cluster: clusters.DefaultID, Namespace: "app", Name: "db-pass"}); rerr == nil {

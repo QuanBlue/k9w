@@ -564,6 +564,20 @@ type View struct {
 	Override *ConfigView  `json:"override,omitempty"`
 	Default  *DefaultInfo `json:"default,omitempty"`
 	Writable bool         `json:"writable"`
+	// HelmFields are the fields the deployment sets (Helm metrics.clusters.<id>
+	// / --metrics-config): the console shows them and does not change them. The
+	// connection is one unit (the secret is bound to the server, the trust and
+	// the routing), so a deployment source sets all of them.
+	HelmFields []string `json:"helmFields,omitempty"`
+}
+
+// ConnFields are the fields of a metrics source as the console edits them.
+var ConnFields = []string{"kind", "url", "tenant", "direct", "filter", "authType", "username", "secret", "caPEM", "insecureSkipTLSVerify", "timeout"}
+
+// DeploymentSet reports whether the deployment (--metrics-config / Helm
+// metrics.clusters.<id>) sets the metrics source of cluster.
+func (s *Sources) DeploymentSet(cluster string) bool {
+	return s != nil && s.o.Deployment != nil && s.o.Deployment.Info(cluster) != nil
 }
 
 // View describes the source of a cluster.
@@ -580,6 +594,9 @@ func (s *Sources) View(ctx context.Context, cluster string) (View, error) {
 	}
 	if v.Default != nil {
 		v.Source = "default"
+	}
+	if s.DeploymentSet(cluster) {
+		v.HelmFields = ConnFields
 	}
 	data, err := s.entries(ctx)
 	if err != nil {
@@ -649,7 +666,17 @@ func (s *Sources) mutate(ctx context.Context, fn func(data map[string][]byte) er
 
 // Put saves the source of a cluster. by is the administrator. The errors never
 // carry the secret.
+//
+// A cluster whose source the deployment sets (DeploymentSet) is refused with
+// ErrDeploymentManaged, unless the request saves an older console override
+// unchanged.
 func (s *Sources) Put(ctx context.Context, cluster string, in PutInput, by string) (View, error) {
+	return s.put(ctx, cluster, in, by, false)
+}
+
+// put is Put; legacy lets a console override be written over a deployment
+// source (what releases before 0.15 allowed; tests seed such records with it).
+func (s *Sources) put(ctx context.Context, cluster string, in PutInput, by string, legacy bool) (View, error) {
 	if err := checkCluster(cluster); err != nil {
 		return View{}, err
 	}
@@ -676,7 +703,16 @@ func (s *Sources) Put(ctx context.Context, cluster string, in PutInput, by strin
 		return View{}, invalidf("secret: this installation has no key to store it with")
 	}
 	fp := cfg.fingerprint()
+	deploySet := !legacy && s.DeploymentSet(cluster)
 	err = s.mutate(ctx, func(data map[string][]byte) error {
+		if deploySet {
+			// Only an older console override, saved unchanged, may be written
+			// again; anything else would override the deployment's source.
+			old, derr := decode(cluster, data[entryOf(cluster)])
+			if len(data[entryOf(cluster)]) == 0 || derr != nil || old.Config != cfg || typed != "" {
+				return ErrDeploymentManaged
+			}
+		}
 		r := record{V: recordVersion, Config: cfg, FP: fp, UpdatedAt: s.o.Now().UTC(), By: clipRunes(by, 64)}
 		if cfg.AuthType != AuthNone {
 			switch {

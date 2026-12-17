@@ -32,7 +32,8 @@ import { getTelegramChats, type TelegramChatsView } from "./api";
 import type { AlertsPanelStore } from "./store";
 import { CHECK_MARK, helmChatIdCommand, helmChatIdKey, memberText, startGroupUrl, telegramChecklist } from "./telegram";
 
-export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element {
+/** only: show just this channel (its entry of the sub-sidebar in Admin > Clusters > Edit). */
+export function ChannelsSection(props: { store: AlertsPanelStore; only?: string }): JSX.Element {
   const v = () => props.store.view()!;
   const env = useContext(EnvCtx);
   const inCluster = () => !!env?.me?.inCluster;
@@ -81,7 +82,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore }): JSX.Element
         when={channelKeys().length > 0}
         fallback={<p class="set-note">No alert channels configured. Add a Telegram or Mattermost-compatible channel below.</p>}
       >
-        <For each={channelKeys()}>
+        <For each={props.only ? channelKeys().filter((k) => k === props.only) : channelKeys()}>
           {(key) => {
             const ch = () => props.store.channels().find((c) => c.key === key);
             const saved = () => {

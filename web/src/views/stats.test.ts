@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
-import { StatsSection } from "./StatsView";
+import { StatsSection, takeStatsReturn } from "./StatsView";
 import type { StatsView } from "../stats/api";
 import { adminRoute } from "../admin";
-import { takeAuditPreset } from "../adminAudit";
+import { auditWindow, takeAuditPreset } from "../adminAudit";
 import { takeSettingFocus } from "../adminSettings";
 import { profileRoute } from "../profile";
-import { setUtcOverrideMode } from "../timezone";
+import { setPersonalTimezone, setUtcOverrideMode } from "../timezone";
 
 const h = vi.hoisted(() => ({
   getStats: vi.fn(),
@@ -288,13 +288,82 @@ describe("StatsSection", () => {
     expect(h.lists.get("Top suspicious IPs").rows).toEqual([{ name: "203.0.113.9", value: 11, text: "11", flagged: true, sub: "flagged" }]);
     expect(h.lists.get("Top suspicious users").rows[0].flagged).toBe(false);
 
+    // The audit log opens on the name and on the window the card counted.
+    const win = auditWindow(makeStats().from, makeStats().to);
+    expect(win.after).toBeTruthy();
     h.lists.get("Top suspicious IPs").onPick("203.0.113.9");
-    expect(takeAuditPreset()).toEqual({ ip: "203.0.113.9" });
+    expect(takeAuditPreset()).toEqual({ ip: "203.0.113.9", ...win });
     h.lists.get("Top suspicious users").onPick("ann");
-    expect(takeAuditPreset()).toEqual({ user: "ann" });
+    expect(takeAuditPreset()).toEqual({ user: "ann", ...win });
     expect(t.navigate).toHaveBeenCalledTimes(2);
     expect(t.navigate).toHaveBeenLastCalledWith(adminRoute("audit"));
+    expect(h.lists.get("Top suspicious users").picked).toBe("ann");
+    expect(h.lists.get("Top suspicious IPs").picked).toBeUndefined();
     t.dispose();
+    // The place is kept once, and not for long.
+    expect(takeStatsReturn(Date.now() + 31 * 60_000)).toBeNull();
+    h.lists.get("Top suspicious users").onPick("ann");
+    takeAuditPreset();
+    expect(takeStatsReturn()).not.toBeNull();
+    expect(takeStatsReturn()).toBeNull();
+  });
+
+  it("comes back from the audit log to the same range, numbers, scroll position and row", async () => {
+    const security = { total: 3, flagged: false, points: [], kinds: [], ips: [{ name: "172.22.2.0", count: 3, flagged: false }], users: [] };
+    h.getStats.mockResolvedValue(makeStats({ range: "30d", security }));
+    const raf: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => raf.push(f));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "statsMonth" } as any, {} as any);
+    await vi.advanceTimersByTimeAsync(10);
+    const root1 = findAll(t.root, "div").find((d) => d.props.id === "stats-root")!;
+    expect(root1).toBeTruthy();
+    h.lists.get("Top suspicious IPs").onPick("172.22.2.0");
+    t.dispose();
+
+    // Back: the numbers show at once (no "Loading"), are read again in the background, and the
+    // page scrolls to where it was with the focus on the row clicked.
+    h.getStats.mockClear();
+    let release!: (v: StatsView) => void;
+    h.getStats.mockReturnValueOnce(new Promise<StatsView>((r) => (release = r)));
+    const t2 = setup();
+    expect(textOf(t2.root)).not.toContain("Loading the statistics");
+    expect(textOf(t2.root)).toContain("Security events");
+    expect(h.getStats).toHaveBeenCalledWith("30d", { background: true });
+    expect(h.lists.get("Top suspicious IPs").picked).toBe("172.22.2.0");
+    expect(raf).toHaveLength(1);
+    raf[0]!();
+    release(makeStats({ range: "30d", security }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t2.root)).toContain("Security events");
+    t2.dispose();
+
+    // Opening the page again later starts fresh.
+    h.getStats.mockClear();
+    const t3 = setup();
+    expect(textOf(t3.root)).toContain("Loading the statistics");
+    expect(h.getStats).toHaveBeenCalledWith("7d", { background: false });
+    t3.dispose();
+  });
+
+  it("reads again when the timezone of the days changes", async () => {
+    h.getStats.mockResolvedValue(makeStats());
+    setPersonalTimezone("Asia/Ho_Chi_Minh");
+    try {
+      const t = setup();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.getStats).toHaveBeenCalledTimes(1);
+      setUtcOverrideMode(true);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.getStats).toHaveBeenCalledTimes(2);
+      setUtcOverrideMode(true);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.getStats).toHaveBeenCalledTimes(2);
+      t.dispose();
+    } finally {
+      setPersonalTimezone("");
+    }
   });
 
   it("has no security events for a cluster admin", async () => {

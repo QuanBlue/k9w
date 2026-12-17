@@ -96,6 +96,15 @@ func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter,
 			}
 			q.Before = t
 		}
+		// after: only events at or after it (the start of a range of the
+		// statistics that opened the log).
+		if s := v.Get("after"); s != "" {
+			t, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				return badAuditParam("after must be an RFC 3339 time")
+			}
+			q.NotBefore = t
+		}
 		events, more, err := read(q)
 		if err != nil {
 			return &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"}

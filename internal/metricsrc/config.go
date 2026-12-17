@@ -50,6 +50,9 @@ var (
 	ErrNoStore = errors.New("metricsrc: there is no store for metrics sources")
 	// ErrNoSource: nothing is configured for the cluster.
 	ErrNoSource = errors.New("metricsrc: no metrics source for this cluster")
+	// ErrDeploymentManaged: the deployment (Helm metrics.clusters.<id> /
+	// --metrics-config) sets the cluster's source; the console does not change it.
+	ErrDeploymentManaged = errors.New("metricsrc: the deployment sets the metrics source of this cluster")
 )
 
 func invalidf(format string, a ...any) error {

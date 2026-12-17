@@ -469,27 +469,6 @@ describe("AdminAI", () => {
     m.act("aiaReset");
     expect(m.flash).toHaveBeenCalledWith("the configuration is the file already", "warn");
 
-    // Back on the file's configuration: read-only until Override in console (o).
-    m.act("top");
-    m.act("down"); // provider 0
-    m.act("down"); // model 0
-    m.act("aiaDelete");
-    expect(m.flash).toHaveBeenLastCalledWith("the AI configuration comes from --ai-config: press o or <Override in console> to edit it here", "warn");
-    expect(all(m.root, (n) => n.props.id === "aia-override")).toHaveLength(1);
-    expect(textOf(m.root)).not.toContain("after Save, future changes to");
-    m.act("aiaOverride");
-    expect(all(m.root, (n) => n.props.id === "aia-override")).toHaveLength(0);
-    expect(textOf(m.root)).toContain("Web override: after Save, future changes to --ai-config will not apply until you Reset to file.");
-    m.act("aiaOverride");
-    expect(m.flash).toHaveBeenLastCalledWith("the AI configuration is unlocked already", "warn");
-    // Discard locks the file's configuration again; o unlocks it for the edits below.
-    m.act("aiaAdd");
-    m.act("aiaDiscard");
-    expect(all(m.root, (n) => n.props.id === "aia-override")).toHaveLength(1);
-    m.act("aiaAdd");
-    expect(m.keep.store!.dirty()).toBe(false);
-    m.act("aiaOverride");
-
     // Delete model row, delete limit row, and delete provider via confirm dialog.
     m.act("top");
     m.act("down"); // provider 0
@@ -1717,7 +1696,7 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(saveBtn().props.disabled).toBe(false);
     expect(discardBtn().props.disabled).toBe(false);
     expect(textOf(m.root)).toContain("shared key (claude)");
-    expect(textOf(m.root)).toContain("Saving creates a console override");
+    expect(textOf(m.root)).not.toContain("Saving creates a console override");
     expect(all(m.root, (n) => hasClass(n, "ce-dirty-pill")).length).toBeGreaterThan(0);
 
     // Discard clears the typed key state.
@@ -1747,41 +1726,59 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
   });
 });
 
-describe("AdminAI: the feature-ai switch from a flag needs Override in console", () => {
-  it("is disabled with a button, Enter says how, o on its row unlocks with a warning, Discard and Cancel lock it again", async () => {
-    const m = mountAdmin(); // on by --feature-ai: source flag
+describe("AdminAI: fields the deployment sets are disabled, the others edit directly", () => {
+  it("disables the fields ai.config sets, says why, and keeps the others editable without an unlock step", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ source: "file", fileFields: ["providers", "limits.requestsPerMinute"] })) });
     await flush();
-    const sw = () => find(m.root, (n) => n.props.id === "aia-in-enabled")!;
-    const warn = () => find(m.root, (n) => "data-switch-override-warn" in n.props);
-    expect(sw().props.disabled).toBe(true);
-    expect(textOf(find(m.root, (n) => n.props.id === "aia-switch-override")!)).toContain("Override in console");
+    const inputs = () => all(m.root, (n) => n.tag === "input");
+    // No Override button anywhere.
+    expect(textOf(m.root)).not.toContain("Override in console");
+    // Providers: disabled, with the Helm/file badge.
+    const provId = find(m.root, (n) => n.props["aria-label"] === "Provider id")!;
+    expect(provId.props.disabled).toBe(true);
+    expect(find(m.root, (n) => n.props["data-file-field"] === "providers")).toBeTruthy();
+    expect(find(m.root, (n) => hasClass(n, "aia-add-provider"))!.props.disabled).toBe(true);
     m.act("top");
-    m.act("aiaEdit");
-    expect(m.flash).toHaveBeenLastCalledWith("feature-ai comes from the --feature-ai flag: press o or <Override in console> to edit it here", "warn");
-    expect(m.sst!.changes()).toHaveLength(0);
-
-    m.act("aiaOverride");
-    expect(sw().props.disabled).toBe(false);
-    expect(find(m.root, (n) => n.props.id === "aia-switch-override")).toBeUndefined();
-    expect(textOf(warn()!)).toContain("Web override: after Save, future changes to the --feature-ai flag will not apply until you remove the web value (×).");
-    m.act("aiaOverride");
-    expect(m.flash).toHaveBeenLastCalledWith("feature-ai is unlocked already", "warn");
-    m.act("aiaEdit");
-    expect(m.sst!.changes()).toHaveLength(1);
-    m.act("aiaDiscard");
-    expect(m.sst!.changes()).toHaveLength(0);
-    expect(sw().props.disabled).toBe(true);
-
-    // The button unlocks; <Cancel> in the warning locks again.
-    find(m.root, (n) => n.props.id === "aia-switch-override")!.props.onClick({ stopPropagation: vi.fn() });
-    expect(sw().props.disabled).toBe(false);
-    find(warn()!, (n) => n.tag === "button")!.props.onClick({ stopPropagation: vi.fn() });
-    expect(sw().props.disabled).toBe(true);
-
-    // o on another row: the configuration is a console one here (not from the file): nothing to override.
-    m.act("down");
-    m.act("aiaOverride");
-    expect(m.flash).toHaveBeenLastCalledWith(expect.stringContaining("nothing to override"), "warn");
+    m.act("down"); // provider 0
+    m.act("aiaDelete");
+    expect(m.flash).toHaveBeenLastCalledWith(expect.stringContaining("providers is set by the file"), "warn");
+    m.act("aiaAdd");
+    expect(m.keep.store!.dirty()).toBe(false);
+    // Limits: requests/min disabled (set by the file), tokens/day editable.
+    const limits = inputs().filter((n) => n.props.placeholder === "unlimited");
+    expect(limits[0]!.props.disabled).toBe(true);
+    expect(limits[1]!.props.disabled).toBe(false);
+    expect(find(m.root, (n) => n.props["data-file-field"] === "limits.requestsPerMinute")).toBeTruthy();
+    expect(find(m.root, (n) => n.props["data-file-field"] === "limits.tokensPerDay")).toBeUndefined();
+    limits[1]!.props.onInput({ currentTarget: { value: "5000" } });
+    expect(m.keep.store!.dirty()).toBe(true);
+    expect(textOf(find(m.root, (n) => "data-ai-file-fields" in n.props)!)).toContain("providers, limits.requestsPerMinute");
     m.cleanup();
+  });
+
+  it("disables the feature-ai switch the deployment sets; a switch it does not set edits directly", async () => {
+    const helmSet = mountAdmin({
+      settingsApi: {
+        get: vi.fn(async () => sampleSettingsState({}, { value: "true", source: "flag", deploymentSet: true })),
+        put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+        managedText: "",
+      },
+    });
+    await flush();
+    const sw = (m: ReturnType<typeof mountAdmin>) => find(m.root, (n) => n.props.id === "aia-in-enabled")!;
+    expect(sw(helmSet).props.disabled).toBe(true);
+    helmSet.act("top");
+    helmSet.act("aiaEdit");
+    expect(helmSet.flash).toHaveBeenLastCalledWith(expect.stringContaining("feature-ai is set by a flag or the environment"), "warn");
+    expect(helmSet.sst!.changes()).toHaveLength(0);
+    helmSet.cleanup();
+
+    const free = mountAdmin(); // source flag, not set by the deployment
+    await flush();
+    expect(sw(free).props.disabled).toBe(false);
+    free.act("top");
+    free.act("aiaEdit");
+    expect(free.sst!.changes()).toHaveLength(1);
+    free.cleanup();
   });
 });

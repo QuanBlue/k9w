@@ -608,6 +608,13 @@ func TestLoginFlow(t *testing.T) {
 				t.Fatalf("audit line %q detail=%v, want device=new", l, f["detail"])
 			}
 		}
+		if f["action"] == "security_event" {
+			// A refused request of the session ended above: its kind only.
+			wantFields = 9
+			if d, _ := f["detail"].(string); !strings.HasPrefix(d, "kind=") {
+				t.Fatalf("audit line %q detail=%v, want kind=", l, f["detail"])
+			}
+		}
 		if len(f) != wantFields {
 			t.Fatalf("audit line %q has %d fields, want %d", l, len(f), wantFields)
 		}

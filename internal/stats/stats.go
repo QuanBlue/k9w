@@ -143,6 +143,11 @@ type Collector struct {
 	sec   map[string]map[int64]int
 	secIP map[string]string
 	alert func(Alert)
+	// secLog is told of the security events that have no audit line of their
+	// own; secLines counts its lines by key in the minute secMinute.
+	secLog    audit.Auditor
+	secLines  map[string]int
+	secMinute int64
 	// pending is the batch being written. It never changes and stays until a
 	// write of it is confirmed.
 	pending *batch
@@ -359,8 +364,9 @@ func (c *Collector) Record(e audit.Event) {
 		return
 	}
 	act := e.Action.String()
-	// What a threshold reported is not itself counted.
-	if e.Action == audit.SuspectedAttack {
+	// What a threshold reported is not itself counted, nor the line of a
+	// security event, which SecurityIn counted when it wrote it.
+	if e.Action == audit.SuspectedAttack || e.Action == audit.SecurityEvent {
 		return
 	}
 	c.mu.Lock()

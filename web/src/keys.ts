@@ -148,7 +148,6 @@ export type Action =
   | "settingEdit"
   | "settingReset"
   | "settingUndo"
-  | "settingOverride"
   | "settingSave"
   | "settingDiscard"
   | "statsDay"
@@ -175,7 +174,6 @@ export type Action =
   | "aiaLoad"
   | "aiaAddAll"
   | "aiaReset"
-  | "aiaOverride"
   | "markRow"
   | "markRange"
   | "markAll"
@@ -222,7 +220,7 @@ export type Action =
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
- *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter edit / activate / restore from bucket, r refresh, c jump to object storage, t test storage, s save, d discard, u undo, x remove web value, o override a flag, environment or file value in the console)
+ *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter edit / activate / restore from bucket, r refresh, c jump to object storage, t test storage, s save, d discard, u undo, x remove web value)
  * - profile: the personal profile page (:profile): section keys, Tab between sidebar and content, Esc back;
  *   profileSide: the sidebar has the focus (Enter opens the section)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
@@ -569,7 +567,6 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Enter", " "], action: "settingEdit", help: "Edit / toggle", ctx: "settings", group: "resource", hint: true },
   { keys: ["r"], action: "settingReset", help: "Remove the web value (flag, environment or default applies again)", hintLabel: "Reset", ctx: "settings", group: "resource", hint: true },
   { keys: ["u"], action: "settingUndo", help: "Undo this row's edit", hintLabel: "Undo row", ctx: "settings", group: "resource", hint: true },
-  { keys: ["o"], action: "settingOverride", help: "Override in console: unlock a row whose value comes from Helm (a flag, the environment or the file)", ctx: "settings", group: "resource" },
   { keys: ["s"], action: "settingSave", help: "Save", ctx: "settings", group: "resource", hint: true },
   { keys: ["d"], action: "settingDiscard", help: "Discard the edits", hintLabel: "Discard", ctx: "settings", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "settings", group: "general", hint: true },
@@ -589,7 +586,6 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["L"], action: "aiaLoad", help: "Load the provider's model list", ctx: "aiadmin", group: "resource" },
   { keys: ["A"], action: "aiaAddAll", help: "Add every listed model", ctx: "aiadmin", group: "resource" },
   { keys: ["r"], action: "aiaReset", help: "Reset to the file (drop the web configuration)", ctx: "aiadmin", group: "resource" },
-  { keys: ["o"], action: "aiaOverride", help: "Override in console: unlock the configuration (or the switch) that comes from Helm or the file", ctx: "aiadmin", group: "resource" },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "aiadmin", group: "general", hint: true },
   { keys: ["d"], action: "statsDay", help: "Last 24 hours", ctx: "stats", group: "resource", hint: true },
   { keys: ["w"], action: "statsWeek", help: "Last 7 days", ctx: "stats", group: "resource", hint: true },
@@ -605,7 +601,6 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Enter", " "], action: "settingEdit", help: "Edit / toggle / run row", ctx: "backup", group: "resource", hint: true },
   { keys: ["x"], action: "settingReset", help: "Remove the web value (flag, environment or default applies again)", ctx: "backup", group: "resource" },
   { keys: ["u"], action: "settingUndo", help: "Undo this row's edit", ctx: "backup", group: "resource" },
-  { keys: ["o"], action: "settingOverride", help: "Override in console: unlock a row whose value comes from a flag, the environment or the file", ctx: "backup", group: "resource" },
   { keys: ["s"], action: "settingSave", help: "Save", ctx: "backup", group: "resource", hint: true },
   { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "backup", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "backup", group: "general", hint: true },

@@ -176,15 +176,19 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 	if v := byKey["session-idle-timeout"]; v["value"] != "45m0s" || v["source"] != "helm" || v["help"] == "" {
 		t.Fatalf("session-idle-timeout: %v", v)
 	}
-	if v := byKey["feature-exec"]; v["value"] != "true" || v["source"] != "helm" {
+	if v := byKey["feature-exec"]; v["value"] != "true" || v["source"] != "helm" || v["deploymentSet"] != true {
 		t.Fatalf("feature-exec: %v", v)
 	}
 	if v := byKey["read-only"]; v["source"] != "default" {
 		t.Fatalf("read-only: %v", v)
 	}
 
+	// A value Helm sets is not changed in the console (no override step any more).
+	expect(t, put(c, `{"values":{"feature-exec":"false"}}`), 409, "helm_managed")
+	expect(t, put(c, `{"values":{"session-idle-timeout":"20m"}}`), 409, "helm_managed")
+
 	// Super-admin saves live runtime edits without restarting pods.
-	wr := put(c, `{"values":{"read-only":"false","feature-exec":"false","session-idle-timeout":"20m","timezone":"Asia/Ho_Chi_Minh"}}`)
+	wr := put(c, `{"values":{"read-only":"false","timezone":"Asia/Ho_Chi_Minh"}}`)
 	if wr.status != 200 {
 		t.Fatalf("live PUT = %d %s", wr.status, wr.body)
 	}
@@ -197,15 +201,12 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 	if byKey2["read-only"]["value"] != "false" || byKey2["read-only"]["source"] != "web" {
 		t.Fatalf("read-only after save: %v", byKey2["read-only"])
 	}
-	if byKey2["feature-exec"]["value"] != "false" || byKey2["feature-exec"]["source"] != "web" {
+	if byKey2["feature-exec"]["value"] != "true" || byKey2["feature-exec"]["source"] != "helm" {
 		t.Fatalf("feature-exec after save: %v", byKey2["feature-exec"])
-	}
-	if byKey2["session-idle-timeout"]["value"] != "20m0s" || byKey2["session-idle-timeout"]["source"] != "web" {
-		t.Fatalf("session-idle-timeout after save: %v", byKey2["session-idle-timeout"])
 	}
 	me := c.do(http.MethodGet, "/api/me", "").json()
 	feats := me["features"].(map[string]any)
-	if feats["readOnly"] != false || feats["exec"] != false {
+	if feats["readOnly"] != false || feats["exec"] != true {
 		t.Fatalf("/api/me features after live save = %v", feats)
 	}
 	if me["timezone"] != "Asia/Ho_Chi_Minh" {
@@ -366,7 +367,11 @@ func TestMeSaysInCluster(t *testing.T) {
 }
 
 func TestClusterStateTimeoutsApplyLive(t *testing.T) {
-	e := newClusterEnv(t, "--state-read-timeout=25s")
+	// A timeout Helm sets is not changed in the console.
+	helm := newClusterEnv(t, "--state-read-timeout=25s")
+	expect(t, put(adminClient(t, helm), `{"values":{"state-read-timeout":"1m"}}`), 409, "helm_managed")
+
+	e := newClusterEnv(t)
 	c := adminClient(t, e)
 	for _, diff := range []string{
 		`{"state-read-timeout":"bad"}`,
@@ -380,7 +385,7 @@ func TestClusterStateTimeoutsApplyLive(t *testing.T) {
 		read, after time.Duration
 	}{
 		{`{"state-read-timeout":"1m","state-unreadable-after":"1m"}`, time.Minute, time.Minute},
-		{`{"state-read-timeout":null,"state-unreadable-after":null}`, 25 * time.Second, 2 * time.Minute},
+		{`{"state-read-timeout":null,"state-unreadable-after":null}`, 20 * time.Second, 2 * time.Minute},
 	} {
 		resp := put(c, `{"values":`+tc.diff+`}`)
 		if resp.status != 200 || resp.json()["restarting"] != false {

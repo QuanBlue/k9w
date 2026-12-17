@@ -6,9 +6,13 @@ import type { Look } from "../../clusters";
 import { isDirty } from "../../dirty";
 import { initialTabFor, resolveTabId, visibleTabsFor, type ClusterEditTabId } from "../clusterEdit";
 import type { RbacActs } from "../RbacDialog";
+import type { SectionNavItem } from "../SectionNav";
 import { saveClusterEdit } from "./save";
 import { createAccessSlice, createAISlice, createDebugSlice, createGeneralSlice, createMetricsSlice, createSizingSlice } from "./slices";
 import type { ClusterEditModalProps } from "./types";
+
+/** Sections of General, each one entry of its sub-sidebar. */
+export type GenSection = "connection" | "look" | "rightsizing" | "ai";
 
 /** Creates the full ClusterEditModal store inside the modal's reactive owner. */
 export function createClusterEditStore(props: ClusterEditModalProps) {
@@ -60,6 +64,27 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const sz = createSizingSlice(props, restricted, setSaveSummary);
   const ai = createAISlice(props, restricted, setSaveSummary);
   const generalDirty = createMemo(() => gen.genConnDirty() || lookDirty() || sz.sizingDirty() || ai.aiDirty());
+
+  // ---- General's sub-sidebar: one section at a time, remembered while the modal is open ----
+  const initialGenSection = (): GenSection =>
+    props.initialTab === "look" ? "look" : props.initialTab === "rightsizing" && !restricted() ? "rightsizing" : props.initialTab === "ai" && !restricted() ? "ai" : "connection";
+  const [genSectionSel, setGenSection] = createSignal<GenSection>(initialGenSection());
+  const genConnErr = () => (primary() ? gen.primErr() !== "" : gen.genGeneralErr() !== "" || Object.keys(gen.genErrs()).length > 0);
+  const genSections = createMemo((): (SectionNavItem & { id: GenSection })[] => {
+    const out: (SectionNavItem & { id: GenSection })[] = [
+      { id: "connection", label: primary() ? "Kubeconfig" : "Connection", dirty: gen.genConnDirty(), err: genConnErr() },
+      { id: "look", label: "Label & colour", dirty: lookDirty(), err: lookErr() !== "" },
+    ];
+    if (!restricted()) {
+      out.push({ id: "rightsizing", label: "Right-sizing", dirty: sz.sizingDirty(), err: sz.sizingErr() !== "" || sz.sizingLoadErr() !== "" });
+      if (ai.hasAILoader()) out.push({ id: "ai", label: "AI Assistant models", dirty: ai.aiDirty(), err: ai.aiErr() !== "" || ai.aiLoadErr() !== "" });
+    }
+    return out;
+  });
+  const genSection = () => {
+    const cur = genSectionSel();
+    return genSections().some((x) => x.id === cur) ? cur : "connection";
+  };
 
   // ---- RBAC YAML inside Access (super-admin only) ----
   const [localStale, setLocalStale] = createSignal<boolean | undefined>(undefined);
@@ -132,6 +157,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       const idx = tabs().findIndex((t) => t.id === resolved);
       if (idx >= 0) tabBtns[idx]?.focus({ preventScroll: true });
     }
+    if (id === "look" || id === "rightsizing" || id === "ai") setGenSection(id === "look" ? "look" : restricted() ? "connection" : id);
     if (id === "look") {
       queueMicrotask(() => {
         lookSectionEl?.scrollIntoView?.({ block: "nearest" });
@@ -192,8 +218,8 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     setSaveSummary("");
   }
 
-  const save = () =>
-    saveClusterEdit({
+  const save = async () => {
+    await saveClusterEdit({
       props,
       restricted,
       primary,
@@ -220,6 +246,12 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       sz,
       ai,
     });
+    // A failed Save never hides an error in a section that is not shown.
+    if (active() === "general") {
+      const bad = genSections().find((x) => x.err);
+      if (bad) setGenSection(bad.id);
+    }
+  };
 
   return {
     ...gen,
@@ -251,6 +283,9 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     anyDirty,
     isDirtyTab,
     hasTabError,
+    genSections,
+    genSection,
+    setGenSection,
     setTabBtn: (idx: number, el: HTMLButtonElement | undefined) => {
       tabBtns[idx] = el;
     },

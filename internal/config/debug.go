@@ -153,6 +153,47 @@ func (d Debug) ClusterDefaults(id string, _ bool) (cfg ClusterDebugSettings, fro
 	return cfg, fromDeployment
 }
 
+// Per-cluster debug fields, as ClusterHelmFields and the console name them.
+const (
+	DebugFieldEnabled       = "enabled"
+	DebugFieldNodeEnabled   = "nodeEnabled"
+	DebugFieldNodeNamespace = "nodeNamespace"
+)
+
+// ClusterHelmFields lists the per-cluster debug fields the deployment itself
+// sets for cluster id (--debug-clusters / Helm debug.clusters.<id>, plus the
+// primary cluster's --debug-node-enabled=true / a --debug-node-namespace other
+// than "default"). The console shows them and does not change them; the other
+// fields are the console's to set.
+func (d Debug) ClusterHelmFields(id string) []string {
+	if id == "" {
+		id = "default"
+	}
+	var enabled, node, ns bool
+	if id == "default" {
+		node = d.NodeEnabled
+		ns = d.NodeNamespace != "" && d.NodeNamespace != DefaultDebugNodeNamespace
+	}
+	if cd, ok := d.Clusters[id]; ok {
+		enabled = cd.Enabled != nil
+		if cd.Node != nil {
+			node = node || cd.Node.Enabled != nil
+			ns = ns || cd.Node.Namespace != ""
+		}
+	}
+	var out []string
+	if enabled {
+		out = append(out, DebugFieldEnabled)
+	}
+	if node {
+		out = append(out, DebugFieldNodeEnabled)
+	}
+	if ns {
+		out = append(out, DebugFieldNodeNamespace)
+	}
+	return out
+}
+
 // DefaultDebug returns the safe default Debug settings.
 func DefaultDebug() Debug {
 	return Debug{

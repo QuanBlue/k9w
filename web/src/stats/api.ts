@@ -3,6 +3,7 @@
 // parser fills every missing piece with zero or an empty list.
 
 import { request } from "../api";
+import { chartZone } from "./chart";
 
 export type Range = "24h" | "7d" | "30d";
 export const RANGES: readonly Range[] = ["24h", "7d", "30d"];
@@ -190,11 +191,17 @@ export function storeNote(v: Pick<StatsView, "persisted" | "store" | "stale">, s
   return v.stale ? `${note} The stored totals cannot be read just now, so these may be out of date.` : note;
 }
 
-export const statsPath = (range: Range) => `/api/admin/stats?range=${encodeURIComponent(range)}`;
+/** The path of a range; `tz` (an IANA name, UTC when empty) is where the server cuts the days. */
+export const statsPath = (range: Range, tz = "") =>
+  `/api/admin/stats?range=${encodeURIComponent(range)}${tz && tz !== "UTC" ? `&tz=${encodeURIComponent(tz)}` : ""}`;
 
-/** Read only: no CSRF header, no step-up. `background` keeps a refresh from extending the session. */
-export async function getStats(range: Range, o: { background?: boolean } = {}): Promise<StatsView> {
-  return normalizeStats(await request<unknown>(statsPath(range), o), range);
+/**
+ * Read only: no CSRF header, no step-up. `background` keeps a refresh from extending the session.
+ * The days are those of the timezone picked in k9w (chartZone), UTC when none is.
+ */
+export async function getStats(range: Range, o: { background?: boolean; tz?: string } = {}): Promise<StatsView> {
+  const { tz = chartZone(), ...rest } = o;
+  return normalizeStats(await request<unknown>(statsPath(range, tz), rest), range);
 }
 
 /** True when there is nothing to draw: no AI turn, no login, no action and no security event in the range. */

@@ -345,6 +345,8 @@ export function BarList(props: {
   color: string;
   empty?: string;
   onPick?: (name: string) => void;
+  /** The name of the row picked last: marked, and found again (data-picked) when the page comes back. */
+  picked?: string;
 }): JSX.Element {
   const [hi, setHi] = createSignal<number | null>(null);
   const [pt, setPt] = createSignal<CursorPt | null>(null);
@@ -365,8 +367,10 @@ export function BarList(props: {
               const pick = () => (props.onPick && r.name !== "other" ? () => props.onPick!(r.name) : undefined);
               return (
                 <li
-                  classList={{ "sc-flag": !!r.flagged, "sc-pick": !!pick() }}
+                  classList={{ "sc-flag": !!r.flagged, "sc-pick": !!pick(), "sc-picked": !!pick() && props.picked === r.name }}
                   data-hot={hi() === i() ? "" : undefined}
+                  data-picked={pick() && props.picked === r.name ? "" : undefined}
+                  aria-current={pick() && props.picked === r.name ? "true" : undefined}
                   tabindex={pick() ? 0 : undefined}
                   role={pick() ? "button" : undefined}
                   onMouseEnter={(e) => {

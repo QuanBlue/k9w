@@ -134,6 +134,46 @@ type settingRow struct {
 	// HelmWarning flags when a console-enabled feature lacks a Helm-gated RBAC
 	// or NetworkPolicy rule in the cluster.
 	HelmWarning string `json:"helmWarning,omitempty"`
+	// DeploymentSet says the deployment sets the value (in a cluster a Helm
+	// value other than k9w's default; outside one a flag or the environment).
+	// The console cannot change it: the field is shown disabled and a write
+	// that changes it is refused (errDeploymentSet). A console value stored
+	// before this rule still applies and can be removed.
+	DeploymentSet bool `json:"deploymentSet,omitempty"`
+}
+
+// errDeploymentSet refuses a console write that changes a value the deployment
+// sets: Helm values (or a flag, the environment) win, without an override step.
+func errDeploymentSet(name, how string) *auth.Error {
+	return settingsErr(http.StatusConflict, "helm_managed", fmt.Sprintf("--%s is set by the deployment and cannot be changed in the console: %s", name, how))
+}
+
+const (
+	howHelm  = "change it with helm upgrade --set"
+	howLocal = "change the flag or the environment variable k9w starts with"
+)
+
+// deploymentSetLocal says a flag or the environment sets name in base, the
+// configuration without the web values.
+func deploymentSetLocal(base *config.Config, name string) bool {
+	if base == nil {
+		return false
+	}
+	src := base.Sources[name]
+	return src == "flag" || src == "env"
+}
+
+// baseConfig is the configuration of the flags and the environment alone,
+// without the web values of the settings file: what the deployment sets.
+func baseConfigOf(sup Supervisor) *config.Config {
+	if sup == nil {
+		return nil
+	}
+	c, err := config.Load(slices.Clone(sup.Args()), sup.Getenv, io.Discard)
+	if err != nil {
+		return nil
+	}
+	return c
 }
 
 type pendingView struct {
@@ -150,10 +190,13 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 	rows := make([]settingRow, 0, len(settings.Keys))
 	cfg := s.cfg
 	var ov map[string]string
+	var base *config.Config
 	if s.runtime != nil {
 		eff := s.runtime.Effective()
 		cfg = &eff
 		ov = s.runtime.Overrides()
+	} else if !s.managed {
+		base = baseConfigOf(s.sup)
 	}
 	for _, k := range settings.Keys {
 		if k.Group == settings.GroupBackup {
@@ -182,15 +225,28 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 			// What a reset brings back: the value of the Helm chart, not the one
 			// built into k9w.
 			row.Default = settings.Value(&s.runtime.base, k.Name)
-			if row.Source != "web" && (row.Source == "flag" || row.Source == "env" || row.Default != k.Default) {
+			live, reason := s.runtime.canEditLive(k.Name)
+			row.DeploymentSet = s.runtime.deploymentSet(k.Name)
+			switch {
+			case row.Source == "web":
+			case !live && (row.Source == "flag" || row.Source == "env" || row.DeploymentSet):
 				row.Source = "helm"
+			case live && row.DeploymentSet:
+				row.Source = "helm"
+			case live:
+				// The chart passes its default, which is k9w's: nothing the
+				// deployment chose, so the console may set it.
+				row.Source = "default"
 			}
-			if ok, reason := s.runtime.canEditLive(k.Name); !ok {
+			if !live {
 				row.ReadOnly = true
 				row.ReadOnlyReason = reason
 			}
 		} else if s.managed && row.Source != "web" && (row.Source == "flag" || row.Source == "env" || val != k.Default) {
 			row.Source = "helm"
+			row.DeploymentSet = true
+		} else if base != nil {
+			row.DeploymentSet = deploymentSetLocal(base, k.Name)
 		}
 		rows = append(rows, row)
 	}
@@ -391,6 +447,18 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	curCfg := s.cfg
 	if c, err := config.Load(append(slices.Clone(s.sup.Args()), f.Overlay()...), s.sup.Getenv, io.Discard); err == nil {
 		curCfg = c
+	}
+	// A value a flag or the environment sets is not changed here: keeping it,
+	// going back to the deployment's value or removing an older web value is.
+	if base := baseConfigOf(s.sup); base != nil {
+		for _, name := range sortedKeys(diff) {
+			if diff[name] == nil || !deploymentSetLocal(base, name) {
+				continue
+			}
+			if nv := settings.Value(ncfg, name); nv != settings.Value(curCfg, name) && nv != settings.Value(base, name) {
+				return errDeploymentSet(name, howLocal)
+			}
+		}
 	}
 	var changed, confirmKeys []string
 	for _, k := range settings.Keys {

@@ -623,8 +623,9 @@ func TestAlertsTokenFileWinsOverTheConsole(t *testing.T) {
 	}
 	expect(t, root.do("PUT", defaultAlertsPath+"/token", `{"token":"`+botToken+`"}`), 409, "token_from_file")
 	expect(t, root.do("DELETE", defaultAlertsPath+"/token", ""), 409, "token_from_file")
-	// The switch is the admin's even so.
-	if v = root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":false}`).json(); v["enabled"] != false || v["deploymentEnabled"] != true || v["enabledSource"] != "web" {
+	// --alerts turns the switch on: the console does not switch it off.
+	expect(t, root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":false}`), 409, "helm_managed")
+	if v = root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":true}`).json(); v["enabled"] != true || v["deploymentEnabled"] != true || v["enabledSource"] != "deployment" {
 		t.Fatalf("switch %v", v)
 	}
 }

@@ -40,6 +40,42 @@ type Config struct {
 	Guard string `json:"guard"`
 	// Metrics is the metrics source the assistant may query (prom_config.go).
 	Metrics MetricsConfig `json:"metrics"`
+	// FileFields lists the fields the file sets, named as ConfigOverride.Fields
+	// names them ("providers", "limits.requestsPerMinute", ...). The admin
+	// console cannot change them; the others it may set (ParseConfig only).
+	FileFields []string `json:"-"`
+}
+
+// fileFields lists the fields data sets, in the order and with the names of
+// ConfigOverride.Fields: the per-field granularity of the console overlay.
+func fileFields(data []byte) []string {
+	var m map[string]any
+	if err := yaml.Unmarshal(data, &m); err != nil || m == nil {
+		return nil
+	}
+	var out []string
+	has := func(name string) {
+		if _, ok := m[name]; ok {
+			out = append(out, name)
+		}
+	}
+	sub := func(name string, keys ...string) {
+		sm, _ := m[name].(map[string]any)
+		for _, k := range keys {
+			if _, ok := sm[k]; ok {
+				out = append(out, name+"."+k)
+			}
+		}
+	}
+	has("providers")
+	has("allowedGroups")
+	sub("limits", "requestsPerMinute", "tokensPerDay", "toolCallsPerTurn", "compactAt", "keepToolResults")
+	sub("ownKeyLimits", "requestsPerMinute", "tokensPerDay")
+	has("groupLimits")
+	has("userLimits")
+	has("guard")
+	has("metrics")
+	return out
 }
 
 // ProviderConfig is one model provider: where it is, how to reach it and which
@@ -219,6 +255,7 @@ func ParseConfig(data []byte, getenv func(string) string, readFile func(string) 
 	if err := yaml.UnmarshalStrict(data, &c); err != nil {
 		return nil, fmt.Errorf("ai config: %w", err)
 	}
+	c.FileFields = fileFields(data)
 	if len(c.Providers) == 0 {
 		return nil, errors.New("ai config: providers: at least one provider is required")
 	}

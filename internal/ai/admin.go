@@ -266,6 +266,14 @@ func (a *Admin) write(ctx context.Context, fn func(st *state) error) error {
 	return nil
 }
 
+// fileFields is the fields the file configuration sets (nil without one).
+func (a *Admin) fileFields() []string {
+	if a.file == nil {
+		return nil
+	}
+	return slices.Clone(a.file.FileFields)
+}
+
 // fileProviders is the providers of the file configuration as documents.
 func (a *Admin) fileProviders() []ProviderDoc {
 	if a.file == nil {
@@ -290,7 +298,10 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear
 	eff := c.Doc()
 	ov := DiffConfig(eff, a.baseDoc())
 	var clears []KeyClear
-	err = a.write(ctx, func(*state) error {
+	err = a.write(ctx, func(st *state) error {
+		if err := a.checkFileFields(ov, eff, st); err != nil {
+			return err
+		}
 		var perr error
 		clears, perr = a.store.putOverride(ctx, ov, eff, a.fileProviders(), a.file.Prom().Doc())
 		return storeErr(perr)
@@ -299,6 +310,32 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear
 		return nil, nil, err
 	}
 	return c, clears, nil
+}
+
+// checkFileFields refuses a change of a field the file sets: ov holds the
+// fields eff takes from the console, and one the file sets may only keep the
+// value in effect (an override stored before this rule) or go back to the
+// file's. The others are the console's to set.
+func (a *Admin) checkFileFields(ov ConfigOverride, eff ConfigDoc, st *state) error {
+	if a.file == nil || len(a.file.FileFields) == 0 {
+		return nil
+	}
+	var changed []string
+	if st != nil && st.cfg != nil {
+		changed = DiffConfig(eff, st.cfg.Doc()).Fields()
+	} else {
+		changed = ov.Fields()
+	}
+	for _, f := range ov.Fields() {
+		if slices.Contains(a.file.FileFields, f) && slices.Contains(changed, f) {
+			where := "--ai-config"
+			if a.filePath != "" {
+				where = a.filePath
+			}
+			return withDetail(ErrFileField, "%s is set by the assistant configuration file (Helm ai.config, or %s outside a cluster) and cannot be changed in the console: change it there", f, where)
+		}
+	}
+	return nil
 }
 
 // ResetConfig deletes the web configuration overrides so the file configuration
@@ -444,6 +481,10 @@ type AdminView struct {
 	StoreProblem string `json:"storeProblem,omitempty"`
 	// OverriddenFields lists which fields of ai.config are overridden in k9w-ai.
 	OverriddenFields []string `json:"overriddenFields,omitempty"`
+	// FileFields lists the fields the file configuration (Helm ai.config,
+	// --ai-config) sets, with the names of OverriddenFields: the console shows
+	// them disabled and PUT /api/admin/ai/config refuses to change them.
+	FileFields []string `json:"fileFields,omitempty"`
 	// StaleGroups lists groups referenced in stored AI config that are no
 	// longer in auth.groups.
 	StaleGroups []string `json:"staleGroups,omitempty"`
@@ -467,6 +508,7 @@ func (a *Admin) View(ctx context.Context) AdminView {
 		Keys: map[string]string{}, UserKeys: map[string]int{}, Groups: slices.Clone(a.groups()),
 		Usage: []UsageRow{}, File: a.filePath, Writable: a.store != nil,
 		OverriddenFields: slices.Clone(st.overriddenFields),
+		FileFields:       a.fileFields(),
 		StaleGroups:      slices.Clone(st.staleGroups),
 		ConfigWarning:    st.configWarning,
 	}

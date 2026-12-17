@@ -1146,12 +1146,14 @@ export interface AuditQuery {
   limit?: number;
   /** Events strictly older than this time. */
   before?: string;
+  /** Events at or after this time (RFC 3339). */
+  after?: string;
   user?: string;
   action?: string;
   outcome?: string;
-  /** Case-insensitive substring over user, action, resource, namespace, name and source IP. */
   /** Exact source address. */
   ip?: string;
+  /** Case-insensitive substring over user, action, resource, namespace, name and source IP. */
   q?: string;
 }
 
@@ -1223,6 +1225,12 @@ export interface SettingInfo {
   readOnlyReason?: string;
   /** Set when a console-enabled feature lacks a Helm-gated RBAC or NetworkPolicy rule. */
   helmWarning?: string;
+  /**
+   * The deployment sets the value (in a cluster a Helm value other than k9w's default; outside one a
+   * flag or the environment): the row is disabled and the server refuses to change it. A web value
+   * stored before still applies and can be removed.
+   */
+  deploymentSet?: boolean;
 }
 
 export interface PendingSettings {
@@ -1524,6 +1532,8 @@ export interface MetricsView {
   override?: MetricsStored;
   default?: MetricsDefault;
   writable: boolean;
+  /** Fields the deployment sets (metrics.clusters.<id> / --metrics-config): shown, not changed here. */
+  helmFields?: string[];
 }
 
 export interface MetricsTest {
@@ -1601,6 +1611,10 @@ export interface ClusterDebugView {
   updatedAt?: string;
   by?: string;
   helmWarning?: string;
+  /** Fields the deployment sets (debug.clusters.<id> / --debug-clusters): "enabled", "nodeEnabled", "nodeNamespace". */
+  helmFields?: string[];
+  /** Fields saved in the console (source "web"). */
+  consoleFields?: string[];
 }
 
 export interface ClusterDebugBody {

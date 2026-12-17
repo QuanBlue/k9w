@@ -106,10 +106,18 @@ type Result struct {
 // ParseRange reports whether r is a range of Snapshot.
 func ParseRange(r string) bool { _, ok := ranges[r]; return ok }
 
-// Snapshot builds the result for range rng ("24h", "7d", "30d"). prices may be
-// nil; active is the number of sessions now. ctx bounds the read of the central
-// totals.
+// Snapshot builds the result for range rng ("24h", "7d", "30d") in UTC days.
+// prices may be nil; active is the number of sessions now. ctx bounds the read
+// of the central totals.
 func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, active int) (Result, error) {
+	return c.SnapshotIn(ctx, rng, time.UTC, prices, active)
+}
+
+// SnapshotIn is Snapshot with the days of a "day" step cut at midnight in loc
+// (nil: UTC), so that a day of the series is the reader's day. The hours of the
+// last HourlyKeep are placed exactly; an older day is kept as a UTC day, which
+// goes to the local day that holds its middle (UTC noon).
+func (c *Collector) SnapshotIn(ctx context.Context, rng string, loc *time.Location, prices PriceFunc, active int) (Result, error) {
 	spec, ok := ranges[rng]
 	if !ok {
 		return Result{}, fmt.Errorf("range: want 24h, 7d or 30d")
@@ -121,22 +129,31 @@ func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, 
 	if c != nil {
 		now = c.now()
 	}
-	stepSec := int64(spec.step / time.Second)
-	end := now.UTC().Truncate(spec.step).Unix()
-	first := end - int64(spec.n-1)*stepSec
+	starts := pointStarts(spec.n, spec.step, now, loc)
+	first, last := starts[0], starts[spec.n]
 	acc := make([]*Bucket, spec.n)
 	for i := range acc {
-		acc[i] = &Bucket{T: first + int64(i)*stepSec}
+		acc[i] = &Bucket{T: starts[i]}
 	}
-	res := Result{Range: rng, Step: spec.name, From: first, To: end + stepSec, Now: now.Unix(), Points: make([]Point, spec.n)}
-	// add merges the buckets that are inside the range into their points.
-	add := func(into []*Bucket, buckets iter.Seq[*Bucket]) {
+	res := Result{Range: rng, Step: spec.name, From: first, To: last, Now: now.Unix(), Points: make([]Point, spec.n)}
+	// at is the point of a moment, -1 outside the range.
+	at := func(t int64) int {
+		if t < first || t >= last {
+			return -1
+		}
+		return sort.Search(spec.n, func(i int) bool { return starts[i+1] > t })
+	}
+	// add merges the buckets that are inside the range into their points; a
+	// day bucket counts at its middle when the step is a day.
+	add := func(into []*Bucket, buckets iter.Seq[*Bucket], day bool) {
 		for b := range buckets {
-			pt := b.T - ((b.T%stepSec)+stepSec)%stepSec
-			if pt < first || pt > end {
-				continue
+			t := b.T
+			if day && spec.step != time.Hour {
+				t += 12 * 3600
 			}
-			merge(into[(pt-first)/stepSec], b)
+			if i := at(t); i >= 0 {
+				merge(into[i], b)
+			}
 		}
 	}
 	if c != nil {
@@ -146,22 +163,22 @@ func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, 
 		res.Persisted, res.Store, res.Since = c.kind != KindMemory, c.kind, c.started.Unix()
 		written := uint64(0)
 		if d := c.base; d != nil {
-			add(acc, slices.Values(d.Hours))
-			add(acc, slices.Values(d.Days))
+			add(acc, slices.Values(d.Hours), false)
+			add(acc, slices.Values(d.Days), true)
 			if d.Since != 0 {
 				res.Since = d.Since
 			}
 			written = d.Applied[c.writer].Seq
 		}
 		if b := c.pending; b != nil && b.seq > written {
-			add(acc, maps.Values(b.hours))
-			add(acc, maps.Values(b.days))
+			add(acc, maps.Values(b.hours), false)
+			add(acc, maps.Values(b.days), true)
 		}
-		add(acc, maps.Values(c.hours))
-		add(acc, maps.Values(c.days))
+		add(acc, maps.Values(c.hours), false)
+		add(acc, maps.Values(c.days), true)
 		// The stretches of use not written yet, counted against the recent ones
 		// of the central document: what both hold is not counted twice.
-		add(acc, slices.Values(c.unwrittenUse(written)))
+		add(acc, slices.Values(c.unwrittenUse(written)), false)
 		c.mu.Unlock()
 	}
 	total := &Bucket{}
@@ -178,6 +195,29 @@ func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, 
 	res.Use = useStats(acc)
 	res.Security = securityStats(acc, total)
 	return res, nil
+}
+
+// pointStarts are the starts of the n points of a range ending with the one
+// that holds now, and the end of the last: hours (UTC-aligned) or days that
+// begin at midnight in loc (nil: UTC). A day of a time change is 23 or 25
+// hours long.
+func pointStarts(n int, step time.Duration, now time.Time, loc *time.Location) []int64 {
+	out := make([]int64, n+1)
+	if step == time.Hour {
+		end := now.UTC().Truncate(time.Hour).Unix()
+		for i := range out {
+			out[i] = end + int64(i-n+1)*3600
+		}
+		return out
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	y, m, d := now.In(loc).Date()
+	for i := range out {
+		out[i] = time.Date(y, m, d+i-n+1, 0, 0, 0, 0, loc).Unix()
+	}
+	return out
 }
 
 func point(b *Bucket, prices PriceFunc) Point {

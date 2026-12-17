@@ -1723,15 +1723,10 @@ test("admin console: refused settings show their message inline", async () => {
   // A value the form allows (query string in external-url) is refused by the server inline: invalid_setting.
   await page.keyboard.press("4");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
-  // external-url comes from a flag (run.sh): read-only until Override in console.
-  await expect(page.locator("#set-in-external-url")).not.toBeEditable();
-  await settingRow("external-url").locator("[data-override-unlock]").click();
-  await expect(settingRow("external-url").locator("[data-override-notice]")).toContainText("Web override: after Save");
-  await setSetting("external-url", "https://example.com/?bad=1");
-  await saveSettings(err);
-  await expect(err).toContainText("must not have a query or fragment");
-  await shot(page, "admin-invalid");
-  await page.keyboard.press("d");
+  // external-url comes from a flag (run.sh): disabled, with no override step, so the server's own
+  // refusal of a query string is covered by the Go tests instead.
+  await expect(page.locator("#set-in-external-url")).toBeDisabled();
+  await expect(settingRow("external-url").getByText("Override in console")).toHaveCount(0);
   await page.keyboard.press("3");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
 

@@ -266,6 +266,17 @@ func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	}
 }
 
+// deploymentSet says the Helm values set key: its value in the deployment is
+// not k9w's default. The chart passes its defaults, which are k9w's, so a value
+// equal to the default is nothing the deployment chose and stays editable.
+func (s *runtimeSettings) deploymentSet(key string) bool {
+	k, ok := settings.Lookup(key)
+	if !ok {
+		return false
+	}
+	return settings.Value(&s.base, key) != k.Default
+}
+
 func decodeRuntimeDoc(raw []byte) (map[string]string, error) {
 	if len(raw) == 0 {
 		return map[string]string{}, nil
@@ -608,6 +619,16 @@ func (s *runtimeSettings) Update(ctx context.Context, diff map[string]*string) (
 		ncfg, cleanNext, err = s.applyOverrides(s.base, next, true)
 		if err != nil {
 			return nil, err
+		}
+		// A value Helm sets is not changed in the console: keeping it, going
+		// back to Helm's value or removing an older console value is.
+		for _, name := range sortedKeys(diff) {
+			if diff[name] == nil || !s.deploymentSet(name) {
+				continue
+			}
+			if nv := settings.Value(&ncfg, name); nv != settings.Value(&curCfg, name) && nv != settings.Value(&s.base, name) {
+				return nil, errDeploymentSet(name, howHelm)
+			}
 		}
 		// The deployment's own value is no override: the setting then follows the
 		// Helm values again instead of hiding a later change of them.

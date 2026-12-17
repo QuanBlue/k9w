@@ -2,7 +2,6 @@
 // inside the panel's reactive owner so all drafts, effects, and polling stay coupled cleanly.
 
 import { suppressFocusTip } from "../../components/InfoTip";
-import { createOverrideLock } from "../../components/OverrideLock";
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { errorText, getNamespaces } from "../../api";
 import { withStepUp } from "../../auth/stepup";
@@ -55,6 +54,25 @@ import {
   type RowId,
   type TokenTestState,
 } from "./shared";
+
+/** A section of the panel: one entry of the sub-sidebar when it is a tab of Admin > Clusters > Edit. */
+export type AlertSectionId = "alerts" | "channels" | `channel:${string}` | "rules" | "limits" | "assistant" | "muted" | "log";
+export interface AlertSection {
+  id: AlertSectionId;
+  label: string;
+  sub?: boolean;
+  dirty?: boolean;
+  err?: boolean;
+}
+
+/** The section a row is drawn in. */
+export function sectionOfRow(id: RowId): AlertSectionId {
+  if (id === "enabled") return "alerts";
+  if (id.startsWith("channel:")) return id as AlertSectionId;
+  if (id.startsWith("rule:")) return "rules";
+  if (id === "repeatHours" || id === "maxPerHour") return "limits";
+  return "assistant";
+}
 
 const REFRESH_MS = 10_000;
 /** Background view refreshes ask for the groups a bot sees at most this often (the server caches Telegram's answers for a minute). */
@@ -205,11 +223,8 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const savedChannelFor = (d: ChannelDraft): AlertChannelView | undefined => (d.id ? savedById().get(d.id) : undefined);
 
   const enabledVal = () => draftEnabled() ?? view()?.enabled ?? false;
-  /** Alerts on from Helm alerts.enabled (or --alerts): the switch is read-only until <Override in console> (o). */
-  const enabledLock = createOverrideLock(() => {
-    const v = view();
-    return !!v && v.enabledSource === "deployment" && v.deploymentEnabled;
-  });
+  /** Helm turns the alerts on (alerts.enabled / --alerts, primary cluster): the switch is shown, not changed here. Off is the chart default, not a Helm choice. */
+  const enabledHelmSet = () => !!view()?.deploymentEnabled;
   const defaultNameWarn = createMemo(() => {
     if (!enabledVal()) return false;
     const v = view();
@@ -220,15 +235,6 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const isPrimary = () => Boolean(view()?.primary ?? props.cluster.primary);
   const visibleKinds = createMemo(() => kindsForCluster(isPrimary()));
 
-  const rows = createMemo(() => visibleRows(enabledVal(), channels().map((c) => c.key), isPrimary()));
-  const activeRowId = createMemo((): RowId => {
-    const list = rows();
-    const cur = selId();
-    return list.includes(cur) ? cur : list[0]!;
-  });
-  const sel = () => rows().indexOf(activeRowId());
-  const isSel = (id: RowId) => activeRowId() === id;
-  const setSelRow = (id: RowId) => setSelId(id);
 
   const editSettings = (fn: (s: AlertSettings) => void) => {
     const next = structuredClone(settings()!);
@@ -317,6 +323,58 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const settingsDirty = () =>
     visibleKinds().some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
 
+  const channelHasErr = (d: ChannelDraft) => Object.keys(channelErrors(d)).length > 0;
+  const sections = createMemo((): AlertSection[] => {
+    const out: AlertSection[] = [{ id: "alerts", label: "Alerts", dirty: enabledDirty() }];
+    const on = enabledVal();
+    if (on) {
+      const chs = channels();
+      out.push({ id: "channels", label: `Channels (${chs.length})`, dirty: channelsDirty(), err: chs.some(channelHasErr) });
+      for (const c of chs) {
+        const name = c.name.trim() || (c.type === "mattermost" ? "Mattermost-compatible" : "Telegram");
+        out.push({ id: `channel:${c.key}`, label: name, sub: true, dirty: isChannelDirty(c), err: channelHasErr(c) });
+      }
+      out.push(
+        { id: "rules", label: "Rules", dirty: visibleKinds().some(ruleDirty) },
+        { id: "limits", label: "Limits", dirty: repeatDirty() || maxDirty() },
+        { id: "assistant", label: "Assistant in the group", dirty: chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty() },
+      );
+    }
+    const muted = view()?.muted?.length ?? 0;
+    if (on || muted > 0) out.push({ id: "muted", label: `Muted (${muted})` });
+    if (on) out.push({ id: "log", label: `Delivery log (${view()?.deliveries.length ?? 0})` });
+    return out;
+  });
+  const setSection = (id: AlertSectionId) => {
+    setSectionSel(id);
+    const first = rows()[0];
+    if (first) setSelId(first);
+  };
+
+  const allRows = createMemo(() => visibleRows(enabledVal(), channels().map((c) => c.key), isPrimary()));
+  // Embedded in Admin > Clusters > Edit the panel shows one section at a time (sub-sidebar);
+  // the j/k cursor then moves over that section's rows only.
+  const [sectionSel, setSectionSel] = createSignal<AlertSectionId>("alerts");
+  const section = (): AlertSectionId => {
+    const cur = sectionSel();
+    return sections().some((x) => x.id === cur) ? cur : "alerts";
+  };
+  const rows = createMemo((): RowId[] => {
+    const list = allRows();
+    if (!props.embedded) return list;
+    const sec = section();
+    if (sec === "channels") return list.filter((r) => r.startsWith("channel:"));
+    return list.filter((r) => sectionOfRow(r) === sec);
+  });
+  const activeRowId = createMemo((): RowId => {
+    const list = rows();
+    const cur = selId();
+    return list.includes(cur) ? cur : (list[0] ?? "enabled");
+  });
+  const sel = () => rows().indexOf(activeRowId());
+  const isSel = (id: RowId) => activeRowId() === id;
+  const setSelRow = (id: RowId) => setSelId(id);
+
   const changeCount = createMemo(() => {
     let n = 0;
     if (enabledDirty()) n++;
@@ -358,7 +416,6 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   function clearDrafts() {
     setDraftEnabled(null);
-    enabledLock.relock();
     setDraftChannels(null);
     clearChannelDraftStates();
     setDraftSettings(null);
@@ -374,6 +431,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (!canManageBot()) return flash(SUPER_ADMIN_ONLY, "warn");
     const next = newChannelDraft(type);
     setDraftChannels([...channels(), next]);
+    if (props.embedded) setSectionSel(`channel:${next.key}`);
     setSelId(`channel:${next.key}`);
     queueMicrotask(() => {
       if (typeof document !== "undefined" && typeof document.getElementById === "function") {
@@ -695,15 +753,14 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
 
   function discardAll() {
     if (changeCount() === 0) {
-      enabledLock.relock();
       return flash("no changes to discard", "warn");
     }
     clearDrafts();
     flash("changes discarded");
   }
 
-  const save = () =>
-    saveClusterAlerts({
+  const save = async () => {
+    const res = await saveClusterAlerts({
       props,
       flags,
       view,
@@ -732,6 +789,13 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       flash,
       load,
     });
+    // A failed Save never hides an error in a section that is not shown.
+    if (props.embedded) {
+      const bad = sections().find((x) => x.err);
+      if (bad) setSection(bad.id);
+    }
+    return res;
+  };
 
   props.ref?.({
     isDirty: () => changeCount() > 0,
@@ -743,10 +807,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   function undoRow(id: RowId) {
     const v = view();
     if (!v) return;
-    if (id === "enabled") {
-      enabledLock.relock();
-      return setDraftEnabled(null);
-    }
+    if (id === "enabled") return setDraftEnabled(null);
     if (id.startsWith("channel:")) {
       const key = id.slice(8);
       const saved = savedChannels().find((c) => c.id === key);
@@ -793,7 +854,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   function resetRowToDefault(id: RowId) {
     const v = view();
     if (!v) return;
-    if (id === "enabled") return enabledLock.locked() ? undefined : setDraftEnabled(v.deploymentEnabled);
+    if (id === "enabled") return setDraftEnabled(v.deploymentEnabled);
     if (id.startsWith("rule:")) {
       const k = id.slice(5) as Kind;
       return editSettings((s) => void (s.rules[k] = defaultRule(k, v.forecastMetricsConfigured)));
@@ -842,7 +903,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     view,
     tgChats,
     err,
-    enabledLock,
+    enabledHelmSet,
     setDraftEnabled,
     channels,
     savedChannels,
@@ -886,6 +947,9 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     visibleKinds,
     visibleRows: rows,
     activeRowId,
+    sections,
+    section,
+    setSection,
     isSel,
     setSelRow,
     clusterNamespaces,

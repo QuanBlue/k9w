@@ -229,6 +229,7 @@ func TestSettingsAPIRemainingBranches(t *testing.T) {
 	if err := os.WriteFile(kc2, []byte(kcBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	sup.args = baseArgs[2:] // from here the kubeconfig is not a flag: the console may set it
 	err = s.put(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/settings", strings.NewReader(`{"values":{"kubeconfig":"`+kc2+`"}}`)), superSess)
 	if err != errChangePending {
 		t.Fatalf("concurrent pending err = %v, want errChangePending", err)

@@ -155,7 +155,7 @@ clusters:
 	}
 
 	// Console override on default wins over deployment while preserving Helm's AllowRawPromQL gate.
-	if _, err := s.Put(ctx, "default", PutInput{Config: Config{Kind: KindVMSingle, URL: srvOverride.URL}}, "admin"); err != nil {
+	if _, err := s.put(ctx, "default", PutInput{Config: Config{Kind: KindVMSingle, URL: srvOverride.URL}}, "admin", true); err != nil {
 		t.Fatal(err)
 	}
 	qOver, scOver := s.Query("default")

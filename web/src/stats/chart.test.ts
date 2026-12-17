@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtTick, fmtWhen, labelIndices, linePath, niceTicks, shares, stackColumns, type Box } from "./chart";
+import { chartZone, fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtTick, fmtWhen, labelIndices, linePath, niceTicks, shares, stackColumns, type Box } from "./chart";
+import { setPersonalTimezone, setUtcOverrideMode } from "../timezone";
 
 const box: Box = { w: 100, h: 60, l: 10, r: 0, t: 0, b: 10 }; // plot 90 x 50
 
@@ -59,6 +60,25 @@ describe("formats", () => {
     expect(fmtWhen(t, "day")).toBe("2026-11-30 (UTC day)");
     expect(fmtTick(t, "hour", "Asia/Ho_Chi_Minh")).toBe("21:00");
     expect(fmtWhen(t, "hour", "Asia/Ho_Chi_Minh")).toBe("2026-11-30 21:00 GMT+7");
+  });
+  it("days are the days of the configured timezone", () => {
+    // Midnight in Ho Chi Minh City is 17:00 UTC the day before: the server's point of the 1st.
+    const t = Date.UTC(2026, 10, 30, 17, 0) / 1000;
+    expect(fmtTick(t, "day", "Asia/Ho_Chi_Minh")).toBe("12-01");
+    expect(fmtWhen(t, "day", "Asia/Ho_Chi_Minh")).toBe("2026-12-01 (day in Asia/Ho_Chi_Minh, GMT+7)");
+    expect(fmtWhen(t, "day", "UTC")).toBe("2026-11-30 (UTC day)");
+    setPersonalTimezone("Asia/Ho_Chi_Minh");
+    try {
+      expect(chartZone()).toBe("Asia/Ho_Chi_Minh");
+      expect(fmtTick(t, "day")).toBe("12-01");
+      setUtcOverrideMode(true);
+      expect(chartZone()).toBe("UTC");
+      expect(fmtTick(t, "day")).toBe("11-30");
+    } finally {
+      setUtcOverrideMode(false);
+      setPersonalTimezone("");
+    }
+    expect(chartZone()).toBe("UTC");
   });
 });
 

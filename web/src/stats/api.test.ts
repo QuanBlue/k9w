@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getStats, isEmpty, normalizeStats, statsPath, storeNote } from "./api";
+import { setPersonalTimezone } from "../timezone";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -70,6 +71,24 @@ describe("normalizeStats", () => {
   });
   it("builds the path", () => {
     expect(statsPath("24h")).toBe("/api/admin/stats?range=24h");
+    expect(statsPath("7d", "UTC")).toBe("/api/admin/stats?range=7d");
+    expect(statsPath("7d", "Asia/Ho_Chi_Minh")).toBe("/api/admin/stats?range=7d&tz=Asia%2FHo_Chi_Minh");
+  });
+  it("asks for the days of the timezone picked in k9w", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ range: "7d" }));
+    });
+    setPersonalTimezone("Asia/Ho_Chi_Minh");
+    try {
+      await getStats("7d");
+      await getStats("7d", { tz: "UTC" });
+    } finally {
+      setPersonalTimezone("");
+    }
+    await getStats("30d");
+    expect(urls).toEqual(["/api/admin/stats?range=7d&tz=Asia%2FHo_Chi_Minh", "/api/admin/stats?range=7d", "/api/admin/stats?range=30d"]);
   });
   it("fetches and normalizes stats with optional background header", async () => {
     const calls: { url: string; bg?: string }[] = [];

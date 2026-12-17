@@ -285,7 +285,24 @@ function mount(overrides: Partial<ClusterEditModalProps> = {}) {
   const root = createNode("root");
   const dispose = render(() => createComponent(ClusterEditModal as any, props as any) as any, root);
   const tabs = () => findAll(root, "button").filter((b) => b.props.role === "tab");
-  const byId = (id: string) => [...findAll(root, "input"), ...findAll(root, "textarea")].find((n) => n.props.id === id);
+  const find = (id: string) => [...findAll(root, "input"), ...findAll(root, "textarea")].find((n) => n.props.id === id);
+  /** Entries of a tab's sub-sidebar (General, Alerts). */
+  const subnav = () => findAll(root, "li").filter((li) => li.props["data-section"] !== undefined);
+  /** Shows a section of the active tab's sub-sidebar. */
+  const section = (id: string) => subnav().find((li) => li.props["data-section"] === id)!.props.onClick();
+  // A field in a section that is not shown: pick the section that has it, as a user would.
+  const byId = (id: string) => {
+    const hit = find(id);
+    if (hit) return hit;
+    const was = subnav().find((li) => li.props["aria-selected"]);
+    for (const li of subnav()) {
+      li.props.onClick();
+      const n = find(id);
+      if (n) return n;
+    }
+    was?.props.onClick();
+    return undefined;
+  };
   const btn = (label: string) => findAll(root, "button").find((b) => b.props.role !== "tab" && textOf(b).includes(label));
   const wrap = () => findAll(root, "div").find((d) => d.props.class === "ce-wrap")!;
   const fireKey = (key: string, extra: Record<string, unknown> = {}) => {
@@ -302,7 +319,7 @@ function mount(overrides: Partial<ClusterEditModalProps> = {}) {
     wrap().props.onKeyDown(e);
     return e;
   };
-  return { root, props, tabs, byId, btn, wrap, fireKey, dispose };
+  return { root, props, tabs, byId, btn, wrap, fireKey, section, subnav, dispose };
 }
 
 describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () => {
@@ -426,6 +443,7 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     m.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod EU" } });
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "EU" } });
     selects.find((s) => s.id === "lk-color")!.onChange("blue");
+    m.section("rightsizing");
     expect(textOf(m.root)).toContain("Right-sizing for prod is currently");
     m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
     m.byId("ce-ai-selected")!.props.onChange();
@@ -636,6 +654,7 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     m.byId("pc-kubeconfig")!.props.onInput({ currentTarget: { value: "/new/kc" } });
     m.byId("pc-context")!.props.onInput({ currentTarget: { value: "ctx2" } });
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "MAIN" } });
+    m.section("connection");
     expect(m.btn("Test connection")!.props.disabled).toBe(true);
     await m.btn("Save")!.props.onClick();
     expect(m.props.onSavePrimary).not.toHaveBeenCalled();
@@ -1126,6 +1145,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(textOf(m.root)).toContain("Managed by --clusters-config (Helm clusters.remote)");
     expect(m.byId("cl-name")!.props.disabled).toBe(true);
     expect(m.byId("lk-label")!.props.disabled).toBe(true);
+    m.section("connection");
     expect(findAll(m.root, "fieldset").some((f) => f.props.disabled === true)).toBe(true);
 
     // Editing disabled inputs cannot mark general dirty
@@ -1133,6 +1153,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(textOf(m.tabs()[0]!)).not.toContain("*");
 
     // Connection test works with null (stored credentials)
+    m.section("connection");
     await m.btn("Test connection")!.props.onClick();
     expect(m.props.onTestCluster).toHaveBeenCalledWith(null);
 
@@ -1276,6 +1297,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
       })),
     });
     await flush();
+    mRoAI.section("ai");
     expect(textOf(mRoAI.root)).toContain("AI Assistant is disabled globally");
     expect(textOf(mRoAI.root)).toContain("AI model policy cannot be changed here");
     mRoAI.dispose();
@@ -1296,6 +1318,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
       })),
     });
     await flush();
+    mAI.section("ai");
     const modelCbs = () => findAll(mAI.root, "input").filter((n) => String(n.props.class ?? "").includes("ce-ai-model-cb"));
     // Toggle already-checked model on (duplicate branch) then off, then click <None> and select "all".
     modelCbs()[0]!.props.onChange({ currentTarget: { checked: true } });
@@ -1621,6 +1644,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     // Turn Alerts on -> Channels list + <Add channel> shown; add channel row -> Telegram shown by default, switch type -> Mattermost-compatible shown.
     (findAll(m.root, "button").find((b) => b.props.id === "al-in-enabled")!).props.onClick();
     expect(textOf(m.tabs()[4]!)).toContain("*");
+    m.section("channels");
     const addBtn = findAll(m.root, "button").find((b) => b.props["data-act"] === "add-channel");
     expect(addBtn).toBeDefined();
     addBtn!.props.onClick();
@@ -1758,161 +1782,119 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
   });
 });
 
-describe("ClusterEditModal: Helm defaults need Override in console", () => {
+describe("ClusterEditModal: values set by Helm are disabled, the rest edit directly", () => {
   const btnById = (root: any, id: string) => findAll(root, "button").find((b) => b.props.id === id);
   const inputById = (root: any, id: string) => findAll(root, "input").find((i) => i.props.id === id);
   const divWith = (root: any, attr: string) => findAll(root, "div").find((d) => attr in d.props);
+  const fieldset = (root: any) => findAll(root, "fieldset").find((f) => f.props.class === "cl-conn")!;
+  const helmMetrics = (): MetricsView => ({
+    cluster: "prod",
+    source: "default",
+    default: { url: "http://prom:9090", authType: "none" },
+    writable: true,
+    helmFields: ["kind", "url", "tenant", "direct", "filter", "authType", "username", "secret", "caPEM", "insecureSkipTLSVerify", "timeout"],
+  });
 
-  it("Metrics source from Helm: read-only, o unlocks with a warning, edits, Discard and Cancel lock again; Save makes an editable override", async () => {
-    const m = mount({ initialTab: "metrics", inCluster: true });
+  it("Metrics source set by Helm: the fields are disabled, no override step; o does nothing", async () => {
+    const m = mount({ initialTab: "metrics", inCluster: true, onLoadMetrics: vi.fn(async () => helmMetrics()) });
     await flush();
-    // Locked: the values show, nothing edits.
     expect(m.byId("ms-url")!.props.value).toBe("http://prom:9090");
-    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
-    expect(m.byId("ms-filter")!.props.readOnly).toBe(true);
-    expect(m.byId("ms-ca")!.props.readOnly).toBe(true);
-    expect(inputById(m.root, "ms-insecure")!.props.disabled).toBe(true);
-    expect(selects.findLast((s) => s.id === "ms-auth")!.disabled).toBe(true);
-    expect(textOf(btnById(m.root, "ms-override")!)).toContain("Override in console");
-    expect(divWith(m.root, "data-metrics-shadow-warn")).toBeUndefined();
+    expect(fieldset(m.root).props.disabled).toBe(true);
+    expect(btnById(m.root, "ms-override")).toBeUndefined();
+    expect(textOf(m.root)).not.toContain("Override in console");
+    expect(findAll(m.root, "span").find((s) => s.props["data-source-state"] !== undefined)!.props["data-source-state"]).toBe("helm");
     // Test still works on the deployment's source.
     expect(m.btn("Test")!.props.disabled).toBe(false);
-
-    // o unlocks: the fields edit and the warning names the Helm key.
-    const ev = m.fireKey("o");
-    expect(ev.preventDefault).toHaveBeenCalled();
-    expect(btnById(m.root, "ms-override")).toBeUndefined();
-    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
-    expect(inputById(m.root, "ms-insecure")!.props.disabled).toBe(false);
-    expect(textOf(divWith(m.root, "data-metrics-shadow-warn")!)).toContain(
-      "Console override (stored in Secret k9w-clusters): after Save, future helm upgrade changes to metrics.clusters.prod will not apply to this cluster until you Reset to Helm.",
-    );
-    // o again does nothing (no locked section left on the tab).
     expect(m.fireKey("o").preventDefault).not.toHaveBeenCalled();
-    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8481/select/0/prometheus" } });
-    expect(textOf(m.tabs()[2]!)).toContain("*");
-
-    // Discard (d) drops the edit and locks again.
-    m.fireKey("d");
-    expect(m.byId("ms-url")!.props.value).toBe("http://prom:9090");
-    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
-    expect(btnById(m.root, "ms-override")).toBeDefined();
-
-    // The button unlocks too; <Cancel> in the warning locks again.
-    btnById(m.root, "ms-override")!.props.onClick({ stopPropagation: vi.fn() });
-    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
-    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://other:9090" } });
-    findAll(divWith(m.root, "data-metrics-shadow-warn")!, "button")[0]!.props.onClick({ stopPropagation: vi.fn() });
-    expect(m.byId("ms-url")!.props.value).toBe("http://prom:9090");
-    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
-
-    // Unlocked with nothing typed: d still locks again.
-    m.fireKey("o");
-    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
-    expect(m.fireKey("d").preventDefault).toHaveBeenCalled();
-    expect(m.byId("ms-url")!.props.readOnly).toBe(true);
-    expect(m.fireKey("d").preventDefault).not.toHaveBeenCalled();
-
-    // Unlock, edit, Save: the source is the console override now, editable as before (no lock, no button).
-    m.fireKey("o");
-    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8481/select/0/prometheus" } });
-    m.fireKey("s");
-    for (let i = 0; i < 5; i++) await flush();
-    expect(m.props.onSaveMetrics).toHaveBeenCalled();
-    expect(btnById(m.root, "ms-override")).toBeUndefined();
-    expect(m.byId("ms-url")!.props.readOnly).toBe(false);
-    expect(divWith(m.root, "data-metrics-shadow-warn")).toBeUndefined();
-    expect(textOf(m.root)).toContain("<Reset to Helm>");
+    expect(fieldset(m.root).props.disabled).toBe(true);
     m.dispose();
   });
 
-  it("Metrics source: a saved override, no source, or a read-only store has no lock", async () => {
+  it("Metrics source: an older console override on a Helm source stays disabled with its Reset; no Helm source edits directly", async () => {
     const ov = mount({
       initialTab: "metrics",
+      inCluster: true,
       onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({
-        cluster: "prod",
+        ...helmMetrics(),
         source: "override",
         override: { url: "http://vm:8481", authType: "none", secret: "not set", insecureSkipTLSVerify: false },
-        default: { url: "http://prom:9090", authType: "none" },
-        writable: true,
       })),
     });
     await flush();
-    expect(btnById(ov.root, "ms-override")).toBeUndefined();
-    expect(ov.byId("ms-url")!.props.readOnly).toBe(false);
-    expect(ov.fireKey("o").preventDefault).not.toHaveBeenCalled();
+    expect(fieldset(ov.root).props.disabled).toBe(true);
+    expect(textOf(ov.root)).toContain("<Reset to Helm>");
     ov.dispose();
+
+    // The assistant's Prometheus of the primary cluster (no metrics.clusters.<id>) is no Helm value here.
+    const dflt = mount({ initialTab: "metrics" });
+    await flush();
+    expect(fieldset(dflt.root).props.disabled).toBe(false);
+    dflt.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8481/select/0/prometheus" } });
+    expect(divWith(dflt.root, "data-metrics-shadow-warn")).toBeDefined();
+    dflt.dispose();
 
     const none = mount({ initialTab: "metrics", onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({ cluster: "prod", source: "none", writable: true })) });
     await flush();
-    expect(btnById(none.root, "ms-override")).toBeUndefined();
-    expect(none.byId("ms-url")!.props.readOnly).toBe(false);
+    expect(fieldset(none.root).props.disabled).toBe(false);
     none.dispose();
-
-    const ro = mount({ initialTab: "metrics", writable: false });
-    await flush();
-    expect(btnById(ro.root, "ms-override")).toBeUndefined();
-    ro.dispose();
   });
 
-  it("Debug from Helm: switches disabled, Enter says how to unlock, o unlocks with a warning, Discard locks again", async () => {
-    const view: ClusterDebugView = { enabled: true, nodeEnabled: false, nodeNamespace: "default", source: "deployment", execEnabled: true, globalEnabled: true, writable: true, canEdit: true };
+  it("Debug: only the fields Helm sets are disabled, each with its own badge; Enter on one says where it is set", async () => {
+    const view: ClusterDebugView = { enabled: true, nodeEnabled: false, nodeNamespace: "default", source: "deployment", execEnabled: true, globalEnabled: true, writable: true, canEdit: true, helmFields: ["enabled"] };
     const m = mount({ initialTab: "debug", inCluster: true, onLoadDebug: vi.fn(async () => view) });
     await flush();
     expect(btnById(m.root, "cdbg-enabled")!.props.disabled).toBe(true);
-    expect(btnById(m.root, "cdbg-node-enabled")!.props.disabled).toBe(true);
-    expect(textOf(btnById(m.root, "cdbg-override")!)).toContain("Override in console");
+    expect(btnById(m.root, "cdbg-node-enabled")!.props.disabled).toBe(false);
+    expect(btnById(m.root, "cdbg-override")).toBeUndefined();
+    const state = (attr: string) => findAll(m.root, "span").find((s) => attr in s.props)!.props["data-source-state"];
+    expect(state("data-debug-source")).toBe("helm");
+    expect(state("data-debug-node-source")).toBe("default");
     const list = findAll(m.root, "div").find((d) => d.props.class === "set-list cdbg-list")!;
     const enter = { key: "Enter", ctrlKey: false, metaKey: false, altKey: false, target: { tagName: "DIV", closest: () => null }, preventDefault: vi.fn(), stopPropagation: vi.fn() };
     list.props.onKeyDown(enter);
-    expect(m.props.onFlash).toHaveBeenLastCalledWith("Debug comes from Helm (debug.clusters.prod): press o or <Override in console> to edit it here", "warn");
+    expect(m.props.onFlash).toHaveBeenLastCalledWith("set by Helm: change it with helm upgrade --set debug.clusters.prod.enabled", "warn");
     expect(textOf(m.tabs()[3]!)).not.toContain("*");
-
-    m.fireKey("o");
-    expect(btnById(m.root, "cdbg-override")).toBeUndefined();
-    expect(btnById(m.root, "cdbg-enabled")!.props.disabled).toBe(false);
-    expect(textOf(divWith(m.root, "data-debug-shadow-warn")!)).toContain("future helm upgrade changes to debug.clusters.prod will not apply to this cluster until you Reset to Helm.");
-    list.props.onKeyDown({ ...enter, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    // Node debug is not set by Helm: it switches directly.
+    btnById(m.root, "cdbg-node-enabled")!.props.onClick();
     expect(textOf(m.tabs()[3]!)).toContain("*");
-    m.fireKey("d");
-    expect(btnById(m.root, "cdbg-enabled")!.props.disabled).toBe(true);
-    expect(btnById(m.root, "cdbg-override")).toBeDefined();
-    expect(divWith(m.root, "data-debug-shadow-warn")).toBeUndefined();
+    expect(m.fireKey("o").preventDefault).not.toHaveBeenCalled();
 
-    // Built-in defaults (no Helm value) and a saved override edit freely.
-    for (const source of ["default", "web"] as const) {
-      const d = mount({ initialTab: "debug", onLoadDebug: vi.fn(async () => ({ ...view, source })) });
-      await flush();
-      expect(btnById(d.root, "cdbg-override")).toBeUndefined();
-      expect(btnById(d.root, "cdbg-enabled")!.props.disabled).toBe(false);
-      d.dispose();
-    }
+    // A console record: its fields show "console" (or "override" over a Helm field).
+    const d = mount({ initialTab: "debug", onLoadDebug: vi.fn(async () => ({ ...view, source: "web" as const, nodeEnabled: true, consoleFields: ["nodeEnabled"] })) });
+    await flush();
+    const st = (attr: string) => findAll(d.root, "span").find((s) => attr in s.props)!.props["data-source-state"];
+    expect(st("data-debug-source")).toBe("helm");
+    expect(st("data-debug-node-source")).toBe("console");
+    expect(btnById(d.root, "cdbg-enabled")!.props.disabled).toBe(true);
+    d.dispose();
     m.dispose();
   });
 
-  it("Right-sizing on from Helm: the switch is locked, o unlocks on General, Cancel locks again; off from Helm is a plain default", async () => {
+  it("Right-sizing on from Helm: the switch is disabled, no override step; off from Helm is a plain default", async () => {
     const m = mount({ inCluster: true, onLoadSizing: vi.fn(async (): Promise<SizingSwitch> => ({ enabled: true, enabledSource: "deployment", deploymentEnabled: true, writable: true })) });
     await flush();
+    m.section("rightsizing");
     expect(inputById(m.root, "rs-enabled")!.props.disabled).toBe(true);
-    expect(textOf(btnById(m.root, "rs-override")!)).toContain("Override in console");
-    m.fireKey("o");
-    expect(inputById(m.root, "rs-enabled")!.props.disabled).toBe(false);
-    expect(textOf(divWith(m.root, "data-rightsizing-override-warn")!)).toContain("future helm upgrade changes to rightsizing.enabled will not apply to this cluster until you Reset to Helm.");
-    inputById(m.root, "rs-enabled")!.props.onChange({ currentTarget: { checked: false } });
-    expect(textOf(m.tabs()[0]!)).toContain("*");
-    findAll(divWith(m.root, "data-rightsizing-override-warn")!, "button")[0]!.props.onClick({ stopPropagation: vi.fn() });
-    expect(textOf(m.tabs()[0]!)).not.toContain("*");
-    expect(inputById(m.root, "rs-enabled")!.props.disabled).toBe(true);
+    expect(btnById(m.root, "rs-override")).toBeUndefined();
+    expect(m.fireKey("o").preventDefault).not.toHaveBeenCalled();
     m.dispose();
+
+    // An older console override (off) over Helm on: disabled, Reset to Helm still offered.
+    const ov = mount({ inCluster: true, onLoadSizing: vi.fn(async (): Promise<SizingSwitch> => ({ enabled: false, enabledSource: "web", deploymentEnabled: true, writable: true })) });
+    await flush();
+    ov.section("rightsizing");
+    expect(inputById(ov.root, "rs-enabled")!.props.disabled).toBe(true);
+    expect(textOf(ov.root)).toContain("<Reset to Helm>");
+    ov.dispose();
 
     const off = mount();
     await flush();
-    expect(btnById(off.root, "rs-override")).toBeUndefined();
+    off.section("rightsizing");
     expect(inputById(off.root, "rs-enabled")!.props.disabled).toBe(false);
     off.dispose();
   });
 
-  it("Alerts on from Helm (primary): the switch is locked, Enter says how, o unlocks; off from the deployment is a default", async () => {
+  it("Alerts on from Helm (primary): the switch is disabled, Enter says where it is set; off from the deployment is a default", async () => {
     const baseRules = Object.fromEntries(KINDS.map((k) => [k, defaultRule(k)])) as AlertsView["settings"]["rules"];
     const base: AlertsView = {
       cluster: "default",
@@ -1956,20 +1938,12 @@ describe("ClusterEditModal: Helm defaults need Override in console", () => {
     const sw = () => btnById(a.root, "al-in-enabled")!;
     expect(sw().props.disabled).toBe(true);
     expect(findAll(a.root, "span").find((s) => s.props["data-source-state"] !== undefined)!.props["data-source-state"]).toBe("helm");
-    expect(textOf(btnById(a.root, "al-override")!)).toContain("Override in console");
+    expect(btnById(a.root, "al-override")).toBeUndefined();
     a.key("Enter");
-    expect(a.onFlash).toHaveBeenLastCalledWith("alerts.enabled comes from Helm: press o or <Override in console> to switch it here", "warn");
+    expect(a.onFlash).toHaveBeenLastCalledWith("the Alerts switch is set by the deployment (Helm alerts.enabled, or --alerts): change it there", "warn");
     expect(sw().props["aria-checked"]).toBe(true);
-    a.key("o");
-    expect(sw().props.disabled).toBe(false);
-    expect(divWith(a.root, "data-alerts-override-warn")).toBeDefined();
-    a.key("Enter");
-    expect(sw().props["aria-checked"]).toBe(false);
-    a.key("u"); // undo the row: back to the Helm value, locked
-    expect(sw().props["aria-checked"]).toBe(true);
+    expect(a.key("o").preventDefault).not.toHaveBeenCalled();
     expect(sw().props.disabled).toBe(true);
-    expect(a.key("o").preventDefault).toHaveBeenCalled();
-    expect(sw().props.disabled).toBe(false);
     a.dispose();
 
     const b = await run({ ...base, enabled: false, deploymentEnabled: false });
@@ -1978,5 +1952,114 @@ describe("ClusterEditModal: Helm defaults need Override in console", () => {
     expect(findAll(b.root, "span").find((s) => s.props["data-source-state"] !== undefined)!.props["data-source-state"]).toBe("default");
     expect(b.key("o").preventDefault).not.toHaveBeenCalled();
     b.dispose();
+  });
+});
+
+describe("ClusterEditModal: General's section sidebar", () => {
+  const key = (k: string, extra: Record<string, unknown> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra });
+  const list = (m: ReturnType<typeof mount>) => findAll(m.root, "ul").find((u) => String(u.props.class ?? "").includes("ce-subnav"))!;
+  const active = (m: ReturnType<typeof mount>) => m.subnav().find((li) => li.props["aria-selected"])?.props["data-section"];
+  const entry = (m: ReturnType<typeof mount>, id: string) => m.subnav().find((li) => li.props["data-section"] === id)!;
+
+  it("lists the sections, shows one at a time, and opens on Label & colour for the m shortcut (initialTab look)", async () => {
+    const m = mount({ cluster: remoteCluster });
+    await flush();
+    expect(m.subnav().map((li) => li.props["data-section"])).toEqual(["connection", "look", "rightsizing", "ai"]);
+    expect(m.subnav().map((li) => textOf(li).replace("▶", "").trim())).toEqual(["Connection", "Label & colour", "Right-sizing", "AI Assistant models"]);
+    expect(active(m)).toBe("connection");
+    expect(findAll(m.root, "input").some((n) => n.props.id === "lk-label")).toBe(false);
+    m.section("look");
+    expect(findAll(m.root, "input").some((n) => n.props.id === "lk-label")).toBe(true);
+    expect(m.btn("Test connection")).toBeUndefined();
+    m.dispose();
+
+    const lk = mount({ cluster: remoteCluster, initialTab: "look" });
+    await flush();
+    expect(active(lk)).toBe("look");
+    lk.dispose();
+
+    // A restricted admin has no Right-sizing or AI section; the primary cluster's first entry is Kubeconfig.
+    const ca = mount({ cluster: remoteCluster, restricted: true, initialTab: "rightsizing" });
+    await flush();
+    expect(ca.subnav().map((li) => li.props["data-section"])).toEqual(["connection", "look"]);
+    expect(active(ca)).toBe("connection");
+    ca.dispose();
+    const prim = mount({ cluster: primaryCluster });
+    await flush();
+    expect(textOf(entry(prim, "connection"))).toContain("Kubeconfig");
+    prim.dispose();
+  });
+
+  it("moves with j / k / arrows / g / G, goes into the section with Enter / → / Tab, and remembers the section per tab", async () => {
+    const m = mount({ cluster: remoteCluster });
+    await flush();
+    const ul = () => list(m);
+    const j = key("j");
+    ul().props.onKeyDown(j);
+    expect(j.preventDefault).toHaveBeenCalled();
+    expect(j.stopPropagation).toHaveBeenCalled();
+    expect(active(m)).toBe("look");
+    ul().props.onKeyDown(key("ArrowDown"));
+    expect(active(m)).toBe("rightsizing");
+    ul().props.onKeyDown(key("k"));
+    expect(active(m)).toBe("look");
+    ul().props.onKeyDown(key("G"));
+    expect(active(m)).toBe("ai");
+    ul().props.onKeyDown(key("j"));
+    expect(active(m)).toBe("ai");
+    ul().props.onKeyDown(key("Home"));
+    expect(active(m)).toBe("connection");
+    ul().props.onKeyDown(key("ArrowUp"));
+    expect(active(m)).toBe("connection");
+    ul().props.onKeyDown(key("End"));
+    ul().props.onKeyDown(key("g"));
+    expect(active(m)).toBe("connection");
+
+    // Enter / → / Tab are taken (focus moves into the section); Shift-Tab and modifier keys are not.
+    for (const k of [key("Enter"), key("ArrowRight"), key("Tab")]) {
+      ul().props.onKeyDown(k);
+      expect(k.preventDefault).toHaveBeenCalled();
+    }
+    const back = key("Tab", { shiftKey: true });
+    ul().props.onKeyDown(back);
+    expect(back.preventDefault).not.toHaveBeenCalled();
+    const ctrl = key("j", { ctrlKey: true });
+    ul().props.onKeyDown(ctrl);
+    expect(ctrl.preventDefault).not.toHaveBeenCalled();
+    expect(active(m)).toBe("connection");
+
+    // The section is kept across tab switches while the modal is open.
+    m.section("rightsizing");
+    m.fireKey("2");
+    expect(m.subnav()).toHaveLength(0);
+    m.fireKey("1");
+    expect(active(m)).toBe("rightsizing");
+
+    // `?` lists the sidebar keys once on General.
+    m.fireKey("?");
+    const txt = textOf(m.root);
+    expect(txt.split("Sidebar: previous / next section").length - 1).toBe(1);
+    expect(txt).toContain("Sidebar: go into the section");
+    m.dispose();
+  });
+
+  it("marks a section with unsaved changes (*) and jumps to the first section with an error on a failed Save", async () => {
+    const m = mount({ cluster: remoteCluster, onSaveLook: vi.fn(async () => "label taken") });
+    await flush();
+    m.section("look");
+    m.byId("lk-label")!.props.onInput({ currentTarget: { value: "OTHER" } });
+    const look = () => entry(m, "look");
+    expect(String(look().props.classList?.["ce-subnav-dirty"] ?? "")).toBe("true");
+    expect(textOf(look())).toContain("*");
+    expect(textOf(entry(m, "connection"))).not.toContain("*");
+
+    m.section("connection");
+    await m.btn("Save")!.props.onClick();
+    await flush();
+    expect(active(m)).toBe("look");
+    expect(look().props.classList?.["ce-subnav-err"]).toBe(true);
+    expect(textOf(look())).toContain("!");
+    expect(textOf(look())).not.toContain("*");
+    m.dispose();
   });
 });

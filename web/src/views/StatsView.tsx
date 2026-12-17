@@ -2,15 +2,15 @@
 // 24 hours, 7 or 30 days, as tiles and charts. The numbers come from GET /api/admin/stats (counts
 // and durations only, kept by the server in hourly buckets). Keys: d 24h, w 7d, m 30d, r read again.
 
-import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText, isSuperAdmin } from "../api";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import { adminRoute } from "../admin";
-import { presetAuditFilter, type AuditPreset } from "../adminAudit";
+import { auditWindow, presetAuditFilter, type AuditPreset } from "../adminAudit";
 import { presetSettingFocus } from "../adminSettings";
 import { profileRoute } from "../profile";
-import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
+import { chartZone, fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
 import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
 import { currentTimezone, isUtcOverride, timezoneBadgeLabel, timezoneOffsetLabel, toggleUtcOverride } from "../timezone";
@@ -52,6 +52,33 @@ const SEC_GROUPS: { key: string; label: string; color: string; kinds: Record<str
   { key: "harm", label: "sabotage and AI", color: "var(--kill)", kinds: { mass_destructive: "mass destructive", ai_misuse: "AI misuse" } },
 ];
 
+/**
+ * Where the page was when a row opened the audit log: back (Esc or the browser) comes to the
+ * same range, numbers, scroll position and row instead of the top of a page that loads again.
+ */
+interface StatsReturn {
+  range: Range;
+  zone: string;
+  view: StatsView | null;
+  scroll: number;
+  /** The row clicked: "<list label>\u0000<name>". */
+  picked: string;
+  at: number;
+}
+
+let saved: StatsReturn | null = null;
+/** A return older than this opens the page fresh. */
+const RETURN_MS = 30 * 60_000;
+
+/** The place kept when a row opened the audit log, once; null when there is none or it is stale. */
+export function takeStatsReturn(now = Date.now()): StatsReturn | null {
+  const s = saved;
+  saved = null;
+  return s && now - s.at < RETURN_MS && s.zone === chartZone() ? s : null;
+}
+
+export const pickedKey = (list: string, name: string) => `${list}\u0000${name}`;
+
 const secLabel = (kind: string) => SEC_GROUPS.map((g) => g.kinds[kind]).find(Boolean) ?? kind;
 
 function Tile(props: { label: string; value: string; sub?: string; tone?: "ok" | "warn" | "err"; note?: string; id?: string }): JSX.Element {
@@ -85,8 +112,11 @@ function Panel(props: { title: string; sub?: string; wide?: boolean; children: J
 
 export function StatsSection(): JSX.Element {
   const env = useEnv();
-  const [range, setRange] = createSignal<Range>(DEFAULT_RANGE);
-  const [view, setView] = createSignal<StatsView | null>(null);
+  const back = takeStatsReturn();
+  const [range, setRange] = createSignal<Range>(back?.range ?? DEFAULT_RANGE);
+  const [view, setView] = createSignal<StatsView | null>(back?.view ?? null);
+  /** The row that opened the audit log, marked when the page comes back. */
+  const [picked, setPicked] = createSignal(back?.picked ?? "");
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   let root!: HTMLDivElement;
@@ -115,10 +145,37 @@ export function StatsSection(): JSX.Element {
   }
 
   onMount(() => {
-    void load(range());
+    // Coming back from the audit log: the numbers shown before stay while they are read again.
+    void load(range(), !!back?.view);
     const t = setInterval(() => void load(range(), true), REFRESH_MS);
     onCleanup(() => clearInterval(t));
+    if (back) restoreScroll(back);
   });
+
+  /** Scrolls to where the page was and puts the focus on the row clicked. */
+  function restoreScroll(b: StatsReturn) {
+    const go = () => {
+      if (!root) return;
+      root.scrollTop = b.scroll;
+      const row = typeof root.querySelector === "function" ? root.querySelector<HTMLElement>("[data-picked]") : null;
+      row?.focus?.({ preventScroll: true });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
+    else queueMicrotask(go);
+  }
+
+  // A day of the series is a day of the timezone picked in k9w: another one reads again.
+  const zone = createMemo(chartZone);
+  createEffect(
+    on(
+      zone,
+      () => {
+        setView(null);
+        void load(range());
+      },
+      { defer: true },
+    ),
+  );
 
   function act(b: Binding) {
     switch (b.action) {
@@ -157,10 +214,19 @@ export function StatsSection(): JSX.Element {
   const sec = () => v()!.security;
   const flagged = () => sec().ips.filter((r) => r.flagged).length + sec().users.filter((r) => r.flagged).length;
   const secRows = (rows: StatsView["security"]["ips"]) => rows.map((r) => ({ name: r.name, value: r.count, text: String(r.count), flagged: r.flagged, sub: r.flagged ? "flagged" : undefined }));
-  function openAudit(filter: AuditPreset) {
-    presetAuditFilter(filter);
+  /** Opens the audit log on the events a card counted: the same name and the same window. */
+  function openAudit(list: string, filter: AuditPreset) {
+    const x = v();
+    const key = pickedKey(list, filter.ip ?? filter.user ?? "");
+    setPicked(key);
+    saved = { range: range(), zone: chartZone(), view: x, scroll: root?.scrollTop ?? 0, picked: key, at: Date.now() };
+    presetAuditFilter({ ...filter, ...(x ? auditWindow(x.from, x.to) : {}) });
     env.router.navigate(adminRoute("audit"));
   }
+  const pickedName = (list: string) => {
+    const [l, name] = picked().split("\u0000");
+    return l === list ? name : undefined;
+  };
   const t = () => v()!.totals;
   const tzNote = () =>
     isUtcOverride()
@@ -414,10 +480,24 @@ export function StatsSection(): JSX.Element {
                 <BarList label="Security events by kind" color="var(--pending)" empty="no security event" rows={sec().kinds.map((x) => ({ name: secLabel(x.name), value: x.count, text: String(x.count) }))} />
               </Panel>
               <Panel title="Top suspicious IPs" sub="click for the audit log">
-                <BarList label="Top suspicious IPs" color="var(--pending)" empty="no address to show" rows={secRows(sec().ips)} onPick={(ip) => openAudit({ ip })} />
+                <BarList
+                  label="Top suspicious IPs"
+                  color="var(--pending)"
+                  empty="no address to show"
+                  rows={secRows(sec().ips)}
+                  picked={pickedName("Top suspicious IPs")}
+                  onPick={(ip) => openAudit("Top suspicious IPs", { ip })}
+                />
               </Panel>
               <Panel title="Top suspicious users" sub="click for the audit log">
-                <BarList label="Top suspicious users" color="var(--pending)" empty="no user to show" rows={secRows(sec().users)} onPick={(user) => openAudit({ user })} />
+                <BarList
+                  label="Top suspicious users"
+                  color="var(--pending)"
+                  empty="no user to show"
+                  rows={secRows(sec().users)}
+                  picked={pickedName("Top suspicious users")}
+                  onPick={(user) => openAudit("Top suspicious users", { user })}
+                />
               </Panel>
             </div>
           </Show>

@@ -244,6 +244,11 @@
 .sc-list li.sc-pick:focus-visible .sc-list-name {
   text-decoration: underline;
 }
+/* The row that opened the audit log, when the page comes back. */
+.sc-list li.sc-picked {
+  outline: 1px dashed var(--title);
+  outline-offset: -1px;
+}
 .sc-list-name {
   overflow: hidden;
   text-overflow: ellipsis;

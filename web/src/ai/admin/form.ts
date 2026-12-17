@@ -98,6 +98,11 @@ export interface AdminAIView {
   storeProblem: string;
   /** Which fields of ai.config are overridden in k9w-ai. */
   overriddenFields?: string[];
+  /**
+   * The fields the file configuration (Helm ai.config, --ai-config) sets, named like overriddenFields
+   * ("providers", "limits.requestsPerMinute", ...): shown disabled, the server refuses to change them.
+   */
+  fileFields?: string[];
   /** Groups referenced in stored AI config that are no longer in auth.groups. */
   staleGroups?: string[];
   /** Set when stored web AI config could not be loaded/validated (fail-closed). */
@@ -662,6 +667,46 @@ export function usageNote(since: string, store?: AdminAIView["usageStore"]): str
   return `since ${when || "the start"}, ${kept}`;
 }
 
+/**
+ * The fields of the configuration the console edits one by one, named as the server names them
+ * (fileFields, overriddenFields): what a field set by the file disables.
+ */
+export type ConfigField =
+  | "providers"
+  | "allowedGroups"
+  | "limits.requestsPerMinute"
+  | "limits.tokensPerDay"
+  | "limits.toolCallsPerTurn"
+  | "limits.compactAt"
+  | "limits.keepToolResults"
+  | "ownKeyLimits.requestsPerMinute"
+  | "ownKeyLimits.tokensPerDay"
+  | "groupLimits"
+  | "userLimits"
+  | "guard"
+  | "metrics";
+
+/** The file configuration (Helm ai.config, --ai-config) sets field: the console cannot change it. */
+export function fileSets(v: Pick<AdminAIView, "fileFields"> | null | undefined, field: ConfigField): boolean {
+  return !!v?.fileFields?.includes(field);
+}
+
+/** The configuration field a cursor row edits; undefined for the switch, the limit rows (several fields) and metrics. */
+export function cursorField(c: Cursor | undefined): ConfigField | undefined {
+  switch (c?.kind) {
+    case "provider":
+    case "model":
+      return "providers";
+    case "groups":
+      return "allowedGroups";
+    case "guard":
+      return "guard";
+    case "row":
+      return c.rows;
+  }
+  return undefined;
+}
+
 /** The shared key of a provider as the row says it. */
 export function keyStateText(s: KeySource | undefined): string {
   return s === "web" ? "web" : s === "file" ? "file" : s === "stale" ? "needs re-entry (the endpoint changed)" : "none";
@@ -684,6 +729,7 @@ export function normalizeView(v: Partial<AdminAIView>): AdminAIView {
     writable: v.writable !== false,
     storeProblem: v.storeProblem ?? "",
     ...(v.overriddenFields ? { overriddenFields: v.overriddenFields } : {}),
+    ...(v.fileFields ? { fileFields: v.fileFields } : {}),
     ...(v.staleGroups ? { staleGroups: v.staleGroups } : {}),
     ...(v.configWarning ? { configWarning: v.configWarning } : {}),
   };

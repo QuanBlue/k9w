@@ -46,6 +46,28 @@ func (f *fakeSup) Pending() *settings.Pending {
 }
 func (f *fakeSup) RestartedAt() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 func (f *fakeSup) Args() []string         { return f.args }
+
+// dropArgs removes the flags names from the arguments k9w starts with, so that
+// the console may set them (a flag-set value is refused: errDeploymentSet).
+func (f *fakeSup) dropArgs(names ...string) {
+	var out []string
+	for i := 0; i < len(f.args); i++ {
+		a := f.args[i]
+		drop := false
+		for _, n := range names {
+			if a == "--"+n {
+				drop = true
+				i++ // its value
+			} else if strings.HasPrefix(a, "--"+n+"=") {
+				drop = true
+			}
+		}
+		if !drop {
+			out = append(out, a)
+		}
+	}
+	f.args = out
+}
 func (f *fakeSup) Getenv(string) string   { return "" }
 func (f *fakeSup) Store() *settings.Store { return f.st }
 func (f *fakeSup) restarts() int          { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
@@ -214,6 +236,7 @@ func TestSettingsGet(t *testing.T) {
 func TestSettingsPutErrors(t *testing.T) {
 	check := func(context.Context, *config.Config) error { return errors.New("no route to host") }
 	e, sup := newSettingsEnv(t, true, check)
+	sup.dropArgs("listen")
 	e.addUser("alice", "k9w:viewer", "k9w:editor")
 	e.addUser("carol", "k9w:editor")
 	c := adminClient(t, e)
@@ -249,6 +272,7 @@ func TestSettingsPutErrors(t *testing.T) {
 		{"empty groups", `{"values":{"groups":""}}`, 400, "invalid_setting", "groups"},
 		{"listen taken", `{"values":{"listen":"` + busy.Addr().String() + `"}}`, 400, "listen_unavailable", ""},
 		{"cluster down", `{"values":{"context":"other"}}`, 400, "cluster_unreachable", "the cluster is not reachable"},
+		{"set by a flag", `{"values":{"external-url":"http://127.0.0.1:1/x"}}`, 409, "helm_managed", "--external-url is set by the deployment"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -288,6 +312,11 @@ func TestLocalSettingsFencedBeforeNextRestorePoll(t *testing.T) {
 
 func TestSettingsPutAndConfirm(t *testing.T) {
 	e, sup := newSettingsEnv(t, true, nil)
+	// The address is a web value here, not a flag: the console may change it.
+	sup.dropArgs("external-url")
+	if _, err := sup.st.Update(func(f *settings.File) error { f.Values["external-url"] = e.origin; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	c := adminClient(t, e)
 
 	// A plain change: saved, restart, nothing to confirm.
@@ -318,7 +347,7 @@ func TestSettingsPutAndConfirm(t *testing.T) {
 		t.Fatalf("%v %v", m, err)
 	}
 	f, _ = sup.st.Load()
-	if p := f.Pending; p == nil || len(p.Keys) != 1 || p.Keys[0] != "external-url" || p.Previous["read-only"] != "false" || p.Previous["external-url"] != "" {
+	if p := f.Pending; p == nil || len(p.Keys) != 1 || p.Keys[0] != "external-url" || p.Previous["read-only"] != "false" || p.Previous["external-url"] != e.origin {
 		t.Fatalf("pending %+v", f.Pending)
 	}
 	if f.Values["external-url"] != "http://127.0.0.1:1/k9w" || f.Values["log-level"] != "debug" {
@@ -364,6 +393,11 @@ func TestSettingsPutAndConfirm(t *testing.T) {
 // supervisor, which may still be busy with another restart when it arrives.
 func TestSettingsConfirmAfterTheDeadlineIsRefused(t *testing.T) {
 	e, sup := newSettingsEnv(t, true, nil)
+	// The address is a web value here, not a flag: the console may change it.
+	sup.dropArgs("external-url")
+	if _, err := sup.st.Update(func(f *settings.File) error { f.Values["external-url"] = e.origin; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	c := adminClient(t, e)
 	if r := c.do(http.MethodPut, "/api/admin/settings", `{"values":{"external-url":"http://127.0.0.1:1/k9w"}}`); r.status != 202 {
 		t.Fatalf("%d %s", r.status, r.body)

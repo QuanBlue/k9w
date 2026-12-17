@@ -1,8 +1,8 @@
 // Admin console, Security and Server: the serve flags an admin can change from the web,
 // as a form with one row per setting. j/k pick a row, Enter or Space edits (a bool toggles,
 // a duration has days/hours/minutes/seconds fields, groups open a checklist), r removes the
-// web value, u undoes the row, o unlocks a row whose value comes from Helm (a flag, the environment
-// or the file) for a console override, s saves (after a summary), d discards. Saving restarts k9w;
+// web value, u undoes the row, s saves (after a summary), d discards. A row the deployment sets (Helm
+// values; a flag or the environment outside a cluster) is disabled. Saving restarts k9w;
 // network settings roll back unless confirmed in time (see settingsStore). Leaving with
 // unsaved edits, by any route, asks first (the router's leave guard).
 
@@ -37,7 +37,6 @@ import { formatLocaleDateTime, isValidTimezone, timezoneOptions } from "../timez
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import { InfoTip } from "../components/InfoTip";
-import { createOverrideLocks, OverrideButton, overrideLockedHint, OverrideNotice, type OverrideSubject } from "../components/OverrideLock";
 import { Select } from "../components/Select";
 import { settingSourceBadge, SourceBadge } from "../components/SourceBadge";
 import type { Binding, KeyCtx } from "../keys";
@@ -119,6 +118,28 @@ export interface SettingsViewApi {
 
 type NavItem = { kind: "custom"; id: string; row: CustomRow } | { kind: "setting"; id: string; s: SettingInfo };
 
+/** The Helm values key of a setting the chart sets, for the badge's helm upgrade --set hint. */
+const SETTING_HELM_KEYS: Readonly<Record<string, string>> = {
+  "read-only": "features.readOnly",
+  "feature-exec": "features.exec",
+  "feature-secret-reveal": "features.secretReveal",
+  "feature-port-forward": "features.portForward",
+  "feature-debug": "features.debug",
+  "feature-ai": "ai.enabled",
+  "debug-images": "debug.images",
+  "debug-sysadmin-profile": "debug.sysadminProfile",
+  "debug-node-role": "debug.nodeRole",
+  "debug-pod-ttl": "debug.podTTL",
+  "session-idle-timeout": "auth.sessionIdleTimeout",
+  "session-absolute-timeout": "auth.sessionAbsoluteTimeout",
+  "exec-idle-timeout": "execIdleTimeout",
+  "state-read-timeout": "state.readTimeout",
+  "state-unreadable-after": "state.unreadableAfter",
+  "log-level": "logLevel",
+  "timezone": "timezone",
+  groups: "auth.groups",
+};
+
 export function SettingsSection(props: {
   store: SettingsStore;
   section: SectionId;
@@ -158,19 +179,15 @@ export function SettingsSection(props: {
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
   const adminOnly = (s: SettingInfo) => s.key === "groups" && !env.me.groups.includes(ADMIN_GROUP);
   const rowReadOnly = (s: SettingInfo) => st.readOnly() || !!s.readOnly;
-  // A row whose value comes from Helm (or a flag, the environment or the config file outside a
-  // cluster) is read-only until its <Override in console> (o): the console may override it, but
-  // only on purpose. Discard, Undo and a new state from the server lock the rows again.
-  const locks = createOverrideLocks();
-  const fromBaseline = (s: SettingInfo) => !props.hideSettings && !rowReadOnly(s) && (s.source === "helm" || s.source === "flag" || s.source === "env");
-  const rowLocked = (s: SettingInfo) => locks.locked(s.key, fromBaseline(s));
-  const overrideOf = (s: SettingInfo): OverrideSubject => ({
-    inCluster: inCluster(),
-    subject: s.key,
-    secretName: inCluster() ? "k9w-settings" : undefined,
-    localSource: s.source === "flag" ? `the --${s.key} flag` : s.source === "env" ? "the environment variable" : "the config file",
-    localReset: "remove the web value (×)",
-  });
+  // A row the deployment sets (Helm values; a flag or the environment outside a cluster) is
+  // disabled: the console cannot change it and the server refuses to. A web value stored before
+  // this rule still applies and can be removed (r / ×).
+  const rowHelmSet = (s: SettingInfo) => !props.hideSettings && !rowReadOnly(s) && !!s.deploymentSet;
+  const helmSetHint = (s: SettingInfo) => {
+    const key = SETTING_HELM_KEYS[s.key];
+    if (inCluster()) return key ? `${s.key} is set by Helm (${key}): change it with helm upgrade --set ${key}=…` : `${s.key} is set by Helm: change it with helm upgrade --set`;
+    return `${s.key} is set by ${s.source === "env" ? "the environment" : "a flag"}: change it there and restart k9w`;
+  };
   let list!: HTMLDivElement;
   const [selIdx, setSelIdx] = createSignal(0);
   const [selId, setSelId] = createSignal<string | null>(null);
@@ -185,7 +202,6 @@ export function SettingsSection(props: {
     if (cur !== lastState) {
       lastState = cur;
       setEditingSecrets({});
-      locks.relockAll();
     }
   });
   createEffect(() => {
@@ -316,7 +332,7 @@ export function SettingsSection(props: {
 
   function editRow(s: SettingInfo) {
     if (rowReadOnly(s)) return env.flash(s.readOnlyReason || st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
-    if (rowLocked(s)) return env.flash(overrideLockedHint({ ...overrideOf(s), keyHint: "o" }), "warn");
+    if (rowHelmSet(s)) return env.flash(helmSetHint(s), "warn");
     if (s.kind === "bool") return toggle(s);
     if (edited(s) === null) st.unedit(s.key);
     if (s.kind === "secret" && s.set) setEditingSecrets((p) => ({ ...p, [s.key]: true }));
@@ -362,21 +378,8 @@ export function SettingsSection(props: {
 
   const atDefault = (s: SettingInfo) => edited(s) !== null && sameValue(s.kind, valueOf(s), s.default);
 
-  /** o: unlocks a row whose value comes from Helm (or a flag, the environment, the file). */
-  function override(s: SettingInfo) {
-    if (rowReadOnly(s)) return env.flash(s.readOnlyReason || st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
-    if (!rowLocked(s)) {
-      return env.flash(fromBaseline(s) ? `${s.key} is unlocked already` : `${s.key} does not come from ${inCluster() ? "Helm" : "a flag, the environment or the file"}: nothing to override`, "warn");
-    }
-    locks.unlock(s.key);
-  }
-
   function undo(s: SettingInfo) {
-    if (!dirty(s)) {
-      if (locks.isOpen(s.key)) return locks.relock(s.key);
-      return env.flash(`${s.key} has no edit to undo`, "warn");
-    }
-    locks.relock(s.key);
+    if (!dirty(s)) return env.flash(`${s.key} has no edit to undo`, "warn");
     st.unedit(s.key);
     if (s.kind === "secret") setEditingSecrets((p) => ({ ...p, [s.key]: false }));
     if (picking() === s.key) setPicking(null);
@@ -419,18 +422,12 @@ export function SettingsSection(props: {
         return s && toggleReset(s);
       case "settingUndo":
         return s && undo(s);
-      case "settingOverride":
-        return s && override(s);
       case "settingSave":
         return void requestSaveValidated();
       case "settingDiscard":
-        if (count() === 0) {
-          locks.relockAll();
-          return env.flash("no edits to discard", "warn");
-        }
+        if (count() === 0) return env.flash("no edits to discard", "warn");
         st.discard();
         setEditingSecrets({});
-        locks.relockAll();
         return env.flash("edits discarded");
       case "escape":
         if (props.onBack) {
@@ -671,8 +668,8 @@ export function SettingsSection(props: {
                   const describedBy = () => (desc().text ? helpId : undefined);
                   const depth = settingDepth(s.key);
                   const selectRow = () => setSel(i());
-                  /** Disabled: staged removal, or a Helm value not unlocked yet. */
-                  const off = () => reset() || rowLocked(s);
+                  /** Disabled: staged removal, or a value the deployment sets. */
+                  const off = () => reset() || rowHelmSet(s);
                   return (
                     <Show when={isRowVisible(s.key)}>
                     <div
@@ -713,25 +710,12 @@ export function SettingsSection(props: {
                                 inCluster={inCluster()}
                                 localKind={b.localKind}
                                 secretName={inCluster() ? "k9w-settings" : undefined}
+                                helmKey={SETTING_HELM_KEYS[s.key]}
                                 baselineValue={s.source === "web" ? showValue(s.kind, s.default) : undefined}
                                 tip={s.readOnly && s.readOnlyReason ? s.readOnlyReason : undefined}
                               />
                             );
                           })()}
-                          <Show when={rowLocked(s)}>
-                            <OverrideButton
-                              {...overrideOf(s)}
-                              keyHint="o"
-                              tabIndex={-1}
-                              keepFocus
-                              data={{ "data-override-key": s.key }}
-                              onUnlock={() => {
-                                selectRow();
-                                locks.unlock(s.key);
-                                focusList();
-                              }}
-                            />
-                          </Show>
                           <Show when={s.confirm && !rowReadOnly(s) && !st.state()?.live}>
                             <span class="set-tag" title="Changing it restarts k9w and needs a confirmation within 60 s, or it rolls back">
                               restart
@@ -775,20 +759,6 @@ export function SettingsSection(props: {
                             <span class="set-help set-note-warn" role="note" data-helm-rbac-warn="feature-debug">
                               ⚠ Helm was installed with <code>features.debug=false</code>, so the pod ServiceAccount lacks <code>pods/ephemeralcontainers</code> RBAC. Run <code>helm upgrade --set features.debug=true</code> to grant it.
                             </span>
-                          </Show>
-                          <Show when={locks.isOpen(s.key) && fromBaseline(s)}>
-                            <OverrideNotice
-                              {...overrideOf(s)}
-                              class="set-help set-note-warn"
-                              tabIndex={-1}
-                              keepFocus
-                              data={{ "data-override-key": s.key }}
-                              onCancel={() => {
-                                selectRow();
-                                undo(s);
-                                focusList();
-                              }}
-                            />
                           </Show>
                           <Show when={problem() && s.kind !== "json-list"}>
                             <span class="set-problem" role="alert">
@@ -896,8 +866,7 @@ export function SettingsSection(props: {
                                             class="set-input"
                                             type={s.kind === "secret" ? "password" : "text"}
                                             value={valueOf(s)}
-                                            disabled={reset()}
-                                            readOnly={rowLocked(s)}
+                                            disabled={off()}
                                             autocomplete={s.kind === "secret" ? "new-password" : "off"}
                                             autocapitalize="off"
                                             spellcheck={false}

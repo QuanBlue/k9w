@@ -87,6 +87,8 @@ func aiError(log *slog.Logger, err error) *auth.Error {
 		return e(http.StatusForbidden, "user_keys_disabled")
 	case errors.Is(err, ai.ErrStoreConflict):
 		return e(http.StatusConflict, "store_conflict")
+	case errors.Is(err, ai.ErrFileField):
+		return e(http.StatusConflict, "helm_managed")
 	}
 	log.Error("assistant settings store", "err", err)
 	return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "cannot read or write the assistant settings"}

@@ -77,7 +77,9 @@ func TestLiveFeatureAISwitch(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/api/ai/conversations", ""), http.StatusOK, "")
 
 	// Switch feature-ai off live.
-	expect(t, put(c, `{"values":{"feature-ai":"false"}}`), http.StatusOK, "")
+	// Helm turned it on (ai.enabled): a console value stored before the
+	// deployment-set rule still switches it off live.
+	storeLiveOverride(t, e, "feature-ai", "false")
 
 	expect(t, c.do(http.MethodGet, "/api/ai/config", ""), http.StatusForbidden, "feature_disabled")
 	expect(t, c.do(http.MethodGet, "/api/ai/conversations", ""), http.StatusForbidden, "feature_disabled")
@@ -189,7 +191,9 @@ func TestLiveFeatureAIOffCancelsRunningTurn(t *testing.T) {
 		t.Fatal("timed out waiting for provider Complete to start")
 	}
 
-	expect(t, put(c, `{"values":{"feature-ai":"false"}}`), http.StatusOK, "")
+	// Helm turned it on (ai.enabled): a console value stored before the
+	// deployment-set rule still switches it off live.
+	storeLiveOverride(t, e, "feature-ai", "false")
 
 	select {
 	case err := <-prov.canceled:
@@ -385,7 +389,7 @@ func TestLiveFeatureAIOffTelegramGroupAndAlerts(t *testing.T) {
 	}
 
 	// Switch feature-ai off via live settings.
-	expect(t, put(root, `{"values":{"feature-ai":"false"}}`), http.StatusOK, "")
+	storeLiveOverride(t, e, "feature-ai", "false")
 	if v := root.do(http.MethodGet, defaultAlertsPath, "").json(); v["ai"] != false {
 		t.Fatalf("alerts view ai while off = %v, want false", v["ai"])
 	}
@@ -567,6 +571,7 @@ func TestLiveFeatureOffEndsOpenOnOtherReplica(t *testing.T) {
 		}, "--feature-ai")
 
 		c1 := adminClient(t, e1)
+		_ = c1
 		c2 := adminClient(t, e2)
 
 		ws2 := c2.mustDial()
@@ -582,7 +587,7 @@ func TestLiveFeatureOffEndsOpenOnOtherReplica(t *testing.T) {
 		}
 
 		// Switch feature-ai off on replica 1.
-		expect(t, put(c1, `{"values":{"feature-ai":"false"}}`), http.StatusOK, "")
+		storeLiveOverride(t, e1, "feature-ai", "false")
 
 		// Replica 2 picks up the change via ReplicaPoll and cancels its open turn.
 		select {
@@ -627,6 +632,7 @@ func TestLiveFeatureOffEndsOpenOnOtherReplica(t *testing.T) {
 		e1 := newPFApp()
 		e2 := newPFApp()
 		c1 := adminClient(t, e1)
+		_ = c1
 		c2 := adminClient(t, e2)
 
 		// Open a forward on replica 2.
@@ -640,7 +646,7 @@ func TestLiveFeatureOffEndsOpenOnOtherReplica(t *testing.T) {
 		}
 
 		// Switch feature-port-forward off on replica 1.
-		expect(t, put(c1, `{"values":{"feature-port-forward":"false"}}`), http.StatusOK, "")
+		storeLiveOverride(t, e1, "feature-port-forward", "false")
 
 		// Replica 2 learns via ReplicaPoll and ends its open forward through FeaturesChanged.
 		wantAudit := "op=stop id=" + fid + " end=feature-disabled"
@@ -707,7 +713,6 @@ func TestRuntimeSettingsReloadAndUpdateDoNotInterleave(t *testing.T) {
 		SessionIdle:     30 * time.Minute,
 		SessionMax:      8 * time.Hour,
 		ExecIdleTimeout: 10 * time.Minute,
-		Features:        config.Features{Exec: true},
 	}
 	rs := mustRuntimeSettings(t, bb, &base, nil, true, true, slog.New(slog.DiscardHandler))
 
@@ -725,7 +730,7 @@ func TestRuntimeSettingsReloadAndUpdateDoNotInterleave(t *testing.T) {
 
 	updateErr := make(chan error, 1)
 	go func() {
-		_, err := rs.Update(ctx, map[string]*string{"feature-exec": new("false")})
+		_, err := rs.Update(ctx, map[string]*string{"feature-exec": new("true")})
 		updateErr <- err
 	}()
 
@@ -753,8 +758,8 @@ func TestRuntimeSettingsReloadAndUpdateDoNotInterleave(t *testing.T) {
 	if interleaved {
 		t.Fatal("Update ran while Reload was still in Load")
 	}
-	if rs.Features().Exec {
-		t.Fatal("stale Reload overwrote Update: Exec is true, want false")
+	if !rs.Features().Exec {
+		t.Fatal("stale Reload overwrote Update: Exec is false, want true")
 	}
 }
 

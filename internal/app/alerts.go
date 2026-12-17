@@ -623,6 +623,19 @@ func (s *alertsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess auth
 	if !decodeAlertBody(r, &in) || in.Enabled == nil {
 		return settingsErr(http.StatusBadRequest, "invalid_settings", `the request must be {"enabled": true or false}`)
 	}
+	// The deployment turns the alerts on (alerts.enabled / --alerts): the console
+	// does not switch them off. Writing the value in effect (or the deployment's
+	// own, which clears an older console override) stays allowed.
+	if s.alerts.DeploymentSetsEnabled(id) && !*in.Enabled {
+		cur, err := s.alerts.Enabled(r.Context(), id)
+		if err != nil {
+			return s.failed(err)
+		}
+		if cur {
+			s.record(r, sess, audit.AlertSwitch, id, audit.Denied, "reason=helm_managed")
+			return helmManagedFieldErr("the Alerts switch", "alerts.enabled", "the --alerts flag", s.inCluster)
+		}
+	}
 	if err := s.alerts.SetEnabled(r.Context(), id, *in.Enabled, sess.Username); err != nil {
 		return s.failed(err)
 	}

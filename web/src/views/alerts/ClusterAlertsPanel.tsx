@@ -12,6 +12,7 @@ import { Match, Show, Switch, type JSX } from "solid-js";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Banner } from "../../components/Frame";
 import { SaveBar } from "../../components/SaveBar";
+import { SectionNav } from "../../components/SectionNav";
 import { ShortcutsModal } from "../../components/ShortcutsModal";
 import { isTypingTarget } from "../../keys";
 import type { Kind } from "./api";
@@ -26,7 +27,7 @@ import {
   type ClusterAlertsPanelProps,
   type RowId,
 } from "./shared";
-import { createAlertsPanelStore } from "./store";
+import { createAlertsPanelStore, type AlertSectionId } from "./store";
 import { AlertsSwitchSection } from "./TokenSection";
 import "./alerts.css";
 
@@ -38,6 +39,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   function move(to: number) {
     const list = store.visibleRows();
+    if (!list.length) return;
     const i = Math.min(Math.max(to, 0), list.length - 1);
     const id = list[i]!;
     store.setSelRow(id);
@@ -53,7 +55,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   function activateRow(id: RowId) {
     if (id === "enabled") {
-      if (store.enabledLock.locked()) return store.flash("alerts.enabled comes from Helm: press o or <Override in console> to switch it here", "warn");
+      if (store.enabledHelmSet()) return store.flash("the Alerts switch is set by the deployment (Helm alerts.enabled, or --alerts): change it there", "warn");
       store.setDraftEnabled(!store.enabledVal());
       return;
     }
@@ -199,11 +201,6 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.preventDefault();
         e.stopPropagation();
         return store.resetRowToDefault(id);
-      case "o":
-        if (id !== "enabled" || !store.enabledLock.locked()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        return store.enabledLock.unlock();
       case "?":
         if (props.embedded) return;
         e.preventDefault();
@@ -214,7 +211,17 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   return (
     <>
-      <div class="set-wrap al-dlg-wrap" classList={{ "al-embedded": !!props.embedded }} onKeyDown={onDialogKeyDown}>
+      <div class="set-wrap al-dlg-wrap" classList={{ "al-embedded": !!props.embedded, "ce-split": !!props.embedded }} onKeyDown={onDialogKeyDown}>
+        <Show when={props.embedded && store.view()}>
+          <SectionNav
+            label="Alerts sections"
+            items={store.sections()}
+            active={store.section()}
+            onSelect={(id) => store.setSection(id as AlertSectionId)}
+            onEnter={() => store.focusList()}
+          />
+        </Show>
+        <div class="ce-split-body al-split-body">
         <Show when={store.err()}>
           <Banner level="err">{store.err()}</Banner>
         </Show>
@@ -234,21 +241,57 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
               <Show when={store.view()?.helmWarning}>
                 <Banner level="warn">{store.view()!.helmWarning}</Banner>
               </Show>
-              <AlertsSwitchSection store={store} />
-              <Show when={store.enabledVal()}>
-                <ChannelsSection store={store} />
-                <RulesSection store={store} />
-                <LimitsSection store={store} />
-                <AssistantSection store={store} />
-              </Show>
-              <Show when={store.enabledVal() || (store.view()?.muted?.length ?? 0) > 0}>
-                <MutedSection cluster={props.cluster.id} store={store} />
-              </Show>
-              <Show when={store.enabledVal()}>
-                <DeliveriesSection store={store} />
+              <Show
+                when={props.embedded}
+                fallback={
+                  <>
+                    <AlertsSwitchSection store={store} />
+                    <Show when={store.enabledVal()}>
+                      <ChannelsSection store={store} />
+                      <RulesSection store={store} />
+                      <LimitsSection store={store} />
+                      <AssistantSection store={store} />
+                    </Show>
+                    <Show when={store.enabledVal() || (store.view()?.muted?.length ?? 0) > 0}>
+                      <MutedSection cluster={props.cluster.id} store={store} />
+                    </Show>
+                    <Show when={store.enabledVal()}>
+                      <DeliveriesSection store={store} />
+                    </Show>
+                  </>
+                }
+              >
+                {/* One section at a time, picked in the sub-sidebar. */}
+                <Switch>
+                  <Match when={store.section() === "alerts"}>
+                    <AlertsSwitchSection store={store} />
+                  </Match>
+                  <Match when={store.section() === "channels"}>
+                    <ChannelsSection store={store} />
+                  </Match>
+                  <Match when={store.section().startsWith("channel:")}>
+                    <ChannelsSection store={store} only={store.section().slice(8)} />
+                  </Match>
+                  <Match when={store.section() === "rules"}>
+                    <RulesSection store={store} />
+                  </Match>
+                  <Match when={store.section() === "limits"}>
+                    <LimitsSection store={store} />
+                  </Match>
+                  <Match when={store.section() === "assistant"}>
+                    <AssistantSection store={store} />
+                  </Match>
+                  <Match when={store.section() === "muted"}>
+                    <MutedSection cluster={props.cluster.id} store={store} />
+                  </Match>
+                  <Match when={store.section() === "log"}>
+                    <DeliveriesSection store={store} />
+                  </Match>
+                </Switch>
               </Show>
             </Match>
           </Switch>
+        </div>
         </div>
         <Show when={!props.embedded}>
           <SaveBar

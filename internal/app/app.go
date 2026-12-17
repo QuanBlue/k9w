@@ -467,10 +467,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	coll.WrapBackend(d.guard.wrap)
 	a.stats = coll
-	tee := &alertTee{next: coll.Tee(audit.New(sinks.out))}
+	rawLog := audit.New(sinks.out)
+	tee := &alertTee{next: coll.Tee(rawLog)}
 	var auditLog audit.Auditor = tee
 	// A security threshold crossed is one audit line, which the alerts follow.
 	coll.SetAlert(func(al stats.Alert) { timedAuditor{auditLog, now}.Record(suspectedAttack(al)) })
+	// A security event without an audit line of its own gets one, so that the
+	// audit log opened from Statistics shows what the statistics count. The
+	// collector counts it itself: the line goes past the tee.
+	coll.SetSecurityLog(timedAuditor{rawLog, now})
 	fail := func(err error) (*App, error) {
 		a.Close()
 		return nil, err

@@ -43,11 +43,15 @@ rules:
 
 // DebugConfig is the per-cluster debug container configuration.
 type DebugConfig struct {
-	Enabled       bool      `json:"enabled"`
-	NodeEnabled   bool      `json:"nodeEnabled"`
-	NodeNamespace string    `json:"nodeNamespace"`
-	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
-	By            string    `json:"by,omitempty"`
+	Enabled       bool   `json:"enabled"`
+	NodeEnabled   bool   `json:"nodeEnabled"`
+	NodeNamespace string `json:"nodeNamespace"`
+	// Fields, when set, are the fields the console set (config.DebugField*):
+	// the others follow the deployment defaults. A record without Fields (older
+	// releases) sets all three.
+	Fields    []string  `json:"fields,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	By        string    `json:"by,omitempty"`
 }
 
 // DebugState is what the admin API returns for one cluster's debug settings.
@@ -56,6 +60,8 @@ type DebugState struct {
 	// Source is "web" (saved in Admin > Clusters > Edit > Debug), "deployment"
 	// (from --debug-clusters or primary --debug-node-* flags/Helm), or "default".
 	Source string `json:"source"`
+	// HelmFields are the fields the deployment sets (config.Debug.ClusterHelmFields).
+	HelmFields []string `json:"helmFields,omitempty"`
 }
 
 // DebugSeed carries legacy global debug values used once on first start to seed
@@ -191,14 +197,30 @@ func (r *Registry) debugChanged(id string, old, now DebugConfig) {
 }
 
 func (r *Registry) debugStateOfEntry(e *entry) DebugState {
+	def, fromDeploy := r.debugDefaults.ClusterDefaults(e.id, r.debugDev)
+	helm := r.debugDefaults.ClusterHelmFields(e.id)
 	if p := e.debug.Load(); p != nil {
 		c := *p
+		if c.Fields != nil {
+			// Only the fields the console set; the others follow the deployment.
+			m := DebugConfig{Enabled: def.Enabled, NodeEnabled: def.NodeEnabled, NodeNamespace: def.NodeNamespace, Fields: slices.Clone(c.Fields), UpdatedAt: c.UpdatedAt, By: c.By}
+			for _, f := range c.Fields {
+				switch f {
+				case config.DebugFieldEnabled:
+					m.Enabled = c.Enabled
+				case config.DebugFieldNodeEnabled:
+					m.NodeEnabled = c.NodeEnabled
+				case config.DebugFieldNodeNamespace:
+					m.NodeNamespace = c.NodeNamespace
+				}
+			}
+			c = m
+		}
 		if c.NodeNamespace == "" {
 			c.NodeNamespace = config.DefaultDebugNodeNamespace
 		}
-		return DebugState{DebugConfig: c, Source: "web"}
+		return DebugState{DebugConfig: c, Source: "web", HelmFields: helm}
 	}
-	def, fromDeploy := r.debugDefaults.ClusterDefaults(e.id, r.debugDev)
 	src := "default"
 	if fromDeploy {
 		src = "deployment"
@@ -209,8 +231,25 @@ func (r *Registry) debugStateOfEntry(e *entry) DebugState {
 			NodeEnabled:   def.NodeEnabled,
 			NodeNamespace: def.NodeNamespace,
 		},
-		Source: src,
+		Source:     src,
+		HelmFields: helm,
 	}
+}
+
+// debugFieldsOf lists the fields of c that differ from the deployment default
+// def: what a console record has to keep.
+func debugFieldsOf(c DebugConfig, def config.ClusterDebugSettings) []string {
+	var out []string
+	if c.Enabled != def.Enabled {
+		out = append(out, config.DebugFieldEnabled)
+	}
+	if c.NodeEnabled != def.NodeEnabled {
+		out = append(out, config.DebugFieldNodeEnabled)
+	}
+	if c.NodeNamespace != def.NodeNamespace {
+		out = append(out, config.DebugFieldNodeNamespace)
+	}
+	return out
 }
 
 // DebugOf returns the effective per-cluster debug config for id ("" or
@@ -281,7 +320,10 @@ func (r *Registry) SetDebug(ctx context.Context, id string, cfg DebugConfig, by 
 	}
 	old := r.debugStateOfEntry(e).DebugConfig
 	def, _ := r.debugDefaults.ClusterDefaults(e.id, r.debugDev)
-	if clean.Enabled == def.Enabled && clean.NodeEnabled == def.NodeEnabled && clean.NodeNamespace == def.NodeNamespace {
+	// Only the fields that differ from the deployment are stored: the others keep
+	// following it (a later helm upgrade applies to them).
+	clean.Fields = debugFieldsOf(clean, def)
+	if len(clean.Fields) == 0 {
 		if err := r.store.deleteDebug(ctx, e.id); err != nil {
 			return DebugState{}, err
 		}
@@ -299,10 +341,11 @@ func (r *Registry) SetDebug(ctx context.Context, id string, cfg DebugConfig, by 
 	}
 	cp := clean
 	e.debug.Store(&cp)
-	if old.Enabled != clean.Enabled || old.NodeEnabled != clean.NodeEnabled || old.NodeNamespace != clean.NodeNamespace {
-		r.debugChanged(e.id, old, clean)
+	st := r.debugStateOfEntry(e)
+	if old.Enabled != st.Enabled || old.NodeEnabled != st.NodeEnabled || old.NodeNamespace != st.NodeNamespace {
+		r.debugChanged(e.id, old, st.DebugConfig)
 	}
-	return DebugState{DebugConfig: clean, Source: "web"}, nil
+	return st, nil
 }
 
 // ResetDebug deletes any console override (debug.<id>) in k9w-clusters so the

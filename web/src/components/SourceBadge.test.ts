@@ -27,7 +27,8 @@ describe("SourceBadge", () => {
     expect(sourceBadgeLabel({ state: "helm", inCluster: true })).toBe("Helm");
     expect(sourceBadgeClass({ state: "helm", inCluster: true })).toBe("set-src set-src-helm");
     expect(sourceBadgeTip({ state: "helm", inCluster: true, helmKey: "ai.config", secretName: "k9w-ai" }))
-      .toBe("From Helm (ai.config). Saving here creates a console override stored in Secret k9w-ai.");
+      .toBe("Set by Helm (ai.config): the console cannot change it. Change with helm upgrade --set ai.config=…");
+    expect(sourceBadgeTip({ state: "helm", inCluster: false, localKind: "flag" })).toBe("Set by a command-line flag: the console cannot change it. Update the flag and restart k9w.");
     expect(sourceBadgeLabel({ state: "helm", inCluster: false, localKind: "file" })).toBe("file");
 
     // 3. Console override

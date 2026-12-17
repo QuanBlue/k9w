@@ -3,6 +3,7 @@ package stats
 import (
 	"cmp"
 	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,8 +134,63 @@ func (c *Collector) SecurityIn(kind, user, ip, cluster string) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.securityLocked(c.hourLocked(), kind, user, ip, cluster)
+	line := c.secLog != nil && c.secLineLocked(kind, user, ip)
+	log, now := c.secLog, c.now()
+	c.mu.Unlock()
+	if line {
+		log.Record(securityLine(now, kind, user, ip, cluster))
+	}
+}
+
+// SecLinesPerMinute bounds the audit lines of security events of one kind,
+// user and address in a minute: a flood is counted in full, but only so much
+// of it fills the audit log.
+const SecLinesPerMinute = 60
+
+// SetSecurityLog sets where a security event that has no audit line of its own
+// is written, as one audit.SecurityEvent line, so that the audit log holds the
+// events Statistics > Top suspicious IPs and users count. log must not count
+// through this collector (the event is counted already); Record ignores such
+// lines anyway. Call it before Start.
+func (c *Collector) SetSecurityLog(log audit.Auditor) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.secLog = log
+}
+
+// secLineLocked reports whether one more line of this kind, user and address
+// fits in the current minute.
+func (c *Collector) secLineLocked(kind, user, ip string) bool {
+	if m := c.now().Unix() / 60; m != c.secMinute || c.secLines == nil {
+		c.secMinute, c.secLines = m, map[string]int{}
+	}
+	key := kind + "\x00" + user + "\x00" + ip
+	n, ok := c.secLines[key]
+	if !ok && len(c.secLines) >= maxSecSubjects {
+		return false
+	}
+	if n >= SecLinesPerMinute {
+		return false
+	}
+	c.secLines[key] = n + 1
+	return true
+}
+
+// securityLine is the audit line of a security event.
+func securityLine(now time.Time, kind, user, ip, cluster string) audit.Event {
+	detail := "kind=" + kind
+	if cluster != "" {
+		detail += " cluster=" + clean(cluster)
+	}
+	e := audit.Event{Time: now, User: user, Action: audit.SecurityEvent, Resource: "security", Outcome: audit.Denied, Detail: detail}
+	if a, err := netip.ParseAddr(ip); err == nil {
+		e.SourceIP = a
+	}
+	return e
 }
 
 func trackKey(class, cluster, name string) string {

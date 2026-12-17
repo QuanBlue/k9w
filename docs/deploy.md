@@ -597,9 +597,9 @@ over a later `helm upgrade`:
 | `features.*`, `debug.images`, `debug.sysadminProfile`, `debug.nodeRole`, `debug.podTTL`, session and shell timeouts, `logLevel`, `timezone` | Admin > Server and Security | `↺` on the row, then Save |
 | `debug.clusters.<id>`, `debug.node.*` | Admin > Clusters > Edit > Debug | Set back to deployment value in Debug tab, or clear override |
 
-While one of these values still comes from Helm, the console shows it read-only with an `<Override in console>`
-button (key `o`) next to its `Helm` badge, so nothing replaces a Helm value by accident; see
-[Override in console](wiki/Configuration-Sources.md#override-in-console).
+A field you set in the Helm values is disabled in the console (badge `Helm`, its tooltip gives the
+`helm upgrade --set` key) and the server refuses to change it; the fields you leave out edit in the console
+directly. See [Set by Helm, set in the console](wiki/Configuration-Sources.md#set-by-helm-set-in-the-console).
 
 A pod reads its Secrets and CA ConfigMaps given by name (`alerts.telegram.existingSecrets`, `alerts.mattermostCompatible.existingSecrets`, per-cluster `existingSecret`, legacy `alerts.telegram.existingSecret`/`existingTokensSecret`, `ai.existingSecret`,
 `audit.webhook.*`, `clusters.remote[].existingSecret`) at its start. After changing one of them outside Helm, run

@@ -1,7 +1,7 @@
 // Pure helpers of the Statistics charts: scales, ticks, number and time formats, the
 // geometry of bars and lines. No DOM, so the unit tests cover them.
 
-import { currentTimezone, formatHM, formatYMDHM, isUtcOverride, timezoneOffsetLabel } from "../timezone";
+import { currentTimezone, formatHM, formatYMD, formatYMDHM, isUtcOverride, timezoneOffsetLabel } from "../timezone";
 
 /** A "nice" axis: ticks from 0 up to a rounded maximum (1, 2, 2.5, 5 times a power of ten). */
 export function niceTicks(max: number, want = 4, minStep = 0): { max: number; ticks: number[] } {
@@ -65,23 +65,39 @@ export function fmtPct(r: number): string {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** The axis label of a point: "14:00" for an hour (in configured timezone, or UTC), "11-30" for a UTC day. */
+/**
+ * The timezone of the Statistics: the one picked in k9w (personal, else the server's), UTC
+ * under the UTC override or when none is set. The server cuts the days of the series in it
+ * (statsTimezone in api.ts), and the charts label them in it.
+ */
+export function chartZone(): string {
+  if (isUtcOverride()) return "UTC";
+  const z = currentTimezone().trim();
+  return z === "Etc/UTC" ? "UTC" : z || "UTC";
+}
+
+const isUtc = (zone: string) => !zone || zone === "UTC" || zone === "Etc/UTC";
+
+/** The axis label of a point: "14:00" for an hour, "11-30" for a day, in the configured timezone (or UTC). */
 export function fmtTick(t: number, step: "hour" | "day", tz?: string): string {
-  const zone = tz !== undefined ? tz.trim() : isUtcOverride() ? "UTC" : currentTimezone().trim();
+  const zone = tz !== undefined ? tz.trim() : chartZone();
   const ms = t * 1000;
-  if (step === "hour" && zone && zone !== "UTC" && zone !== "Etc/UTC") {
-    return formatHM(ms, zone);
+  if (!isUtc(zone)) {
+    return step === "hour" ? formatHM(ms, zone) : formatYMD(ms, zone).slice(5);
   }
   const d = new Date(ms);
   return step === "hour" ? `${two(d.getUTCHours())}:00` : `${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;
 }
 
-/** The full time of a point for a tooltip: "2026-11-30 14:00 UTC" (or configured timezone) or "2026-11-30 (UTC day)". */
+/**
+ * The full time of a point for a tooltip: "2026-11-30 14:00 UTC" or "2026-11-30 (UTC day)";
+ * in a configured timezone "2026-11-30 21:00 GMT+7" or "2026-11-30 (day in Asia/Ho_Chi_Minh, GMT+7)".
+ */
 export function fmtWhen(t: number, step: "hour" | "day", tz?: string): string {
-  const zone = tz !== undefined ? tz.trim() : isUtcOverride() ? "UTC" : currentTimezone().trim();
+  const zone = tz !== undefined ? tz.trim() : chartZone();
   const ms = t * 1000;
-  if (step === "hour" && zone && zone !== "UTC" && zone !== "Etc/UTC") {
-    return `${formatYMDHM(ms, zone)} ${timezoneOffsetLabel(zone, new Date(ms))}`;
+  if (!isUtc(zone)) {
+    return step === "hour" ? `${formatYMDHM(ms, zone)} ${timezoneOffsetLabel(zone, new Date(ms))}` : `${formatYMD(ms, zone)} (day in ${zone}, ${timezoneOffsetLabel(zone, new Date(ms))})`;
   }
   const d = new Date(ms);
   const day = `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;

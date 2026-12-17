@@ -2031,7 +2031,7 @@ describe("SettingsSection: the last rows", () => {
   });
 });
 
-describe("SettingsSection: Helm default rows need Override in console", () => {
+describe("SettingsSection: rows the deployment sets are disabled", () => {
   function mountRows(settings: SettingInfo[], extra: Partial<SettingsState> = {}) {
     const { env, flash, view } = makeEnv();
     h.getSettings.mockResolvedValue({ settings, restartedAt: "t1", file: "Secret k9w-settings", pending: null, readOnly: false, live: true, ...extra });
@@ -2051,96 +2051,48 @@ describe("SettingsSection: Helm default rows need Override in console", () => {
       root,
     );
     const input = (id: string) => findAll(root, "input").find((i) => i.props.id === id)!;
-    const unlockBtn = (key: string) => findAll(root, "button").find((b) => b.props["data-override-unlock"] !== undefined && b.props["data-override-key"] === key);
-    const notice = (key: string) => findAll(root, "div").find((d) => d.props["data-override-notice"] !== undefined && d.props["data-override-key"] === key);
     const act = (action: string) => view().act({ action } as Binding, {} as KeyboardEvent);
-    return { root, flash, st: () => st, api: () => viewApi, input, unlockBtn, notice, act, dispose };
+    return { root, flash, st: () => st, api: () => viewApi, input, act, dispose };
   }
 
-  it("locks a Helm row, unlocks it with o or the button, warns, and Discard / Undo / Cancel lock it again", async () => {
-    const bool = setting({ key: "feature-exec", group: "features", kind: "bool", value: "true", default: "true", source: "helm" });
-    const text = setting({ key: "banner-text", group: "state", value: "hello", default: "hello", source: "helm" });
-    const m = mountRows([bool, text]);
+  it("disables a row Helm sets, says why on Enter, and offers no override step", async () => {
+    const bool = setting({ key: "feature-exec", group: "features", kind: "bool", value: "true", default: "true", source: "helm", deploymentSet: true });
+    const text = setting({ key: "banner-text", group: "state", value: "hello", default: "hello", source: "helm", deploymentSet: true });
+    const free = setting({ key: "timezone", group: "network", value: "", default: "", source: "default" });
+    const m = mountRows([bool, text, free]);
     await vi.advanceTimersByTimeAsync(20);
-
-    // Locked: values visible, controls read-only, one <Override in console> per Helm row.
     expect(m.input("set-in-feature-exec").props.disabled).toBe(true);
-    expect(m.input("set-in-banner-text").props.readOnly).toBe(true);
+    expect(m.input("set-in-banner-text").props.disabled).toBe(true);
     expect(m.input("set-in-banner-text").props.value).toBe("hello");
-    expect(textOf(m.unlockBtn("feature-exec")!)).toContain("Override in console");
-    expect(m.unlockBtn("banner-text")).toBeTruthy();
-    expect(m.notice("feature-exec")).toBeUndefined();
-
-    // Enter on a locked row edits nothing and says how to unlock.
+    expect(textOf(m.root)).not.toContain("Override in console");
     m.api().focusRow("feature-exec");
     m.act("settingEdit");
-    expect(m.flash).toHaveBeenLastCalledWith("feature-exec comes from Helm (the Helm value of feature-exec): press o or <Override in console> to edit it here", "warn");
+    expect(m.flash).toHaveBeenLastCalledWith("feature-exec is set by Helm (features.exec): change it with helm upgrade --set features.exec=…", "warn");
     expect(m.st().changes()).toHaveLength(0);
-
-    // o unlocks the row: the control edits, the warning names the way back.
-    m.act("settingOverride");
-    expect(m.unlockBtn("feature-exec")).toBeUndefined();
-    expect(m.input("set-in-feature-exec").props.disabled).toBe(false);
-    expect(textOf(m.notice("feature-exec")!)).toContain(
-      "Console override (stored in Secret k9w-settings): after Save, future helm upgrade changes to the Helm value of feature-exec will not apply until you Reset to Helm.",
-    );
-    expect(m.input("set-in-banner-text").props.readOnly).toBe(true); // the other row stays locked
-    m.act("settingOverride");
-    expect(m.flash).toHaveBeenLastCalledWith("feature-exec is unlocked already", "warn");
-    m.act("settingEdit");
-    expect(m.st().changes()).toHaveLength(1);
-
-    // Discard drops the edit and locks the row again.
-    m.act("settingDiscard");
-    expect(m.st().changes()).toHaveLength(0);
-    expect(m.unlockBtn("feature-exec")).toBeTruthy();
-    expect(m.input("set-in-feature-exec").props.disabled).toBe(true);
-
-    // The button unlocks too; Undo with no edit locks again.
-    m.unlockBtn("banner-text")!.props.onClick({ stopPropagation: vi.fn() });
-    expect(m.input("set-in-banner-text").props.readOnly).toBe(false);
-    m.api().focusRow("banner-text");
-    m.act("settingUndo");
-    expect(m.input("set-in-banner-text").props.readOnly).toBe(true);
-
-    // <Cancel> in the warning drops the edit and locks again.
-    m.unlockBtn("banner-text")!.props.onClick({ stopPropagation: vi.fn() });
-    m.input("set-in-banner-text").props.onInput({ currentTarget: { value: "bye" } });
-    expect(m.st().changes()).toHaveLength(1);
-    const cancel = findAll(m.notice("banner-text")!, "button")[0]!;
-    expect(textOf(cancel)).toContain("Cancel");
-    cancel.props.onClick({ stopPropagation: vi.fn() });
-    expect(m.st().changes()).toHaveLength(0);
-    expect(m.unlockBtn("banner-text")).toBeTruthy();
     m.dispose();
   });
 
-  it("leaves default, console-override and locked (readOnly) rows as they were; says so on o", async () => {
+  it("keeps a console value stored on a Helm-set row: disabled, but its removal can be staged", async () => {
+    const web = setting({ key: "feature-exec", group: "features", kind: "bool", value: "false", default: "true", source: "web", deploymentSet: true });
     const def = setting({ key: "banner-text", group: "state", value: "a", default: "a", source: "default" });
-    const web = setting({ key: "feature-exec", group: "features", kind: "bool", value: "false", default: "true", source: "web" });
-    const ro = setting({ key: "listen", group: "network", value: ":8080", default: ":8080", source: "helm", readOnly: true, readOnlyReason: "managed by Helm chart values" });
-    const m = mountRows([def, web, ro]);
+    const m = mountRows([web, def]);
     await vi.advanceTimersByTimeAsync(20);
-    expect(findAll(m.root, "button").filter((b) => b.props["data-override-unlock"] !== undefined)).toHaveLength(0);
-    expect(m.input("set-in-banner-text").props.readOnly).toBe(false);
-    expect(m.input("set-in-feature-exec").props.disabled).toBe(false); // saved override: editable as before
-    m.api().focusRow("banner-text");
-    m.act("settingOverride");
-    expect(m.flash).toHaveBeenLastCalledWith("banner-text does not come from Helm: nothing to override", "warn");
-    m.api().focusRow("listen");
-    m.act("settingOverride");
-    expect(m.flash).toHaveBeenLastCalledWith("managed by Helm chart values", "warn");
+    expect(m.input("set-in-feature-exec").props.disabled).toBe(true);
+    expect(m.input("set-in-banner-text").props.disabled).toBe(false);
+    m.api().focusRow("feature-exec");
+    m.act("settingReset");
+    expect(m.st().changes()).toHaveLength(1);
     m.dispose();
   });
 
-  it("outside a cluster a flag value locks with the flag's wording and unlocks the same way", async () => {
-    const flag = setting({ key: "banner-text", group: "state", value: "x", default: "", source: "flag" });
+  it("outside a cluster a flag value the deployment sets is disabled with the flag's wording", async () => {
+    const flag = setting({ key: "banner-text", group: "state", value: "x", default: "", source: "flag", deploymentSet: true });
     const m = mountRows([flag], { live: false, file: "/data/settings.json" });
     await vi.advanceTimersByTimeAsync(20);
-    expect(m.input("set-in-banner-text").props.readOnly).toBe(true);
+    expect(m.input("set-in-banner-text").props.disabled).toBe(true);
     m.api().focusRow("banner-text");
-    m.act("settingOverride");
-    expect(textOf(m.notice("banner-text")!)).toContain("Web override: after Save, future changes to the --banner-text flag will not apply until you remove the web value (×).");
+    m.act("settingEdit");
+    expect(m.flash).toHaveBeenLastCalledWith("banner-text is set by a flag: change it there and restart k9w", "warn");
     m.dispose();
   });
 });

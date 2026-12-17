@@ -943,9 +943,23 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(onDisplayName).toHaveBeenCalledWith("Prod Cluster");
     expect(handle!.isDirty()).toBe(false);
 
+    // Embedded (a tab of Admin > Clusters > Edit): one section at a time, picked in the sub-sidebar.
+    const entries = () => findAll(root, "li").filter((li) => li.props["data-section"] !== undefined);
+    const ids = () => entries().map((li) => String(li.props["data-section"]));
+    expect(ids()[0]).toBe("alerts");
+    expect(ids()).toContain("channels");
+    expect(ids()).toContain("rules");
+    click(one(root, "data-section", "channels"));
+    expect(entries().find((li) => li.props["aria-selected"])?.props["data-section"]).toBe("channels");
+    const before = ids().length;
     click(one(root, "data-act", "add-channel"));
     expect(handle!.isDirty()).toBe(true);
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    // The new channel gets its own entry under Channels, selected and marked unsaved.
+    expect(ids().length).toBe(before + 1);
+    const sel = entries().find((li) => li.props["aria-selected"])!;
+    expect(sel.props.classList?.["ce-subnav-sub"]).toBe(true);
+    expect(plain(sel)).toContain("*");
 
     h.refuseStepUp = new ApiError(403, "stepup_required", "2fa required");
     const msg = await handle!.save();

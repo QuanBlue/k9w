@@ -344,9 +344,9 @@ func TestRestoreWatchStateTimeouts(t *testing.T) {
 	}
 
 	// A save takes effect on the next poll and write, with no new watcher.
-	if _, err := rs.Update(ctx, map[string]*string{"state-read-timeout": new("35s"), "state-unreadable-after": new("40s")}); err != nil {
-		t.Fatal(err)
-	}
+	// Helm sets both timeouts here: a console value stored before the
+	// deployment-set rule still applies.
+	storeRuntimeOverride(t, rs, map[string]string{"state-read-timeout": "35s", "state-unreadable-after": "40s"})
 	keys.fail.Store(true)
 	start = time.Now()
 	w.check(ctx)

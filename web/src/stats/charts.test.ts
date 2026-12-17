@@ -376,13 +376,13 @@ describe("BarList", () => {
     );
     const items = findAll(root, "li");
     const bars = findAll(root, "i");
-    expect(items[0]!.props.classList).toEqual({ "sc-flag": true, "sc-pick": true });
+    expect(items[0]!.props.classList).toEqual({ "sc-flag": true, "sc-pick": true, "sc-picked": false });
     expect(items[0]!.props.tabindex).toBe(0);
     expect(items[0]!.props.role).toBe("button");
     expect(bars[0]!.props.style.background).toBe("var(--error)");
 
     // "other" row is not pickable
-    expect(items[1]!.props.classList).toEqual({ "sc-flag": false, "sc-pick": false });
+    expect(items[1]!.props.classList).toEqual({ "sc-flag": false, "sc-pick": false, "sc-picked": false });
     expect(items[1]!.props.tabindex).toBeUndefined();
     expect(items[1]!.props.role).toBeUndefined();
     expect(bars[1]!.props.style.background).toBe("var(--c1)");
@@ -404,6 +404,27 @@ describe("BarList", () => {
     items[1]!.props.onKeyDown(otherEnter);
     expect(otherEnter.prevented).toBe(false);
     expect(picked).toEqual(["10.0.0.1", "10.0.0.1", "10.0.0.1"]);
+    dispose();
+  });
+
+  it("marks the row picked last, so that coming back finds it", () => {
+    const { root, dispose } = mount(() =>
+      BarList({
+        label: "IPs",
+        color: "var(--c1)",
+        onPick: () => {},
+        picked: "172.22.2.0",
+        rows: [
+          { name: "10.0.0.1", value: 10, text: "10" },
+          { name: "172.22.2.0", value: 26, text: "26", flagged: true },
+        ],
+      }),
+    );
+    const items = findAll(root, "li");
+    expect(items[0]!.props["data-picked"]).toBeUndefined();
+    expect(items[1]!.props["data-picked"]).toBe("");
+    expect(items[1]!.props["aria-current"]).toBe("true");
+    expect(items[1]!.props.classList["sc-picked"]).toBe(true);
     dispose();
   });
 });

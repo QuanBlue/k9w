@@ -367,6 +367,20 @@ func (s *Service) defaultEnabled(cluster string) (bool, string) {
 	return false, SourceDefault
 }
 
+// DeploymentSetsEnabled reports whether the deployment itself turns cluster's
+// alerts on (Helm alerts.enabled=true / --alerts, primary cluster only). The
+// chart renders nothing when alerts are off, so off is the built-in default,
+// not a deployment choice. A switch the deployment sets is not changed in the
+// console.
+func (s *Service) DeploymentSetsEnabled(cluster string) bool {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return false
+	}
+	on, src := s.defaultEnabled(cluster)
+	return on && src == SourceDeployment
+}
+
 // enabledFromData reports whether cluster's alerts are on and who decided.
 func (s *Service) enabledFromData(data map[string][]byte, cluster string) (on bool, source string, err error) {
 	defOn, defSrc := s.defaultEnabled(cluster)

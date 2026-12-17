@@ -96,6 +96,9 @@ var (
 	ErrInvalidKey       = errors.New("the key must be 1 to 512 printable ASCII characters")
 	ErrUserKeysDisabled = errors.New("this provider does not accept personal API keys")
 	ErrStoreConflict    = errors.New("the assistant settings were changed at the same time; reload and try again")
+	// ErrFileField refuses a console change of a field the file configuration
+	// (Helm ai.config, --ai-config) sets.
+	ErrFileField = errors.New("the field is set by the assistant configuration file")
 )
 
 // detailError is one of the errors above with a more precise message.

@@ -336,12 +336,12 @@ func TestAuditSinksAndAuditAPIAndStatsAPI(t *testing.T) {
 		read: func(audit.Query) ([]audit.Entry, bool, error) { return nil, false, errors.New("read err") },
 		now:  now,
 	}
-	if err := sa.scoped(httptest.NewRecorder(), "7d", []string{"c1"}); err == nil {
+	if err := sa.scoped(httptest.NewRecorder(), "7d", time.UTC, []string{"c1"}); err == nil {
 		t.Fatal("expected scoped stats error")
 	}
 	// statsAPI.scoped with invalid range -> stats.FromEntries error.
 	sa2 := &statsAPI{now: now}
-	if err := sa2.scoped(httptest.NewRecorder(), "bogus", []string{"c1"}); err == nil {
+	if err := sa2.scoped(httptest.NewRecorder(), "bogus", time.UTC, []string{"c1"}); err == nil {
 		t.Fatal("expected invalid range error")
 	}
 }

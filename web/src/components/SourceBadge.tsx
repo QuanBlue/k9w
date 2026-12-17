@@ -1,7 +1,7 @@
 // Unified configuration-source badge across admin and cluster-edit screens.
 // Five canonical states:
 //   - locked:   managed by Helm / CLI flag / env, not editable in the UI
-//   - helm:     effective value comes from Helm / config file / flag / env, editable in the UI
+//   - helm:     set by Helm / config file / flag / env: shown disabled, the console cannot change it
 //   - override: console value shadowing a Helm / file / flag / env / built-in default
 //   - console:  created in the k9w console with no Helm baseline
 //   - default:  built-in k9w default
@@ -125,11 +125,13 @@ export function sourceBadgeTip(
       return "Locked by a command-line flag. Update the flag and restart k9w to change it.";
     case "helm":
       if (inCluster) {
-        const from = key ? `From Helm (${key}).` : "From Helm values.";
-        const where = secret ? ` stored in Secret ${secret}` : "";
-        return `${from} Saving here creates a console override${where}.`;
+        return key
+          ? `Set by Helm (${key}): the console cannot change it. Change with helm upgrade --set ${key}=…`
+          : "Set by Helm chart values: the console cannot change it. Change with helm upgrade.";
       }
-      return `From ${kind === "env" ? "environment variable" : kind === "flag" ? "command-line flag" : "config file"}. Saving here creates a console override.`;
+      if (kind === "env") return "Set by an environment variable: the console cannot change it. Update the environment and restart k9w.";
+      if (kind === "flag") return "Set by a command-line flag: the console cannot change it. Update the flag and restart k9w.";
+      return "Set by the configuration file: the console cannot change it. Update the file.";
     case "override":
       if (inCluster) {
         const where = secret ? ` in Secret ${secret}` : "";

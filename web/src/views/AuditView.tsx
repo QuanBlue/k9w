@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { auditActions, errorText, listAudit, listUsers, type AuditEvent, type AuditQuery } from "../api";
-import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime, takeAuditPreset } from "../adminAudit";
+import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, pageBefore, shortTime, takeAuditPreset } from "../adminAudit";
 import { Modal } from "../components/Dialogs";
 import { Select } from "../components/Select";
 import type { Binding } from "../keys";
@@ -30,6 +30,8 @@ export function AuditView(): JSX.Element {
   const [user, setUser] = createSignal(preset.user ?? "");
   /** Set from Statistics only: the events of one source address. */
   const [ip, setIp] = createSignal(preset.ip ?? "");
+  /** Set from Statistics only: the time window of the range it counted (RFC 3339, end exclusive). */
+  const [win, setWin] = createSignal({ after: preset.after ?? "", before: preset.before ?? "" });
   const [action, setAction] = createSignal("");
   const [outcome, setOutcome] = createSignal("");
   const [actions, setActions] = createSignal<string[]>([]);
@@ -45,7 +47,7 @@ export function AuditView(): JSX.Element {
   let loadingMore = false;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const query = (): AuditQuery => ({ user: user(), action: action(), outcome: outcome(), ip: ip(), q: q() });
+  const query = (): AuditQuery => ({ user: user(), action: action(), outcome: outcome(), ip: ip(), q: q(), after: win().after });
 
   function show(evs: AuditEvent[]) {
     const sel = m.selectedRow();
@@ -67,7 +69,7 @@ export function AuditView(): JSX.Element {
     const my = reset ? ++epoch : epoch;
     inflight = true;
     try {
-      const r = await listAudit({ ...query(), limit: AUDIT_PAGE }, { background });
+      const r = await listAudit({ ...query(), before: pageBefore(undefined, win().before), limit: AUDIT_PAGE }, { background });
       if (!alive || my !== epoch) return;
       setSourceNote(auditSourceNote(r));
       const next = reset ? { events: r.events, more: r.more } : mergeHead(events(), more(), r.events, r.more);
@@ -92,7 +94,7 @@ export function AuditView(): JSX.Element {
     loadingMore = true;
     const my = epoch;
     try {
-      const r = await listAudit({ ...query(), before: last.time, limit: AUDIT_PAGE });
+      const r = await listAudit({ ...query(), before: pageBefore(last.time, win().before), limit: AUDIT_PAGE });
       if (!alive || my !== epoch) return;
       setMore(r.more);
       show([...events(), ...r.events]);
@@ -179,6 +181,7 @@ export function AuditView(): JSX.Element {
     setAction("");
     setOutcome("");
     setIp("");
+    setWin({ after: "", before: "" });
     setQ("");
     refilter();
   }
@@ -225,7 +228,7 @@ export function AuditView(): JSX.Element {
     focusGrid();
   }
 
-  const hasFilters = () => Boolean(user() || action() || outcome() || ip() || q());
+  const hasFilters = () => Boolean(user() || action() || outcome() || ip() || win().after || win().before || q());
 
   const bar = (
     <div class="audit-bar" role="group" aria-label="Audit filters">
@@ -235,6 +238,18 @@ export function AuditView(): JSX.Element {
       <Show when={ip()}>
         <button type="button" class="tool audit-ip" title="Remove the address filter (x clears all)" onClick={() => (setIp(""), refilter(), focusGrid())}>
           ip: {ip()} ✕
+        </button>
+      </Show>
+      <Show when={win().after || win().before}>
+        <button
+          type="button"
+          class="tool audit-window"
+          title="The range Statistics counted: remove the time filter (x clears all)"
+          onClick={() => (setWin({ after: "", before: "" }), refilter(), focusGrid())}
+        >
+          {win().after ? `from ${shortTime(win().after)}` : ""}
+          {win().after && win().before ? " " : ""}
+          {win().before ? `to ${shortTime(win().before)}` : ""} ✕
         </button>
       </Show>
       <Show when={q()}>

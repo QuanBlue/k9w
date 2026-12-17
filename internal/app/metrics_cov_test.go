@@ -121,7 +121,7 @@ func TestMetricsAndClusterAICoveragePaths(t *testing.T) {
 
 	// Store write failures -> 503 on PUT /rightsizing and PUT /ai.
 	tb.failSave.Store(true)
-	expect(t, root.do("PUT", clustersPath+"/default/rightsizing", `{"enabled":false}`), 503, "unavailable")
+	expect(t, root.do("PUT", clustersPath+"/default/rightsizing", `{"enabled":true}`), 503, "unavailable")
 	expect(t, root.do("PUT", clustersPath+"/default/ai", `{"mode":"off"}`), 503, "unavailable")
 	tb.failSave.Store(false)
 

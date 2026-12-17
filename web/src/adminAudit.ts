@@ -22,6 +22,25 @@ export const AUDIT_PAGE = 200;
 export interface AuditPreset {
   user?: string;
   ip?: string;
+  /**
+   * A time window, RFC 3339: events at or after `after` and strictly before `before`. Statistics
+   * hands over the range it counted, so that the log shows the events of the card clicked.
+   */
+  after?: string;
+  before?: string;
+}
+
+/** The window of a Statistics range (unix seconds, `to` exclusive) as an audit preset. */
+export function auditWindow(from: number, to: number): Pick<AuditPreset, "after" | "before"> {
+  const iso = (s: number) => new Date(s * 1000).toISOString();
+  return from > 0 && to > from ? { after: iso(from), before: iso(to) } : {};
+}
+
+/** The upper bound of a page: the cursor (older than the last event loaded), else the window's end. */
+export function pageBefore(cursor: string | undefined, windowEnd: string): string | undefined {
+  if (!cursor) return windowEnd || undefined;
+  if (!windowEnd) return cursor;
+  return Date.parse(cursor) < Date.parse(windowEnd) ? cursor : windowEnd;
 }
 
 let preset: AuditPreset | null = null;
@@ -42,6 +61,7 @@ export function auditQueryString(q: AuditQuery): string {
   const p = new URLSearchParams();
   p.set("limit", String(q.limit ?? AUDIT_PAGE));
   if (q.before) p.set("before", q.before);
+  if (q.after) p.set("after", q.after);
   for (const k of ["user", "action", "outcome", "ip", "q"] as const) {
     const v = q[k];
     if (v) p.set(k, v);

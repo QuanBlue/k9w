@@ -2,8 +2,10 @@ package app
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/stats"
 )
@@ -90,4 +92,58 @@ func TestSecurityEvents(t *testing.T) {
 	if strings.Contains(string(r.body), "forged-cookie") || strings.Contains(string(r.body), "not the password") {
 		t.Fatalf("the statistics hold a secret: %s", r.body)
 	}
+
+	// What the statistics count of a user is in the audit log, for the same
+	// window: the refusals have security_event lines of their own.
+	from := time.Unix(int64(r.json()["from"].(float64)), 0).UTC().Format(time.RFC3339)
+	to := time.Unix(int64(r.json()["to"].(float64)), 0).UTC().Format(time.RFC3339)
+	a = admin.do(http.MethodGet, "/api/admin/audit?action=security_event&user=eve&after="+url.QueryEscape(from)+"&before="+url.QueryEscape(to), "")
+	if a.status != 200 {
+		t.Fatalf("%d %s", a.status, a.body)
+	}
+	if evs := a.json()["events"].([]any); len(evs) != stats.OverThreshold {
+		t.Fatalf("eve's refusals in the log: %d, want %d: %s", len(evs), stats.OverThreshold, a.body)
+	} else if d := evs[0].(map[string]any)["detail"]; d != "kind=forbidden" {
+		t.Fatalf("detail %v", d)
+	}
+	a = admin.do(http.MethodGet, "/api/admin/audit?action=security_event&ip=127.0.0.1", "")
+	byKind := map[string]int{}
+	for _, x := range a.json()["events"].([]any) {
+		byKind[strings.TrimPrefix(x.(map[string]any)["detail"].(string), "kind=")]++
+	}
+	for _, k := range []string{stats.SecOrigin, stats.SecBadBody, stats.SecSession, stats.SecWebSocket, stats.SecCSRF, stats.SecForbidden} {
+		if byKind[k] == 0 {
+			t.Errorf("no line for %s: %v", k, byKind)
+		}
+	}
+	// The lines are not counted a second time.
+	r2 := admin.do(http.MethodGet, "/api/admin/stats?range=24h", "")
+	if got := r2.json()["security"].(map[string]any)["total"]; got != sec["total"] {
+		t.Fatalf("total %v, then %v", sec["total"], got)
+	}
+	// A window that ends before the events holds none of them.
+	if a = admin.do(http.MethodGet, "/api/admin/audit?action=security_event&after="+url.QueryEscape(to), ""); len(a.json()["events"].([]any)) != 0 {
+		t.Fatalf("after the window: %s", a.body)
+	}
+	expect(t, admin.do(http.MethodGet, "/api/admin/audit?after=yesterday", ""), 400, "bad_request")
+
+	// The days follow the reader's timezone; a bad one is refused.
+	r = admin.do(http.MethodGet, "/api/admin/stats?range=7d&tz=Asia%2FHo_Chi_Minh", "")
+	if r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if f := int64(r.json()["from"].(float64)); time.Unix(f, 0).In(mustZone(t, "Asia/Ho_Chi_Minh")).Hour() != 0 {
+		t.Fatalf("from %d is not a local midnight", f)
+	}
+	expect(t, admin.do(http.MethodGet, "/api/admin/stats?range=7d&tz=..%2Fetc%2Fpasswd", ""), 400, "bad_request")
+	expect(t, admin.do(http.MethodGet, "/api/admin/stats?range=7d&tz=Local", ""), 400, "bad_request")
+}
+
+func mustZone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	l, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
 }

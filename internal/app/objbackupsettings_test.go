@@ -392,17 +392,25 @@ func TestBackupSettingsOverridePrecedence(t *testing.T) {
 	b := &backupSettingsAPI{sup: sup, cfg: cfg, now: time.Now, creds: newCredsStore(users, key)}
 	sess := auth.Session{Username: "root", Groups: []string{"k9w:super-admin"}}
 	web := "web-bucket"
-	c, err := b.candidate(map[string]*string{"backup-s3-bucket": &web}, sess)
-	if err != nil {
-		t.Fatal(err)
+	// A value a flag sets is not changed in the console.
+	if _, err := b.candidate(map[string]*string{"backup-s3-bucket": &web}, sess); err == nil || !strings.Contains(err.Error(), "helm_managed") {
+		t.Fatalf("flag-set bucket changed: %v", err)
 	}
-	if c.ncfg.ObjectBackup.Bucket != web || len(c.changed) != 1 {
-		t.Fatalf("web value does not win: %q %v", c.ncfg.ObjectBackup.Bucket, c.changed)
+	// Nor is an access key set over the credentials the flags give.
+	id, sec := "AKIAWEB", testSecret
+	if _, err := b.candidate(map[string]*string{keyAccessKeyID: &id, keySecretKey: &sec}, sess); err == nil || !strings.Contains(err.Error(), "backup-s3-credentials-dir") {
+		t.Fatalf("access key over flag credentials: %v", err)
 	}
+	for _, r := range b.rows(nil, nil, false) {
+		if (r.Key == "backup-s3-bucket" || r.Key == keyAccessKeyID) && !r.DeploymentSet {
+			t.Fatalf("row %s not marked deploymentSet", r.Key)
+		}
+	}
+	// A web value stored before that rule still wins, and can be removed.
 	if _, err := sup.st.Update(func(f *settings.File) error { f.Values["backup-s3-bucket"] = web; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	c, err = b.candidate(map[string]*string{"backup-s3-bucket": nil}, sess)
+	c, err := b.candidate(map[string]*string{"backup-s3-bucket": nil}, sess)
 	if err != nil {
 		t.Fatal(err)
 	}

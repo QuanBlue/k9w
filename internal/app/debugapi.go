@@ -117,6 +117,12 @@ type clusterDebugView struct {
 	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
 	By            string    `json:"by,omitempty"`
 	HelmWarning   string    `json:"helmWarning,omitempty"`
+	// HelmFields are the fields the deployment sets (debug.clusters.<id> /
+	// --debug-clusters): shown, not changed in the console.
+	HelmFields []string `json:"helmFields,omitempty"`
+	// ConsoleFields are the fields saved in the console (source "web"); a record
+	// of an older release sets all three.
+	ConsoleFields []string `json:"consoleFields,omitempty"`
 }
 
 func (d *debugAPI) view(id string, st clusters.DebugState, super bool) clusterDebugView {
@@ -125,6 +131,13 @@ func (d *debugAPI) view(id string, st clusters.DebugState, super bool) clusterDe
 		f = d.features()
 	}
 	writable := d.reg.Writable()
+	var consoleFields []string
+	if st.Source == "web" {
+		consoleFields = st.Fields
+		if consoleFields == nil {
+			consoleFields = []string{config.DebugFieldEnabled, config.DebugFieldNodeEnabled, config.DebugFieldNodeNamespace}
+		}
+	}
 	var helmWarn string
 	if d.inCluster && (id == "" || id == clusters.DefaultID) && f.Debug && !d.deployDebug {
 		helmWarn = "Global feature-debug is enabled in the console while Helm has features.debug=false. Helm only grants pods/ephemeralcontainers on the primary cluster when features.debug=true; run helm upgrade --set features.debug=true."
@@ -141,6 +154,8 @@ func (d *debugAPI) view(id string, st clusters.DebugState, super bool) clusterDe
 		UpdatedAt:     st.UpdatedAt,
 		By:            st.By,
 		HelmWarning:   helmWarn,
+		HelmFields:    st.HelmFields,
+		ConsoleFields: consoleFields,
 	}
 }
 
@@ -173,6 +188,40 @@ func (d *debugAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil || dec.More() {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "invalid debug settings body"}
+	}
+	// A field the deployment sets keeps the value in effect: writing it unchanged
+	// (a whole-form save) is fine, changing it is not.
+	cur, err := d.reg.DebugState(id)
+	if err != nil {
+		return d.fail(err)
+	}
+	for _, f := range cur.HelmFields {
+		changed := false
+		switch f {
+		case config.DebugFieldEnabled:
+			changed = body.Enabled != cur.Enabled
+		case config.DebugFieldNodeEnabled:
+			changed = body.NodeEnabled != cur.NodeEnabled
+		case config.DebugFieldNodeNamespace:
+			ns := strings.TrimSpace(body.NodeNamespace)
+			if ns == "" {
+				ns = config.DefaultDebugNodeNamespace
+			}
+			changed = ns != cur.NodeNamespace
+		}
+		if changed {
+			d.audit.Record(audit.Event{
+				Time: d.now(), User: sess.Username, SourceIP: d.svc.ClientIP(r),
+				Action: audit.ClusterDebugSettings, Resource: "clusters", Name: auditName(id),
+				Outcome: audit.Denied, Detail: "reason=helm_managed field=" + f,
+			})
+			key := map[string]string{config.DebugFieldEnabled: "enabled", config.DebugFieldNodeEnabled: "node.enabled", config.DebugFieldNodeNamespace: "node.namespace"}[f]
+			helmID := id
+			if helmID == "" {
+				helmID = clusters.DefaultID
+			}
+			return helmManagedFieldErr("Debug "+f, "debug.clusters."+helmID+"."+key, "--debug-clusters", d.inCluster)
+		}
 	}
 	st, err := d.reg.SetDebug(r.Context(), id, clusters.DebugConfig{
 		Enabled:       body.Enabled,

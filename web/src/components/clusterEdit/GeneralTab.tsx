@@ -11,9 +11,9 @@ import { Check } from "../Check";
 import { ClusterMark } from "../ClusterMark";
 import { InfoTip } from "../InfoTip";
 import { Select } from "../Select";
-import { OverrideButton, OverrideNotice } from "../OverrideLock";
 import { SourceBadge } from "../SourceBadge";
-import type { ClusterEditStore } from "./store";
+import { focusFirstIn, SectionNav } from "../SectionNav";
+import type { ClusterEditStore, GenSection } from "./store";
 import { AUTH_MODES, KEEP } from "./types";
 
 const fromSource = (s?: SettingInfo) =>
@@ -669,17 +669,6 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
                   baselineValue={sw().enabledSource === "web" ? (sw().deploymentEnabled ? "on" : "off") : undefined}
                   showBaseline
                 />
-                <Show when={props.store.sizingLock.locked()}>
-                  <OverrideButton
-                    id="rs-override"
-                    inCluster={inCluster()}
-                    helmKey="rightsizing.enabled"
-                    localSource="the --rightsizing flag"
-                    keyHint="o"
-                    disabled={props.store.busy()}
-                    onUnlock={() => props.store.sizingLock.unlock()}
-                  />
-                </Show>
                 <Show when={reverting()}>
                   {" "}
                   <span class="set-pending-chip">{inCluster() ? "will revert to Helm on Save" : "will revert to default on Save"}</span>
@@ -689,7 +678,7 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
                 <Check
                   id="rs-enabled"
                   class="check"
-                  disabled={sw().writable === false || props.store.sizingLock.locked()}
+                  disabled={sw().writable === false || props.store.sizingHelmSet()}
                   aria-describedby="rs-enabled-help"
                   checked={props.store.sizingEnabled()}
                   onChange={(checked) => props.store.onSizingChange(checked)}
@@ -716,18 +705,6 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
                   </button>
                 </Show>
               </div>
-              <Show when={props.store.sizingLock.unlocked()}>
-                <OverrideNotice
-                  inCluster={inCluster()}
-                  helmKey="rightsizing.enabled"
-                  secretName={inCluster() ? "k9w-clusters" : undefined}
-                  localSource="the --rightsizing flag"
-                  localReset="Reset to default"
-                  scope="this cluster"
-                  data={{ "data-rightsizing-override-warn": "" }}
-                  onCancel={() => props.store.discardSizing()}
-                />
-              </Show>
               <Show
                 when={inCluster() && !sw().deploymentEnabled && props.store.sizingEnabled()}
                 fallback={
@@ -903,46 +880,62 @@ function AISection(props: { store: ClusterEditStore }): JSX.Element {
 }
 
 export function GeneralTab(props: { store: ClusterEditStore }): JSX.Element {
+  let body: HTMLDivElement | undefined;
+  const sec = () => props.store.genSection();
   return (
-    <div class="auth-form cl-form">
-      <Show when={!props.store.primary()} fallback={<PrimaryConnection store={props.store} />}>
-        <RemoteConnection store={props.store} />
-      </Show>
+    <div class="ce-split">
+      <SectionNav
+        label="General sections"
+        items={props.store.genSections()}
+        active={sec()}
+        onSelect={(id) => props.store.setGenSection(id as GenSection)}
+        onEnter={() => focusFirstIn(body)}
+      />
+      <div class="auth-form cl-form ce-split-body" ref={body} data-section={sec()}>
+        <Show when={sec() === "connection"}>
+          <Show when={!props.store.primary()} fallback={<PrimaryConnection store={props.store} />}>
+            <RemoteConnection store={props.store} />
+          </Show>
 
-      <TestResultBox store={props.store} />
+          <TestResultBox store={props.store} />
 
-      <Show when={props.store.genGeneralErr()}>
-        <div class="cl-err" role="alert">
-          {props.store.genGeneralErr()}
-        </div>
-      </Show>
-      <Show when={props.store.genUnreachable()}>
-        <div class="cl-hint">The cluster did not answer with these credentials. Fix them and test or save again.</div>
-      </Show>
-      <Show when={props.store.primary() && props.store.genConnDirty()}>
-        <div class="cl-hint">Saving restarts k9w and tests the new kubeconfig path (auto-reverts after 60 s if unreachable).</div>
-      </Show>
+          <Show when={props.store.genGeneralErr()}>
+            <div class="cl-err" role="alert">
+              {props.store.genGeneralErr()}
+            </div>
+          </Show>
+          <Show when={props.store.genUnreachable()}>
+            <div class="cl-hint">The cluster did not answer with these credentials. Fix them and test or save again.</div>
+          </Show>
+          <Show when={props.store.primary() && props.store.genConnDirty()}>
+            <div class="cl-hint">Saving restarts k9w and tests the new kubeconfig path (auto-reverts after 60 s if unreachable).</div>
+          </Show>
 
-      <div class="ce-tab-acts">
-        <button
-          type="button"
-          class="btn"
-          disabled={props.store.busy() || props.store.genTesting() || (props.store.primary() && props.store.genConnDirty())}
-          title={props.store.primary() && props.store.genConnDirty() ? "Save & restart to test the new kubeconfig path (60 s auto-rollback if unreachable)" : undefined}
-          onClick={() => props.store.runClusterTest()}
-        >
-          &lt;{props.store.genTesting() ? "Testing…" : "Test connection"}&gt;
-        </button>
+          <div class="ce-tab-acts">
+            <button
+              type="button"
+              class="btn"
+              disabled={props.store.busy() || props.store.genTesting() || (props.store.primary() && props.store.genConnDirty())}
+              title={props.store.primary() && props.store.genConnDirty() ? "Save & restart to test the new kubeconfig path (60 s auto-rollback if unreachable)" : undefined}
+              onClick={() => props.store.runClusterTest()}
+            >
+              &lt;{props.store.genTesting() ? "Testing…" : "Test connection"}&gt;
+            </button>
+          </div>
+        </Show>
+
+        <Show when={sec() === "look"}>
+          <LookSection store={props.store} />
+        </Show>
+
+        {/* ---- Right-sizing & AI Assistant (super-admin only) ---- */}
+        <Show when={!props.store.restricted() && sec() === "rightsizing"}>
+          <RightSizingSection store={props.store} />
+        </Show>
+        <Show when={!props.store.restricted() && sec() === "ai"}>
+          <AISection store={props.store} />
+        </Show>
       </div>
-
-      {/* ---- Label & colour (folded into General) ---- */}
-      <LookSection store={props.store} />
-
-      {/* ---- Right-sizing & AI Assistant (folded into General, super-admin only) ---- */}
-      <Show when={!props.store.restricted()}>
-        <RightSizingSection store={props.store} />
-        <AISection store={props.store} />
-      </Show>
     </div>
   );
 }

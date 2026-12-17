@@ -230,6 +230,14 @@ var (
 	// count=<n> window=<n>m"). It is written once per window; nothing is
 	// refused because of it.
 	SuspectedAttack = Action{"suspected_attack"}
+	// SecurityEvent is a security event of the statistics that no other audit
+	// line records: a refusal of a role or of the cluster, a bad CSRF token, a
+	// foreign origin, a dead session, a refused WebSocket or a malformed body
+	// (User and SourceIP when known, Resource "security", Detail
+	// "kind=<forbidden|csrf|bad_origin|bad_session|ws_refused|bad_body>" and
+	// "cluster=<id>" when it was about one). It lets Statistics > Top
+	// suspicious IPs and users open the events they count.
+	SecurityEvent = Action{"security_event"}
 	// AlertSettings is a change of Admin > Alerts (Resource "alerts", Detail a
 	// summary of the rules and the group identity). TelegramLink and
 	// TelegramUnlink are the group linked (User "telegram", Name the group's
@@ -293,7 +301,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest}
+		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

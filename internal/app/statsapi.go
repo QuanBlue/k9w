@@ -49,14 +49,20 @@ func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 	if !stats.ParseRange(rng) {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "range must be 24h, 7d or 30d"}
 	}
+	// The days of the series are the reader's: tz is the timezone the page
+	// shows times in (an IANA name), UTC when absent.
+	loc, err := stats.ParseLocation(r.URL.Query().Get("tz"))
+	if err != nil {
+		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: err.Error()}
+	}
 	if sc := auth.ScopeOf(r); !sc.Super {
-		return a.scoped(w, rng, sc.Clusters)
+		return a.scoped(w, rng, loc, sc.Clusters)
 	}
 	n := 0
 	if a.sessions != nil {
 		n = a.sessions()
 	}
-	res, _ := a.c.Snapshot(r.Context(), rng, a.prices, n)
+	res, _ := a.c.SnapshotIn(r.Context(), rng, loc, a.prices, n)
 	writeAuditJSON(w, struct {
 		stats.Result
 		AI bool `json:"ai"`
@@ -66,7 +72,7 @@ func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 
 // scoped answers the statistics of a k9w cluster admin: counted from the audit
 // events of its clusters (stats.FromEntries), without the assistant.
-func (a *statsAPI) scoped(w http.ResponseWriter, rng string, clusters []string) error {
+func (a *statsAPI) scoped(w http.ResponseWriter, rng string, loc *time.Location, clusters []string) error {
 	now := time.Now()
 	if a.now != nil {
 		now = a.now()
@@ -74,11 +80,11 @@ func (a *statsAPI) scoped(w http.ResponseWriter, rng string, clusters []string) 
 	var entries []audit.Entry
 	if a.read != nil {
 		var err error
-		if entries, err = scopedEntries(a.read, clusters, stats.RangeStart(rng, now)); err != nil {
+		if entries, err = scopedEntries(a.read, clusters, stats.RangeStartIn(rng, now, loc)); err != nil {
 			return &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"}
 		}
 	}
-	res, err := stats.FromEntries(entries, rng, now)
+	res, err := stats.FromEntriesIn(entries, rng, now, loc)
 	if err != nil {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: err.Error()}
 	}

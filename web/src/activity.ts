@@ -51,6 +51,7 @@ const SECURITY_ACTIONS = new Set([
   "user_unlock",
   "access_check",
   "suspected_attack",
+  "security_event",
 ]);
 
 const CHANGE_ACTIONS = new Set([
@@ -161,6 +162,7 @@ const ACTION_LABELS: Record<string, string> = {
   user_unlock: "Account unlocked",
   access_check: "Permissions checked",
   suspected_attack: "Unusual activity flagged",
+  security_event: "Request refused (security event)",
   apply: "Applied manifest",
   delete: "Deleted object",
   scale: "Scaled workload",

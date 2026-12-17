@@ -115,6 +115,23 @@ func (b *backupSettingsAPI) superAdmin(r *http.Request, sess auth.Session, act *
 	return errBackupSettingsAdmin
 }
 
+// flagCredentials names the flag or environment setting that gives the storage
+// its credentials (a role or a directory of key files), or "".
+func (b *backupSettingsAPI) flagCredentials() string {
+	if b.managed {
+		return ""
+	}
+	base := baseConfigOf(b.sup)
+	switch {
+	case base == nil:
+	case base.ObjectBackup.RoleARN != "" && deploymentSetLocal(base, "backup-s3-role-arn"):
+		return "backup-s3-role-arn"
+	case base.ObjectBackup.CredentialsDir != "" && deploymentSetLocal(base, "backup-s3-credentials-dir"):
+		return "backup-s3-credentials-dir"
+	}
+	return ""
+}
+
 // source is where a flag's value comes from, as the section says it.
 func (b *backupSettingsAPI) source(name string, web map[string]string) string {
 	if _, ok := web[name]; ok {
@@ -135,10 +152,23 @@ func (b *backupSettingsAPI) source(name string, web map[string]string) string {
 // not open.
 func (b *backupSettingsAPI) rows(web map[string]string, wc *webCreds, stored bool) []backupRow {
 	var rows []backupRow
+	// What the deployment sets (flags, environment) is not changed here.
+	var base *config.Config
+	if !b.managed {
+		base = baseConfigOf(b.sup)
+	}
+	fromDeployment := func(name string) bool {
+		if b.managed {
+			src := b.cfg.Sources[name]
+			return src != "" && src != "default"
+		}
+		return deploymentSetLocal(base, name)
+	}
 	for _, k := range settings.InGroup(settings.GroupBackup) {
 		rows = append(rows, backupRow{settingRow: settingRow{
 			Key: k.Name, Group: k.Group, Value: settings.Value(b.cfg, k.Name), Default: k.Default,
 			Source: b.source(k.Name, web), Kind: k.Kind, Help: b.cfg.Usage[k.Name], Options: k.Options,
+			DeploymentSet: fromDeployment(k.Name),
 		}})
 	}
 	oc := b.cfg.ObjectBackup
@@ -147,6 +177,9 @@ func (b *backupSettingsAPI) rows(web map[string]string, wc *webCreds, stored boo
 	secret := backupRow{settingRow: settingRow{Key: keySecretKey, Group: settings.GroupBackup, Kind: kindSecret,
 		Help: "scheduled backups: the secret access key. It is stored encrypted on the server and never shown again"}}
 	set := false
+	if fc := b.flagCredentials(); fc != "" {
+		id.DeploymentSet, secret.DeploymentSet = true, true
+	}
 	switch {
 	case wc != nil:
 		id.Value, id.Source, secret.Source, set = wc.AccessKeyID, "web", "web", true
@@ -275,6 +308,17 @@ func (b *backupSettingsAPI) candidate(values map[string]*string, sess auth.Sessi
 			c.changes = append(c.changes, settings.Change{Key: k.Name, Old: o, New: n})
 		}
 	}
+	// A value a flag or the environment sets is not changed here: keeping it,
+	// going back to the deployment's value or removing an older web value is.
+	base := baseConfigOf(b.sup)
+	for _, name := range sortedKeys(c.diff) {
+		if c.diff[name] == nil || !deploymentSetLocal(base, name) {
+			continue
+		}
+		if nv := settings.Value(ncfg, name); nv != settings.Value(cur, name) && nv != settings.Value(base, name) {
+			return nil, errDeploymentSet(name, howLocal)
+		}
+	}
 	if err := b.credsCandidate(c, values, sess); err != nil {
 		return nil, err
 	}
@@ -324,6 +368,12 @@ func (b *backupSettingsAPI) credsCandidate(c *backupCandidate, values map[string
 	}
 	if wc != nil && id == wc.AccessKeyID && secret == wc.Secret {
 		return nil
+	}
+	// The flags give the storage its credentials (a role, a directory of key
+	// files): an access key is not set over them here; one stored before can
+	// still be removed.
+	if name := b.flagCredentials(); name != "" {
+		return errDeploymentSet(name, howLocal+" (an access key set here would replace these credentials)")
 	}
 	c.creds = &webCreds{AccessKeyID: id, Secret: secret, Updated: b.now(), By: sess.Username}
 	c.credsOp = "set"

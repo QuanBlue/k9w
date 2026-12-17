@@ -63,6 +63,17 @@ func (m *metricsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/clusters/{id}/ai", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterAI))
 }
 
+// helmManagedFieldErr refuses a console write that would change a value the
+// deployment sets (a Helm value in a cluster; a flag or a config file outside
+// one): such a value is changed where it is set, never overridden in the console.
+func helmManagedFieldErr(what, helmKey, localSource string, inCluster bool) *auth.Error {
+	how := "change " + localSource + " and restart k9w"
+	if inCluster {
+		how = "change it with helm upgrade --set " + helmKey
+	}
+	return &auth.Error{Status: http.StatusConflict, Code: "helm_managed", Message: what + " is set by the deployment: " + how}
+}
+
 func (m *metricsAPI) refund(sess auth.Session) {
 	if m.limit != nil {
 		m.limit.refund(sess.Username)
@@ -182,6 +193,12 @@ func (m *metricsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 	if err != nil {
 		if errors.Is(err, metricsrc.ErrInvalid) {
 			m.refund(sess)
+		}
+		if errors.Is(err, metricsrc.ErrDeploymentManaged) {
+			m.refund(sess)
+			e := helmManagedFieldErr("The metrics source of this cluster", "metrics.clusters."+id, "--metrics-config", m.inCluster)
+			m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), e, "")
+			return e
 		}
 		m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), err, "")
 		return m.fail(err)
@@ -338,6 +355,17 @@ func (m *metricsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess aut
 	if in.Enabled == nil {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled: true or false"}
 	}
+	if m.deployOn && !*in.Enabled {
+		cur, err := m.viewSettings(r.Context())
+		if err != nil {
+			return m.fail(err)
+		}
+		if cur.Enabled {
+			e := helmManagedFieldErr("Right-sizing", "rightsizing.enabled", "the --rightsizing flag", m.inCluster)
+			m.record(r, sess, audit.RightSizingSwitch, "rightsizing", "", e, "")
+			return e
+		}
+	}
 	if err := m.src.SetEnabledWithDefault(r.Context(), *in.Enabled, m.deployOn); err != nil {
 		m.record(r, sess, audit.RightSizingSwitch, "rightsizing", "", err, "")
 		return m.fail(err)
@@ -413,6 +441,19 @@ func (m *metricsAPI) putClusterRightSizing(w http.ResponseWriter, r *http.Reques
 	}
 	if in.Enabled == nil {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled: true or false"}
+	}
+	// The deployment turns right-sizing on (rightsizing.enabled / --rightsizing):
+	// the console does not switch it off. The value in effect stays writable.
+	if m.deployOn && !*in.Enabled {
+		cur, err := m.clusterRightSizingView(r.Context(), id)
+		if err != nil {
+			return m.fail(err)
+		}
+		if cur.Enabled {
+			e := helmManagedFieldErr("Right-sizing", "rightsizing.enabled", "the --rightsizing flag", m.inCluster)
+			m.record(r, sess, audit.RightSizingSwitch, "clusters", auditName(id), e, "")
+			return e
+		}
 	}
 	if err := m.src.SetClusterRightSizing(r.Context(), id, *in.Enabled, m.deployOn); err != nil {
 		m.record(r, sess, audit.RightSizingSwitch, "clusters", auditName(id), err, "")

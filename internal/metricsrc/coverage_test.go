@@ -251,7 +251,7 @@ func TestMetricsrcFullCoverage(t *testing.T) {
 	}
 
 	// Store a remote *.svc override while proxy fails -> override returns nil transiently, then works when proxy recovers.
-	if _, err := s.Put(ctx, "prod", PutInput{Config: Config{URL: "http://prom.monitoring.svc:9090", AuthType: AuthNone}}, "admin"); err != nil {
+	if _, err := s.put(ctx, "prod", PutInput{Config: Config{URL: "http://prom.monitoring.svc:9090", AuthType: AuthNone}}, "admin", true); err != nil {
 		t.Fatal(err)
 	}
 	if s.Override("prod") != nil {

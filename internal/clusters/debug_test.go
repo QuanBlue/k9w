@@ -2,6 +2,7 @@ package clusters
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -324,5 +325,35 @@ func TestResetDebugAndMatchingDeploymentClearsOverride(t *testing.T) {
 	st3, err := reg.ResetDebug(ctx, DefaultID)
 	if err != nil || st3.Source != "deployment" || !st3.Enabled || st3.NodeNamespace != "ops-dbg" {
 		t.Fatalf("ResetDebug = %+v err=%v", st3, err)
+	}
+}
+
+// A console save stores only the fields that differ from the deployment: the
+// fields the deployment sets keep following it after a helm upgrade.
+func TestSetDebugStoresOnlyConsoleFields(t *testing.T) {
+	ctx := context.Background()
+	b := store.NewMemoryBackend()
+	reg, _ := newRegistry(t, b, Options{})
+	reg.SetDebugDefaults(config.Debug{
+		Clusters: map[string]config.ClusterDebugDefaults{DefaultID: {Enabled: boolPtr(true)}},
+	}, false)
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err := reg.DebugState(DefaultID)
+	if err != nil || !slices.Equal(st.HelmFields, []string{config.DebugFieldEnabled}) {
+		t.Fatalf("HelmFields = %v err=%v", st.HelmFields, err)
+	}
+	st, err = reg.SetDebug(ctx, DefaultID, DebugConfig{Enabled: true, NodeEnabled: true, NodeNamespace: "ops"}, "admin")
+	if err != nil || st.Source != "web" || !slices.Equal(st.Fields, []string{config.DebugFieldNodeEnabled, config.DebugFieldNodeNamespace}) {
+		t.Fatalf("SetDebug = %+v err=%v", st, err)
+	}
+	// helm upgrade --set debug.clusters.default.enabled=false: the console fields stay.
+	reg.SetDebugDefaults(config.Debug{
+		Clusters: map[string]config.ClusterDebugDefaults{DefaultID: {Enabled: boolPtr(false)}},
+	}, false)
+	st, _ = reg.DebugState(DefaultID)
+	if st.Enabled || !st.NodeEnabled || st.NodeNamespace != "ops" {
+		t.Fatalf("after the Helm change = %+v, want enabled from Helm and node fields from the console", st)
 	}
 }

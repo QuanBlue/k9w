@@ -151,7 +151,6 @@ All keys go to the container except the shortcuts below when a ghost command sug
 | <kbd>p</kbd> / <kbd>Shift-r</kbd> / <kbd>n</kbd> | Clusters | Open Edit cluster on Metrics source / General (per-cluster Right-sizing) / Alerts |
 | <kbd>t</kbd> / <kbd>r</kbd> / <kbd>i</kbd> | Clusters | Test connection / Refresh / Columns legend |
 | <kbd>1</kbd>-<kbd>7</kbd>, <kbd>[</kbd> <kbd>]</kbd>, <kbd>s</kbd>, <kbd>d</kbd> | Edit cluster modal | Switch tabs / Save all changed tabs / Discard all changes |
-| <kbd>o</kbd> | Edit cluster modal, Admin > Server / Security, Admin > AI | `<Override in console>`: unlock a value that comes from Helm (read-only until then) |
 | <kbd>h</kbd> | Security | Toggle Record Secret history (super-admin) |
 | <kbd>l</kbd> / <kbd>u</kbd> / <kbd>t</kbd> / <kbd>x</kbd> / <kbd>s</kbd> / <kbd>d</kbd> | Alerts tab | Link code / Unlink channel / Send test (focused channel) / Clear Telegram token / Save / Discard |
 | <kbd>e</kbd> / <kbd>i</kbd> / <kbd>n</kbd> / <kbd>r</kbd> / <kbd>c</kbd> / <kbd>t</kbd> | Backup | Export / Import & restore / Run backup now / Refresh bucket / Object storage settings / Test storage |

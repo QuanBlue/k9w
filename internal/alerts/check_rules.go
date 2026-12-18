@@ -35,7 +35,7 @@ func checkWaitingPod(p *corev1.Pod, add func(Finding, time.Time)) {
 				case "ImagePullBackOff", "ErrImagePull", "InvalidImageName":
 					imagePull = true
 					add(Finding{
-						Kind: KindImagePull, Namespace: p.Namespace, Name: p.Name,
+						Kind: KindImagePull, Namespace: p.Namespace, Name: p.Name, Node: p.Spec.NodeName,
 						Detail:   fmt.Sprintf("container %s: %s", status.Name, conditionDetail(w.Reason, w.Message)),
 						Instance: fmt.Sprintf("%s|%s|%x", p.UID, status.Name, sha256.Sum256([]byte(status.Image))),
 					}, time.Time{}) // ContainerStateWaiting has no transition time.
@@ -59,7 +59,7 @@ func checkWaitingPod(p *corev1.Pod, add func(Finding, time.Time)) {
 		}
 		break
 	}
-	add(Finding{Kind: KindPodPending, Namespace: p.Namespace, Name: p.Name, Detail: detail, Instance: string(p.UID)}, since)
+	add(Finding{Kind: KindPodPending, Namespace: p.Namespace, Name: p.Name, Node: p.Spec.NodeName, Detail: detail, Instance: string(p.UID)}, since)
 }
 
 func (c checker) collectWorkloads(ctx context.Context, on func(string) bool, add func(kind, ns, name, detail string), addTimed func(Finding, time.Time), fail func(error, ...string)) {

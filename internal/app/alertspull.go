@@ -52,19 +52,8 @@ func (a *App) startPull(ctx context.Context) {
 
 // externalAlerts is the source of the alerts from outside k9w for the alerts
 // service (alerts.Options.External): what the receiver was given and what the
-// pull read.
-//
-// TODO(ADR 0029 P3): connect it. After P3 merges, set
-//
-//	o.External = a.externalAlerts()
-//
-// in newAlerts (internal/app/alerts.go), and give the Puller the leadership of
-// the alerts service so that only the leader reads:
-//
-//	a.pull.SetLeader(svc.HoldsClaim) // a func(cluster string) bool of the alerts service
-//
-// Without SetLeader every replica reads (harmless, only more load on the
-// metrics source).
+// pull read. newAlerts sets it and gives the Puller the alerts service's
+// lease (Service.HoldsLease), so that only the leader reads.
 func (a *App) externalAlerts() am.Source {
 	var srcs []am.Source
 	if a.ingest != nil {

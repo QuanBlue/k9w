@@ -479,7 +479,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
       "crashloop", "oomkilled", "podfailed", "image-pull", "pod-pending",
       "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
       "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
-      "rollout-stuck", "service-no-endpoints", "disk-fill-forecast",
+      "rollout-stuck", "service-no-endpoints", "disk-fill-forecast", "alert-source-silent",
     ]);
     for (const [kind, title, enabled, threshold] of [
       ["image-pull", "Image pull failing", true, 5],

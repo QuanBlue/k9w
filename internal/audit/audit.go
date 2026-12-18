@@ -302,6 +302,11 @@ var (
 	// (/alertmanager/<cluster>/api/v2/silences; Resource "alerts", Name the
 	// cluster, Detail "create|update|expire id=.. by=.. matchers=..").
 	AlertSilence = Action{"alert_silence"}
+	// AlertmanagerConfig is the Alertmanager configuration of a cluster's
+	// alerts saved or reset (alerts/config) (Resource "alerts", Name the
+	// cluster, Detail the receivers with their webhook hosts and channels, or
+	// "reset"). Webhook URLs are never written whole.
+	AlertmanagerConfig = Action{"alertmanager_config"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -315,7 +320,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest, AlertmanagerToken, AlertSilence}
+		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest, AlertmanagerToken, AlertSilence, AlertmanagerConfig}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

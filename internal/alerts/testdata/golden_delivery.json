@@ -1,4 +1,185 @@
 {
+  "alert-source-silent/firing": {
+    "telegram": [
+      {
+        "text": "🔴 \u003cb\u003e[default] Alert source silent\u003c/b\u003e\n\n• \u003cb\u003eexternal alerts\u003c/b\u003e\n  \u003ci\u003enothing received for 20 minutes (last at 2026-07-01 11:40 UTC)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+        "mode": "HTML",
+        "buttons": [
+          {
+            "text": "Ask AI",
+            "callback_data": "ask:ID"
+          },
+          {
+            "text": "Open in k9w",
+            "url": "https://k9w.example.com/ns/_/admin/clusters"
+          },
+          {
+            "text": "Mute 1h",
+            "callback_data": "mute:1h:ID"
+          },
+          {
+            "text": "Mute 1d",
+            "callback_data": "mute:1d:ID"
+          },
+          {
+            "text": "Mute until resolved",
+            "callback_data": "mute:resolved:ID"
+          }
+        ]
+      }
+    ],
+    "mattermost": [
+      {
+        "text": "🔴 **\\[default\\] Alert source silent**\n\n• **external alerts**\n  *nothing received for 20 minutes (last at 2026-07-01 11:40 UTC)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/clusters) · Reply `ask` (or `ask ID`) to analyse with AI · Reply `mute 1h` to mute"
+      }
+    ],
+    "deliveries": [
+      {
+        "channelType": "telegram",
+        "channelName": "Telegram",
+        "kind": "alert-source-silent",
+        "state": "firing",
+        "count": 1,
+        "items": [
+          "external alerts: nothing received for 20 minutes (last at 2026-07-01 11:40 UTC)"
+        ],
+        "path": "ns/_/admin/clusters",
+        "result": "sent",
+        "muteKeys": [
+          "alert-source-silent||external alerts"
+        ],
+        "hasTelegramMessage": true
+      },
+      {
+        "channelType": "mattermost",
+        "channelName": "Mattermost-compatible",
+        "kind": "alert-source-silent",
+        "state": "firing",
+        "count": 1,
+        "items": [
+          "external alerts: nothing received for 20 minutes (last at 2026-07-01 11:40 UTC)"
+        ],
+        "path": "ns/_/admin/clusters",
+        "result": "sent",
+        "muteKeys": [
+          "alert-source-silent||external alerts"
+        ]
+      }
+    ]
+  },
+  "alert-source-silent/repeat": {
+    "telegram": [
+      {
+        "text": "🟠 \u003cb\u003e[default] Still open: Alert source silent\u003c/b\u003e\n\n• \u003cb\u003eexternal alerts\u003c/b\u003e\n  \u003ci\u003enothing received for 20 minutes (last at 2026-07-01 11:40 UTC)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+        "mode": "HTML",
+        "buttons": [
+          {
+            "text": "Ask AI",
+            "callback_data": "ask:ID"
+          },
+          {
+            "text": "Open in k9w",
+            "url": "https://k9w.example.com/ns/_/admin/clusters"
+          },
+          {
+            "text": "Mute 1h",
+            "callback_data": "mute:1h:ID"
+          },
+          {
+            "text": "Mute 1d",
+            "callback_data": "mute:1d:ID"
+          },
+          {
+            "text": "Mute until resolved",
+            "callback_data": "mute:resolved:ID"
+          }
+        ]
+      }
+    ],
+    "mattermost": [
+      {
+        "text": "🟠 **\\[default\\] Still open: Alert source silent**\n\n• **external alerts**\n  *nothing received for 20 minutes (last at 2026-07-01 11:40 UTC)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/clusters) · Reply `ask` (or `ask ID`) to analyse with AI · Reply `mute 1h` to mute"
+      }
+    ],
+    "deliveries": [
+      {
+        "channelType": "telegram",
+        "channelName": "Telegram",
+        "kind": "alert-source-silent",
+        "state": "repeat",
+        "count": 1,
+        "items": [
+          "external alerts: nothing received for 20 minutes (last at 2026-07-01 11:40 UTC)"
+        ],
+        "path": "ns/_/admin/clusters",
+        "result": "sent",
+        "muteKeys": [
+          "alert-source-silent||external alerts"
+        ],
+        "hasTelegramMessage": true
+      },
+      {
+        "channelType": "mattermost",
+        "channelName": "Mattermost-compatible",
+        "kind": "alert-source-silent",
+        "state": "repeat",
+        "count": 1,
+        "items": [
+          "external alerts: nothing received for 20 minutes (last at 2026-07-01 11:40 UTC)"
+        ],
+        "path": "ns/_/admin/clusters",
+        "result": "sent",
+        "muteKeys": [
+          "alert-source-silent||external alerts"
+        ]
+      }
+    ]
+  },
+  "alert-source-silent/resolved": {
+    "telegram": [
+      {
+        "text": "✅ \u003cb\u003e[default] Resolved: Alert source silent\u003c/b\u003e\n\n• \u003cb\u003eexternal alerts\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+        "mode": "HTML",
+        "buttons": [
+          {
+            "text": "Open in k9w",
+            "url": "https://k9w.example.com/ns/_/admin/clusters"
+          }
+        ]
+      }
+    ],
+    "mattermost": [
+      {
+        "text": "✅ **\\[default\\] Resolved: Alert source silent**\n\n• **external alerts**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/clusters)"
+      }
+    ],
+    "deliveries": [
+      {
+        "channelType": "telegram",
+        "channelName": "Telegram",
+        "kind": "alert-source-silent",
+        "state": "resolved",
+        "count": 1,
+        "items": [
+          "external alerts"
+        ],
+        "path": "ns/_/admin/clusters",
+        "result": "sent"
+      },
+      {
+        "channelType": "mattermost",
+        "channelName": "Mattermost-compatible",
+        "kind": "alert-source-silent",
+        "state": "resolved",
+        "count": 1,
+        "items": [
+          "external alerts"
+        ],
+        "path": "ns/_/admin/clusters",
+        "result": "sent"
+      }
+    ]
+  },
   "backup-failed/firing": {
     "telegram": [
       {

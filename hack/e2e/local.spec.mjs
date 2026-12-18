@@ -3035,7 +3035,9 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
       [/^Delivery log/, "DELIVERY LOG (0)"],
     ]) {
       await pick(name);
-      await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([heading].flat());
+      // A heading may end with its ⓘ tip, whose text is in the element too.
+      const startsWith = (h) => new RegExp("^" + h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(ⓘ|$)");
+      await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([heading].flat().map(startsWith));
     }
     await pick(/^Channels/);
     await expect(ce.locator(".al-chan")).toHaveCount(0);
@@ -3249,7 +3251,7 @@ test("alerts: the routing editor switches between Form and YAML, and :alerts sho
     expect(on.status).toBe(200);
     await command(page, "admin clusters");
     await loaded(page, 1);
-    await row(page, "default").click();
+    await row(page, "default (primary)").click();
     await page.keyboard.press("n");
     const ce = page.locator(".dialog-cluster-edit");
     await expect(ce).toBeVisible();

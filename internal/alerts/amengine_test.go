@@ -300,7 +300,8 @@ func TestExternalSourceAlertsAreDeliveredEscaped(t *testing.T) {
 	a := *src.alerts[primaryID][0]
 	a.EndsAt = e.clock.now()
 	src.alerts[primaryID] = []*alert.Alert{alert.New(a.Alert, e.clock.now(), false)}
-	e.clock.add(time.Minute)
+	// It goes out with the group's next flush, group_interval after the first.
+	e.clock.add(groupInterval)
 	e.s.flush(ctx, primaryID, st, groupID)
 	if sent := e.tg.messages(); len(sent) != 2 || !strings.HasPrefix(sent[1].Text, "✅") {
 		t.Fatalf("external resolution: %+v", sent)

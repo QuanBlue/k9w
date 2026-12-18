@@ -122,7 +122,7 @@ export const getAmHistory = (cluster: string, o: { limit?: number; before?: stri
   return request<HistoryPage>(`${adminBase(cluster)}/history${q ? `?${q}` : ""}`, { background: o.background });
 };
 
-/** True when the server of this k9w has no such admin route (an older build or P3 not deployed). */
+/** True when the server of this k9w has no such admin route (an older build). */
 export function routeMissing(e: unknown): boolean {
   return e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501) && e.code !== "unknown_cluster";
 }

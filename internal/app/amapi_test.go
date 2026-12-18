@@ -708,13 +708,20 @@ func TestAMAPIRateLimit(t *testing.T) {
 	}
 }
 
-func TestAMAPINoQuerier(t *testing.T) {
+// Without a fake, API v2 reads the alerts service itself.
+func TestAMAPIRealEngine(t *testing.T) {
 	e := newEnvDeps(t, "", nil, "--alerts-listen=:19094")
 	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
-	if r := root.do("GET", amBase+"alerts", ""); r.status != 503 {
-		t.Errorf("without an engine behind it: %d %s", r.status, r.body)
+	for _, p := range []string{"alerts", "alerts/groups", "silences", "receivers"} {
+		r := root.do("GET", amBase+p, "")
+		if r.status != 200 || !strings.HasPrefix(strings.TrimSpace(string(r.body)), "[") {
+			t.Errorf("%s from the alerts service: %d %s", p, r.status, r.body)
+		}
+	}
+	if r := root.do("GET", amBase+"status", ""); r.status != 200 || !strings.Contains(string(r.body), `"config"`) {
+		t.Errorf("status from the alerts service: %d %s", r.status, r.body)
 	}
 }
 

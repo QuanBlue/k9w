@@ -222,10 +222,14 @@ type Options struct {
 	// External supplies the alerts from outside k9w (Prometheus, vmalert);
 	// nil: none.
 	External am.Source
-	AIOn     func() bool
-	Audit    audit.Auditor
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// AMBackend holds the engine state (silences, notification log,
+	// Alertmanager configuration, history): the store of the alerts receiver.
+	// Nil keeps it in Backend.
+	AMBackend store.Backend
+	AIOn      func() bool
+	Audit     audit.Auditor
+	Logger    *slog.Logger
+	Now       func() time.Time
 	// Replica names this process in the claim.
 	Replica string
 	// Paused stops the leader's work (a restore is running); nil never does.
@@ -234,7 +238,7 @@ type Options struct {
 	// Timings (0: the defaults).
 	Tick             time.Duration // how often switches and due alerts are checked
 	CheckEvery       time.Duration // how often each enabled cluster is checked
-	Window           time.Duration // alerts of a kind within it share a message
+	Window           time.Duration // group_wait of the generated configuration (default 30s)
 	ResolveAfter     time.Duration // a condition gone this long is resolved
 	LeaseTTL         time.Duration
 	ShownFor         time.Duration // how long a Secret stays in a private chat
@@ -325,6 +329,9 @@ type Service struct {
 	seenSeq   int64
 	seenBy    string
 	seenSince time.Time
+	// leading is true while this replica holds the claim and runs the
+	// leader's work.
+	leading atomic.Bool
 
 	// amMu guards amc, the engine state of the clusters this replica leads.
 	amMu sync.Mutex
@@ -346,7 +353,7 @@ func New(o Options) (*Service, error) {
 	def(&o.PollTimeout, 30*time.Second)
 	def(&o.Tick, 10*time.Second)
 	def(&o.CheckEvery, time.Minute)
-	def(&o.Window, 2*time.Minute)
+	def(&o.Window, 30*time.Second)
 	def(&o.ResolveAfter, 3*time.Minute)
 	def(&o.LeaseTTL, 45*time.Second)
 	def(&o.SendTimeout, 15*time.Second)
@@ -650,6 +657,15 @@ func (s *Service) claim(ctx context.Context) (bool, error) {
 
 func (s *Service) paused() bool { return s.o.Paused != nil && s.o.Paused() }
 
+// HoldsLease reports whether this replica holds the alerts lease and so runs
+// the engine of cluster: one replica leads every cluster, so cluster only
+// names the caller's interest. A replica that leads nothing (alerts off
+// everywhere, or another replica holds the claim) answers false.
+func (s *Service) HoldsLease(cluster string) bool {
+	_ = cluster
+	return s != nil && s.leading.Load()
+}
+
 // elect renews the claim and runs the leader's work while it holds it.
 func (s *Service) elect(ctx context.Context) {
 	var stop context.CancelFunc
@@ -657,6 +673,7 @@ func (s *Service) elect(ctx context.Context) {
 	var renewed time.Time
 	end := func() {
 		if stop != nil {
+			s.leading.Store(false)
 			stop()
 			done.Wait()
 			stop = nil
@@ -665,6 +682,7 @@ func (s *Service) elect(ctx context.Context) {
 	start := func() {
 		lctx, cancel := context.WithCancel(ctx)
 		stop = cancel
+		s.leading.Store(true)
 		done.Add(1)
 		go func() { defer done.Done(); s.runLeader(lctx) }()
 		s.log.Info("alerts: this replica polls Telegram and sends the alerts")
@@ -1371,7 +1389,8 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	}
 	v.Open = countOpen(rt)
 	now := s.now()
-	muted := activeMutes(data[clusterKey(info.ID, keySilences)], rt, now)
+	silRaw, _ := s.readAM(context.Background(), clusterKey(info.ID, keySilences))
+	muted := activeMutes(silRaw, rt, now)
 	v.Muted = sortedMutes(muted)
 	v.OpenObjects = openMuteTargets(rt, muted)
 	v.Models = []string{}

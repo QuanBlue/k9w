@@ -189,7 +189,9 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	if len(e.tg.messages()) != before {
 		t.Fatal("resolved at once: a looping pod is briefly well")
 	}
-	e.clock.add(4 * time.Minute)
+	// The resolution goes out with the group's next flush, group_interval
+	// after the repeat.
+	e.clock.add(groupInterval)
 	run()
 	if m := last(t, e); !strings.Contains(m.Text, "✅ <b>[default] Resolved: Crash loop</b> · <code>2</code>") || !strings.Contains(m.Text, "<b>a/one</b></a>") || len(m.Buttons) != 1 {
 		t.Fatalf("resolved: %+v", m)
@@ -270,7 +272,8 @@ func TestEventsAndHourlyLimit(t *testing.T) {
 		t.Fatalf("event: %+v", m)
 	}
 	collect("ip probing")
-	e.clock.add(3 * time.Minute)
+	// A new alert in a group that flushed waits for group_interval.
+	e.clock.add(groupInterval)
 	for range 3 {
 		e.s.flush(t.Context(), primaryID, st, groupID)
 	}
@@ -378,8 +381,8 @@ func TestInClusterInstallSourceFooterAcrossTelegramAndMattermost(t *testing.T) {
 func TestRemoteClusterFooterLinksToInstallation(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.PublicURL = "https://monitoring.example.com/k9w/" })
 	rt := &runtime{Open: map[string]*Open{
-		"one": {Kind: KindCrashLoop, Namespace: "app", Name: "one"},
-		"two": {Kind: KindCrashLoop, Namespace: "app", Name: "two"},
+		"one": {Kind: KindCrashLoop, Namespace: "app", Name: "one", FirstSeen: e.clock.now().Add(-time.Hour)},
+		"two": {Kind: KindCrashLoop, Namespace: "app", Name: "two", FirstSeen: e.clock.now().Add(-time.Hour)},
 	}}
 	msgs := e.s.due("prod", rt, DefaultSettings())
 	if len(msgs) != 1 {

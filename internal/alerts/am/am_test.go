@@ -1,10 +1,8 @@
 package am
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -42,16 +40,9 @@ func firing(name, pod string, now time.Time) *alert.Alert {
 }
 
 func TestEngineGroupsByAlertnameAndFiltersSilences(t *testing.T) {
-	e, err := NewEngine(DefaultConfig(timing), slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer e.Close()
-	ctx := context.Background()
+	e := NewEngine(DefaultConfig(timing))
 	a, b, c := firing("A", "one", t0), firing("A", "two", t0), firing("B", "one", t0)
-	if err := e.Sync(ctx, []*alert.Alert{a, b, c}, t0); err != nil {
-		t.Fatal(err)
-	}
+	e.Sync([]*alert.Alert{a, b, c}, nil)
 	gs := e.Groups()
 	if len(gs) != 2 || len(gs[0].Alerts) != 2 || gs[0].Labels[LabelAlertname] != "A" || gs[0].Opts.GroupWait != timing.GroupWait {
 		t.Fatalf("groups: %+v", gs)
@@ -63,18 +54,16 @@ func TestEngineGroupsByAlertnameAndFiltersSilences(t *testing.T) {
 	if _, err := sil.Add(&pb.Silence{MatcherSets: []*pb.MatcherSet{{Matchers: []*pb.Matcher{Equal("pod", "one")}}}, EndsAt: timestamppb.New(t0.Add(time.Hour)), CreatedBy: "alice"}, t0); err != nil {
 		t.Fatal(err)
 	}
-	left, err := e.Filter(ctx, gs[0], t0, sil.Muter(t0))
-	if err != nil || len(left) != 1 || left[0].Labels["pod"] != "two" {
-		t.Fatalf("filter: %+v, %v", left, err)
+	left, muted := e.Filter(gs[0], e.Inhibition(t0), sil.At(t0))
+	if len(left) != 1 || left[0].Labels["pod"] != "two" || len(muted) != 1 {
+		t.Fatalf("filter: %+v, %v", left, muted)
 	}
 	// After the silence ends, nothing is filtered.
-	if left, _ := e.Filter(ctx, gs[0], t0.Add(2*time.Hour), sil.Muter(t0.Add(2*time.Hour))); len(left) != 2 {
+	if left, _ := e.Filter(gs[0], e.Inhibition(t0.Add(2*time.Hour)), sil.At(t0.Add(2*time.Hour))); len(left) != 2 {
 		t.Fatalf("filter after the silence: %+v", left)
 	}
 	// An alert no longer given is gone from the groups.
-	if err := e.Sync(ctx, []*alert.Alert{c}, t0.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	e.Sync([]*alert.Alert{c}, nil)
 	if gs := e.Groups(); len(gs) != 1 || gs[0].Labels[LabelAlertname] != "B" {
 		t.Fatalf("groups after sync: %+v", gs)
 	}

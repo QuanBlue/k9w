@@ -9,7 +9,7 @@ export const KINDS = [
   "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
   "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
   "rollout-stuck", "service-no-endpoints", "disk-fill-forecast",
-  "cluster-unreachable", "backup-failed",
+  "cluster-unreachable", "backup-failed", "alert-source-silent",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -70,6 +70,14 @@ export const KIND_INFO: Record<Kind, KindInfo> = {
     defaultThreshold: 26,
     scoped: false,
     primaryOnly: true,
+  },
+  "alert-source-silent": {
+    title: "Alert source silent",
+    help: "Prometheus or vmalert sent this cluster alerts in the last day, then nothing for this long. Their alert rules usually include an always-firing Watchdog alert that keeps this quiet.",
+    unit: "minutes",
+    defaultEnabled: false,
+    defaultThreshold: 15,
+    scoped: false,
   },
 };
 

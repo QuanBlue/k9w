@@ -188,9 +188,10 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `alerts.mattermostCompatible.requestsPerMinute` / `burst` / `postsPerMinute` | `60` / `10` / `20` | Per-bot-token REST request rate (`1`–`600`), burst (`1`–`100`), and new-post rate (`1`–`300`) limits for Mattermost-compatible servers/gateways |
 | `alerts.mattermostCompatible.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
-| `alerts.receiver.enabled` / `port` / `from` | `false` / `9094` / `[]` | Receive alerts from Prometheus and vmalert as Alertmanager does ([below](#alerts-from-prometheus-and-vmalert)): k9w listens on its own port (`--alerts-listen`, `port` is 1024 to 65535 and not 8080), and the chart adds the container and Service port and a NetworkPolicy rule from `from` (empty: the namespaces labelled `k9w.io/alerts-sender=true`). The ingest tokens are made per cluster with the admin API (the console gets a page for it in a later phase) |
+| `alerts.receiver.enabled` / `port` / `from` | `false` / `9094` / `[]` | Receive alerts from Prometheus and vmalert as Alertmanager does ([below](#alerts-from-prometheus-and-vmalert)): k9w listens on its own port (`--alerts-listen`, `port` is 1024 to 65535 and not 8080), and the chart adds the container and Service port and a NetworkPolicy rule from `from` (empty: the namespaces labelled `k9w.io/alerts-sender=true`). The ingest tokens are made per cluster in Admin > Clusters > Edit > Alerts > Sources, or with the admin API |
 | `ingress.alertsReceiver.enabled` | `false` | Serves the two alert-ingest routes (`POST /alertmanager/<cluster>/api/v2/alerts` and `.../webhook`) on the web port too (`--alerts-ingest-on-main`, env `K9W_ALERTS_INGEST_ON_MAIN`), so that the normal Ingress (or Gateway route) carries them together with the [API v2](#alertmanager-api-v2-amtool-grafana-karma), for a Prometheus outside the cluster. Needs `alerts.receiver.enabled`. The tokens, limits and answers are those of the receiver port; the paths follow `ingress.path`. There is no second Ingress |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
+| `alerts.clusters` | `{}` | Alert routing per cluster id: `config` (top-level sections of the Alertmanager YAML, at most 64 KiB) and `bindings` (`{<receiver>: {channels, template}}`); what is set is locked in the console ([Alert routing](#alert-routing)) |
 | `pulses.history` | `true` | Pulses history: k9w's own account may `list` pods, events, persistentvolumes, deployments, replicasets, statefulsets, daemonsets and jobs cluster-wide, to keep 24 h of Pulses counts; a person sees only what they may list. `false`: the view samples only while it is open |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
 | `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used with `alerts.enabled` or any `alerts.telegram` cluster/token source. `networkPolicy.strict` needs `to` |
@@ -266,6 +267,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.ai.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the model provider, used only with `ai.enabled`. The ports of the providers in `ai.config` are open anyway, except with `strict`. Empty `to`: any address on the ports |
 | `networkPolicy.metrics.enabled` / `to` / `ports` | `false` / `[]` / `[9090, 8428]` | Egress to per-cluster metrics sources (`metrics.clusters` or Admin > Clusters). Ports of directly reached `metrics.clusters` URLs open automatically except with `strict`; remote `*.svc` URLs proxy through the target cluster's API server unless `direct: true` |
 | `networkPolicy.audit.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the audit webhook, used only with `audit.webhook.url`. Empty `to`: any address on `ports` |
+| `networkPolicy.alertWebhooks.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the `webhook_configs` URLs of the alert routing. Empty `to`: any address on `ports` (`strict` refuses it) |
 | `networkPolicy.kubelet.cidrs` | `[]` | Node address ranges the pod may reach on `volumeStats.port` when `volumeStats.enabled` is true; empty allows any address on that port (`strict` refuses it) |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
 | `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or the `to` (or `kubelet.cidrs`) of an egress rule in use (`ai`, `metrics`, `prometheus`, `audit`, `telegram`, `mattermostCompatible`, `kubelet`, `objectStorage` and its `stsTo`) is empty, instead of only warning in the install notes |
@@ -919,7 +921,65 @@ every 5 seconds and only when something changed, so a restart or another replica
 listener have no base path: a sub path for k9w (`ingress.path`) does not apply to it, but does to the same routes on the web port
 (`ingress.alertsReceiver`). The Secret is
 shared by all clusters (1 MiB, compressed values, at most 512 KiB per cluster before the write is refused with a message in
-the receiver status), so keep the number of external alerts reasonable.
+the receiver status), so keep the number of external alerts reasonable. The silences, the notification log, the alert
+routing of each cluster and its history are kept in the same Secret (on the first start of this release they move there
+from `k9w-alerts`); a backup holds only the routing and the silences of each cluster.
+
+### Alert routing
+
+k9w's own alerts and the received ones go through the same Alertmanager engine, per cluster: routing, grouping, silences,
+inhibition and time intervals, with Alertmanager's timing. Without a configuration of its own, a cluster uses the one k9w
+generates from its alert settings: one receiver `default` that sends to every enabled channel, `group_by: [alertname]`,
+`group_wait: 30s`, `group_interval: 5m`, `repeat_interval` the repeat hours of the settings, and these inhibit rules:
+
+- `K9wClusterUnreachable` mutes the other alerts of the cluster k9w cannot reach;
+- `K9wNodeNotReady` mutes the alerts of the pods on that node (`equal: [node]`);
+- a `critical` alert mutes the `warning` alert of the same `alertname` and `namespace`;
+- a kube-prometheus alert mutes k9w's alert on the same object (`KubePodCrashLooping` → `K9wCrashLoop`, `KubeJobFailed` →
+  `K9wJobFailed` on `job_name`, `KubeDeploymentReplicasMismatch` → `K9wWorkloadUnavailable`, `KubeHpaMaxedOut`,
+  `KubePersistentVolumeFillingUp`, `KubeNodeNotReady`, `KubePodNotReady`, `KubeContainerWaiting`).
+
+A cluster admin or super-admin can replace it in the [API](api.md#appendix-o-alerts) with an `alertmanager.yml` that has
+`route`, `receivers`, `inhibit_rules`, `time_intervals` and `global.resolve_timeout` only (64 KiB at most). A receiver
+sends to its `webhook_configs` and to the k9w channels bound to it, optionally with its own title and text (Alertmanager
+template data and functions; cut at 4096 characters for Telegram and 16 000 for Mattermost-compatible, 2 seconds at most;
+when it fails, the default message is sent and the error is in the status). A template loops only over the data (`range
+.Alerts`, at most two levels) and cannot define or call other templates. The generated configuration has the inhibit
+rules above; one of your own has only those it lists (the view offers them).
+
+With Helm, `alerts.clusters.<id>.config` sets top-level sections of a cluster's YAML (any of `route`, `receivers`,
+`inhibit_rules`, `time_intervals`, `global`) and `alerts.clusters.<id>.bindings` the k9w channels and templates of its
+receivers (`{<receiver>: {channels: [<channelId>], template: {title, text}}}`). What Helm sets is locked in the console;
+the other sections come from the console (or the generated configuration) and stay editable:
+
+```yaml
+alerts:
+  clusters:
+    default:
+      config: |
+        route:
+          receiver: ops
+          group_by: [alertname, namespace]
+          routes:
+            - matchers: [severity="critical"]
+              receiver: oncall
+              repeat_interval: 1h
+        receivers:
+          - name: ops
+          - name: oncall
+            webhook_configs:
+              - url: https://oncall.example.com/k9w
+networkPolicy:
+  alertWebhooks:
+    enabled: true
+    to: [{ipBlock: {cidr: 203.0.113.10/32}}]
+    ports: [443]
+```
+
+Webhook URLs follow the outbound address rules of k9w when saved and when called; with a NetworkPolicy, open them with
+`networkPolicy.alertWebhooks` (with `networkPolicy.strict`, `to` is required). The rule **Alert source silent** (off by
+default) fires when a cluster received external alerts in the last day and then nothing for 15 minutes; keep an
+always-firing alert (the `Watchdog` of kube-prometheus) to use it.
 
 ### Pull: clusters whose Prometheus cannot reach k9w
 

@@ -632,3 +632,6 @@ func (r *ring) sum(now time.Time) int {
 	}
 	return t
 }
+
+// Backend is the store of the receiver's state.
+func (s *Service) Backend() store.Backend { return s.b }

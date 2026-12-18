@@ -873,9 +873,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			if d.AlertsQuerier != nil {
 				return d.AlertsQuerier
 			}
-			// The alerts service answers API v2 once it implements the Querier.
-			q, _ := any(a.alerts).(am.Querier)
-			return q
+			// The alerts service answers API v2 (nil when alerts are off).
+			if a.alerts == nil {
+				return nil
+			}
+			return a.alerts
 		}
 		opts.Alertmanager = (&amAPI{
 			svc: a.ingest, reg: reg, prot: protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome),

@@ -20,11 +20,15 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// The engine state of a cluster lives next to its runtime in the alerts
-// store: the silences and the notification log, in upstream's snapshot
-// format. Silences are written by any replica (the mute buttons, the web);
-// the notification log only by the leader. Both are read again when the
-// stored bytes change, so the next leader starts from them.
+// The engine state of a cluster is the silences and the notification log
+// (upstream's snapshot format), the Alertmanager configuration and the
+// history. It lives in the store of the alerts receiver (Secret
+// k9w-alertmanager, alertmanager.json) when there is one, so that it does not
+// share the 1 MiB of the alerts Secret with the bots; schema 4 kept silences
+// and the notification log in the alerts store, and moveAMState moves them
+// once. Silences and the configuration are written by any replica, the
+// notification log and the history only by the leader. They are read again
+// when the stored bytes change, so the next leader starts from them.
 
 // Annotations of the silences k9w makes for a mute.
 const (
@@ -38,7 +42,8 @@ const (
 
 // mutateRaw changes one key of the store holding raw bytes with a
 // compare-and-swap. fn returns errKeep to write nothing, nil bytes to delete.
-func mutateRaw(ctx context.Context, b store.Backend, key string, fn func(old []byte) ([]byte, error)) error {
+// schema stamps the alerts schema (the alerts store only).
+func mutateRaw(ctx context.Context, b store.Backend, key string, schema bool, fn func(old []byte) ([]byte, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
 	for attempt := range store.CASAttempts {
@@ -68,7 +73,9 @@ func mutateRaw(ctx context.Context, b store.Backend, key string, fn func(old []b
 		} else {
 			data[key] = next
 		}
-		data[keySchema] = []byte(strconv.Itoa(Schema))
+		if schema {
+			data[keySchema] = []byte(strconv.Itoa(Schema))
+		}
 		err = b.Save(ctx, snap, data)
 		if errors.Is(err, store.ErrConflict) {
 			continue
@@ -88,12 +95,88 @@ func readRaw(ctx context.Context, b store.Backend, key string) ([]byte, error) {
 	return snap.Data[key], nil
 }
 
+// amStore is where the engine state lives.
+func (s *Service) amStore() store.Backend {
+	if s.o.AMBackend != nil {
+		return s.o.AMBackend
+	}
+	return s.o.Backend
+}
+
+// mutateAM changes one key of the engine state.
+func (s *Service) mutateAM(ctx context.Context, key string, fn func(old []byte) ([]byte, error)) error {
+	return mutateRaw(ctx, s.amStore(), key, s.o.AMBackend == nil, fn)
+}
+
+// readAM reads one key of the engine state.
+func (s *Service) readAM(ctx context.Context, key string) ([]byte, error) {
+	return readRaw(ctx, s.amStore(), key)
+}
+
+// movedAMKeys are the engine keys schema 4 kept in the alerts store.
+var movedAMKeys = []string{keySilences, keyNflog}
+
+// moveAMState moves the silences and the notification log of every cluster
+// from the alerts store into the engine store, once: a key the engine store
+// already has is not overwritten, and the old one is removed either way.
+func (s *Service) moveAMState(ctx context.Context) error {
+	if s.o.AMBackend == nil {
+		return nil
+	}
+	snap, err := s.o.Backend.Load(ctx)
+	if err != nil {
+		return err
+	}
+	var keys []string
+	for k := range snap.Data {
+		for _, suffix := range movedAMKeys {
+			if strings.HasPrefix(k, clusterPrefix) && strings.HasSuffix(k, "."+suffix) {
+				keys = append(keys, k)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	for _, k := range keys {
+		val := snap.Data[k]
+		if err := mutateRaw(ctx, s.o.AMBackend, k, false, func(old []byte) ([]byte, error) {
+			if len(old) > 0 || len(val) == 0 {
+				return nil, errKeep
+			}
+			return val, nil
+		}); err != nil {
+			return err
+		}
+	}
+	for _, k := range keys {
+		if err := mutateRaw(ctx, s.o.Backend, k, true, func([]byte) ([]byte, error) { return nil, nil }); err != nil {
+			return err
+		}
+	}
+	s.log.Info("alerts: moved the silences and the notification log to the alerts receiver's store", "keys", len(keys))
+	return nil
+}
+
 // amCluster is the engine state of one cluster on this replica.
 type amCluster struct {
 	mu     sync.Mutex
 	eng    *am.Engine
+	hash   string
+	conf   amConf
 	logRaw []byte
 	log    *am.Log
+	// next is when each aggregation group flushes next: group_wait after it
+	// is made, then every group_interval. A group that is no longer routed
+	// is forgotten, as upstream's dispatcher drops an empty group.
+	next map[string]time.Time
+	// flushed holds the groups that flushed at least once (upstream's
+	// hasFlushed).
+	flushed map[string]bool
+	// last is the last state of each alert in the history.
+	last map[model.Fingerprint]string
+	// histLoaded: last was read from the stored history.
+	histLoaded bool
 }
 
 func (s *Service) amFor(cluster string) *amCluster {
@@ -104,7 +187,7 @@ func (s *Service) amFor(cluster string) *amCluster {
 	}
 	c := s.amc[cluster]
 	if c == nil {
-		c = &amCluster{}
+		c = &amCluster{next: map[string]time.Time{}, flushed: map[string]bool{}, last: map[model.Fingerprint]string{}}
 		s.amc[cluster] = c
 	}
 	return c
@@ -138,47 +221,38 @@ func (s *Service) dropAllAM() {
 	}
 }
 
-// amTiming is the generated route's timing. The first message of a group
-// waits Window, as before the engine.
-func (s *Service) amTiming(st Settings) am.Timing {
-	return am.Timing{GroupWait: s.o.Window, GroupInterval: 5 * time.Minute, RepeatInterval: time.Duration(st.RepeatHours) * time.Hour}
-}
-
 // logRetention keeps an entry of the notification log one repeat interval
 // and an hour after its last change: an alert still open is sent again
 // within that time, which renews it.
-func logRetention(st Settings) time.Duration {
-	return time.Duration(st.RepeatHours)*time.Hour + time.Hour
+func logRetention(conf amConf) time.Duration {
+	return am.MaxRepeat(conf.cfg) + time.Hour
 }
 
-// engine returns c's engine, started with the configuration of st.
-func (c *amCluster) engine(s *Service, st Settings) (*am.Engine, error) {
-	cfg := am.DefaultConfig(s.amTiming(st))
-	if c.eng == nil {
-		e, err := am.NewEngine(cfg, s.log)
-		if err != nil {
-			return nil, err
-		}
-		c.eng = e
-	} else {
-		c.eng.SetConfig(cfg)
+// engine returns c's engine with the configuration conf.
+func (c *amCluster) engine(conf amConf) *am.Engine {
+	switch {
+	case c.eng == nil:
+		c.eng = am.NewEngine(conf.cfg)
+	case c.hash != conf.hash:
+		c.eng.SetConfig(conf.cfg)
 	}
-	return c.eng, nil
+	c.hash, c.conf = conf.hash, conf
+	return c.eng
 }
 
 // loadLog returns the stored notification log of cluster.
-func (c *amCluster) loadLog(ctx context.Context, s *Service, cluster string, st Settings) (*am.Log, error) {
-	raw, err := readRaw(ctx, s.o.Backend, clusterKey(cluster, keyNflog))
+func (c *amCluster) loadLog(ctx context.Context, s *Service, cluster string, conf amConf) (*am.Log, error) {
+	raw, err := s.readAM(ctx, clusterKey(cluster, keyNflog))
 	if err != nil {
 		return nil, err
 	}
 	if c.log != nil && !c.log.Dirty() && bytes.Equal(raw, c.logRaw) {
 		return c.log, nil
 	}
-	l, err := am.LoadLog(raw, logRetention(st))
+	l, err := am.LoadLog(raw, logRetention(conf))
 	if err != nil {
 		s.log.Warn("alerts: the notification log cannot be read; it starts empty", "cluster", cluster, "err", err)
-		l, _ = am.LoadLog(nil, logRetention(st))
+		l, _ = am.LoadLog(nil, logRetention(conf))
 	}
 	c.log, c.logRaw = l, raw
 	return l, nil
@@ -193,7 +267,7 @@ func (c *amCluster) saveLog(ctx context.Context, s *Service, cluster string) err
 	if err != nil {
 		return err
 	}
-	if err := mutateRaw(ctx, s.o.Backend, clusterKey(cluster, keyNflog), func([]byte) ([]byte, error) {
+	if err := s.mutateAM(ctx, clusterKey(cluster, keyNflog), func([]byte) ([]byte, error) {
 		if len(raw) == 0 {
 			return nil, nil
 		}
@@ -208,7 +282,7 @@ func (c *amCluster) saveLog(ctx context.Context, s *Service, cluster string) err
 
 // loadSilences reads the silences of cluster.
 func (s *Service) loadSilences(ctx context.Context, cluster string) (*am.Silences, error) {
-	raw, err := readRaw(ctx, s.o.Backend, clusterKey(cluster, keySilences))
+	raw, err := s.readAM(ctx, clusterKey(cluster, keySilences))
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +291,7 @@ func (s *Service) loadSilences(ctx context.Context, cluster string) (*am.Silence
 
 // changeSilences applies fn to the stored silences of cluster.
 func (s *Service) changeSilences(ctx context.Context, cluster string, fn func(x *am.Silences) error) error {
-	return mutateRaw(ctx, s.o.Backend, clusterKey(cluster, keySilences), func(old []byte) ([]byte, error) {
+	return s.mutateAM(ctx, clusterKey(cluster, keySilences), func(old []byte) ([]byte, error) {
 		x, err := am.LoadSilences(old)
 		if err != nil {
 			return nil, err
@@ -268,7 +342,7 @@ func (m *muteSet) of(o *Open) (muted, untilResolved bool) {
 	if m == nil {
 		return false, false
 	}
-	for _, sil := range m.matching(labelsOf(o.Kind, o.Namespace, o.Name, o.Resource, m.st)) {
+	for _, sil := range m.matching(labelsOfOpen(o, m.st)) {
 		muted = true
 		if sil.Annotations[silenceUntilAnno] == "resolved" {
 			untilResolved = true
@@ -278,6 +352,14 @@ func (m *muteSet) of(o *Open) (muted, untilResolved bool) {
 }
 
 func (m *muteSet) alert(a *alert.Alert) bool { return len(m.matching(a.Labels)) > 0 }
+
+// silencer is the silences stage's view of m.
+func (m *muteSet) silencer() am.Silencer {
+	if m == nil {
+		return nil
+	}
+	return m.sil.At(m.now)
+}
 
 // muteSilence is the silence of a mute of the object of key.
 func muteSilence(key, by string, start, end time.Time, untilResolved bool) *silencepb.Silence {
@@ -414,7 +496,7 @@ func (s *Service) dropChannelLog(ctx context.Context, cluster string, drop func(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.log = nil
-	err := mutateRaw(ctx, s.o.Backend, clusterKey(cluster, keyNflog), func(old []byte) ([]byte, error) {
+	err := s.mutateAM(ctx, clusterKey(cluster, keyNflog), func(old []byte) ([]byte, error) {
 		if len(old) == 0 {
 			return nil, errKeep
 		}

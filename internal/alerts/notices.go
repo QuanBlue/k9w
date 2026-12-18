@@ -95,6 +95,7 @@ type noticeJob struct {
 	pairing     *Pairing // set for unpair (already removed) and notices-off (just updated)
 	bypassMute  bool
 	bypassLimit bool
+	drain       chan struct{}
 }
 
 type noticeRunner struct {
@@ -398,6 +399,24 @@ func (s *Service) SendTestNotice(ctx context.Context, username, userID string) (
 	return p, nil
 }
 
+// DrainNotices waits until all account security notices queued before this
+// call have been processed by the background worker, or ctx is cancelled.
+func (s *Service) DrainNotices(ctx context.Context) {
+	if s == nil || s.notices == nil {
+		return
+	}
+	done := make(chan struct{})
+	select {
+	case s.notices.ch <- noticeJob{drain: done}:
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
 // runNotices is the single background worker that drains the bounded account
 // security notice queue until ctx is cancelled on shutdown.
 func (s *Service) runNotices(ctx context.Context) {
@@ -406,6 +425,10 @@ func (s *Service) runNotices(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-s.notices.ch:
+			if job.drain != nil {
+				close(job.drain)
+				continue
+			}
 			s.notices.took(job.notice.User)
 			s.processNotice(ctx, job)
 		}

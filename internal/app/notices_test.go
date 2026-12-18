@@ -81,12 +81,13 @@ func newAppNoticeTG(t *testing.T) *appNoticeTG {
 		msg := appNoticeMsg{Token: tok, Chat: p.Chat, Text: p.Text, ParseMode: p.ParseMode, HasButtons: p.Markup != nil}
 		s.mu.Lock()
 		s.sent = append(s.sent, msg)
+		msgID := len(s.sent)
 		s.mu.Unlock()
 		select {
 		case s.ch <- msg:
 		default:
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": len(s.sent)}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": msgID}})
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -496,6 +497,9 @@ func TestTelegramNoticesEndpointSwitchStepUpCSRFAndTestMessage(t *testing.T) {
 	beforeMuted := tg.count()
 	expect(t, alice.do(http.MethodPut, "/api/auth/telegram/notices", `{"security":false}`), http.StatusOK, "")
 	expect(t, alice.post("/api/auth/recovery-codes", `{}`), http.StatusOK, "")
+	// Wait for the background notice worker to drop the muted event before re-enabling,
+	// otherwise the worker could inspect the re-enabled pairing after line 502.
+	e.app.alerts.DrainNotices(t.Context())
 
 	// 5. Turning ON needs NO step-up (works even after step-up expires, or from recovery-code session!).
 	e.clock.Advance(16 * time.Minute)

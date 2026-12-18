@@ -145,18 +145,36 @@ func termDial(t *testing.T, srv *httptest.Server) *websocket.Conn {
 	return c
 }
 
-// termOf waits for the term frame of stream id.
-func termOf(t *testing.T, id string) wireTerm {
+// termOf waits for the term frame of stream id, draining c if openShell's
+// initial read returned stdout before the server's "term" frame arrived.
+func termOf(t *testing.T, c *websocket.Conn, id string) wireTerm {
 	t.Helper()
-	var got wireTerm
-	waitUntil(t, "term frame of "+id, func() bool {
-		v, ok := termFrames.Load(id)
-		if ok {
-			got = v.(wireTerm)
+	if v, ok := termFrames.Load(id); ok {
+		return v.(wireTerm)
+	}
+	deadline := time.Now().Add(hangGuard)
+	for {
+		if v, ok := termFrames.Load(id); ok {
+			return v.(wireTerm)
 		}
-		return ok
-	})
-	return got
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			t.Fatal("timed out waiting for term frame of " + id)
+		}
+		if c == nil {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), min(rem, 100*time.Millisecond))
+		_, _, err := readSkipTerm(ctx, c)
+		cancel()
+		if v, ok := termFrames.Load(id); ok {
+			return v.(wireTerm)
+		}
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("reading term frame of %s: %v", id, err)
+		}
+	}
 }
 
 // Terminals are counted per user over all their connections: 8 in two tabs
@@ -223,7 +241,7 @@ func TestTermFrame(t *testing.T) {
 	srv, hd, _ := termServer(t, newFileStreamer(), nil)
 	c := termDial(t, srv)
 	openShell(t, c, "tf-1")
-	tf := termOf(t, "tf-1")
+	tf := termOf(t, c, "tf-1")
 	raw, err := base64.RawURLEncoding.DecodeString(tf.Session)
 	if err != nil || len(raw) != 16 {
 		t.Fatalf("token %q: %v", tf.Session, err)
@@ -255,7 +273,7 @@ func newTransferEnv(t *testing.T, opt func(*Handler)) *transferEnv {
 	c := termDial(t, srv)
 	id := fmt.Sprintf("xfer-%d", time.Now().UnixNano())
 	openShell(t, c, id)
-	return &transferEnv{hd: hd, fs: fs, aud: aud, token: termOf(t, id).Session}
+	return &transferEnv{hd: hd, fs: fs, aud: aud, token: termOf(t, c, id).Session}
 }
 
 func (e *transferEnv) upload(id kube.Identity, token, dir, name string, body []byte, length int64) *httptest.ResponseRecorder {

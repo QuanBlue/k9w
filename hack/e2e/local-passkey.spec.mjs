@@ -231,6 +231,7 @@ test("a recovery-code sign-in is no step-up: the shell asks, and a passkey answe
   await usePasskey().click();
   await expect(stepup).toHaveCount(0);
   await waitTerm(page, /[#$]\s*$/m);
+  await page.locator(".term-slot .term-host").click();
   await page.keyboard.type("echo passkey-$((20+22))");
   await page.keyboard.press("Enter");
   await waitTerm(page, /^passkey-42$/m);

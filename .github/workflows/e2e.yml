@@ -24,14 +24,13 @@ env:
   node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
 jobs:
-  e2e:
-    name: ${{ matrix.mode }}
+  # All modes test the same commit. Pass the artifact ID so rerunning a failed
+  # mode also uses the binary from the successful build in this workflow run.
+  binary:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false # one failing mode must not hide the others
-      matrix:
-        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-pf, local-pf, local-debug, local-passkey, local-backup, dev-ai, dev-ai-readonly, local-ai, local-mm, local-webkit, local-authz]
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,9 +43,34 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            web/package-lock.json
-            hack/e2e/package-lock.json
+          cache-dependency-path: web/package-lock.json
+      - run: make build
+      - run: make size
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-binary-${{ github.run_attempt }}
+          path: bin/k9w
+          if-no-files-found: error
+
+  e2e:
+    needs: binary
+    name: ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false # one failing mode must not hide the others
+      matrix:
+        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-pf, local-pf, local-debug, local-passkey, local-backup, dev-ai, dev-ai-readonly, local-ai, local-mm, local-webkit, local-authz]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: hack/e2e/package-lock.json
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.22.2
@@ -68,8 +92,12 @@ jobs:
           echo "E2E_SECOND_KUBECONFIG=$RUNNER_TEMP/lab.kubeconfig" >> "$GITHUB_ENV"
       - name: metrics-server (CPU and memory columns)
         run: bash hack/metrics-server.sh install
-      - name: Build bin/k9w
-        run: make build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.binary.outputs.artifact }}
+          merge-multiple: true
+          path: bin
+      - run: chmod +x bin/k9w
       - name: Playwright browser cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

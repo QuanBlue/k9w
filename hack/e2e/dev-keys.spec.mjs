@@ -192,12 +192,13 @@ test("resource lists: Pods, Containers, Deployments, Secrets, Nodes, CronJobs, R
   await page.keyboard.press("Enter");
   await loaded(page);
   await expect(title(page)).toContainText(/Containers/);
-  const cHints = await actionHints(page);
-  expect(cHints.map((h) => h.key)).toEqual(expect.arrayContaining(["<?>", "<l>", "<p>", "<shift-l>", "<s>"]));
+  const cKeys = (await actionHints(page)).map((h) => h.key);
+  expect(cKeys).toEqual(expect.arrayContaining(["<?>", "<l>", "<p>", "<s>"]));
+  expect(cKeys).not.toContain("<shift-l>");
   await expectNav(page, "l", /Logs/);
   await loaded(page);
-  await expectNav(page, "Shift+L", /Logs/);
-  await loaded(page);
+  await page.keyboard.press("Shift+L");
+  await expect(title(page)).toContainText(/Containers/);
   await expectFlash(page, "s", /shell is disabled/i);
 
   // ---- Deployments ----

@@ -273,12 +273,18 @@ func (s *Service) Ingest(cluster string, rs []raw) Result {
 			if !dirty && !e.resolved(now) && old.persistedEnd.Sub(now) < refreshWithin {
 				dirty = true
 			}
+			if delta := e.rawSize() - old.rawSize(); delta > 0 && c.bytes+delta > MaxClusterBytes {
+				drop(ReasonSize, fmt.Sprintf("alert %d: the external alerts of the cluster fill their %d bytes", i, MaxClusterBytes))
+				continue
+			}
 			if wasResolved && !e.resolved(now) {
 				if active >= s.maxActive {
 					drop(ReasonCap, fmt.Sprintf("alert %d: the cluster already has %d active external alerts", i, s.maxActive))
 					continue
 				}
 				active++
+			} else if !wasResolved && e.resolved(now) {
+				active--
 			}
 			if e.StartsAt.After(old.StartsAt) && !wasResolved {
 				e.StartsAt = old.StartsAt

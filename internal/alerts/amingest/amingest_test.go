@@ -940,3 +940,177 @@ func TestPort(t *testing.T) {
 }
 
 func memBackend() store.Backend { return store.NewMemoryBackend() }
+
+type loadCountBackend struct {
+	store.Backend
+	mu    sync.Mutex
+	loads int
+}
+
+func (b *loadCountBackend) Load(ctx context.Context) (store.Snapshot, error) {
+	b.mu.Lock()
+	b.loads++
+	b.mu.Unlock()
+	return b.Backend.Load(ctx)
+}
+
+func (b *loadCountBackend) loadCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.loads
+}
+
+func TestDefensiveTokenScopesAndAuthEdgeCases(t *testing.T) {
+	clk := newClock()
+	s := newSvc(t, nil, clk, nil)
+	h := s.Handler()
+	ingestTok := mkToken(t, s, "default", KindIngest)
+	readTok := mkToken(t, s, "default", KindRead)
+	silTok := mkToken(t, s, "default", KindSilence)
+	v2Body := `[` + alertJSON("A", "cluster", "prod") + `]`
+	whBody := `{"version":"4","status":"firing","alerts":[{"status":"firing","labels":{"alertname":"W","cluster":"prod"},"startsAt":"2026-12-18T09:59:00Z"}]}`
+	const whPath = "/alertmanager/default/webhook"
+
+	// Read and silence tokens MUST be refused 403 on both ingest endpoints,
+	// via both Bearer and Basic auth.
+	for _, ep := range []struct{ path, body string }{{v2Path, v2Body}, {whPath, whBody}} {
+		for _, tc := range []struct{ name, tok string }{{"read", readTok}, {"silence", silTok}} {
+			if r := post(t, h, ep.path, tc.tok, ep.body); r.Code != http.StatusForbidden {
+				t.Errorf("bearer %s on %s: %d, want 403", tc.name, ep.path, r.Code)
+			}
+			req := httptest.NewRequest(http.MethodPost, ep.path, strings.NewReader(ep.body))
+			req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("user:"+tc.tok)))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("basic %s on %s: %d, want 403", tc.name, ep.path, rec.Code)
+			}
+		}
+		// Wrong-cluster read/silence tokens MUST return 401 (not 403) with WWW-Authenticate.
+		otherPath := strings.Replace(ep.path, "/default/", "/prod/", 1)
+		for _, tok := range []string{ingestTok, readTok, silTok} {
+			r := post(t, h, otherPath, tok, ep.body)
+			if r.Code != http.StatusUnauthorized || r.Header().Get("WWW-Authenticate") == "" {
+				t.Errorf("default token on %s: %d, want 401 with WWW-Authenticate", otherPath, r.Code)
+			}
+		}
+	}
+
+	// Basic auth with empty username and token as password succeeds; token as username with empty password fails 401.
+	for _, tc := range []struct {
+		creds string
+		want  int
+	}{
+		{":" + ingestTok, http.StatusOK},
+		{ingestTok + ":", http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest(http.MethodPost, v2Path, strings.NewReader(v2Body))
+		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(tc.creds)))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("basic creds %q: %d, want %d", tc.creds, rec.Code, tc.want)
+		}
+	}
+
+	// Webhook forged cluster label stays bound to the path/token cluster only.
+	if r := post(t, h, whPath, ingestTok, whBody); r.Code != http.StatusOK {
+		t.Fatalf("webhook ingest: %d %s", r.Code, r.Body.String())
+	}
+	if l, _ := s.Snapshot(context.Background(), "prod"); len(l) != 0 {
+		t.Errorf("forged webhook cluster label leaked into prod: %v", l)
+	}
+
+	// Non-POST methods and non-ingest /alertmanager/ routes on the receiver listener return 405 with Allow: POST.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, whPath},
+		{http.MethodDelete, v2Path},
+		{http.MethodGet, "/alertmanager/default/api/v2/silences"},
+		{http.MethodPost, "/alertmanager/default/api/v2/silences"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+			t.Errorf("%s %s on receiver: %d Allow=%q, want 405 POST", tc.method, tc.path, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+}
+
+func TestUnauthenticatedClusterFloodBounded(t *testing.T) {
+	clk := newClock()
+	lb := &loadCountBackend{Backend: store.NewMemoryBackend()}
+	s := newSvc(t, lb, clk, nil)
+	h := s.Handler()
+	_ = mkToken(t, s, "default", KindIngest)
+	beforeLoads := lb.loadCount()
+
+	body := `[` + alertJSON("A") + `]`
+	for i := range 100 {
+		path := fmt.Sprintf("/alertmanager/fake-%d/api/v2/alerts", i)
+		if r := post(t, h, path, "k9wa_wrongsecret", body); r.Code != http.StatusUnauthorized {
+			t.Fatalf("fake-%d: %d, want 401", i, r.Code)
+		}
+	}
+	if got := lb.loadCount() - beforeLoads; got > 1 {
+		t.Errorf("100 unauthenticated requests across fake clusters did %d store loads, want <= 1", got)
+	}
+	s.mu.Lock()
+	nClusters := len(s.clusters)
+	s.mu.Unlock()
+	if nClusters != 0 {
+		t.Errorf("unauthenticated requests allocated %d cluster entries, want 0", nClusters)
+	}
+}
+
+func TestIngestUpdateEnforcesMaxClusterBytes(t *testing.T) {
+	clk := newClock()
+	s := newSvc(t, nil, clk, func(o *Options) { o.RatePerSec, o.Burst = 1000, 1000 })
+	h := s.Handler()
+	tok := mkToken(t, s, "default", KindIngest)
+
+	// Insert 120 small alerts (well below MaxClusterBytes).
+	small := make([]string, 120)
+	for i := range small {
+		small[i] = fmt.Sprintf(`{"labels":{"alertname":"A","i":"%d"},"startsAt":"2026-12-18T09:59:00Z"}`, i)
+	}
+	if r := post(t, h, v2Path, tok, "["+strings.Join(small, ",")+"]"); r.Code != http.StatusOK {
+		t.Fatalf("small insert: %d %s", r.Code, r.Body.String())
+	}
+
+	// Attempt to grow all 120 existing alerts to ~12 KiB each (~1.44 MiB > MaxClusterBytes)
+	// across three <1 MiB batches so every batch passes the request body limit.
+	bigVal := strings.Repeat("x", MaxAnnotationValue)
+	gotDrop := false
+	for start := 0; start < 120; start += 40 {
+		grow := make([]string, 40)
+		for i := range grow {
+			grow[i] = fmt.Sprintf(`{"labels":{"alertname":"A","i":"%d"},"annotations":{"a0":%q,"a1":%q,"a2":%q},"startsAt":"2026-12-18T09:59:00Z"}`, start+i, bigVal, bigVal, bigVal)
+		}
+		r := post(t, h, v2Path, tok, "["+strings.Join(grow, ",")+"]")
+		if r.Code == http.StatusBadRequest {
+			gotDrop = true
+		} else if r.Code != http.StatusOK {
+			t.Fatalf("batch %d unexpected status: %d %s", start, r.Code, r.Body.String())
+		}
+	}
+	if !gotDrop {
+		t.Fatal("oversize updates never hit MaxClusterBytes")
+	}
+	s.mu.Lock()
+	used := s.clusters["default"].bytes
+	s.mu.Unlock()
+	if used > MaxClusterBytes {
+		t.Errorf("cluster bytes grew to %d, exceeding MaxClusterBytes (%d)", used, MaxClusterBytes)
+	}
+	st, _ := s.Status(context.Background(), "default", true)
+	if st.DroppedTotal[ReasonSize] == 0 {
+		t.Errorf("oversize update not counted under ReasonSize: %+v", st.DroppedTotal)
+	}
+
+	// Resolving an existing alert (shrinking or equal size) still succeeds at the cap.
+	resolve := `[{"labels":{"alertname":"A","i":"0"},"startsAt":"2026-12-18T09:59:00Z","endsAt":"2026-12-18T09:59:30Z"}]`
+	if r := post(t, h, v2Path, tok, resolve); r.Code != http.StatusOK {
+		t.Errorf("resolving alert at byte cap failed: %d %s", r.Code, r.Body.String())
+	}
+}

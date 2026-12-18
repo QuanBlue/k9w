@@ -81,6 +81,13 @@ type caller struct {
 
 func (c caller) session() bool { return c.token == "" }
 
+func (c caller) limitKey() string {
+	if c.session() {
+		return "u:" + c.name
+	}
+	return "t:" + c.tokenID
+}
+
 // Handler serves everything below /alertmanager/.
 func (a *amAPI) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -146,7 +153,7 @@ func (a *amAPI) guard(write bool, h func(http.ResponseWriter, *http.Request, str
 			amText(w, status, msg)
 			return
 		}
-		if wait, ok := a.limit.allow(c.name, a.now()); !ok {
+		if wait, ok := a.limit.allow(c.limitKey(), a.now()); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 			amText(w, http.StatusTooManyRequests, "too many requests")
 			return
@@ -163,9 +170,10 @@ func (a *amAPI) guard(write bool, h func(http.ResponseWriter, *http.Request, str
 // cluster that does not exist and one the caller may not see answer alike.
 func (a *amAPI) authenticate(r *http.Request, cluster string, write bool) (caller, int, string) {
 	notFound := func() (caller, int, string) { return caller{}, http.StatusNotFound, "not found" }
-	if secret := amingest.Bearer(r); secret != "" {
+	if r.Header.Get("Authorization") != "" {
+		secret := amingest.Bearer(r)
 		tok, ok := amingest.Token{}, false
-		if amingest.ValidCluster(cluster) {
+		if secret != "" && amingest.ValidCluster(cluster) {
 			tok, ok = a.svc.Authenticate(r.Context(), cluster, secret)
 		}
 		if !ok {
@@ -223,7 +231,7 @@ func (a *amAPI) sameOrigin(r *http.Request) bool {
 // table, the admin role everywhere, a super-admin).
 func clusterAdmin(res clusters.Resolved) bool {
 	id := res.Identity
-	return protect.IsAdmin(id) || slices.Contains(id.Groups, kube.AdminGroup) || slices.Contains(id.Groups, kube.ClusterAdminGroup)
+	return protect.IsAdmin(id) || slices.Contains(id.Groups, "k9w:admin") || slices.Contains(id.Groups, kube.ClusterAdminGroup)
 }
 
 // readNS: the caller may read the namespace ns of its cluster.
@@ -420,10 +428,16 @@ func pinnedNamespace(ms models.Matchers) (string, bool) {
 	return ns, n == 1
 }
 
-// mayReadSilence: a cluster admin reads every silence; others those that are
-// bound to a namespace they read.
+// mayReadSilence: a cluster admin reads every silence outside namespaces hidden
+// by protection; others those that are bound to a namespace they read.
 func (a *amAPI) mayReadSilence(c caller, s *models.GettableSilence) bool {
 	if c.admin {
+		if c.session() {
+			if ns, ok := pinnedNamespace(s.Matchers); ok {
+				_, denied := a.prot.Denied(c.res.Identity, ns)
+				return !denied
+			}
+		}
 		return true
 	}
 	ns, ok := pinnedNamespace(s.Matchers)
@@ -630,15 +644,20 @@ func (a *amAPI) putSilence(w http.ResponseWriter, r *http.Request, cluster strin
 			return
 		}
 		// Changing a silence needs the right on what it matches now, too.
-		if cur, err := q.Silence(r.Context(), cluster, ps.ID); err == nil && cur != nil {
-			if !a.mayReadSilence(c, cur) {
-				amEmpty(w, http.StatusNotFound)
-				return
-			}
-			if !a.mayWriteSilence(c, cur.Matchers) {
-				a.deny(w, r, c, cluster, op, ps.ID, cur.Matchers)
-				return
-			}
+		cur, err := q.Silence(r.Context(), cluster, ps.ID)
+		switch {
+		case errors.Is(err, am.ErrNotFound):
+			amEmpty(w, http.StatusNotFound)
+			return
+		case err != nil:
+			a.fail(w, err)
+			return
+		case cur == nil || !a.mayReadSilence(c, cur):
+			amEmpty(w, http.StatusNotFound)
+			return
+		case !a.mayWriteSilence(c, cur.Matchers):
+			a.deny(w, r, c, cluster, op, ps.ID, cur.Matchers)
+			return
 		}
 	}
 	if !a.mayWriteSilence(c, ps.Matchers) {
@@ -671,7 +690,7 @@ func (a *amAPI) expireSilence(w http.ResponseWriter, r *http.Request, cluster st
 		return
 	}
 	q := a.querier()
-	if !c.admin {
+	if !c.admin || c.session() {
 		cur, err := q.Silence(r.Context(), cluster, id)
 		switch {
 		case errors.Is(err, am.ErrNotFound), err == nil && (cur == nil || !a.mayReadSilence(c, cur)):

@@ -35,6 +35,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/alerts/am"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -218,10 +219,13 @@ type Options struct {
 	// AIOn, when set, says whether the assistant is switched on now (feature-ai
 	// can be switched at runtime). While it is off, questions are refused and
 	// nothing goes to a model; the alerts themselves go on.
-	AIOn   func() bool
-	Audit  audit.Auditor
-	Logger *slog.Logger
-	Now    func() time.Time
+	// External supplies the alerts from outside k9w (Prometheus, vmalert);
+	// nil: none.
+	External am.Source
+	AIOn     func() bool
+	Audit    audit.Auditor
+	Logger   *slog.Logger
+	Now      func() time.Time
 	// Replica names this process in the claim.
 	Replica string
 	// Paused stops the leader's work (a restore is running); nil never does.
@@ -321,6 +325,14 @@ type Service struct {
 	seenSeq   int64
 	seenBy    string
 	seenSince time.Time
+
+	// amMu guards amc, the engine state of the clusters this replica leads.
+	amMu sync.Mutex
+	amc  map[string]*amCluster
+	// extMu guards extKicks: a flush of cluster at once when its external
+	// alerts change.
+	extMu    sync.Mutex
+	extKicks map[string]chan struct{}
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -470,6 +482,44 @@ func (s *Service) Start() {
 	s.wg.Add(2)
 	go func() { defer s.wg.Done(); s.supervise(ctx) }()
 	go func() { defer s.wg.Done(); s.runNotices(ctx) }()
+	if s.o.External != nil {
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); s.forwardExternal(ctx) }()
+	}
+}
+
+// forwardExternal wakes the engine of a cluster whose external alerts changed.
+func (s *Service) forwardExternal(ctx context.Context) {
+	ch := s.o.External.Changed()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case id, ok := <-ch:
+			if !ok {
+				return
+			}
+			select {
+			case s.extKick(id) <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// extKick is the channel that wakes the engine of cluster.
+func (s *Service) extKick(cluster string) chan struct{} {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	if s.extKicks == nil {
+		s.extKicks = map[string]chan struct{}{}
+	}
+	c := s.extKicks[cluster]
+	if c == nil {
+		c = make(chan struct{}, 1)
+		s.extKicks[cluster] = c
+	}
+	return c
 }
 
 // Close stops every cluster engine and poller and gives up the claim so that
@@ -480,6 +530,7 @@ func (s *Service) Close() {
 	}
 	s.cancel()
 	s.wg.Wait()
+	s.dropAllAM()
 	if s.o.HTTPClient == nil {
 		s.mmHTTP.CloseIdleConnections()
 		s.mmWSHTTP.CloseIdleConnections()
@@ -1320,8 +1371,9 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	}
 	v.Open = countOpen(rt)
 	now := s.now()
-	v.Muted = activeMutes(rt, now)
-	v.OpenObjects = openMuteTargets(rt, now)
+	muted := activeMutes(data[clusterKey(info.ID, keySilences)], rt, now)
+	v.Muted = sortedMutes(muted)
+	v.OpenObjects = openMuteTargets(rt, muted)
 	v.Models = []string{}
 	if s.aiOnFor(info.ID) {
 		v.AI = true
@@ -1727,10 +1779,13 @@ func (s *Service) useCode(ctx context.Context, cluster, code string, chat tgChat
 
 // forget drops what belonged to the group that was linked to cluster.
 func (s *Service) forget(ctx context.Context, cluster string) {
+	if err := s.migrateMutes(ctx, cluster); err != nil {
+		s.log.Warn("alerts: cannot move the mutes into silences", "cluster", cluster, "err", err)
+	}
+	mutes := s.mutesAt(ctx, cluster, DefaultSettings())
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
-		rt.pruneMutes(s.now())
 		maps.DeleteFunc(rt.Open, func(key string, o *Open) bool {
-			if _, muted := rt.Mutes[key]; muted {
+			if muted, _ := mutes.of(o); muted {
 				o.Sent, o.Channels = time.Time{}, nil
 				return false
 			}
@@ -1743,6 +1798,8 @@ func (s *Service) forget(ctx context.Context, cluster string) {
 	}); err != nil {
 		s.log.Warn("alerts: cannot clear the state of the unlinked group", "cluster", cluster, "err", err)
 	}
+	// What the channels were told goes with them.
+	s.dropChannelLog(ctx, cluster, nil)
 	if s.o.AI != nil {
 		if err := s.o.AI.Forget(ctx, cluster); err != nil {
 			s.log.Warn("alerts: cannot delete the conversations of the unlinked group", "cluster", cluster, "err", err)
@@ -1754,6 +1811,9 @@ func (s *Service) forgetChannel(ctx context.Context, cluster, chType, channelID 
 	if !otherAny && chType == ChannelTelegram {
 		s.forget(ctx, cluster)
 		return
+	}
+	if channelID != "" {
+		s.dropChannelLog(ctx, cluster, func(id string) bool { return id == channelID })
 	}
 	_ = mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
 		changed := false

@@ -164,14 +164,14 @@ func TestServiceWithoutEndpoints(t *testing.T) {
 				now := time.Now()
 				s := Service{now: func() time.Time { return now }}
 				var rt runtime
-				s.reconcile(&rt, settings, found, failed)
+				s.reconcile(&rt, settings, found, failed, nil)
 				now = now.Add(4 * time.Minute)
-				s.reconcile(&rt, settings, found, failed)
+				s.reconcile(&rt, settings, found, failed, nil)
 				if len(rt.Open) != 0 {
 					t.Errorf("opened below threshold: %+v", rt.Open)
 				}
 				now = now.Add(time.Minute)
-				s.reconcile(&rt, settings, found, failed)
+				s.reconcile(&rt, settings, found, failed, nil)
 				if len(rt.Open) != 1 {
 					t.Errorf("did not open at the threshold: %+v", rt.Open)
 				}

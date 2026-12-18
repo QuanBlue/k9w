@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/alerts/am"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -27,8 +28,12 @@ import (
 // Version 1 stored one global set of keys; version 2 keyed everything per
 // cluster ("cluster.<id>.*") and per bot token ("bot.<hash>"); version 3
 // stores per-cluster channels in "cluster.<id>.channels" and deletes legacy
-// single-channel keys once initialized.
-const Schema = 3
+// single-channel keys once initialized; version 4 runs the alerts on the
+// Alertmanager engine (ADR 0029): mutes became silences in
+// "cluster.<id>.silences" and what each channel was told moved to the
+// notification log in "cluster.<id>.nflog", both in upstream's snapshot
+// format. A version 3 replica must not write into a version 4 store.
+const Schema = 4
 
 // The data keys of the store.
 const (
@@ -45,6 +50,9 @@ const (
 	keyMM       = "mm"
 	keyMMToken  = "mmtoken"
 	keyChannels = "channels"
+	// keySilences and keyNflog hold upstream snapshots (protobuf), not JSON.
+	keySilences = "silences"
+	keyNflog    = "nflog"
 
 	clusterPrefix = "cluster."
 	botPrefix     = "bot."
@@ -130,8 +138,13 @@ type Open struct {
 	Sent time.Time `json:"sent,omitzero"`
 	// Resolved is set when it cleared and the group has not been told yet.
 	Resolved bool `json:"resolved,omitempty"`
-	// Channels tracks per-channel delivery/resolved/retry state so a failed
-	// channel can retry without duplicating on channels that already succeeded.
+	// ResolvedAt is when it cleared: the end of its alert.
+	ResolvedAt time.Time `json:"resolvedAt,omitzero"`
+	// Reset asks the next flush to clear what each channel was told of the
+	// resolution and of failures: the condition fired again or resolved.
+	Reset bool `json:"reset,omitempty"`
+	// Channels is the per-channel state of schema 3; the engine moves it into
+	// the notification log (keyNflog) and clears it.
 	Channels map[string]*openChannel `json:"channels,omitempty"`
 }
 
@@ -198,7 +211,8 @@ type runtime struct {
 	Offset int64            `json:"offset,omitempty"`
 	Status Status           `json:"status"`
 	Open   map[string]*Open `json:"open,omitempty"`
-	Mutes  map[string]Mute  `json:"mutes,omitempty"`
+	// Mutes are the mutes of schema 3; the engine moves them into silences.
+	Mutes map[string]Mute `json:"mutes,omitempty"`
 	// Pending keeps first observations for timed conditions with no Kubernetes timestamp.
 	Pending        map[string]time.Time  `json:"pending,omitempty"`
 	Sent           []time.Time           `json:"sent,omitempty"`
@@ -214,6 +228,9 @@ type runtime struct {
 	NotLinked      map[string]time.Time  `json:"notLinked,omitempty"`
 	// Inbox holds the security events any replica saw, for the poller.
 	Inbox []Event `json:"inbox,omitempty"`
+	// AM is 1 once the engine moved Mutes and the per-channel state of Open
+	// into silences and the notification log.
+	AM int `json:"am,omitempty"`
 }
 
 // lastAddressedBot records which bot username humans most recently addressed in
@@ -602,6 +619,12 @@ func Check(data map[string][]byte) error {
 			return err
 		case keyRuntime:
 			_, err := decode[runtime](data, key)
+			return err
+		case keySilences:
+			_, err := am.LoadSilences(data[key])
+			return err
+		case keyNflog:
+			_, err := am.LoadLog(data[key], time.Hour)
 			return err
 		}
 		return fmt.Errorf("alerts: unknown key %q", clipRunes(key, 64))

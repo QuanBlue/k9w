@@ -1166,7 +1166,7 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	for i := range maxOpen {
 		rt2.Open[fmt.Sprintf("fill-%d", i)] = &Open{Kind: KindSecurity, Name: fmt.Sprintf("f-%d", i)}
 	}
-	e.s.reconcile(rt2, st, []Finding{{Kind: KindCrashLoop, Namespace: "a", Name: "overflow"}}, map[string]string{})
+	e.s.reconcile(rt2, st, []Finding{{Kind: KindCrashLoop, Namespace: "a", Name: "overflow"}}, map[string]string{}, nil)
 	if _, ok := rt2.Open[Finding{Kind: KindCrashLoop, Namespace: "a", Name: "overflow"}.key()]; ok {
 		t.Error("exceeded maxOpen")
 	}
@@ -1210,7 +1210,7 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	rSec.Enabled = false
 	stNoSec.Rules[KindSecurity] = rSec
 	rtInbox := &runtime{Inbox: []Event{{Kind: KindSecurity, Name: "a"}, {Kind: KindCrashLoop, Name: "b"}}}
-	if !e.s.takeInbox(rtInbox, stNoSec) || len(rtInbox.Open) != 0 {
+	if !e.s.takeInbox(rtInbox, stNoSec, nil) || len(rtInbox.Open) != 0 {
 		t.Fatalf("disabled security inbox: %+v", rtInbox.Open)
 	}
 

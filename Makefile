@@ -18,7 +18,7 @@ DATE    ?= $(shell date -u -d @$(EPOCH) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date 
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
 IMAGE          ?= k9w:dev
-IMAGE_MAX_SIZE ?= 26214400
+IMAGE_MAX_SIZE ?= 33554432
 
 DEV_LISTEN       := 127.0.0.1:8080
 DEV_EXTERNAL_URL := http://localhost:5173

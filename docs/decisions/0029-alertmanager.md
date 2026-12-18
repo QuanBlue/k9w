@@ -67,7 +67,9 @@ Grafana's Alertmanager data source, Karma) keep working.
 
 Prometheus and vmalert point at k9w as they would at Alertmanager. amtool, Grafana and Karma read
 and silence through API v2. k9w carries more dependencies and must follow Alertmanager releases
-(Renovate). The state grows by the snapshots, the external alerts and the history, each with its
+(Renovate). The binary grows from about 42 MB to about 68 MB (15 to 22 MB compressed), so the
+image budget of ADR 0007 and 0008 rises from 25 MiB to 32 MiB (`IMAGE_MAX_SIZE`); the resident
+memory budget is measured again in the load test. The state grows by the snapshots, the external alerts and the history, each with its
 own cap so a flood cannot fill the store used by logins and settings. Webhook receivers make
 outbound calls, which go through `netguard` and the NetworkPolicy egress like other outbound
 traffic.

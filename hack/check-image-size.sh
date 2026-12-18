@@ -3,7 +3,7 @@
 set -euo pipefail
 
 image="${1:?usage: $0 <image> [max-bytes]}"
-max="${2:-26214400}"
+max="${2:-33554432}"
 
 size="$(docker image inspect --format '{{.Size}}' "$image")"
 printf 'image %s: %d bytes (%d.%02d MiB), limit %d bytes\n' "$image" "$size" \

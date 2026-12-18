@@ -42,7 +42,7 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_MAX_SIZE: "26214400" # 25 MiB, same limit as `make image`
+  IMAGE_MAX_SIZE: "33554432" # 32 MiB, same limit as `make image` (ADR 0029)
 
 jobs:
   # Pull requests run ci.yml on their own and do not publish.
@@ -99,7 +99,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Check image size (< 25 MiB)
+      - name: Check image size (< 32 MiB)
         run: ./hack/check-image-size.sh k9w:ci "$IMAGE_MAX_SIZE"
 
       - name: Smoke test (binary starts and prints its version)

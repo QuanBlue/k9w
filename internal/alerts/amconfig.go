@@ -441,7 +441,7 @@ func (c ConfigChange) Summary() string {
 		}
 		parts = append(parts, p)
 	}
-	return strings.Join(parts, "; ")
+	return strings.Join(parts, ", ") // audit details allow no ";"
 }
 
 // RouteTest is where alerts with some labels would go.

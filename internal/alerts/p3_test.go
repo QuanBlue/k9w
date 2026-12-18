@@ -532,3 +532,123 @@ func TestHelmLocksBindings(t *testing.T) {
 		t.Fatalf("other bindings: %v", err)
 	}
 }
+
+func TestWebhookOnlySecurityEvent(t *testing.T) {
+	received := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ GroupLabels map[string]string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		select {
+		case received <- body.GroupLabels["alertname"]:
+		default:
+			t.Error("unexpected repeated webhook")
+		}
+	}))
+	defer srv.Close()
+	e := webEnv(t, nil)
+	ctx := t.Context()
+	yaml := "route: {receiver: ops, group_by: [alertname], group_wait: 0s}\nreceivers:\n- name: ops\n  webhook_configs:\n  - url: " + srv.URL + "\n"
+	if _, err := e.s.PutAMConfig(ctx, primaryID, yaml, nil, "alice", nil); err != nil {
+		t.Fatal(err)
+	}
+	e.s.Start()
+	defer e.s.Close()
+	e.s.Notify(primaryID, Event{Name: "test"})
+	select {
+	case name := <-received:
+		if name != "K9wSecurity" {
+			t.Fatalf("unexpected webhook for %q", name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no security webhook", e.logs.String())
+	}
+	waitFor(t, "security event retired", func() bool {
+		rt, err := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+		return err == nil && len(rt.Open) == 0 && len(rt.Deliveries) == 1
+	})
+}
+
+func TestWebhookBuiltinResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name, resolved string
+		chatAndRetry   bool
+	}{
+		{"webhook only", "true", false},
+		{"no resolution requested", "false", false},
+		{"webhook retry after chat succeeds", "true", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var states []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct{ Status string }
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				mu.Lock()
+				states = append(states, body.Status)
+				if tc.chatAndRetry && len(states) == 2 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+				mu.Unlock()
+			}))
+			defer srv.Close()
+			e := newEnv(t, func(o *Options) { o.CheckEvery = 5 * time.Minute })
+			// The upstream webhook template uses wall time to render status.
+			e.clock.add(time.Since(e.clock.now()) - 10*time.Minute)
+			ctx, st := t.Context(), DefaultSettings()
+			yaml := "route: {receiver: ops, group_wait: 0s, group_interval: 1s}\nreceivers:\n- name: ops\n  webhook_configs:\n  - url: " + srv.URL + "\n    send_resolved: " + tc.resolved + "\n"
+			var bindings am.Bindings
+			if tc.chatAndRetry {
+				e.linkGroup(t)
+				bindings = am.Bindings{"ops": {Channels: []string{ChannelTelegram}}}
+			}
+			if _, err := e.s.PutAMConfig(ctx, primaryID, yaml, bindings, "alice", nil); err != nil {
+				t.Fatal(err)
+			}
+			check := func(found ...Finding) {
+				t.Helper()
+				if err := mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+					e.s.reconcile(rt, st, found, nil, nil)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				e.s.flush(ctx, primaryID, st, 0)
+			}
+			finding := Finding{Kind: KindCrashLoop, Namespace: "ns", Name: "pod"}
+			check(finding)
+			e.clock.add(4 * time.Minute)
+			check()
+			if tc.chatAndRetry {
+				e.clock.add(time.Second)
+				check()
+				if got := len(e.tg.messages()); got != 2 {
+					t.Fatalf("chat should get only firing and resolved, got %d messages", got)
+				}
+			}
+			rt, err := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+			if err != nil || len(rt.Open) != 0 {
+				t.Fatalf("resolved alert still open: %+v, %v", rt.Open, err)
+			}
+			want := []string{"firing"}
+			if tc.resolved == "true" {
+				want = append(want, "resolved")
+			}
+			if tc.chatAndRetry {
+				want = append(want, "resolved")
+			}
+			// A new firing can arrive before the next idle flush.
+			e.clock.add(2 * time.Second)
+			check(finding)
+			want = append(want, "firing")
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(states, want) {
+				t.Fatalf("webhook states %v, want %v", states, want)
+			}
+		})
+	}
+}

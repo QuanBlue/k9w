@@ -512,20 +512,26 @@ func (s *Service) saveHistory(ctx context.Context, cluster string, add []am.Reco
 // told (the resolution, when resolvedPhase) or has given up.
 func (fs *flushState) doneEverywhere(p planned, resolvedPhase bool) bool {
 	for _, r := range fs.eng.Routes(p.a.Labels) {
-		for _, tgt := range fs.targetsFor(r.Opts.Receiver) {
-			if !targetApplies(tgt, p) {
-				continue
-			}
-			t := fs.toldOf(r.GroupKey, r.Opts.Receiver, p, tgt.id)
+		pending := func(id string) bool {
+			t := fs.toldOf(r.GroupKey, r.Opts.Receiver, p, id)
 			if t.Fails >= maxDeliveryRetries {
-				continue
+				return false
 			}
 			if resolvedPhase {
-				if !t.Sent.IsZero() && !t.Resolved {
+				return !t.Sent.IsZero() && !t.Resolved
+			}
+			return t.Sent.IsZero()
+		}
+		for _, tgt := range fs.targetsFor(r.Opts.Receiver) {
+			if targetApplies(tgt, p) && pending(tgt.id) {
+				return false
+			}
+		}
+		if rc := receiverConfig(fs.conf.cfg, r.Opts.Receiver); rc != nil {
+			for i, wc := range rc.WebhookConfigs {
+				if (!resolvedPhase || wc.SendResolved()) && pending(webhookTargetID(rc.Name, i)) {
 					return false
 				}
-			} else if t.Sent.IsZero() {
-				return false
 			}
 		}
 	}
@@ -656,7 +662,8 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 	s.migrateDeliveryState(ctx, cluster, st, fs)
 	ext := s.external(ctx, cluster)
 	s.trackSource(ctx, cluster, ext)
-	hasTargets := len(targets) > 0 || hasWebhooks(fs.conf.cfg)
+	hooks := hasWebhooks(fs.conf.cfg)
+	hasTargets := len(targets) > 0 || hooks
 
 	var due []message
 	rk := clusterKey(cluster, keyRuntime)
@@ -677,6 +684,17 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 				o.Reset, changed = false, true
 			}
 		}
+		all := s.plan(ctx, cluster, rt, st, fs, ext)
+		// A webhook with send_resolved off has no resolution job to retire
+		// its alert. Drop it once no other destination needs a resolution.
+		if hooks {
+			for k, p := range fs.alerts {
+				if p.o != nil && p.o.Resolved && fs.doneEverywhere(p, true) {
+					delete(rt.Open, k)
+					changed = true
+				}
+			}
+		}
 		// What the channels were told lived inside an open alert before the
 		// engine: a condition removed without a resolution (muted, gone
 		// before anyone was told, its rule switched off) starts afresh.
@@ -690,7 +708,6 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 		if err := fs.log.Prune(func(fp model.Fingerprint) bool { return live[fp] }, now); err != nil {
 			s.log.Warn("alerts: cannot prune the notification log", "cluster", cluster, "err", err)
 		}
-		all := s.plan(ctx, cluster, rt, st, fs, ext)
 		room := max(st.MaxPerHour-len(rt.Sent), 0)
 		if len(all) > room {
 			// Said once, not at every tick: until something is sent again.
@@ -1116,6 +1133,8 @@ func (s *Service) sendHooks(ctx context.Context, cluster string, fs *flushState)
 	}
 	pol := s.mmNetPolicy()
 	var lines []Delivery
+	// The zero time means attempted, but no successful firing delivery.
+	attempted := make(map[model.Fingerprint]time.Time)
 	for _, j := range fs.hooks {
 		rc := receiverConfig(fs.conf.cfg, j.receiver)
 		if rc == nil || j.idx >= len(rc.WebhookConfigs) {
@@ -1142,7 +1161,11 @@ func (s *Service) sendHooks(ctx context.Context, cluster string, fs *flushState)
 			if !a.ResolvedAt(now) {
 				state = "firing"
 			}
-			t, _ := fs.log.Get(j.group, r, a.Fingerprint())
+			fp := a.Fingerprint()
+			if _, ok := attempted[fp]; !ok {
+				attempted[fp] = time.Time{}
+			}
+			t, _ := fs.log.Get(j.group, r, fp)
 			switch {
 			case err != nil:
 				if t.Fails < maxDeliveryRetries {
@@ -1152,8 +1175,9 @@ func (s *Service) sendHooks(ctx context.Context, cluster string, fs *flushState)
 				t.Fails, t.Resolved = 0, true
 			default:
 				t.Fails, t.Sent, t.Resolved = 0, now, false
+				attempted[fp] = now
 			}
-			_ = fs.log.Set(j.group, r, a.Fingerprint(), t, now)
+			_ = fs.log.Set(j.group, r, fp, t, now)
 		}
 		d := Delivery{ID: randomText(8), Kind: kind, State: state, Count: len(j.alerts), Items: items, ChannelID: j.id, ChannelName: name, ChannelType: "webhook", Result: "sent"}
 		if err != nil {
@@ -1163,7 +1187,29 @@ func (s *Service) sendHooks(ctx context.Context, cluster string, fs *flushState)
 		}
 		lines = append(lines, d)
 	}
+	gone := make(map[model.Fingerprint]bool)
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
+		clear(gone)
+		// reconcile keeps a disappearing condition for resolution only if a
+		// destination received it. Webhooks can be the only destination.
+		for k, o := range rt.Open {
+			p, ok := fs.alerts[k]
+			if !ok || p.o == nil {
+				continue
+			}
+			fp := p.a.Fingerprint()
+			at, ok := attempted[fp]
+			if !ok {
+				continue
+			}
+			if !at.IsZero() {
+				o.Sent = at
+			}
+			if (o.Resolved || o.Kind == KindSecurity) && fs.doneEverywhere(p, o.Resolved) {
+				gone[fp] = true
+				delete(rt.Open, k)
+			}
+		}
 		for _, d := range lines {
 			if d.Result == "failed" && isDupChannelFailure(rt, d.ChannelID, d.Kind, d.State, d.Error) {
 				continue
@@ -1173,5 +1219,11 @@ func (s *Service) sendHooks(ctx context.Context, cluster string, fs *flushState)
 		return nil
 	}); err != nil {
 		s.log.Warn("alerts: cannot record a webhook delivery", "cluster", cluster, "err", err)
+		return
+	}
+	if len(gone) > 0 {
+		if err := fs.log.Prune(func(fp model.Fingerprint) bool { return !gone[fp] }, s.now()); err != nil {
+			s.log.Warn("alerts: cannot prune webhook deliveries", "cluster", cluster, "err", err)
+		}
 	}
 }

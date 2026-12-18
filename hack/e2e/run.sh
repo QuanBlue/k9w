@@ -2,13 +2,18 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-mm|local-webkit|local-authz ...]
-#   (default: all but local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-mm|local-webkit|local-authz|alertmanager ...]
+#   (default: all but alertmanager, local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it. local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
 #   scripted model provider too (stored AI conversations to leave out of a backup or keep).
 #   local-mm starts hack/e2e/fake-mm.mjs (a scripted Mattermost-compatible API v4 REST+WebSocket
 #   server) and fake-llm.mjs for channel alerts, assistant answers, and DM pairing.
+#   alertmanager (opt-in, not in the default list; local-alertmanager.spec.mjs) runs k9w as an
+#   Alertmanager against real tools: Prometheus, vmalert and VictoriaMetrics in the kind cluster
+#   (namespace k9w-e2e-am, hack/e2e/am-fixtures.mjs), amtool, Grafana and Karma (docker, host
+#   network), and hack/e2e/fake-hook.mjs as the webhook receiver. It needs docker, network access for
+#   the first pull of the pinned images, and go (amtool v0.35.1 is installed into the run's directory).
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/k9w), E2E_SHOTS (screenshot dir, /tmp),
 #      E2E_PATH (base path to serve under, e.g. /a/k9w; default the root).
@@ -168,7 +173,13 @@ fake=""
 fakeprom=""
 fakes3=""
 fakemm=""
+fakehook=""
 stop_fake() {
+  if [ -n "$fakehook" ]; then
+    kill "$fakehook" 2>/dev/null || true
+    wait "$fakehook" 2>/dev/null || true
+    fakehook=""
+  fi
   if [ -n "$fakemm" ]; then
     kill "$fakemm" 2>/dev/null || true
     wait "$fakemm" 2>/dev/null || true
@@ -191,11 +202,18 @@ stop_fake() {
   fi
 }
 current="" # the mode that is running
+stop_alertmanager() {
+  [ "$current" = alertmanager ] || return 0
+  docker rm -f "$E2E_AM_GRAFANA" "$E2E_AM_KARMA" >/dev/null 2>&1 || true
+  kc delete ns k9w-e2e-am --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1 || true
+  current=""
+}
 cleanup() {
   # An interrupted run (a step timeout in CI, Ctrl-c) keeps the server output too.
   [ -z "$current" ] || keep_logs "$current" 2>/dev/null || true
   stop_server
   stop_fake
+  stop_alertmanager
   rm -rf "$work" # the users file, keys file, AI config and server logs
 }
 trap cleanup EXIT
@@ -233,7 +251,42 @@ keep_logs() { # mode
     *-ai*) cp "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
     local-backup) cp "$work/fakes3.log" "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
     local-mm) cp "$work/fakemm.log" "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
+    alertmanager)
+      cp "$work/fakehook.log" "$results/$1/" 2>/dev/null || true
+      # What the senders say about k9w (Prometheus: 401 and the like), for a failed run.
+      for d in prom-push prom-bad vmalert; do
+        kc -n k9w-e2e-am logs "deploy/$d" --tail=200 >"$results/$1/$d.log" 2>&1 || true
+      done
+      ;;
   esac
+}
+
+# The alertmanager mode: the pinned images in the node (docker pull with a credential-free config, then
+# an import into containerd; kind load does not work on every node image), amtool v0.35.1, the webhook
+# echo server, and the address of the host for the pods (the docker network's gateway).
+am_images() {
+  local node="${ctx#kind-}-control-plane" img
+  for img in docker.io/prom/prometheus:v3.5.0 docker.io/victoriametrics/vmalert:v1.131.0 docker.io/victoriametrics/victoria-metrics:v1.131.0; do
+    docker exec "$node" crictl inspecti "$img" >/dev/null 2>&1 && continue
+    docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img" >/dev/null || return 1
+    docker save "$img" | docker exec -i "$node" ctr --namespace=k8s.io images import --digests - >/dev/null || return 1
+  done
+  # Grafana and Karma run in docker next to k9w (host network), not in the cluster.
+  for img in docker.io/grafana/grafana:12.1.0 ghcr.io/prymitive/karma:v0.121; do
+    docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img" >/dev/null || return 1
+  done
+}
+start_fake_hook() {
+  rm -f "$work/fakehook.port"
+  FAKE_HOOK_PORT=0 FAKE_HOOK_PORT_FILE="$work/fakehook.port" node "$here/fake-hook.mjs" >"$work/fakehook.log" 2>&1 &
+  fakehook=$!
+  for _ in $(seq 100); do
+    [ -s "$work/fakehook.port" ] && break
+    kill -0 "$fakehook" 2>/dev/null || { echo "error: fake webhook server did not start:" >&2; cat "$work/fakehook.log" >&2; return 1; }
+    sleep 0.1
+  done
+  [ -s "$work/fakehook.port" ] || { echo "error: webhook server did not publish a port" >&2; return 1; }
+  export E2E_FAKE_HOOK="http://127.0.0.1:$(cat "$work/fakehook.port")"
 }
 
 # The scripted model provider on a free port, and an --ai-config with two models that
@@ -473,6 +526,31 @@ run_mode() {
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-ai --ai-config "$ai_config" \
         --alerts-mattermost-edit-interval=1s --cluster-allow-cidrs 127.0.0.0/8
       ;;
+    alertmanager)
+      # k9w as an Alertmanager (local-alertmanager.spec.mjs). The receiver listens on all addresses of the
+      # host: the pods reach it at the docker network's gateway. DOCKER_CONFIG without the credential helper
+      # (the helper is not on the PATH of a non-interactive shell).
+      command -v docker >/dev/null && command -v go >/dev/null || { echo "error: alertmanager needs docker and go" >&2; result[$mode]=1; return 0; }
+      local -x DOCKER_CONFIG="$work/docker"
+      mkdir -p "$DOCKER_CONFIG"
+      echo '{}' >"$DOCKER_CONFIG/config.json"
+      [ ! -d "$HOME/.docker/cli-plugins" ] || ln -sfn "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG/cli-plugins"
+      am_images || { echo "error: cannot load the images of the alertmanager mode" >&2; result[$mode]=1; return 0; }
+      mkdir -p "$work/bin"
+      GOBIN="$work/bin" go install github.com/prometheus/alertmanager/cmd/amtool@v0.35.1 || { echo "error: cannot install amtool v0.35.1" >&2; result[$mode]=1; return 0; }
+      export E2E_AM_DIR="$work/alertmanager" E2E_AMTOOL="$work/bin/amtool" E2E_AM_PORT="${E2E_AM_PORT:-19094}"
+      E2E_AM_HOST_IP="${E2E_AM_HOST_IP:-$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)}"
+      export E2E_AM_HOST_IP
+      [ -n "$E2E_AM_HOST_IP" ] || { echo "error: no gateway address of the docker network kind" >&2; result[$mode]=1; return 0; }
+      # An existing namespace might belong to another run. Only clean up
+      # fixtures this process created.
+      kc create ns k9w-e2e-am >/dev/null || { result[$mode]=1; return 0; }
+      export E2E_AM_GRAFANA="k9w-e2e-grafana-${work##*/}" E2E_AM_KARMA="k9w-e2e-karma-${work##*/}"
+      current=alertmanager
+      start_fake_hook || { result[$mode]=1; return 0; }
+      add_users "$work/alertmanager/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --cluster-allow-cidrs 127.0.0.0/8 --alerts-listen "0.0.0.0:$E2E_AM_PORT"
+      ;;
     local-authz)
       # Several clusters, kubeconfigs and users (local-authz.spec.mjs): the second cluster comes in four
       # times through ServiceAccounts the spec makes (impersonation, view only, per namespace, revoked).
@@ -494,13 +572,15 @@ run_mode() {
       return 2
       ;;
   esac
-  echo "   idle RSS: $(rss)"
+  [ "$mode" = alertmanager ] || echo "   idle RSS: $(rss)"
   # Failure screenshots and traces land in hack/e2e/test-results (git-ignored).
   # E2E_RESULTS (default test-results) lets two runs of one mode go side by side.
   res="$results/$mode"
   rm -rf "$res"
-  (cd "$here" && E2E_OUT="$res" node node_modules/@playwright/test/cli.js test --project "$mode") || rc=$?
-  echo "   RSS after the run: $(rss)"
+  local -a args=()
+  [ -z "${E2E_GREP:-}" ] || args+=(--grep "$E2E_GREP")
+  (cd "$here" && E2E_OUT="$res" node node_modules/@playwright/test/cli.js test --project "$mode" "${args[@]}") || rc=$?
+  [ "$mode" = alertmanager ] || echo "   RSS after the run: $(rss)"
   scan_log "$work/$mode.log" || rc=1
   if [ "$rc" -ne 0 ]; then
     echo "-- server log ($mode), last 40 lines:"
@@ -509,6 +589,7 @@ run_mode() {
   fi
   stop_server
   stop_fake
+  stop_alertmanager
   result[$mode]=$rc
   return 0
 }

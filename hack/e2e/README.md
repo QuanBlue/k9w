@@ -1,8 +1,8 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/k9w` binary in Chromium against a
-kind cluster. `run.sh` runs thirteen server modes by default; two more run on request,
-`local-webkit` (in WebKit) and `local-authz` (needs a second cluster):
+kind cluster. `run.sh` runs fourteen server modes by default. Three more run on request,
+`local-webkit` (in WebKit), `local-authz` (needs a second cluster) and `alertmanager` (needs Docker and Go).
 
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
@@ -21,7 +21,14 @@ kind cluster. `run.sh` runs thirteen server modes by default; two more run on re
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
 | `local-mm` | `serve --kubeconfig --users-file <tmp> --feature-ai --ai-config <tmp> --alerts-mattermost-edit-interval=1s` (with `fake-mm.mjs` and `fake-llm.mjs`) | `local-mm.spec.mjs` |
 | `local-webkit` | `serve --kubeconfig --users-file <tmp>`, in **WebKit** | `local-webkit.spec.mjs` |
+| `alertmanager` | `serve --kubeconfig --users-file <tmp> --alerts-listen 0.0.0.0:19094` (with `fake-hook.mjs`; Prometheus, vmalert and VictoriaMetrics in namespace `k9w-e2e-am` from `am-fixtures.mjs`; amtool, Grafana and Karma) | `local-alertmanager.spec.mjs` |
 | `local-authz` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-exec --feature-port-forward --feature-ai --protected-namespaces authz-locked --install-name e2e-authz`; needs `E2E_SECOND_KUBECONFIG` | `local-authz.spec.mjs` |
+
+`alertmanager` checks Prometheus and vmalert push and resolution, a rejected token, pull from Prometheus and from vmalert through VictoriaMetrics, and Alertmanager API v2 compatibility with amtool, Grafana and Karma. It also checks webhook routing, inhibition, namespace filtering in the browser and the API, and who may create or expire a silence. The tests run in order against one temporary k9w instance.
+
+Use a disposable single-node kind cluster on a host with Docker host networking. The runner imports pinned images into the control-plane node, runs Grafana and Karma with Docker, and installs amtool v0.35.1 into a temporary directory with Go. The first run needs network access. The runner creates namespace `k9w-e2e-am` and two temporary containers, then removes them during cleanup. It stops if the namespace already exists. Run one copy at a time.
+
+The receiver listens on all interfaces on port 19094 (`E2E_AM_PORT`). The pods reach it through the IPv4 gateway of the Docker `kind` network (`E2E_AM_HOST_IP` overrides it). The host also needs free loopback ports 19090 and 18428 for kubectl port forwards and 13000 and 18080 for Grafana and Karma. The webhook recorder picks a free loopback port.
 
 `local-authz` is the authorization matrix across clusters, kubeconfigs and users. The second cluster (`E2E_SECOND_KUBECONFIG`, required) is added four times through ServiceAccounts the spec makes in `k9w-authz`: `lab` (impersonation, with its own impersonator role pinned to the user `k9w:install:e2e-authz`), `lab-ro` (shared identity, `view`), `lab-ns` (shared identity, `edit` in `team-a`, `view` in `team-b`) and `dead` (shared identity, its ServiceAccount deleted half-way). Eight accounts (`super`, `ca-lab`, `ca-labns`, `ed-a`, `vw-b`, `multi`, `none`, `pending`) get rows in the access tables; the spec computes the expected answer of every user x cluster x namespace x action from the documented rules and asks the REST API and the WebSocket (reads, Secrets, logs, can-i, writes, exec, port forwarding, nodes), then the admin API by role, a direct-API pentest (IDOR, a cluster admin's grants, reserved groups, raw `Impersonate-*` headers, CSRF and Origin), changes while users work (a downgrade, a removal, a deleted account, a revoked and a restored kubeconfig right, a revoked token, a deleted cluster, a moved server address, a restart), the assistant's refusals and the guide by role. Expected vs actual goes to `$E2E_SHOTS/authz-matrix.{md,json}`; the last test fails with the list of cells that differ. It cleans up what it made (`E2E_AUTHZ_KEEP=1` keeps it). Workloads named `authz-*` go in `team-a`, `team-b`, `staging` and `authz-locked` of the second cluster (namespaces it made are deleted) and in `k9w-e2e-authz` and `authz-locked` of the primary. It is not among the default modes (it needs the second cluster); CI runs it with a second kind cluster.
 
@@ -41,9 +48,11 @@ The `local-debug` mode applies `fixtures-debug.yaml` (namespace `k9w-e2e-debug`:
 ## Run
 
 ```sh
-make e2e                                   # build, then the twelve default modes
+make e2e                                   # build, then the default modes
 E2E_KUBECONFIG=/path/to/kind.kubeconfig make e2e
 hack/e2e/run.sh local                      # one mode, binary already built
+hack/e2e/run.sh alertmanager               # real monitoring tools, binary already built
+E2E_GREP='setup|permissions' hack/e2e/run.sh alertmanager  # include setup when filtering
 ```
 
 `run.sh`:
@@ -58,8 +67,7 @@ hack/e2e/run.sh local                      # one mode, binary already built
    (re)installs two Helm releases from the local chart `charts/hello` (`k9w-hello`
    with two revisions, `k9w-second`) with the `helm` CLI, which must be on the
    PATH; the Helm specs roll back and uninstall them and check the result with `helm`;
-3. for each mode starts the server on `127.0.0.1:$E2E_PORT`, prints its RSS
-   idle and after the run, runs the project and stops the server it started;
+3. starts the server on `127.0.0.1:$E2E_PORT`, runs the project and stops the server it started. Modes other than `alertmanager` also print RSS before and after the project.
 4. for the local modes, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
    (`k9w:super-admin`) and `e2e-scoped` (`k9w:viewer`, for the access-table test of `local-write`: it edits the primary cluster's table, applies the namespace bindings of the generated manifest and restores both at the end) with random `e2e-…` passwords in a temp users file, removed on
    exit;

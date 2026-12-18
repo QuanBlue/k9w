@@ -97,8 +97,15 @@ func (s *Service) hasEnabledAlertTarget(data map[string][]byte, cluster string, 
 	return false
 }
 
-func (s *Service) hasEngineAlertTarget(data map[string][]byte, cluster string, st Settings) bool {
-	if s.hasEnabledAlertTarget(data, cluster, st) {
+// hasWebhookReceiver says whether the cluster's Alertmanager configuration has a webhook receiver: that is a
+// place to send alerts to even when no chat channel is linked.
+func (s *Service) hasWebhookReceiver(ctx context.Context, cluster string, st Settings) bool {
+	c := s.amConfigFor(ctx, cluster, st)
+	return c.cfg != nil && hasWebhooks(c.cfg)
+}
+
+func (s *Service) hasEngineAlertTarget(ctx context.Context, data map[string][]byte, cluster string, st Settings) bool {
+	if s.hasEnabledAlertTarget(data, cluster, st) || s.hasWebhookReceiver(ctx, cluster, st) {
 		return true
 	}
 	if !isPrimaryCluster(cluster) || !st.Rules[KindClusterUnreachable].Enabled {
@@ -130,7 +137,10 @@ func (s *Service) collectEvents(ctx context.Context) {
 		case ce := <-s.events:
 			snap, err := s.loadSnap(ctx)
 			if err == nil && !s.hasAnyAlertTarget(snap.Data, ce.cluster) {
-				continue // nobody to tell
+				st, err := s.settingsFromData(snap.Data, ce.cluster)
+				if err == nil && !s.hasWebhookReceiver(ctx, ce.cluster, st) {
+					continue // nobody to tell
+				}
 			}
 			err = mutate(ctx, s.o.Backend, clusterKey(ce.cluster, keyRuntime), func(rt *runtime) error {
 				rt.Inbox = append(rt.Inbox, ce.event)
@@ -167,7 +177,7 @@ func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 			s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", err)
 		} else {
 			st, serr := s.settingsFromData(snap.Data, cluster)
-			if serr == nil && s.hasEngineAlertTarget(snap.Data, cluster, st) {
+			if serr == nil && s.hasEngineAlertTarget(ctx, snap.Data, cluster, st) {
 				vols := s.volumesFor(cluster)
 				// The kubelets are polled only while the volume rule needs it.
 				want := st.Rules[KindPVCUsage].Enabled && vols != nil

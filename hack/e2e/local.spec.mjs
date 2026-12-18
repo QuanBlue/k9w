@@ -3052,14 +3052,17 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(chan.locator(".al-ch-name")).toBeFocused();
     await page.waitForTimeout(300);
     await expect(ce.locator(".info-tip-open")).toHaveCount(0);
-    // A second channel of the other type can sit next to it (Channels lists both); removing it before Save drops it.
+    // A second channel of the other type can sit next to it (Channels overview lists both); opening and removing it before Save drops it.
     await ce.locator('[data-act="add-channel"]').click();
     await pick(/^Channels \(2\)/);
-    await expect(ce.locator(".al-chan")).toHaveCount(2);
-    await choose(ce.locator(".al-chan").nth(1).locator(".al-ch-type"), "mattermost");
-    await expect(ce.locator(".al-chan").nth(1)).toHaveAttribute("data-channel-type", "mattermost");
-    await ce.locator(".al-chan").nth(1).locator('[data-act="remove-channel"]').click();
+    await expect(ce.locator("[data-channel-overview]")).toHaveCount(2);
+    await ce.locator("[data-channel-overview]").nth(1).click();
     await expect(ce.locator(".al-chan")).toHaveCount(1);
+    await choose(ce.locator(".al-chan").first().locator(".al-ch-type"), "mattermost");
+    await expect(ce.locator(".al-chan").first()).toHaveAttribute("data-channel-type", "mattermost");
+    await ce.locator(".al-chan").first().locator('[data-act="remove-channel"]').click();
+    await pick(/^Channels \(1\)/);
+    await expect(ce.locator("[data-channel-overview]")).toHaveCount(1);
     await expect(navNames()).toHaveText(["Alerts", "Sources", "Channels (1)", "Telegram", "Rules", "Limits", "Routing", "Assistant in the group", "Silences", "History", "Delivery log (0)"]);
 
     if (shotsDir) {

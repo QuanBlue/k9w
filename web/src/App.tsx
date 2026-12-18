@@ -43,7 +43,6 @@ import { DEFAULT_FILE_MAX_BYTES, DEFAULT_MAX_SESSIONS, terminals } from "./term/
 import { ContainersList, ResourceList } from "./views/TableView";
 import { LoadSpinner, PendingView } from "./components/LoadSpinner";
 import { isPageHidden, onVisibilityChange, restoreScrolls, retainable, RETAIN_MAX_MS, snapshotScreen, viewsLoading, viewsSlow } from "./viewLoad";
-import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { prefChanged } from "./prefsBus";
@@ -63,6 +62,7 @@ import { visible } from "./text/visible";
 
 // Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
 // first paint of a table never waits for them and they cost nothing until they are opened.
+const EditView = lazyView(() => import("./views/EditView").then((m) => ({ default: m.EditView })), "Edit", "the YAML editor");
 const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ default: m.AdminView })), "Admin", "the admin console");
 const ProfileView = lazyView(() => import("./views/ProfileView"), "Profile", "the profile page");
 const PulsesView = lazyView(() => import("./views/PulsesView").then((m) => ({ default: m.PulsesView })), "Pulses", "the Pulses dashboard");

@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.16.0 (2026-12-18)](#v0160-2026-12-18) · [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,12 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.16.0 (2026-12-18)
+
+- [Alertmanager](Alertmanager) receives alerts from Prometheus or vmalert and can pull alerts from remote clusters. Route external alerts and built-in rules to chat or webhooks, configure inhibition and silences, and inspect delivery history.
+- Open `:alerts` to see alerts and groups, inspect affected objects or silence alerts within your permissions. The API v2 works with amtool, Grafana and Karma.
+- Pod age stays current across cached watches and metrics refreshes. Container image names have more room and duplicate menu actions share one entry.
 
 ## v0.15.0 (2026-12-17)
 
@@ -235,8 +241,9 @@ The first tagged release: browsing and operating resources with k9s keys, local 
 
 1. Set `version` and `appVersion` in `deploy/helm/k9w/Chart.yaml`.
 2. Date the version's section in `CHANGELOG.md`.
-3. Merge to `master`.
-4. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Run `make release-check VERSION=vX.Y.Z` to verify the release notes, site, frontend bundle size, lint, tests and Helm chart locally.
+4. Merge to `master` and check the image workflow for that commit.
+5. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 The tag run publishes nothing unless the chart and CHANGELOG match the tag and CI and every e2e mode pass on that commit. For a flaky failure, re-run the failed jobs; a real failure needs a fix and a new tag.
 

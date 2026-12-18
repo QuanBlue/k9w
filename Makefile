@@ -26,13 +26,21 @@ DEV_EXTERNAL_URL := http://localhost:5173
 # `make dev DEV_FLAGS=` runs with every feature at its safe default.
 DEV_FLAGS        ?= --feature-exec
 
-.PHONY: help build web dev test cover test-go test-web lint lint-go lint-web size vuln e2e bench image icons clean dist cross
+.PHONY: help release-check build web dev test cover test-go test-web lint lint-go lint-web size vuln e2e bench image icons clean dist cross
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
 
 web: ## Install frontend deps (npm ci) and build web/dist
 	cd web && npm ci && K9W_VERSION="$(VERSION)" npm run build
+
+release-check: ## Check release metadata, site, fresh web bundle, lint, tests and Helm before pushing
+	bash hack/release-notes.sh "$(patsubst v%,%,$(VERSION))" >/dev/null
+	python3 hack/site-check.py
+	$(MAKE) web
+	$(MAKE) size
+	$(MAKE) lint test
+	bash hack/helm-lint.sh
 
 build: web ## Build the static binary with the frontend embedded: bin/k9w
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/k9w ./cmd/k9w

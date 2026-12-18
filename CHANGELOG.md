@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-18
+
 ### Added
 
 - **Alertmanager API v2:** `GET /alertmanager/<cluster>/api/v2/status|receivers|alerts|alerts/groups|silences|silence/<id>`, `POST …/silences` and `DELETE …/silence/<id>` on the web port, with Alertmanager's bodies, query parameters and errors, so `amtool`, Grafana's Alertmanager data source and Karma work against k9w. Callers are a signed-in user (the alerts and silences of the namespaces they may read; alerts without a `namespace` label, `status` and `receivers` for cluster admins and up) or a `read` or `silence` token of the cluster. An editor may silence only with an equality on a `namespace` they may edit; other silences need a cluster admin or a `silence` token, which acts as one. `createdBy` is forced to the account or `token:<name>`, and every change is audited as `alert_silence`. `ingress.alertsReceiver` no longer makes a second Ingress: `ingress.alertsReceiver.enabled` (`--alerts-ingest-on-main`) serves the two ingest routes on the web port too, so one Ingress carries the receiver and the API v2. See [deploy.md](docs/deploy.md#alertmanager-api-v2-amtool-grafana-karma).
@@ -23,6 +25,9 @@ change flags, chart values or the API.
 - **Alerts run on the Alertmanager engine:** routing, silences, the notification log, inhibition and time intervals use upstream Alertmanager packages. Delivery follows Alertmanager grouping and timing. Mutes are stored as silences and move over by themselves on upgrade; nothing already sent is sent again. A rule can set an optional `severity` (`critical`, `warning` or `info`). A replica of an older release refuses the newer alerts store, so upgrade every replica together.
 - **Alert timing follows Alertmanager:** a new group of alerts is sent after `group_wait` (30 seconds by default, was 2 minutes), or at once when its alerts started longer ago; an alert that joins a group already sent, and a resolution, wait for the group's next flush (`group_interval`, 5 minutes); a reminder repeats the whole group `repeat_interval` after the group's last message, not each alert on its own. Pod alerts carry a `node` label and Job alerts a `job_name` label (was `job`). Silences and the notification log move from the Secret `k9w-alerts` to `k9w-alertmanager` on the first start.
 
+- **Containers: wider IMAGE column:** image columns (IMAGE, IMAGES) now grow to 96 characters instead of 48, so a long registry path keeps the image name and tag in view; a longer reference still ends in an ellipsis and shows in full on hover.
+- **Containers: shorter row menu:** `Enter` and `l` (both open the container's logs) share one **Logs** row showing `<enter> <l>`, and the list no longer offers **Logs (all containers)** / `Shift-l`: the logs of all containers stay on the pod, in pod lists and in the logs container picker. Any row menu now shows two actions with the same label as one row with both keys.
+
 ### Fixed
 
 - **Pulled alerts across replicas:** every replica serves the leader’s pulled alerts in Alertmanager API v2 and `:alerts`, and can read the pull status.
@@ -30,10 +35,6 @@ change flags, chart values or the API.
 - **Webhook-only receivers** now deliver alerts and security events without a linked chat channel. Built-in alerts send resolutions when configured, and can fire again after resolving.
 - **Routing audit entries** now list multiple receivers correctly. A semicolon between receivers previously caused the audit log to replace the detail with `<invalid>`.
 - **Stale `AGE` and `LAST SEEN` on shared watches and metrics updates:** cached table snapshots (second tab, drill-down views sharing a watch, reconnects within the linger window, paced replay) and periodic CPU/memory/volume column updates no longer reset live row ages back to the text from when the hub first received the row. The server now sends each aged row's elapsed time (`ageMs`, plus frame backlog wait on held frames), and the client shifts live age ticking and sorting by it.
-### Changed
-
-- **Containers: wider IMAGE column:** image columns (IMAGE, IMAGES) now grow to 96 characters instead of 48, so a long registry path keeps the image name and tag in view; a longer reference still ends in an ellipsis and shows in full on hover.
-- **Containers: shorter row menu:** `Enter` and `l` (both open the container's logs) share one **Logs** row showing `<enter> <l>`, and the list no longer offers **Logs (all containers)** / `Shift-l`: the logs of all containers stay on the pod, in pod lists and in the logs container picker. Any row menu now shows two actions with the same label as one row with both keys.
 
 ## [0.15.0] - 2026-12-17
 
@@ -1948,7 +1949,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/QuanBlue/k9w/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/QuanBlue/k9w/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/QuanBlue/k9w/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/QuanBlue/k9w/compare/v0.13.0...v0.14.0

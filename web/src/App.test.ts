@@ -422,7 +422,7 @@ describe("App shell", () => {
     expect(captured.views.has("ShellView")).toBe(true);
 
     nav({ ns: "default", resource: "pods", name: "p1", view: "edit" });
-    expect(captured.views.has("EditView")).toBe(true);
+    expect(captured.views.has("Edit")).toBe(true);
 
     nav({ ns: "default", resource: "roles", name: "r1", view: "rules" });
     expect(captured.views.has("Rules")).toBe(true);

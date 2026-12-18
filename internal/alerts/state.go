@@ -130,10 +130,10 @@ type Status struct {
 
 // Open is a condition that is true now, or a security event not sent yet.
 type Open struct {
-	Kind      string    `json:"kind"`
-	Namespace string    `json:"ns,omitempty"`
-	Name      string    `json:"name"`
-	Resource  string    `json:"resource,omitempty"`
+	Kind      string `json:"kind"`
+	Namespace string `json:"ns,omitempty"`
+	Name      string `json:"name"`
+	Resource  string `json:"resource,omitempty"`
 	// Node is the node of a pod when it was first seen (the "node" label).
 	Node      string    `json:"node,omitempty"`
 	Detail    string    `json:"detail,omitempty"`

@@ -61,8 +61,8 @@ type flushState struct {
 	// next holds the groups' next flush after this one.
 	next    map[string]time.Time
 	flushed map[string]bool
-	hooks []hookJob
-	hist  []am.Record
+	hooks   []hookJob
+	hist    []am.Record
 }
 
 // targetsFor are the chat targets of receiver: every target with the
@@ -201,15 +201,14 @@ func (s *Service) plan(ctx context.Context, cluster string, rt *runtime, st Sett
 	cfg := fs.conf.cfg
 
 	type group struct {
-		order       int
-		name        string
-		gk, rcv     string
-		labels      model.LabelSet
-		seenKeys    map[string]bool
-		keys        []string
-		byTarget    map[string][]string
-		tmpl        *am.TemplateOverride
-		firstSeenAt time.Time
+		order    int
+		name     string
+		gk, rcv  string
+		labels   model.LabelSet
+		seenKeys map[string]bool
+		keys     []string
+		byTarget map[string][]string
+		tmpl     *am.TemplateOverride
 	}
 	groups := map[[2]string]*group{}
 	add := func(g am.Group, order int, name, state, key, targetID string) {

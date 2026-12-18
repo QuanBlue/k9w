@@ -919,7 +919,63 @@ Any replica accepts requests. The external alerts and the hashed tokens are kept
 every 5 seconds and only when something changed, so a restart or another replica loses nothing. The receiver paths have no
 base path (`--alerts-listen` is its own listener): a sub path for k9w (`ingress.path`) does not apply to it. The Secret is
 shared by all clusters (1 MiB, compressed values, at most 512 KiB per cluster before the write is refused with a message in
-the receiver status), so keep the number of external alerts reasonable.
+the receiver status), so keep the number of external alerts reasonable. The silences, the notification log, the alert
+routing of each cluster and its history are kept in the same Secret (on the first start of this release they move there
+from `k9w-alerts`); a backup holds only the routing and the silences of each cluster.
+
+### Alert routing
+
+k9w's own alerts and the received ones go through the same Alertmanager engine, per cluster: routing, grouping, silences,
+inhibition and time intervals, with Alertmanager's timing. Without a configuration of its own, a cluster uses the one k9w
+generates from its alert settings: one receiver `default` that sends to every enabled channel, `group_by: [alertname]`,
+`group_wait: 30s`, `group_interval: 5m`, `repeat_interval` the repeat hours of the settings, and these inhibit rules:
+
+- `K9wClusterUnreachable` mutes the other alerts of the cluster k9w cannot reach;
+- `K9wNodeNotReady` mutes the alerts of the pods on that node (`equal: [node]`);
+- a `critical` alert mutes the `warning` alert of the same `alertname` and `namespace`;
+- a kube-prometheus alert mutes k9w's alert on the same object (`KubePodCrashLooping` → `K9wCrashLoop`, `KubeJobFailed` →
+  `K9wJobFailed` on `job_name`, `KubeDeploymentReplicasMismatch` → `K9wWorkloadUnavailable`, `KubeHpaMaxedOut`,
+  `KubePersistentVolumeFillingUp`, `KubeNodeNotReady`, `KubePodNotReady`, `KubeContainerWaiting`).
+
+A cluster admin or super-admin can replace it in the [API](api.md#appendix-o-alerts) with an `alertmanager.yml` that has
+`route`, `receivers`, `inhibit_rules`, `time_intervals` and `global.resolve_timeout` only (64 KiB at most). A receiver
+sends to its `webhook_configs` and to the k9w channels bound to it, optionally with its own title and text (Alertmanager
+template data and functions; cut at 4096 characters for Telegram and 16 000 for Mattermost-compatible, 2 seconds at most;
+when it fails, the default message is sent and the error is in the status). A template loops only over the data (`range
+.Alerts`, at most two levels) and cannot define or call other templates. The generated configuration has the inhibit
+rules above; one of your own has only those it lists (the view offers them).
+
+With Helm, `alerts.clusters.<id>.config` sets the YAML of a cluster and locks it in the console (the channel bindings stay
+editable):
+
+```yaml
+alerts:
+  clusters:
+    default:
+      config: |
+        route:
+          receiver: ops
+          group_by: [alertname, namespace]
+          routes:
+            - matchers: [severity="critical"]
+              receiver: oncall
+              repeat_interval: 1h
+        receivers:
+          - name: ops
+          - name: oncall
+            webhook_configs:
+              - url: https://oncall.example.com/k9w
+networkPolicy:
+  alertWebhooks:
+    enabled: true
+    to: [{ipBlock: {cidr: 203.0.113.10/32}}]
+    ports: [443]
+```
+
+Webhook URLs follow the outbound address rules of k9w when saved and when called; with a NetworkPolicy, open them with
+`networkPolicy.alertWebhooks` (with `networkPolicy.strict`, `to` is required). The rule **Alert source silent** (off by
+default) fires when a cluster received external alerts in the last day and then nothing for 15 minutes; keep an
+always-firing alert (the `Watchdog` of kube-prometheus) to use it.
 
 ## Mattermost-compatible alerts
 

@@ -671,6 +671,16 @@
           }
         },
         "publicURL": {"type": "string", "pattern": "^(https?://[^\\s?#@]+)?$"},
+        "clusters": {
+          "description": "Alertmanager configuration (YAML) of a cluster's alert routing, keyed by cluster id; locks it in the console.",
+          "type": "object",
+          "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"config": {"type": "string", "maxLength": 65536}}
+          }
+        },
         "certificateExpiry": {"type": "boolean"}
       }
     },
@@ -803,6 +813,15 @@
           }
         },
         "audit": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "to": {"type": "array", "items": {"type": "object"}},
+            "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+          }
+        },
+        "alertWebhooks": {
           "type": "object",
           "additionalProperties": false,
           "properties": {

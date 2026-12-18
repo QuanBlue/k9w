@@ -829,6 +829,29 @@ Mattermost-compatible URLs / optional channelId / delivery / names — never bot
 {{- $mmCfg := ($mmPlan.config | default dict).clusters | default dict -}}
 {{- if not (empty $tgCfg) -}}{{- $_ := set $cfg "telegram" (dict "clusters" $tgCfg) -}}{{- end -}}
 {{- if not (empty $mmCfg) -}}{{- $_ := set $cfg "mattermost" (dict "clusters" $mmCfg) -}}{{- end -}}
+{{- /* alerts.clusters.<id>.config: the Alertmanager configuration (YAML) of a cluster; Helm locks it in the console. */ -}}
+{{- $amCfg := dict -}}
+{{- range $k, $v := ((.Values.alerts).clusters | default dict) -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "alerts.clusters: %q is not a valid cluster id (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- if not (kindIs "map" $v) -}}
+{{- fail (printf "alerts.clusters.%s must be a map" $k) -}}
+{{- end -}}
+{{- range $f, $_ := $v -}}
+{{- if ne $f "config" -}}{{- fail (printf "alerts.clusters.%s.%s is not a known key (config)" $k $f) -}}{{- end -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $v.config) -}}
+{{- if not (kindIs "string" $v.config) -}}
+{{- fail (printf "alerts.clusters.%s.config must be a string (the Alertmanager YAML; use a block scalar)" $k) -}}
+{{- end -}}
+{{- if gt (len $v.config) 65536 -}}
+{{- fail (printf "alerts.clusters.%s.config is larger than 64 KiB" $k) -}}
+{{- end -}}
+{{- if ne (trim $v.config) "" -}}{{- $_ := set $amCfg $k (dict "config" $v.config) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not (empty $amCfg) -}}{{- $_ := set $cfg "alertmanager" (dict "clusters" $amCfg) -}}{{- end -}}
 {{- toJson $cfg -}}
 {{- end -}}
 

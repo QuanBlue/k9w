@@ -255,6 +255,10 @@ func (s *Service) PutAMConfig(ctx context.Context, cluster, yaml string, b am.Bi
 	if err != nil {
 		return ConfigChange{}, err
 	}
+	if checkURL == nil {
+		pol := s.mmNetPolicy()
+		checkURL = func(u string) error { return pol.CheckServer(ctx, u) }
+	}
 	b = am.NormBindings(b)
 	helm := s.helmAMConfig(cid)
 	if helm != "" {
@@ -437,6 +441,3 @@ func (s *Service) History(ctx context.Context, cluster, fingerprint string, limi
 	}
 	return out, nil
 }
-
-// isDefaultCluster says whether id is the primary cluster.
-func isDefaultCluster(id string) bool { return id == clusters.DefaultID }

@@ -3,8 +3,10 @@ package am
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"text/template"
+	"text/template/parse"
 	"time"
 
 	"github.com/prometheus/alertmanager/alert"
@@ -35,14 +37,85 @@ func (w *limitWriter) Write(p []byte) (int, error) {
 	return w.b.Write(p)
 }
 
-func parse(text string) (*template.Template, error) {
-	return template.New("").Option("missingkey=zero").Funcs(template.FuncMap(amtemplate.DefaultFuncs)).Parse(text)
+// maxRangeDepth bounds nested range actions.
+const maxRangeDepth = 2
+
+func parseTemplate(text string) (*template.Template, error) {
+	t, err := template.New("").Option("missingkey=zero").Funcs(template.FuncMap(amtemplate.DefaultFuncs)).Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	if len(t.Templates()) > 1 {
+		return nil, errors.New("define and block are not supported")
+	}
+	if err := checkTree(t.Tree.Root, 0); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// rangesOverData says whether a range loops over a field of the data
+// (.Alerts, $.Alerts, $a.Labels.SortedPairs): never over a number, a
+// variable or what a function returns, which the data does not bound.
+func rangesOverData(p *parse.PipeNode) bool {
+	if p == nil || len(p.Cmds) != 1 || len(p.Cmds[0].Args) != 1 {
+		return false
+	}
+	switch a := p.Cmds[0].Args[0].(type) {
+	case *parse.FieldNode:
+		return true
+	case *parse.VariableNode:
+		return len(a.Ident) > 1
+	}
+	return false
+}
+
+// checkTree refuses what could run for long without writing anything: an
+// execution cannot be stopped once started, and only the output is capped.
+// Loops over the data are bounded by the alerts of a group; a loop over a
+// number, a recursive template, or deeply nested loops are not.
+func checkTree(n parse.Node, depth int) error {
+	switch n := n.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return nil
+		}
+		for _, c := range n.Nodes {
+			if err := checkTree(c, depth); err != nil {
+				return err
+			}
+		}
+	case *parse.TemplateNode:
+		return errors.New("template calls are not supported")
+	case *parse.RangeNode:
+		if depth+1 > maxRangeDepth {
+			return fmt.Errorf("at most %d nested range actions", maxRangeDepth)
+		}
+		if !rangesOverData(n.Pipe) {
+			return errors.New("range may only loop over a field of the data, such as .Alerts or .Labels.SortedPairs")
+		}
+		if err := checkTree(n.List, depth+1); err != nil {
+			return err
+		}
+		return checkTree(n.ElseList, depth)
+	case *parse.IfNode:
+		if err := checkTree(n.List, depth); err != nil {
+			return err
+		}
+		return checkTree(n.ElseList, depth)
+	case *parse.WithNode:
+		if err := checkTree(n.List, depth); err != nil {
+			return err
+		}
+		return checkTree(n.ElseList, depth)
+	}
+	return nil
 }
 
 // Execute runs text on data within timeout; the output may not pass maxLen
 // bytes.
 func Execute(text string, data *amtemplate.Data, maxLen int, timeout time.Duration) (string, error) {
-	t, err := parse(text)
+	t, err := parseTemplate(text)
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +146,9 @@ func Execute(text string, data *amtemplate.Data, maxLen int, timeout time.Durati
 		}
 		return r.s, nil
 	case <-timer.C:
-		// text/template cannot be stopped; the goroutine ends with its output cap.
+		// text/template cannot be stopped: the goroutine runs on until the
+		// template ends or its output passes the cap. parseTemplate refuses the
+		// templates that could loop for long without output.
 		return "", fmt.Errorf("the template ran longer than %s", timeout)
 	}
 }
@@ -96,7 +171,16 @@ func CheckTemplate(t *TemplateOverride) error {
 	return nil
 }
 
-var dataTemplate, _ = amtemplate.New()
+// dataTemplate builds upstream's template data; Data sets the external URL
+// itself, but upstream reads it (nil without one).
+var dataTemplate = func() *amtemplate.Template {
+	t, err := amtemplate.New()
+	if err != nil {
+		panic("am: " + err.Error())
+	}
+	t.ExternalURL = &url.URL{}
+	return t
+}()
 
 // Data is upstream's template data for alerts of a group, their status taken
 // at now rather than from the wall clock.

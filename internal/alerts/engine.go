@@ -365,8 +365,8 @@ type message struct {
 	// group and receiver are the aggregation group and its receiver;
 	// groupLabels its labels, tmpl the receiver's own message.
 	group, receiver string
-	groupLabels      model.LabelSet
-	tmpl             *am.TemplateOverride
+	groupLabels     model.LabelSet
+	tmpl            *am.TemplateOverride
 	// alerts are the alerts of keys, in order.
 	alerts []*alert.Alert
 }
@@ -670,7 +670,6 @@ func isDupChannelFailure(rt *runtime, chID, kind, state, errMsg string) bool {
 	return false
 }
 
-
 // takeInbox turns the events into open alerts that are told once.
 func (s *Service) takeInbox(rt *runtime, st Settings, mutes *muteSet) bool {
 	if len(rt.Inbox) == 0 {
@@ -697,4 +696,3 @@ func (s *Service) takeInbox(rt *runtime, st Settings, mutes *muteSet) bool {
 	rt.Inbox = nil
 	return true
 }
-

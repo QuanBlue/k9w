@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/prometheus/alertmanager/alert"
-	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/config"
+	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/dispatch"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/common/model"
@@ -263,4 +263,3 @@ func TimeMuted(cfg *config.Config, opts dispatch.RouteOpts, now time.Time) bool 
 
 // InhibitRules of a configuration.
 func InhibitRules(cfg *config.Config) []amcommoncfg.InhibitRule { return cfg.InhibitRules }
-

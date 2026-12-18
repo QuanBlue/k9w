@@ -20,6 +20,7 @@ providers open by themselves. strict opens nothing that is not asked for. */ -}}
 {{- if and $.Values.ai.enabled $np.ai.enabled (not $np.ai.to) }}{{ fail "networkPolicy.strict: networkPolicy.ai.to is empty, so egress to the model provider is open to any address; narrow it" }}{{ end }}
 {{- if and ($np.prometheus).enabled (not ($np.prometheus).to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
 {{- if and (($.Values.audit).webhook).url ($np.audit).enabled (not ($np.audit).to) }}{{ fail "networkPolicy.strict: networkPolicy.audit.to is empty, so egress to the audit webhook is open to any address; narrow it" }}{{ end }}
+{{- if and ($np.alertWebhooks).enabled (not ($np.alertWebhooks).to) }}{{ fail "networkPolicy.strict: networkPolicy.alertWebhooks.to is empty, so egress to the alert webhooks is open to any address; narrow it" }}{{ end }}
 {{- if and $alertsOn (ne (toString ($np.telegram).enabled) "false") (not ($np.telegram).to) }}{{ fail "networkPolicy.strict: networkPolicy.telegram.to is empty, so egress is open to any address on port 443; set it to the address ranges of api.telegram.org, or to your egress proxy" }}{{ end }}
 {{- if and $mmOpen (not $mmNP.to) }}{{ fail "networkPolicy.strict: networkPolicy.mattermostCompatible.to is empty, so egress to the Mattermost-compatible server/gateway is open to any address; set it to your chat server and bot gateway address ranges" }}{{ end }}
 {{- if and (($np.metrics).enabled) (not ($np.metrics).to) }}{{ fail "networkPolicy.strict: networkPolicy.metrics.to is empty, so egress to the metrics source is open to any address on its ports; narrow it" }}{{ end }}
@@ -146,6 +147,19 @@ spec:
           protocol: TCP
         {{- end }}
       {{- with $np.audit.to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if ($np.alertWebhooks).enabled }}
+    # The webhooks of the alert routing (receivers' webhook_configs). Without `to`, any address
+    # on these ports.
+    - ports:
+        {{- range ($np.alertWebhooks.ports | default (list 443)) }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- with $np.alertWebhooks.to }}
       to:
         {{- toYaml . | nindent 8 }}
       {{- end }}

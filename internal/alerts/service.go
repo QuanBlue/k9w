@@ -226,10 +226,10 @@ type Options struct {
 	// Alertmanager configuration, history): the store of the alerts receiver.
 	// Nil keeps it in Backend.
 	AMBackend store.Backend
-	AIOn     func() bool
-	Audit    audit.Auditor
-	Logger   *slog.Logger
-	Now      func() time.Time
+	AIOn      func() bool
+	Audit     audit.Auditor
+	Logger    *slog.Logger
+	Now       func() time.Time
 	// Replica names this process in the claim.
 	Replica string
 	// Paused stops the leader's work (a restore is running); nil never does.

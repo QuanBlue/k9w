@@ -2668,6 +2668,18 @@ Alerts from Prometheus and vmalert (the receiver, [ADR 0029](decisions/0029-aler
 
 Audit: `alertmanager_token` with `cluster=<id>` and `create`, `rotate` or `revoke id=<tokenId> kind=<kind> name=<name>`; never the secret. Only `kind` `ingest` is used by the receiver; `read` and `silence` are stored for the API v2 of a later phase.
 
+The alert routing of a cluster (an Alertmanager configuration, [deploy guide](deploy.md#alert-routing)) has these routes, for the cluster admins of `{id}` and the super-admins, the writes with CSRF:
+
+| Route | Needs | Answer |
+|---|---|---|
+| `GET /api/admin/clusters/{id}/alerts/config` | scoped admin | `{"cluster","yaml","bindings","source":"default\|console\|helm","locked","updatedBy","updatedAt","error","templateErrors","defaultInhibitRules","hasInhibitRules","channels":[{"id","name","type"}]}`. With `source` `default`, `yaml` is what k9w generates from the settings; `error` says why a stored or Helm configuration is not in force (the generated one is then) |
+| `PUT /api/admin/clusters/{id}/alerts/config` | scoped admin, CSRF | body `{"yaml":"…","bindings":{"<receiver>":{"channels":["<channelId>"],"template":{"title":"…","text":"…"}}}}`; the view. Allowed: `route`, `receivers` (`name` and `webhook_configs` only, no `url_file`, no `*_file`, proxy or `oauth2` in `http_config`), `inhibit_rules`, `time_intervals`, `global.resolve_timeout`; 64 KiB at most; a webhook URL is `http` or `https` without credentials and is checked against the outbound address rules. `400 invalid_config` with `"line"` when the YAML says where, `409 helm_managed` when `alerts.clusters.<id>.config` sets the YAML (send `"yaml":""` to change only the bindings) |
+| `DELETE /api/admin/clusters/{id}/alerts/config` | scoped admin, CSRF | drops the stored configuration and bindings: the generated (or Helm) one applies; the view |
+| `POST /api/admin/clusters/{id}/alerts/config/test` | scoped admin, CSRF | body `{"labels":{"alertname":"…",…}}`; `{"routes":[{"receiver","groupBy","groupByAll","groupWait","groupInterval","repeatInterval","channels","webhooks","timeMuted"}],"silencedBy":[…],"inhibitedBy":[…]}` for an alert with these labels now. `400 invalid_config` |
+| `GET /api/admin/clusters/{id}/alerts/history` | scoped admin | query `fingerprint` (optional) and `limit` (1 to 2000, default 200); `{"cluster","records":[{"at","fingerprint","alertname","labels","event":"fired\|resolved\|silenced\|inhibited\|sent\|failed","silencedBy","inhibitedBy","receiver","channel","error"}]}`, newest first. Kept 7 days, at most 2000 records per cluster |
+
+Audit: `alertmanager_config` with `cluster=<id>` and, for each receiver, `receiver=<name> webhooks=<hosts> channels=<ids>` (webhook hosts only, never a whole URL), or `reset`.
+
 The receiver listener (`--alerts-listen`, default `:9094` with Helm) is separate from the API above and serves only:
 
 | Route | Needs | Answer |

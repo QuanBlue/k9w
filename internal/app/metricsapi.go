@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/alerts/ampull"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
@@ -42,6 +43,8 @@ type metricsAPI struct {
 	inCluster bool
 	ai        *ai.Service
 	aiOn      func() bool
+	// pull is the alerts pull whose status is shown; nil: none.
+	pull *ampull.Puller
 }
 
 // A super-admin sets, clears and tests the source of a cluster (an outbound URL k9w
@@ -59,6 +62,8 @@ func (m *metricsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/rightsizing/enabled", m.svc.AdminOnlyBody(maxMetricsBody, m.putEnabled))
 	adm.Handle("GET /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnly(false, m.getClusterRightSizing))
 	adm.Handle("PUT /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterRightSizing))
+	adm.Handle("GET /api/admin/clusters/{id}/alerts/pull", m.svc.Scoped(false, m.getAlertsPull))
+	adm.Handle("PUT /api/admin/clusters/{id}/alerts/pull", m.svc.AdminOnlyBody(maxMetricsBody, m.putAlertsPull))
 	adm.Handle("GET /api/admin/clusters/{id}/ai", m.svc.AdminOnly(false, m.getClusterAI))
 	adm.Handle("PUT /api/admin/clusters/{id}/ai", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterAI))
 }

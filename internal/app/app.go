@@ -28,6 +28,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/alerts/am"
 	"github.com/QuanBlue/k9w/internal/alerts/amingest"
+	"github.com/QuanBlue/k9w/internal/alerts/ampull"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/backup"
@@ -239,6 +240,9 @@ type App struct {
 	ingest       *amingest.Service
 	ingestListen string
 	stopIngest   func()
+	// pull reads the alerts of the clusters whose Prometheus cannot push.
+	pull     *ampull.Puller
+	stopPull func()
 	// sources are the metrics sources of the clusters (Admin > Clusters).
 	sources *metricsrc.Sources
 	// alerts sends to the Telegram group; nil without accounts (dev mode). It
@@ -391,6 +395,9 @@ func (a *App) closeSteps(at func(step string)) {
 	run("rightsizing", a.rightSizing.Close)
 	if a.stopIngest != nil {
 		run("alerts receiver", a.stopIngest)
+	}
+	if a.stopPull != nil {
+		run("alerts pull", a.stopPull)
 	}
 	run("stats", func() { _ = a.stats.Close() })
 	// Last: everything above may still write an audit line.
@@ -563,6 +570,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		},
 	})
 	opts.Sizing = a.sources
+	a.pull = a.newPull(reg, now, log)
 	if a.rightSizing != nil {
 		a.rightSizing.SetSource(func() (rightsizing.Query, string) { return a.sources.Query(clusters.DefaultID) })
 	}
@@ -795,6 +803,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			inCluster: cfg.Mode == config.ModeInCluster,
 			ai:        a.ai,
 			aiOn:      aiOn,
+			pull:      a.pull,
 		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
@@ -1030,6 +1039,7 @@ func (a *App) StartMonitor(ctx context.Context) {
 	a.history.Start(ctx)
 	a.debugSweeper.Start(ctx)
 	a.startIngest(ctx)
+	a.startPull(ctx)
 }
 
 func (a *App) pulseTargets() []pulses.ClusterTarget {

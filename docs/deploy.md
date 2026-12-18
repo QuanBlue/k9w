@@ -921,6 +921,47 @@ listener have no base path: a sub path for k9w (`ingress.path`) does not apply t
 shared by all clusters (1 MiB, compressed values, at most 512 KiB per cluster before the write is refused with a message in
 the receiver status), so keep the number of external alerts reasonable.
 
+### Pull: clusters whose Prometheus cannot reach k9w
+
+When the Prometheus or VictoriaMetrics of a cluster cannot send to k9w (another network, no route to port `9094`), k9w can
+ask it instead ([ADR 0029](decisions/0029-alertmanager.md), item 5). A super-admin switches **alerts pull** on for the
+cluster (`PUT /api/admin/clusters/<id>/alerts/pull`, with a step-up; off by default). Then every 30 seconds the replica that
+runs the alerts of the cluster reads `GET <metrics source>/api/v1/alerts` and puts the alerts into the same engine as the
+ones received, so routing, silences and inhibition treat both alike.
+
+What it uses:
+
+- **The metrics source of the cluster** ([Metrics (Prometheus)](#metrics-prometheus), Admin > Clusters or
+  `metrics.clusters.<id>`): the same URL, authentication, TLS settings, address policy and timeout. For a remote cluster
+  with an in-cluster `*.svc` URL the request goes through the API server's service proxy (RBAC for `services/proxy`, no
+  authentication header), as for right-sizing. A cluster with no metrics source shows the error "no metrics source".
+- **The label filter** of the source (`cluster="prod"`). `/api/v1/alerts` is not a query, so k9w cannot add the filter to the
+  request: it drops the returned alerts whose labels do not satisfy it. Use it when one Prometheus holds alerts of several clusters.
+
+What it takes in:
+
+- Only alerts in the state `firing`; `pending` ones are ignored. Labels and annotations as they are (clipped as for
+  the receiver: 40 labels, values to 1 KiB, annotations to 4 KiB, `alertname` required), `startsAt` from `activeAt`, no
+  generator URL, at most 2000 alerts per cluster.
+- Each read keeps the alert alive for 3 intervals. An alert missing from two reads in a row is resolved at the second
+  one; a resolved alert stays 10 minutes so that the receivers hear it, then is dropped. If the reads fail the alerts
+  resolve on their own after 90 seconds, which is why `lastError` is worth watching.
+
+What the server must answer:
+
+- **Prometheus:** `/api/v1/alerts` always.
+- **VictoriaMetrics:** vmselect (cluster) and single-node answer `/api/v1/alerts` only when started with
+  `-vmalert.proxyURL=<vmalert address>`, which forwards it to vmalert (use the same prefix as the query API, for example
+  `http://vmselect:8481/select/0/prometheus`). If that path answers 404, k9w tries `<source>/vmalert/api/v1/alerts`, the
+  path under which vmselect and single-node serve the vmalert page. Without `-vmalert.proxyURL` neither path exists: point
+  vmalert at the [receiver](#alerts-from-prometheus-and-vmalert) instead, or set the metrics source to vmalert itself
+  (`http://vmalert:8880`), which answers `/api/v1/alerts`.
+
+Only the leader of the alerts reads, in memory: a new leader reads again within 30 seconds and nothing is stored apart from
+the switch (with the other metrics settings, in the clusters store and its backups). The status
+(`GET /api/admin/clusters/<id>/alerts/pull`) shows `lastSuccess`, `lastError`, `lastErrorAt` and the alerts held; it is what
+the replica that answers sees, so a replica that is not the leader shows no alerts.
+
 ### Alertmanager API v2: amtool, Grafana, Karma
 
 k9w also answers the API v2 of Alertmanager for each cluster on the web port, under its base path:

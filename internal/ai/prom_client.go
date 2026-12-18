@@ -29,6 +29,9 @@ const (
 	maxPromPoints = 1000
 )
 
+// promNoEndpointMsg is the message of an HTTP 404; alerts() tells it from other errors.
+const promNoEndpointMsg = "the Prometheus server has no such endpoint (HTTP 404); check the URL and its path prefix"
+
 // promClient talks to one Prometheus with one credential.
 type promClient struct {
 	base    string
@@ -140,7 +143,7 @@ func (c *promClient) do(ctx context.Context, path string, q url.Values) ([]byte,
 		}
 		return nil, &promError{"auth", fmt.Sprintf("the Prometheus server refused the credentials (HTTP %d)", resp.StatusCode)}
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, &promError{"http", "the Prometheus server has no such endpoint (HTTP 404); check the URL and its path prefix"}
+		return nil, &promError{"http", promNoEndpointMsg}
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return nil, &promError{"http", "the Prometheus server asks to slow down (HTTP 429)"}
 	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity:

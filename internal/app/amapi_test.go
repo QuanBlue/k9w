@@ -184,8 +184,8 @@ func (f *fakeAM) filter() am.AlertFilter {
 // amEnv is an app with accounts of every kind and a token of each kind.
 type amEnv struct {
 	*env
-	fake                                *fakeAM
-	root, cad, ed, ed2, vee             *client
+	fake                           *fakeAM
+	root, cad, ed, ed2, vee        *client
 	ingestTok, readTok, silenceTok string
 }
 

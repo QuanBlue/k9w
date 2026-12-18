@@ -132,7 +132,6 @@ type cluster struct {
 	sum     [sha256.Size]byte
 	haveSum bool
 
-	lastPrune    time.Time
 	received     ring
 	dropped      map[string]*ring
 	droppedTotal map[string]int64

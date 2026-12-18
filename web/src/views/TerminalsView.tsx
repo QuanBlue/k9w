@@ -234,13 +234,17 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
         onClose={requestClose}
         onAdd={openPicker}
         onUpload={() => {
+          if (dlg()?.kind === "upload") return setDlg(null);
           const s = m.active();
           if (s && fileTarget(s)) setDlg({ kind: "upload", id: s.id });
         }}
         onDownload={() => {
+          if (dlg()?.kind === "download") return setDlg(null);
           const s = m.active();
           if (s && fileTarget(s)) setDlg({ kind: "download", id: s.id });
         }}
+        uploadOpen={dlg()?.kind === "upload"}
+        downloadOpen={dlg()?.kind === "download"}
         fileOff={fileOff()}
         look={look}
       />
@@ -369,8 +373,8 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
             env.flash(`${s.label}: ${text}`, level);
             close();
           };
-          if (d.kind === "upload") return <UploadDialog label={s.label} target={t} maxBytes={m.fileMaxBytes()} file={d.file} onClose={close} onDone={done} />;
-          return <DownloadDialog label={s.label} target={t} maxBytes={m.fileMaxBytes()} onClose={close} onDone={done} />;
+          if (d.kind === "upload") return <UploadDialog label={s.label} target={t} maxBytes={m.fileMaxBytes()} isNode={s.target.mode === "node"} file={d.file} onClose={close} onDone={done} />;
+          return <DownloadDialog label={s.label} target={t} maxBytes={m.fileMaxBytes()} isNode={s.target.mode === "node"} onClose={close} onDone={done} />;
         }}
       </Show>
     </Frame>
@@ -393,6 +397,8 @@ function TabBar(props: {
   onAdd: () => void;
   onUpload: () => void;
   onDownload: () => void;
+  uploadOpen?: boolean;
+  downloadOpen?: boolean;
   fileOff: string;
 }): JSX.Element {
   const m = terminals();
@@ -465,10 +471,12 @@ function TabBar(props: {
         <button
           type="button"
           class="term-tool"
+          classList={{ "term-tool-on": !!props.uploadOpen }}
           tabindex="-1"
           data-term-upload-btn=""
           disabled={!!props.fileOff}
           aria-label="Upload file"
+          aria-expanded={!!props.uploadOpen}
           title={props.fileOff || "Upload a file into the container (or drop it on the terminal)"}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => props.onUpload()}
@@ -482,10 +490,12 @@ function TabBar(props: {
         <button
           type="button"
           class="term-tool"
+          classList={{ "term-tool-on": !!props.downloadOpen }}
           tabindex="-1"
           data-term-download-btn=""
           disabled={!!props.fileOff}
           aria-label="Download file"
+          aria-expanded={!!props.downloadOpen}
           title={props.fileOff || "Download a file of the container"}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => props.onDownload()}

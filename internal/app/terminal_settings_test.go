@@ -41,7 +41,7 @@ func TestTerminalSettingsLive(t *testing.T) {
 	}
 	for _, bad := range []map[string]string{
 		{"terminal-max-sessions": "0"}, {"terminal-max-sessions": "33"}, {"terminal-max-sessions": "eight"}, {"terminal-max-sessions": "-1"},
-		{"terminal-file-max-bytes": "1048575"}, {"terminal-file-max-bytes": "104857601"}, {"terminal-file-max-bytes": "20MiB"}, {"terminal-file-max-bytes": "0"},
+		{"terminal-file-max-bytes": "1048575"}, {"terminal-file-max-bytes": "1073741825"}, {"terminal-file-max-bytes": "20MiB"}, {"terminal-file-max-bytes": "0"},
 	} {
 		for k, v := range bad {
 			if _, err := rs.Update(ctx, map[string]*string{k: &v}); err == nil || !strings.Contains(err.Error(), "invalid_setting") {
@@ -60,7 +60,7 @@ func TestTerminalSettingsLive(t *testing.T) {
 		t.Fatalf("overrides %v", ov)
 	}
 	// The bounds are accepted.
-	one, hi := "1", "104857600"
+	one, hi := "1", "1073741824"
 	if _, err := rs.Update(ctx, map[string]*string{"terminal-max-sessions": &one, "terminal-file-max-bytes": &hi}); err != nil {
 		t.Fatal(err)
 	}

@@ -70,7 +70,7 @@ streamRecheckInterval: 60s   # 5s to 10m
 # while left at these defaults; a value set here is read-only in the console.
 terminal:
   maxSessions: 8            # 1 to 32 terminals per user over all their browser tabs, on each replica
-  fileMaxBytes: 20971520    # 1048576 (1 MiB) to 104857600 (100 MiB): largest file uploaded or downloaded through a terminal
+  fileMaxBytes: 20971520    # 1048576 (1 MiB) to 1073741824 (1 GiB): largest file uploaded or downloaded through a terminal
 
 # Raise these when the API server is slow (log "the keys cannot be read ... context deadline exceeded").
 state:

@@ -410,9 +410,9 @@ func TestLoad(t *testing.T) {
 			wantErr: "terminal-file-max-bytes",
 		},
 		{
-			name:    "terminal file limit above 100 MiB",
+			name:    "terminal file limit above 1 GiB",
 			args:    []string{"--dev-kubeconfig"},
-			env:     map[string]string{"K9W_TERMINAL_FILE_MAX_BYTES": "104857601"},
+			env:     map[string]string{"K9W_TERMINAL_FILE_MAX_BYTES": "1073741825"},
 			wantErr: "terminal-file-max-bytes",
 		},
 		{

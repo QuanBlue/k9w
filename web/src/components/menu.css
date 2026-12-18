@@ -208,7 +208,7 @@
   border-color: var(--input-border);
   background: color-mix(in srgb, var(--text) 6%, var(--bg));
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 .menu-dialog .btn.btn-save:not(:disabled) {
   color: var(--btn-fg);
@@ -249,7 +249,7 @@
   border-color: var(--input-border);
   background: color-mix(in srgb, var(--text) 6%, var(--bg));
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 /* Scale: a small box, one row "Replicas: [2   ]", OK and Cancel under it. */
 .dialog-confirm:has(.scale-form).menu-dialog {

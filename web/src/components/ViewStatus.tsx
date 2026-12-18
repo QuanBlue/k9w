@@ -44,9 +44,12 @@ export function ViewWaiting(props: {
       </div>
       <Show when={props.skeleton}>
         <div class="view-skeleton" aria-hidden="true">
-          <span class="skel-row" style={{ width: "68%" }} />
-          <span class="skel-row" style={{ width: "84%" }} />
-          <span class="skel-row" style={{ width: "54%" }} />
+          <span class="skel-row" style={{ width: "86%", "animation-delay": "0ms" }} />
+          <span class="skel-row" style={{ width: "96%", "animation-delay": "120ms" }} />
+          <span class="skel-row" style={{ width: "74%", "animation-delay": "240ms" }} />
+          <span class="skel-row" style={{ width: "90%", "animation-delay": "360ms" }} />
+          <span class="skel-row" style={{ width: "64%", "animation-delay": "480ms" }} />
+          <span class="skel-row" style={{ width: "78%", "animation-delay": "600ms" }} />
         </div>
       </Show>
     </div>

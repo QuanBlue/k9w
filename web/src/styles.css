@@ -590,9 +590,15 @@ body.splitting .admin-main {
   transition: color 0.3s;
 }
 /* The logo, the usage alert and the session line (6 x 16.2 + 2 x 18 px) overran the 7-row
-   header and cut the session line: with the alert shown, tighten the logo (6 x 14.85 + 36 = 125 px). */
-.logo-col:has(> .usage-alert) > .logo {
+   header and cut the session line: with an alert shown, tighten the logo (6 x 14.85 + 36 = 125 px). */
+.logo-col:has(> .logo-alerts) > .logo {
   line-height: 1.1;
+}
+.logo-col > .logo-alerts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6ch;
 }
 .logo.logo-crit {
   color: var(--error);
@@ -600,8 +606,8 @@ body.splitting .admin-main {
 .logo.logo-warn {
   color: var(--pending);
 }
-/* k9s's "Warning Memory level!" under the logo: cluster CPU or memory from 70% / 90%. */
-.logo-col > .usage-alert {
+/* k9s's "Warning Memory level!" and API-server-slow badge under the logo. */
+.logo-col .usage-alert {
   line-height: var(--row-h);
   padding: 0 0.6ch;
   white-space: nowrap;
@@ -613,6 +619,10 @@ body.splitting .admin-main {
 }
 .usage-alert.ua-hot {
   background: var(--error);
+}
+.usage-alert.ua-slow {
+  background: var(--look-purple);
+  color: var(--look-purple-fg);
 }
 .logo-col > .sess-row {
   display: flex;
@@ -3180,7 +3190,7 @@ p.confirm-warn:not(:empty)::before,
   color: var(--dim);
   border-color: var(--input-border);
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: default;
 }
 .btn-dim {
   color: var(--dim);
@@ -3963,16 +3973,33 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
 }
 .set-row.set-row-child {
-  margin-left: 2.5ch;
-  border-left-color: var(--sep);
+  position: relative;
+  margin-left: 3.5ch;
+  border-left-color: transparent;
+}
+.set-row.set-row-child::before {
+  content: "";
+  position: absolute;
+  left: -1.8ch;
+  top: -10px;
+  width: 1.6ch;
+  height: calc(50% + 10px);
+  border-left: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+  pointer-events: none;
 }
 .set-row.set-row-child.set-row-child-2 {
-  margin-left: 5ch;
+  margin-left: 7ch;
 }
 .set-row.set-dirty,
 .set-row.set-row-child.set-dirty {
   border-left-color: var(--pending);
   background: color-mix(in srgb, var(--pending) 9%, transparent);
+}
+.set-row.set-row-child.set-dirty::before {
+  border-left-color: var(--pending);
+  border-bottom-color: var(--pending);
 }
 .set-row.set-dirty.set-sel {
   background: color-mix(in srgb, var(--cursor-bg) 16%, color-mix(in srgb, var(--pending) 9%, transparent));
@@ -4164,7 +4191,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
    not struck through: the value still holds. */
 .set-input:disabled {
   opacity: 0.5;
-  cursor: not-allowed;
+  cursor: default;
 }
 .set-bool {
   font: inherit;
@@ -4307,7 +4334,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .set-multi-btn:disabled {
   opacity: 0.5;
-  cursor: not-allowed;
+  cursor: default;
 }
 .set-chip {
   color: var(--std);
@@ -5661,11 +5688,14 @@ mark.fh {
   font-weight: 500;
 }
 .view-wait {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 14px;
   padding: 24px 16px;
   color: var(--dim);
   text-align: center;
@@ -5673,19 +5703,20 @@ mark.fh {
 .view-wait.view-wait-overlay {
   position: absolute;
   inset: var(--row-h) 0 0 0;
-  padding-bottom: 12vh;
+  padding-bottom: 4vh;
   pointer-events: none;
 }
 .view-wait.view-wait-full {
   position: absolute;
   inset: 0;
-  padding-bottom: 12vh;
+  padding-bottom: 4vh;
   pointer-events: none;
 }
 .view-wait-line {
   display: inline-flex;
   align-items: center;
-  gap: 0.6ch;
+  gap: 0.8ch;
+  font-size: 1.05em;
   color: var(--dim);
 }
 .view-wait-line.view-wait-slow {
@@ -5700,24 +5731,25 @@ mark.fh {
 .view-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: min(44ch, 80%);
-  margin-top: 4px;
+  align-items: center;
+  gap: 10px;
+  width: min(68ch, 85%);
+  margin-top: 6px;
 }
 .skel-row {
   display: block;
-  height: 8px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--sep) 55%, var(--bg));
-  animation: skel-pulse 1.6s ease-in-out infinite;
+  height: 14px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--title) 18%, var(--sep));
+  animation: skel-pulse 1.5s ease-in-out infinite;
 }
 @keyframes skel-pulse {
   0%,
   100% {
-    opacity: 0.45;
+    opacity: 0.35;
   }
   50% {
-    opacity: 0.85;
+    opacity: 0.9;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -6570,5 +6602,6 @@ mark.fh {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }

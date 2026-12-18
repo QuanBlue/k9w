@@ -2939,7 +2939,7 @@ keep several open at once, as tabs that stay alive while the page shows other vi
   `kind: "string"` holding a whole number: `terminal-max-sessions` (`--terminal-max-sessions`,
   `K9W_TERMINAL_MAX_SESSIONS`, Helm `terminal.maxSessions`) and `terminal-file-max-bytes`
   (`--terminal-file-max-bytes`, `K9W_TERMINAL_FILE_MAX_BYTES`, Helm `terminal.fileMaxBytes`;
-  default 20971520 = 20 MiB, 1048576 to 104857600). Another value is `400 invalid_setting`. A value
+  default 20971520 = 20 MiB, 1048576 to 1073741824). Another value is `400 invalid_setting`. A value
   the Helm chart sets (other than the default) is read-only in the console: a change answers
   `409 helm_managed`. `--max-shells-per-user` (`K9W_MAX_SHELLS_PER_USER`, Helm
   `maxShellsPerUser`) is a deprecated alias, used (cut to 32) only when `terminal-max-sessions`

@@ -280,12 +280,6 @@ export function Header(props: HeaderProps): JSX.Element {
               </span>
             )}
           </Show>
-          <Show when={props.apiSlow}>
-            {" "}
-            <span class="cl-status cl-slow" role="status" data-api-slow="" title="A visible view has been waiting for the Kubernetes API server for more than 3 seconds">
-              API server slow
-            </span>
-          </Show>
           <Show when={(props.terminals ?? 0) > 0 && props.onTerminals}>
             <button type="button" class="link hdr-terms" tabindex="-1" data-hdr-terms="" title="Terminal tabs: they keep running in the background (:term)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onTerminals?.()}>
               ⌨ {props.terminals} {props.terminals === 1 ? "terminal" : "terminals"}
@@ -354,12 +348,21 @@ export function Header(props: HeaderProps): JSX.Element {
             something critical, and yellow or red with an alert under it when the cluster's CPU or
             memory passes 70% or 90%. */}
         <Logo class={logoState(props.cluster?.status, props.diag ?? null) || (alert() ? `logo-${alert()!.level === "hot" ? "crit" : "warn"}` : "")} />
-        <Show when={alert()}>
-          {(a) => (
-            <span class={`usage-alert ua-${a().level}`} role="status" title="Cluster CPU / memory usage (the CPU and MEM meters): warning from 70%, critical from 90%">
-              {a().text}
-            </span>
-          )}
+        <Show when={alert() || props.apiSlow}>
+          <div class="logo-alerts">
+            <Show when={alert()}>
+              {(a) => (
+                <span class={`usage-alert ua-${a().level}`} role="status" title="Cluster CPU / memory usage (the CPU and MEM meters): warning from 70%, critical from 90%">
+                  {a().text}
+                </span>
+              )}
+            </Show>
+            <Show when={props.apiSlow}>
+              <span class="usage-alert ua-slow" role="status" data-api-slow="" title="A visible view has been waiting for the Kubernetes API server for more than 3 seconds">
+                API server slow
+              </span>
+            </Show>
+          </div>
         </Show>
         <Show when={props.onDiag}>
           <div class="diag-compact">

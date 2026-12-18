@@ -93,7 +93,7 @@ const (
 	// downloaded from a container through a terminal.
 	DefaultTerminalFileMaxBytes int64 = 20 << 20
 	MinTerminalFileMaxBytes     int64 = 1 << 20
-	MaxTerminalFileMaxBytes     int64 = 100 << 20
+	MaxTerminalFileMaxBytes     int64 = 1 << 30
 	// DefaultStreamRecheck is how often what is open (shells, log follows,
 	// watches) is checked against the cluster's RBAC again.
 	DefaultStreamRecheck = 60 * time.Second
@@ -549,7 +549,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.DurationVar(&execLife, "exec-max-lifetime", execLife, "close a shell that has been open this long, busy or not (env K9W_EXEC_MAX_LIFETIME)")
 	fs.IntVar(&shells, "max-shells-per-user", shells, "deprecated alias of --terminal-max-sessions, used when that is not set (env K9W_MAX_SHELLS_PER_USER)")
 	fs.IntVar(&termSessions, "terminal-max-sessions", termSessions, "how many terminals (shells and debug sessions) one user may have open at once over all their browser tabs, 1 to 32, on each replica (env K9W_TERMINAL_MAX_SESSIONS)")
-	fs.Int64Var(&termFileMax, "terminal-file-max-bytes", termFileMax, "largest file uploaded to or downloaded from a container through a terminal, 1048576 (1 MiB) to 104857600 (100 MiB) (env K9W_TERMINAL_FILE_MAX_BYTES)")
+	fs.Int64Var(&termFileMax, "terminal-file-max-bytes", termFileMax, "largest file uploaded to or downloaded from a container through a terminal, 1048576 (1 MiB) to 1073741824 (1 GiB) (env K9W_TERMINAL_FILE_MAX_BYTES)")
 	fs.DurationVar(&stateRead, "state-read-timeout", stateRead, "time allowed to read the keys for each restore check, 5s to 2m (env K9W_STATE_READ_TIMEOUT)")
 	fs.DurationVar(&stateUnreadable, "state-unreadable-after", stateUnreadable, "pause new requests after continuous keys read failures, 30s to 15m and at least the read timeout (env K9W_STATE_UNREADABLE_AFTER)")
 	fs.DurationVar(&streamRecheck, "stream-recheck-interval", streamRecheck, "how often open shells, log follows and watches are checked against the cluster's RBAC again (env K9W_STREAM_RECHECK_INTERVAL)")

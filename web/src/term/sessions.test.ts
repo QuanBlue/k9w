@@ -118,9 +118,9 @@ describe("terminal session manager", () => {
 
     h.onFrame({ id: "1", t: "exit", code: 0 });
     expect(s.state()).toBe("ended");
-    expect(t.m.tabs()).toEqual([s]);
+    expect(t.m.tabs()).toEqual([]);
     expect(t.terms[0]!.t.options.disableStdin).toBe(true);
-    expect(t.terms[0]!.t.dispose).not.toHaveBeenCalled();
+    expect(t.terms[0]!.t.dispose).toHaveBeenCalled();
     expect(t.flash).toHaveBeenCalledWith("web-0/app: shell ended (exit 0)", "info");
     // The last stream of the cluster ended: its socket goes.
     expect(t.clients.default!.stop).toHaveBeenCalled();

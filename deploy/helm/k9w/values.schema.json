@@ -263,7 +263,7 @@
       "additionalProperties": false,
       "properties": {
         "maxSessions": {"description": "Terminals (shells and debug sessions) one user may have open at once, over all their browser tabs.", "type": "integer", "minimum": 1, "maximum": 32},
-        "fileMaxBytes": {"description": "Largest file uploaded to or downloaded from a container through a terminal, in bytes.", "type": "integer", "minimum": 1048576, "maximum": 104857600}
+        "fileMaxBytes": {"description": "Largest file uploaded to or downloaded from a container through a terminal, in bytes.", "type": "integer", "minimum": 1048576, "maximum": 1073741824}
       }
     },
     "streamRecheckInterval": {"$ref": "#/definitions/duration"},

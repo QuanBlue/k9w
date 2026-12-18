@@ -22,7 +22,7 @@ render it with `helm template`.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.16.1`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.16.2`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
@@ -224,7 +224,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `execMaxLifetime` | `4h` | Close a shell that has been open this long, busy or not (`K9W_EXEC_MAX_LIFETIME`; 1s to 24h) |
 | `maxShellsPerUser` | `null` | Deprecated: use `terminal.maxSessions`. Applies (cut to 32) only while that is left at 8 (`K9W_MAX_SHELLS_PER_USER`; 1 to 100) |
 | `terminal.maxSessions` | `8` | Terminals (shells and debug sessions) one user may have open at once over all their browser tabs, on each replica (`K9W_TERMINAL_MAX_SESSIONS`; 1 to 32). Live in Admin > Server > Features while left at 8 |
-| `terminal.fileMaxBytes` | `20971520` | Largest file uploaded to or downloaded from a container through a terminal, in bytes (`K9W_TERMINAL_FILE_MAX_BYTES`; 1048576 to 104857600). Live in Admin > Server > Features while left at the default |
+| `terminal.fileMaxBytes` | `20971520` | Largest file uploaded to or downloaded from a container through a terminal, in bytes (`K9W_TERMINAL_FILE_MAX_BYTES`; 1048576 to 1073741824). Live in Admin > Server > Features while left at the default |
 | `state.readTimeout` | `20s` | Time allowed for each restore check to read `k9w-keys` (5s to 2m, `K9W_STATE_READ_TIMEOUT`) |
 | `state.unreadableAfter` | `2m` | Continuous failed polls before new requests get `503 state_unreadable` (30s to 15m, at least `state.readTimeout`, `K9W_STATE_UNREADABLE_AFTER`) |
 | `streamRecheckInterval` | `60s` | How often open shells, log follows and watches are checked against RBAC again (`K9W_STREAM_RECHECK_INTERVAL`; 5s to 10m) |

@@ -18,7 +18,7 @@ func ValidateTerminalMaxSessions(n int) error {
 // ValidateTerminalFileMaxBytes checks --terminal-file-max-bytes; zero is the default.
 func ValidateTerminalFileMaxBytes(n int64) error {
 	if n != 0 && (n < MinTerminalFileMaxBytes || n > MaxTerminalFileMaxBytes) {
-		return fmt.Errorf("--terminal-file-max-bytes must be between %d (1 MiB) and %d (100 MiB)", MinTerminalFileMaxBytes, MaxTerminalFileMaxBytes)
+		return fmt.Errorf("--terminal-file-max-bytes must be between %d (1 MiB) and %d (1 GiB)", MinTerminalFileMaxBytes, MaxTerminalFileMaxBytes)
 	}
 	return nil
 }
@@ -36,7 +36,7 @@ func ParseTerminalMaxSessions(v string) (int, error) {
 func ParseTerminalFileMaxBytes(v string) (int64, error) {
 	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	if err != nil || n == 0 {
-		return 0, fmt.Errorf("--terminal-file-max-bytes must be a whole number of bytes between %d (1 MiB) and %d (100 MiB)", MinTerminalFileMaxBytes, MaxTerminalFileMaxBytes)
+		return 0, fmt.Errorf("--terminal-file-max-bytes must be a whole number of bytes between %d (1 MiB) and %d (1 GiB)", MinTerminalFileMaxBytes, MaxTerminalFileMaxBytes)
 	}
 	return n, ValidateTerminalFileMaxBytes(n)
 }

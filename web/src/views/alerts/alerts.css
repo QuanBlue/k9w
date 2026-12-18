@@ -181,6 +181,7 @@
 }
 
 .al-dlg-wrap.al-embedded .al-dlg-list {
+  flex: none;
   overflow: visible;
   padding-right: 0;
 }
@@ -574,6 +575,36 @@ a.btn.al-tg-add {
   background: var(--input-bg);
   border: 1px solid var(--sep);
   user-select: all;
+}
+.am-pre .y-key {
+  color: var(--yaml-key);
+}
+.am-pre .y-str {
+  color: var(--yaml-val);
+}
+.am-pre .y-num,
+.am-pre .y-bool {
+  color: var(--pending);
+}
+.am-pre .y-dash {
+  color: var(--title);
+}
+.am-pre .y-com {
+  color: var(--completed);
+  font-style: italic;
+}
+.al-ch-overview tbody tr {
+  cursor: pointer;
+}
+.al-ch-overview tbody tr:hover {
+  background: color-mix(in srgb, var(--title) 8%, transparent);
+}
+.al-ch-status-on {
+  color: var(--on);
+  font-weight: 600;
+}
+.al-ch-status-off {
+  color: var(--dim);
 }
 .am-copy-btn {
   margin-top: 0;

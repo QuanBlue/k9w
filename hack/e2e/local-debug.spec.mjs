@@ -529,13 +529,11 @@ test("admin node debug sees /host/etc/os-release and deletes pod on exit", async
   await waitTerm(page, /PRETTY_NAME=|ID=/, 20_000);
 
   await page.keyboard.type("exit\r");
-  // The tab gets the ended mark; the reason and the cleanup show in the flash.
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/, { timeout: 30_000 });
-  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).");
+  // The tab closes automatically; the reason and the cleanup show in the flash.
+  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
   await expect(page.locator(".flash").first()).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods("default", "node"), { timeout: 30_000 }).toEqual([]);
 
-  await page.keyboard.press("Escape");
   await signOut(page);
 });
 
@@ -566,10 +564,8 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await page.keyboard.type("echo ok-ephemeral-e2e\r");
   await waitTerm(page, /ok-ephemeral-e2e/, 20_000);
   await page.keyboard.type("exit\r");
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/, { timeout: 30_000 });
-  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).");
+  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
   await expect(page.locator(".flash").first()).toContainText("The ephemeral container stays in the pod until the pod is replaced.");
-  await page.keyboard.press("Escape");
 
   // Ephemeral container is visible in Containers view.
   await expect(title(page)).toContainText(`Pods(${DBG_NS})`);
@@ -605,12 +601,10 @@ test("editor: ephemeral debug runs echo ok, copy pod created and deleted, node d
   await page.keyboard.type("echo ok-copy-e2e\r");
   await waitTerm(page, /ok-copy-e2e/, 20_000);
   await page.keyboard.type("exit\r");
-  // The tab gets the ended mark; the reason and the cleanup show in the flash.
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/, { timeout: 30_000 });
-  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).");
+  // The tab closes automatically; the reason and the cleanup show in the flash.
+  await expect(page.locator(".flash").first()).toContainText("Debug session ended (exit 0).", { timeout: 30_000 });
   await expect(page.locator(".flash").first()).toContainText("Debug pod deleted.");
   await expect.poll(() => debugPods(DBG_NS, "copy"), { timeout: 30_000 }).toEqual([]);
-  await page.keyboard.press("Escape");
 
   // 3) Editor is refused node debug (Gate 7: role_required), no node pod created.
   const edNode = await sendRawDebug(page, {
@@ -685,8 +679,6 @@ test("viewer: D is hidden and ephemeral, copy, and node debug are refused", asyn
   await expect(dialog()).toBeVisible();
   await dialog().getByRole("button", { name: "<OK>" }).click();
   await expect(page.locator(".flash.flash-err").first()).toContainText(/refused by Kubernetes RBAC/i, { timeout: 20_000 });
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
-  await page.keyboard.press("Escape");
 
   // Audit log recorded allowed, denied, and per-cluster debug admin events.
   const log = serverLog();

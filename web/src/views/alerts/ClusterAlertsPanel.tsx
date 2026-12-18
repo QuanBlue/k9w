@@ -274,7 +274,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                     <AlertsSwitchSection store={store} />
                   </Match>
                   <Match when={store.section() === "channels"}>
-                    <ChannelsSection store={store} />
+                    <ChannelsSection store={store} overview />
                   </Match>
                   <Match when={store.section().startsWith("channel:")}>
                     <ChannelsSection store={store} only={store.section().slice(8)} />

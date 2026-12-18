@@ -32,8 +32,8 @@ import { getTelegramChats, type TelegramChatsView } from "./api";
 import type { AlertsPanelStore } from "./store";
 import { CHECK_MARK, helmChatIdCommand, helmChatIdKey, memberText, startGroupUrl, telegramChecklist } from "./telegram";
 
-/** only: show just this channel (its entry of the sub-sidebar in Admin > Clusters > Edit). */
-export function ChannelsSection(props: { store: AlertsPanelStore; only?: string }): JSX.Element {
+/** only: show just this channel; overview: show a summary table linking to each channel section. */
+export function ChannelsSection(props: { store: AlertsPanelStore; only?: string; overview?: boolean }): JSX.Element {
   const v = () => props.store.view()!;
   const env = useContext(EnvCtx);
   const inCluster = () => !!env?.me?.inCluster;
@@ -82,6 +82,64 @@ export function ChannelsSection(props: { store: AlertsPanelStore; only?: string 
         when={channelKeys().length > 0}
         fallback={<p class="set-note">No alert channels configured. Add a Telegram or Mattermost-compatible channel below.</p>}
       >
+        <Show
+          when={!props.overview}
+          fallback={
+            <table class="al-table al-ch-overview" aria-label="Channels overview">
+              <thead>
+                <tr>
+                  <th scope="col">Channel</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={props.store.channels()}>
+                  {(ch) => {
+                    const saved = () => props.store.savedChannelFor(ch);
+                    const target = () => {
+                      if (ch.type === "telegram") {
+                        const title = saved()?.chatTitle;
+                        if (title) return title;
+                        if (ch.chatId.trim()) return ch.chatId.trim();
+                        return "not linked";
+                      }
+                      const url = ch.apiUrl.trim() || saved()?.apiUrl || "";
+                      const cid = ch.channelId.trim() || saved()?.channelId || "";
+                      return url && cid ? `${url} · ${cid}` : url || cid || "not configured";
+                    };
+                    const open = () => props.store.setSection(`channel:${ch.key}`);
+                    return (
+                      <tr data-channel-overview={ch.key} onClick={open}>
+                        <td>{ch.name.trim() || ch.id || "(unnamed)"}</td>
+                        <td>{ch.type === "mattermost" ? "Mattermost-compatible" : "Telegram"}</td>
+                        <td>
+                          <span class={ch.enabled ? "al-ch-status-on" : "al-ch-status-off"}>{ch.enabled ? "on" : "off"}</span>
+                        </td>
+                        <td>{target()}</td>
+                        <td>
+                          <button
+                            type="button"
+                            class="btn"
+                            onMouseDown={noMouseFocus}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              open();
+                            }}
+                          >
+                            &lt;Open&gt;
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  }}
+                </For>
+              </tbody>
+            </table>
+          }
+        >
         <For each={props.only ? channelKeys().filter((k) => k === props.only) : channelKeys()}>
           {(key) => {
             const ch = () => props.store.channels().find((c) => c.key === key);
@@ -337,6 +395,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore; only?: string 
             );
           }}
         </For>
+        </Show>
       </Show>
 
       <div class="al-addchan">

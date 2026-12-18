@@ -307,7 +307,7 @@ export function TableFrame(props: {
           {(p) => <ViewProblem problem={p()} onRetry={hasRetry() ? doRetry : undefined} retryKey={props.retryKey} />}
         </Show>
         <Show when={m.total() === 0 && m.loading() && !activeProblem()}>
-          <ViewWaiting slow={wait.slow()} elapsed={wait.elapsed()} skeleton />
+          <ViewWaiting class="view-wait-full" slow={wait.slow()} elapsed={wait.elapsed()} skeleton />
         </Show>
         <VirtualTable
           model={m}

@@ -414,7 +414,7 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
     s.term.term.blur();
   }
 
-  /** The tab ends: it keeps its scrollback, gets the ended mark, and the reason goes to the flash. */
+  /** The tab ends: closes automatically and shows one toast notification with the reason. */
   function end(s: TermSession, text: string, level: FlashLevel, cleanup?: DebugCleanup) {
     // Whatever the old stream still sends is not this tab's any more.
     s.gen++;
@@ -425,7 +425,8 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
     s.setState("ended");
     stopInput(s);
     flash(`${s.label}: ${[text.replace(/\n/g, " "), clean].filter(Boolean).join(" ")}`, level);
-    release(s.target.cluster);
+    remove(s);
+    if (tabs().length === 0) leaveArea();
   }
 
   /**

@@ -7,6 +7,18 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-18
+
+### Changed
+
+- **Terminal tabs & file transfer:** restyled the terminal tab bar to match Teleport's seamless top-tab look; switched Upload and Download from centered modals to non-blocking popovers anchored under the toolbar buttons (staying open on unfocus until closed, with a drag-and-drop dropzone and pulse highlight for Upload and a `/host` path hint for node debug); raised the configurable `terminal-file-max-bytes` (`terminal.fileMaxBytes`) ceiling from 100 MiB to 1 GiB (default stays 20 MiB); shortened the node debug tip to a single line; auto-close ended terminal tabs with a single bottom toast notification.
+- **Loading states & header status:** centered `Reading the cluster…` and table/view waiting states in the middle of the frame with 6 larger animated skeleton bars; moved `API server slow` under the `k9w` logo in a distinct purple badge alongside CPU/memory alerts.
+- **Edit cluster modal & settings:** removed `not-allowed` cursors on disabled controls across the app; added tree branch connectors (`└─`) for nested settings such as Debug; added theme-aware YAML syntax highlighting to Alerts > Sources configuration snippets; turned Alerts > Channels into a summary overview table linking to each channel; fixed scrolling inside the Alerts split pane so `<Add channel>` is never clipped.
+
+### Fixed
+
+- **Split terminal resize prompt spam:** skipped live `fit()` while dragging a split divider and debounced window resizes so shells no longer reprint prompts on every drag frame.
+
 ## [0.16.1] - 2026-12-18
 
 ### Changed
@@ -1957,7 +1969,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.2...HEAD
+[0.16.2]: https://github.com/QuanBlue/k9w/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/QuanBlue/k9w/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/QuanBlue/k9w/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/QuanBlue/k9w/compare/v0.14.1...v0.15.0

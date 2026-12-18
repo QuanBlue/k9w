@@ -193,7 +193,12 @@ export function SourcesSection(props: { cluster: string; store: AlertsPanelStore
                     }
                   />
                 </div>
-                <CopyBox text={snippetText(snippet(), t())} label={`${SNIPPETS.find((x) => x.id === snippet())?.label} configuration`} onCopied={(m) => props.store.flash(m, "ok")} />
+                <CopyBox
+                  text={snippetText(snippet(), t())}
+                  label={`${SNIPPETS.find((x) => x.id === snippet())?.label} configuration`}
+                  yaml={snippet() === "prometheus" || snippet() === "kps" || snippet() === "vmalertcrd"}
+                  onCopied={(m) => props.store.flash(m, "ok")}
+                />
               </>
             )}
           </Show>

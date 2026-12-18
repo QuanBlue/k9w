@@ -23,20 +23,33 @@ export function TermPane(props: TermPaneProps): JSX.Element {
   const s = props.session;
   let slot!: HTMLDivElement;
   let ro: ResizeObserver | undefined;
-  let raf = 0;
+  let fitTimer: ReturnType<typeof setTimeout> | undefined;
   const [dragging, setDragging] = createSignal(false);
+  const scheduleFit = (delay: number) => {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(() => {
+      if (typeof document !== "undefined" && document.body?.classList?.contains("splitting")) return;
+      s.fit();
+    }, delay);
+  };
+  const onWinResize = () => scheduleFit(80);
   onMount(() => {
     m.attach(s.id, slot);
+    if (typeof window !== "undefined") window.addEventListener("resize", onWinResize);
     if (typeof ResizeObserver === "undefined") return;
     ro = new ResizeObserver(() => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => s.fit());
+      // Skip live fitting while dragging a Splitter: each 1-column step sends SIGWINCH
+      // and makes shells (ash/bash) reprint the prompt on every drag frame.
+      // Splitter removes "splitting" and dispatches window "resize" on release.
+      if (typeof document !== "undefined" && document.body?.classList?.contains("splitting")) return;
+      scheduleFit(120);
     });
     ro.observe(slot);
   });
   onCleanup(() => {
     ro?.disconnect();
-    cancelAnimationFrame(raf);
+    if (typeof window !== "undefined") window.removeEventListener("resize", onWinResize);
+    clearTimeout(fitTimer);
     m.detach(s.id, slot);
   });
   const state = s.state;
@@ -97,20 +110,8 @@ export function TermPane(props: TermPaneProps): JSX.Element {
         {/* The debug image has its own tools only; the node's live under /host. */}
         <Show when={s.debug && s.ready() && s.target.mode === "node"}>
           <div class="shell-tip" data-shell-tip="node">
-            {/* One step a line, so each can be read at a glance. */}
-            <span class="shell-tip-line">This shell runs in the debug image, not on the node: the node's filesystem is at /host.</span>{" "}
             <span class="shell-tip-line">
-              Run <code>chroot /host</code> to use the node's own tools (systemctl, journalctl, crictl).
-            </span>{" "}
-            <span class="shell-tip-line">
-              If the node's shell setup prints errors at each prompt (such as <code>grep: tty: No such file or directory</code>), use{" "}
-              <code>chroot /host bash --norc</code>: it skips the node's bashrc.
-            </span>{" "}
-            <span class="shell-tip-line">
-              On a control-plane node, kubectl needs the admin kubeconfig: <code>kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes</code>.
-            </span>{" "}
-            <span class="shell-tip-line">
-              <code>exit</code> leaves the chroot.
+              Host root at <code>/host</code> · Run <code>chroot /host</code> (or <code>chroot /host bash --norc</code>) for node tools · <code>exit</code> leaves chroot.
             </span>
           </div>
         </Show>

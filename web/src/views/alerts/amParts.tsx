@@ -3,10 +3,11 @@
 
 import { createSignal, For, Index, Show, type JSX } from "solid-js";
 import { Select } from "../../components/Select";
+import { tokenizeYaml } from "../../text/highlight";
 import { MATCH_OPS, matcherError, type Matcher, type MatchOp } from "./matchers";
 
 /** Text in a monospace box with a Copy button. `onCopied` goes to the toast. */
-export function CopyBox(props: { text: string; label: string; onCopied?: (msg: string) => void; secret?: boolean }): JSX.Element {
+export function CopyBox(props: { text: string; label: string; onCopied?: (msg: string) => void; secret?: boolean; yaml?: boolean }): JSX.Element {
   async function copy() {
     try {
       await navigator.clipboard.writeText(props.text);
@@ -15,10 +16,26 @@ export function CopyBox(props: { text: string; label: string; onCopied?: (msg: s
       props.onCopied?.("cannot copy: select the text and copy it");
     }
   }
+  const lines = () => props.text.split("\n");
   return (
     <div class="am-copy">
       <pre class="am-pre" tabindex="0" aria-label={props.label} data-secret={props.secret ? "" : undefined}>
-        {props.text}
+        <Show when={props.yaml} fallback={props.text}>
+          <For each={lines()}>
+            {(line, idx) => (
+              <>
+                <For each={tokenizeYaml(line)}>
+                  {(tok) => (
+                    <span class={tok.cls === "y-punct" && (tok.text === "- " || tok.text === "-") ? "y-punct y-dash" : tok.cls}>
+                      {tok.text}
+                    </span>
+                  )}
+                </For>
+                {idx() < lines().length - 1 ? "\n" : ""}
+              </>
+            )}
+          </For>
+        </Show>
       </pre>
       <button type="button" class="btn am-copy-btn" onClick={() => void copy()}>
         &lt;Copy&gt;

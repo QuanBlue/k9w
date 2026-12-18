@@ -138,22 +138,24 @@ afterEach(() => {
 });
 
 describe("terminal area", () => {
-  it("shows a tab per terminal: number, cluster badge in its colour, name, state mark", async () => {
+  it("shows a tab per terminal: number, cluster badge in its colour, name, state mark; auto-closes on exit", async () => {
     const t = setup();
     t.m.open(shell("web-0"));
     t.m.open(shell("api-0", "lab"));
     await tick();
     t.streams[0]!.h.onData!(new Uint8Array([1]));
-    t.streams[1]!.h.onFrame({ id: "2", t: "exit", code: 0 });
+    t.streams[1]!.h.onData!(new Uint8Array([1]));
     await tick();
     const [a, b] = tabs(t.root);
     expect(textOf(a!)).toBe("1prodweb-0/app●×");
     expect(findAll(a!, "span").find((s) => String(s.props.class).includes("term-tab-cluster"))!.props.class).toContain("look-red");
-    expect(textOf(b!)).toBe("2labapi-0/appended×");
-    expect(b!.props.class).toContain("term-tab-ended");
-    expect(h.frame.title).toMatchObject({ name: "Terminals", count: "2", scope: "api-0/app", hint: "<esc>/<enter> back" });
-    // The ended tab of the shown pane: Esc / Enter go back.
-    expect(t.view().ctxs).toEqual(["global", "term", "ended"]);
+    expect(textOf(b!)).toBe("2labapi-0/app●×");
+    // When tab 2 exits, it closes automatically and flashes one toast.
+    t.streams[1]!.h.onFrame({ id: "2", t: "exit", code: 0 });
+    await tick();
+    expect(tabs(t.root)).toHaveLength(1);
+    expect(t.flash).toHaveBeenCalledWith("api-0/app: shell ended (exit 0)", "info");
+    expect(h.frame.title).toMatchObject({ name: "Terminals", count: "1", scope: "web-0/app" });
     t.dispose();
   });
 
@@ -191,12 +193,9 @@ describe("terminal area", () => {
     h.confirm.onConfirm();
     expect(t.m.tabs()).toEqual([b, c]);
     expect(t.streams[0]!.handle.close).toHaveBeenCalled();
-    // An ended tab closes at once.
+    // When a tab exits, it closes automatically without prompting.
     t.m.select(c.id);
     t.streams[2]!.h.onFrame({ id: "3", t: "exit", code: 0 });
-    h.confirm = undefined;
-    press("w", "KeyW");
-    expect(h.confirm).toBeUndefined();
     expect(t.m.tabs()).toEqual([b]);
     // Other Alt keys and plain keys are not the area's.
     const other = press("q", "KeyQ");
@@ -245,7 +244,7 @@ describe("terminal area", () => {
     expect(t.streams[0]!.handle.close).not.toHaveBeenCalled();
     t.streams[0]!.h.onFrame({ id: "1", t: "exit", code: 3 });
     expect(t.flash).toHaveBeenCalledWith("a/app: shell ended (exit 3)", "info");
-    expect(t.m.tabs()).toEqual([s]);
+    expect(t.m.tabs()).toEqual([]);
   });
 
   it("brings stored tabs back closed: Enter or a click reopens", async () => {

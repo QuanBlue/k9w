@@ -512,14 +512,11 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await page.waitForTimeout(300);
   await shot(page, "shell");
 
-  // exit ends the shell: the tab stays, marked ended, with its scrollback; Esc goes back.
+  // exit ends the shell: the tab closes automatically, returns to pods, and shows one toast.
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
-  await expect(page.locator(".flash").first()).toContainText("shell ended (exit 0)");
-  expect(await termText(page)).toMatch(/shell-ok/);
-  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+  await expect(page.locator(".flash").first()).toContainText("shell ended (exit 0)");
   await expect(page.locator(".term-slot .xterm")).toHaveCount(0);
 });
 
@@ -632,10 +629,7 @@ test("an idle shell is closed by the server with the idle_timeout reason", async
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await expect(page.locator(".flash-err")).toContainText("idle timeout", { timeout: Number(process.env.E2E_EXEC_IDLE) * 1000 + 20_000 });
-  // The shell was live: its tab stays, marked ended, until closed; Esc goes back.
-  await expect(page).toHaveURL(TERMS);
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
-  await page.keyboard.press("Escape");
+  // When the last tab ends on idle timeout, it closes and returns to the pods list.
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 
@@ -833,7 +827,7 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X goes back and leaves 
   await confirm.getByRole("button", { name: "<Close>" }).click();
   await expect(page.locator(`[data-term-tab="${id}"]`)).toHaveCount(0);
 
-  // A non-zero status (here after Ctrl-c, then exit) ends the tab without an error; Esc goes back.
+  // A non-zero status (here after Ctrl-c, then exit) closes the tab automatically without an error.
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await page.keyboard.type("sleep 30");
@@ -841,19 +835,14 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X goes back and leaves 
   await page.keyboard.press("Control+c");
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   await expect(page.locator(".flash").first()).toContainText("shell ended (exit");
   await expect(page.locator(".flash-err, .banner.err, .view-problem.vp-err")).toHaveCount(0);
-  await expect(title(page)).toContainText("<esc>/<enter> back");
-  await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 
-  // Ctrl-d on an empty prompt ends it too; Enter goes back.
+  // Ctrl-d on an empty prompt closes the tab and returns to pods too.
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await page.keyboard.press("Control+d");
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
-  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
 });
 

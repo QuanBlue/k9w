@@ -222,6 +222,10 @@ type Options struct {
 	// External supplies the alerts from outside k9w (Prometheus, vmalert);
 	// nil: none.
 	External am.Source
+	// AMBackend holds the engine state (silences, notification log,
+	// Alertmanager configuration, history): the store of the alerts receiver.
+	// Nil keeps it in Backend.
+	AMBackend store.Backend
 	AIOn     func() bool
 	Audit    audit.Auditor
 	Logger   *slog.Logger
@@ -234,7 +238,7 @@ type Options struct {
 	// Timings (0: the defaults).
 	Tick             time.Duration // how often switches and due alerts are checked
 	CheckEvery       time.Duration // how often each enabled cluster is checked
-	Window           time.Duration // alerts of a kind within it share a message
+	Window           time.Duration // group_wait of the generated configuration (default 30s)
 	ResolveAfter     time.Duration // a condition gone this long is resolved
 	LeaseTTL         time.Duration
 	ShownFor         time.Duration // how long a Secret stays in a private chat
@@ -346,7 +350,7 @@ func New(o Options) (*Service, error) {
 	def(&o.PollTimeout, 30*time.Second)
 	def(&o.Tick, 10*time.Second)
 	def(&o.CheckEvery, time.Minute)
-	def(&o.Window, 2*time.Minute)
+	def(&o.Window, 30*time.Second)
 	def(&o.ResolveAfter, 3*time.Minute)
 	def(&o.LeaseTTL, 45*time.Second)
 	def(&o.SendTimeout, 15*time.Second)
@@ -1371,7 +1375,8 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	}
 	v.Open = countOpen(rt)
 	now := s.now()
-	muted := activeMutes(data[clusterKey(info.ID, keySilences)], rt, now)
+	silRaw, _ := s.readAM(context.Background(), clusterKey(info.ID, keySilences))
+	muted := activeMutes(silRaw, rt, now)
 	v.Muted = sortedMutes(muted)
 	v.OpenObjects = openMuteTargets(rt, muted)
 	v.Models = []string{}

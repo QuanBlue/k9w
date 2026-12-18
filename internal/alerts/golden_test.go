@@ -100,7 +100,9 @@ func goldenFixtures() []goldenFixture {
 			Findings: []Finding{{Kind: KindDiskFillForecast, Name: "worker-01", Detail: "/var/lib/kubelet: full in ~8 h (88% used, +1.5%/h)"}}},
 		{Name: "cluster-unreachable", Cluster: primaryID, Kind: KindClusterUnreachable,
 			Findings: []Finding{{Kind: KindClusterUnreachable, Name: "prod", Detail: "dial tcp 10.0.0.5:6443: i/o timeout"}}},
-		{Name: "backup-failed", Cluster: primaryID, Kind: KindBackupFailed,
+			{Name: "alert-source-silent", Cluster: primaryID, Kind: KindAlertSourceSilent,
+			Findings: []Finding{{Kind: KindAlertSourceSilent, Name: "external alerts", Detail: "nothing received for 20 minutes (last at 2026-07-01 11:40 UTC)"}}},
+	{Name: "backup-failed", Cluster: primaryID, Kind: KindBackupFailed,
 			Findings: []Finding{{Kind: KindBackupFailed, Name: backupAlertName, Detail: "last backup failed at 2026-07-01 03:00 UTC: AccessDenied"}}},
 		{Name: "expandable-six-pods", Cluster: primaryID, Kind: KindPodFailed,
 			Findings: []Finding{
@@ -196,7 +198,9 @@ func TestGoldenDelivery(t *testing.T) {
 				goldenSeen(t, e, fx.Cluster, st, fx.Findings)
 			case "resolved":
 				goldenSeen(t, e, fx.Cluster, st, nil)
-				e.clock.add(e.s.o.ResolveAfter + time.Second)
+				// A resolution goes out with the group's next flush, group_interval
+				// after the repeat.
+				e.clock.add(max(e.s.o.ResolveAfter, groupInterval) + time.Second)
 				goldenSeen(t, e, fx.Cluster, st, nil)
 			}
 			e.s.flush(ctx, fx.Cluster, st, 0)

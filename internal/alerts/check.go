@@ -34,6 +34,8 @@ type VolumeStats interface {
 // Finding is one condition that is true now.
 type Finding struct {
 	Kind, Namespace, Name, Detail string
+	// Node is the node of a pod, for its alert's "node" label.
+	Node string
 	// Resource distinguishes workload types that can have the same name.
 	Resource string
 	// Wait is the required age when Kubernetes has no timestamp for the condition.
@@ -149,10 +151,10 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 					if err == nil {
 						sig := diag.Signals(raw, c.now)
 						if sig.CrashContainer != "" {
-							add(KindCrashLoop, p.Namespace, p.Name, fmt.Sprintf("container %s restarts in a loop (%d restarts)", sig.CrashContainer, sig.CrashRestarts))
+							record(Finding{Kind: KindCrashLoop, Namespace: p.Namespace, Name: p.Name, Node: p.Spec.NodeName, Detail: fmt.Sprintf("container %s restarts in a loop (%d restarts)", sig.CrashContainer, sig.CrashRestarts)})
 						}
 						if sig.OOMContainer != "" {
-							add(KindOOM, p.Namespace, p.Name, fmt.Sprintf("container %s was OOM killed at %s", sig.OOMContainer, sig.OOMAt.UTC().Format("15:04 MST")))
+							record(Finding{Kind: KindOOM, Namespace: p.Namespace, Name: p.Name, Node: p.Spec.NodeName, Detail: fmt.Sprintf("container %s was OOM killed at %s", sig.OOMContainer, sig.OOMAt.UTC().Format("15:04 MST"))})
 						}
 					}
 				}
@@ -164,7 +166,7 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 					if reason == "" {
 						reason = "phase Failed"
 					}
-					addTimed(Finding{Kind: KindPodFailed, Namespace: p.Namespace, Name: p.Name, Detail: reason, Instance: string(p.UID)}, failedSince(p))
+					addTimed(Finding{Kind: KindPodFailed, Namespace: p.Namespace, Name: p.Name, Node: p.Spec.NodeName, Detail: reason, Instance: string(p.UID)}, failedSince(p))
 				}
 				if checkPodWaiting {
 					checkWaitingPod(p, addTimed)

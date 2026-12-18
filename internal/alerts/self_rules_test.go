@@ -140,7 +140,8 @@ func TestClusterUnreachableFiresResolvesAndFansOutToSecondary(t *testing.T) {
 		t.Fatal("resolved too early before ResolveAfter")
 	}
 
-	e.clock.add(4 * time.Minute)
+	// The resolution goes out with the group's next flush.
+	e.clock.add(groupInterval)
 	e.s.check(ctx, primaryID, st)
 	e.s.flush(ctx, primaryID, st, 0)
 
@@ -390,7 +391,8 @@ func TestBackupFailedFailureStaleNotConfiguredAndResolves(t *testing.T) {
 			LastOKAt:   e.clock.now(),
 		}
 		e.s.check(ctx, primaryID, st)
-		e.clock.add(4 * time.Minute)
+		// The resolution goes out with the group's next flush.
+		e.clock.add(groupInterval)
 		e.s.check(ctx, primaryID, st)
 		e.s.flush(ctx, primaryID, st, 0)
 		if m := last(t, e); !strings.Contains(m.Text, "✅") || !strings.Contains(m.Text, "Resolved: k9w backup failed") {

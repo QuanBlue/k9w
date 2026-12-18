@@ -656,6 +656,8 @@ func alertMetricsHint(kind string) string {
 		return "This alert is from k9w's cluster health monitor; the unreachable cluster cannot be queried right now. Explain likely connectivity, TLS, DNS, or credential causes from the error text and what to check in Admin > Clusters."
 	case KindBackupFailed:
 		return "This alert is from k9w's scheduled backup to object storage. Explain likely object-storage, permission, encryption, or schedule causes from the error text and what to check in Admin > Backup."
+	case KindAlertSourceSilent:
+		return "This alert is from k9w: Prometheus or vmalert stopped sending alerts to it. Explain likely causes (the source is down, its alerting configuration or the ingest token changed, a network policy blocks it) and what to check."
 	}
 	return ""
 }

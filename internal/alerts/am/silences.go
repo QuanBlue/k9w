@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -160,4 +161,89 @@ func (f MuteFunc) Mutes(ctx context.Context, ls labelset.LabelSet) bool { return
 // Equal is a matcher on name equal to value.
 func Equal(name, value string) *pb.Matcher {
 	return &pb.Matcher{Type: pb.Matcher_EQUAL, Name: name, Pattern: value}
+}
+
+// At is the silences at now, for Engine.Filter.
+func (x *Silences) At(now time.Time) Silencer { return silencesAt{x, now} }
+
+type silencesAt struct {
+	x   *Silences
+	now time.Time
+}
+
+func (s silencesAt) SilencedBy(ls model.LabelSet) []string {
+	m, err := s.x.Matching(ls, s.now)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for _, sil := range m {
+		out = append(out, sil.Id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Get returns the silence id; silence.ErrNotFound when there is none.
+func (x *Silences) Get(id string) (*pb.Silence, error) {
+	all, _, err := x.s.QueryAt(context.Background(), time.Time{}, silence.QIDs(id))
+	if err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		return nil, silence.ErrNotFound
+	}
+	return all[0], nil
+}
+
+// All returns every silence, expired ones included.
+func (x *Silences) All() ([]*pb.Silence, error) {
+	out, _, err := x.s.QueryAt(context.Background(), time.Time{})
+	return out, err
+}
+
+// Put creates sil, or with sil.Id set changes that silence as upstream's
+// Silences.Set does: in place when only its end, comment or (while pending)
+// start change, else the old one expires and a new one is made. It returns
+// the ID of the silence in force.
+func (x *Silences) Put(sil *pb.Silence, now time.Time) (string, error) {
+	if sil.Id == "" {
+		return x.Add(sil, now)
+	}
+	prev, err := x.Get(sil.Id)
+	if err != nil {
+		return "", err
+	}
+	state := silence.StateFromProtoAt(prev, now)
+	if canUpdate(prev, sil, state, now) {
+		upd := now
+		if p := prev.UpdatedAt.AsTime(); !p.Before(upd) {
+			upd = p.Add(time.Nanosecond)
+		}
+		sil.UpdatedAt = timestamppb.New(upd)
+		if err := x.merge(sil); err != nil {
+			return "", err
+		}
+		return sil.Id, nil
+	}
+	if state != silence.SilenceStateExpired {
+		if err := x.Expire(sil.Id, now); err != nil {
+			return "", err
+		}
+	}
+	sil.Id = ""
+	return x.Add(sil, now)
+}
+
+func canUpdate(prev, next *pb.Silence, state silence.SilenceState, now time.Time) bool {
+	if !proto.Equal(&pb.Silence{MatcherSets: prev.MatcherSets}, &pb.Silence{MatcherSets: next.MatcherSets}) {
+		return false
+	}
+	switch state {
+	case silence.SilenceStatePending:
+		return !next.StartsAt.AsTime().Before(now) || next.StartsAt.AsTime().Equal(prev.StartsAt.AsTime())
+	case silence.SilenceStateActive:
+		return next.StartsAt.AsTime().Equal(prev.StartsAt.AsTime()) && !next.EndsAt.AsTime().Before(now)
+	}
+	return false
 }

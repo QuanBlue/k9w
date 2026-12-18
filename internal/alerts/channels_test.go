@@ -834,6 +834,8 @@ func TestConcurrentDeliveryTimeoutAndPerChannelRetry(t *testing.T) {
 		rt.Open = map[string]*Open{"k-bound": {Kind: KindCrashLoop, Namespace: "web", Name: "api-2", FirstSeen: e.clock.now().Add(-time.Hour)}}
 		return nil
 	})
+	// The new alert joins a group that just flushed: it waits group_interval.
+	e.clock.add(groupInterval)
 	for i := 0; i < maxDeliveryRetries+2; i++ {
 		e.s.flush(ctx, primaryID, st, 0)
 	}

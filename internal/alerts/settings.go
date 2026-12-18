@@ -33,6 +33,7 @@ const (
 	KindDiskFillForecast    = "disk-fill-forecast"
 	KindClusterUnreachable  = "cluster-unreachable"
 	KindBackupFailed        = "backup-failed"
+	KindAlertSourceSilent   = "alert-source-silent"
 )
 
 // Kinds is every kind, in the order of the admin console.
@@ -41,7 +42,7 @@ var Kinds = []string{
 	KindWorkloadUnavailable, KindHPAMaxed, KindJobFailed, KindCronJobMissed,
 	KindNodeNotReady, KindNodePressure, KindPVCUsage, KindPVCPending, KindCertExpiry, KindSecurity,
 	KindRolloutStuck, KindServiceNoEndpoints, KindDiskFillForecast,
-	KindClusterUnreachable, KindBackupFailed,
+	KindClusterUnreachable, KindBackupFailed, KindAlertSourceSilent,
 }
 
 var kindTitles = map[string]string{
@@ -65,6 +66,7 @@ var kindTitles = map[string]string{
 	KindDiskFillForecast:    "Volume filling up",
 	KindClusterUnreachable:  "Cluster unreachable",
 	KindBackupFailed:        "k9w backup failed",
+	KindAlertSourceSilent:   "Alert source silent",
 }
 
 const alertAnalyseQuestion = "Analyse this alert: what is wrong, the likely cause, and what to do about it."
@@ -104,6 +106,7 @@ var thresholds = map[string][3]int{
 	KindDiskFillForecast:    {24, 1, 168},  // hours
 	KindClusterUnreachable:  {5, 1, 1440},  // minutes
 	KindBackupFailed:        {26, 1, 8760}, // hours
+	KindAlertSourceSilent:   {15, 5, 1440}, // minutes
 }
 
 func isPrimaryOnlyKind(kind string) bool {
@@ -244,7 +247,7 @@ func DefaultSettings() Settings {
 	for _, k := range Kinds {
 		r := Rule{Enabled: true, Threshold: thresholds[k][0]}
 		switch k {
-		case KindPVCUsage, KindCertExpiry, KindCronJobMissed, KindHPAMaxed, KindDiskFillForecast:
+		case KindPVCUsage, KindCertExpiry, KindCronJobMissed, KindHPAMaxed, KindDiskFillForecast, KindAlertSourceSilent:
 			r.Enabled = false
 		}
 		s.Rules[k] = r

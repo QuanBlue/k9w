@@ -33,6 +33,7 @@ const (
 // Record is one event of one alert.
 type Record struct {
 	At          time.Time         `json:"at"`
+	Sequence    uint64            `json:"sequence,omitempty"`
 	Fingerprint string            `json:"fingerprint"`
 	Alertname   string            `json:"alertname,omitempty"`
 	Labels      map[string]string `json:"labels,omitempty"`
@@ -62,6 +63,13 @@ func DecodeHistory(raw []byte) ([]Record, error) {
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil, err
 	}
+	// Older snapshots have no sequence. Preserve their stored order and
+	// assign the same numbers when the next append writes them back.
+	for i := range out {
+		if out[i].Sequence == 0 {
+			out[i].Sequence = uint64(i) + 1
+		}
+	}
 	return out, nil
 }
 
@@ -73,7 +81,16 @@ func AppendHistory(raw []byte, add []Record, now time.Time) ([]byte, error) {
 	if err != nil {
 		old = nil // an unreadable history starts again
 	}
-	all := append(old, add...)
+	var seq uint64
+	for _, r := range old {
+		seq = max(seq, r.Sequence)
+	}
+	all := old
+	for _, r := range add {
+		seq++
+		r.Sequence = seq
+		all = append(all, r)
+	}
 	all = slices.DeleteFunc(all, func(r Record) bool { return now.Sub(r.At) > HistoryKeep })
 	slices.SortStableFunc(all, func(a, b Record) int { return a.At.Compare(b.At) })
 	if n := len(all) - MaxHistory; n > 0 {

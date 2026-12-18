@@ -2,7 +2,7 @@
 
 > Common errors by area, and short answers to common questions.
 
-**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [Shell and debug](#shell-and-debug) · [AI assistant](#ai-assistant) · [Chat alerts (Telegram and Mattermost)](#chat-alerts-telegram-and-mattermost) · [FAQ](#faq)
+**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [Shell and debug](#shell-and-debug) · [AI assistant](#ai-assistant) · [Chat alerts (Telegram and Mattermost-compatible)](#chat-alerts-telegram-and-mattermost-compatible) · [FAQ](#faq)
 
 Use this guide to diagnose common k9w issues across sign-in, TLS certificates, `metrics-server`, Kubernetes RBAC permissions, Helm deployment and the AI assistant. For setup details see [Installation](Installation), [Configuration](Configuration) and [Security](Security).
 
@@ -99,7 +99,7 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 
 <a id="mattermost-compatible-alerts"></a>
 
-## Chat alerts (Telegram and Mattermost)
+## Chat alerts (Telegram and Mattermost-compatible)
 
 Most alert and chat-bot issues come from an invalid or revoked token (`401` / `unauthorized`), missing channel membership or bot capability (`403` / `forbidden`), gateway rate limits (`429` / `suspended`), a missing explicit **WebSocket URL** on platforms with a separate bot gateway, a disabled per-channel switch in **Channels**, fields locked by Helm (`deployment`), or a `NetworkPolicy` blocking egress.
 
@@ -113,6 +113,8 @@ See the full symptom → cause → fix table in [Chat Alerts Setup — Troublesh
 | `403` | Token kind: `ingest` sends, `read` and `silence` cannot |
 | `413` / `429` | Body over 1 MiB, or over 20 requests a second per token |
 | Nothing arrives | Receiver off, NetworkPolicy (label the sender's namespace `k9w.io/alerts-sender=true`), wrong cluster in the path |
+| Pull fails | Check the shared `lastError` in the cluster’s pull status. VictoriaMetrics needs a vmalert proxy or a direct vmalert endpoint. |
+| Webhook fails | Check the outbound address rules and the chart’s `networkPolicy.alertWebhooks` egress. |
 
 Full table: [Alertmanager — Troubleshooting](Alertmanager#troubleshooting).
 

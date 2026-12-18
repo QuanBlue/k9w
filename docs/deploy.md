@@ -914,7 +914,7 @@ Limits (every drop is counted by reason and shown by `GET /api/admin/clusters/<i
 a body of 1 MiB, 1000 alerts per request, 40 labels and 40 annotations per alert, label values cut to 1 KiB and
 annotations to 4 KiB, `alertname` required, 20 requests a second per token (burst 40), and 2000 active external alerts
 per cluster. An alert without `endsAt` lasts 5 minutes (`resolve_timeout`); one with an `endsAt` in the past is resolved.
-Prometheus re-sends firing alerts every minute, which keeps them alive; stop sending and they resolve on their own.
+Prometheus periodically re-sends firing alerts, which keeps them alive. When sends stop, they resolve on their own.
 
 Any replica accepts requests. The external alerts and the hashed tokens are kept in the Secret `k9w-alertmanager`, written
 every 5 seconds and only when something changed, so a restart or another replica loses nothing. The receiver paths on the `--alerts-listen`
@@ -922,13 +922,13 @@ listener have no base path: a sub path for k9w (`ingress.path`) does not apply t
 (`ingress.alertsReceiver`). The Secret is
 shared by all clusters (1 MiB, compressed values, at most 512 KiB per cluster before the write is refused with a message in
 the receiver status), so keep the number of external alerts reasonable. The silences, the notification log, the alert
-routing of each cluster and its history are kept in the same Secret (on the first start of this release they move there
-from `k9w-alerts`); a backup holds only the routing and the silences of each cluster.
+routing of each cluster and its history are kept in the same Secret. Silences and the notification log move there from
+`k9w-alerts` on upgrade. A backup of the Alertmanager store holds the routing and silences of each cluster.
 
 ### Alert routing
 
 k9w's own alerts and the received ones go through the same Alertmanager engine, per cluster: routing, grouping, silences,
-inhibition and time intervals, with Alertmanager's timing. Without a configuration of its own, a cluster uses the one k9w
+inhibition and time intervals, with Alertmanager grouping and timing. Without a configuration of its own, a cluster uses the one k9w
 generates from its alert settings: one receiver `default` that sends to every enabled channel, `group_by: [alertname]`,
 `group_wait: 30s`, `group_interval: 5m`, `repeat_interval` the repeat hours of the settings, and these inhibit rules:
 
@@ -948,9 +948,9 @@ when it fails, the default message is sent and the error is in the status). A te
 rules above; one of your own has only those it lists (the view offers them).
 
 With Helm, `alerts.clusters.<id>.config` sets top-level sections of a cluster's YAML (any of `route`, `receivers`,
-`inhibit_rules`, `time_intervals`, `global`) and `alerts.clusters.<id>.bindings` the k9w channels and templates of its
-receivers (`{<receiver>: {channels: [<channelId>], template: {title, text}}}`). What Helm sets is locked in the console;
-the other sections come from the console (or the generated configuration) and stay editable:
+`inhibit_rules`, `time_intervals`, `global`) and locks just those sections. The value `alerts.clusters.<id>.bindings` locks the whole map of receiver bindings
+(`{<receiver>: {channels: [<channelId>], template: {title, text}}}`). Other sections come from the console or the
+generated configuration. Saving a different locked value returns `409 helm_managed`.
 
 ```yaml
 alerts:
@@ -1017,10 +1017,19 @@ What the server must answer:
   vmalert at the [receiver](#alerts-from-prometheus-and-vmalert) instead, or set the metrics source to vmalert itself
   (`http://vmalert:8880`), which answers `/api/v1/alerts`.
 
-Only the leader of the alerts reads, in memory: a new leader reads again within 30 seconds and nothing is stored apart from
-the switch (with the other metrics settings, in the clusters store and its backups). The status
-(`GET /api/admin/clusters/<id>/alerts/pull`) shows `lastSuccess`, `lastError`, `lastErrorAt` and the alerts held; it is what
-the replica that answers sees, so a replica that is not the leader shows no alerts.
+One global alerts lease elects the replica that polls all enabled sources. The leader writes gzip-compressed snapshots
+and status in a batch to the Alertmanager store (Secret `k9w-alertmanager` or file `alertmanager.json`), under
+`cluster.<id>.pullalerts`. A snapshot holds up to 2000 alerts, including recent resolutions, and up to 512 KiB
+compressed. Writes follow changes and refresh unchanged snapshots every two poll intervals so that firing alerts
+stay current. Every replica can serve pulled alerts through API v2 and `:alerts`, and
+`GET /api/admin/clusters/<id>/alerts/pull` shares `lastSuccess`, `lastError`, `lastErrorAt` and alert counts from the
+same record. The switch is in the clusters store with the metrics settings and travels with its backup.
+
+### Alert history
+
+The cluster’s alerts history shows fired, resolved, silenced, inhibited, sent and failed events. It keeps up to
+7 days, 2000 records and 256 KiB compressed per cluster. When the [history API](api.md#appendix-o-alerts) returns
+`nextBefore`, pass it as `before` to continue through events with the same timestamp.
 
 ### Alertmanager API v2: amtool, Grafana, Karma
 
@@ -1597,7 +1606,7 @@ several, and needs no database and no volume.
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | yes |
 | `k9w-alerts` | Per-cluster alert switches, rules, linked Telegram groups, poller offsets and open alerts (up to 50 deliveries per cluster). Per-cluster bot tokens when set in the console, sealed with cluster-bound AAD | yes |
-| `k9w-alertmanager` | The hashed ingest tokens of the [alerts receiver](#alerts-from-prometheus-and-vmalert) and the external alerts it was sent (compressed; short-lived; at most 1 MiB of alerts per cluster before compression). Revoking a token or losing the Secret stops the senders; alerts come back at the next re-send | no |
+| `k9w-alertmanager` | Hashed Alertmanager tokens, compressed pushed and pulled alerts, pull status, routing, silences, notification log, and alert history. The shared Secret holds up to 1 MiB | routing and silences |
 | `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session, exec and state timeouts, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each, plus the **Record Secret history** switch in `k9w-history-0`). Without them the history is off | yes |

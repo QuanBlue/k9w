@@ -188,6 +188,32 @@ func TestHistoryKeepsSevenDaysAndCaps(t *testing.T) {
 	}
 }
 
+func TestLegacyHistorySequencesSurviveAppendAndPrune(t *testing.T) {
+	legacy, err := encodeHistory([]Record{
+		{At: t0.Add(-HistoryKeep - time.Second), Event: EventFired},
+		{At: t0, Event: EventSent},
+		{At: t0, Event: EventFailed},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := DecodeHistory(legacy)
+	if err != nil || len(before) != 3 {
+		t.Fatalf("legacy history: %v, %v", before, err)
+	}
+	raw, err := AppendHistory(legacy, []Record{{At: t0, Event: EventResolved}}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := DecodeHistory(raw)
+	if err != nil || len(after) != 3 {
+		t.Fatalf("updated history: %v, %v", after, err)
+	}
+	if after[0].Sequence != before[1].Sequence || after[1].Sequence != before[2].Sequence || after[2].Sequence <= before[2].Sequence {
+		t.Fatalf("sequences after pruning and appending: before=%v after=%v", before, after)
+	}
+}
+
 func TestWebhookSendsUpstreamPayloadThroughDialer(t *testing.T) {
 	var mu sync.Mutex
 	var got map[string]any

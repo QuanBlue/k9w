@@ -90,7 +90,7 @@
       "name": "Can k9w replace Alertmanager?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "For many setups, yes. k9w follows the Alertmanager standard and uses the upstream Alertmanager packages: the alert model, alertmanager.yml sections (route, receivers, inhibit_rules, time_intervals), grouping timers, silences, inhibition and API v2. It does not do gossip clustering, and receivers are k9w channels (Telegram, Mattermost-compatible) and webhook_configs only; email, Slack and similar receiver types are not available."
+        "text": "Yes, for setups that send to Telegram, Mattermost-compatible channels or webhooks. k9w supports Alertmanager grouping and timing, silences, inhibition, time intervals and API v2. One alerts lease and a shared store coordinate the replicas."
       }
     },
     {
@@ -106,7 +106,7 @@
       "name": "What if Prometheus cannot reach k9w?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Switch on alerts pull for the cluster. k9w then reads /api/v1/alerts of the cluster's metrics source every 30 seconds and puts the firing alerts into the same engine. With VictoriaMetrics, vmselect needs -vmalert.proxyURL, or the metrics source can be vmalert itself."
+        "text": "Switch on alerts pull through the cluster’s admin API. The alerts leader reads firing alerts from the cluster’s metrics source every 30 seconds. The shared store makes them visible on every replica. With VictoriaMetrics, vmselect needs -vmalert.proxyURL, or the metrics source can be vmalert itself."
       }
     },
     {
@@ -258,7 +258,7 @@
       </ol>
     </nav>
     <h1>Alerts from Prometheus and vmalert, handled like Alertmanager</h1>
-    <p class="lede">Point Prometheus, kube-prometheus-stack or vmalert at k9w and your rule alerts arrive next to k9w's own Kubernetes checks. One routing tree, one set of silences, inhibit rules and a 7 day history, with Telegram, Mattermost-compatible channels and webhooks as receivers. amtool, Grafana and Karma keep working through Alertmanager API v2.</p>
+    <p class="lede">Point Prometheus, kube-prometheus-stack or vmalert at k9w and your rule alerts arrive next to k9w's own Kubernetes checks. Each cluster has a routing tree, silences, inhibit rules and up to 7 days of history, with Telegram, Mattermost-compatible channels and webhooks as receivers. amtool, Grafana and Karma keep working through Alertmanager API v2.</p>
     <div class="cta">
       <a class="btn solid" href="#setup">Send alerts to k9w</a>
       <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Alertmanager"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
@@ -301,12 +301,12 @@
 <section class="block">
   <div class="head2">
     <h2>One engine for Prometheus alerts and Kubernetes checks</h2>
-      <p>k9w uses the upstream Alertmanager packages, so alerts, fingerprints, grouping, silences and inhibition behave as you know them. Each cluster has its own engine. The 20 built-in rules now produce alerts with labels (<code>alertname="K9wCrashLoop"</code>, <code>severity</code>, <code>namespace</code>, <code>pod</code>) and go through the same routing as the alerts you send.</p>
+      <p>Each cluster has its own engine with Alertmanager grouping and timing, silences and inhibition. The 21 built-in rules produce alerts with labels (<code>alertname="K9wCrashLoop"</code>, <code>severity</code>, <code>namespace</code>, <code>pod</code>) and go through the same routing as the alerts you send.</p>
     </div>
     <div class="points">
       <article><h3>Push</h3><p>Prometheus and vmalert send alerts to <code>/alertmanager/&lt;cluster&gt;</code> on k9w's own port, with a per-cluster token that is shown once.</p></article>
-      <article><h3>Pull</h3><p>When Prometheus cannot reach k9w, k9w reads <code>/api/v1/alerts</code> of the cluster's metrics source every 30 seconds.</p></article>
-      <article><h3>Built-in rules</h3><p>Crash loops, OOM kills, node problems and the rest keep their switches and thresholds and gain labels and a severity.</p></article>
+      <article><h3>Pull</h3><p>When Prometheus cannot reach k9w, the alerts leader can read <code>/api/v1/alerts</code> from the cluster’s metrics source every 30 seconds. Every replica can show the pulled alerts.</p></article>
+      <article><h3>Built-in rules</h3><p>Crash loops, OOM kills, node problems and the rest have their own switches, thresholds and severity defaults.</p></article>
     </div>
 </section>
 
@@ -345,23 +345,24 @@ alerting:
 <section class="block line">
   <div class="head2">
     <h2>Routing, receivers, silences and inhibition</h2>
-      <p>Edit the cluster's Alertmanager configuration as a form or as YAML, import an existing <code>alertmanager.yml</code>, and test labels to see which route an alert takes.</p>
+      <p>Edit the cluster's Alertmanager configuration as a form or as YAML, import an existing <code>alertmanager.yml</code>, and test labels against the saved configuration to see which routes match, their timing, and whether a silence, an inhibit rule or a time interval would mute the alert.</p>
     </div>
     <div class="two-col">
       <div class="panel-box accent">
         <h3>Configuration</h3>
         <ul>
           <li><strong>Route tree:</strong> <code>group_by</code>, <code>group_wait</code>, <code>group_interval</code>, <code>repeat_interval</code>, <code>continue</code>, matchers and time intervals.</li>
-          <li><strong>Receivers:</strong> k9w channels (Telegram, Mattermost-compatible) chosen by ID, so no secret is in the YAML, and <code>webhook_configs</code> URLs. Each receiver can have its own message template.</li>
+          <li><strong>Receivers:</strong> k9w channels (Telegram, Mattermost-compatible) chosen by ID in the bindings, and <code>webhook_configs</code> URLs. Each receiver can have its own chat template. Webhook calls use the network guard and <code>networkPolicy.alertWebhooks</code> for chart egress.</li>
           <li><strong>Inhibit rules:</strong> by default a kube-prometheus alert such as <code>KubePodCrashLooping</code> suppresses the built-in alert for the same pod, so you hear about it once.</li>
+          <li><strong>Helm:</strong> <code>alerts.clusters.&lt;id&gt;.config</code> locks the top-level sections it sets. <code>alerts.clusters.&lt;id&gt;.bindings</code> locks the receiver bindings. Saving a different locked value returns <code>409</code>.</li>
         </ul>
       </div>
       <div class="panel-box">
         <h3>Silences and history</h3>
         <ul>
-          <li><strong>Editors</strong> may silence an alert pinned to a namespace they may edit; <strong>cluster admins</strong> and <code>silence</code> tokens may silence anything.</li>
-          <li><strong><kbd>s</kbd> in <code>:alerts</code></strong> creates a silence from an alert's labels.</li>
-          <li><strong>History:</strong> fired, resolved, silenced, inhibited, sent and failed, kept 7 days.</li>
+          <li><strong>Editors</strong> may silence an alert with one equality matcher on a namespace they may edit. <strong>Cluster admins</strong> can also make broader silences, subject to the protected-namespace check for a pinned namespace. A <code>silence</code> token can make any silence in its cluster.</li>
+          <li><strong><kbd>s</kbd> in <code>:alerts</code></strong> prefills a new silence from the alert’s labels. Chat mutes create object silences. Expired silences are kept for up to 120 hours.</li>
+          <li><strong>History:</strong> fired, resolved, silenced, inhibited, sent and failed. Up to 7 days and 2000 events per cluster.</li>
         </ul>
       </div>
     </div>
@@ -377,15 +378,15 @@ alerting:
       <article><h3>Grafana</h3><p>Add an Alertmanager data source with the same URL and an <code>Authorization: Bearer</code> header. Turn off <em>Receive Grafana Alerts</em>.</p></article>
       <article><h3>Karma</h3><p>List k9w as a server with <code>proxy: true</code> and the token header.</p></article>
     </div>
-    <p class="note">Not included: gossip clustering and receiver types other than k9w channels and webhooks. Details in the <a href="https://github.com/QuanBlue/k9w/wiki/Alertmanager">wiki guide</a>, <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#alerts-from-prometheus-and-vmalert">deploy reference</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0029-alertmanager.md">ADR 0029</a>.</p>
+    <p class="note">More details in the <a href="https://github.com/QuanBlue/k9w/wiki/Alertmanager">wiki guide</a>, <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#alerts-from-prometheus-and-vmalert">deploy reference</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0029-alertmanager.md">ADR 0029</a>.</p>
 </section>
 
 <section class="block line">
   <div class="wrap narrow" style="width:100%">
     <h2 class="center">Frequently asked questions about alerts in k9w</h2>
-    <details><summary>Can k9w replace Alertmanager?</summary><p>For many setups, yes. k9w follows the Alertmanager standard and uses the upstream Alertmanager packages: the alert model, alertmanager.yml sections (route, receivers, inhibit_rules, time_intervals), grouping timers, silences, inhibition and API v2. It does not do gossip clustering, and receivers are k9w channels (Telegram, Mattermost-compatible) and webhook_configs only; email, Slack and similar receiver types are not available.</p></details>
+    <details><summary>Can k9w replace Alertmanager?</summary><p>Yes, for setups that send to Telegram, Mattermost-compatible channels or webhooks. k9w supports Alertmanager grouping and timing, silences, inhibition, time intervals and API v2. One alerts lease and a shared store coordinate the replicas.</p></details>
     <details><summary>How do I point Prometheus or vmalert at k9w?</summary><p>Turn on alerts.receiver.enabled in Helm, make an ingest token for the cluster in Admin &gt; Clusters &gt; Edit &gt; Alerts &gt; Sources, then set path_prefix to /alertmanager/&lt;cluster&gt; with the token as bearer credentials (Prometheus alerting.alertmanagers, kube-prometheus-stack additionalAlertManagerConfigs), or -notifier.url and -notifier.bearerTokenFile for vmalert. k9w listens on its own port, 9094.</p></details>
-    <details><summary>What if Prometheus cannot reach k9w?</summary><p>Switch on alerts pull for the cluster. k9w then reads /api/v1/alerts of the cluster's metrics source every 30 seconds and puts the firing alerts into the same engine. With VictoriaMetrics, vmselect needs -vmalert.proxyURL, or the metrics source can be vmalert itself.</p></details>
+    <details><summary>What if Prometheus cannot reach k9w?</summary><p>Switch on alerts pull through the cluster’s admin API. The alerts leader reads firing alerts from the cluster’s metrics source every 30 seconds. The shared store makes them visible on every replica. With VictoriaMetrics, vmselect needs -vmalert.proxyURL, or the metrics source can be vmalert itself.</p></details>
     <details><summary>Who may silence an alert?</summary><p>An editor may silence an alert pinned by one equality matcher on a namespace they may edit. Any other silence needs a k9w cluster admin or a silence token. Tokens are made by a super-admin and shown once.</p></details>
     <details><summary>Do amtool, Grafana and Karma work with k9w?</summary><p>Yes. k9w serves Alertmanager API v2 for each cluster on the web port at /alertmanager/&lt;cluster&gt;/api/v2/, with a read or silence token or a signed-in session. In Grafana turn off Receive Grafana Alerts: k9w does not take alerts from Grafana.</p></details>
   </div>

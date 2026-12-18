@@ -6,19 +6,19 @@
 
 ## What it is
 
-k9w follows the Alertmanager standard and uses the upstream Alertmanager packages ([ADR 0029](https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0029-alertmanager.md)):
+k9w uses the upstream Alertmanager packages for the alert model, configuration, silence store and inhibition ([ADR 0029](https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0029-alertmanager.md)).
 
-- the alert model and fingerprints, `alertmanager.yml` (`route`, `receivers`, `inhibit_rules`, `time_intervals`), grouping and timers, silences and inhibition work as in Alertmanager;
+- the engine uses Alertmanager grouping and timing and reads routing, receivers, inhibit rules and time intervals from `alertmanager.yml`;
 - API v2 is served for each cluster, so the tools you know can read and silence;
 - the built-in rules (see [Chat Alerts Setup](Chat-Alerts-Setup)) become alerts with labels and go through the same engine as the external ones.
 
 What is **not** there: clustering by gossip (k9w has its own lease and central state), and receiver types other than k9w channels (Telegram, Mattermost-compatible) and `webhook_configs`. k9w does not evaluate PromQL rules itself; Prometheus or vmalert do.
 
-Each cluster has its own engine, run by the replica that holds the alerts lease. The receiver is **off by default**.
+Each cluster has its own engine. One alerts lease elects the replica that runs all of them. The receiver is **off by default**.
 
 ## Push: send alerts to k9w
 
-1. A super-admin switches the receiver on (`alerts.receiver.enabled=true`, see [below](#helm-values-and-networkpolicy)).
+1. Enable the receiver in Helm (`alerts.receiver.enabled=true`, see [below](#helm-values-and-networkpolicy)).
 2. Make an **ingest token** for the cluster ([Tokens](#tokens)).
 3. Point the sender at k9w. The path is `/alertmanager/<cluster>` where `<cluster>` is `default` (the cluster k9w runs in) or the id of a remote cluster. The in-cluster address is `http://<fullname>.<namespace>.svc:9094`.
 
@@ -73,7 +73,7 @@ spec:
 > [!NOTE]
 > A `cluster` label in an alert is only a label. The path and the token choose the cluster.
 
-Prometheus re-sends firing alerts every minute, which keeps them alive. An alert without `endsAt` lasts 5 minutes; one with an `endsAt` in the past is resolved. Stop sending and the alerts resolve on their own.
+Prometheus periodically re-sends firing alerts, which keeps them alive. An alert without `endsAt` lasts 5 minutes; one with an `endsAt` in the past is resolved. Stop sending and the alerts resolve on their own.
 
 ## Tokens
 
@@ -119,62 +119,78 @@ kubectl label ns monitoring k9w.io/alerts-sender=true
 | Serves | only the two ingest routes | the ingest routes **and** API v2 |
 | Flags | `--alerts-listen` | `--alerts-ingest-on-main` |
 
-API v2 for tools is always on the web port; only the ingest routes depend on the Ingress setting. Webhook receivers make outbound calls, which go through the network guard and the egress rules like other outbound traffic (see `networkPolicy.alertWebhooks` in the chart values).
+API v2 for tools is always on the web port; only the ingest routes depend on the Ingress setting. Webhook URLs go through the network guard when saved and when called. With the chart NetworkPolicy enabled, set `networkPolicy.alertWebhooks.enabled: true` to allow the egress. It defaults to TCP port 443, and strict mode requires `networkPolicy.alertWebhooks.to`.
 
 Where each setting lives: [Where Each Setting Lives](Configuration-Sources).
 
 ## Pull: remote clusters
 
-When the Prometheus or VictoriaMetrics of a cluster cannot reach k9w, k9w asks it. A super-admin switches **alerts pull** on for the cluster (off by default). Every 30 seconds the leader reads `GET <metrics source>/api/v1/alerts` and feeds the same engine.
+When the Prometheus or VictoriaMetrics of a cluster cannot reach k9w, k9w asks it. A super-admin switches **alerts pull** on with `PUT /api/admin/clusters/<id>/alerts/pull` and `{"enabled":true}` (off by default, step-up required). With the alerts lease running, the leader reads `GET <metrics source>/api/v1/alerts` every 30 seconds and feeds the same engine. The shared Alertmanager store makes the pulled alerts visible in API v2 and `:alerts` on every replica. The pull status, including the last success and error, is also shared.
 
 - It uses the cluster's **metrics source** (URL, authentication, TLS, label filter). For a remote cluster with an in-cluster `*.svc` URL the request goes through the API server's service proxy.
 - Only `firing` alerts are taken; `pending` ones are ignored. The label filter drops alerts that do not match.
 - An alert missing from two reads in a row is resolved. If the reads fail, alerts resolve on their own after 90 seconds, so watch `lastError` in the status.
-- **Prometheus:** `/api/v1/alerts` always works.
+- **Prometheus:** uses `/api/v1/alerts`.
 - **VictoriaMetrics:** vmselect and single-node answer it only with `-vmalert.proxyURL=<vmalert address>`; otherwise point vmalert at the receiver, or set the metrics source to vmalert itself (`http://vmalert:8880`).
 
 ## Routing, receivers and inhibition
 
-In **Admin > Clusters > Edit > Alerts > Routing** the cluster's Alertmanager configuration is edited as a form or as YAML, with **Import** (an existing `alertmanager.yml`) and **Export**. It is validated as Alertmanager validates it. A "test labels" probe shows which routes an alert would take and whether it would be silenced or inhibited.
+In **Admin > Clusters > Edit > Alerts > Routing** the cluster's Alertmanager configuration is edited as a form or as YAML, with **Import** (an existing `alertmanager.yml`) and **Export**. k9w validates the supported sections with Alertmanager and checks the channel bindings and webhook URLs. **Test labels** uses the saved configuration and current alerts and silences. It shows matching routes, their receivers and timers, whether the time intervals mute each route now, and what would silence or inhibit the alert.
 
 - **Route tree:** `group_by`, `group_wait`, `group_interval`, `repeat_interval`, `continue`, matchers and time intervals, as in Alertmanager.
-- **Receivers:** each one is bound to **k9w channels** (Telegram, Mattermost-compatible, chosen by ID outside the YAML, so no secret is in it) and/or **`webhook_configs`** URLs. A receiver may have its own message template (Alertmanager template data); empty uses the default message.
-- **Defaults** reproduce the old behaviour: one receiver with every channel, grouped by `alertname`, `repeat_interval` from the repeat hours of the cluster. The hourly limit stays a k9w limit.
-- **Inhibit rules:** by default a kube-prometheus alert suppresses the built-in alert for the same object (for example `KubePodCrashLooping` over `K9wCrashLoop`, equal on `namespace`, `pod`), so you are not told twice. They are ordinary rules; change them if you like.
-- **Time intervals** work as in Alertmanager (`mute_time_intervals`, `active_time_intervals`).
-- Values set by Helm lock their fields in the console.
+- **Receivers:** each one is bound to **k9w channels** (Telegram, Mattermost-compatible, chosen by ID in the bindings, with bot tokens kept in the channel settings) and/or **`webhook_configs`** URLs. A receiver may customize the chat title and text using Alertmanager template data and functions. Each template is limited to 8 KiB of input and 2 seconds per execution, with output caps of 4096 bytes for Telegram and 16,000 bytes for Mattermost-compatible channels. A receiver with no custom title or text uses the default message. Templates range over data at most two levels deep and cannot define or call other templates. On error k9w uses the default message and records the template error in the routing status.
+- **Defaults:** the generated receiver `default` sends to every enabled channel. It uses `group_by: [alertname]`, `group_wait: 30s`, `group_interval: 5m`, and the cluster’s **Repeat interval** for `repeat_interval` (`RepeatHours`, 4 hours by default). The hourly message limit still applies.
+- **Inhibit rules:** the generated configuration includes the rules below. A custom configuration uses the rules it lists. The editor offers the defaults when there are no rules.
+- **Time intervals:** define named schedules in top-level `time_intervals` and refer to them on child routes with `mute_time_intervals` or `active_time_intervals`.
+- **Helm locks:** `alerts.clusters.<id>.config` locks only the top-level sections it sets (`route`, `receivers`, `inhibit_rules`, `time_intervals`, or `global`). `alerts.clusters.<id>.bindings` locks the receiver bindings, including channels and templates. Other sections stay editable. The API returns `409 helm_managed` if a save supplies a different value for a locked section or bindings.
 
-> [!NOTE]
-> Receiver types other than k9w channels and webhooks (email, Slack and so on) are not available.
+The generated configuration has three built-in inhibit rules:
+
+- `K9wClusterUnreachable` inhibits other alerts in the unreachable cluster's engine.
+- `K9wNodeNotReady` inhibits alerts with a nonempty `pod` label and the same `node`.
+- A `critical` alert inhibits a `warning` alert with the same `alertname` and `namespace`.
+
+It also pairs these kube-prometheus alerts with built-in alerts:
+
+| Source | Target | Equal labels |
+|---|---|---|
+| `KubePodCrashLooping` | `K9wCrashLoop` | `namespace`, `pod` |
+| `KubePodNotReady` | `K9wPodPending` | `namespace`, `pod` |
+| `KubeDeploymentReplicasMismatch` | `K9wWorkloadUnavailable` | `namespace`, `deployment` |
+| `KubeJobFailed` | `K9wJobFailed` | `namespace`, `job_name` |
+| `KubeNodeNotReady` | `K9wNodeNotReady` | `node` |
+| `KubePersistentVolumeFillingUp` | `K9wPVCUsage` | `namespace`, `persistentvolumeclaim` |
+| `KubeHpaMaxedOut` | `K9wHPAMaxed` | `namespace`, `horizontalpodautoscaler` |
+| `KubeContainerWaiting` | `K9wImagePull` | `namespace`, `pod` |
 
 ## Silences
 
 | Who | May silence |
 |---|---|
-| Editor | an alert pinned by **one equality matcher on `namespace`** of a namespace they may edit |
-| Cluster admin and up | any silence, including without a `namespace` matcher or with a regex on it (protected namespaces stay refused) |
+| Editor | an alert pinned by exactly one `namespace` matcher, an equality for a namespace they may edit. Other label matchers are allowed |
+| Cluster admin and up | any silence. A session caller needs write access under the protected-namespace policy when the silence pins a namespace |
 | `silence` token | any silence (acts as a cluster admin) |
 
-- In the chat mute buttons and in the `:alerts` view, **s** creates a silence with the alert's labels.
-- Earlier object mutes become silences.
-- Expired silences are kept 120 hours. `createdBy` is always the account name or `token:<name>`. Every change is audited (`alert_silence`).
+- In `:alerts`, **s** opens a new silence prefilled with the alert’s labels. Telegram mute buttons and the reply-based mute command in Mattermost-compatible channels create object silences for built-in alerts.
+- On upgrade, existing active object mutes migrate to silences.
+- Expired silences are kept for up to 120 hours after they end and count toward the limit of 1000 silences per cluster. The API sets `createdBy` to the account name or `token:<name>` and audits silence changes as `alert_silence`.
 - Others see only silences that pin a namespace they may read.
 
 ## History
 
-**Admin > Clusters > Edit > Alerts > History** shows what happened to each alert in the last **7 days** (at most 2000 records per cluster): fired, resolved, silenced, inhibited, sent (to which receiver) and failed. Filter by alert name and event.
+**Admin > Clusters > Edit > Alerts > History** shows what happened to each alert in the last **7 days**: fired, resolved, silenced, inhibited, sent and failed, with the receiver and delivery details when applicable. On each write, k9w prunes records older than 7 days and keeps up to 2000 records and 256 KiB compressed per cluster. Filter the loaded records by alert name and event. Use **Older** for the next page, including events at the same time.
 
 ## Built-in rules
 
-The 20 built-in rules keep their switches, thresholds and namespace filters and now produce alerts with labels: `alertname="K9w<Rule>"` (for example `K9wCrashLoop`, `K9wOOMKilled`, `K9wNodeNotReady`), a `severity`, `namespace`, the object (`pod`, `deployment`, `node`, …) and `k9w_source="builtin"`. Routing, silences and inhibition treat them like external alerts. The rule list is in [Chat Alerts Setup](Chat-Alerts-Setup#alert-rules).
+The 21 built-in rules keep their switches, thresholds and namespace filters and now produce alerts with labels: `alertname="K9w<Rule>"` (for example `K9wCrashLoop`, `K9wOOMKilled`, `K9wNodeNotReady`), a `severity`, a `namespace` for namespaced alerts, the object (`pod`, `deployment`, `node`, …) and `k9w_source="builtin"`. Routing, silences and inhibition treat them like external alerts. Each rule can set `critical`, `warning` or `info`. Node not ready, Cluster unreachable, Suspected attack and k9w backup failed default to `critical`. The other rules default to `warning`. The rule list is in [Chat Alerts Setup](Chat-Alerts-Setup#alert-rules).
 
 ## The alerts view (`:alerts`)
 
-`:alerts` (or `:alert`) lists the alerts of the cluster you are on, from API v2, within the namespaces you may read. Columns: state, severity, alert, object, summary, age, source (`builtin` or `external`).
+`:alerts` (or `:alert`) lists the alerts of the cluster you are on, from API v2, within the namespaces you may read. Alerts without a namespace are visible to cluster admins and super-admins. Columns: state, severity, alert, namespace, object, summary, age, source (`builtin` or `external`).
 
 | Key | Action |
 |---|---|
-| <kbd>d</kbd> | Details: labels, annotations, receivers, what silences or inhibits it |
+| <kbd>Enter</kbd> / <kbd>d</kbd> | Details: labels, annotations, receivers, what silences or inhibits it |
 | <kbd>s</kbd> | Silence (a new silence with the alert's labels) |
 | <kbd>a</kbd> | Ask the assistant about the alert |
 | <kbd>o</kbd> | Open the object of the alert |
@@ -230,9 +246,10 @@ A limit of 300 requests a minute per token or user applies.
 | Active external alerts per cluster | 2000 (a new one beyond that is dropped and counted; known ones still update) |
 | Tokens per cluster | 10 |
 | API v2 | 300 requests a minute per token or user |
-| History | 7 days, 2000 records per cluster |
+| Pulled alerts per cluster | 2000, including retained resolutions |
+| History | 7 days, 2000 records and 256 KiB compressed per cluster |
 
-Every drop is counted by reason and shown in the Sources section.
+Ingest drops are counted by reason and shown in the Sources section. The pull status has its own dropped count.
 
 ## Troubleshooting
 
@@ -246,7 +263,7 @@ Every drop is counted by reason and shown in the Sources section.
 | `404` on the web port | `ingress.alertsReceiver.enabled` is off, so the ingest routes are only on port 9094. |
 | Works on 9094, not through the Ingress | The base path: the web port follows `ingress.path`; port 9094 has none. |
 | Pull shows `lastError` | Metrics source unreachable, or vmselect without `-vmalert.proxyURL`. |
-| Same problem alerted twice | Check the inhibit rules; the defaults cover kube-prometheus names only. |
-| A webhook receiver never fires | Egress is blocked by the NetworkPolicy or the network guard (private addresses). |
+| Same problem alerted twice | Check the default pair for the incoming alert name and whether the labels in its Equal labels column match. |
+| A webhook receiver never fires | Check `networkPolicy.alertWebhooks` and the outbound address rules. |
 
 More in [Troubleshooting and FAQ](Troubleshooting-and-FAQ). Reference: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#alerts-from-prometheus-and-vmalert), [docs/api.md](https://github.com/QuanBlue/k9w/blob/master/docs/api.md#alertmanager-api-v2), [docs/security.md](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#alerts-receiver).

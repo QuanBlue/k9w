@@ -657,12 +657,10 @@ func (s *Service) claim(ctx context.Context) (bool, error) {
 
 func (s *Service) paused() bool { return s.o.Paused != nil && s.o.Paused() }
 
-// HoldsLease reports whether this replica holds the alerts lease and so runs
-// the engine of cluster: one replica leads every cluster, so cluster only
-// names the caller's interest. A replica that leads nothing (alerts off
-// everywhere, or another replica holds the claim) answers false.
-func (s *Service) HoldsLease(cluster string) bool {
-	_ = cluster
+// HoldsLease reports whether this replica holds the single global alerts
+// lease. It accepts a cluster ID for callers that work per cluster and ignores
+// it because the same replica runs the alerts engines for every cluster.
+func (s *Service) HoldsLease(_ string) bool {
 	return s != nil && s.leading.Load()
 }
 

@@ -108,6 +108,7 @@ export interface HistoryRecord {
 export interface HistoryPage {
   records: HistoryRecord[];
   more: boolean;
+  nextBefore?: string;
 }
 
 export const getAmConfig = (cluster: string, o: { background?: boolean } = {}) => request<AmConfig>(`${adminBase(cluster)}/config`, o);

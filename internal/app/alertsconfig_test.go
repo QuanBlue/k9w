@@ -2,8 +2,12 @@ package app
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/alerts/am"
 
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -110,4 +114,65 @@ func keysOfSnap(s store.Snapshot) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestAlertHistoryCursorKeepsTies(t *testing.T) {
+	backend := store.NewMemoryBackend()
+	e := newEnvDeps(t, "", func(d *Deps) { d.AlertmanagerBackend = backend }, "--alerts")
+	e.addUser("root", "k9w:super-admin")
+	root := e.client()
+	root.enroll("root")
+
+	ctx := t.Context()
+	stamp := time.Date(2026, 12, 18, 9, 0, 0, 123, time.UTC)
+	const key = "cluster.default.amhistory"
+	appendRecords := func(add []am.Record) {
+		t.Helper()
+		snap, err := backend.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := am.AppendHistory(snap.Data[key], add, stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Data[key] = raw
+		if err := backend.Save(ctx, snap, snap.Data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendRecords([]am.Record{
+		{At: stamp.Add(-time.Second), Fingerprint: "fp", Event: am.EventFired},
+		{At: stamp, Fingerprint: "fp", Event: am.EventSilenced},
+		{At: stamp, Fingerprint: "other", Event: am.EventSent},
+		{At: stamp, Fingerprint: "fp", Event: am.EventFailed},
+		{At: stamp, Fingerprint: "fp", Event: am.EventResolved},
+	})
+	const path = "/api/admin/clusters/default/alerts/history?limit=1&fingerprint=fp"
+	get := func(before string) map[string]any {
+		t.Helper()
+		r := root.do("GET", path+"&before="+url.QueryEscape(before), "")
+		if r.status != 200 {
+			t.Fatalf("before %q: %d %s", before, r.status, r.body)
+		}
+		return r.json()
+	}
+	check := func(page map[string]any, event string, more bool) string {
+		t.Helper()
+		records := page["records"].([]any)
+		cursor, _ := page["nextBefore"].(string)
+		if len(records) != 1 || records[0].(map[string]any)["event"] != event || page["more"] != more || (cursor != "") != more {
+			t.Fatalf("want %s, more=%v: %v", event, more, page)
+		}
+		return cursor
+	}
+
+	cursor := check(get(""), am.EventResolved, true)
+	// Records added at the same time after page one stay ahead of its cursor.
+	appendRecords([]am.Record{{At: stamp, Fingerprint: "fp", Event: am.EventSent}})
+	cursor = check(get(cursor), am.EventFailed, true)
+	cursor = check(get(cursor), am.EventSilenced, true)
+	check(get(cursor), am.EventFired, false)
+	check(get(stamp.Format(time.RFC3339Nano)), am.EventFired, false)
+	expect(t, root.do("GET", path+"&before="+url.QueryEscape(stamp.Format(time.RFC3339Nano)+"/0"), ""), 400, "invalid_before")
 }

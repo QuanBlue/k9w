@@ -22,6 +22,7 @@ export function filterHistory(records: readonly HistoryRecord[], name: string, e
 export function HistorySection(props: { cluster: string; store: AlertsPanelStore }): JSX.Element {
   const [records, setRecords] = createSignal<HistoryRecord[] | null>(null);
   const [more, setMore] = createSignal(false);
+  const [nextBefore, setNextBefore] = createSignal<string>();
   const [problem, setProblem] = createSignal("");
   const [missing, setMissing] = createSignal(false);
   const [name, setName] = createSignal("");
@@ -35,6 +36,7 @@ export function HistorySection(props: { cluster: string; store: AlertsPanelStore
       if (!alive) return;
       setRecords(page.records ?? []);
       setMore(!!page.more);
+      setNextBefore(page.nextBefore);
       setProblem("");
       setMissing(false);
     } catch (e) {
@@ -50,9 +52,10 @@ export function HistorySection(props: { cluster: string; store: AlertsPanelStore
     if (!cur || !last || busy()) return;
     setBusy(true);
     try {
-      const page = await getAmHistory(props.cluster, { limit: PAGE, before: last.at });
+      const page = await getAmHistory(props.cluster, { limit: PAGE, before: nextBefore() ?? last.at });
       setRecords([...cur, ...(page.records ?? [])]);
       setMore(!!page.more);
+      setNextBefore(page.nextBefore);
     } catch (e) {
       props.store.flash(errorText(e), "err");
     } finally {

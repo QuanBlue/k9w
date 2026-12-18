@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/stats"
@@ -306,6 +307,14 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 				}
 				data[rightsizing.DataKey] = s
 			}
+		case PartAlertmanager:
+			// Only the configuration and the silences come back; the
+			// external alerts, tokens, notification log and history stay.
+			if _, ok := b.Parts[p.name]; !ok {
+				skipped = append(skipped, p.name+": the backup has none; what is set here stays")
+				continue
+			}
+			data = alerts.AMRestore(data, cur.Parts[PartAlertmanager])
 		case PartKeys:
 			delete(data, store.KeyRestoreLock)
 			delete(data, store.KeyRestoreID)

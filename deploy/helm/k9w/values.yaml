@@ -237,6 +237,7 @@ alerts:
   rateLimit:
     questionsPerHour: 20         # 1 to 1000 per cluster
     questionsPerUserPerMinute: 5 # 1 to 100 per chat user
+  clusters: {}             # {<clusterId>: {config: |<Alertmanager YAML>, bindings: {<receiver>: {channels, template}}}}: any of route, receivers (webhook_configs), inhibit_rules, time_intervals, global.resolve_timeout; the sections and bindings set are locked in Admin > Clusters, the others stay editable (docs/deploy.md, "Alert routing")
   publicURL: ""            # base URL for links in messages; empty = externalURL
   # Receives alerts from Prometheus and vmalert as Alertmanager does (docs/deploy.md, "Alerts from Prometheus and vmalert").
   receiver:
@@ -306,6 +307,10 @@ networkPolicy:
     ports: [9090, 8428]
   egressToClusters: []     # [{cidrs: [...], ports: [443, 6443]}]
   audit:
+    enabled: false
+    to: []
+    ports: [443]
+  alertWebhooks:           # egress to the webhook_configs URLs of the alert routing; strict mode needs `to`
     enabled: false
     to: []
     ports: [443]

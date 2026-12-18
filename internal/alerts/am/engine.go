@@ -1,33 +1,29 @@
 // Package am runs the alerts of one cluster on the packages of Prometheus
-// Alertmanager (ADR 0029): an alert store (provider/mem), an inhibitor, the
-// routing tree of dispatch, silences and a notification log.
+// Alertmanager (ADR 0029): the configuration (config), the routing tree
+// (dispatch.Route), inhibit rules (inhibit.NewInhibitRule), silences,
+// a notification log, time intervals and templates.
 //
-// Upstream runs its timers, silences and notification log on the wall clock.
-// k9w drives them from its own clock (the alerts service's Now, which tests
-// move by hours), so the engine evaluates the routing tree at every tick of
-// the caller and keeps silences and the notification log through their
-// snapshot and merge interfaces, with timestamps taken from that clock. In
-// production both clocks are the same.
+// Upstream's Dispatcher, Inhibitor and alert store run timers and caches on
+// the wall clock. k9w drives the engine from its own clock (the alerts
+// service's Now, which tests move by hours) at every tick of its leader:
+// the caller keeps one timer per aggregation group with Alertmanager's
+// group_wait, group_interval and repeat_interval, and the engine evaluates
+// routes, inhibition and silences at the time it is given. In production
+// both clocks are the same.
 package am
 
 import (
-	"context"
-	"io"
-	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/alertmanager/config"
+	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/dispatch"
-	"github.com/prometheus/alertmanager/eventrecorder"
-	"github.com/prometheus/alertmanager/featurecontrol"
-	"github.com/prometheus/alertmanager/inhibit"
 	"github.com/prometheus/alertmanager/notify"
-	"github.com/prometheus/alertmanager/provider/mem"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/model"
 )
 
@@ -43,6 +39,9 @@ const (
 	// LabelName is the object name whatever its type, so that a mute of an
 	// object (kind, namespace, name) is one silence.
 	LabelName = "k9w_name"
+	// LabelCluster names the cluster an alert of the primary cluster is about
+	// (K9wClusterUnreachable).
+	LabelCluster = "k9w_cluster"
 
 	SourceBuiltin = "builtin"
 
@@ -59,24 +58,6 @@ type Timing struct {
 	GroupWait, GroupInterval, RepeatInterval time.Duration
 }
 
-// DefaultConfig is the configuration k9w generates from its settings while
-// no Alertmanager configuration is stored (P1): one receiver with every
-// channel, grouped by alertname.
-func DefaultConfig(t Timing) *config.Config {
-	gw, gi, ri := model.Duration(t.GroupWait), model.Duration(t.GroupInterval), model.Duration(t.RepeatInterval)
-	return &config.Config{
-		Route: &config.Route{
-			Receiver:       DefaultReceiver,
-			GroupByStr:     []string{string(model.AlertNameLabel)},
-			GroupBy:        []model.LabelName{model.AlertNameLabel},
-			GroupWait:      &gw,
-			GroupInterval:  &gi,
-			RepeatInterval: &ri,
-		},
-		Receivers: []config.Receiver{{Name: DefaultReceiver}},
-	}
-}
-
 // Group is one aggregation group: the alerts a route puts together.
 type Group struct {
 	// Key is the group key of upstream ("{}:{alertname=\"X\"}").
@@ -86,90 +67,50 @@ type Group struct {
 	Alerts []*alert.Alert
 }
 
-// Engine holds the alerts of one cluster.
+// Engine holds the alerts of one cluster and its configuration.
 type Engine struct {
-	log       *slog.Logger
-	alerts    *mem.Alerts
-	inhibitor *inhibit.Inhibitor
-	metrics   *notify.Metrics
-	cancel    context.CancelFunc
-	done      chan struct{}
-
 	mu      sync.Mutex
+	cfg     *config.Config
 	route   *dispatch.Route
 	current map[model.Fingerprint]*alert.Alert
+	// sources only inhibit; they are routed nowhere.
+	sources []*alert.Alert
 }
 
-// NewEngine starts an engine with the given configuration.
-func NewEngine(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
-	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	reg := prometheus.NewRegistry()
-	// The store forgets resolved alerts after the GC interval; the caller
-	// puts every alert again at each tick, so nothing waiting for a
-	// "resolved" message is lost.
-	alerts, err := mem.NewAlerts(ctx, 30*time.Minute, 0, nil, logger, eventrecorder.NopRecorder(), reg, featurecontrol.NoopFlags{})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	e := &Engine{
-		log:     logger,
-		alerts:  alerts,
-		metrics: notify.NewMetrics(reg, featurecontrol.NoopFlags{}),
-		cancel:  cancel,
-		done:    make(chan struct{}),
-		current: map[model.Fingerprint]*alert.Alert{},
-	}
-	e.inhibitor = inhibit.NewInhibitor(alerts, cfg.InhibitRules, logger, eventrecorder.NopRecorder())
-	go func() {
-		defer close(e.done)
-		e.inhibitor.Run()
-	}()
-	// Run has set up its cancel function once loading is done, so Close can stop it.
-	e.inhibitor.WaitForLoading()
+// NewEngine returns an engine with the given configuration.
+func NewEngine(cfg *config.Config) *Engine {
+	e := &Engine{current: map[model.Fingerprint]*alert.Alert{}}
 	e.SetConfig(cfg)
-	return e, nil
+	return e
 }
 
-// SetConfig replaces the routing tree.
+// SetConfig replaces the configuration.
 func (e *Engine) SetConfig(cfg *config.Config) {
 	r := dispatch.NewRoute(cfg.Route, nil)
 	e.mu.Lock()
-	e.route = r
+	e.cfg, e.route = cfg, r
 	e.mu.Unlock()
 }
 
-// Close stops the engine.
-func (e *Engine) Close() {
-	e.inhibitor.Stop()
-	<-e.done
-	e.cancel()
-	e.alerts.Close()
+// Config is the configuration in force.
+func (e *Engine) Config() *config.Config {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cfg
 }
 
-// Sync makes alerts the alerts of the engine. An alert that is no longer
-// given is put once more as resolved at now, so readers of the store see it
-// end, and is then forgotten.
-func (e *Engine) Sync(ctx context.Context, alerts []*alert.Alert, now time.Time) error {
+// Close releases the engine.
+func (e *Engine) Close() {}
+
+// Sync makes alerts the alerts of the engine; sources only inhibit others.
+func (e *Engine) Sync(alerts, sources []*alert.Alert) {
 	next := make(map[model.Fingerprint]*alert.Alert, len(alerts))
 	for _, a := range alerts {
 		next[a.Fingerprint()] = a
 	}
 	e.mu.Lock()
-	var gone []*alert.Alert
-	for fp, a := range e.current {
-		if _, ok := next[fp]; !ok && !a.ResolvedAt(now) {
-			ended := a.Alert
-			ended.EndsAt = now
-			gone = append(gone, alert.New(ended, now, false))
-		}
-	}
-	e.current = next
+	e.current, e.sources = next, sources
 	e.mu.Unlock()
-	return e.alerts.Put(ctx, append(gone, alerts...)...)
 }
 
 // Alerts returns the alerts of the last Sync.
@@ -183,6 +124,19 @@ func (e *Engine) Alerts() []*alert.Alert {
 	return out
 }
 
+// Inhibition is the inhibit rules over the alerts of the last Sync at now.
+func (e *Engine) Inhibition(now time.Time) *Inhibition {
+	e.mu.Lock()
+	all := make([]*alert.Alert, 0, len(e.current)+len(e.sources))
+	for _, a := range e.current {
+		all = append(all, a)
+	}
+	all = append(all, e.sources...)
+	rules := e.cfg.InhibitRules
+	e.mu.Unlock()
+	return NewInhibition(rules, all, now)
+}
+
 // Groups routes the alerts of the last Sync as the dispatcher would, sorted
 // by key. Alerts in a group keep the order of their fingerprints.
 func (e *Engine) Groups() []Group {
@@ -193,6 +147,12 @@ func (e *Engine) Groups() []Group {
 		alerts = append(alerts, a)
 	}
 	e.mu.Unlock()
+	return GroupAlerts(route, alerts)
+}
+
+// GroupAlerts puts alerts into the aggregation groups of route.
+func GroupAlerts(route *dispatch.Route, alerts []*alert.Alert) []Group {
+	alerts = slices.Clone(alerts)
 	sort.Slice(alerts, func(i, j int) bool { return alerts[i].Fingerprint() < alerts[j].Fingerprint() })
 	groups := map[string]*Group{}
 	for _, a := range alerts {
@@ -211,15 +171,7 @@ func (e *Engine) Groups() []Group {
 	for _, g := range groups {
 		out = append(out, *g)
 	}
-	slices.SortFunc(out, func(a, b Group) int {
-		switch {
-		case a.Key < b.Key:
-			return -1
-		case a.Key > b.Key:
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(out, func(a, b Group) int { return strings.Compare(a.Key, b.Key) })
 	return out
 }
 
@@ -234,30 +186,82 @@ func groupLabels(ls model.LabelSet, r *dispatch.Route) model.LabelSet {
 	return out
 }
 
-// Filter runs the mute stages of the notification pipeline on a group at
-// now: inhibition, then silences. It returns the alerts left to notify.
-func (e *Engine) Filter(ctx context.Context, g Group, now time.Time, silences notify.Muter) ([]*alert.Alert, error) {
-	ctx = notify.WithNow(ctx, now)
-	ctx = notify.WithGroupKey(ctx, g.Key)
-	ctx = notify.WithGroupLabels(ctx, g.Labels)
-	ctx = notify.WithReceiverName(ctx, g.Opts.Receiver)
-	ctx = notify.WithRepeatInterval(ctx, g.Opts.RepeatInterval)
-	stages := notify.MultiStage{notify.NewMuteStage(e.inhibitor, e.metrics)}
-	if silences != nil {
-		stages = append(stages, notify.NewMuteStage(silences, e.metrics))
+// Muted says why an alert of a group is not notified.
+type Muted struct {
+	SilencedBy, InhibitedBy []string
+}
+
+// Silencer answers which silences mute a label set.
+type Silencer interface {
+	SilencedBy(ls model.LabelSet) []string
+}
+
+// Filter applies inhibition, then silences, to a group at now, as the mute
+// stages of the notification pipeline. It returns the alerts left and why
+// the others are muted.
+func (e *Engine) Filter(g Group, in *Inhibition, sil Silencer) ([]*alert.Alert, map[model.Fingerprint]Muted) {
+	var left []*alert.Alert
+	muted := map[model.Fingerprint]Muted{}
+	for _, a := range g.Alerts {
+		var m Muted
+		m.InhibitedBy = in.By(a.Labels)
+		if len(m.InhibitedBy) == 0 && sil != nil {
+			m.SilencedBy = sil.SilencedBy(a.Labels)
+		}
+		if len(m.InhibitedBy) > 0 || len(m.SilencedBy) > 0 {
+			muted[a.Fingerprint()] = m
+			continue
+		}
+		left = append(left, a)
 	}
-	_, out, err := stages.Exec(ctx, e.log, g.Alerts...)
-	return out, err
+	return left, muted
+}
+
+// RouteMatch is one route an alert goes to.
+type RouteMatch struct {
+	GroupKey string
+	Opts     dispatch.RouteOpts
+	Labels   model.LabelSet
+	// Continue: the route's continue, so its later siblings match too.
+	Continue bool
+}
+
+// Routes are the routes ls goes to, with their group keys.
+func (e *Engine) Routes(ls model.LabelSet) []RouteMatch {
+	e.mu.Lock()
+	route := e.route
+	e.mu.Unlock()
+	return Routes(route, ls)
+}
+
+// Routes are the routes of route that ls goes to.
+func Routes(route *dispatch.Route, ls model.LabelSet) []RouteMatch {
+	var out []RouteMatch
+	for _, r := range route.Match(ls) {
+		gl := groupLabels(ls, r)
+		out = append(out, RouteMatch{GroupKey: r.Key() + ":" + gl.String(), Opts: r.RouteOpts, Labels: gl, Continue: r.Continue})
+	}
+	return out
 }
 
 // GroupKeys are the keys of the groups the routing tree puts ls in.
 func (e *Engine) GroupKeys(ls model.LabelSet) []string {
-	e.mu.Lock()
-	route := e.route
-	e.mu.Unlock()
 	var out []string
-	for _, r := range route.Match(ls) {
-		out = append(out, r.Key()+":"+groupLabels(ls, r).String())
+	for _, r := range e.Routes(ls) {
+		out = append(out, r.GroupKey)
 	}
 	return out
 }
+
+// TimeMuted says whether the time intervals of a route mute it at now,
+// with upstream's rule (notify.MutedByTimeIntervals).
+func TimeMuted(cfg *config.Config, opts dispatch.RouteOpts, now time.Time) bool {
+	if len(opts.ActiveTimeIntervals) == 0 && len(opts.MuteTimeIntervals) == 0 {
+		return false
+	}
+	active, mute, err := notify.MutedByTimeIntervals(Intervener(cfg), opts.ActiveTimeIntervals, opts.MuteTimeIntervals, now)
+	return err == nil && (len(active) > 0 || len(mute) > 0)
+}
+
+// InhibitRules of a configuration.
+func InhibitRules(cfg *config.Config) []amcommoncfg.InhibitRule { return cfg.InhibitRules }

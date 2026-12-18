@@ -64,7 +64,7 @@ func alertPath(kind string, items []alertItem) string {
 		return ""
 	}
 	switch kind {
-	case KindClusterUnreachable:
+	case KindClusterUnreachable, KindAlertSourceSilent:
 		return pathAdminClusters
 	case KindBackupFailed:
 		return pathAdminBackup

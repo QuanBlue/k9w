@@ -168,6 +168,11 @@ func check(b *Bundle) (Counts, error) {
 			return c, newerOr(err, m, "alerts")
 		}
 	}
+	if d, ok := b.Parts[PartAlertmanager]; ok {
+		if err := alerts.CheckAM(d); err != nil {
+			return c, fmt.Errorf("%w: alertmanager: %v", ErrInvalid, err)
+		}
+	}
 	if d, ok := b.Parts[PartRightSizing]; ok {
 		if err := rightsizing.Check(d); err != nil {
 			return c, newerOr(err, m, "right-sizing")

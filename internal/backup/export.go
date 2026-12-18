@@ -11,6 +11,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -152,6 +153,9 @@ func Collect(ctx context.Context, env *Env, opts ExportOptions) (*Bundle, error)
 			}
 			delete(data, store.KeyRestoreLock)
 			delete(data, store.KeyRestoreID)
+		}
+		if name == PartAlertmanager {
+			data = alerts.AMBackup(data)
 		}
 		b.Parts[name] = data
 	}

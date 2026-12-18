@@ -372,6 +372,12 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 		},
 		Audit: al, Logger: log, Now: now, Replica: cfg.ReplicaName, Paused: a.restore.Paused,
 	}
+	if a.ingest != nil || a.pull != nil {
+		o.External = a.externalAlerts()
+	}
+	if a.ingest != nil {
+		o.AMBackend = a.amStateBackend()
+	}
 	if a.objBackup != nil {
 		ob := a.objBackup
 		o.BackupStatus = func(ctx context.Context) (alerts.BackupStatus, error) {
@@ -426,6 +432,10 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	if _, err := svc.Migrate(ctx); err != nil {
 		return nil, fmt.Errorf("alerts migration: %w", err)
 	}
+	if a.pull != nil {
+		// Only the replica that runs the engines reads the metrics sources.
+		a.pull.SetLeader(svc.HoldsLease)
+	}
 	return svc, nil
 }
 
@@ -475,6 +485,7 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/channels/{cid}/shadowed", s.svc.AdminOnly(true, s.clearShadowedChannel))
 	adm.Handle("GET /api/admin/clusters/{id}/alerts/channels/{cid}/telegram-chats", s.svc.AdminOnly(false, s.telegramChats))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/test", s.svc.ScopedAction(s.test))
+	s.mountConfig(adm)
 }
 
 var errAlertsOff = settingsErr(http.StatusConflict, "alerts_disabled", "alerts are off for this cluster: turn them on first")

@@ -249,7 +249,11 @@ func (s *Service) Mutes(ctx context.Context, cluster string) ([]Mute, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sortedMutes(activeMutes(snap.Data[clusterKey(cid, keySilences)], rt, s.now())), nil
+	silRaw, err := s.readAM(ctx, clusterKey(cid, keySilences))
+	if err != nil {
+		return nil, err
+	}
+	return sortedMutes(activeMutes(silRaw, rt, s.now())), nil
 }
 
 func muteLabel(duration string) string {

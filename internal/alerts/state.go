@@ -123,14 +123,19 @@ type Status struct {
 	LastErrAt               time.Time `json:"lastErrorAt,omitzero"`
 	// RuleErrors says why a rule could not be checked.
 	RuleErrors map[string]string `json:"ruleErrors,omitempty"`
+	// TemplateErrors is the last failure of a receiver's own template, by
+	// receiver; the default message was sent instead.
+	TemplateErrors map[string]string `json:"templateErrors,omitempty"`
 }
 
 // Open is a condition that is true now, or a security event not sent yet.
 type Open struct {
-	Kind      string    `json:"kind"`
-	Namespace string    `json:"ns,omitempty"`
-	Name      string    `json:"name"`
-	Resource  string    `json:"resource,omitempty"`
+	Kind      string `json:"kind"`
+	Namespace string `json:"ns,omitempty"`
+	Name      string `json:"name"`
+	Resource  string `json:"resource,omitempty"`
+	// Node is the node of a pod when it was first seen (the "node" label).
+	Node      string    `json:"node,omitempty"`
 	Detail    string    `json:"detail,omitempty"`
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
@@ -467,6 +472,9 @@ func checkSchema(data map[string][]byte) error {
 func (s *Service) Migrate(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
+	if err := s.moveAMState(ctx); err != nil {
+		s.log.Warn("alerts: cannot move the engine state to the alerts receiver's store; it stays where it is", "err", err)
+	}
 	backedUp := false
 	for attempt := range store.CASAttempts {
 		if err := store.CASBackoff(ctx, attempt); err != nil {

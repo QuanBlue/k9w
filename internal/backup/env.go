@@ -41,7 +41,10 @@ const (
 	PartPrefs       = "prefs"
 	PartAlerts      = "alerts"
 	PartRightSizing = "rightsizing"
-	PartSettings    = "settings"
+	// PartAlertmanager is the alert engine's configuration and silences in
+	// the alerts receiver's store (Secret k9w-alertmanager); only those keys.
+	PartAlertmanager = "alertmanager"
+	PartSettings     = "settings"
 	// PartRuntime is the live Admin overrides of a cluster (Secret k9w-settings).
 	PartRuntime = "runtime-settings"
 	// convPrefix + 0..15 are the conversation shards.
@@ -76,6 +79,7 @@ func parts() []part {
 		{name: PartPrefs, schema: prefs.Schema, secret: store.PrefsSecretName},
 		{name: PartAlerts, schema: alerts.Schema, secret: store.AlertsSecretName},
 		{name: PartRightSizing, schema: rightsizing.Schema, secret: store.RightSizingSecretName},
+		{name: PartAlertmanager, schema: alerts.AMBackupSchema, secret: store.AlertmanagerSecretName},
 	}
 	out = append(out, part{name: PartRuntime, schema: settings.Version, secret: store.SettingsSecretName, cluster: true})
 	for i, n := range store.HistorySecretNames() {
@@ -158,16 +162,17 @@ func LocalEnv(usersFile string) (*Env, error) {
 	}
 	keys := store.DefaultKeysFile(usersFile)
 	b := map[string]store.Backend{
-		PartUsers:       store.NewFileBackend(usersFile),
-		PartKeys:        store.NewFileBackend(keys),
-		PartAI:          store.NewFileBackend(store.DefaultAIFile(usersFile)),
-		PartClusters:    store.NewFileBackend(store.DefaultClustersFile(usersFile)),
-		PartAIUsage:     store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
-		PartPrefs:       store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
-		PartAlerts:      store.NewFileBackend(store.DefaultAlertsFile(usersFile)),
-		PartRightSizing: store.NewFileBackend(filepath.Join(dir, "rightsizing.json")),
-		PartStats:       &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
-		PartSettings:    &rawFile{path: settings.Path(usersFile), key: settingsKey, lock: settings.LockPath(settings.Path(usersFile))},
+		PartUsers:        store.NewFileBackend(usersFile),
+		PartKeys:         store.NewFileBackend(keys),
+		PartAI:           store.NewFileBackend(store.DefaultAIFile(usersFile)),
+		PartClusters:     store.NewFileBackend(store.DefaultClustersFile(usersFile)),
+		PartAIUsage:      store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
+		PartPrefs:        store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
+		PartAlerts:       store.NewFileBackend(store.DefaultAlertsFile(usersFile)),
+		PartRightSizing:  store.NewFileBackend(filepath.Join(dir, "rightsizing.json")),
+		PartAlertmanager: store.NewFileBackend(filepath.Join(dir, "alertmanager.json")),
+		PartStats:        &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
+		PartSettings:     &rawFile{path: settings.Path(usersFile), key: settingsKey, lock: settings.LockPath(settings.Path(usersFile))},
 	}
 	histDir := filepath.Join(dir, "history")
 	for i := range store.HistoryShards {

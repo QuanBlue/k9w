@@ -31,6 +31,7 @@ var alertNames = map[string]string{
 	KindDiskFillForecast:    "K9wDiskFillForecast",
 	KindClusterUnreachable:  "K9wClusterUnreachable",
 	KindBackupFailed:        "K9wBackupFailed",
+	KindAlertSourceSilent:   "K9wAlertSourceSilent",
 }
 
 // objectLabels is the label that names the object of a resource, as
@@ -41,7 +42,7 @@ var objectLabels = map[string]string{
 	"statefulsets":             "statefulset",
 	"daemonsets":               "daemonset",
 	"replicasets":              "replicaset",
-	"jobs":                     "job",
+	"jobs":                     "job_name", // kube-state-metrics; "job" is the scrape job in Prometheus
 	"cronjobs":                 "cronjob",
 	"nodes":                    "node",
 	"persistentvolumeclaims":   "persistentvolumeclaim",
@@ -55,8 +56,8 @@ var objectLabels = map[string]string{
 func objectLabel(kind, ns, resource string) string {
 	switch kind {
 	case KindClusterUnreachable:
-		return "k9w_cluster"
-	case KindSecurity, KindBackupFailed:
+		return am.LabelCluster
+	case KindSecurity, KindBackupFailed, KindAlertSourceSilent:
 		return ""
 	}
 	return objectLabels[alertItem{ns: ns, resource: resource}.resourceFor(kind)]
@@ -84,7 +85,7 @@ func labelsOf(kind, ns, name, resource string, st Settings) model.LabelSet {
 // builtinFP is the fingerprint of the alert of an open condition. The
 // severity is a label, so a changed severity is a new alert.
 func builtinFP(o *Open, st Settings) model.Fingerprint {
-	return labelsOf(o.Kind, o.Namespace, o.Name, o.Resource, st).Fingerprint()
+	return labelsOfOpen(o, st).Fingerprint()
 }
 
 // alertOf is the alert of an open condition at now. A condition in force
@@ -92,7 +93,7 @@ func builtinFP(o *Open, st Settings) model.Fingerprint {
 // when it was resolved. A security event ends after a minute once told.
 func alertOf(o *Open, st Settings, now time.Time, endsIn time.Duration) *alert.Alert {
 	a := model.Alert{
-		Labels: labelsOf(o.Kind, o.Namespace, o.Name, o.Resource, st),
+		Labels: labelsOfOpen(o, st),
 		Annotations: model.LabelSet{
 			am.AnnotationSummary: model.LabelValue(kindTitles[o.Kind]),
 		},
@@ -120,3 +121,13 @@ func alertOf(o *Open, st Settings, now time.Time, endsIn time.Duration) *alert.A
 
 // externalKey is the key of an external alert in a message.
 func externalKey(fp model.Fingerprint) string { return "ext|" + fp.String() }
+
+// labelsOfOpen are the labels of the alert of an open condition: those of
+// its object, and the node of a pod when the check saw it.
+func labelsOfOpen(o *Open, st Settings) model.LabelSet {
+	ls := labelsOf(o.Kind, o.Namespace, o.Name, o.Resource, st)
+	if o.Node != "" && ls["pod"] != "" {
+		ls["node"] = model.LabelValue(o.Node)
+	}
+	return ls
+}

@@ -720,7 +720,7 @@ two ingest routes on the web port too (same tokens and limits; TLS is the Ingres
   alert, 20 requests a second per token (burst 40) and 2000 active alerts per cluster; a flood is dropped and counted by
   reason, and reaches neither the memory (the state of a cluster is capped at 1 MiB) nor the Secret (compressed, at most
   512 KiB per cluster). An unauthenticated request costs at most one read of the Secret every 10 seconds, whatever cluster it names.
-- **What an alert can do.** An external alert is only data: once the alert engine takes it in (a later phase) it can cause a message only to the
+- **What an alert can do.** An external alert is only data: once the alert engine takes it in, it can cause a message only to the
   channels of its own cluster. A `cluster` label in an alert never selects a cluster; the path and the token do.
 
 ## Mattermost-compatible alerts

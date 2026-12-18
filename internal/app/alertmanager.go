@@ -233,3 +233,22 @@ func (s *alertmanagerAPI) tokenError(err error) error {
 	s.log.Error("alerts receiver tokens", "err", err)
 	return errTokensUnavailable
 }
+
+// amStateBackend is the store of the alerts engine state (silences, the
+// notification log, the per-cluster configuration and the history): the
+// receiver's store when it keeps its data. Without one, or when its Secret
+// could not be read and it fell back to memory, it is nil and the state stays
+// in the alerts store, so that nothing is moved into memory and lost.
+func (a *App) amStateBackend() store.Backend {
+	if a.ingest == nil {
+		return nil
+	}
+	lb, ok := a.ingest.Backend().(*lazyBackend)
+	if !ok {
+		return nil
+	}
+	if _, mem := lb.backend().(*store.MemoryBackend); mem {
+		return nil
+	}
+	return lb
+}

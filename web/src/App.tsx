@@ -47,7 +47,7 @@ import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { prefChanged } from "./prefsBus";
-import { OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, TERMINALS_RES, XRAY_RES } from "./names";
+import { ALERTS_RES, OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, TERMINALS_RES, XRAY_RES } from "./names";
 import { deniedActions, isHistoryRes, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { RIGHTSIZING_RES } from "./rightsizing";
@@ -134,6 +134,8 @@ const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i v
 const RightSizingView = lazyView(() => import("./views/RightSizingView"), "Right-sizing", "the right-sizing suggestions");
 const TerminalsView = lazyView(() => import("./views/TerminalsView").then((m) => ({ default: m.TerminalsView })), "Terminals", "the terminal area");
 const PortForwardsView = lazyView(() => import("./views/PortForwardsView"), "PortForwards", "the list of port forwards");
+// The alerts of the cluster (:alerts) with the silence dialog are a chunk of their own.
+const AlertsView = lazyView(() => import("./views/AlertsView"), "Alerts", "the alerts");
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
 const MultiLogsView = lazyView(() => import("./views/MultiLogsView"), "Logs", "the logs of all pods");
@@ -145,7 +147,7 @@ const BookmarkDialog = lazyDialog(
   (p) => p.onDone(),
 );
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration or profile. */
-const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin") && !ctxs.includes("profile");
+const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin") && !ctxs.includes("profile") && !ctxs.includes("alertsview");
 
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
@@ -174,6 +176,7 @@ type ViewSpec =
   | { kind: "bookmarks" }
   | { kind: "terminals" }
   | { kind: "portforwards" }
+  | { kind: "alerts" }
   | { kind: "rightsizing" }
   | { kind: "cani" }
   | { kind: "logs" }
@@ -512,6 +515,15 @@ export function App(props: AppProps): JSX.Element {
       }
       return { kind: "rightsizing" };
     }
+    // Nor are the alerts of the cluster: /ns/_/k9w-alerts.
+    if (r.resource === ALERTS_RES) {
+      if (r.name !== undefined) return { kind: "error", message: "the alerts have no object views; open them with :alerts" };
+      if (r.ns !== CLUSTER_NS) {
+        queueMicrotask(() => router.navigate({ ...r, ns: CLUSTER_NS, filter: undefined, sort: undefined }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "alerts" };
+    }
     // Nor are the person's port forwards: /ns/_/portforwards.
     if (r.resource === PF_RES) {
       if (!forwardsOn()) return { kind: "error", message: "port forwarding is disabled; enable feature-portforward in Admin › Server" };
@@ -633,6 +645,12 @@ export function App(props: AppProps): JSX.Element {
     usageHistory,
     missingNs,
     openNsPicker,
+    askAi: (text) => {
+      if (!aiOn()) return setFlash("the assistant is off for this account on this cluster", "warn");
+      prefillAssistant(text);
+      if (aiMode() === "off") openAi("panel");
+      else focusAi();
+    },
   };
 
   let nsPickerCtrl: AbortController | undefined;
@@ -907,6 +925,9 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });
+        return;
+      case "alerts":
+        router.navigate({ ns: CLUSTER_NS, resource: ALERTS_RES });
         return;
       case "about":
         setAboutOpen(true);
@@ -1374,6 +1395,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "portforwards"}>
                 <PortForwardsView />
+              </Match>
+              <Match when={spec().kind === "alerts"}>
+                <AlertsView />
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />

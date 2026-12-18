@@ -531,3 +531,210 @@ a.btn.al-tg-add {
 .al-tg-helm-line code {
   user-select: all;
 }
+
+/* Alertmanager sections: Sources, Routing, Silences, History (ADR 0029). */
+.am-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 2ch;
+  margin: 6px 0 12px;
+}
+.am-k {
+  color: var(--dim);
+}
+.am-v {
+  overflow-wrap: anywhere;
+}
+.am-sub {
+  margin: 14px 0 6px;
+  font-weight: normal;
+  color: var(--title);
+}
+.am-snippet-pick,
+.am-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.am-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+.am-pre {
+  flex: 1;
+  margin: 0;
+  padding: 6px 1ch;
+  min-width: 0;
+  overflow: auto;
+  white-space: pre;
+  font-family: inherit;
+  background: var(--input-bg);
+  border: 1px solid var(--sep);
+  user-select: all;
+}
+.am-copy-btn {
+  margin-top: 0;
+}
+.am-actions .btn {
+  margin-right: 1ch;
+}
+.am-expired {
+  color: var(--dim);
+}
+.am-modebar {
+  margin-bottom: 8px;
+}
+.am-modes {
+  display: inline-flex;
+  gap: 4px;
+}
+.am-modes .am-on {
+  color: var(--title);
+  border-color: var(--title);
+}
+.am-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.am-problems {
+  margin: 4px 0 8px;
+  padding-left: 2ch;
+  color: var(--msg-warn);
+}
+.am-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.am-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.am-field.am-row {
+  flex-direction: row;
+}
+.am-label {
+  color: var(--dim);
+}
+.am-wide {
+  width: 100%;
+  max-width: 70ch;
+}
+.am-yaml,
+.am-tpl {
+  width: 100%;
+  font-family: inherit;
+  white-space: pre;
+  resize: vertical;
+}
+.am-card,
+.am-route {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 1ch;
+  border: 1px solid var(--sep);
+}
+.am-route-root {
+  border-color: var(--title);
+}
+.am-route-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.am-route-name {
+  color: var(--title);
+}
+.am-children {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 2ch;
+}
+.am-matchers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.am-matcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.am-m-name {
+  width: 16ch;
+}
+.am-m-value {
+  flex: 1;
+  min-width: 14ch;
+}
+.am-pinned {
+  color: var(--dim);
+}
+.am-chips,
+.am-checks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.am-chip {
+  padding: 0 1ch;
+  border: 1px solid var(--sep);
+}
+.am-chip-x {
+  margin-left: 0.5ch;
+  background: none;
+  border: 0;
+  color: var(--dim);
+  cursor: pointer;
+}
+.am-chip-in {
+  width: 14ch;
+}
+.am-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5ch;
+}
+.am-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75ch;
+  color: var(--dim);
+}
+.am-dur {
+  width: 9ch;
+}
+.am-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.am-add {
+  align-self: flex-start;
+}
+.am-fold {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.am-result {
+  margin-top: 6px;
+}
+.am-silence-dlg {
+  min-width: min(70ch, 96vw);
+}

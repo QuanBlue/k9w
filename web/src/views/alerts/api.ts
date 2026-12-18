@@ -81,8 +81,18 @@ export function kindsForCluster(primary: boolean): Kind[] {
 export const DEFAULT_REPEAT_HOURS = 4;
 export const DEFAULT_MAX_PER_HOUR = 20;
 
+export const SEVERITIES = ["critical", "warning", "info"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
+/** The severity label of a rule's alerts when it sets none (internal/alerts/settings.go defaultSeverity). */
+export function defaultSeverity(k: Kind): Severity {
+  return k === "nodenotready" || k === "cluster-unreachable" || k === "security" || k === "backup-failed" ? "critical" : "warning";
+}
+
 export interface Rule {
   enabled: boolean;
+  /** The severity label of the rule's alerts; absent takes the default of the kind. */
+  severity?: Severity;
   threshold?: number;
   include?: string[];
   exclude?: string[];

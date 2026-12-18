@@ -23,6 +23,7 @@ const COMMANDS: Row[] = [
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
   [":pf", "Active port forwards (also :portforwards)", "portForward"],
   [":rightsizing [ns|all]", "Requests and limits against real use, with suggestions (also :rsz)", "rightSizing"],
+  [":alerts", "Alerts of this cluster from every source: filter, details, silence, ask the assistant (also :alert)"],
   [":overview", "Cluster overview, the page k9w opens on (also :ov, :home)"],
   [":bm", "Bookmarks of this browser (also :bookmarks); shift-b on a list adds one"],
   [":term", "Terminal tabs: shells and debug sessions, which keep running in the background (also :terms, :terminals)"],

@@ -3,7 +3,8 @@
 
 import { For, Show, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
-import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, ruleThresholdBounds, ruleThresholdError } from "./api";
+import { Select } from "../../components/Select";
+import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, defaultSeverity, KIND_INFO, ruleThresholdBounds, ruleThresholdError, SEVERITIES, type Severity } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
 import { noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
 import type { AlertsPanelStore } from "./store";
@@ -100,6 +101,15 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
                       </label>
                     )}
                   </Show>
+                  <Select
+                    id={`al-sev-${k}`}
+                    class="set-input al-sev"
+                    aria-label={`${info.title} severity`}
+                    value={rule().severity || defaultSeverity(k)}
+                    options={SEVERITIES.map((s) => ({ value: s, label: s }))}
+                    onFocus={() => props.store.setSelRow(rid)}
+                    onChange={(sv) => props.store.editRule(k, { severity: sv === defaultSeverity(k) ? undefined : (sv as Severity) })}
+                  />
                 </span>
                 <Show when={info.scoped}>
                   <Show

@@ -21,6 +21,9 @@ export const XRAY_RES = "k9w-xray";
 /** The route resource of the terminal area (/ns/_/k9w-terminals): every shell and debug session as a tab. */
 export const TERMINALS_RES = "k9w-terminals";
 
+/** The route resource of the alerts of the cluster (:alerts): /ns/_/k9w-alerts (not a Kubernetes resource). */
+export const ALERTS_RES = "k9w-alerts";
+
 /** The route resource of the cluster overview, the page k9w opens on: /ns/_/overview (not a Kubernetes resource). */
 export const OVERVIEW_RES = "overview";
 /** The blocks of the overview, each a detail of its own: /ns/_/overview/<block> (BLOCKS of overview.ts). */

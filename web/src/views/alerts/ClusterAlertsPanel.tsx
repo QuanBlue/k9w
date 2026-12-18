@@ -19,8 +19,12 @@ import type { Kind } from "./api";
 import { AssistantSection } from "./AssistantSection";
 import { ChannelsSection } from "./ChannelsSection";
 import { DeliveriesSection } from "./DeliveriesSection";
+import { HistorySection } from "./HistorySection";
 import { MutedSection } from "./MutedSection";
+import { RoutingSection } from "./RoutingSection";
 import { LimitsSection, RulesSection } from "./RulesSection";
+import { SilencesSection } from "./SilencesSection";
+import { SourcesSection } from "./SourcesSection";
 import {
   DIALOG_KEYS,
   type ClusterAlertsPanelHandle,
@@ -102,6 +106,8 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   function onDialogKeyDown(e: KeyboardEvent) {
     if (store.unlinking()) return;
+    // A dialog opened from a section (new silence, token secret) has its own keys.
+    if ((e.target as HTMLElement | null)?.closest?.("[data-modal]")) return;
     if (!props.embedded && store.showKeys()) {
       if (e.key === "Escape" || e.key === "?") {
         e.preventDefault();
@@ -253,6 +259,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                       <AssistantSection store={store} />
                     </Show>
                     <Show when={store.enabledVal() || (store.view()?.muted?.length ?? 0) > 0}>
+                      <SilencesSection cluster={props.cluster.id} store={store} />
                       <MutedSection cluster={props.cluster.id} store={store} />
                     </Show>
                     <Show when={store.enabledVal()}>
@@ -281,8 +288,18 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                   <Match when={store.section() === "assistant"}>
                     <AssistantSection store={store} />
                   </Match>
-                  <Match when={store.section() === "muted"}>
+                  <Match when={store.section() === "sources"}>
+                    <SourcesSection cluster={props.cluster.id} store={store} />
+                  </Match>
+                  <Match when={store.section() === "routing"}>
+                    <RoutingSection cluster={props.cluster.id} store={store} routing={store.routing} />
+                  </Match>
+                  <Match when={store.section() === "silences"}>
+                    <SilencesSection cluster={props.cluster.id} store={store} />
                     <MutedSection cluster={props.cluster.id} store={store} />
+                  </Match>
+                  <Match when={store.section() === "history"}>
+                    <HistorySection cluster={props.cluster.id} store={store} />
                   </Match>
                   <Match when={store.section() === "log"}>
                     <DeliveriesSection store={store} />

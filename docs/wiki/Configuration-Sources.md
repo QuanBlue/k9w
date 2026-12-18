@@ -96,6 +96,20 @@ When you deploy k9w with Helm, configuration comes from two places: **Helm value
 
 ---
 
+## Alertmanager (alerts from Prometheus and vmalert)
+
+| Setting | Where |
+|---|---|
+| Receiver on, port, allowed senders (`alerts.receiver.*`, `--alerts-listen`) | Helm / flags only |
+| Ingest on the web port (`ingress.alertsReceiver.enabled`, `--alerts-ingest-on-main`) | Helm / flags only |
+| Webhook egress (`networkPolicy.alertWebhooks`) | Helm only |
+| Tokens (ingest, read, silence) | Admin console, per cluster (super-admin); hashes in Secret `k9w-alertmanager` |
+| Alerts pull switch | Admin console, per cluster |
+| Routing, receivers, inhibit rules, time intervals | Admin console (form or YAML); a value set by Helm locks its field |
+| Silences, history | Admin console, `:alerts`, API v2 |
+
+See [Alertmanager](Alertmanager).
+
 ## AI
 
 | Setting | Helm value | Console place | Category (A–E) | On helm upgrade | Notes |

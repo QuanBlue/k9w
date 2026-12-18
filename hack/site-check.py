@@ -27,6 +27,7 @@ CANONICAL_FEATURES: list[tuple[str, str]] = [
     ("kubernetes-bulk-actions", "Bulk actions"),
     ("kubernetes-regex-filter", "Regular expression filter"),
     ("kubectl-debug-in-browser", "Debug containers"),
+    ("prometheus-alertmanager-web-ui", "Alertmanager"),
 ]
 
 COMPARE_SLUGS = {

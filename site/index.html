@@ -58,6 +58,7 @@
     "Multi-cluster management with per-cluster RBAC impersonation and mandatory 2FA",
     "Optional read-only Kubernetes AI assistant (Anthropic, OpenAI, Ollama, vLLM) with confirmed proposals",
     "Many Telegram and Mattermost-compatible alert channels per cluster with outbound-only connections",
+    "Alertmanager-compatible alert hub: Prometheus and vmalert alerts, routing, silences, inhibition and API v2",
     "Read-only Kubernetes AI assistant in Telegram groups, Mattermost channels, and TOTP-unlocked direct messages",
     "One-time browser Secret links and account security notices without exposing Secret values in Mattermost chat",
     "Single static binary with no database, no CDN, no telemetry, and encrypted backups"
@@ -148,6 +149,22 @@
     },
     {
       "@type": "Question",
+      "name": "Can k9w replace Alertmanager?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "For many setups, yes. k9w follows the Alertmanager standard and uses the upstream Alertmanager packages: the alert model, alertmanager.yml sections (route, receivers, inhibit_rules, time_intervals), grouping timers, silences, inhibition and API v2. It does not do gossip clustering, and receivers are k9w channels (Telegram, Mattermost-compatible) and webhook_configs only; email, Slack and similar receiver types are not available."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I point Prometheus or vmalert at k9w?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Turn on alerts.receiver.enabled in Helm, make an ingest token for the cluster in Admin > Clusters > Edit > Alerts > Sources, then set path_prefix to /alertmanager/<cluster> with the token as bearer credentials (Prometheus alerting.alertmanagers, kube-prometheus-stack additionalAlertManagerConfigs), or -notifier.url and -notifier.bearerTokenFile for vmalert. k9w listens on its own port, 9094."
+      }
+    },
+    {
+      "@type": "Question",
       "name": "Does the AI assistant work in chat?",
       "acceptedAnswer": {
         "@type": "Answer",
@@ -207,6 +224,7 @@
           <a href="kubernetes-bulk-actions/">Bulk actions</a>
           <a href="kubernetes-regex-filter/">Regular expression filter</a>
           <a href="kubectl-debug-in-browser/">Debug containers</a>
+          <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
         </div>
       </div>
       <a href="#ai">AI</a>
@@ -258,6 +276,7 @@
               <a href="kubernetes-bulk-actions/">Bulk actions</a>
               <a href="kubernetes-regex-filter/">Regular expression filter</a>
               <a href="kubectl-debug-in-browser/">Debug containers</a>
+              <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
               </div>
             </div>
           </details>
@@ -414,6 +433,7 @@
       <article><img src="img/card-bulk.webp" width="960" height="600" loading="lazy" alt="k9w bulk actions dialog for scaling, restarting, or deleting marked pods"><h3>Bulk actions</h3><p>Mark rows with <kbd>Space</kbd>, then delete, kill, scale or restart them together. You type the count, and every object is checked and audited on its own.</p><a class="card-go" href="kubernetes-bulk-actions/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-filter.webp" width="960" height="600" loading="lazy" alt="k9w regex, label selector, and fuzzy filtering on Kubernetes resource lists"><h3>Regular expression filter</h3><p><kbd>/</kbd> filters lists and logs by text or expression. <code>!</code> inverts, <code>-l</code> selects by label and <code>-f</code> matches fuzzily.</p><a class="card-go" href="kubernetes-regex-filter/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-debug.webp" width="960" height="600" loading="lazy" alt="k9w kubectl debug dialog attaching an ephemeral busybox container to a distroless Kubernetes pod"><h3>Debug containers</h3><p><kbd>Shift-d</kbd> runs <code>kubectl debug</code> in the browser: ephemeral containers for distroless pods, copy pods, or admin-only node debug with allowlisted images.</p><a class="card-go" href="kubectl-debug-in-browser/">How it works <span aria-hidden="true">→</span></a></article>
+      <article><h3>Alertmanager</h3><p>Prometheus and vmalert send alerts to k9w as to an Alertmanager. Routing, silences, inhibit rules and history cover them and the built-in checks; amtool, Grafana and Karma keep working.</p><a class="card-go" href="prometheus-alertmanager-web-ui/">How it works <span aria-hidden="true">→</span></a></article>
     </div>
   </div>
 </section>
@@ -446,6 +466,7 @@
       <article><h3>Read-only ChatOps in channels &amp; DMs</h3><p>Mention the bot or reply to an alert to investigate with live progress updates under a scoped read-only role. Paired users unlock a 30-minute DM window with a 6-digit TOTP code to ask under their own RBAC, review change proposals in k9w, and get account security notices.</p></article>
       <article><h3>Console or Helm, Secrets stay safe</h3><p>Configure live in Admin &gt; Clusters &gt; Edit &gt; Alerts with per-channel on/off, test, and one-time link codes, map Helm values to each cluster's primary channels, or run in direct-message-only mode. Secret values are never sent to Mattermost-compatible channels — one-time k9w browser links only.</p></article>
     </div>
+    <p class="note">k9w also receives alerts from Prometheus and vmalert as an Alertmanager does, with routing, silences and inhibit rules; the channels above are its receivers. See <a href="prometheus-alertmanager-web-ui/">Alertmanager-compatible alerts</a>.</p>
     <p class="note">Follow the <a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">Telegram and Mattermost chat alerts setup guide</a> for step-by-step console setup, verified Helm examples, rate limits and troubleshooting, or review the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#mattermost-compatible-alerts">chat channel security model</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#mattermost-compatible-alerts">deploy reference</a>.</p>
   </div>
 </section>
@@ -697,6 +718,8 @@ mkdir -p ~/.config/k9w
     <details><summary>Does the AI assistant send my data anywhere?</summary><p>Only if an operator turns it on. Then the cluster data it reads for you, within your permissions, is sent to the model provider an admin configured. Secret values are masked; the filter for other credentials is best effort. With the assistant off, nothing goes to a model provider.</p></details>
     <details><summary>Can k9w send Kubernetes alerts to Mattermost?</summary><p>Yes. k9w includes a Mattermost-compatible channel (Mattermost API v4) that works with Mattermost and chat platforms built on the Mattermost API v4, including platforms with a separate REST bot gateway and chat server WebSocket. Connections are outbound only, configured per cluster in Admin &gt; Clusters or declaratively in Helm with optional link codes or direct-message-only mode. See the <a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">chat alerts setup guide</a>.</p></details>
     <details><summary>Can k9w send Kubernetes alerts to Telegram?</summary><p>Yes. Each cluster can send crash-loop, OOM, failed-pod, NotReady-node, volume, certificate-expiry and suspected-attack alerts across multiple Telegram and Mattermost-compatible channels (including several of the same type) via outbound long polling. Every alert goes to every enabled channel, one failing channel does not block others, and existing single-channel setups migrate automatically.</p></details>
+    <details><summary>Can k9w replace Alertmanager?</summary><p>For many setups, yes. k9w follows the Alertmanager standard and uses the upstream Alertmanager packages: the alert model, alertmanager.yml sections (route, receivers, inhibit_rules, time_intervals), grouping timers, silences, inhibition and API v2. It does not do gossip clustering, and receivers are k9w channels (Telegram, Mattermost-compatible) and webhook_configs only; email, Slack and similar receiver types are not available.</p></details>
+    <details><summary>How do I point Prometheus or vmalert at k9w?</summary><p>Turn on alerts.receiver.enabled in Helm, make an ingest token for the cluster in Admin &gt; Clusters &gt; Edit &gt; Alerts &gt; Sources, then set path_prefix to /alertmanager/&lt;cluster&gt; with the token as bearer credentials (Prometheus alerting.alertmanagers, kube-prometheus-stack additionalAlertManagerConfigs), or -notifier.url and -notifier.bearerTokenFile for vmalert. k9w listens on its own port, 9094.</p></details>
     <details><summary>Does the AI assistant work in chat?</summary><p>Yes, when both the AI assistant and chat alerts are enabled. Group and channel members can ask read-only questions by mention, command or reply under a scoped cluster role that never reads Secrets. Paired users with TOTP can also open a 30-minute private direct-message window to investigate under their own RBAC, prepare change proposals approved in k9w, and open one-time Secret links; Secret values are never sent to Mattermost-compatible channels.</p></details>
     <details><summary>What is not there yet?</summary><p>OIDC and passwordless sign-in are not implemented. Port forwarding in the browser carries HTTP and WebSocket; other TCP needs the <code>k9w port-forward</code> command on your computer. k9w runs one replica by default; several are possible, with the assistant's conversations kept per replica. In a cluster, the server settings are read-only, custom groups cannot be created and, without a volume, the audit log view holds only recent events. Write actions are tested in Chromium only.</p></details>
     <details><summary>Which keys differ from k9s?</summary><p>A few, where browsers reserve shortcuts: <kbd>w</kbd> toggles wide columns and <kbd>Ctrl-Shift-X</kbd> closes a shell. The <a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">key reference</a> lists them all.</p></details>

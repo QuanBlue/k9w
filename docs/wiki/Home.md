@@ -127,6 +127,7 @@ More: [demo and screenshots](https://github.com/QuanBlue/k9w/tree/master/docs/de
 | Debug distroless pods, CrashLoop pods, or nodes (`kubectl debug`) | [Debug Containers](Debug-Containers) |
 | Set up providers, keys and limits of the assistant | [AI Assistant](AI-Assistant) |
 | Set up multi-channel Kubernetes alerts and assistant chat in Telegram and Mattermost-compatible apps | [Chat Alerts Setup](Chat-Alerts-Setup) |
+| Receive alerts from Prometheus or vmalert, route and silence them like Alertmanager | [Alertmanager](Alertmanager) |
 | Use the eight sections of `:admin` | [Admin Console](Admin-Console) |
 | Set up encrypted backups, also scheduled to S3 | [Backup and Restore](Backup-and-Restore) |
 | Fix a common error | [Troubleshooting and FAQ](Troubleshooting-and-FAQ) |

@@ -145,6 +145,19 @@ Configured per cluster in **Admin > Clusters > Edit > Alerts** (`n`) — with an
 
 Per-cluster **Private Secret links** (`privateSecrets`, off by default) is toggled live by a `k9w:super-admin` in Admin > Clusters → Alerts and also requires `features.secretReveal` (`--feature-secret-reveal`) to redeem links.
 
+## Alerts receiver (`alerts.receiver`, `ingress.alertsReceiver`)
+
+Receives alerts from Prometheus and vmalert as Alertmanager does. Off by default. Full guide: [Alertmanager](Alertmanager).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `alerts.receiver.enabled` | `false` | Listens on its own port (flag `--alerts-listen`, env `K9W_ALERTS_LISTEN`) and adds the container and Service port |
+| `alerts.receiver.port` | `9094` | 1024 to 65535, not 8080 |
+| `alerts.receiver.from` | `[]` | NetworkPolicy sources of that port; empty: namespaces labelled `k9w.io/alerts-sender=true` |
+| `ingress.alertsReceiver.enabled` | `false` | Also serves the two ingest routes on the web port (flag `--alerts-ingest-on-main`, env `K9W_ALERTS_INGEST_ON_MAIN`), for senders outside the cluster. Needs `alerts.receiver.enabled` |
+
+Ingest, read and silence tokens are made per cluster in **Admin > Clusters > Edit > Alerts > Sources**. The routing configuration of a cluster is edited in the console (**Routing**); webhook egress is allowed with `networkPolicy.alertWebhooks`.
+
 ## Declarative remote clusters (`clusters`)
 
 | Value | Default | Flag | Purpose |

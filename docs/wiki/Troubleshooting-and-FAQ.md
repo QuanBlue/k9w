@@ -105,6 +105,17 @@ Most alert and chat-bot issues come from an invalid or revoked token (`401` / `u
 
 See the full symptom → cause → fix table in [Chat Alerts Setup — Troubleshooting](Chat-Alerts-Setup#troubleshooting).
 
+## Alerts from Prometheus (Alertmanager)
+
+| Symptom | Fix |
+|---|---|
+| `401` from the receiver | Wrong, revoked or other-cluster token, or wrong `path_prefix` (`/alertmanager/<cluster>`) |
+| `403` | Token kind: `ingest` sends, `read` and `silence` cannot |
+| `413` / `429` | Body over 1 MiB, or over 20 requests a second per token |
+| Nothing arrives | Receiver off, NetworkPolicy (label the sender's namespace `k9w.io/alerts-sender=true`), wrong cluster in the path |
+
+Full table: [Alertmanager — Troubleshooting](Alertmanager#troubleshooting).
+
 ## FAQ
 
 **Is it production-ready?** It does not claim to be. It is early development, tested in-cluster on kind only, with no independent security review.

@@ -13,7 +13,7 @@ change flags, chart values or the API.
 
 - Terminal tabs are more compact and show only open sessions. Reloading clears the tab bar. Reopening split view resets the panes to equal widths.
 - Success and information messages now appear alongside warnings and errors as floating notifications above the footer.
-- The cluster list keeps the selected mark in its configured colour and shows the Alerts switch as `on` or `off`. The Channels overview shows the linked NetChat group name when available.
+- The cluster list keeps the selected mark in its configured colour and shows the Alerts switch as `on` or `off`.
 
 ## [0.16.2] - 2026-12-18
 

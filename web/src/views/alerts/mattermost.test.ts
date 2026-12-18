@@ -13,7 +13,6 @@ import {
   firstMattermostError,
   formatMattermostState,
   formatMattermostTestResult,
-  mattermostTarget,
   newChannelDraft,
   normalizeMattermost,
   SEND_ONLY_NEEDS_CHAT,
@@ -30,16 +29,6 @@ import {
 const VALID_CH = "chan000000000000000alerts0";
 
 describe("Mattermost-compatible helpers", () => {
-  it("shows the linked group name only for the matching server and channel", () => {
-    const draft = { apiUrl: "https://chat.example.com", channelId: VALID_CH };
-    const saved = { ...draft, channelName: "Ops Alerts" };
-    expect(mattermostTarget(draft, saved)).toBe("Ops Alerts");
-    expect(mattermostTarget(draft, draft)).toBe(`${draft.apiUrl} · ${VALID_CH}`);
-    expect(mattermostTarget({ ...draft, channelId: "other" }, saved)).toBe(`${draft.apiUrl} · other`);
-    expect(mattermostTarget({ ...draft, apiUrl: "https://other.example.com" }, saved)).toBe(`https://other.example.com · ${VALID_CH}`);
-    expect(mattermostTarget({ ...draft, channelId: "" }, saved)).toBe(draft.apiUrl);
-  });
-
   it("exposes only Telegram and Mattermost-compatible channel types, converts legacy views, and tracks dirty drafts", () => {
     expect(CHANNEL_TYPE_OPTIONS.map((o) => o.value)).toEqual(["telegram", "mattermost"]);
     expect(effectiveDelivery(undefined)).toBe("");

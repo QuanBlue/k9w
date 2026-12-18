@@ -202,17 +202,6 @@ export function effectiveSavedChannels(
   return out;
 }
 
-export function mattermostTarget(
-  draft: Pick<ChannelDraft, "apiUrl" | "channelId">,
-  saved?: Pick<AlertChannelView, "apiUrl" | "channelId" | "channelName">,
-): string {
-  const url = draft.apiUrl.trim();
-  const id = draft.channelId.trim();
-  const name = saved?.channelName?.trim();
-  if (name && id && id === saved?.channelId?.trim() && url === saved?.apiUrl?.trim()) return name;
-  return url && id ? `${url} · ${id}` : url || id || "not configured";
-}
-
 /** Convert AlertChannelView list from GET .../alerts into editable ChannelDraft rows. */
 export function channelViewsToDrafts(
   v?: Parameters<typeof effectiveSavedChannels>[0],

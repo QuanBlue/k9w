@@ -170,7 +170,7 @@ func (a *amAPI) guard(write bool, h func(http.ResponseWriter, *http.Request, str
 // cluster that does not exist and one the caller may not see answer alike.
 func (a *amAPI) authenticate(r *http.Request, cluster string, write bool) (caller, int, string) {
 	notFound := func() (caller, int, string) { return caller{}, http.StatusNotFound, "not found" }
-	if r.Header.Get("Authorization") != "" {
+	if len(r.Header.Values("Authorization")) > 0 {
 		secret := amingest.Bearer(r)
 		tok, ok := amingest.Token{}, false
 		if secret != "" && amingest.ValidCluster(cluster) {

@@ -208,13 +208,14 @@ func TestAMAPITokenScopeMatrix(t *testing.T) {
 
 	// Session cookie MUST NOT be used as fallback when an Authorization header is sent.
 	for name, hdr := range map[string][]string{
-		"read token on POST silences":       bearerHdr(m.readTok),
-		"ingest token on GET alerts":        bearerHdr(m.ingestTok),
-		"empty bearer with root cookie":     {"Authorization", "Bearer "},
-		"empty basic pw with root cookie":   {"Authorization", "Basic " + basic("user", "")},
-		"unknown scheme with root cookie":   {"Authorization", "Token " + m.silenceTok},
-		"wrong bearer with root cookie":     bearerHdr("k9wa_wrong"),
-		"other cluster token with root ck":  bearerHdr("k9wa_other"),
+		"read token on POST silences":      bearerHdr(m.readTok),
+		"ingest token on GET alerts":       bearerHdr(m.ingestTok),
+		"empty header with root cookie":    {"Authorization", " "}, // HTTP trims whitespace, while do deletes "".
+		"empty bearer with root cookie":    {"Authorization", "Bearer "},
+		"empty basic pw with root cookie":  {"Authorization", "Basic " + basic("user", "")},
+		"unknown scheme with root cookie":  {"Authorization", "Token " + m.silenceTok},
+		"wrong bearer with root cookie":    bearerHdr("k9wa_wrong"),
+		"other cluster token with root ck": bearerHdr("k9wa_other"),
 	} {
 		method, path, body, want := "GET", amBase+"alerts", "", http.StatusUnauthorized
 		switch name {
@@ -583,11 +584,11 @@ func TestAMAPISharedReleaseNamespaceReadOnly(t *testing.T) {
 }
 
 // TestAMAPISilenceUpdateNoOracleAndFailClosed verifies:
-// 1. Updating an unknown silence UUID returns the exact same empty 404 as updating
-//    an unreadable silence UUID (even when the new matchers are forbidden), so an
-//    editor cannot probe for silence existence in other namespaces.
-// 2. Backend errors from Querier.Silence fail closed (500) on both update and expire
-//    and never invoke PutSilence or ExpireSilence.
+//  1. Updating an unknown silence UUID returns the exact same empty 404 as updating
+//     an unreadable silence UUID (even when the new matchers are forbidden), so an
+//     editor cannot probe for silence existence in other namespaces.
+//  2. Backend errors from Querier.Silence fail closed (500) on both update and expire
+//     and never invoke PutSilence or ExpireSilence.
 func TestAMAPISilenceUpdateNoOracleAndFailClosed(t *testing.T) {
 	fake := newDefensiveAM()
 	e := newEnvDeps(t, "", func(d *Deps) { d.AlertsQuerier = fake }, "--alerts-listen=:19094")

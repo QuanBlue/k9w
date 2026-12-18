@@ -42,6 +42,7 @@ import {
   type MattermostFieldErrors,
   type MattermostTestState,
 } from "./mattermost";
+import { createRoutingStore } from "./routingStore";
 import { saveClusterAlerts, type AlertsPanelFlags } from "./save";
 import {
   fitTokenError,
@@ -56,7 +57,7 @@ import {
 } from "./shared";
 
 /** A section of the panel: one entry of the sub-sidebar when it is a tab of Admin > Clusters > Edit. */
-export type AlertSectionId = "alerts" | "channels" | `channel:${string}` | "rules" | "limits" | "assistant" | "muted" | "log";
+export type AlertSectionId = "alerts" | "sources" | "channels" | `channel:${string}` | "rules" | "limits" | "routing" | "assistant" | "silences" | "history" | "log";
 export interface AlertSection {
   id: AlertSectionId;
   label: string;
@@ -135,6 +136,9 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const flags: AlertsPanelFlags = { alive: true, tokenTestSeq: {}, mmTestSeq: {}, storedTokenTested: false };
 
   const flash = (msg: string, level: "info" | "ok" | "warn" | "err" = "info") => props.onFlash?.(msg, level);
+  /** The routing configuration (Alertmanager YAML and receiver bindings): its draft is saved with the rest. */
+  const routing = createRoutingStore(() => props.cluster.id, flash);
+  onCleanup(() => routing.dispose());
   const focusList = () => queueMicrotask(() => listEl?.focus({ preventScroll: true }));
 
   /** Groups each saved Telegram channel's bot sees (super-admin only; others never ask). A failed read leaves that channel unknown. */
@@ -327,6 +331,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const sections = createMemo((): AlertSection[] => {
     const out: AlertSection[] = [{ id: "alerts", label: "Alerts", dirty: enabledDirty() }];
     const on = enabledVal();
+    if (on && canManageBot()) out.push({ id: "sources", label: "Sources" });
     if (on) {
       const chs = channels();
       out.push({ id: "channels", label: `Channels (${chs.length})`, dirty: channelsDirty(), err: chs.some(channelHasErr) });
@@ -337,12 +342,13 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       out.push(
         { id: "rules", label: "Rules", dirty: visibleKinds().some(ruleDirty) },
         { id: "limits", label: "Limits", dirty: repeatDirty() || maxDirty() },
+        { id: "routing", label: "Routing", dirty: routing.dirty() },
         { id: "assistant", label: "Assistant in the group", dirty: chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty() },
       );
     }
     const muted = view()?.muted?.length ?? 0;
-    if (on || muted > 0) out.push({ id: "muted", label: `Muted (${muted})` });
-    if (on) out.push({ id: "log", label: `Delivery log (${view()?.deliveries.length ?? 0})` });
+    if (on || muted > 0) out.push({ id: "silences", label: "Silences" });
+    if (on) out.push({ id: "history", label: "History" }, { id: "log", label: `Delivery log (${view()?.deliveries.length ?? 0})` });
     return out;
   });
   const setSection = (id: AlertSectionId) => {
@@ -375,7 +381,8 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const isSel = (id: RowId) => activeRowId() === id;
   const setSelRow = (id: RowId) => setSelId(id);
 
-  const changeCount = createMemo(() => {
+  /** Changes of the alerts settings and channels, without the routing draft (saved on its own). */
+  const alertsChangeCount = createMemo(() => {
     let n = 0;
     if (enabledDirty()) n++;
     n += channelDirtyCount();
@@ -391,6 +398,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     if (modelDirty()) n++;
     return n;
   });
+  const changeCount = () => alertsChangeCount() + (routing.dirty() ? 1 : 0);
 
   createEffect(() => props.onDirtyChange?.(changeCount() > 0));
   createEffect(() => {
@@ -420,6 +428,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     clearChannelDraftStates();
     setDraftSettings(null);
     setEditingRuleNs({});
+    routing.discard();
   }
 
   function updateChannel(key: string, patch: Partial<ChannelDraft>) {
@@ -759,7 +768,23 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     flash("changes discarded");
   }
 
-  const save = async () => {
+  const save = async (): Promise<string | null> => {
+    // Settings and channels first (a new channel gets its id there), then the routing that may name it.
+    let res: string | null = null;
+    if (alertsChangeCount() > 0 || changeCount() === 0) res = await saveAlerts();
+    if (!res && routing.dirty()) {
+      res = await routing.save();
+      if (res) {
+        if (props.embedded) setSection("routing");
+        else flash(res, "err");
+      } else {
+        flash("routing configuration saved", "ok");
+      }
+    }
+    return res;
+  };
+
+  const saveAlerts = async () => {
     const res = await saveClusterAlerts({
       props,
       flags,
@@ -768,7 +793,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       setSaving,
       tokenSaving,
       setErr,
-      changeCount,
+      changeCount: alertsChangeCount,
       canManageBot,
       channels,
       savedChannels,
@@ -978,6 +1003,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     nsDirty,
     modelDirty,
     changeCount,
+    routing,
     discardAll,
     save,
     undoRow,

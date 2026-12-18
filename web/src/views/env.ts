@@ -76,6 +76,8 @@ export interface Env {
   missingNs?(): string | undefined;
   /** Opens the namespace picker modal for the active cluster. */
   openNsPicker?(): void;
+  /** Puts a question in the assistant's input and opens or focuses it (the person reads it and presses Enter). */
+  askAi?(text: string): void;
 }
 
 export const EnvCtx = createContext<Env>();

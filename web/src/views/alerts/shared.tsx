@@ -2,7 +2,7 @@
 
 import type { JSX } from "solid-js";
 import { formatLocaleDateTime } from "../../timezone";
-import { KIND_INFO, KINDS, kindsForCluster, type Delivery, type Kind, type Rule } from "./api";
+import { defaultSeverity, KIND_INFO, KINDS, kindsForCluster, type Delivery, type Kind, type Rule } from "./api";
 
 export const SUPER_ADMIN_ONLY = "Only members of k9w:super-admin can change this.";
 
@@ -139,6 +139,7 @@ export const sameList = (a?: readonly string[], b?: readonly string[]) => {
 
 export const sameRule = (a: Rule, b: Rule, k: Kind) =>
   a.enabled === b.enabled &&
+  (a.severity || defaultSeverity(k)) === (b.severity || defaultSeverity(k)) &&
   (KIND_INFO[k].unit === undefined || (a.threshold ?? 0) === (b.threshold ?? 0)) &&
   (!KIND_INFO[k].scoped || (sameList(a.include, b.include) && sameList(a.exclude, b.exclude)));
 

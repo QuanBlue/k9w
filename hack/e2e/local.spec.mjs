@@ -3022,23 +3022,26 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
       .filter(([kind, rule]) => rule.enabled && !primaryOnly.has(kind)).length;
     await ce.locator("#al-in-enabled").click();
     // On: every section gets its entry; each shows its own heading.
-    await expect(navNames()).toHaveText(["Alerts", "Channels (0)", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
+    await expect(navNames()).toHaveText(["Alerts", "Sources", "Channels (0)", "Rules", "Limits", "Routing", "Assistant in the group", "Silences", "History", "Delivery log (0)"]);
     for (const [name, heading] of [
+      [/^Sources/, "SOURCES"],
       [/^Channels/, "CHANNELS (0)"],
       [/^Rules/, `RULES (${defaultRulesOn} ON · 0 ALERTS OPEN)`],
       [/^Limits/, "LIMITS"],
+      [/^Routing/, "ROUTING"],
       [/^Assistant in the group/, "ASSISTANT IN THE GROUP"],
-      [/^Muted/, "MUTED (0)"],
+      [/^Silences/, ["SILENCES (0)", "MUTED (0)"]],
+      [/^History/, "HISTORY (0)"],
       [/^Delivery log/, "DELIVERY LOG (0)"],
     ]) {
       await pick(name);
-      await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([heading]);
+      await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText([heading].flat());
     }
     await pick(/^Channels/);
     await expect(ce.locator(".al-chan")).toHaveCount(0);
     await ce.locator('[data-act="add-channel"]').click();
     // The new channel gets its own entry under Channels, and the tab shows it.
-    await expect(navNames()).toHaveText(["Alerts", "Channels (1)", "Telegram", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
+    await expect(navNames()).toHaveText(["Alerts", "Sources", "Channels (1)", "Telegram", "Rules", "Limits", "Routing", "Assistant in the group", "Silences", "History", "Delivery log (0)"]);
     await expect(nav.getByRole("option", { name: /^Telegram/ })).toHaveAttribute("aria-selected", "true");
     await expect(ce.locator(".al-chan")).toHaveCount(1);
     await expect(ce.locator(".al-dlg-wrap .set-group-title")).toHaveText(["CHANNELS (1)"]);
@@ -3057,7 +3060,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(ce.locator(".al-chan").nth(1)).toHaveAttribute("data-channel-type", "mattermost");
     await ce.locator(".al-chan").nth(1).locator('[data-act="remove-channel"]').click();
     await expect(ce.locator(".al-chan")).toHaveCount(1);
-    await expect(navNames()).toHaveText(["Alerts", "Channels (1)", "Telegram", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
+    await expect(navNames()).toHaveText(["Alerts", "Sources", "Channels (1)", "Telegram", "Rules", "Limits", "Routing", "Assistant in the group", "Silences", "History", "Delivery log (0)"]);
 
     if (shotsDir) {
       mkdirSync(shotsDir, { recursive: true });
@@ -3109,7 +3112,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await ce.locator("#al-in-enabled").click();
-    await expect(navNames()).toHaveText(["Alerts", "Channels (1)", "E2E group", "Rules", "Limits", "Assistant in the group", "Muted (0)", "Delivery log (0)"]);
+    await expect(navNames()).toHaveText(["Alerts", "Sources", "Channels (1)", "E2E group", "Rules", "Limits", "Routing", "Assistant in the group", "Silences", "History", "Delivery log (0)"]);
     await pick(/^E2E group/);
     await expect(ce.locator(".al-chan")).toHaveCount(1);
     await expect(chan.locator(".al-ch-name")).toHaveValue("E2E group");
@@ -3228,6 +3231,52 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     }
     await stub.close();
     // Leave on pods (not Admin > Alerts) so the following test returns to a table view after sign-in.
+    await page.goto(`${BASE}/ns/${NS}/pods`).catch(() => {});
+    await loaded(page).catch(() => {});
+    await signOut().catch(() => {});
+  }
+});
+
+test("alerts: the routing editor switches between Form and YAML, and :alerts shows the empty state", async () => {
+  // Needs the Alertmanager routes of the server (config, v2 API): without them Routing says "not available".
+  test.setTimeout(180_000);
+  await signIn(admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await loaded(page);
+  try {
+    const on = await api(page, "PUT", "/api/admin/clusters/default/alerts/enabled", { enabled: true });
+    expect(on.status).toBe(200);
+    await command(page, "admin clusters");
+    await loaded(page, 1);
+    await row(page, "default").click();
+    await page.keyboard.press("n");
+    const ce = page.locator(".dialog-cluster-edit");
+    await expect(ce).toBeVisible();
+    const nav = ce.getByRole("listbox", { name: "Alerts sections" });
+    await nav.getByRole("option", { name: /^Routing/ }).click();
+    const routing = ce.getByRole("region", { name: "Routing" });
+    await expect(routing).toBeVisible();
+    const editor = routing.getByRole("group", { name: "Routing editor" });
+    await expect(editor.getByRole("button", { name: "<Form>" })).toHaveAttribute("aria-pressed", "true");
+    await editor.getByRole("button", { name: "<YAML>" }).click();
+    await expect(editor.getByRole("button", { name: "<YAML>" })).toHaveAttribute("aria-pressed", "true");
+    await expect(routing.locator("#am-yaml")).toBeVisible();
+    await expect(routing.locator("#am-yaml")).toHaveValue(/route:/);
+    await editor.getByRole("button", { name: "<Form>" }).click();
+    await expect(editor.getByRole("button", { name: "<Form>" })).toHaveAttribute("aria-pressed", "true");
+    await expect(routing.locator("#am-yaml")).toHaveCount(0);
+    // Nothing was changed: nothing to save.
+    await page.keyboard.press("Escape");
+    await expect(ce).toHaveCount(0);
+
+    // :alerts with no alert: the empty state, not an error.
+    await command(page, "alerts");
+    await expect(page.locator(".empty-text")).toHaveText("No alerts");
+    await expect(page.locator(".view-problem, .problem")).toHaveCount(0);
+  } finally {
+    await page.keyboard.press("Escape").catch(() => {});
+    await api(page, "PUT", "/api/admin/clusters/default/alerts/enabled", { enabled: false }).catch(() => {});
     await page.goto(`${BASE}/ns/${NS}/pods`).catch(() => {});
     await loaded(page).catch(() => {});
     await signOut().catch(() => {});

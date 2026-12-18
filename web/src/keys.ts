@@ -185,6 +185,13 @@ export type Action =
   | "termPane"
   | "termNew"
   | "termReopen"
+  | "alSilence"
+  | "alAsk"
+  | "alOpen"
+  | "alMode"
+  | "alSeverity"
+  | "alState"
+  | "alRefresh"
   | "retry";
 
 /**
@@ -235,6 +242,7 @@ export type Action =
  *   profileSide: the sidebar has the focus (Enter opens the section)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
+ * - alertsview: the alerts of the cluster (:alerts): d details, s silence, a ask the assistant, o open the object, m alerts or groups, v severity, t state, r read again
  * - rightsizing: the right-sizing view ([ / ] the tabs Workloads, Volumes, Nodes, Projection; 0-9 namespaces; u applies a suggestion, d describes the workload, p cycles the period, v groups, o options, x exports, r reads again)
  */
 export type KeyCtx =
@@ -296,6 +304,7 @@ export type KeyCtx =
   | "backup"
   | "pf"
   | "pfview"
+  | "alertsview"
   | "rightsizing"
   | "retry";
 
@@ -368,6 +377,15 @@ export const BINDINGS: readonly Binding[] = [
   // port forward (k9s shift-f), and its list (:pf, where ctrl-d stops one)
   { keys: ["F"], action: "portForward", help: "Port-Forward", ctx: "pf", group: "resource", hint: true },
   { keys: ["C-d", "Delete"], action: "delete", help: "Stop", ctx: "pfview", group: "resource", hint: true },
+  // the alerts of the cluster (:alerts): groups or alerts from Alertmanager API v2
+  { keys: ["d"], action: "describe", help: "Details: labels, annotations, receivers, what silences or inhibits it", hintLabel: "Details", ctx: "alertsview", group: "resource", hint: true },
+  { keys: ["s"], action: "alSilence", help: "Silence the alert (a new silence with its labels)", hintLabel: "Silence", ctx: "alertsview", group: "resource", hint: true },
+  { keys: ["a"], action: "alAsk", help: "Ask the assistant about the alert", hintLabel: "Ask AI", ctx: "alertsview", group: "resource", hint: true },
+  { keys: ["o"], action: "alOpen", help: "Open the object of the alert", hintLabel: "Object", ctx: "alertsview", group: "resource", hint: true },
+  { keys: ["m"], action: "alMode", help: "Show alerts or alert groups", hintLabel: "Groups", ctx: "alertsview", group: "resource", hint: true },
+  { keys: ["v"], action: "alSeverity", help: "Filter by severity (cycle)", hintLabel: "Severity", ctx: "alertsview", group: "general", hint: true },
+  { keys: ["t"], action: "alState", help: "Filter by state: active, silenced, inhibited (cycle)", hintLabel: "State", ctx: "alertsview", group: "general", hint: true },
+  { keys: ["r"], action: "alRefresh", help: "Read the alerts again", ctx: "alertsview", group: "general" },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
   { keys: ["u"], action: "rightsize", help: "Apply", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "rightsizing", group: "resource", hint: true },

@@ -28,5 +28,5 @@ export function setCurrentCluster(id: string | undefined): void {
 /** Request paths that do not name a cluster (docs/api.md G.1). Conversations and /api/ai/config are scoped to a cluster; personal API keys are not. */
 export function isClusterScoped(path: string): boolean {
   if (path === "/api/ai/config" || path.startsWith("/api/ai/conversations")) return true;
-  return !(path.startsWith("/api/me/prefs") || path.startsWith("/api/clusters") || path.startsWith("/api/auth/") || path.startsWith("/api/admin/") || path.startsWith("/api/ai/"));
+  return !(path.startsWith("/api/me/prefs") || path.startsWith("/api/clusters") || path.startsWith("/api/auth/") || path.startsWith("/api/admin/") || path.startsWith("/api/ai/") || path.startsWith("/alertmanager/"));
 }

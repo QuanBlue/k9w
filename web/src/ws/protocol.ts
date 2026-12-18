@@ -49,6 +49,8 @@ export interface Row {
   sortText?: Record<number, string>;
   /** The uid of the controlling owner (Job rows only). */
   ctl?: string;
+  /** Milliseconds elapsed on the server since this row's cells came from the API server (omitted when < 1 s). */
+  ageMs?: number;
 }
 
 export interface SubMsg {
@@ -127,6 +129,8 @@ export interface RowsFrame {
   t: "rows";
   rows: Row[];
   more?: boolean;
+  /** Extra milliseconds this frame waited in a server replay backlog before sending (omitted when < 1 s). */
+  ageMs?: number;
 }
 
 export interface DiffFrame {
@@ -135,6 +139,8 @@ export interface DiffFrame {
   add?: Row[];
   upd?: Row[];
   del?: string[];
+  /** Extra milliseconds this frame waited in a server replay backlog before sending (omitted when < 1 s). */
+  ageMs?: number;
 }
 
 export interface ErrFrame {

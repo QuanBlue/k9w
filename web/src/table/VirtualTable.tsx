@@ -276,7 +276,9 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                     {(ci) => {
                       const text = () => {
                         const t = formatCell(m.cols()[ci], row()?.cells[ci]);
-                        return ageCols().has(ci) ? liveAge(t, m.receivedAt(k), now()) : t;
+                        if (!ageCols().has(ci)) return t;
+                        now(); // tick every second; use Date.now() so rows arriving mid-second render their live age immediately
+                        return liveAge(t, m.receivedAt(k), Date.now());
                       };
                       return (
                         <div

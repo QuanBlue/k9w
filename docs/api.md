@@ -139,6 +139,12 @@ See `docs/decisions/0001-contract-clarifications.md`.
   may carry `type`. Clients ignore fields they do not know.
 - `rows[].cells` are the Table API cell values, unchanged, in the same order as `cols`.
   `ns` is `""` for cluster-scoped objects.
+- Entries in `rows`, `diff.add` and `diff.upd` may carry `ageMs` (milliseconds elapsed on
+  the server since the row's Table API cells were received, omitted when under 1 s), for
+  cached snapshot rows and metrics/volume column updates that reuse earlier Table cells.
+  A `rows` or `diff` frame held back during paced replay for at least 1 s may also carry a
+  top-level `ageMs` with that extra wait; clients add the two to place live `AGE` and
+  `LAST SEEN` cells (`receivedAt = now - frame.ageMs - row.ageMs`).
 - Rows of `batch/v1/jobs` carry `ctl`, the UID of their controlling owner, when they have one (the
   Jobs of a CronJob).
 - `rows.more` is `true` while further pages of the initial list follow. It is `false` or

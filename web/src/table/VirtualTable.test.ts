@@ -475,4 +475,59 @@ describe("VirtualTable", () => {
     expect(m.keys()).toEqual(before);
     dispose();
   });
+
+  it("renders aged snapshot and usage-diff rows immediately with server ageMs and keeps ticking", () => {
+    let m!: ReturnType<typeof createTableModel>;
+    const root = createNode("root");
+    const dispose = createRoot((d) => {
+      m = createTableModel();
+      m.apply({
+        id: "1",
+        t: "cols",
+        cols: [
+          { name: "NAME", priority: 0 },
+          { name: "CPU", priority: 0 },
+          { name: "AGE", priority: 0 },
+        ],
+      });
+      const rDispose = render(() => createComponent(VirtualTable as any, { model: m, id: "age-test", label: "Pods" }) as any, root);
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+
+    // Arrive mid-second (before the 1 s interval ticks) with a cached 5 m snapshot row and a 13 m row.
+    vi.advanceTimersByTime(500);
+    m.apply({
+      id: "1",
+      t: "rows",
+      rows: [
+        { uid: "p1", ns: "ingress-nginx", name: "ctrl-a", cells: ["ctrl-a", "10m", "30s"], ageMs: 5 * 60_000 },
+        { uid: "p2", ns: "ingress-nginx", name: "ctrl-b", cells: ["ctrl-b", "10m", "30s"], ageMs: 13 * 60_000 },
+      ],
+    });
+    const ageCell = (k: string) => {
+      const row = allNodes(root, (n) => n.props.role === "row" && n.props["data-key"] === k)[0]!;
+      return textOf(allNodes(row, (n) => n.props.role === "gridcell")[2]!);
+    };
+    expect(ageCell("p1")).toBe("5m30s");
+    expect(ageCell("p2")).toBe("13m");
+
+    // 15 s later, a metrics diff arrives carrying the same "30s" cell plus ageMs = 5m15s:
+    // AGE keeps advancing to 5m45s instead of snapping back to 30s.
+    vi.advanceTimersByTime(15_000);
+    m.apply({
+      id: "1",
+      t: "diff",
+      upd: [{ uid: "p1", ns: "ingress-nginx", name: "ctrl-a", cells: ["ctrl-a", "25m", "30s"], ageMs: 5 * 60_000 + 15_000 }],
+    });
+    expect(ageCell("p1")).toBe("5m45s");
+
+    // Next 1 s interval tick past the 1 s boundary (t = 17000 ms) ticks to 5m46s.
+    vi.advanceTimersByTime(1_500);
+    expect(ageCell("p1")).toBe("5m46s");
+    dispose();
+  });
 });

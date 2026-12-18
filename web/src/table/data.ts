@@ -3,6 +3,7 @@
 
 import { cellText, type Col, type Row, type TableFrame } from "../ws/protocol";
 import { FIELD_SEP } from "../regex";
+import { AGE_COLS, liveAge } from "./age";
 import { formatCell } from "./format";
 import { isEventTable } from "./columns";
 import { compareValues, DEFAULT_SORT, naturalCompare, sortValue, type SortSpec } from "./sort";
@@ -36,6 +37,10 @@ const NS_COL: Col = { name: "NAMESPACE", priority: 0 };
 
 function key(r: Row): string {
   return r.ns + "\u0000" + r.name;
+}
+
+function nonNegMs(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
 export class TableData {
@@ -110,9 +115,11 @@ export class TableData {
       case "rows": {
         this.error = null;
         // Pages arrive in list order; append then sort once per page.
+        const now = Date.now();
+        const frameAge = nonNegMs(f.ageMs);
         const moved = new Set<string>();
         for (const r of f.rows) {
-          if (this.put(this.shape(r), ch)) moved.add(r.uid);
+          if (this.put(this.shape(r), ch, now, frameAge)) moved.add(r.uid);
         }
         if (moved.size > 0) {
           this.order = this.without(moved);
@@ -128,14 +135,16 @@ export class TableData {
       }
       case "diff": {
         this.error = null;
+        const now = Date.now();
+        const frameAge = nonNegMs(f.ageMs);
         const moved = new Set<string>();
         const gone = new Set<string>();
         for (const r of f.add ?? []) {
-          if (this.put(this.shape(r), ch)) moved.add(r.uid);
+          if (this.put(this.shape(r), ch, now, frameAge)) moved.add(r.uid);
           ch.flash.push([r.uid, "add"]);
         }
         for (const r of f.upd ?? []) {
-          if (this.put(this.shape(r), ch)) moved.add(r.uid);
+          if (this.put(this.shape(r), ch, now, frameAge)) moved.add(r.uid);
           ch.flash.push([r.uid, "mod"]);
         }
         for (const uid of f.del ?? []) {
@@ -178,8 +187,8 @@ export class TableData {
     if (this.sortIdx < 0) return 0;
     const col = this.cols[this.sortIdx]?.name.toUpperCase() ?? this.sort.col;
     const text = r.sortText?.[this.sortIdx] ?? cellText(r.cells[this.sortIdx]);
-    // LAST SEEN is an age when the row arrived: compare points in time, not those strings.
-    if (col === "LAST SEEN") return (sortValue(col, text.split(" ")[0]!) as number) - (this.at.get(r.uid) ?? 0) / 1000;
+    // AGE and LAST SEEN are ages when the row's cells were produced: compare points in time, not those strings.
+    if (AGE_COLS.has(col)) return (sortValue(col, text.split(" ")[0]!) as number) - (this.at.get(r.uid) ?? 0) / 1000;
     return sortValue(col, text);
   }
 
@@ -218,16 +227,17 @@ export class TableData {
    * Insert or replace a row. Returns true when its place in the order has to be
    * found: it is new, or its sort position may have changed.
    */
-  private put(r: Row, ch: Change): boolean {
+  private put(r: Row, ch: Change, now: number, frameAge: number): boolean {
     const prev = this.rows.get(r.uid);
     const prevSk = this.sk.get(r.uid);
-    this.at.set(r.uid, Date.now());
+    const rowAt = now - frameAge - nonNegMs(r.ageMs);
+    this.at.set(r.uid, rowAt);
     const sk = this.sortKey(r);
     this.rows.set(r.uid, r);
     this.sk.set(r.uid, sk);
     this.text.set(r.uid, (r.ns + " " + r.cells.map((v, i) => formatCell(this.cols[i], v)).join(" ")).toLowerCase());
     ch.updated.push(r.uid);
-    this.grow(r, ch);
+    this.grow(r, ch, rowAt, now);
     return !prev || key(prev) !== key(r) || !Object.is(prevSk, sk);
   }
 
@@ -263,9 +273,12 @@ export class TableData {
     this.order = next;
   }
 
-  private grow(r: Row, ch: Change) {
+  private grow(r: Row, ch: Change, rowAt: number, now: number) {
     for (let i = 0; i < this.widths.length; i++) {
-      const n = Math.min(formatCell(this.cols[i], r.cells[i]).length, MAX_COL_CH);
+      const col = this.cols[i];
+      let text = formatCell(col, r.cells[i]);
+      if (col && AGE_COLS.has(col.name.toUpperCase())) text = liveAge(text, rowAt, now);
+      const n = Math.min(text.length, MAX_COL_CH);
       if (n > this.widths[i]!) {
         this.widths[i] = n;
         ch.widths = true;

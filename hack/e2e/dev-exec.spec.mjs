@@ -537,11 +537,11 @@ test("a shell address never starts a shell by itself: reload, Back, Forward", as
     await page.waitForTimeout(500);
     expect(execs(), how).toBe(started);
   };
-  // A reload of the terminal area brings the tabs back closed: nothing starts until Enter.
+  // Reloading clears the tab bar and never starts another shell.
   const closed = async (started, how) => {
     await expect(page, how).toHaveURL(TERMS);
-    await expect(page.locator(".term-tab-active"), how).toHaveClass(/term-tab-closed/);
-    await expect(page.locator("[data-term-closed]"), how).toBeVisible();
+    await expect(page.locator("[data-term-empty]"), how).toBeVisible();
+    await expect(page.locator(".term-tab"), how).toHaveCount(0);
     await page.waitForTimeout(500);
     expect(execs(), how).toBe(started);
   };
@@ -558,11 +558,6 @@ test("a shell address never starts a shell by itself: reload, Back, Forward", as
   await backToPods();
   await page.goForward();
   await closed(started, "forward after a reload");
-  // Enter reopens the closed tab: a new shell.
-  await page.keyboard.press("Enter");
-  await waitTerm(page, PROMPT);
-  expect(execs()).toBe(started + 1);
-  started = execs();
   await backToPods();
 
   // Back and Forward in the app show the running tab again; no second shell starts.

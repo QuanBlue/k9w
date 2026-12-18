@@ -39,108 +39,18 @@ describe("cluster rows", () => {
     const base = { cluster: "default", primary: true, enabled: true, enabledSource: "web" as const, deploymentEnabled: false, tokenSet: true, linked: true, open: 0 };
     expect(alertCell(undefined)).toBe("-");
     expect(alertCell({ ...base, enabled: false })).toBe("off");
-    expect(alertCell({ ...base, lastError: "timeout" })).toBe("err");
-    expect(alertCell({ ...base, lastError: "timeout", open: 2 })).toBe("err");
-    expect(alertCell({ ...base, tokenSet: false })).toBe("on (no bot)");
-    expect(alertCell({ ...base, tokenSet: false, lastError: "no bot token" })).toBe("on (no bot)");
-    expect(alertCell({ ...base, linked: false })).toBe("on (unlinked)");
-    expect(alertCell({ ...base, open: 3 })).toBe("on");
-    expect(alertCell(base)).toBe("on");
-    expect([alertClass("on"), alertClass("off"), alertClass("err"), alertClass("on (no bot)"), alertClass("on (unlinked)"), alertClass("-"), alertClass("other")]).toEqual([
-      "cl-ok",
-      "cl-bad",
-      "cl-bad",
-      "cl-warnc",
-      "cl-warnc",
-      "cl-dim",
-      undefined,
-    ]);
+    expect(alertCell({ ...base, lastError: "timeout", linked: false })).toBe("on");
+    expect(alertCell({ ...base, channels: [] })).toBe("on");
+    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmBotName: "bot_k9w" })).toBe("on");
+    expect(alertCell({ ...base, channels: [
+      { id: "tg-1", type: "telegram", enabled: true, ready: true },
+      { id: "mm-1", type: "mattermost", enabled: true, ready: true, botName: "bot_k9w" },
+    ] })).toBe("on");
+    expect(["on", "off", "-", "other"].map(alertClass)).toEqual(["cl-ok", "cl-bad", "cl-dim", undefined]);
     const map = new Map([["default", base], ["prod", { ...base, cluster: "prod", primary: false, enabled: false }]]);
     const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"), map);
     expect(rows[0]!.cells[14]).toBe("on");
     expect(rows[1]!.cells[14]).toBe("off");
-
-    // Mattermost-compatible compact states in ALERTS cell
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: false })).toBe("on (no mm)");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · mm @bot_k9w");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "ok" })).toBe("on · mm");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "off" })).toBe("on (mm off)");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "error" })).toBe("err (mm)");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "suspended" })).toBe("err (mm suspended)");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "unauthorized" })).toBe("err (mm unauthorized)");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "mattermost", mmConfigured: true, mmState: "forbidden" })).toBe("err (mm forbidden)");
-    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · tg+mm @bot_k9w");
-    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "ok" })).toBe("on · tg+mm");
-    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "off" })).toBe("on (mm off)");
-    expect(alertCell({ ...base, delivery: "both", tokenSet: false, mmConfigured: false })).toBe("on (no bot)");
-    expect(alertCell({ ...base, delivery: "both", mmConfigured: false })).toBe("on (no mm)");
-    expect(alertCell({ ...base, delivery: "both", tokenSet: false, mmConfigured: true, mmState: "ok" })).toBe("on (no tg bot)");
-    expect(alertCell({ ...base, delivery: "both", linked: false, mmConfigured: true, mmState: "ok" })).toBe("on (tg unlinked)");
-    expect(alertCell({ ...base, delivery: "both", lastError: "tg down", mmConfigured: true, mmState: "ok" })).toBe("err");
-    expect(alertCell({ ...base, delivery: "both", mmConfigured: true, mmState: "suspended" })).toBe("err (mm suspended)");
-    expect(alertCell({ ...base, delivery: "both", lastError: "tg down", mmConfigured: true, mmState: "error" })).toBe("err");
-    expect(alertCell({ ...base, mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · mm @bot_k9w");
-    expect(alertCell({ ...base, mmConfigured: true, mmState: "suspended" })).toBe("err (mm suspended)");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "", mmConfigured: true, mmState: "ok", mmBotName: "bot_k9w" })).toBe("on · mm @bot_k9w");
-    expect(alertCell({ ...base, tokenSet: false, linked: false, delivery: "", mmConfigured: true, mmState: "off" })).toBe("on (mm off)");
-    expect([alertClass("on · mm @bot_k9w"), alertClass("on · tg+mm"), alertClass("err (mm suspended)"), alertClass("on (no mm)")]).toEqual([
-      "cl-ok",
-      "cl-ok",
-      "cl-bad",
-      "cl-warnc",
-    ]);
-
-    // Multi-channel summaries take precedence when `channels` array is present.
-    expect(alertCell({ ...base, channels: [] })).toBe("on (no channels)");
-    expect(alertCell({ ...base, channels: [{ id: "tg-1", type: "telegram", enabled: false, ready: false }] })).toBe("on (channels off)");
-    expect(
-      alertCell({
-        ...base,
-        channels: [
-          { id: "tg-1", type: "telegram", enabled: true, ready: true },
-          { id: "tg-2", type: "telegram", enabled: true, ready: true },
-        ],
-      }),
-    ).toBe("on · 2 tg");
-    expect(
-      alertCell({
-        ...base,
-        channels: [
-          { id: "tg-1", type: "telegram", enabled: true, ready: true },
-          { id: "mm-1", type: "mattermost", enabled: true, ready: true, botName: "bot_k9w", state: "ok" },
-        ],
-      }),
-    ).toBe("on · tg+mm @bot_k9w");
-    expect(
-      alertCell({
-        ...base,
-        channels: [
-          { id: "tg-1", type: "telegram", enabled: true, ready: false, lastError: "bad tok" },
-          { id: "mm-1", type: "mattermost", enabled: true, ready: false, state: "unauthorized" },
-        ],
-      }),
-    ).toBe("err");
-    // 10(f): compute single enabled TG channel bot state from the channels list rather than top-level tokenSet.
-    expect(
-      alertCell({
-        ...base,
-        tokenSet: true,
-        channels: [
-          { id: "tg-1", type: "telegram", enabled: false, ready: true, tokenSet: true },
-          { id: "tg-2", type: "telegram", enabled: true, ready: false, tokenSet: false },
-        ],
-      }),
-    ).toBe("on (no bot)");
-    expect(
-      alertCell({
-        ...base,
-        tokenSet: false,
-        channels: [
-          { id: "tg-1", type: "telegram", enabled: false, ready: false, tokenSet: false },
-          { id: "tg-2", type: "telegram", enabled: true, ready: false, tokenSet: true },
-        ],
-      }),
-    ).toBe("on (unlinked)");
   });
 
   it("says all for a cluster without groups, and colours the status", () => {

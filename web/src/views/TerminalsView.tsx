@@ -42,7 +42,7 @@ type Dlg =
   | { kind: "upload"; id: number; file?: File }
   | { kind: "download"; id: number };
 
-const keyOf = (a: Action) => BINDINGS.find((b) => b.action === a && (b.ctx === "term" || b.ctx === "termClosed"))!.keys[0]!;
+const keyOf = (a: Action) => BINDINGS.find((b) => b.action === a && b.ctx === "term")!.keys[0]!;
 /** "alt-t": how the help names a key, so the texts here never disagree with it. */
 const keyText = (a: Action) => displayKey(keyOf(a));
 
@@ -177,13 +177,11 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
     const s = m.active();
     const st = s?.state();
     if (!s || st === "ended") return ["global", "term", "ended"];
-    if (st === "closed") return ["global", "term", "termClosed"];
     return ["global", "term", "shell"];
   };
   function act(b: Binding) {
     const s = m.active();
     if (b.action === "leave") return env.back();
-    if (b.action === "termReopen") return s && m.reopen(s.id);
     if (b.action.startsWith("term")) return runTerm(b.action, b.keys[0]!);
     if (b.action !== "escape") return;
     // Focus is outside a running terminal (a click on the tab bar): Esc gives it back rather than leaving.
@@ -207,11 +205,9 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
       ? undefined
       : st === "ended"
         ? "<esc>/<enter> back"
-        : st === "closed"
-          ? `<${displayKey(keyOf("termReopen"))}> reopen`
-          : s.debug && st === "starting"
-            ? "<esc>/<ctrl-c> cancel"
-            : `<${displayKey(SHELL_EXIT)}> back`;
+        : s.debug && st === "starting"
+          ? "<esc>/<ctrl-c> cancel"
+          : `<${displayKey(SHELL_EXIT)}> back`;
     return { name: "Terminals", count: String(m.tabs().length), scope: s ? visible(s.label) : undefined, hint };
   };
 
@@ -284,7 +280,6 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
                       focused={m.focusPane() === i}
                       split={m.split()}
                       onFocus={() => m.setFocusPane(i)}
-                      onReopen={() => m.reopen(s.id)}
                       onDropFile={(file) => {
                         if (!fileTarget(s)) return env.flash(`cannot upload to ${s.label}: ${fileOff() || "file transfer is not ready"}`, "warn");
                         m.select(s.id);
@@ -299,7 +294,7 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
               <>
                 {renderPane(0)}
                 <Show when={m.split()}>
-                  <Splitter storeKey="term.split" edge="start" cssVar="--term-left-w" minSized={24} minOther={24} label="Terminal split width" />
+                  <Splitter edge="start" cssVar="--term-left-w" minSized={24} minOther={24} label="Terminal split width" />
                   {renderPane(1)}
                 </Show>
               </>
@@ -382,7 +377,6 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
 }
 
 const STATE_TEXT: Record<TermState, string> = {
-  closed: "closed: Enter or a click reopens it",
   loading: "starting",
   starting: "starting",
   live: "live",
@@ -425,17 +419,13 @@ function TabBar(props: {
               data-term-tab={s.id}
               title={`${i() + 1}: ${s.label} on ${c()?.displayName ?? s.target.cluster}: ${STATE_TEXT[st()]}`}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                // A click on the shown closed tab opens it again; on another tab it only shows it.
-                if (st() === "closed" && m.active() === s) m.reopen(s.id);
-                else m.select(s.id);
-              }}
+              onClick={() => m.select(s.id)}
             >
               <span class="term-tab-num">{i() + 1}</span>
               <span class={`cl-mark term-tab-cluster ${lookClass(c()?.color)}`}>{visible(c()?.label || s.target.cluster)}</span>
               <span class="term-tab-name">{visible(s.label)}</span>
               <span class="term-tab-state" aria-label={st()}>
-                {st() === "live" ? "●" : st() === "ended" ? "ended" : st() === "closed" ? "closed" : spinnerAt(now())}
+                {st() === "live" ? "●" : st() === "ended" ? "ended" : spinnerAt(now())}
               </span>
               <button
                 type="button"

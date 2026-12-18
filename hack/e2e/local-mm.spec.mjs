@@ -138,9 +138,9 @@ test("admin configures Mattermost-compatible channel, tests it, saves, and sends
     )
     .toBe("ok:bot_k9w");
 
-  // Refresh the Clusters table and verify the ALERTS column reflects Mattermost-compatible state.
+  // Refresh the Clusters table and verify the ALERTS column shows only the cluster switch.
   await page.keyboard.press("r");
-  await expect(defaultRow).toContainText(/on · mm @bot_k9w/i);
+  await expect(defaultRow.getByRole("gridcell", { name: "on", exact: true })).toBeVisible();
 
   // Re-open the Alerts tab to verify masked token, connected status line, and send a test alert.
   await defaultRow.click();

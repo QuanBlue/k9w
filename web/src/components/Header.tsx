@@ -282,7 +282,11 @@ export function Header(props: HeaderProps): JSX.Element {
           </Show>
           <Show when={(props.terminals ?? 0) > 0 && props.onTerminals}>
             <button type="button" class="link hdr-terms" tabindex="-1" data-hdr-terms="" title="Terminal tabs: they keep running in the background (:term)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onTerminals?.()}>
-              ⌨ {props.terminals} {props.terminals === 1 ? "terminal" : "terminals"}
+              <svg aria-hidden="true" width="1.15em" height="1.15em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="3" />
+                <path d="m6 9 3 3-3 3m6 0h5" />
+              </svg>{" "}
+              {props.terminals} {props.terminals === 1 ? "terminal" : "terminals"}
             </button>
           </Show>
         </dd>

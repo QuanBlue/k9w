@@ -172,6 +172,30 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Splitter", () => {
+  it("resets an unsaved terminal split to the CSS default when reopened", () => {
+    state.prevBox = makeBox(() => state.sizedWidth);
+    state.nextBox = makeBox(() => state.otherWidth);
+    const mount = () => {
+      const root = createNode("root");
+      const dispose = render(() => createComponent(Splitter as any, {
+        edge: "start", cssVar: "--term-left-w", minSized: 24, minOther: 24, label: "Terminal split width",
+      }) as any, root);
+      return { handle: root.kids[0] as SplitNode, dispose };
+    };
+    const first = mount();
+    first.handle.props.onPointerDown({ button: 0, pointerId: 1, clientX: 300, preventDefault: vi.fn() });
+    first.handle.props.onPointerMove({ clientX: 400 });
+    state.sizedWidth = 400;
+    first.handle.props.onPointerUp({ pointerId: 1 });
+    notifyPrefsApplied();
+    expect(state.parentBox!.styleProps["--term-left-w"]).toBe("400px");
+    expect(state.saved.size).toBe(0);
+    first.dispose();
+    const second = mount();
+    expect(state.parentBox!.styleProps["--term-left-w"]).toBeUndefined();
+    second.dispose();
+  });
+
   it("restores saved width, drags edge='end', resets on dblclick, handles resize/mutation observers and cleanup", () => {
     state.saved.set("k9w.split", 0.35);
     const root = createNode("root");

@@ -247,24 +247,17 @@ describe("terminal area", () => {
     expect(t.m.tabs()).toEqual([]);
   });
 
-  it("brings stored tabs back closed: Enter or a click reopens", async () => {
+  it("shows only the new terminal when legacy closed tabs exist", async () => {
     const store = new Map([["k9w.terminals:alice", JSON.stringify({ v: 1, tabs: [shell("a"), shell("b")] })]]);
     const t = setup({ store });
     await tick();
     expect(t.streams).toHaveLength(0);
-    expect(textOf(t.root)).toContain("a/app: closed — press Enter or click to reopen");
-    expect(t.view().ctxs).toEqual(["global", "term", "termClosed"]);
-    expect(h.frame.title.hint).toBe("<enter> reopen");
-    t.view().act({ action: "termReopen", keys: ["Enter"], help: "", ctx: "termClosed", group: "resource" }, {} as KeyboardEvent);
+    expect(tabs(t.root)).toHaveLength(0);
+    t.m.open(shell("c"));
     await tick();
-    expect(t.streams).toHaveLength(1);
-    // A click on another closed tab shows it; a second click opens it.
-    const second = tabs(t.root)[1]!;
-    second.props.onClick();
-    expect(t.streams).toHaveLength(1);
-    tabs(t.root)[1]!.props.onClick();
-    await tick();
-    expect(t.streams).toHaveLength(2);
+    expect(tabs(t.root)).toHaveLength(1);
+    expect(textOf(tabs(t.root)[0]!)).toContain("c/app");
+    expect(h.frame.title.count).toBe("1");
     t.dispose();
   });
 

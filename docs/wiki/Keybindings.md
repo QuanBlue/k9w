@@ -138,7 +138,7 @@ All keys go to the container except the shortcuts below when a ghost command sug
 
 ## Terminal tabs (`:term`)
 
-Every shell and debug session (pod, copy pod, node) opens as a tab of the terminal area; <kbd>s</kbd> and <kbd>Shift-d</kbd> add a new tab. Tabs keep running when you leave; the header shows `⌨ N terminals` and leads back. A tab shows its target, the cluster's label and colour, and `●` live, a spinner while starting, or `ended`. Ended tabs keep their scrollback until closed; why a session ended shows in the flash.
+Every shell and debug session (pod, copy pod, node) opens as a tab of the terminal area; <kbd>s</kbd> and <kbd>Shift-d</kbd> add a new tab. Tabs keep running when you leave; the header shows `N terminals` and leads back. A tab shows its target, the cluster's label and colour, and `●` live, a spinner while starting. When a session ends, its tab closes and a notification says why.
 
 | Key | Action |
 |---|---|
@@ -148,10 +148,9 @@ Every shell and debug session (pod, copy pod, node) opens as a tab of the termin
 | <kbd>alt-w</kbd>, `×` | Close the tab (asks first while it runs) |
 | <kbd>alt-\\</kbd> | Split view: two panes |
 | <kbd>alt-Tab</kbd> or <kbd>alt-o</kbd>, click | Focus the other pane |
-| <kbd>Enter</kbd> on a closed tab | Reopen it (a new session) |
 | `⬆` `⬇` | Upload a file into the container (pick it or drop it on the terminal; directory `/tmp` by default) or download a file by its absolute path, with a progress bar |
 
-After a reload the tabs come back **closed** and open only when you ask (<kbd>Enter</kbd> or a click), each as a new session. The browser keeps only the list of targets, per user, never a token or any output. At most 8 terminals run at once and files up to 20 MiB move, unless the server sets other limits.
+Reloading the page clears the terminal tabs. The browser keeps only the list of targets, per user, never a token or any output. At most 8 terminals run at once and files up to 20 MiB move, unless the server sets other limits.
 
 ## Helm releases (`:helm`)
 

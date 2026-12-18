@@ -291,10 +291,10 @@ export function App(props: AppProps): JSX.Element {
     flashTimer = setTimeout(() => setFlashSig(null), flashMs(level));
   }
   onCleanup(() => clearTimeout(flashTimer));
-  // A message clicked stays, in full (a long one is cut in the status line), until Esc or a click.
+  // Click a toast to keep the full message open until Esc or another click.
   const [flashOpen, setFlashOpen] = createSignal<Flash | null>(null);
   function openFlash(f: Flash) {
-    clearTimeout(flashTimer);
+    if (flash() === f) dismissFlash();
     setFlashOpen(f);
   }
   function dismissFlash() {
@@ -1529,63 +1529,6 @@ export function App(props: AppProps): JSX.Element {
             </For>
           </nav>
           <div class="status-line">
-            {/* Keyed: a new message re-creates the bar, so its countdown starts again. */}
-            <Show when={flash()} keyed fallback={<span class="flash" />}>
-              {(f) => (
-                <span
-                  class={`flash flash-${f.level}`}
-                  role={f.level === "err" ? "alert" : "status"}
-                  title={`${f.text}
-(click to keep it open)`}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => openFlash(f)}
-                >
-                  <span class="flash-body">
-                    <Message text={f.text} />
-                    <Show when={f.level === "warn" || f.level === "err"}>
-                      <button
-                        type="button"
-                        class="flash-dismiss"
-                        tabindex="-1"
-                        aria-label="Dismiss message"
-                        title="Dismiss"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={(e) => {
-                          e?.stopPropagation?.();
-                          dismissFlash();
-                        }}
-                      >
-                        ×
-                      </button>
-                    </Show>
-                    <i class="flash-timer" style={{ "animation-duration": `${flashMs(f.level)}ms` }} aria-hidden="true" />
-                  </span>
-                </span>
-              )}
-            </Show>
-            <Show when={ws.lastError()}>
-              {(err) => (
-                <span class="flash flash-err" title={err()} onMouseDown={(e) => e.preventDefault()} onClick={() => openFlash({ text: err(), level: "err" })}>
-                  <span class="flash-body">
-                    <Message text={err()} />
-                  </span>
-                </span>
-              )}
-            </Show>
-            <Show when={flashOpen()}>
-              {(f) => (
-                <div class={`flash-full flash-${f().level}`} role="dialog" aria-label="Message" onMouseDown={(e) => e.preventDefault()} onClick={() => setFlashOpen(null)}>
-                  <span class="flash-full-text"><Message text={f().text} /></span>
-                  <span class="flash-full-hint">Esc or click to close</span>
-                </div>
-              )}
-            </Show>
-            {/* In the status line, not floating over the buttons. */}
-            <Show when={updateAvailable()}>
-              <button type="button" class="update-note" role="status" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => window.location.reload()} title={UPDATE_TEXT}>
-                ↻ k9w was updated: click or Ctrl+Shift+R to reload
-              </button>
-            </Show>
             <span class={`conn conn-${ws.state()}`} role="status" aria-live="polite">
               {connText()}
             </span>
@@ -1603,6 +1546,62 @@ export function App(props: AppProps): JSX.Element {
               onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
             />
           </div>
+          <div class="toast-stack">
+            {/* Keyed: a new message re-creates the bar, so its countdown starts again. */}
+            <Show when={flash()} keyed fallback={<span class="flash" />}>
+              {(f) => (
+                <span
+                  class={`flash flash-${f.level}`}
+                  role={f.level === "err" ? "alert" : "status"}
+                  title={`${f.text}
+(click to keep it open)`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => openFlash(f)}
+                >
+                  <span class="flash-body">
+                    <Message text={f.text} />
+                    <button
+                      type="button"
+                      class="flash-dismiss"
+                      tabindex="-1"
+                      aria-label="Dismiss message"
+                      title="Dismiss"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e?.stopPropagation?.();
+                        dismissFlash();
+                      }}
+                    >
+                      ×
+                    </button>
+                    <i class="flash-timer" style={{ "animation-duration": `${flashMs(f.level)}ms` }} aria-hidden="true" />
+                  </span>
+                </span>
+              )}
+            </Show>
+            <Show when={ws.lastError()}>
+              {(err) => (
+                <span class="flash flash-err" role="alert" title={err()} onMouseDown={(e) => e.preventDefault()} onClick={() => openFlash({ text: err(), level: "err" })}>
+                  <span class="flash-body">
+                    <Message text={err()} />
+                  </span>
+                </span>
+              )}
+            </Show>
+            <Show when={updateAvailable()}>
+              <button type="button" class="update-note" role="status" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => window.location.reload()} title={UPDATE_TEXT}>
+                ↻ k9w was updated: click or Ctrl+Shift+R to reload
+              </button>
+            </Show>
+          </div>
+          <Show when={flashOpen()}>
+            {(f) => (
+              <div class={`flash-full flash-${f().level}`} role="dialog" aria-label="Message" onMouseDown={(e) => e.preventDefault()} onClick={() => setFlashOpen(null)}>
+                <span class="flash-full-text"><Message text={f().text} /></span>
+                <span class="flash-full-hint">Esc or click to close</span>
+              </div>
+            )}
+          </Show>
         </footer>
         <Show when={pwOpen()}>
           <ChangePasswordDialog

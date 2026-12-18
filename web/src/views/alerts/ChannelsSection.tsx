@@ -12,6 +12,7 @@ import {
   deriveMattermostWsUrl,
   formatMattermostState,
   isChannelFileManaged,
+  mattermostTarget,
   type ChannelDraft,
   type ChannelType,
   type MattermostTestState,
@@ -106,9 +107,7 @@ export function ChannelsSection(props: { store: AlertsPanelStore; only?: string;
                         if (ch.chatId.trim()) return ch.chatId.trim();
                         return "not linked";
                       }
-                      const url = ch.apiUrl.trim() || saved()?.apiUrl || "";
-                      const cid = ch.channelId.trim() || saved()?.channelId || "";
-                      return url && cid ? `${url} · ${cid}` : url || cid || "not configured";
+                      return mattermostTarget(ch, saved());
                     };
                     const open = () => props.store.setSection(`channel:${ch.key}`);
                     return (

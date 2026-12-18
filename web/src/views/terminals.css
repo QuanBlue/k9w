@@ -6,12 +6,16 @@
   display: flex;
   align-items: stretch;
   gap: 0;
-  min-height: 34px;
+  min-height: 29px;
   overflow-x: auto;
-  scrollbar-width: thin;
+  overflow-y: hidden;
+  scrollbar-width: none;
   background: color-mix(in srgb, var(--text) 7%, var(--bg));
   border-bottom: 1px solid color-mix(in srgb, var(--sep) 75%, transparent);
-  padding: 4px 6px 0 0;
+  padding: 2px 6px 0 0;
+}
+.term-tabs::-webkit-scrollbar {
+  display: none;
 }
 .term-tab {
   flex: 0 1 auto;
@@ -20,7 +24,7 @@
   gap: 0.75ch;
   min-width: 20ch;
   max-width: 44ch;
-  min-height: 30px;
+  min-height: 26px;
   padding: 0 10px 0 14px;
   border: none;
   border-right: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
@@ -52,10 +56,10 @@
 }
 /* Shown in the other pane of the split view. */
 .term-tab-other {
-  background: color-mix(in srgb, var(--bg) 65%, transparent);
+  background: color-mix(in srgb, var(--title) 10%, var(--bg));
   color: var(--text);
   border-radius: 6px 6px 0 0;
-  box-shadow: inset 0 2px 0 var(--border-focus);
+  border-right-color: transparent;
 }
 .term-tab-num {
   color: var(--menu-num);
@@ -68,18 +72,19 @@
   opacity: 1;
 }
 .term-tab-name {
+  font-size: 0.9em;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
 }
 .term-tab-active .term-tab-name {
-  font-weight: 600;
+  color: var(--title);
+  font-weight: 700;
 }
 .cl-mark.term-tab-cluster {
   font-size: 0.78em;
   font-weight: 600;
   padding: 1px 0.55ch;
-  border-radius: 3px;
   line-height: 1.25;
 }
 .term-tab-state {
@@ -94,17 +99,14 @@
 .term-tab-active.term-tab-live .term-tab-state {
   color: var(--on);
 }
-.term-tab-ended .term-tab-name,
-.term-tab-closed .term-tab-name {
+.term-tab-ended .term-tab-name {
   text-decoration: line-through;
   text-decoration-color: var(--dim);
 }
-.term-tab-ended .term-tab-state,
-.term-tab-closed .term-tab-state {
+.term-tab-ended .term-tab-state {
   color: var(--pending);
 }
-.term-tab-active.term-tab-ended .term-tab-state,
-.term-tab-active.term-tab-closed .term-tab-state {
+.term-tab-active.term-tab-ended .term-tab-state {
   color: var(--pending);
 }
 .term-tab-x,
@@ -137,7 +139,7 @@
   width: 30px;
   height: 26px;
   align-self: center;
-  margin: 0 4px 2px;
+  margin: 0 4px;
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -160,7 +162,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 0 0 2px 1ch;
+  padding: 0 0 0 1ch;
 }
 .term-tool {
   width: 28px;
@@ -246,16 +248,9 @@
 .term-slot.ended .term-host {
   opacity: 0.55;
 }
-.term-slot-closed {
-  display: none;
-}
-.term-closed,
 .term-empty {
   padding: 1em 1ch;
   color: var(--dim);
-}
-.term-closed {
-  color: var(--text);
 }
 
 /* The terminals no pane shows: laid out (so they keep their size) but out of sight. */
@@ -375,7 +370,7 @@
 /* ---- file transfer popover (anchored under Upload / Download toolbar buttons) ---- */
 .term-file-popover {
   position: absolute;
-  top: 46px;
+  top: 41px;
   right: 10px;
   z-index: 25;
   width: min(50ch, calc(100% - 20px));

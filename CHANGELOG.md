@@ -7,6 +7,14 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-19
+
+### Changed
+
+- Terminal tabs are more compact and show only open sessions. Reloading clears the tab bar. Reopening split view resets the panes to equal widths.
+- Success and information messages now appear alongside warnings and errors as floating notifications above the footer.
+- The cluster list keeps the selected mark in its configured colour and shows the Alerts switch as `on` or `off`. The Channels overview shows the linked NetChat group name when available.
+
 ## [0.16.2] - 2026-12-18
 
 ### Changed
@@ -1969,7 +1977,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.3...HEAD
+[0.16.3]: https://github.com/QuanBlue/k9w/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/QuanBlue/k9w/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/QuanBlue/k9w/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/QuanBlue/k9w/compare/v0.15.0...v0.16.0

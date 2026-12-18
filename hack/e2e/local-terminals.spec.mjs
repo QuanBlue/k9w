@@ -153,7 +153,10 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   await up.locator("#term-up-file").setInputFiles({ name: "k9w-e2e.txt", mimeType: "text/plain", buffer: Buffer.from(body) });
   await up.getByRole("button", { name: "<Upload>" }).click();
   await expect(up).toBeHidden({ timeout: 30_000 });
-  await expect(page.locator(".flash").first()).toContainText("/tmp/k9w-e2e.txt");
+  const uploaded = page.locator(".toast-stack .flash-ok");
+  await expect(uploaded).toContainText("/tmp/k9w-e2e.txt");
+  await expect(uploaded).toBeVisible();
+  await expect(page.locator(".status-line")).not.toContainText("k9w-e2e.txt");
   await typeInTerm("cat /tmp/k9w-e2e.txt\r");
   await waitScreen(/k9w terminal upload \d+/);
 

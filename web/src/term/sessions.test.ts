@@ -334,41 +334,17 @@ describe("terminal session manager", () => {
     expect(t.m.split()).toBe(false);
   });
 
-  it("keeps the tab list for a reload, never a token, and brings the tabs back closed until reopened", async () => {
+  it("discards saved targets on reload and keeps new sessions in memory", async () => {
     const store = memStore();
-    const t = harness({ store, max: 2 });
-    const s = t.m.open(shell("a"))!;
-    t.m.open(node("n1", "lab"));
+    store.m.set(storeKey("alice"), JSON.stringify({ v: 1, tabs: [shell("a"), node("n1", "lab")] }));
+    const t = harness({ store });
+    expect(t.m.tabs()).toHaveLength(0);
+    expect(t.m.active()).toBeUndefined();
+    expect(t.streams).toHaveLength(0);
+    t.m.open(shell("b"));
     await flush();
-    t.streams[0]!.h.onTerm!({ id: "1", t: "term", session: "secret-token", cluster: "default", ns: "team", pod: "api-0", container: "" });
-    const raw = store.m.get(storeKey("alice"))!;
-    expect(JSON.parse(raw)).toEqual({ v: 1, tabs: [shell("a"), node("n1", "lab")] });
-    expect(raw).not.toContain("secret-token");
-    expect(s.fileToken()).toBe("secret-token");
-
-    // A reload: a new manager on the same storage.
-    const r = harness({ store, max: 2 });
-    expect(r.m.tabs().map((x) => [x.target, x.state()])).toEqual([
-      [shell("a"), "closed"],
-      [node("n1", "lab"), "closed"],
-    ]);
-    expect(r.streams).toHaveLength(0);
-    expect(r.m.active()).toBe(r.m.tabs()[0]);
-    r.m.reopen(r.m.tabs()[1]!.id);
-    await flush();
-    expect(r.streams).toHaveLength(1);
-    expect(r.streams[0]!.cluster).toBe("lab");
-    expect(r.streams[0]!.open).toMatchObject({ op: "debug", mode: "node", node: "n1" });
-
-    // Capped at the limit (the newest), and only for the same account.
-    const small = harness({ store, max: 1 });
-    expect(small.m.tabs().map((x) => x.target)).toEqual([node("n1", "lab")]);
-    const other = harness({ store, user: "bob" });
-    expect(other.m.tabs()).toHaveLength(0);
-
-    // Closing the last tab forgets the list.
-    for (const x of [...r.m.tabs()]) r.m.close(x.id);
     expect(store.m.has(storeKey("alice"))).toBe(false);
+    expect(harness({ store }).m.tabs()).toHaveLength(0);
   });
 
   it("drops another account's tabs when the account changes, and ends every stream on sign-out", async () => {

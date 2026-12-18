@@ -14,7 +14,7 @@ import { wsURL, WsClient, type StreamHandle, type StreamHandlers, type StreamOpe
 import { debugCleanupText, debugErrorText, shellErrorText } from "../ws/errors";
 import type { DebugCleanup, StreamFrame } from "../ws/protocol";
 import type { DebugLaunch } from "../writes";
-import { loadTabs, saveTabs, storeKey, type TermTarget } from "./persist";
+import { storeKey, type TermTarget } from "./persist";
 import { buildShellCommand } from "./shellCommand";
 import type { TermFrame } from "../ws/protocol";
 import type { Term } from "./xterm";
@@ -22,12 +22,10 @@ import type { Term } from "./xterm";
 export type { TermTarget };
 
 /**
- * closed: restored after a reload, nothing runs (Enter or a click opens it again);
  * loading: the terminal code is being fetched; starting: the stream is asked for (a debug pod
- * starts); live: the shell runs; stepup: waiting for a two-factor verification; ended: over, the
- * scrollback stays readable until the tab is closed.
+ * starts); live: the shell runs; stepup: waiting for a two-factor verification; ended: the session has finished.
  */
-export type TermState = "closed" | "loading" | "starting" | "live" | "stepup" | "ended";
+export type TermState = "loading" | "starting" | "live" | "stepup" | "ended";
 
 export const DEFAULT_MAX_SESSIONS = 8;
 export const DEFAULT_FILE_MAX_BYTES = 20 * 1024 * 1024;
@@ -192,10 +190,8 @@ export interface TerminalManager {
   configure(c: Partial<TermConfig>): void;
   /** Opens a new tab and starts it; null (and a flash) when the limit is reached. */
   open(t: TermTarget, o?: { activate?: boolean }): TermSession | null;
-  /** Starts a closed tab again (a new session). */
-  reopen(id: number): void;
   close(id: number): void;
-  /** Ends every stream (sign-out); the stored list stays for the next sign-in. */
+  /** Ends every stream (sign-out). */
   closeAll(): void;
   active: Accessor<TermSession | undefined>;
   panes: Accessor<Panes>;
@@ -252,12 +248,6 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
   const byId = (id: number | null | undefined) => (id == null ? undefined : tabs().find((s) => s.id === id));
   const active = () => byId(panes()[focusPane()]);
   const runningCount = () => tabs().filter((s) => s.running).length;
-  const key = () => storeKey(cfg.username, deps.base);
-
-  function persist() {
-    if (!cfg.username) return;
-    saveTabs(deps.storage(), key(), tabs().map((s) => s.target));
-  }
 
   function flash(text: string, level: FlashLevel) {
     cfg.flash(text, level);
@@ -506,7 +496,6 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
         setFocusPaneSig(0);
       }
     });
-    persist();
     release(s.target.cluster);
   }
 
@@ -525,12 +514,12 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
       // Another account in this tab: its terminals are not this one's.
       if (loadedFor !== null) for (const s of [...tabs()]) remove(s);
       loadedFor = user;
-      const restored = loadTabs(deps.storage(), key(), limits().max).map((t) => new TermSession(nextId++, t, "closed"));
-      if (restored.length === 0) return;
-      batch(() => {
-        setTabs([...tabs(), ...restored]);
-        if (panes()[0] === null) setPanes([tabs()[0]!.id, null]);
-      });
+      // Older versions saved targets to restore as closed tabs after a reload.
+      try {
+        deps.storage()?.removeItem(storeKey(user, deps.base));
+      } catch {
+        // Storage may be unavailable in private browsing.
+      }
     },
     open(t, o = {}) {
       if (runningCount() >= limits().max) {
@@ -539,20 +528,9 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
       }
       const s = new TermSession(nextId++, t, "loading");
       setTabs([...tabs(), s]);
-      persist();
       if (o.activate !== false || panes()[focusPane()] === null) select(s.id);
       void start(s);
       return s;
-    },
-    reopen(id) {
-      const s = byId(id);
-      if (!s || s.running) return;
-      if (runningCount() >= limits().max) {
-        flash(`too many terminals: at most ${limits().max} may run at once; close one first (alt-w)`, "warn");
-        return;
-      }
-      s.term?.term.reset?.();
-      void start(s);
     },
     close(id) {
       const s = byId(id);

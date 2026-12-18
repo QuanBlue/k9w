@@ -108,86 +108,15 @@ export const idText = (c: ClusterInfo & { managed?: boolean }): string =>
 /** The MARK cell: the label an administrator gave the cluster, else its colour; "" without a mark. */
 export const markText = (c: Pick<ClusterInfo, "label" | "color">): string => c.label || c.color || "";
 
-function mmErrLabel(state: string | undefined): string {
-  if (!state || state === "ok" || state === "off") return "";
-  return state === "error" ? "err (mm)" : `err (mm ${state})`;
-}
-
-/** ALERTS cell: short alert status for the cluster (Telegram and/or Mattermost-compatible), "-" when unavailable. */
+/** Show only the cluster switch. A missing summary does not mean alerts are off. */
 export function alertCell(a: ClusterAlertSummary | undefined): string {
   if (!a) return "-";
-  if (!a.enabled) return "off";
-  if (a.channels) {
-    if (a.channels.length === 0) return "on (no channels)";
-    const enabled = a.channels.filter((c) => c.enabled);
-    if (enabled.length === 0) return "on (channels off)";
-    if (enabled.length === 1) {
-      const ch = enabled[0]!;
-      if (ch.type === "mattermost") {
-        const err = mmErrLabel(ch.state);
-        if (err) return err;
-        if (ch.state === "off") return "on (mm off)";
-        if (!ch.ready) return "on (no mm)";
-        return ch.botName ? `on · mm @${ch.botName}` : "on · mm";
-      }
-      if (ch.lastError) return "err";
-      if (!ch.ready) return ch.tokenSet ? "on (unlinked)" : "on (no bot)";
-      return "on";
-    }
-    const tg = enabled.filter((c) => c.type === "telegram");
-    const mm = enabled.filter((c) => c.type === "mattermost");
-    const readyCount = enabled.filter((c) => c.ready).length;
-    const anyBad = enabled.some((c) => Boolean(c.lastError) || (c.type === "mattermost" && Boolean(mmErrLabel(c.state))));
-    if (anyBad && readyCount === 0) return "err";
-    if (readyCount === 0) {
-      if (tg.length > 0 && mm.length === 0 && tg.every((c) => c.tokenSet === false)) return "on (no bot)";
-      return "on (unlinked)";
-    }
-    if (tg.length === 1 && mm.length === 1) {
-      const mmTag = mm[0]!.botName ? `mm @${mm[0]!.botName}` : "mm";
-      return anyBad ? `err (${enabled.length} ch)` : `on · tg+${mmTag}`;
-    }
-    if (tg.length > 1 && mm.length === 0) return `on · ${tg.length} tg`;
-    if (mm.length > 1 && tg.length === 0) return `on · ${mm.length} mm`;
-    return `on · ${enabled.length} ch`;
-  }
-  const del = a.delivery === "telegram" || a.delivery === "mattermost" || a.delivery === "both" ? a.delivery : "";
-  const mmTag = a.mmBotName ? `mm @${a.mmBotName}` : "mm";
-  const mmErr = a.mmConfigured ? mmErrLabel(a.mmState) : "";
-
-  if (del === "mattermost" || (del === "" && !a.tokenSet && a.mmConfigured)) {
-    if (!a.mmConfigured) return "on (no mm)";
-    if (mmErr) return mmErr;
-    if (a.mmState === "off") return "on (mm off)";
-    return `on · ${mmTag}`;
-  }
-  if (del === "both") {
-    const tgErr = a.tokenSet && Boolean(a.lastError);
-    if (tgErr && mmErr) return "err";
-    if (mmErr) return mmErr;
-    if (tgErr) return "err";
-    if (!a.tokenSet && !a.mmConfigured) return "on (no bot)";
-    if (!a.mmConfigured) return "on (no mm)";
-    if (!a.tokenSet) return "on (no tg bot)";
-    if (!a.linked) return "on (tg unlinked)";
-    if (a.mmState === "off") return "on (mm off)";
-    return `on · tg+${mmTag}`;
-  }
-  if (!a.tokenSet) return "on (no bot)";
-  if (a.lastError) return "err";
-  if (!a.linked) return "on (unlinked)";
-  if (a.mmConfigured) {
-    if (mmErr) return mmErr;
-    return `on · ${mmTag}`;
-  }
-  return "on";
+  return a.enabled ? "on" : "off";
 }
 
-/** CSS class of an ALERTS cell: green when ok, red when off/err, warn when incomplete, dim when "-". */
 export function alertClass(text: string): string | undefined {
-  if (text === "on" || text.startsWith("on · ")) return "cl-ok";
-  if (text === "off" || text === "err" || text.startsWith("err ")) return "cl-bad";
-  if (text.startsWith("on (")) return "cl-warnc";
+  if (text === "on") return "cl-ok";
+  if (text === "off") return "cl-bad";
   if (text === "-") return "cl-dim";
   return undefined;
 }

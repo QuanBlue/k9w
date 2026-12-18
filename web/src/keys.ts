@@ -184,7 +184,6 @@ export type Action =
   | "termSplit"
   | "termPane"
   | "termNew"
-  | "termReopen"
   | "alSilence"
   | "alAsk"
   | "alOpen"
@@ -214,7 +213,6 @@ export type Action =
  * - shell: a shell view that is starting or running (keys outside the terminal)
  * - term: the terminal area (:term), its tabs and panes. Alt chords, read even while the terminal
  *   has the keyboard (the area's own listener; keyName() leaves Alt to the browser)
- * - termClosed: the active tab was restored after a reload and is closed: Enter opens it again
  * - edit, delete, kill, scale, restart, secret: write actions for the resource (D.2);
  *   bound even when the server disables them, so the key can say so
  * - editor: the YAML editor, with focus outside CodeMirror (inside, CodeMirror maps the same keys)
@@ -263,7 +261,6 @@ export type KeyCtx =
   | "ended"
   | "shell"
   | "term"
-  | "termClosed"
   | "edit"
   | "delete"
   | "kill"
@@ -681,8 +678,6 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["A-w"], action: "termClose", help: "Close the terminal tab (asks first while it runs)", hintLabel: "Close tab", ctx: "term", group: "resource", hint: true },
   { keys: ["A-\\"], action: "termSplit", help: "Split view: two panes side by side, or one", hintLabel: "Split", ctx: "term", group: "general", hint: true },
   { keys: ["A-Tab", "A-o"], action: "termPane", help: "Other pane (split view)", hintLabel: "Other pane", ctx: "term", group: "navigation" },
-  { keys: ["Enter"], action: "termReopen", help: "Reopen the closed terminal (a new session)", hintLabel: "Reopen", ctx: "termClosed", group: "resource", hint: true },
-  { keys: ["Escape"], action: "escape", help: "Back", ctx: "termClosed", group: "general" },
   // finished shell
   { keys: ["Escape", "Enter"], action: "escape", help: "Back", ctx: "ended", group: "general", hint: true },
   // inline problem panel retry (enabled only when "r" does not clash with the view's own keys)

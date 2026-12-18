@@ -724,13 +724,13 @@ export const en: Section[] = [
             keys: [
               ["s", "Open the shell"],
               ["ctrl-shift-x", "Go back; it keeps running in its tab"],
-              ["exit / ctrl-d", "End it from inside; the tab stays, marked ended"],
+              ["exit / ctrl-d", "End the session and close its tab"],
             ],
           },
           { h: "Terminal tabs" },
           {
             keys: [
-              [":term", "The terminal area; the header shows `⌨ N terminals`"],
+              [":term", "The terminal area; the header shows `N terminals`"],
               ["alt-1 … alt-9", "Switch to a tab (or click it)"],
               ["alt-← / alt-→", "Previous or next tab"],
               ["alt-t", "New terminal: find a pod or node on any cluster"],
@@ -741,7 +741,7 @@ export const en: Section[] = [
           {
             list: [
               "`⬆` and `⬇` in the tab bar upload a file (default `/tmp`, or drop it on the terminal) and download one by its path.",
-              "After a reload the tabs come back closed: `Enter` reopens one as a new session.",
+              "Reloading the page clears the terminal tabs.",
             ],
           },
           {

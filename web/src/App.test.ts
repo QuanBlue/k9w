@@ -1463,6 +1463,22 @@ describe("App: less common routes, commands and keys", () => {
     m.dispose();
   });
 
+  it("renders every flash level in the floating stack outside the status line", async () => {
+    const m = mountApp();
+    await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+    const stack = findAll(m.root, "div").find((d) => d.props.class === "toast-stack")!;
+    const status = findAll(m.root, "div").find((d) => d.props.class === "status-line")!;
+    for (const level of ["info", "ok", "warn", "err"] as const) {
+      captured.env!.flash("test notification", level);
+      expect(textOf(stack)).toContain("test notification");
+      expect(textOf(status)).not.toContain("test notification");
+      const dismiss = findAll(stack, "button").find((b) => b.props.class === "flash-dismiss")!;
+      dismiss.props.onClick();
+      expect(textOf(stack)).not.toContain("test notification");
+    }
+    m.dispose();
+  });
+
   it("opens and closes full flash dialogs for notices and socket errors", async () => {
     const m = mountApp();
     await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));

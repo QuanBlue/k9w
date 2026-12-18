@@ -3153,7 +3153,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     await expect(ce).toHaveCount(0);
 
     // Clusters table ALERTS column now reflects both clusters' distinct states (default ON without a bot, e2e-al2 OFF).
-    await expect(primaryRow).toContainText(/on \(no (bot|channels)\)/);
+    await expect(primaryRow.getByRole("gridcell", { name: "on", exact: true })).toBeVisible();
     await expect(row(page, al2)).toContainText("off");
     if (shotsDir) {
       mkdirSync(shotsDir, { recursive: true });

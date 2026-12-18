@@ -13,7 +13,6 @@ export interface TermPaneProps {
   focused: boolean;
   split: boolean;
   onFocus: () => void;
-  onReopen: () => void;
   /** A file dropped on the terminal: the upload dialog takes it. */
   onDropFile: (f: File) => void;
 }
@@ -76,16 +75,6 @@ export function TermPane(props: TermPaneProps): JSX.Element {
         props.onDropFile(f);
       }}
     >
-      <Show when={state() === "closed"}>
-        <div class="term-closed" data-term-closed="">
-          <span>
-            {s.label}: closed — press Enter or click to reopen (a new {s.debug ? "debug session" : "shell"})
-          </span>{" "}
-          <button type="button" class="btn" onClick={() => props.onReopen()}>
-            &lt;Reopen&gt;
-          </button>
-        </div>
-      </Show>
       <Show when={state() === "loading" || (state() === "starting" && !s.debug)}>
         <StartingBanner label={s.debug ? "Starting debug session…" : "Starting shell…"} />
       </Show>
@@ -119,7 +108,7 @@ export function TermPane(props: TermPaneProps): JSX.Element {
       <div
         ref={slot}
         class="term-slot"
-        classList={{ ended: state() === "ended", "term-slot-closed": state() === "closed" }}
+        classList={{ ended: state() === "ended" }}
         aria-label={s.debug ? s.label : `Shell in ${ns ? ns + "/" : ""}${pod}${container ? ":" + container : ""}`}
       />
       <div class="sr-only" role="status">

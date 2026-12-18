@@ -394,6 +394,9 @@ body.splitting .admin-main {
   color: var(--menu-key);
   white-space: nowrap;
 }
+.info .hdr-terms svg {
+  vertical-align: -0.2em;
+}
 .info .hdr-terms:hover,
 .info .hdr-terms:focus-visible {
   color: var(--title-hl);
@@ -2632,58 +2635,36 @@ button.link:hover {
   min-height: var(--row-h);
   align-items: center;
 }
-.flash {
-  flex: 1;
-  text-align: center; /* centred under the frame so a message is hard to miss */
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* The text plus the bar under it that runs out when the message goes. */
-.flash {
-  cursor: pointer;
-}
-/* Info/ok messages stay inline in the status line so routine feedback never covers live rows.
-   Warnings and errors float inside the frame bottom-right with a dismiss button. */
-.flash-info,
-.flash-ok {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  text-align: center;
-}
-.flash-warn,
-.flash-err {
-  align-self: stretch;
-  min-height: var(--row-h);
-  overflow: visible;
-  white-space: normal;
-  text-align: left;
-}
-.flash-warn > .flash-body,
-.flash-err > .flash-body {
+.toast-stack {
   position: absolute;
-  /* 1ch inside the frame's 1px border on both sides; .app's gap separates the frame from .footer. */
   right: calc(1px + 1ch);
   bottom: calc(100% + var(--sp-gap) + 1px + 1ch);
   z-index: 29;
-  width: max-content;
-  max-width: min(100%, 100ch);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(calc(100% - 2ch - 2px), 100ch);
   max-height: 40vh;
   overflow: auto;
-  padding-right: 32px;
+  pointer-events: none;
 }
-.flash-info > .flash-body,
-.flash-ok > .flash-body {
-  position: relative;
-  display: inline-block;
+.flash {
+  flex: none;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0 0.5ch 2px 2.2ch;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.flash:empty {
+  display: none;
+}
+.flash-body {
+  display: block;
+  position: relative;
+  max-height: 40vh;
+  overflow: auto;
 }
 .flash-dismiss {
   position: absolute;
@@ -2722,14 +2703,6 @@ button.link:hover {
 .flash-full-hint {
   color: var(--dim);
   align-self: flex-end;
-}
-.flash-body {
-  position: relative;
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: top;
 }
 .flash-timer {
   position: absolute;
@@ -2839,8 +2812,7 @@ p.confirm-warn:not(:empty)::before {
 /* With a frame: the icon has a column of its own, so wrapped lines stay aligned. */
 .flash-full.flash-info,
 .flash-full.flash-ok,
-.flash-warn > .flash-body,
-.flash-err > .flash-body,
+.flash > .flash-body,
 .flash-full.flash-warn,
 .flash-full.flash-err,
 .banner,
@@ -2855,8 +2827,7 @@ p.confirm-warn:not(:empty),
   border-radius: 3px;
   background: color-mix(in srgb, var(--msg) 12%, var(--bg));
 }
-.flash-warn > .flash-body,
-.flash-err > .flash-body {
+.flash > .flash-body {
   padding-right: 32px;
 }
 .flash-err > .flash-body,
@@ -2865,10 +2836,12 @@ p.confirm-warn:not(:empty),
 .auth-err:not(:empty) {
   --msg: var(--error);
 }
+.flash-info > .flash-body,
 .flash-full.flash-info,
 .banner.info {
   --msg: var(--info-label);
 }
+.flash-ok > .flash-body,
 .flash-full.flash-ok {
   --msg: var(--on);
 }
@@ -2879,15 +2852,7 @@ p.confirm-warn:not(:empty),
 .auth-err:not(:empty) {
   position: relative;
 }
-.flash-info > .flash-body::before,
-.flash-ok > .flash-body::before {
-  position: absolute;
-  left: 0.4ch;
-  top: 0;
-  font-weight: bold;
-}
-.flash-warn > .flash-body::before,
-.flash-err > .flash-body::before,
+.flash > .flash-body::before,
 .flash-full.flash-info::before,
 .flash-full.flash-ok::before,
 .flash-full.flash-warn::before,
@@ -4795,20 +4760,16 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 
 /* "k9w was updated": a button that stays until the page is reloaded; it never reloads by itself */
-/* "k9w was updated" in the footer status line: one row, like the key buttons. */
 .update-note {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0 1ch;
+  flex: none;
+  max-width: 100%;
+  pointer-events: auto;
+  padding: 6px 12px;
   font: inherit;
-  line-height: calc(var(--row-h) - 2px);
   color: var(--pending);
-  background: none;
+  background: var(--bg);
   border: 1px solid var(--pending);
-  border-radius: 2px;
+  border-radius: 3px;
   cursor: pointer;
 }
 .update-note:hover,
@@ -5193,6 +5154,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .look-gray { --look: var(--look-gray); --look-fg: var(--look-gray-fg); }
 .cl-mark {
   border: 1px solid var(--text);
+  border-radius: 3px;
   padding: 0 0.5ch;
   font-weight: bold;
   white-space: pre;
@@ -5562,8 +5524,10 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .td.cl-markc[class*="look-"] {
   color: var(--look);
 }
-.tr.sel .td.cl-markc {
-  color: inherit;
+.tr.sel .td.cl-markc[class*="look-"] {
+  border-radius: 3px;
+  background-color: var(--look);
+  color: var(--look-fg);
 }
 .cl-note {
   display: flex;

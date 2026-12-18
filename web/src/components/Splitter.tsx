@@ -9,8 +9,8 @@ import { clampSplit, loadFrac, saveFrac, splitRange } from "../splitter";
 import { onPrefsApplied } from "../prefsBus";
 
 export interface SplitterProps {
-  /** The localStorage key of the saved width. */
-  storeKey: string;
+  /** Omit to keep the width only while this divider is mounted. */
+  storeKey?: string;
   /** Which neighbour the handle sizes. */
   edge: "start" | "end";
   /** The CSS variable set on the parent. */
@@ -63,8 +63,13 @@ export function Splitter(props: SplitterProps): JSX.Element {
     apply(px);
     aria();
   };
+  let localFrac: number | null = null;
+  const remember = (fraction: number | null) => {
+    if (props.storeKey) saveFrac(props.storeKey, fraction);
+    else localFrac = fraction;
+  };
   const reset = () => {
-    saveFrac(props.storeKey, null);
+    remember(null);
     apply(null);
     aria();
     refit();
@@ -72,7 +77,7 @@ export function Splitter(props: SplitterProps): JSX.Element {
 
   /** The saved fraction again, for the container as it is now. */
   const restore = () => {
-    const f = loadFrac(props.storeKey);
+    const f = props.storeKey ? loadFrac(props.storeKey) : localFrac;
     const g = geometry();
     if (f === null || g.total <= 0) return;
     apply(clampSplit(f * g.total, g.total, g.overhead, g.minS, g.minO));
@@ -99,10 +104,11 @@ export function Splitter(props: SplitterProps): JSX.Element {
     document.body.classList.remove("splitting");
     handle.classList.remove("dragging");
     const g = geometry();
-    if (g.total > 0) saveFrac(props.storeKey, g.cur / g.total);
+    if (g.total > 0) remember(g.cur / g.total);
     refit();
   };
   onMount(() => {
+    const container = parent();
     restore();
     aria();
     const ro = new ResizeObserver(() => {
@@ -125,6 +131,7 @@ export function Splitter(props: SplitterProps): JSX.Element {
     mo.observe(parent(), { childList: true });
     // The account's widths arrived after sign-in.
     const offPrefs = onPrefsApplied(() => {
+      if (!props.storeKey) return;
       if (loadFrac(props.storeKey) === null) apply(null);
       else restore();
       aria();
@@ -134,6 +141,7 @@ export function Splitter(props: SplitterProps): JSX.Element {
       mo.disconnect();
       offPrefs();
       ro.disconnect();
+      if (!props.storeKey) container.style.removeProperty(props.cssVar);
       document.body.classList.remove("splitting");
     });
   });

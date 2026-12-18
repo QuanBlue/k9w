@@ -12,6 +12,8 @@ export interface CtxItem {
   label: string;
   /** The key that does the same, shown on the right ("d", "ctrl-d"). */
   key?: string;
+  /** More keys that do the same, shown after `key` ("enter" then "l"). */
+  alsoKeys?: string[];
   /** Optional longer explanation shown in a popover next to the menu on hover or keyboard selection. */
   info?: string;
   run: () => void;
@@ -20,6 +22,14 @@ export interface CtxItem {
   divider?: boolean;
   /** Visually dimmed (e.g. single-row actions while rows are marked). */
   disabled?: boolean;
+}
+
+/** "<enter> <l>": the keys of an item, as the header hints write them. */
+export function keysText(it: Pick<CtxItem, "key" | "alsoKeys">): string {
+  return [it.key, ...(it.alsoKeys ?? [])]
+    .filter((k): k is string => !!k)
+    .map((k) => `<${k}>`)
+    .join(" ");
 }
 
 export interface CtxMenu {
@@ -195,7 +205,7 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
               >
                 <span class="ctx-label">{it.label}</span>
                 <Show when={it.key}>
-                  <span class="ctx-key">&lt;{it.key}&gt;</span>
+                  <span class="ctx-key">{keysText(it)}</span>
                 </Show>
               </div>
             )}
@@ -217,7 +227,7 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
             <div class="ctx-tip-head">
               <span>{item().label}</span>
               <Show when={item().key}>
-                <span class="ctx-tip-key">&lt;{item().key}&gt;</span>
+                <span class="ctx-tip-key">{keysText(item())}</span>
               </Show>
             </div>
             <div class="ctx-tip-body">{item().info}</div>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Row, TableFrame } from "../ws/protocol";
 import { parseFrame } from "../ws/protocol";
-import { TableData } from "./data";
+import { maxColCh, TableData } from "./data";
 
 const cols: TableFrame = {
   id: "1",
@@ -164,6 +164,13 @@ describe("TableData: diff", () => {
     const ch = d.apply({ id: "1", t: "diff", upd: [row("a", "a", "ImagePullBackOff")] });
     expect(ch.widths).toBe(true);
     expect(d.widths[1]).toBe("ImagePullBackOff".length);
+  });
+
+  it("lets an image column grow wider than the others, so the name and tag stay visible", () => {
+    expect(maxColCh({ name: "IMAGE", priority: 0 })).toBe(96);
+    expect(maxColCh({ name: "Images", priority: 0 })).toBe(96);
+    expect(maxColCh({ name: "MESSAGE", priority: 0 })).toBe(48);
+    expect(maxColCh(undefined)).toBe(48);
   });
 });
 

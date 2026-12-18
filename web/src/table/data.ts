@@ -33,6 +33,14 @@ export interface TableError {
 }
 
 const MAX_COL_CH = 48;
+/** Image references (registry/path/name:tag, or @sha256:...) end with what tells them apart; give them more room. */
+const MAX_IMAGE_COL_CH = 96;
+const IMAGE_COL = /^IMAGES?$/;
+
+/** The widest a column grows to (characters); longer cells end in an ellipsis and show in full on hover. */
+export function maxColCh(c: Col | undefined): number {
+  return c && IMAGE_COL.test(c.name.toUpperCase()) ? MAX_IMAGE_COL_CH : MAX_COL_CH;
+}
 const NS_COL: Col = { name: "NAMESPACE", priority: 0 };
 
 function key(r: Row): string {
@@ -107,7 +115,7 @@ export class TableData {
         this.at.clear();
         this.sk.clear();
         this.sortIdx = this.sort.col === "" ? this.defaultIdx() : this.colIndex(this.sort.col);
-        this.widths = this.cols.map((c) => Math.min(c.name.length, MAX_COL_CH));
+        this.widths = this.cols.map((c) => Math.min(c.name.length, maxColCh(c)));
         this.loading = true;
         this.error = null;
         ch.reset = ch.order = ch.widths = true;
@@ -278,7 +286,7 @@ export class TableData {
       const col = this.cols[i];
       let text = formatCell(col, r.cells[i]);
       if (col && AGE_COLS.has(col.name.toUpperCase())) text = liveAge(text, rowAt, now);
-      const n = Math.min(text.length, MAX_COL_CH);
+      const n = Math.min(text.length, maxColCh(col));
       if (n > this.widths[i]!) {
         this.widths[i] = n;
         ch.widths = true;

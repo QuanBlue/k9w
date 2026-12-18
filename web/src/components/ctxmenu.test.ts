@@ -52,6 +52,19 @@ describe("rowMenuItems", () => {
     expect(twice).toEqual([{ action: "describe", label: "Describe", key: "d", press: "d" }]);
   });
 
+  it("shows two actions with the same label as one row with both keys, running the first", () => {
+    const containers = rowMenuItems(bindingsFor(["global", "nav", "table", "pod"]), { select: "Logs" });
+    const logs = containers.filter((i) => i.label === "Logs");
+    expect(logs).toEqual([{ action: "select", label: "Logs", key: "enter", press: "Enter", alsoKeys: ["l"] }]);
+    expect(containers.map((i) => i.label)).not.toContain("Logs (all containers)");
+    // The same key twice is shown once.
+    const twice = rowMenuItems([
+      { keys: ["l"], action: "logs", help: "Logs", hint: true, ctx: "pod", group: "resource" },
+      { keys: ["l"], action: "wlogs", help: "Logs", hint: true, ctx: "wlogs", group: "resource" },
+    ] as never);
+    expect(twice).toEqual([{ action: "logs", label: "Logs", key: "l", press: "l" }]);
+  });
+
   it("carries binding info and view info overrides, and keeps only top-level cluster actions in the row menu", () => {
     const clusterBindings = bindingsFor(["global", "nav", "table", "clusters"]);
     const clusters = rowMenuItems(

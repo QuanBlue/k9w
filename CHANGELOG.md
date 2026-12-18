@@ -22,6 +22,10 @@ change flags, chart values or the API.
 ### Fixed
 
 - **Stale `AGE` and `LAST SEEN` on shared watches and metrics updates:** cached table snapshots (second tab, drill-down views sharing a watch, reconnects within the linger window, paced replay) and periodic CPU/memory/volume column updates no longer reset live row ages back to the text from when the hub first received the row. The server now sends each aged row's elapsed time (`ageMs`, plus frame backlog wait on held frames), and the client shifts live age ticking and sorting by it.
+### Changed
+
+- **Containers: wider IMAGE column:** image columns (IMAGE, IMAGES) now grow to 96 characters instead of 48, so a long registry path keeps the image name and tag in view; a longer reference still ends in an ellipsis and shows in full on hover.
+- **Containers: shorter row menu:** `Enter` and `l` (both open the container's logs) share one **Logs** row showing `<enter> <l>`, and the list no longer offers **Logs (all containers)** / `Shift-l`: the logs of all containers stay on the pod, in pod lists and in the logs container picker. Any row menu now shows two actions with the same label as one row with both keys.
 
 ## [0.15.0] - 2026-12-17
 

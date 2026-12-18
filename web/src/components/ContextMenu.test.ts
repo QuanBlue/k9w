@@ -24,7 +24,7 @@ vi.mock("../test/renderer", async (orig) => {
 });
 
 import { createComponent, findAll, render, textOf, type Node } from "../test/renderer";
-import { closeContextMenu, ContextMenuHost, installNativeGuard, menuAt, openContextMenu, openRowMenu, setRowMenuSource, type CtxItem } from "./ContextMenu";
+import { closeContextMenu, ContextMenuHost, installNativeGuard, keysText, menuAt, openContextMenu, openRowMenu, setRowMenuSource, type CtxItem } from "./ContextMenu";
 
 const docListeners = new Map<string, Set<(e: any) => void>>();
 let active: unknown = null;
@@ -104,8 +104,8 @@ describe("ContextMenu", () => {
     expect(dom.focused).toContain(box);
     const spans = (cls: string) => t.items().map((i) => findAll(i, "span").find((s) => s.props.class === cls)).map((s) => (s ? textOf(s) : undefined));
     expect(spans("ctx-label")).toEqual(["Describe", "Edit", "Delete"]);
-    // the key hint shows only for items with a key (the renderer keeps the &lt; entity as written)
-    expect(spans("ctx-key")).toEqual(["&lt;d&gt;", undefined, "&lt;ctrl-d&gt;"]);
+    // the key hint shows only for items with a key
+    expect(spans("ctx-key")).toEqual(["<d>", undefined, "<ctrl-d>"]);
     expect(t.items()[2]!.props.classList["ctx-danger"]).toBe(true);
     expect(t.items()[0]!.props.classList["ctx-danger"]).toBe(false);
     expect(sel(t.items()[0])).toBe(true);
@@ -356,5 +356,13 @@ describe("installNativeGuard", () => {
     expect(fire(target).preventDefault).toHaveBeenCalled();
     off();
     expect(docListeners.get("contextmenu")!.size).toBe(0);
+  });
+});
+
+describe("keysText", () => {
+  it("writes the keys of an item as the hints do, the shared ones after the first", () => {
+    expect(keysText({ key: "enter", alsoKeys: ["l"] })).toBe("<enter> <l>");
+    expect(keysText({ key: "d" })).toBe("<d>");
+    expect(keysText({})).toBe("");
   });
 });

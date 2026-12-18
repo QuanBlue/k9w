@@ -1111,8 +1111,11 @@ describe("ContainersList", () => {
     expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "c2" }, { child: true });
     act("prevLogs");
     expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "c2", previous: true }, { child: true });
+    // The logs of all containers are the pod's: a container row offers no such key.
+    expect(t.view().ctxs).not.toContain("alllogs");
+    t.navigate.mockClear();
     act("allLogs");
-    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "*" }, { child: true });
+    expect(t.navigate).not.toHaveBeenCalled();
     act("shell");
     expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "shell", container: "c2" }, { child: true });
     act("portForward");

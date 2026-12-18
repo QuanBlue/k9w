@@ -1167,8 +1167,6 @@ export function ContainersList(props: { route: Route }): JSX.Element {
         return forContainer("logs");
       case "prevLogs":
         return forContainer("logs", true);
-      case "allLogs":
-        return env.router.navigate({ ns: props.route.ns, resource: "pods", name: pod(), view: "logs", container: ALL_CONTAINERS }, { child: true });
       case "shell":
         return forContainer("shell");
       case "debug": {
@@ -1186,7 +1184,8 @@ export function ContainersList(props: { route: Route }): JSX.Element {
   }
 
   createEffect(() => {
-    const base: KeyCtx[] = env.me.features.portForward ? ["global", "nav", "table", "pod", "alllogs", "pf"] : ["global", "nav", "table", "pod", "alllogs"];
+    // No "alllogs" here: the logs of all containers belong to the pod (pod lists); a row of this list is one container.
+    const base: KeyCtx[] = env.me.features.portForward ? ["global", "nav", "table", "pod", "pf"] : ["global", "nav", "table", "pod"];
     env.setView({
       ctxs: withRetryCtx(base, !!problem()),
       labels: { select: "Logs" },

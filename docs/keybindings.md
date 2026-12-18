@@ -131,7 +131,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `0`-`9` | Namespace shortcuts (see below; top-level namespaced lists only) |
 | `l` | Logs (pods and containers); on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services the [logs of all pods](#logs-of-all-pods) |
 | `p` | Previous container logs (pods and containers) |
-| `Shift-l` | [Logs of all containers](#logs-of-all-containers) of a pod (pods and containers) |
+| `Shift-l` | [Logs of all containers](#logs-of-all-containers) of a pod (pod lists) |
 | `s` | Shell (pods and containers); needs the server flag, see below |
 | `Shift-d` | Debug containers (pods, containers and nodes); needs `--feature-exec` and debug enabled, see [Debug containers](#debug-containers) |
 | `Shift-b` | Bookmark this list (see [Bookmarks](#bookmarks-bm); not in containers) |
@@ -296,7 +296,7 @@ As in k9s, the header shows the range presets where the namespace shortcuts usua
 
 ### Logs of all containers
 
-`Shift-l` on a pod (in a pod list or its container list), or the last entry of the logs container picker, follows every container of the pod in one view, init containers included, each line behind a coloured container prefix. The title reads `Logs(ns/name:all containers)[tail] <3 containers>`. The keys, ranges, the 5,000-line buffer, `p` (prefix) and the limit of 20 streams are those of the [logs of all pods](#logs-of-all-pods). Each container is a log stream of its own: the same permission checks, limits and audit line as the logs of one container. There are no previous-instance logs of all containers; use `p` on the pod and pick a container.
+`Shift-l` on a pod in a pod list, or the last entry of the logs container picker, follows every container of the pod in one view, init containers included, each line behind a coloured container prefix. The title reads `Logs(ns/name:all containers)[tail] <3 containers>`. The keys, ranges, the 5,000-line buffer, `p` (prefix) and the limit of 20 streams are those of the [logs of all pods](#logs-of-all-pods). Each container is a log stream of its own: the same permission checks, limits and audit line as the logs of one container. There are no previous-instance logs of all containers; use `p` on the pod and pick a container.
 
 ## Container picker
 

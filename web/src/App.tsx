@@ -1174,6 +1174,7 @@ export function App(props: AppProps): JSX.Element {
     const toItem = (a: (typeof acts)[number], divider = false): CtxItem => ({
       label: a.label,
       key: a.key,
+      ...(a.alsoKeys?.length ? { alsoKeys: a.alsoKeys } : {}),
       ...(a.info ? { info: a.info } : {}),
       danger: DANGER_ACTIONS.has(a.action),
       ...(disabledSet.has(a.action) ? { disabled: true } : {}),

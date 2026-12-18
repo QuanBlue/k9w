@@ -11,6 +11,8 @@ export interface RowAction {
   /** The key as shown ("d", "ctrl-d", "enter"). */
   key: string;
   press: string;
+  /** Other keys that do the same thing (shown after `key`), e.g. "l" next to "enter" for Logs. */
+  alsoKeys?: string[];
   /** Optional longer explanation shown in the row menu's info popover. */
   info?: string;
 }
@@ -23,7 +25,8 @@ const NOT_ROW_ACTION = new Set(["filter", "help", "ai", "escape", "command", "di
  * The actions of a row menu, from the bindings of the view. The source is the one of the header
  * hints and the "?" help, so the menu never offers a key the view does not have; `hidden` holds
  * what the server or the user's role switches off (the hints leave it out too). Enter is listed
- * though it has no hint: it opens the row.
+ * though it has no hint: it opens the row. Two actions with the same label (Enter and "l" both
+ * open the logs of a container) share one row that shows both keys and runs the first.
  */
 export function rowMenuItems(
   bs: readonly Binding[],
@@ -38,8 +41,15 @@ export function rowMenuItems(
     if (!b.hint && b.action !== "select") continue;
     if (seen.has(b.action)) continue;
     seen.add(b.action);
+    const label = labels[b.action] ?? b.help;
+    const key = displayKey(b.keys[0]!);
+    const same = out.find((o) => o.label === label);
+    if (same) {
+      if (same.key !== key && !same.alsoKeys?.includes(key)) same.alsoKeys = [...(same.alsoKeys ?? []), key];
+      continue;
+    }
     const info = infos[b.action] ?? b.info;
-    out.push({ action: b.action, label: labels[b.action] ?? b.help, key: displayKey(b.keys[0]!), press: b.keys[0]!, ...(info ? { info } : {}) });
+    out.push({ action: b.action, label, key, press: b.keys[0]!, ...(info ? { info } : {}) });
   }
   return out;
 }

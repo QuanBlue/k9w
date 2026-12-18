@@ -17,7 +17,7 @@ const VIEWS: Record<string, KeyCtx[]> = {
   list: ["global", "nav", "table", "res", "nsKeys"],
   pods: ["global", "nav", "table", "res", "nsKeys", "pod", "alllogs", "usage"],
   drillPods: ["global", "nav", "table", "res", "pod"],
-  containers: ["global", "nav", "table", "pod", "alllogs"],
+  containers: ["global", "nav", "table", "pod"],
   nodes: ["global", "nav", "table", "res", "usage", "node", "edit", "assist"],
   text: ["global", "nav", "text"],
   logs: ["global", "nav", "logs"],

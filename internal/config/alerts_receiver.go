@@ -21,11 +21,23 @@ func alertsListenFlag(fs *flag.FlagSet, getenv func(string) string) *string {
 	return &v
 }
 
+// alertsIngestOnMainFlag defines --alerts-ingest-on-main: serve the two ingest
+// routes of the receiver on the main listener too (Helm ingress.alertsReceiver),
+// so that the ingress that carries the API v2 carries them as well.
+func alertsIngestOnMainFlag(fs *flag.FlagSet, def bool) *bool {
+	v := def
+	fs.BoolVar(&v, "alerts-ingest-on-main", v, "also serve the alert-ingest routes (api/v2/alerts and webhook, token only) on the main listener; needs --alerts-listen (env K9W_ALERTS_INGEST_ON_MAIN)")
+	return &v
+}
+
 // validateAlertsListen checks --alerts-listen: host:port with a port from 1 to 65535.
 // It must not be the main listen address.
 func (c *Config) validateAlertsListen() error {
 	c.AlertsListen = strings.TrimSpace(c.AlertsListen)
 	if c.AlertsListen == "" {
+		if c.AlertsIngestOnMain {
+			return errors.New("--alerts-ingest-on-main needs --alerts-listen: the receiver is off")
+		}
 		return nil
 	}
 	if c.Mode == ModeDev {

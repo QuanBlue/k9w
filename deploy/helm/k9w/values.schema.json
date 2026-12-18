@@ -718,20 +718,11 @@
           "properties": {"secretName": {"type": "string"}}
         },
         "alertsReceiver": {
-          "description": "A second Ingress that sends /alertmanager to the alerts receiver port (needs alerts.receiver.enabled).",
+          "description": "Serve the alert-ingest routes on the main port too, so this Ingress carries them (needs alerts.receiver.enabled).",
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": {"type": "boolean"},
-            "host": {"type": "string", "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)?$", "maxLength": 253},
-            "path": {"type": "string", "pattern": "^/[A-Za-z0-9._~/-]*$", "maxLength": 128},
-            "className": {"type": "string"},
-            "annotations": {"type": "object"},
-            "tls": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {"secretName": {"type": "string"}}
-            }
+            "enabled": {"type": "boolean"}
           }
         }
       }

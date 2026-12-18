@@ -26,6 +26,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/alerts"
+	"github.com/QuanBlue/k9w/internal/alerts/am"
 	"github.com/QuanBlue/k9w/internal/alerts/amingest"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
@@ -93,10 +94,13 @@ type Deps struct {
 	// AlertmanagerBackend replaces the store of the alerts receiver (Secret
 	// k9w-alertmanager, alertmanager.json).
 	AlertmanagerBackend store.Backend
-	StatsBackend        store.Backend
-	AIUsageBackend      store.Backend
-	ForwardsBackend     store.Backend
-	ChallengesBackend   store.Backend
+	// AlertsQuerier replaces what API v2 (/alertmanager/<cluster>/api/v2/) reads:
+	// by default the alerts service, when it implements am.Querier.
+	AlertsQuerier     am.Querier
+	StatsBackend      store.Backend
+	AIUsageBackend    store.Backend
+	ForwardsBackend   store.Backend
+	ChallengesBackend store.Backend
 	// PrefsBackend replaces the store of the accounts' UI preferences (Secret
 	// k9w-prefs, prefs.json). With UsersBackend set and PrefsBackend nil, an
 	// in-memory one.
@@ -856,6 +860,20 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			svc: a.ingest, reg: reg, auth: svc, audit: opts.Audit, now: now, log: log,
 			enabled: cfg.AlertsListen != "",
 		}).mount(adm)
+		amq := func() am.Querier {
+			if d.AlertsQuerier != nil {
+				return d.AlertsQuerier
+			}
+			// The alerts service answers API v2 once it implements the Querier.
+			q, _ := any(a.alerts).(am.Querier)
+			return q
+		}
+		opts.Alertmanager = (&amAPI{
+			svc: a.ingest, reg: reg, prot: protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome),
+			identify: ad.Identify, csrf: ad.CheckCSRF, querier: amq, audit: opts.Audit,
+			ip: svc.ClientIP, now: now, log: log, origin: cfg.Origin(), ingest: cfg.AlertsIngestOnMain,
+			limit: newNetLimiter(amAPIPerMinute, time.Minute),
+		}).Handler()
 		tgAPI = &telegramAPI{
 			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,
 			redeemLimit:       newNetLimiter(telegramRedeemPerMinute, time.Minute),

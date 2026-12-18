@@ -16,8 +16,8 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// Token kinds. Only ingest is used by the receiver; read and silence are for
-// the API v2 of a later phase.
+// Token kinds. Ingest is used by the receiver; read and silence are for
+// API v2 (internal/app/amapi.go).
 const (
 	KindIngest  = "ingest"
 	KindRead    = "read"

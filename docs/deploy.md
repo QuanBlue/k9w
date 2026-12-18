@@ -189,8 +189,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `alerts.mattermostCompatible.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
 | `alerts.receiver.enabled` / `port` / `from` | `false` / `9094` / `[]` | Receive alerts from Prometheus and vmalert as Alertmanager does ([below](#alerts-from-prometheus-and-vmalert)): k9w listens on its own port (`--alerts-listen`, `port` is 1024 to 65535 and not 8080), and the chart adds the container and Service port and a NetworkPolicy rule from `from` (empty: the namespaces labelled `k9w.io/alerts-sender=true`). The ingest tokens are made per cluster with the admin API (the console gets a page for it in a later phase) |
-| `ingress.alertsReceiver.enabled` / `host` / `path` / `className` / `annotations` | `false` / `""` / `/alertmanager` / `""` / `{}` | A second Ingress `<fullname>-alerts-receiver` that sends `path` (a Prefix path) to the receiver port, for a Prometheus outside the cluster. Needs `alerts.receiver.enabled`, a host (`host`, else `ingress.host`) and TLS. Empty `className` takes `ingress.className`. Everything below the path reaches the receiver port, which answers only its two routes, so the API v2 of a later phase is not reachable through it. `networkPolicy.ingressFrom` is added to the sources of the receiver port while it is on |
-| `ingress.alertsReceiver.tls.secretName` | `""` | The TLS Secret of that Ingress; empty takes `ingress.tls.secretName` |
+| `ingress.alertsReceiver.enabled` | `false` | Serves the two alert-ingest routes (`POST /alertmanager/<cluster>/api/v2/alerts` and `.../webhook`) on the web port too (`--alerts-ingest-on-main`, env `K9W_ALERTS_INGEST_ON_MAIN`), so that the normal Ingress (or Gateway route) carries them together with the [API v2](#alertmanager-api-v2-amtool-grafana-karma), for a Prometheus outside the cluster. Needs `alerts.receiver.enabled`. The tokens, limits and answers are those of the receiver port; the paths follow `ingress.path`. There is no second Ingress |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
 | `pulses.history` | `true` | Pulses history: k9w's own account may `list` pods, events, persistentvolumes, deployments, replicasets, statefulsets, daemonsets and jobs cluster-wide, to keep 24 h of Pulses counts; a person sees only what they may list. `false`: the view samples only while it is open |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
@@ -858,7 +857,7 @@ label.
    Put the secret in a Secret of the sender's namespace.
 2. **Let the sender reach the port.** The NetworkPolicy allows the port from the namespaces labelled
    `k9w.io/alerts-sender=true` (`kubectl label ns monitoring k9w.io/alerts-sender=true`), or from `alerts.receiver.from`.
-   From outside the cluster set `ingress.alertsReceiver` (TLS is required) and point the sender at its host.
+   From outside the cluster set `ingress.alertsReceiver.enabled=true`: the same two routes are then also served on the web port, so the normal Ingress (with its TLS) carries them; point the sender at its host and `ingress.path`.
 3. **Point the sender at k9w.** In the cluster, the address is `http://<fullname>.<namespace>.svc:9094` (the Service has the
    port `alerts`).
 
@@ -916,10 +915,68 @@ per cluster. An alert without `endsAt` lasts 5 minutes (`resolve_timeout`); one 
 Prometheus re-sends firing alerts every minute, which keeps them alive; stop sending and they resolve on their own.
 
 Any replica accepts requests. The external alerts and the hashed tokens are kept in the Secret `k9w-alertmanager`, written
-every 5 seconds and only when something changed, so a restart or another replica loses nothing. The receiver paths have no
-base path (`--alerts-listen` is its own listener): a sub path for k9w (`ingress.path`) does not apply to it. The Secret is
+every 5 seconds and only when something changed, so a restart or another replica loses nothing. The receiver paths on the `--alerts-listen`
+listener have no base path: a sub path for k9w (`ingress.path`) does not apply to it, but does to the same routes on the web port
+(`ingress.alertsReceiver`). The Secret is
 shared by all clusters (1 MiB, compressed values, at most 512 KiB per cluster before the write is refused with a message in
 the receiver status), so keep the number of external alerts reasonable.
+
+### Alertmanager API v2: amtool, Grafana, Karma
+
+k9w also answers the API v2 of Alertmanager for each cluster on the web port, under its base path:
+`https://<k9w>/alertmanager/<cluster>/api/v2/` (`<cluster>` is `default` or a cluster id). Make a token of kind `read`
+(read alerts and silences) or `silence` (also create and expire silences; it acts as a cluster admin) the same way as an
+ingest token (`POST /api/admin/clusters/<id>/alerts/tokens`, see the [API](api.md#alertmanager-api-v2)). A signed-in user
+may call the routes too, within what they may see and silence. A `read` token also reads the status (the configuration).
+
+`amtool` (the URL has no `/api/v2`; the token is in a file for `--http.config.file`):
+
+```yaml
+# amtool-http.yml
+authorization:
+  type: Bearer
+  credentials_file: /home/me/.config/k9w-alerts-token
+```
+
+```sh
+amtool --alertmanager.url=https://k9w.example.com/alertmanager/default --http.config.file=amtool-http.yml alert query
+amtool --alertmanager.url=https://k9w.example.com/alertmanager/default --http.config.file=amtool-http.yml \
+  silence add alertname=KubePodCrashLooping namespace=team-a -c "maintenance" -d 2h
+```
+
+With a sub path (`ingress.path=/k9w`) the URL is `https://k9w.example.com/k9w/alertmanager/default`. Write `silence add` with
+`namespace="<name>"` and no regular expression for it, or a cluster admin or `silence` token is needed.
+
+Grafana, **Connections > Data sources > Alertmanager**: Implementation `Alertmanager` (or `Prometheus` for the Prometheus
+flavour), URL `https://k9w.example.com/alertmanager/default`, and under *Authentication* a custom HTTP header
+`Authorization` with the value `Bearer <token>` (or *Basic auth* with any user and the token as password). Turn
+*Receive Grafana Alerts* off: k9w does not take alerts from Grafana here. Provisioning:
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: k9w alerts
+    type: alertmanager
+    url: https://k9w.example.com/alertmanager/default
+    access: proxy
+    jsonData: {implementation: prometheus, handleGrafanaManagedAlerts: false}
+    secureJsonData: {httpHeaderValue1: "Bearer <token>"}
+    # httpHeaderName1: Authorization goes in jsonData
+```
+
+Karma (`karma.yaml`):
+
+```yaml
+alertmanager:
+  servers:
+    - name: k9w-default
+      uri: https://k9w.example.com/alertmanager/default
+      proxy: true
+      headers:
+        Authorization: Bearer <token>
+```
+
+A request limit of 300 a minute per token applies; Karma and Grafana poll far less often.
 
 ## Mattermost-compatible alerts
 

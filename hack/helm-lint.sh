@@ -512,23 +512,20 @@ grep -B1 -A2 -E '^ +- name: alerts$' "$f" | grep -q 'containerPort: 9094' || { e
 grep -A3 -E '^    - name: alerts$' "$f" | grep -q 'port: 9094' || { echo "FAIL  alerts-receiver: Service port"; fail=1; }
 awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'port: alerts' || { echo "FAIL  alerts-receiver: NetworkPolicy port"; fail=1; }
 awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'k9w.io/alerts-sender: "true"' || { echo "FAIL  alerts-receiver: default sender selector"; fail=1; }
-! grep -q 'name: k9w-alerts-receiver' "$f" || { echo "FAIL  alerts-receiver: an Ingress without ingress.alertsReceiver"; fail=1; }
+! grep -q 'K9W_ALERTS_INGEST_ON_MAIN' "$f" || { echo "FAIL  alerts-receiver: ingest on the main port without ingress.alertsReceiver"; fail=1; }
 good alerts-receiver-from "${url[@]}" --set alerts.receiver.enabled=true --set alerts.receiver.port=9100 \
   --set 'alerts.receiver.from[0].namespaceSelector.matchLabels.team=obs'
 f="$out/alerts-receiver-from.yaml"
 grep -A1 'name: K9W_ALERTS_LISTEN$' "$f" | grep -q 'value: ":9100"' || { echo "FAIL  alerts-receiver-from: port"; fail=1; }
 awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'team: obs' || { echo "FAIL  alerts-receiver-from: from"; fail=1; }
 ! awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'alerts-sender: "true"' || { echo "FAIL  alerts-receiver-from: default selector kept"; fail=1; }
-good alerts-receiver-ingress "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true \
-  --set ingress.alertsReceiver.host=alerts.example.com --set ingress.alertsReceiver.tls.secretName=alerts-tls
+good alerts-receiver-ingress "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true
 f="$out/alerts-receiver-ingress.yaml"
-grep -q 'name: k9w-alerts-receiver$' "$f" && grep -q 'path: /alertmanager$' "$f" && grep -A2 'name: k9w-alerts-receiver$' "$f" >/dev/null || { echo "FAIL  alerts-receiver-ingress: Ingress"; fail=1; }
-awk '/name: k9w-alerts-receiver$/,/^---$/' "$f" | grep -q 'name: alerts$' || { echo "FAIL  alerts-receiver-ingress: backend port"; fail=1; }
-bad alerts-receiver-ingress-off "needs alerts.receiver.enabled" "${url[@]}" --set ingress.alertsReceiver.enabled=true \
-  --set ingress.alertsReceiver.host=alerts.example.com --set ingress.alertsReceiver.tls.secretName=alerts-tls
-bad alerts-receiver-ingress-host "ingress.alertsReceiver.host" "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true \
-  --set ingress.alertsReceiver.tls.secretName=alerts-tls
-bad alerts-receiver-ingress-tls "TLS is required" "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true \
+grep -A1 'name: K9W_ALERTS_INGEST_ON_MAIN$' "$f" | grep -q 'value: "true"' || { echo "FAIL  alerts-receiver-ingress: K9W_ALERTS_INGEST_ON_MAIN"; fail=1; }
+grep -A1 'name: K9W_ALERTS_LISTEN$' "$f" | grep -q 'value: ":9094"' || { echo "FAIL  alerts-receiver-ingress: K9W_ALERTS_LISTEN"; fail=1; }
+! grep -q 'name: k9w-alerts-receiver' "$f" || { echo "FAIL  alerts-receiver-ingress: a second Ingress is rendered"; fail=1; }
+bad alerts-receiver-ingress-off "needs alerts.receiver.enabled" "${url[@]}" --set ingress.alertsReceiver.enabled=true
+bad alerts-receiver-ingress-host "additional properties" "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true \
   --set ingress.alertsReceiver.host=alerts.example.com
 bad alerts-receiver-port-8080 "port" "${url[@]}" --set alerts.receiver.enabled=true --set alerts.receiver.port=8080
 

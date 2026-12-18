@@ -234,6 +234,9 @@ type wireRow struct {
 	Cells []json.RawMessage `json:"cells"`
 	// Ctl is the UID of the row's controlling owner (Jobs only).
 	Ctl string `json:"ctl,omitempty"`
+	// AgeMs is how many milliseconds ago the server received this row's cells
+	// from the API server (omitted when < 1 s).
+	AgeMs int64 `json:"ageMs,omitempty"`
 }
 
 // entry is one encoded row as kept in a watch's table.
@@ -243,6 +246,7 @@ type entry struct {
 	// row hidden where that namespace is (authz-7 of assessment 1).
 	claimNS, claimName string
 	row                []byte
+	at                 int64  // Unix ms when the row's cells came from the API server
 	u                  *usage // extended tables only
 }
 
@@ -268,18 +272,81 @@ func encodeRow(r *kube.Row) (entry, error) {
 	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, claimNS: r.ClaimNamespace, claimName: r.ClaimName, row: b}, nil
 }
 
-func rowsBody(rows []entry, more bool) []byte { return rowsBodyOf(rows, entryRow, more) }
+// minAgeMs is the smallest server-side elapsed age sent on the wire. Fresh
+// list pages and watch events (flushed within the 200 ms tick) stay below it
+// and add zero bytes to the frame.
+const minAgeMs = 1000
+
+// maxAgeFieldBytes bounds `,"ageMs":<int64>` for buffer sizing and chunking.
+const maxAgeFieldBytes = 28
+
+func elapsedMs(at, now int64) int64 {
+	if at <= 0 || now <= at {
+		return 0
+	}
+	return now - at
+}
+
+func rowWireSize(rowLen int, at, now int64) int {
+	if elapsedMs(at, now) >= minAgeMs {
+		return rowLen + maxAgeFieldBytes
+	}
+	return rowLen
+}
+
+// writeRowWithAge writes an encoded JSON object row into b, inserting
+// "ageMs":<elapsed> before its closing '}' when elapsed >= minAgeMs.
+func writeRowWithAge(b *bytes.Buffer, row []byte, at, now int64) {
+	elapsed := elapsedMs(at, now)
+	if elapsed < minAgeMs || len(row) <= 2 || row[len(row)-1] != '}' {
+		b.Write(row)
+		return
+	}
+	b.Write(row[:len(row)-1])
+	b.WriteString(`,"ageMs":`)
+	var num [24]byte
+	b.Write(strconv.AppendInt(num[:0], elapsed, 10))
+	b.WriteByte('}')
+}
+
+// appendAgeMs returns a copy of a JSON object frame body with "ageMs":<ms>
+// appended before its closing '}'. The input slice is not modified.
+func appendAgeMs(body []byte, ms int64) []byte {
+	if ms < minAgeMs || len(body) <= 2 || body[len(body)-1] != '}' {
+		return body
+	}
+	var num [24]byte
+	digits := strconv.AppendInt(num[:0], ms, 10)
+	out := make([]byte, 0, len(body)+len(`,"ageMs":`)+len(digits))
+	out = append(out, body[:len(body)-1]...)
+	out = append(out, `,"ageMs":`...)
+	out = append(out, digits...)
+	out = append(out, '}')
+	return out
+}
+
+// isRowFrame reports whether body is a rows or diff frame whose rows carry ages.
+func isRowFrame(body []byte) bool {
+	return bytes.HasPrefix(body, []byte(`{"t":"rows"`)) || bytes.HasPrefix(body, []byte(`{"t":"diff"`))
+}
+
+func rowsBody(rows []entry, more bool) []byte { return rowsBodyAt(rows, more, 0) }
+
+func rowsBodyAt(rows []entry, more bool, now int64) []byte {
+	return rowsBodyOf(rows, entryRow, entryAt, more, now)
+}
 
 func entryRow(e entry) []byte { return e.row }
 
-func rawRow(b []byte) []byte { return b }
+func entryAt(e entry) int64 { return e.at }
 
-// rowsBodyOf is a rows frame of the encoded rows row(r) of rows.
-func rowsBodyOf[T any](rows []T, row func(T) []byte, more bool) []byte {
+// rowsBodyOf is a rows frame of the encoded rows row(r) of rows, tagging each
+// row whose receive time at(r) is at least minAgeMs behind now.
+func rowsBodyOf[T any](rows []T, row func(T) []byte, at func(T) int64, more bool, now int64) []byte {
 	var b bytes.Buffer
 	n := 32
 	for _, r := range rows {
-		n += len(row(r)) + 1
+		n += rowWireSize(len(row(r)), at(r), now) + 1
 	}
 	b.Grow(n)
 	b.WriteString(`{"t":"rows","rows":[`)
@@ -287,7 +354,7 @@ func rowsBodyOf[T any](rows []T, row func(T) []byte, more bool) []byte {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		b.Write(row(r))
+		writeRowWithAge(&b, row(r), at(r), now)
 	}
 	b.WriteByte(']')
 	if more {
@@ -302,29 +369,42 @@ func rowsBodyOf[T any](rows []T, row func(T) []byte, more bool) []byte {
 // a page whose cells are large must not become one frame larger than the
 // send queue of a connection, which would end it as too slow. No rows is one
 // empty frame.
-func rowsBodies(rows []entry, more bool) [][]byte {
-	chunks := rowChunks(rows, entryRow)
+func rowsBodies(rows []entry, more bool) [][]byte { return rowsBodiesAt(rows, more, 0) }
+
+func rowsBodiesAt(rows []entry, more bool, now int64) [][]byte {
+	chunks := rowChunks(rows, func(e entry) int { return rowWireSize(len(e.row), e.at, now) })
 	out := make([][]byte, len(chunks))
 	for i, c := range chunks {
-		out[i] = rowsBody(c, more || i < len(chunks)-1)
+		out[i] = rowsBodyAt(c, more || i < len(chunks)-1, now)
 	}
 	return out
 }
 
 // rowChunks cuts rows, without copying them, into the rows of the frames of
 // rowsBodies.
-func rowChunks[T any](rows []T, row func(T) []byte) [][]T {
+func rowChunks[T any](rows []T, sizeOf func(T) int) [][]T {
 	var out [][]T
 	start, size := 0, 0
 	for i, r := range rows {
-		if n := i - start; n == kube.PageSize || (n > 0 && size+len(row(r)) > maxDiffBytes) {
+		rs := sizeOf(r)
+		if n := i - start; n == kube.PageSize || (n > 0 && size+rs > maxDiffBytes) {
 			out = append(out, rows[start:i])
 			start, size = i, 0
 		}
-		size += len(row(r)) + 1
+		size += rs + 1
 	}
 	return append(out, rows[start:])
 }
+
+// snapRow is one encoded row and its receive time as held by a snapshot.
+type snapRow struct {
+	row []byte
+	at  int64
+}
+
+func snapRowBytes(r snapRow) []byte { return r.row }
+
+func snapRowAt(r snapRow) int64 { return r.at }
 
 // snapshot is the table as one subscriber is sent it, encoded one frame at a
 // time as it is sent. Encoded in advance, a table of 20,000 pods is about
@@ -333,13 +413,19 @@ func rowChunks[T any](rows []T, row func(T) []byte) [][]T {
 // at once made most of the memory peak of the 50-viewer benchmark. The rows
 // are the table's encoded rows, which are replaced, never changed in place.
 type snapshot struct {
-	chunks [][][]byte // the rows of each rows frame
-	more   bool       // the table is still being listed
-	tail   []byte     // sent after the rows (a stale frame), or nil
+	chunks [][]snapRow // the rows of each rows frame
+	more   bool        // the table is still being listed
+	tail   []byte      // sent after the rows (a stale frame), or nil
+	now    func() int64
 }
 
-func newSnapshot(rows [][]byte, more bool, tail []byte) *snapshot {
-	return &snapshot{chunks: rowChunks(rows, rawRow), more: more, tail: tail}
+func newSnapshot(rows []snapRow, more bool, tail []byte, now func() int64) *snapshot {
+	var chunkNow int64
+	if now != nil {
+		chunkNow = now()
+	}
+	chunks := rowChunks(rows, func(r snapRow) int { return rowWireSize(len(r.row), r.at, chunkNow) })
+	return &snapshot{chunks: chunks, more: more, tail: tail, now: now}
 }
 
 // frames is the number of frames, the tail included.
@@ -354,7 +440,11 @@ func (sn *snapshot) frames() int {
 // with "more" (the last has more), then the tail.
 func (sn *snapshot) frame(i int) []byte {
 	if i < len(sn.chunks) {
-		return rowsBodyOf(sn.chunks[i], rawRow, sn.more || i < len(sn.chunks)-1)
+		var now int64
+		if sn.now != nil {
+			now = sn.now()
+		}
+		return rowsBodyOf(sn.chunks[i], snapRowBytes, snapRowAt, sn.more || i < len(sn.chunks)-1, now)
 	}
 	return sn.tail
 }
@@ -362,7 +452,9 @@ func (sn *snapshot) frame(i int) []byte {
 // diffBodies encodes a change as diff frames of at most kube.PageSize rows and
 // about maxDiffBytes each: one frame for an ordinary change, none for an empty
 // one. A UID is in one frame only, so the client may apply them one by one.
-func diffBodies(add, upd []entry, del []string) [][]byte {
+func diffBodies(add, upd []entry, del []string) [][]byte { return diffBodiesAt(add, upd, del, 0) }
+
+func diffBodiesAt(add, upd []entry, del []string, now int64) [][]byte {
 	var (
 		out        [][]byte
 		a, u       []entry
@@ -370,7 +462,7 @@ func diffBodies(add, upd []entry, del []string) [][]byte {
 		rows, size int
 	)
 	flush := func() {
-		out = append(out, diffBody(a, u, d))
+		out = append(out, diffBodyAt(a, u, d, now))
 		a, u, d, rows, size = nil, nil, nil, 0, 0
 	}
 	room := func(n int) {
@@ -380,11 +472,11 @@ func diffBodies(add, upd []entry, del []string) [][]byte {
 		rows, size = rows+1, size+n
 	}
 	for _, e := range add {
-		room(len(e.row))
+		room(rowWireSize(len(e.row), e.at, now))
 		a = append(a, e)
 	}
 	for _, e := range upd {
-		room(len(e.row))
+		room(rowWireSize(len(e.row), e.at, now))
 		u = append(u, e)
 	}
 	for _, uid := range del {
@@ -397,7 +489,9 @@ func diffBodies(add, upd []entry, del []string) [][]byte {
 	return out
 }
 
-func diffBody(add, upd []entry, del []string) []byte {
+func diffBody(add, upd []entry, del []string) []byte { return diffBodyAt(add, upd, del, 0) }
+
+func diffBodyAt(add, upd []entry, del []string, now int64) []byte {
 	var b bytes.Buffer
 	b.WriteString(`{"t":"diff"`)
 	list := func(name string, es []entry) {
@@ -409,7 +503,7 @@ func diffBody(add, upd []entry, del []string) []byte {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			b.Write(e.row)
+			writeRowWithAge(&b, e.row, e.at, now)
 		}
 		b.WriteByte(']')
 	}

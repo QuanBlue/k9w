@@ -379,6 +379,8 @@ func mib(v int64) int64 {
 }
 
 // withUsage returns e with new measured values and its usage cells re-rendered.
+// e.at stays unchanged because the Table API age cells in e.row are untouched,
+// so diff frames from metrics polls report how old those cells still are.
 func (l *layout) withUsage(e entry, cpu, mem, pods int64) entry {
 	nu := *e.u
 	nu.cpu, nu.mem, nu.pods = cpu, mem, pods

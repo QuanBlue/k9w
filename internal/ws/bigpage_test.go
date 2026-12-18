@@ -130,11 +130,11 @@ func TestSnapshotFramesMatchRowsBodies(t *testing.T) {
 	for _, rows := range [][]entry{nil, entries(3, 10), entries(2*kube.PageSize+7, 10), entries(5, maxDiffBytes/3)} {
 		for _, more := range []bool{false, true} {
 			for _, tail := range [][]byte{nil, stale} {
-				raw := make([][]byte, len(rows))
+				raw := make([]snapRow, len(rows))
 				for i := range rows {
-					raw[i] = rows[i].row
+					raw[i] = snapRow{row: rows[i].row, at: rows[i].at}
 				}
-				sn := newSnapshot(raw, more, tail)
+				sn := newSnapshot(raw, more, tail, nil)
 				want := rowsBodies(rows, more)
 				if tail != nil {
 					want = append(want, tail)
@@ -149,6 +149,21 @@ func TestSnapshotFramesMatchRowsBodies(t *testing.T) {
 				}
 			}
 		}
+	}
+	// Aged rows match rowsBodiesAt identically too.
+	aged := entries(3, 10)
+	for i := range aged {
+		aged[i].at = int64(10_000 + i*1000)
+	}
+	now := int64(800_000)
+	raw := make([]snapRow, len(aged))
+	for i := range aged {
+		raw[i] = snapRow{row: aged[i].row, at: aged[i].at}
+	}
+	sn := newSnapshot(raw, false, nil, func() int64 { return now })
+	want := rowsBodiesAt(aged, false, now)
+	if sn.frames() != len(want) || string(sn.frame(0)) != string(want[0]) {
+		t.Fatalf("aged snapshot differs from rowsBodiesAt")
 	}
 }
 

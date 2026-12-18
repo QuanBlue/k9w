@@ -146,6 +146,7 @@ type frame struct {
 	Add     []wireRow         `json:"add"`
 	Upd     []wireRow         `json:"upd"`
 	Del     []string          `json:"del"`
+	AgeMs   int64             `json:"ageMs"`
 	Code    int               `json:"code"`
 	Reason  string            `json:"reason"`
 	Message string            `json:"message"`

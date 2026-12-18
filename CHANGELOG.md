@@ -15,6 +15,10 @@ change flags, chart values or the API.
 
 - **Alerts run on the Alertmanager engine:** grouping, mutes and what each channel was told now use the upstream Alertmanager packages (routing, silences, notification log), with no change to what is sent or when. Mutes are stored as silences and move over by themselves on upgrade; nothing already sent is sent again. A rule can set an optional `severity` (`critical`, `warning` or `info`). A replica of an older release refuses the newer alerts store, so upgrade every replica together.
 
+### Fixed
+
+- **Stale `AGE` and `LAST SEEN` on shared watches and metrics updates:** cached table snapshots (second tab, drill-down views sharing a watch, reconnects within the linger window, paced replay) and periodic CPU/memory/volume column updates no longer reset live row ages back to the text from when the hub first received the row. The server now sends each aged row's elapsed time (`ageMs`, plus frame backlog wait on held frames), and the client shifts live age ticking and sorting by it.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

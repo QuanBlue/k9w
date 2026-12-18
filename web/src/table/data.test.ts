@@ -167,6 +167,76 @@ describe("TableData: diff", () => {
   });
 });
 
+describe("TableData: server ageMs offset", () => {
+  const ageCols: TableFrame = {
+    id: "1",
+    t: "cols",
+    cols: [
+      { name: "NAME", priority: 0 },
+      { name: "AGE", priority: 0 },
+    ],
+  };
+
+  it("shifts row receivedAt by frame and row ageMs, ignores invalid values, and grows AGE width", () => {
+    const d = new TableData();
+    d.apply(ageCols);
+    const before = Date.now();
+    d.apply({
+      id: "1",
+      t: "rows",
+      ageMs: 5_000,
+      rows: [
+        { uid: "a", ns: "d", name: "a", cells: ["a", "5s"], ageMs: 300_000 },
+        { uid: "b", ns: "d", name: "b", cells: ["b", "10s"], ageMs: -100 },
+        { uid: "c", ns: "d", name: "c", cells: ["c", "20s"], ageMs: Number.NaN },
+      ],
+    });
+    const after = Date.now();
+    expect(d.at.get("a")!).toBeGreaterThanOrEqual(before - 305_000);
+    expect(d.at.get("a")!).toBeLessThanOrEqual(after - 305_000);
+    // Negative / NaN row ageMs is clamped to 0; frame ageMs still applies.
+    expect(d.at.get("b")!).toBeGreaterThanOrEqual(before - 5_000);
+    expect(d.at.get("b")!).toBeLessThanOrEqual(after - 5_000);
+    expect(d.at.get("c")!).toBeGreaterThanOrEqual(before - 5_000);
+    // "5s" + 305 s -> "5m10s" (5 chars) grows the AGE column past header width 3.
+    expect(d.widths[1]).toBe("5m10s".length);
+
+    // diff upd with row + frame ageMs preserves the offset (metrics poll / held frame).
+    const beforeDiff = Date.now();
+    d.apply({
+      id: "1",
+      t: "diff",
+      ageMs: 7_000,
+      upd: [{ uid: "a", ns: "d", name: "a", cells: ["a", "5s"], ageMs: 780_000 }],
+    });
+    const afterDiff = Date.now();
+    expect(d.at.get("a")!).toBeGreaterThanOrEqual(beforeDiff - 787_000);
+    expect(d.at.get("a")!).toBeLessThanOrEqual(afterDiff - 787_000);
+  });
+
+  it("sorts AGE by true creation time when rows carry different ageMs", () => {
+    const d = new TableData();
+    d.apply(ageCols);
+    d.apply({
+      id: "1",
+      t: "rows",
+      rows: [
+        // 30s + 13m = 13m30s old (oldest)
+        { uid: "old", ns: "d", name: "old", cells: ["old", "30s"], ageMs: 13 * 60_000 },
+        // 5m + 0 = 5m old (middle)
+        { uid: "mid", ns: "d", name: "mid", cells: ["mid", "5m"] },
+        // 45s + 0 = 45s old (newest)
+        { uid: "new", ns: "d", name: "new", cells: ["new", "45s"] },
+        { uid: "unk", ns: "d", name: "unk", cells: ["unk", "<unknown>"], ageMs: 60_000 },
+      ],
+    });
+    d.setSort({ col: "AGE", desc: false });
+    expect(names(d)).toEqual(["new", "mid", "old", "unk"]);
+    d.setSort({ col: "AGE", desc: true });
+    expect(names(d)).toEqual(["unk", "old", "mid", "new"]);
+  });
+});
+
 describe("parseFrame", () => {
   it("parses table frames and rejects others", () => {
     expect(parseFrame('{"id":"1","t":"rows","rows":[],"more":true}')).toMatchObject({ t: "rows", more: true });

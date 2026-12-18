@@ -356,9 +356,15 @@ type Sub struct {
 	// a large change), the frames the watch broadcasts are held back, so they
 	// follow it.
 	replaying bool
-	backlog   [][]byte // frame bodies without the id, shared between subscribers
-	backFree  int      // leading frames of backlog that do not count against the limits
-	backBytes int      // bytes of the others
+	backlog   []heldFrame // frame bodies without the id, shared between subscribers
+	backFree  int         // leading frames of backlog that do not count against the limits
+	backBytes int         // bytes of the others
+}
+
+// heldFrame is a broadcast frame waiting in a subscriber's replay backlog.
+type heldFrame struct {
+	body []byte
+	at   int64 // Unix ms when body was encoded; 0 when it carries no row ages
 }
 
 // Held-back frames of a subscriber that is being sent a snapshot or a large
@@ -793,6 +799,13 @@ func (w *watch) setStaleLocked(body []byte) {
 	w.stale = body
 }
 
+func (w *watch) nowMilli() int64 {
+	if w.hub != nil && w.hub.now != nil {
+		return w.hub.now().UnixMilli()
+	}
+	return time.Now().UnixMilli()
+}
+
 func (w *watch) apply(m msg) {
 	if m.event != "" {
 		for _, e := range m.rows {
@@ -842,7 +855,7 @@ func (w *watch) apply(m msg) {
 		w.table[e.uid] = e
 	}
 	w.syncRowsLocked()
-	w.broadcastFrames(paged, rowsBodies(m.rows, m.more)...)
+	w.broadcastFrames(paged, rowsBodiesAt(m.rows, m.more, w.nowMilli())...)
 	if !m.more {
 		w.carried = nil
 		w.once.Do(func() { close(w.listed) })
@@ -876,7 +889,7 @@ func (w *watch) flushLocked() {
 	}
 	w.resetPendingLocked()
 	w.syncRowsLocked()
-	w.broadcast(diffBodies(add, upd, del)...)
+	w.broadcast(diffBodiesAt(add, upd, del, w.nowMilli())...)
 }
 
 // snapshotLocked sends the current table to one subscriber.
@@ -895,14 +908,14 @@ func (w *watch) snapshotLocked(s *Sub) {
 	slices.SortFunc(rows, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(a.ns, b.ns), cmp.Compare(a.name, b.name))
 	})
-	// Only the encoded rows are kept, in order (24 bytes a row, not the 96 of
-	// an entry).
-	raw := make([][]byte, len(rows))
+	// Only the encoded rows and receive times are kept, in order (32 bytes a
+	// row, not the ~120 of an entry).
+	raw := make([]snapRow, len(rows))
 	for i := range rows {
-		raw[i] = rows[i].row
+		raw[i] = snapRow{row: rows[i].row, at: rows[i].at}
 	}
 	// Chunks of at most a page of rows and about maxDiffBytes each.
-	sn := newSnapshot(raw, w.listing, w.stale)
+	sn := newSnapshot(raw, w.listing, w.stale, w.nowMilli)
 	if s.Wait != nil && len(sn.chunks) > 1 {
 		// A big table: replay it from a goroutine, a chunk each time the
 		// subscriber has room, and hold the live frames back meanwhile. Nothing
@@ -968,13 +981,19 @@ func (w *watch) sendHeld(s *Sub) {
 	if _, ok := w.subs[s]; !ok || len(s.backlog) == 0 {
 		return
 	}
-	b := s.backlog[0]
-	s.backlog[0] = nil
+	h := s.backlog[0]
+	s.backlog[0] = heldFrame{}
 	s.backlog = s.backlog[1:]
 	if s.backFree > 0 {
 		s.backFree--
 	} else {
-		s.backBytes -= len(b)
+		s.backBytes -= len(h.body)
+	}
+	b := h.body
+	if h.at > 0 {
+		if d := w.nowMilli() - h.at; d >= minAgeMs {
+			b = appendAgeMs(b, d)
+		}
 	}
 	s.sendBody(b)
 }
@@ -1007,6 +1026,16 @@ func (w *watch) broadcast(bodies ...[]byte) { w.broadcastFrames(false, bodies...
 // broadcastFrames is broadcast; with paced a subscriber that can pace itself is
 // sent even a single frame as it has room (a page of a list that has several).
 func (w *watch) broadcastFrames(paced bool, bodies ...[]byte) {
+	var now int64
+	hold := func(b []byte) heldFrame {
+		if !isRowFrame(b) {
+			return heldFrame{body: b}
+		}
+		if now == 0 {
+			now = w.nowMilli()
+		}
+		return heldFrame{body: b, at: now}
+	}
 	for s := range w.subs {
 		switch {
 		case s.replaying:
@@ -1018,12 +1047,16 @@ func (w *watch) broadcastFrames(paced bool, bodies ...[]byte) {
 				continue
 			}
 			for _, b := range bodies {
-				s.backlog = append(s.backlog, b)
+				s.backlog = append(s.backlog, hold(b))
 				s.backBytes += len(b)
 			}
 		case (paced || len(bodies) > 1) && s.Wait != nil:
 			// The change that starts the pacing is held whatever its size.
-			s.replaying, s.backlog, s.backFree = true, slices.Clone(bodies), len(bodies)
+			hs := make([]heldFrame, len(bodies))
+			for i, b := range bodies {
+				hs[i] = hold(b)
+			}
+			s.replaying, s.backlog, s.backFree = true, hs, len(hs)
 			go w.drain(s)
 		default:
 			for _, b := range bodies {
@@ -1184,6 +1217,7 @@ func (w *watch) list(ctx context.Context, send func(msg) bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		at := w.nowMilli()
 		m := msg{rows: make([]entry, 0, len(t.Rows)), more: t.Metadata.Continue != ""}
 		if first && w.ext != extNone {
 			w.flay = newLayout(w.ext, t.Columns)
@@ -1193,6 +1227,7 @@ func (w *watch) list(ctx context.Context, send func(msg) bool) (string, error) {
 			if err != nil || e.uid == "" {
 				continue
 			}
+			e.at = at
 			m.rows = append(m.rows, e)
 		}
 		if first {
@@ -1224,6 +1259,7 @@ func (w *watch) watchOnce(ctx context.Context, rv string, send func(msg) bool, l
 		if err != nil {
 			return err
 		}
+		at := w.nowMilli()
 		m := msg{event: ev.Type, rows: make([]entry, 0, len(ev.Rows))}
 		for i := range ev.Rows {
 			if v := ev.Rows[i].Meta().ResourceVersion; v != "" {
@@ -1233,6 +1269,7 @@ func (w *watch) watchOnce(ctx context.Context, rv string, send func(msg) bool, l
 			if err != nil {
 				continue
 			}
+			e.at = at
 			m.rows = append(m.rows, e)
 		}
 		if !send(m) {

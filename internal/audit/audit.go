@@ -293,6 +293,11 @@ var (
 	// ClusterDebugTest is a read-only debug readiness check for one cluster
 	// (Resource "clusters", Name the cluster, Detail "ns=... ok=true|false").
 	ClusterDebugTest = Action{"cluster_debug_test"}
+	// AlertmanagerToken is a token of the alerts receiver made, rotated or
+	// revoked with the admin API (alerts/tokens) (Resource "alerts", Name the
+	// cluster, Detail "create|rotate|revoke id=.. kind=.. name=..").
+	// The secret is never in an audit line.
+	AlertmanagerToken = Action{"alertmanager_token"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -306,7 +311,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest}
+		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest, AlertmanagerToken}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

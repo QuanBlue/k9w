@@ -26,3 +26,10 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: http
       protocol: TCP
+    {{- if eq (toString ((.Values.alerts).receiver | default dict).enabled) "true" }}
+    # The alerts receiver (alerts.receiver): Prometheus and vmalert send here, with an ingest token.
+    - name: alerts
+      port: {{ ((.Values.alerts).receiver).port | default 9094 }}
+      targetPort: alerts
+      protocol: TCP
+    {{- end }}

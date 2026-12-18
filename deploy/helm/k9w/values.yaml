@@ -238,6 +238,11 @@ alerts:
     questionsPerHour: 20         # 1 to 1000 per cluster
     questionsPerUserPerMinute: 5 # 1 to 100 per chat user
   publicURL: ""            # base URL for links in messages; empty = externalURL
+  # Receives alerts from Prometheus and vmalert as Alertmanager does (docs/deploy.md, "Alerts from Prometheus and vmalert").
+  receiver:
+    enabled: false         # listens on its own port (and Service port); the ingest tokens are made with the admin API
+    port: 9094             # 1024 to 65535, not 8080
+    from: []               # NetworkPolicy ingress sources of that port; empty: namespaces labelled k9w.io/alerts-sender=true
   certificateExpiry: false # security: grants k9w's SA cluster-wide list on Secrets to read TLS cert dates
 
 serviceAccount:
@@ -259,6 +264,16 @@ ingress:
   annotations: {}
   tls:
     secretName: ""         # required when ingress.enabled is true
+  # A second Ingress that sends /alertmanager to the alerts receiver port, for Prometheus or vmalert outside the
+  # cluster. Needs alerts.receiver.enabled. The receiver paths have no base path.
+  alertsReceiver:
+    enabled: false
+    host: ""               # empty: ingress.host
+    path: /alertmanager    # a Prefix path; everything below it goes to the receiver port
+    className: ""          # empty: ingress.className
+    annotations: {}
+    tls:
+      secretName: ""       # empty: ingress.tls.secretName
 
 # Gateway API route instead of Ingress (docs/deploy.md, "Gateway API").
 httpRoute:

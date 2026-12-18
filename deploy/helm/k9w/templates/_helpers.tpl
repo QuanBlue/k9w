@@ -291,10 +291,11 @@ empty and the Role lets k9w get and update these names only, so the two lists
 are one. Fixed names: one release per namespace. k9w-settings holds live
 runtime Admin overrides; k9w-conv-0 to k9w-conv-15 hold the assistant's
 conversations, sealed (ADR 0014); k9w-history-0 to k9w-history-7 the object
-change history, sealed.
+change history, sealed. k9w-alertmanager holds the hashed tokens of the alerts
+receiver and the external alerts it was sent (alerts.receiver).
 */}}
 {{- define "k9w.secretNames" -}}
-k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-settings{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-history-{{ $i }}{{ end }}
+k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-history-{{ $i }}{{ end }}
 {{- end -}}
 
 {{/*

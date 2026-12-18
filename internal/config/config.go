@@ -219,6 +219,9 @@ type Config struct {
 
 	// Alerts sends alerts to a Telegram group (--alerts).
 	Alerts Alerts
+	// AlertsListen is the address of the listener that receives alerts from
+	// Prometheus and vmalert (--alerts-listen); empty: off.
+	AlertsListen string
 
 	// ObjectBackup schedules backups to S3-compatible object storage
 	// (--backup-*); off without a bucket.
@@ -442,6 +445,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	alertsListen := alertsListenFlag(fs, getenv)
 	if f.ReadOnly, err = envBool("K9W_READ_ONLY", f.ReadOnly); err != nil {
 		return nil, err
 	}
@@ -612,6 +616,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		RightSizing:           *rs,
 		Debug:                 *dbg,
 		Alerts:                *al,
+		AlertsListen:          *alertsListen,
 		ObjectBackup:          *ob,
 		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:       2,
@@ -883,6 +888,9 @@ func (c *Config) Validate() error {
 	c.Alerts.TokensDir = strings.TrimSpace(c.Alerts.TokensDir)
 	c.Alerts.MMTokensDir = strings.TrimSpace(c.Alerts.MMTokensDir)
 	c.Alerts.ConfigFile = strings.TrimSpace(c.Alerts.ConfigFile)
+	if err := c.validateAlertsListen(); err != nil {
+		return err
+	}
 	if err := c.VolumeStats.validate(c.Mode); err != nil {
 		return err
 	}

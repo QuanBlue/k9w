@@ -455,7 +455,7 @@ grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  p
 # k9w's own Secrets: every one is created, empty, and named in the rule that grants them
 # get and update, however many replicas run. No other rule grants Secrets, unless
 # history.secrets=true or alerts.certificateExpiry=true (checked below).
-state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-settings $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)))
+state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)))
 names="$(printf '%s, ' "${state[@]}")"
 names="resourceNames: [${names%, }]"
 for r in defaults replicas ai ai-web-only port-forward; do
@@ -498,6 +498,39 @@ grep -A1 -E 'resourceNames: \[.*k9w-prefs' "$f" | grep -q 'verbs: \[get, update\
 grep -q '^  name: k9w-settings$' "$f" || { echo "FAIL  defaults: Secret k9w-settings missing"; fail=1; }
 grep -A1 -E 'resourceNames: \[.*k9w-settings' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-settings"; fail=1; }
 [ "$(grep -cE 'resourceNames: \[.*k9w-settings' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-settings"; fail=1; }
+
+# The alerts receiver (alerts.receiver): off by default, with nothing of it rendered; on, it adds
+# the listen address, a container and Service port, and a NetworkPolicy rule from the namespaces
+# labelled k9w.io/alerts-sender=true (or alerts.receiver.from). Its state is in k9w-alertmanager.
+grep -q '^  name: k9w-alertmanager$' "$f" || { echo "FAIL  defaults: Secret k9w-alertmanager missing"; fail=1; }
+grep -A1 -E 'resourceNames: \[.*k9w-alertmanager' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-alertmanager"; fail=1; }
+! grep -qE 'K9W_ALERTS_LISTEN|name: alerts$|port: alerts|k9w.io/alerts-sender' "$f" || { echo "FAIL  defaults: the alerts receiver is rendered while off"; fail=1; }
+good alerts-receiver "${url[@]}" --set alerts.receiver.enabled=true
+f="$out/alerts-receiver.yaml"
+grep -A1 'name: K9W_ALERTS_LISTEN$' "$f" | grep -q 'value: ":9094"' || { echo "FAIL  alerts-receiver: K9W_ALERTS_LISTEN"; fail=1; }
+grep -B1 -A2 -E '^ +- name: alerts$' "$f" | grep -q 'containerPort: 9094' || { echo "FAIL  alerts-receiver: container port"; fail=1; }
+grep -A3 -E '^    - name: alerts$' "$f" | grep -q 'port: 9094' || { echo "FAIL  alerts-receiver: Service port"; fail=1; }
+awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'port: alerts' || { echo "FAIL  alerts-receiver: NetworkPolicy port"; fail=1; }
+awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'k9w.io/alerts-sender: "true"' || { echo "FAIL  alerts-receiver: default sender selector"; fail=1; }
+! grep -q 'name: k9w-alerts-receiver' "$f" || { echo "FAIL  alerts-receiver: an Ingress without ingress.alertsReceiver"; fail=1; }
+good alerts-receiver-from "${url[@]}" --set alerts.receiver.enabled=true --set alerts.receiver.port=9100 \
+  --set 'alerts.receiver.from[0].namespaceSelector.matchLabels.team=obs'
+f="$out/alerts-receiver-from.yaml"
+grep -A1 'name: K9W_ALERTS_LISTEN$' "$f" | grep -q 'value: ":9100"' || { echo "FAIL  alerts-receiver-from: port"; fail=1; }
+awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'team: obs' || { echo "FAIL  alerts-receiver-from: from"; fail=1; }
+! awk '/^kind: NetworkPolicy$/,/^---$/' "$f" | grep -q 'alerts-sender: "true"' || { echo "FAIL  alerts-receiver-from: default selector kept"; fail=1; }
+good alerts-receiver-ingress "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true \
+  --set ingress.alertsReceiver.host=alerts.example.com --set ingress.alertsReceiver.tls.secretName=alerts-tls
+f="$out/alerts-receiver-ingress.yaml"
+grep -q 'name: k9w-alerts-receiver$' "$f" && grep -q 'path: /alertmanager$' "$f" && grep -A2 'name: k9w-alerts-receiver$' "$f" >/dev/null || { echo "FAIL  alerts-receiver-ingress: Ingress"; fail=1; }
+awk '/name: k9w-alerts-receiver$/,/^---$/' "$f" | grep -q 'name: alerts$' || { echo "FAIL  alerts-receiver-ingress: backend port"; fail=1; }
+bad alerts-receiver-ingress-off "needs alerts.receiver.enabled" "${url[@]}" --set ingress.alertsReceiver.enabled=true \
+  --set ingress.alertsReceiver.host=alerts.example.com --set ingress.alertsReceiver.tls.secretName=alerts-tls
+bad alerts-receiver-ingress-host "ingress.alertsReceiver.host" "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true \
+  --set ingress.alertsReceiver.tls.secretName=alerts-tls
+bad alerts-receiver-ingress-tls "TLS is required" "${url[@]}" --set alerts.receiver.enabled=true --set ingress.alertsReceiver.enabled=true \
+  --set ingress.alertsReceiver.host=alerts.example.com
+bad alerts-receiver-port-8080 "port" "${url[@]}" --set alerts.receiver.enabled=true --set alerts.receiver.port=8080
 
 # Telegram alerts: off by default; tokens can come from values (token, tokens), an existing
 # per-cluster Secret (existingTokensSecret), the legacy primary-only existingSecret, or the console.

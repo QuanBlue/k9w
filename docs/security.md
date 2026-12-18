@@ -697,6 +697,27 @@ never go to the AI model, and go to Telegram only with the second switch `secret
 **Conversations** (one per reply thread) are sealed and kept like those of the web: 7 days, the
 10 newest per cluster.
 
+## Alerts receiver
+
+With `alerts.receiver.enabled` (`--alerts-listen`, off by default) k9w accepts alerts from Prometheus and vmalert
+([ADR 0029](decisions/0029-alertmanager.md)). It is a second listener, apart from the web port, so no session, CSRF or UI
+code is reachable on it: only `POST /alertmanager/<cluster>/api/v2/alerts` and `POST /alertmanager/<cluster>/webhook`, and a
+panic is answered with `500` without a stack. It is not behind the ingress unless `ingress.alertsReceiver` is set (TLS
+required); the NetworkPolicy allows its port from the namespaces labelled `k9w.io/alerts-sender=true` or `alerts.receiver.from`.
+
+- **Tokens.** Every request needs an ingest token of the cluster in its path (bearer header, or the password of basic
+  authentication). A token is 32 random bytes shown once; only its SHA-256 is stored (`k9w-alertmanager`), compared with every
+  stored hash in constant time, cached for at most 10 seconds, so a revoked token works on another replica for that long at most.
+  A token is bound to its cluster; a wrong cluster, an unknown cluster and a wrong token all answer `401`, so the answer does not
+  say which clusters exist. At most 10 tokens per cluster; making, rotating and revoking one needs `k9w:super-admin` with a
+  step-up and is audited (`alertmanager_token`, never the secret). A token of kind `read` or `silence` cannot send (`403`).
+- **Limits.** 1 MiB per body, 1000 alerts per request, 40 labels and annotations, values cut to 1 KiB and 4 KiB, 16 KiB per
+  alert, 20 requests a second per token (burst 40) and 2000 active alerts per cluster; a flood is dropped and counted by
+  reason, and reaches neither the memory (the state of a cluster is capped at 1 MiB) nor the Secret (compressed, at most
+  512 KiB per cluster). An unauthenticated request costs at most one read of the Secret every 10 seconds, whatever cluster it names.
+- **What an alert can do.** An external alert is only data: once the alert engine takes it in (a later phase) it can cause a message only to the
+  channels of its own cluster. A `cluster` label in an alert never selects a cluster; the path and the token do.
+
 ## Mattermost-compatible alerts
 
 k9w supports a second per-cluster alert and assistant channel for Mattermost and chat platforms
@@ -822,7 +843,7 @@ Rules, in code:
 - A transport guard checks every outgoing request of a user client: exactly one `Impersonate-User` equal to the install user, the expected `Impersonate-Group` headers, exactly one `Impersonate-Extra-K9w.io%2fuser` equal to the account, and no `Impersonate-Uid` or other extra. Otherwise the request is not sent and fails with an error, so a bug cannot send a request with k9w's own credentials. This includes the exec transport.
 - A dev-mode factory refuses user identities and an impersonating factory refuses the dev identity. A kubeconfig that already impersonates someone is refused.
 - Watches and clients are keyed by identity. A watch opened for one user never feeds another.
-- k9w acts as itself, without impersonation, only for `/readyz` and `/version`, for its own stores (in a cluster the Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-settings`, `k9w-conv-0` … `15` and `k9w-history-0` … `7`; see [where k9w keeps its data](deploy.md#where-k9w-keeps-its-data)), for the reads behind features that are on (node health, the [object change history](#object-change-history), [right-sizing](#right-sizing), [Telegram alerts](#telegram-alerts), [volume statistics](#volume-statistics)), for the role bindings of the admin console's group management (local mode; the acting admin's own right to `bind` the role is checked first, as that admin, so a group cannot grant more than the admin may), and for the health check and connection test of [remote clusters](#remote-clusters).
+- k9w acts as itself, without impersonation, only for `/readyz` and `/version`, for its own stores (in a cluster the Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-alertmanager`, `k9w-settings`, `k9w-conv-0` … `15` and `k9w-history-0` … `7`; see [where k9w keeps its data](deploy.md#where-k9w-keeps-its-data)), for the reads behind features that are on (node health, the [object change history](#object-change-history), [right-sizing](#right-sizing), [Telegram alerts](#telegram-alerts), [volume statistics](#volume-statistics)), for the role bindings of the admin console's group management (local mode; the acting admin's own right to `bind` the role is checked first, as that admin, so a group cannot grant more than the admin may), and for the health check and connection test of [remote clusters](#remote-clusters).
 
 ### What Kubernetes does not do
 

@@ -26,6 +26,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/alerts"
+	"github.com/QuanBlue/k9w/internal/alerts/amingest"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/backup"
@@ -89,10 +90,13 @@ type Deps struct {
 	ActivityBackend store.Backend
 	// RightSizingBackend replaces the store of the right-sizing samples.
 	RightSizingBackend store.Backend
-	StatsBackend       store.Backend
-	AIUsageBackend     store.Backend
-	ForwardsBackend    store.Backend
-	ChallengesBackend  store.Backend
+	// AlertmanagerBackend replaces the store of the alerts receiver (Secret
+	// k9w-alertmanager, alertmanager.json).
+	AlertmanagerBackend store.Backend
+	StatsBackend        store.Backend
+	AIUsageBackend      store.Backend
+	ForwardsBackend     store.Backend
+	ChallengesBackend   store.Backend
 	// PrefsBackend replaces the store of the accounts' UI preferences (Secret
 	// k9w-prefs, prefs.json). With UsersBackend set and PrefsBackend nil, an
 	// in-memory one.
@@ -227,6 +231,10 @@ type App struct {
 	// rightSizing samples the usage of containers; nil when off.
 	rightSizing     *rightsizing.Engine
 	stopRightSizing func()
+	// ingest holds the external alerts and the tokens of the alerts receiver.
+	ingest       *amingest.Service
+	ingestListen string
+	stopIngest   func()
 	// sources are the metrics sources of the clusters (Admin > Clusters).
 	sources *metricsrc.Sources
 	// alerts sends to the Telegram group; nil without accounts (dev mode). It
@@ -377,6 +385,9 @@ func (a *App) closeSteps(at func(step string)) {
 		run("rightsizing watch", a.stopRightSizing)
 	}
 	run("rightsizing", a.rightSizing.Close)
+	if a.stopIngest != nil {
+		run("alerts receiver", a.stopIngest)
+	}
 	run("stats", func() { _ = a.stats.Close() })
 	// Last: everything above may still write an audit line.
 	run("audit sinks", a.sinks.close)
@@ -504,6 +515,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.TimezoneFn = a.runtime.Timezone
 	}
 	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)
+	a.ingest = newIngest(ctx, cfg, d, dataDir, now, log)
+	a.ingestListen = cfg.AlertsListen
 	opts.RightSizing = a.rightSizing
 	opts.RightSizingClusterOn = func(c string) bool { return a.rightSizingOnCluster(cfg, c) }
 	aiFile, err := loadAIFile(cfg, d, log)
@@ -839,6 +852,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			inCluster: cfg.Mode == config.ModeInCluster,
 			limit:     newNetLimiter(alertTestsPerMinute, time.Minute),
 		}).mount(adm)
+		(&alertmanagerAPI{
+			svc: a.ingest, reg: reg, auth: svc, audit: opts.Audit, now: now, log: log,
+			enabled: cfg.AlertsListen != "",
+		}).mount(adm)
 		tgAPI = &telegramAPI{
 			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,
 			redeemLimit:       newNetLimiter(telegramRedeemPerMinute, time.Minute),
@@ -994,6 +1011,7 @@ func (a *App) StartMonitor(ctx context.Context) {
 	a.pulses.Start(ctx, a.pulseTargets, pulses.SamplerOptions{Logger: a.logger()})
 	a.history.Start(ctx)
 	a.debugSweeper.Start(ctx)
+	a.startIngest(ctx)
 }
 
 func (a *App) pulseTargets() []pulses.ClusterTarget {

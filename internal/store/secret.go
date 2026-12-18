@@ -58,6 +58,10 @@ const (
 	// AlertsSecretName holds the alert rules, the linked Telegram group and
 	// what the poller remembers (internal/alerts). Never the bot token.
 	AlertsSecretName = "k9w-alerts"
+	// AlertmanagerSecretName holds the tokens of the alerts receiver (hashed)
+	// and the external alerts it was sent (internal/alerts/amingest). The
+	// alerts are short-lived and not in a backup.
+	AlertmanagerSecretName = "k9w-alertmanager"
 	// SettingsSecretName holds live-editable runtime Admin settings overrides
 	// when running inside a cluster (internal/app). Never secrets.
 	SettingsSecretName = "k9w-settings"

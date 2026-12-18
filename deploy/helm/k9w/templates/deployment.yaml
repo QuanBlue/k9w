@@ -535,6 +535,11 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- end }}
+            {{- if eq (toString ((.Values.alerts).receiver | default dict).enabled) "true" }}
+            # Receives alerts from Prometheus and vmalert (`alerts.receiver` in values.yaml).
+            - name: K9W_ALERTS_LISTEN
+              value: {{ printf ":%d" (int (((.Values.alerts).receiver).port | default 9094)) | quote }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -543,6 +548,11 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if eq (toString ((.Values.alerts).receiver | default dict).enabled) "true" }}
+            - name: alerts
+              containerPort: {{ ((.Values.alerts).receiver).port | default 9094 }}
+              protocol: TCP
+            {{- end }}
           # Answered at the root under any base path; no session, no data.
           {{- if ne (toString $startup.enabled) "false" }}
           # The other probes start once this one has succeeded.

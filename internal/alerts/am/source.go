@@ -1,0 +1,17 @@
+// Package am holds what the Alertmanager part of k9w shares between its
+// engine and the ingest of external alerts.
+package am
+
+import (
+	"context"
+
+	"github.com/prometheus/alertmanager/alert"
+)
+
+// Source supplies alerts that came from outside k9w (Prometheus, vmalert).
+type Source interface {
+	// Snapshot returns the active external alerts of cluster, EndsAt set.
+	Snapshot(ctx context.Context, cluster string) ([]*alert.Alert, error)
+	// Changed receives a cluster ID, without blocking the sender, when its external alerts change.
+	Changed() <-chan string
+}

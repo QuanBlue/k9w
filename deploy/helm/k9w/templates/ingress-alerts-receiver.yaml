@@ -1,0 +1,47 @@
+{{- $ar := (.Values.ingress).alertsReceiver | default dict }}
+{{- if eq (toString $ar.enabled) "true" }}
+{{- $recv := (.Values.alerts).receiver | default dict }}
+{{- if ne (toString $recv.enabled) "true" }}
+{{- fail "ingress.alertsReceiver.enabled needs alerts.receiver.enabled: there is no receiver port to route to" }}
+{{- end }}
+{{- $host := $ar.host | default .Values.ingress.host }}
+{{- if not $host }}
+{{- fail "ingress.alertsReceiver.enabled: set ingress.alertsReceiver.host (or ingress.host)" }}
+{{- end }}
+{{- $tls := (($ar.tls).secretName) | default (.Values.ingress.tls).secretName }}
+{{- if not $tls }}
+{{- fail "ingress.alertsReceiver.enabled: TLS is required; set ingress.alertsReceiver.tls.secretName (or ingress.tls.secretName)" }}
+{{- end }}
+# A second Ingress for the alerts receiver (alerts.receiver). Everything below the path goes to the
+# receiver port, which answers only /alertmanager/<cluster>/api/v2/alerts and /alertmanager/<cluster>/webhook,
+# each with an ingest token. The full path is forwarded unchanged: add no rewrite annotation.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "k9w.fullname" . }}-alerts-receiver
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+  {{- with $ar.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with ($ar.className | default .Values.ingress.className) }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ $tls }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: {{ $ar.path | default "/alertmanager" }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "k9w.fullname" . }}
+                port:
+                  name: alerts
+{{- end }}

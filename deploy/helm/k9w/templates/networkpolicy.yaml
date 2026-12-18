@@ -50,6 +50,26 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+    {{- $recv := ($.Values.alerts).receiver | default dict }}
+    {{- if eq (toString $recv.enabled) "true" }}
+    # The alerts receiver (alerts.receiver): from alerts.receiver.from, by default the namespaces
+    # labelled k9w.io/alerts-sender=true, and from networkPolicy.ingressFrom when
+    # ingress.alertsReceiver routes to it.
+    - ports:
+        - port: alerts
+          protocol: TCP
+      from:
+        {{- if $recv.from }}
+        {{- toYaml $recv.from | nindent 8 }}
+        {{- else }}
+        - namespaceSelector:
+            matchLabels:
+              k9w.io/alerts-sender: "true"
+        {{- end }}
+        {{- if and (($.Values.ingress).alertsReceiver).enabled $np.ingressFrom }}
+        {{- toYaml $np.ingressFrom | nindent 8 }}
+        {{- end }}
+    {{- end }}
   egress:
     - ports:
         {{- range $np.apiServer.ports }}

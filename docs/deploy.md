@@ -188,6 +188,9 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `alerts.mattermostCompatible.requestsPerMinute` / `burst` / `postsPerMinute` | `60` / `10` / `20` | Per-bot-token REST request rate (`1`–`600`), burst (`1`–`100`), and new-post rate (`1`–`300`) limits for Mattermost-compatible servers/gateways |
 | `alerts.mattermostCompatible.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
+| `alerts.receiver.enabled` / `port` / `from` | `false` / `9094` / `[]` | Receive alerts from Prometheus and vmalert as Alertmanager does ([below](#alerts-from-prometheus-and-vmalert)): k9w listens on its own port (`--alerts-listen`, `port` is 1024 to 65535 and not 8080), and the chart adds the container and Service port and a NetworkPolicy rule from `from` (empty: the namespaces labelled `k9w.io/alerts-sender=true`). The ingest tokens are made per cluster with the admin API (the console gets a page for it in a later phase) |
+| `ingress.alertsReceiver.enabled` / `host` / `path` / `className` / `annotations` | `false` / `""` / `/alertmanager` / `""` / `{}` | A second Ingress `<fullname>-alerts-receiver` that sends `path` (a Prefix path) to the receiver port, for a Prometheus outside the cluster. Needs `alerts.receiver.enabled`, a host (`host`, else `ingress.host`) and TLS. Empty `className` takes `ingress.className`. Everything below the path reaches the receiver port, which answers only its two routes, so the API v2 of a later phase is not reachable through it. `networkPolicy.ingressFrom` is added to the sources of the receiver port while it is on |
+| `ingress.alertsReceiver.tls.secretName` | `""` | The TLS Secret of that Ingress; empty takes `ingress.tls.secretName` |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
 | `pulses.history` | `true` | Pulses history: k9w's own account may `list` pods, events, persistentvolumes, deployments, replicasets, statefulsets, daemonsets and jobs cluster-wide, to keep 24 h of Pulses counts; a person sees only what they may list. `false`: the view samples only while it is open |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
@@ -836,6 +839,88 @@ in `alerts.json` next to the users file), or pass
 `k9w --alerts --alerts-telegram-token-file=./token` for the primary cluster (the file wins for the
 primary cluster). The state is in `alerts.json` next to the users file.
 
+## Alerts from Prometheus and vmalert
+
+k9w can receive the alerts of Prometheus and vmalert as Alertmanager does ([ADR 0029](decisions/0029-alertmanager.md)).
+The receiver is off by default. With `alerts.receiver.enabled=true` k9w listens on port `9094` (`--alerts-listen`), apart
+from the web port: no session, no UI, only these routes, each with an **ingest token** of one cluster:
+
+- `POST /alertmanager/<cluster>/api/v2/alerts` — what Prometheus 2.x and 3.x and vmalert send;
+- `POST /alertmanager/<cluster>/webhook` — the body of an Alertmanager `webhook_config` (version `4`).
+
+`<cluster>` is `default` for the primary cluster or the id of a remote cluster. A `cluster` label in the alerts is only a
+label.
+
+1. **Make a token.** A super-admin calls the
+   [API](api.md#alerts) (`POST /api/admin/clusters/<id>/alerts/tokens`, with a step-up). The secret (`k9wa_…`) is shown
+   once; k9w keeps only its SHA-256. A cluster has at most 10 tokens; a token can be rotated (the old secret stops at once)
+   and revoked (on every replica within 10 seconds). Creating, rotating and revoking are in the audit log without the secret.
+   Put the secret in a Secret of the sender's namespace.
+2. **Let the sender reach the port.** The NetworkPolicy allows the port from the namespaces labelled
+   `k9w.io/alerts-sender=true` (`kubectl label ns monitoring k9w.io/alerts-sender=true`), or from `alerts.receiver.from`.
+   From outside the cluster set `ingress.alertsReceiver` (TLS is required) and point the sender at its host.
+3. **Point the sender at k9w.** In the cluster, the address is `http://<fullname>.<namespace>.svc:9094` (the Service has the
+   port `alerts`).
+
+Prometheus:
+
+```yaml
+alerting:
+  alertmanagers:
+    - scheme: http
+      path_prefix: /alertmanager/default      # or /alertmanager/<cluster id>
+      authorization:
+        type: Bearer
+        credentials_file: /etc/prometheus/secrets/k9w-alerts/token
+      static_configs:
+        - targets: ['k9w.k9w.svc:9094']
+```
+
+kube-prometheus-stack (`values.yaml`; the token Secret `k9w-alerts-token` has the key `token` and is mounted with
+`prometheus.prometheusSpec.secrets`):
+
+```yaml
+prometheus:
+  prometheusSpec:
+    secrets: [k9w-alerts-token]
+    additionalAlertManagerConfigs:
+      - scheme: http
+        path_prefix: /alertmanager/default
+        authorization:
+          type: Bearer
+          credentials_file: /etc/prometheus/secrets/k9w-alerts-token/token
+        static_configs:
+          - targets: ['k9w.k9w.svc:9094']
+```
+
+vmalert (Prometheus' port is not involved; the notifier is k9w):
+
+```text
+-notifier.url=http://k9w.k9w.svc:9094/alertmanager/default
+-notifier.bearerTokenFile=/etc/vmalert/k9w/token
+```
+
+The VMAlert resource of the VictoriaMetrics operator:
+
+```yaml
+spec:
+  notifiers:
+    - url: http://k9w.k9w.svc:9094/alertmanager/default
+      bearerTokenSecret: {name: k9w-alerts-token, key: token}
+```
+
+Limits (every drop is counted by reason and shown by `GET /api/admin/clusters/<id>/alerts/receiver`):
+a body of 1 MiB, 1000 alerts per request, 40 labels and 40 annotations per alert, label values cut to 1 KiB and
+annotations to 4 KiB, `alertname` required, 20 requests a second per token (burst 40), and 2000 active external alerts
+per cluster. An alert without `endsAt` lasts 5 minutes (`resolve_timeout`); one with an `endsAt` in the past is resolved.
+Prometheus re-sends firing alerts every minute, which keeps them alive; stop sending and they resolve on their own.
+
+Any replica accepts requests. The external alerts and the hashed tokens are kept in the Secret `k9w-alertmanager`, written
+every 5 seconds and only when something changed, so a restart or another replica loses nothing. The receiver paths have no
+base path (`--alerts-listen` is its own listener): a sub path for k9w (`ingress.path`) does not apply to it. The Secret is
+shared by all clusters (1 MiB, compressed values, at most 512 KiB per cluster before the write is refused with a message in
+the receiver status), so keep the number of external alerts reasonable.
+
 ## Mattermost-compatible alerts
 
 > [!TIP]
@@ -1354,6 +1439,7 @@ several, and needs no database and no volume.
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | yes |
 | `k9w-alerts` | Per-cluster alert switches, rules, linked Telegram groups, poller offsets and open alerts (up to 50 deliveries per cluster). Per-cluster bot tokens when set in the console, sealed with cluster-bound AAD | yes |
+| `k9w-alertmanager` | The hashed ingest tokens of the [alerts receiver](#alerts-from-prometheus-and-vmalert) and the external alerts it was sent (compressed; short-lived; at most 1 MiB of alerts per cluster before compression). Revoking a token or losing the Secret stops the senders; alerts come back at the next re-send | no |
 | `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session, exec and state timeouts, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each, plus the **Record Secret history** switch in `k9w-history-0`). Without them the history is off | yes |
@@ -1445,7 +1531,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-settings`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-alertmanager`, `k9w-settings`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -1482,7 +1568,7 @@ claims you made):
 ```sh
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-settings \
+  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings \
   $(printf 'k9w-conv-%d ' $(seq 0 15)) $(printf 'k9w-history-%d ' $(seq 0 7))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
   -l app.kubernetes.io/name=k9w

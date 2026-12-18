@@ -74,6 +74,12 @@ func DefaultAlertsFile(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), "alerts.json")
 }
 
+// DefaultAlertmanagerFile returns the store of the alerts receiver that goes
+// with a users file: "alertmanager.json" in the same directory.
+func DefaultAlertmanagerFile(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "alertmanager.json")
+}
+
 type fileFormat struct {
 	Version uint64            `json:"version"`
 	Data    map[string][]byte `json:"data"`

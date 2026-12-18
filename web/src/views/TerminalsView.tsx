@@ -12,6 +12,7 @@ import { ConfirmDialog } from "../components/Dialogs";
 import { Frame } from "../components/Frame";
 import { lazyDialog } from "../components/Lazy";
 import { Picker, type PickItem } from "../components/Picker";
+import { Splitter } from "../components/Splitter";
 import { containerRefs, type PodLike } from "../containers";
 import { altKeyName, BINDINGS, displayKey, SHELL_EXIT, type Action, type Binding, type KeyCtx } from "../keys";
 import type { PickCandidate, PickMode } from "../term/pick";
@@ -105,13 +106,17 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
       return env.flash(`cannot read what cluster ${c.cluster} allows: ${errorText(e)}`, "err");
     }
     if (!alive) return;
-    if (mode === "debug") {
-      const off = disabledReason(c.kind === "node" ? "nodeDebug" : "debug", { group: "", resource: c.kind === "node" ? "nodes" : "pods" }, f);
+    if (mode === "debug-pod" || mode === "debug-node") {
+      const isNode = mode === "debug-node" || c.kind === "node";
+      const off = disabledReason(isNode ? "nodeDebug" : "debug", { group: "", resource: isNode ? "nodes" : "pods" }, f);
       if (off) return env.flash(off, "err");
-      setDlg({ kind: "debug", cluster: c.cluster, target: c.kind === "node" ? { kind: "node", name: c.name } : { kind: "pod", ns: c.ns, name: c.name }, features: f.debug! });
+      setDlg({ kind: "debug", cluster: c.cluster, target: isNode ? { kind: "node", name: c.name } : { kind: "pod", ns: c.ns, name: c.name }, features: f.debug! });
       return;
     }
     if (!f.exec) return env.flash("shell is disabled on this server (features.exec is false)", "err");
+    if (c.container !== undefined) {
+      return void m.open({ cluster: c.cluster, mode: "shell", ns: c.ns, pod: c.name, container: c.container });
+    }
     try {
       const { object } = await getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, c.ns, c.name), { cluster: c.cluster });
       if (!alive) return;
@@ -248,9 +253,18 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
         }
       >
         <div class="term-panes" classList={{ "term-split": m.split() }}>
-          <For each={m.split() ? ([0, 1] as const) : ([0] as const)}>
-            {(i) => (
-              <div class="term-pane-wrap" classList={{ "term-pane-wrap-focus": m.split() && m.focusPane() === i }} data-term-pane-slot={i} onMouseDown={() => m.focusPane() !== i && m.setFocusPane(i)}>
+          {(() => {
+            const renderPane = (i: 0 | 1) => (
+              <div
+                class="term-pane-wrap"
+                classList={{
+                  "term-pane-wrap-left": m.split() && i === 0,
+                  "term-pane-wrap-right": m.split() && i === 1,
+                  "term-pane-wrap-focus": m.split() && m.focusPane() === i,
+                }}
+                data-term-pane-slot={i}
+                onMouseDown={() => m.focusPane() !== i && m.setFocusPane(i)}
+              >
                 <Show
                   when={m.byId(m.panes()[i])}
                   keyed
@@ -276,8 +290,17 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
                   )}
                 </Show>
               </div>
-            )}
-          </For>
+            );
+            return (
+              <>
+                {renderPane(0)}
+                <Show when={m.split()}>
+                  <Splitter storeKey="term.split" edge="start" cssVar="--term-left-w" minSized={24} minOther={24} label="Terminal split width" />
+                  {renderPane(1)}
+                </Show>
+              </>
+            );
+          })()}
         </div>
       </Show>
       <Show when={dlg()} keyed>
@@ -439,11 +462,39 @@ function TabBar(props: {
         +
       </button>
       <span class="term-tab-tools">
-        <button type="button" class="term-tool" tabindex="-1" data-term-upload-btn="" disabled={!!props.fileOff} title={props.fileOff || "Upload a file into the container (or drop it on the terminal)"} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onUpload()}>
-          ⬆
+        <button
+          type="button"
+          class="term-tool"
+          tabindex="-1"
+          data-term-upload-btn=""
+          disabled={!!props.fileOff}
+          aria-label="Upload file"
+          title={props.fileOff || "Upload a file into the container (or drop it on the terminal)"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => props.onUpload()}
+        >
+          <svg class="term-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 10.5V2.75" />
+            <path d="M4.75 6L8 2.75L11.25 6" />
+            <path d="M2.5 11.25V12.5A1 1 0 0 0 3.5 13.5H12.5A1 1 0 0 0 13.5 12.5V11.25" />
+          </svg>
         </button>
-        <button type="button" class="term-tool" tabindex="-1" data-term-download-btn="" disabled={!!props.fileOff} title={props.fileOff || "Download a file of the container"} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onDownload()}>
-          ⬇
+        <button
+          type="button"
+          class="term-tool"
+          tabindex="-1"
+          data-term-download-btn=""
+          disabled={!!props.fileOff}
+          aria-label="Download file"
+          title={props.fileOff || "Download a file of the container"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => props.onDownload()}
+        >
+          <svg class="term-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2.75V10.5" />
+            <path d="M4.75 7.25L8 10.5L11.25 7.25" />
+            <path d="M2.5 11.25V12.5A1 1 0 0 0 3.5 13.5H12.5A1 1 0 0 0 13.5 12.5V11.25" />
+          </svg>
         </button>
         <button
           type="button"
@@ -451,12 +502,16 @@ function TabBar(props: {
           classList={{ "term-tool-on": m.split() }}
           tabindex="-1"
           data-term-split-btn=""
+          aria-label="Split view"
           aria-pressed={m.split()}
           title={`Split view: two panes side by side (${displayKey(keyOf("termSplit"))})`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => m.toggleSplit()}
         >
-          ◫
+          <svg class="term-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+            <path d="M8 2.5V13.5" />
+          </svg>
         </button>
       </span>
     </div>

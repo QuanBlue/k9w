@@ -74,7 +74,7 @@ export function TermPane(props: TermPaneProps): JSX.Element {
         </div>
       </Show>
       <Show when={state() === "loading" || (state() === "starting" && !s.debug)}>
-        <Banner level="info">{s.debug ? "Starting debug session…" : "Starting shell…"}</Banner>
+        <StartingBanner label={s.debug ? "Starting debug session…" : "Starting shell…"} />
       </Show>
       <Show when={s.debug && state() === "starting"}>
         <DebugStartStatus lines={s.statusLines()} />
@@ -125,6 +125,33 @@ export function TermPane(props: TermPaneProps): JSX.Element {
         {s.endText()} {s.cleanupText()}
       </div>
     </div>
+  );
+}
+
+/** Animated info banner while a shell (or initial debug connection) starts: braille spinner + elapsed seconds. */
+function StartingBanner(props: { label: string }): JSX.Element {
+  const t0 = Date.now();
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const [frame, setFrame] = createSignal(reduced ? "…" : spinnerAt(0));
+  const [elapsed, setElapsed] = createSignal(0);
+  if (!reduced) {
+    const spinId = setInterval(() => setFrame(spinnerAt(Date.now() - t0)), SPINNER_MS);
+    onCleanup(() => clearInterval(spinId));
+  }
+  const secId = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+  onCleanup(() => clearInterval(secId));
+  return (
+    <Banner level="info">
+      <span class="term-start-row">
+        <span class="debug-status-spin" data-term-spin="" aria-hidden="true">
+          {reduced ? "…" : frame()}
+        </span>
+        <span>{props.label}</span>
+        <span class="debug-status-elapsed" data-term-elapsed="">
+          {elapsed()}s
+        </span>
+      </span>
+    </Banner>
   );
 }
 

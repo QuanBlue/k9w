@@ -229,6 +229,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
               role="tabpanel"
               aria-labelledby={`ce-tab-${store.active()}`}
               class="ce-body"
+              classList={{ "ce-body-split": store.active() === "general" || store.active() === "alerts" }}
             >
               {/* ---- General ---- */}
               <Show when={store.active() === "general"}>
@@ -254,7 +255,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
               <For each={props.extraTabs ?? []}>
                 {(t) => (
                   <Show when={store.visitedExtra()[t.id]}>
-                    <div class="auth-form cl-form" style={{ display: store.active() === t.id ? undefined : "none" }}>
+                    <div class="auth-form cl-form ce-extra-pane" style={{ display: store.active() === t.id ? undefined : "none" }}>
                       {t.render()}
                       <Show when={store.extraErrs()[t.id]}>
                         <div class="cl-err" role="alert">

@@ -33,6 +33,7 @@ vi.mock("../components/Frame", () => ({
   Banner: (p: { children: unknown }) => p.children,
 }));
 vi.mock("../components/Dialogs", () => ({ ConfirmDialog: (p: any) => ((h.confirm = p), null) }));
+vi.mock("../components/Splitter", () => ({ Splitter: () => null }));
 vi.mock("./TermPicker", () => ({ TermPicker: (p: any) => ((h.picker = p), null) }));
 vi.mock("./TermFileDialogs", () => ({ UploadDialog: (p: any) => ((h.upload = p), null), DownloadDialog: (p: any) => ((h.download = p), null) }));
 

@@ -7,6 +7,14 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-18
+
+### Changed
+
+- **New terminal picker (`+` / `Alt-t`):** now displays clusters, namespaces, pods and nodes as a collapsible tree (collapsed by default) and separates `<Shell in a pod>`, `<Debug a pod>`, and `<Debug a node>` (marked OTP) into three distinct modes. Clicking a pod in Shell mode expands and lists its containers directly inside the tree; searching auto-expands matching clusters and namespaces.
+- **Terminal tabs and split view:** refreshed tab bar styling with softer active tab highlights and crisp SVG icons for Upload, Download, and Split; added a draggable divider (`Splitter`) between split panes (double-click resets to 50/50); added a live braille spinner and elapsed timer to the `Starting shell…` banner.
+- **Edit cluster modal:** widened modal (`min(1180px, 96vw)`), increased top-tab and sub-sidebar spacing, and framed the split tabs (General, Alerts) into two bordered panes matching the Admin console.
+
 ## [0.16.0] - 2026-12-18
 
 ### Added
@@ -1949,7 +1957,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/QuanBlue/k9w/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/QuanBlue/k9w/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/QuanBlue/k9w/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/QuanBlue/k9w/compare/v0.14.0...v0.14.1

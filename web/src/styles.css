@@ -5983,9 +5983,9 @@ mark.fh {
 /* Unified tabbed "Edit cluster <id>" modal (ClusterEditModal.tsx): fits the viewport without outer
    scroll; tab bar and Save/Discard footer stay pinned while content scrolls with hidden scrollbars. */
 .dialog-confirm.dialog-cluster-edit {
-  width: min(980px, 96vw);
+  width: min(1180px, 96vw);
   max-width: 96vw;
-  height: min(680px, calc(100vh - var(--row-h) * 3));
+  height: min(720px, calc(100vh - var(--row-h) * 3));
   max-height: 100%;
 }
 .dialog-confirm.dialog-cluster-edit > .menu-dialog-body {
@@ -6005,15 +6005,16 @@ mark.fh {
 }
 .ce-tabs {
   flex: none;
-  padding-bottom: 8px;
-  margin-bottom: 8px;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
   border-bottom: 1px solid var(--sep);
 }
 .ce-tabs .ce-tab {
   flex: 1 1 auto;
   justify-content: center;
   text-align: center;
-  padding: 2px 1.4ch;
+  padding: 5px 1.6ch;
 }
 .ce-tabs .ce-tab:hover:not(:disabled) {
   background: color-mix(in srgb, var(--title) 8%, var(--bg));
@@ -6482,30 +6483,70 @@ mark.fh {
   min-width: 0;
 }
 
-/* Sub-sidebar of a long tab in Admin > Clusters > Edit (General, Alerts): the admin sidebar's
-   look (side-list / side-item), one entry per section; the tab shows the selected section. */
-.ce-split {
+/* Sub-sidebar of a long tab in Admin > Clusters > Edit (General, Alerts): two framed panes
+   matching the admin console's split look, with relaxed spacing for the section entries. */
+.ce-body.ce-body-split {
   display: flex;
-  gap: var(--sp-gap);
+  flex-direction: column;
+  overflow: hidden;
+  padding: 4px 0;
+}
+.ce-body.ce-body-split > .ce-extra-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ce-split {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 12px;
   min-height: 0;
   min-width: 0;
 }
 .ce-subnav {
   flex: none;
-  width: 24ch;
-  min-width: 18ch;
-  align-self: flex-start;
-  position: sticky;
-  top: 0;
-  border-right: 1px solid var(--border);
-  padding-right: 1ch;
+  width: 28ch;
+  min-width: 24ch;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border);
+  padding: 8px 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.ce-subnav:focus-within,
+.ce-subnav:focus-visible {
+  border-color: var(--border-focus);
+}
+.ce-subnav .side-item {
+  height: auto;
+  min-height: calc(var(--row-h) + 10px);
+  align-items: center;
+  padding: 4px 1.2ch;
+  border-radius: 2px;
 }
 .ce-split-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  padding: 14px 18px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.ce-split-body:focus-within {
+  border-color: var(--border-focus);
+}
+.ce-split-body > .ce-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 .ce-subnav .side-item.ce-subnav-sub {
-  padding-left: 3ch;
+  padding-left: 3.2ch;
 }
 .ce-subnav-flag {
   flex: none;
@@ -6529,4 +6570,5 @@ mark.fh {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }

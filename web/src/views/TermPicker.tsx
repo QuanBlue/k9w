@@ -1,13 +1,22 @@
-// The "+" of the terminal tabs: type to find a pod (shell or debug) or a node (debug) on any cluster
-// the user can see; Enter goes on to the container picker or the debug dialog. The rows come from
-// a list subscription per cluster, kept while the picker is open.
+// The "+" of the terminal tabs: collapsible tree grouped by cluster -> namespace -> pod -> container
+// (all collapsed by default). Three distinct modes separate everyday pod shells, ephemeral pod debug
+// containers, and sensitive host-level node debug (which requires 2FA/OTP step-up).
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import type { ClusterInfo } from "../api";
+import { errorText, getObjectJson, objectPath, type ClusterInfo } from "../api";
 import { BASE } from "../base";
 import { lookClass } from "../clusters";
 import { Hints, MenuBox } from "../components/MenuBox";
-import { candidateKey, rankCandidates, type PickCandidate, type PickMode } from "../term/pick";
+import { containerRefs, type PodLike } from "../containers";
+import {
+  buildPickTree,
+  podNodeKey,
+  rankCandidates,
+  type PickCandidate,
+  type PickMode,
+  type PickTreeRow,
+  type PodContainersState,
+} from "../term/pick";
 import { visible } from "../text/visible";
 import { wsURL, WsClient } from "../ws/client";
 import type { TableFrame } from "../ws/protocol";
@@ -18,6 +27,8 @@ export interface PickSourceEvents {
 }
 /** Lists the pods and nodes of a cluster until the returned function is called. */
 export type PickSource = (cluster: string, ev: PickSourceEvents) => () => void;
+
+export type ContainerLoader = (cluster: string, ns: string, pod: string) => Promise<readonly { name: string; ephemeral?: boolean }[]>;
 
 /** The page's source: a socket of the cluster with a pods and a nodes subscription. */
 export const wsPickSource: PickSource = (cluster, ev) => {
@@ -42,9 +53,19 @@ export const wsPickSource: PickSource = (cluster, ev) => {
   };
 };
 
+const defaultLoadContainers: ContainerLoader = async (cluster, ns, pod) => {
+  const { object } = await getObjectJson<PodLike>(objectPath({ group: "", version: "v1", resource: "pods" }, ns, pod), { cluster });
+  return containerRefs(object)
+    .filter((r) => !r.init)
+    .map((r) => ({ name: r.name, ephemeral: r.ephemeral }));
+};
+
+const MODES: readonly PickMode[] = ["shell", "debug-pod", "debug-node"];
+
 export function TermPicker(props: {
   clusters: readonly ClusterInfo[] | null;
   source?: PickSource;
+  loadContainers?: ContainerLoader;
   initialMode?: PickMode;
   onPick: (c: PickCandidate, mode: PickMode) => void;
   onClose: () => void;
@@ -52,10 +73,14 @@ export function TermPicker(props: {
   const [mode, setMode] = createSignal<PickMode>(props.initialMode ?? "shell");
   const [q, setQ] = createSignal("");
   const [sel, setSel] = createSignal(0);
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
+  const [containers, setContainers] = createSignal<ReadonlyMap<string, PodContainersState>>(new Map());
   const [lists, setLists] = createSignal<ReadonlyMap<string, readonly PickCandidate[]>>(new Map());
   const [errors, setErrors] = createSignal<ReadonlyMap<string, string>>(new Map());
   const source = props.source ?? wsPickSource;
+  const loadContainers = props.loadContainers ?? defaultLoadContainers;
   let input!: HTMLInputElement;
+  let alive = true;
   const offs = new Map<string, () => void>();
   const watch = (ids: readonly string[]) => {
     for (const id of ids) {
@@ -72,28 +97,106 @@ export function TermPicker(props: {
   };
   createMemo(() => watch((props.clusters ?? []).map((c) => c.id)));
   onCleanup(() => {
+    alive = false;
     for (const off of offs.values()) off();
     offs.clear();
   });
+
   const all = createMemo(() => [...lists().values()].flat());
-  const rows = createMemo(() => rankCandidates(all(), q(), mode()));
+  const matched = createMemo(() => rankCandidates(all(), q(), mode()));
+  const autoExpand = () => q().trim().length > 0;
+  const rows = createMemo(() => buildPickTree(matched(), mode(), expanded(), autoExpand(), containers()));
   const look = (id: string) => props.clusters?.find((c) => c.id === id);
-  const cur = () => rows()[Math.min(sel(), Math.max(0, rows().length - 1))];
-  const pick = (c: PickCandidate | undefined) => c && props.onPick(c, mode());
-  const toggle = () => {
-    setMode((m) => (m === "shell" ? "debug" : "shell"));
+  const curIdx = () => Math.min(sel(), Math.max(0, rows().length - 1));
+  const cur = (): PickTreeRow | undefined => rows()[curIdx()];
+
+  function ensureContainers(c: PickCandidate) {
+    const pKey = podNodeKey(c.cluster, c.ns, c.name);
+    const existing = containers().get(pKey);
+    if (existing && (existing.state === "loading" || existing.state === "ready")) return;
+    setContainers((m) => new Map(m).set(pKey, { state: "loading" }));
+    void loadContainers(c.cluster, c.ns, c.name).then(
+      (items) => {
+        if (!alive) return;
+        setContainers((m) => new Map(m).set(pKey, { state: "ready", items }));
+      },
+      (e) => {
+        if (!alive) return;
+        setContainers((m) => new Map(m).set(pKey, { state: "err", message: errorText(e) }));
+      },
+    );
+  }
+
+  function setOpen(key: string, open: boolean, pod?: PickCandidate) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+    if (open && pod) ensureContainers(pod);
+  }
+
+  function isBranch(r: PickTreeRow): boolean {
+    return r.kind === "cluster" || r.kind === "ns" || (r.kind === "pod" && r.expandable);
+  }
+
+  function activate(r: PickTreeRow | undefined) {
+    if (!r || r.kind === "note") return;
+    if (r.kind === "cluster" || r.kind === "ns") {
+      setOpen(r.key, !r.expanded);
+      return;
+    }
+    if (r.kind === "pod") {
+      if (r.expandable) {
+        setOpen(r.key, !r.expanded, r.candidate);
+        return;
+      }
+      props.onPick(r.candidate, mode());
+      return;
+    }
+    if (r.kind === "container" || r.kind === "node") {
+      props.onPick(r.candidate, mode());
+    }
+  }
+
+  function switchMode(next: PickMode) {
+    if (next === mode()) return;
+    setMode(next);
     setSel(0);
-  };
+    setExpanded(new Set<string>());
+  }
+
+  function stepMode(delta: number) {
+    const i = MODES.indexOf(mode());
+    switchMode(MODES[(i + delta + MODES.length) % MODES.length]!);
+  }
+
   function onKey(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     let handled = true;
-    if (e.key === "ArrowDown") setSel((i) => Math.min(rows().length - 1, i + 1));
+    const list = rows();
+    const r = cur();
+    if (e.key === "ArrowDown") setSel((i) => Math.min(list.length - 1, i + 1));
     else if (e.key === "ArrowUp") setSel((i) => Math.max(0, i - 1));
-    else if (e.key === "PageDown") setSel((i) => Math.min(rows().length - 1, i + 10));
+    else if (e.key === "PageDown") setSel((i) => Math.min(list.length - 1, i + 10));
     else if (e.key === "PageUp") setSel((i) => Math.max(0, i - 10));
-    else if (e.key === "Tab") toggle();
-    else if (e.key === "Enter") pick(cur());
-    else if (e.key === "Escape") props.onClose();
+    else if (e.key === "Tab") stepMode(e.shiftKey ? -1 : 1);
+    else if (e.key === "Enter") activate(r);
+    else if (e.key === "ArrowRight" && q() === "" && r && isBranch(r)) {
+      if (!("expanded" in r && r.expanded)) {
+        setOpen(r.key, true, r.kind === "pod" ? r.candidate : undefined);
+      } else if (curIdx() + 1 < list.length) {
+        setSel(curIdx() + 1);
+      }
+    } else if (e.key === "ArrowLeft" && q() === "" && r) {
+      if (isBranch(r) && "expanded" in r && r.expanded) {
+        setOpen(r.key, false);
+      } else if ("parentKey" in r) {
+        const pi = list.findIndex((x) => x.key === r.parentKey);
+        if (pi >= 0) setSel(pi);
+      }
+    } else if (e.key === "Escape") props.onClose();
     else handled = false;
     if (handled) {
       e.preventDefault();
@@ -108,33 +211,77 @@ export function TermPicker(props: {
     queueMicrotask(() => input?.focus({ preventScroll: true }));
   });
   onCleanup(() => document.removeEventListener("keydown", onKey, true));
+
   const notes = () => [...errors().entries()].map(([k, msg]) => `${k.replace("/", " ")}s: ${msg}`);
   const loading = () => props.clusters === null || (props.clusters.length > 0 && lists().size + errors().size === 0);
+
+  const placeholder = () =>
+    mode() === "debug-node" ? "node name or cluster" : "pod name, ns/name or cluster";
+
+  const emptyText = () =>
+    q() ? `nothing matches "${q()}"` : mode() === "debug-node" ? "no nodes" : "no pods";
+
   return (
     <MenuBox
       title="New terminal"
-      count={rows().length}
+      count={matched().length}
       titleId="term-pick-title"
       modal
       overlay
       class="picker term-picker"
       onClose={props.onClose}
-      foot={<Hints items={[["type", "find"], ["↑/↓", "move"], ["tab", "shell / debug"], ["enter", "open"], ["esc", "close"]]} />}
+      foot={<Hints items={[["type", "find"], ["↑/↓", "move"], ["←/→", "fold"], ["tab", "mode"], ["enter", "open"], ["esc", "close"]]} />}
     >
       <div class="term-pick-modes" role="radiogroup" aria-label="What to open">
-        <button type="button" class="btn" classList={{ "btn-dim": mode() !== "shell" }} role="radio" aria-checked={mode() === "shell"} tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => mode() !== "shell" && toggle()}>
+        <button
+          type="button"
+          class="btn"
+          classList={{ "btn-dim": mode() !== "shell" }}
+          role="radio"
+          aria-checked={mode() === "shell"}
+          tabindex="-1"
+          title="Open an interactive shell inside an existing container of a pod"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => switchMode("shell")}
+        >
           &lt;Shell in a pod&gt;
-        </button>{" "}
-        <button type="button" class="btn" classList={{ "btn-dim": mode() !== "debug" }} role="radio" aria-checked={mode() === "debug"} tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => mode() !== "debug" && toggle()}>
-          &lt;Debug a pod or node&gt;
+        </button>
+        <button
+          type="button"
+          class="btn"
+          classList={{ "btn-dim": mode() !== "debug-pod" }}
+          role="radio"
+          aria-checked={mode() === "debug-pod"}
+          tabindex="-1"
+          title="Attach a temporary ephemeral debug container to a pod"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => switchMode("debug-pod")}
+        >
+          &lt;Debug a pod&gt;
+        </button>
+        <button
+          type="button"
+          class="btn term-pick-mode-node"
+          classList={{ "btn-dim": mode() !== "debug-node" }}
+          role="radio"
+          aria-checked={mode() === "debug-node"}
+          tabindex="-1"
+          title="Privileged host-level node debugger (requires 2FA / OTP)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => switchMode("debug-node")}
+        >
+          &lt;Debug a node&gt; <span class="term-pick-otp">OTP</span>
         </button>
       </div>
+      <Show when={mode() === "debug-node"}>
+        <div class="term-pick-hint">Privileged host-level node debug — requires 2FA/OTP verification.</div>
+      </Show>
       <input
         ref={input}
         class="theme-filter"
         type="text"
-        placeholder={mode() === "shell" ? "pod name, ns/name or cluster" : "pod or node name, ns/name or cluster"}
-        aria-label="Find a pod or node"
+        placeholder={placeholder()}
+        aria-label={mode() === "debug-node" ? "Find a node" : "Find a pod"}
         autocomplete="off"
         spellcheck={false}
         value={q()}
@@ -143,28 +290,130 @@ export function TermPicker(props: {
           setSel(0);
         }}
       />
-      <div class="picker-list term-pick-list" role="listbox" aria-labelledby="term-pick-title" aria-activedescendant={cur() ? `term-pick-${sel()}` : undefined}>
+      <div class="picker-list term-pick-list" role="tree" aria-labelledby="term-pick-title" aria-activedescendant={cur() ? `term-pick-${curIdx()}` : undefined}>
         <For each={rows()}>
-          {(c, i) => (
-            <div
-              id={`term-pick-${i()}`}
-              role="option"
-              class="picker-item term-pick-row"
-              classList={{ sel: cur() !== undefined && candidateKey(cur()!) === candidateKey(c) }}
-              aria-selected={cur() !== undefined && candidateKey(cur()!) === candidateKey(c)}
-              data-term-pick={`${c.cluster}/${c.kind}/${c.ns}/${c.name}`}
-              onClick={() => pick(c)}
-            >
-              <span class={`cl-mark term-tab-cluster ${lookClass(look(c.cluster)?.color)}`}>{visible(look(c.cluster)?.label || c.cluster)}</span>{" "}
-              <span class="term-pick-kind">{c.kind}</span> <span class="term-pick-name">{c.kind === "node" ? c.name : `${c.ns}/${c.name}`}</span>
-            </div>
-          )}
+          {(r, i) => {
+            const selected = () => cur()?.key === r.key;
+            const branch = isBranch(r);
+            return (
+              <div
+                id={`term-pick-${i()}`}
+                role="treeitem"
+                aria-level={r.depth + 1}
+                aria-expanded={branch ? ("expanded" in r && r.expanded) : undefined}
+                aria-selected={selected()}
+                class={`picker-item term-pick-row term-pick-d${r.depth} term-pick-t-${r.kind}`}
+                classList={{ sel: selected(), "term-pick-err": r.kind === "note" && !!r.err }}
+                data-term-pick={
+                  r.kind === "pod" || r.kind === "node"
+                    ? `${r.candidate.cluster}/${r.candidate.kind}/${r.candidate.ns}/${r.candidate.name}`
+                    : r.kind === "container"
+                      ? `${r.candidate.cluster}/container/${r.candidate.ns}/${r.candidate.name}/${r.container}`
+                      : r.key
+                }
+                onClick={() => {
+                  setSel(i());
+                  activate(r);
+                }}
+              >
+                <Show when={r.kind === "cluster"}>
+                  {(() => {
+                    const cr = r as Extract<PickTreeRow, { kind: "cluster" }>;
+                    const unit = mode() === "debug-node" ? (cr.count === 1 ? "node" : "nodes") : cr.count === 1 ? "pod" : "pods";
+                    return (
+                      <>
+                        <span class="term-tree-caret" aria-hidden="true">
+                          {cr.expanded ? "▾" : "▸"}
+                        </span>
+                        <span class={`cl-mark term-tab-cluster ${lookClass(look(cr.cluster)?.color)}`}>{visible(look(cr.cluster)?.label || cr.cluster)}</span>
+                        <span class="term-tree-count">
+                          {cr.count} {unit}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={r.kind === "ns"}>
+                  {(() => {
+                    const nr = r as Extract<PickTreeRow, { kind: "ns" }>;
+                    return (
+                      <>
+                        <span class="term-tree-caret" aria-hidden="true">
+                          {nr.expanded ? "▾" : "▸"}
+                        </span>
+                        <span class="term-tree-ns">{nr.ns}</span>
+                        <span class="term-tree-count">{nr.count}</span>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={r.kind === "pod"}>
+                  {(() => {
+                    const pr = r as Extract<PickTreeRow, { kind: "pod" }>;
+                    return (
+                      <>
+                        <span class="term-tree-caret" aria-hidden="true">
+                          {pr.expandable ? (pr.expanded ? "▾" : "▸") : "•"}
+                        </span>
+                        <span class="term-pick-kind">pod</span>
+                        <span class="term-pick-name">{pr.candidate.name}</span>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={r.kind === "container"}>
+                  {(() => {
+                    const kr = r as Extract<PickTreeRow, { kind: "container" }>;
+                    return (
+                      <>
+                        <span class="term-tree-caret" aria-hidden="true">
+                          └
+                        </span>
+                        <span class="term-pick-kind">ctr</span>
+                        <span class="term-pick-name">{kr.container}</span>
+                        <Show when={kr.ephemeral}>
+                          <span class="term-tree-tag">ephemeral</span>
+                        </Show>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={r.kind === "node"}>
+                  {(() => {
+                    const dr = r as Extract<PickTreeRow, { kind: "node" }>;
+                    return (
+                      <>
+                        <span class="term-tree-caret" aria-hidden="true">
+                          •
+                        </span>
+                        <span class="term-pick-kind">node</span>
+                        <span class="term-pick-name">{dr.candidate.name}</span>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={r.kind === "note"}>
+                  {(() => {
+                    const tr = r as Extract<PickTreeRow, { kind: "note" }>;
+                    return (
+                      <>
+                        <span class="term-tree-caret" aria-hidden="true">
+                          └
+                        </span>
+                        <span class="term-tree-note">{tr.text}</span>
+                      </>
+                    );
+                  })()}
+                </Show>
+              </div>
+            );
+          }}
         </For>
         <Show when={loading()}>
           <div class="picker-note"> reading the pods and nodes…</div>
         </Show>
         <Show when={!loading() && rows().length === 0}>
-          <div class="picker-note"> {q() ? `nothing matches "${q()}"` : mode() === "shell" ? "no pods" : "no pods or nodes"}</div>
+          <div class="picker-note"> {emptyText()}</div>
         </Show>
         <For each={notes()}>{(n) => <div class="picker-note cl-dim"> {n}</div>}</For>
       </div>

@@ -109,12 +109,14 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   await expect(tabs()).toHaveCount(1);
   await expect(page.locator("[data-shell-tip]")).toContainText("chroot /host bash --norc");
 
-  // Tab 2: alt-t opens the picker; tab switches it to debug, the node is found by name.
+  // Tab 2: alt-t opens the picker; Tab twice switches it to Debug a node, the node is found by name.
   await page.keyboard.press("Alt+KeyT");
   const picker = page.locator(".term-picker");
   await expect(picker).toBeVisible();
   await page.keyboard.press("Tab");
-  await expect(picker.getByRole("radio", { name: /Debug a pod or node/ })).toHaveAttribute("aria-checked", "true");
+  await expect(picker.getByRole("radio", { name: /Debug a pod/ })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Tab");
+  await expect(picker.getByRole("radio", { name: /Debug a node/ })).toHaveAttribute("aria-checked", "true");
   await page.keyboard.type(nodeName);
   const row = picker.locator(`[data-term-pick$="/node//${nodeName}"]`);
   await expect(row).toBeVisible({ timeout: 20_000 });

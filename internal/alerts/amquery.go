@@ -284,7 +284,10 @@ func (s *Service) Groups(ctx context.Context, cluster string, f am.AlertFilter) 
 	}
 	var re *regexp.Regexp
 	if recv != "" {
-		re = regexp.MustCompile("^(?:" + recv + ")$")
+		var err error
+		if re, err = regexp.Compile("^(?:" + recv + ")$"); err != nil {
+			return nil, am.ErrInvalid
+		}
 	}
 	byFP := map[model.Fingerprint]queried{}
 	var alerts []*alert.Alert

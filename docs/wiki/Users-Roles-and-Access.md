@@ -2,7 +2,7 @@
 
 > Local accounts, mandatory two-factor, groups and per-cluster roles.
 
-**On this page:** [Accounts](#accounts) · [Two-factor and passkeys](#two-factor-and-passkeys) · [Built-in groups](#built-in-groups) · [Per-cluster access table](#per-cluster-access-table) · [k9w cluster admin](#k9w-cluster-admin) · [Console capabilities](#console-capabilities) · [Editors and Secrets](#editors-and-secrets) · [Shared identity](#shared-identity) · [Checking rights](#checking-rights)
+**On this page:** [Accounts](#accounts) · [Recovering an admin account](#recovering-an-admin-account) · [Two-factor and passkeys](#two-factor-and-passkeys) · [Built-in groups](#built-in-groups) · [Per-cluster access table](#per-cluster-access-table) · [k9w cluster admin](#k9w-cluster-admin) · [Console capabilities](#console-capabilities) · [Editors and Secrets](#editors-and-secrets) · [Shared identity](#shared-identity) · [Checking rights](#checking-rights)
 
 k9w uses local accounts (no OIDC yet) with argon2id passwords, mandatory two-factor authentication (TOTP or WebAuthn passkeys) and step-up verification for sensitive actions. Every request to the Kubernetes API server is made by impersonation, so Kubernetes RBAC decides per cluster and namespace — the only exception is a remote cluster in [shared identity](#shared-identity) mode. Manage accounts and access in [Admin Console](Admin-Console), and review the threat model in [Security](Security).
 
@@ -16,6 +16,40 @@ kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 - Passwords need at least 12 characters; common ones are refused.
 - Other commands: `link`, `list`, `passwd`, `disable`, `enable`, `reset-2fa`, `unlock`, `delete`.
 - Super-admins can do the same in [Admin console > Users](Admin-Console).
+
+## Recovering an admin account
+
+When nobody can sign in as an administrator, run the `k9w user` commands inside the pod. They
+need access to the pod with `kubectl exec`, not a k9w sign-in. The same box is printed by
+`helm install` and `helm upgrade` (the chart's notes).
+
+Replace `k9w` with the namespace of the release, `deploy/k9w` with its Deployment, and `admin` with
+the account name. `link`, `passwd` and `reset-2fa` end the account's sessions.
+
+| Problem | Command |
+|---|---|
+| Forgot the password: print a new one-time link (72 hours) to choose one | `kubectl -n k9w exec deploy/k9w -- k9w user link admin` |
+| Set a password now (asked twice, no echo) | `kubectl -n k9w exec -it deploy/k9w -- k9w user passwd admin` |
+| Lost the authenticator app (TOTP) or passkey | `kubectl -n k9w exec deploy/k9w -- k9w user reset-2fa admin`, then `kubectl -n k9w exec deploy/k9w -- k9w user link admin` |
+| Too many failed sign-ins | `kubectl -n k9w exec deploy/k9w -- k9w user unlock admin` |
+| The account is disabled | `kubectl -n k9w exec deploy/k9w -- k9w user enable admin` |
+| Which accounts exist, their groups and second factors | `kubectl -n k9w exec deploy/k9w -- k9w user list` |
+
+- **Lost second factor:** a recovery code still signs in once. If none is left, `reset-2fa` removes
+  TOTP, passkeys and recovery codes; the new link from `link` sets the password and the second
+  factor again, and shows new recovery codes.
+- **Host name changed:** passkeys belong to the old host name and stop working. Sign in with TOTP
+  or a recovery code, or use `reset-2fa` as above.
+- **No administrator left:** create a new super-admin and open the link it prints:
+  `kubectl -n k9w exec deploy/k9w -- k9w user add rescue --group k9w:super-admin`.
+- **Local mode:** run the same commands on the machine, with `--users-file` (or
+  `K9W_USERS_FILE`), for example `k9w user link admin --users-file users.json`. A running server
+  sees the change within about 5 seconds.
+- Each command writes an audit line to the container log (`kubectl -n k9w logs deploy/k9w`).
+
+> [!WARNING]
+> Anyone who may `exec` into the k9w pod can take over any k9w account this way. Keep that right
+> (`pods/exec` in the k9w namespace) for the people who run k9w.
 
 ## Two-factor and passkeys
 

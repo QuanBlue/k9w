@@ -25,6 +25,7 @@ kubectl -n k9w logs deploy/k9w
 | Everyone hits the sign-in limit together | Set `trustedProxies` to your proxy's addresses |
 | Passkeys are not offered | They need a host name with HTTPS, or `localhost`, not an IP address |
 | Lost second factor | Use a recovery code, or an admin runs `k9w user reset-2fa <name>` |
+| Locked out of the admin account (password, second factor, disabled) | See [Recovering an admin account](Users-Roles-and-Access#recovering-an-admin-account) |
 
 <p align="center">
 <img src="images/access-denied.png" alt="Access denied screen" width="700"><br>

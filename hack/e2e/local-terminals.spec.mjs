@@ -172,7 +172,7 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   await down.locator("#term-down-path").fill("/tmp/k9w-e2e-missing");
   await down.getByRole("button", { name: "<Download>" }).click();
   await expect(down.locator("[data-term-file-error]")).toBeVisible({ timeout: 20_000 });
-  await page.keyboard.press("Escape");
+  await down.getByRole("button", { name: "<Close>" }).click();
   await expect(down).toBeHidden();
 
   // Leaving keeps both running: the header counts them and leads back.

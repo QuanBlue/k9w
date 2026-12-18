@@ -342,8 +342,6 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   expect(w.sent.filter((s) => s.includes('"op":"exec"')).length - execsBefore, "exec sent, refused, sent again").toBe(2);
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".term-tab-active")).toHaveClass(/term-tab-ended/);
-  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
   await signOut();
 });

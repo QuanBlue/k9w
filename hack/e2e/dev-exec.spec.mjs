@@ -629,8 +629,8 @@ test("an idle shell is closed by the server with the idle_timeout reason", async
   await gotoShell(pod);
   await waitTerm(page, PROMPT);
   await expect(page.locator(".flash-err")).toContainText("idle timeout", { timeout: Number(process.env.E2E_EXEC_IDLE) * 1000 + 20_000 });
-  // When the last tab ends on idle timeout, it closes and returns to the pods list.
-  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  // The idle tab closes automatically; no live tab remains.
+  await expect(page.locator(".term-tab-live")).toHaveCount(0);
 });
 
 test("live add, update and delete of a pod; its AGE ticks", async () => {

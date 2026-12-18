@@ -165,6 +165,15 @@ By default editors cannot read Secrets. The chart value `rbac.editorSecrets` cha
 
 More: [security.md](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#editors-and-secrets).
 
+## Alerts: silences and tokens
+
+- **Viewers** see the alerts of the namespaces they may read in `:alerts`.
+- **Editors** may silence an alert only with a single equality matcher on `namespace` of a namespace they may edit.
+- **k9w cluster admins** may create any silence on their cluster (protected namespaces stay refused).
+- **Super-admins** make, rotate and revoke the ingest, read and silence tokens (with a step-up). A `silence` token acts as a cluster admin; keep it secret.
+
+See [Alertmanager](Alertmanager#silences).
+
 ## Shared identity
 
 A remote cluster whose credentials cannot impersonate is still usable: everyone calls it with the kubeconfig, k9w enforces the roles itself, and roles are capped to what the kubeconfig can do. The cluster's own audit log then cannot tell users apart ([details](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#shared-identity)).

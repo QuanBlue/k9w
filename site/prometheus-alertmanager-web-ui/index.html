@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alertmanager-Compatible Alert Hub for Prometheus | k9w</title>
+<meta name="description" content="Send Prometheus and vmalert alerts to k9w: Alertmanager API v2, routing tree, silences and inhibit rules, plus built-in Kubernetes rules. Telegram and webhooks.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/prometheus-alertmanager-web-ui/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Alertmanager-Compatible Alert Hub for Prometheus | k9w">
+<meta property="og:description" content="Prometheus, kube-prometheus-stack and vmalert send alerts to k9w as to an Alertmanager. Route them to Telegram, Mattermost-compatible channels or webhooks, silence and inhibit them, and keep using amtool, Grafana and Karma.">
+<meta property="og:url" content="https://k9w.dev/prometheus-alertmanager-web-ui/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w Kubernetes web UI">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Alertmanager-Compatible Alert Hub for Prometheus | k9w">
+<meta name="twitter:description" content="Prometheus, kube-prometheus-stack and vmalert send alerts to k9w as to an Alertmanager. Route, silence and inhibit them, and keep using amtool, Grafana and Karma.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w Kubernetes web UI">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Features",
+      "item": "https://k9w.dev/#features"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Alertmanager-compatible alerts",
+      "item": "https://k9w.dev/prometheus-alertmanager-web-ui/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/prometheus-alertmanager-web-ui/",
+  "description": "Self-hosted Kubernetes web UI that receives Prometheus and vmalert alerts as an Alertmanager does, with a routing tree, silences, inhibition, history and Alertmanager API v2 for amtool, Grafana and Karma.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.6.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "featureList": [
+    "Receives Prometheus and vmalert alerts at /alertmanager/<cluster> with per-cluster ingest tokens",
+    "Pull mode reads /api/v1/alerts of the cluster's metrics source",
+    "Route tree, receivers (k9w channels and webhooks), inhibit rules, time intervals and silences",
+    "Alertmanager API v2 for amtool, Grafana and Karma",
+    "Built-in Kubernetes rules as alerts with labels and severity; 7 day alert history"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Can k9w replace Alertmanager?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "For many setups, yes. k9w follows the Alertmanager standard and uses the upstream Alertmanager packages: the alert model, alertmanager.yml sections (route, receivers, inhibit_rules, time_intervals), grouping timers, silences, inhibition and API v2. It does not do gossip clustering, and receivers are k9w channels (Telegram, Mattermost-compatible) and webhook_configs only; email, Slack and similar receiver types are not available."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I point Prometheus or vmalert at k9w?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Turn on alerts.receiver.enabled in Helm, make an ingest token for the cluster in Admin > Clusters > Edit > Alerts > Sources, then set path_prefix to /alertmanager/<cluster> with the token as bearer credentials (Prometheus alerting.alertmanagers, kube-prometheus-stack additionalAlertManagerConfigs), or -notifier.url and -notifier.bearerTokenFile for vmalert. k9w listens on its own port, 9094."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What if Prometheus cannot reach k9w?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Switch on alerts pull for the cluster. k9w then reads /api/v1/alerts of the cluster's metrics source every 30 seconds and puts the firing alerts into the same engine. With VictoriaMetrics, vmselect needs -vmalert.proxyURL, or the metrics source can be vmalert itself."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Who may silence an alert?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "An editor may silence an alert pinned by one equality matcher on a namespace they may edit. Any other silence needs a k9w cluster admin or a silence token. Tokens are made by a super-admin and shown once."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do amtool, Grafana and Karma work with k9w?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. k9w serves Alertmanager API v2 for each cluster on the web port at /alertmanager/<cluster>/api/v2/, with a read or silence token or a signed-in session. In Grafana turn off Receive Grafana Alerts: k9w does not take alerts from Grafana."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link active">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+          <a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a>
+        </div>
+      </div>
+      <a href="../#security">Security</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#compare" class="nav-dd-link">Compare</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-compare-menu" aria-label="Compare menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-compare-menu">
+          <a href="../k9s-in-browser/">k9w vs k9s</a>
+          <a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a>
+          <a href="../lens-alternative/">vs Lens &amp; OpenLens</a>
+          <a href="../headlamp-alternative/">vs Headlamp</a>
+        </div>
+      </div>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+    <div class="nav-mob" data-nav-mob>
+      <button type="button" class="nav-mob-btn" aria-expanded="false" aria-controls="nav-mobile-menu" aria-label="Open menu">
+        <svg class="nav-mob-ico nav-mob-ico-open" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><svg class="nav-mob-ico nav-mob-ico-close" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <details class="nav-mob-fallback">
+        <summary class="nav-mob-toggle" aria-label="Menu">
+          <svg class="nav-mob-ico nav-mob-ico-open" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><svg class="nav-mob-ico nav-mob-ico-close" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </summary>
+        <nav class="nav-mob-panel" id="nav-mobile-menu" aria-label="Mobile">
+          <a href="../#tour">Tour</a>
+          <details class="nav-mob-group">
+            <summary class="nav-mob-group-btn active">Features<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <div class="nav-mob-sub">
+              <a class="nav-mob-all" href="../#features">All features</a>
+              <div class="nav-mob-features" id="nav-mobile-features">
+              <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+              <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+              <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+              <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+              <a href="../helm-releases-web-ui/">Helm releases</a>
+              <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+              <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+              <a href="../kubernetes-web-ui-themes/">45 themes</a>
+              <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+              <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+              <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+              <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+              <a href="../kubectl-debug-in-browser/">Debug containers</a>
+              <a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a>
+              </div>
+            </div>
+          </details>
+          <a href="../#security">Security</a>
+          <a href="../#compare">Compare</a>
+          <a href="../#install">Install</a>
+          <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+          <div class="nav-mob-foot">
+            <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+            <a class="btn solid sm" href="../#install">Get k9w</a>
+          </div>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li class="crumb-dd"><a href="../#features">Features</a>
+          <ul class="crumb-menu" aria-label="All features">
+            <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+            <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+            <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+            <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+            <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+            <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+            <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+            <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+            <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+            <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+            <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+            <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+            <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+            <li><a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a></li>
+          </ul>
+        </li>
+        <li aria-current="page">Alertmanager</li>
+      </ol>
+    </nav>
+    <h1>Alerts from Prometheus and vmalert, handled like Alertmanager</h1>
+    <p class="lede">Point Prometheus, kube-prometheus-stack or vmalert at k9w and your rule alerts arrive next to k9w's own Kubernetes checks. One routing tree, one set of silences, inhibit rules and a 7 day history, with Telegram, Mattermost-compatible channels and webhooks as receivers. amtool, Grafana and Karma keep working through Alertmanager API v2.</p>
+    <div class="cta">
+      <a class="btn solid" href="#setup">Send alerts to k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Alertmanager"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Feature guides">
+    <nav class="feature-menu" aria-label="All features">
+      <p class="feature-menu-title">Features</p>
+      <ul>
+        <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+        <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+        <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+        <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+        <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+        <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+        <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+        <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+        <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+        <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+        <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+        <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+        <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+        <li><a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Feature pagination (top)">
+      <a class="pager-btn pager-prev" href="../kubectl-debug-in-browser/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Debug containers</span></span>
+      </a>
+      <span></span>
+    </nav>
+
+<section class="block">
+  <div class="head2">
+    <h2>One engine for Prometheus alerts and Kubernetes checks</h2>
+      <p>k9w uses the upstream Alertmanager packages, so alerts, fingerprints, grouping, silences and inhibition behave as you know them. Each cluster has its own engine. The 20 built-in rules now produce alerts with labels (<code>alertname="K9wCrashLoop"</code>, <code>severity</code>, <code>namespace</code>, <code>pod</code>) and go through the same routing as the alerts you send.</p>
+    </div>
+    <div class="points">
+      <article><h3>Push</h3><p>Prometheus and vmalert send alerts to <code>/alertmanager/&lt;cluster&gt;</code> on k9w's own port, with a per-cluster token that is shown once.</p></article>
+      <article><h3>Pull</h3><p>When Prometheus cannot reach k9w, k9w reads <code>/api/v1/alerts</code> of the cluster's metrics source every 30 seconds.</p></article>
+      <article><h3>Built-in rules</h3><p>Crash loops, OOM kills, node problems and the rest keep their switches and thresholds and gain labels and a severity.</p></article>
+    </div>
+</section>
+
+<section class="block line" id="setup">
+  <div class="head2">
+    <h2>Send alerts from Prometheus, kube-prometheus-stack or vmalert</h2>
+      <p>Turn the receiver on (it is off by default), make an ingest token in <strong>Admin &gt; Clusters &gt; Edit &gt; Alerts &gt; Sources</strong>, and add k9w as an Alertmanager. The path is <code>/alertmanager/default</code> for the primary cluster or <code>/alertmanager/&lt;cluster id&gt;</code>.</p>
+    </div>
+    <div class="two-col">
+      <div class="code">
+<pre><code><span class="c"># Helm: listen on port 9094, allow senders</span>
+helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
+  --set alerts.receiver.enabled=true
+kubectl label ns monitoring k9w.io/alerts-sender=true
+
+<span class="c"># vmalert</span>
+-notifier.url=http://k9w.k9w.svc:9094/alertmanager/default
+-notifier.bearerTokenFile=/etc/vmalert/k9w/token</code></pre>
+      </div>
+      <div class="code">
+<pre><code><span class="c"># Prometheus</span>
+alerting:
+  alertmanagers:
+    - scheme: http
+      path_prefix: /alertmanager/default
+      authorization:
+        type: Bearer
+        credentials_file: /etc/prometheus/secrets/k9w-alerts/token
+      static_configs:
+        - targets: ['k9w.k9w.svc:9094']</code></pre>
+      </div>
+    </div>
+    <p class="note">From outside the cluster set <code>ingress.alertsReceiver.enabled=true</code> so the normal Ingress carries the two ingest routes. Limits: 1 MiB per body, 1000 alerts per request, 2000 active external alerts per cluster, 20 requests a second per token.</p>
+</section>
+
+<section class="block line">
+  <div class="head2">
+    <h2>Routing, receivers, silences and inhibition</h2>
+      <p>Edit the cluster's Alertmanager configuration as a form or as YAML, import an existing <code>alertmanager.yml</code>, and test labels to see which route an alert takes.</p>
+    </div>
+    <div class="two-col">
+      <div class="panel-box accent">
+        <h3>Configuration</h3>
+        <ul>
+          <li><strong>Route tree:</strong> <code>group_by</code>, <code>group_wait</code>, <code>group_interval</code>, <code>repeat_interval</code>, <code>continue</code>, matchers and time intervals.</li>
+          <li><strong>Receivers:</strong> k9w channels (Telegram, Mattermost-compatible) chosen by ID, so no secret is in the YAML, and <code>webhook_configs</code> URLs. Each receiver can have its own message template.</li>
+          <li><strong>Inhibit rules:</strong> by default a kube-prometheus alert such as <code>KubePodCrashLooping</code> suppresses the built-in alert for the same pod, so you hear about it once.</li>
+        </ul>
+      </div>
+      <div class="panel-box">
+        <h3>Silences and history</h3>
+        <ul>
+          <li><strong>Editors</strong> may silence an alert pinned to a namespace they may edit; <strong>cluster admins</strong> and <code>silence</code> tokens may silence anything.</li>
+          <li><strong><kbd>s</kbd> in <code>:alerts</code></strong> creates a silence from an alert's labels.</li>
+          <li><strong>History:</strong> fired, resolved, silenced, inhibited, sent and failed, kept 7 days.</li>
+        </ul>
+      </div>
+    </div>
+</section>
+
+<section class="block line">
+  <div class="head2">
+    <h2>The :alerts view and the tools you already use</h2>
+      <p><code>:alerts</code> lists the alerts of the cluster you may see, with state, severity, object, age and source. <kbd>d</kbd> shows details, <kbd>s</kbd> silences, <kbd>a</kbd> asks the assistant, <kbd>o</kbd> opens the object, <kbd>m</kbd> groups, <kbd>v</kbd> and <kbd>t</kbd> filter by severity and state.</p>
+    </div>
+    <div class="points">
+      <article><h3>amtool</h3><p>Use <code>--alertmanager.url=https://k9w.example.com/alertmanager/default</code> with a <code>read</code> or <code>silence</code> token.</p></article>
+      <article><h3>Grafana</h3><p>Add an Alertmanager data source with the same URL and an <code>Authorization: Bearer</code> header. Turn off <em>Receive Grafana Alerts</em>.</p></article>
+      <article><h3>Karma</h3><p>List k9w as a server with <code>proxy: true</code> and the token header.</p></article>
+    </div>
+    <p class="note">Not included: gossip clustering and receiver types other than k9w channels and webhooks. Details in the <a href="https://github.com/QuanBlue/k9w/wiki/Alertmanager">wiki guide</a>, <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#alerts-from-prometheus-and-vmalert">deploy reference</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0029-alertmanager.md">ADR 0029</a>.</p>
+</section>
+
+<section class="block line">
+  <div class="wrap narrow" style="width:100%">
+    <h2 class="center">Frequently asked questions about alerts in k9w</h2>
+    <details><summary>Can k9w replace Alertmanager?</summary><p>For many setups, yes. k9w follows the Alertmanager standard and uses the upstream Alertmanager packages: the alert model, alertmanager.yml sections (route, receivers, inhibit_rules, time_intervals), grouping timers, silences, inhibition and API v2. It does not do gossip clustering, and receivers are k9w channels (Telegram, Mattermost-compatible) and webhook_configs only; email, Slack and similar receiver types are not available.</p></details>
+    <details><summary>How do I point Prometheus or vmalert at k9w?</summary><p>Turn on alerts.receiver.enabled in Helm, make an ingest token for the cluster in Admin &gt; Clusters &gt; Edit &gt; Alerts &gt; Sources, then set path_prefix to /alertmanager/&lt;cluster&gt; with the token as bearer credentials (Prometheus alerting.alertmanagers, kube-prometheus-stack additionalAlertManagerConfigs), or -notifier.url and -notifier.bearerTokenFile for vmalert. k9w listens on its own port, 9094.</p></details>
+    <details><summary>What if Prometheus cannot reach k9w?</summary><p>Switch on alerts pull for the cluster. k9w then reads /api/v1/alerts of the cluster's metrics source every 30 seconds and puts the firing alerts into the same engine. With VictoriaMetrics, vmselect needs -vmalert.proxyURL, or the metrics source can be vmalert itself.</p></details>
+    <details><summary>Who may silence an alert?</summary><p>An editor may silence an alert pinned by one equality matcher on a namespace they may edit. Any other silence needs a k9w cluster admin or a silence token. Tokens are made by a super-admin and shown once.</p></details>
+    <details><summary>Do amtool, Grafana and Karma work with k9w?</summary><p>Yes. k9w serves Alertmanager API v2 for each cluster on the web port at /alertmanager/&lt;cluster&gt;/api/v2/, with a read or silence token or a signed-in session. In Grafana turn off Receive Grafana Alerts: k9w does not take alerts from Grafana.</p></details>
+  </div>
+</section>
+
+    <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../kubectl-debug-in-browser/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Debug containers</span></span>
+      </a>
+      <span></span>
+    </nav>
+  </div>
+</div>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h3>Product</h3><a href="../#tour">Tour</a><a href="../#features">All features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../kubernetes-ai-assistant/">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h3>Compare</h3><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

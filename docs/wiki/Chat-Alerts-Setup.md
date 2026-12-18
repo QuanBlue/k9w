@@ -2,6 +2,9 @@
 
 > Send per-cluster Kubernetes alerts and run k9w's read-only AI assistant in Telegram, Mattermost, or any chat platform built on the Mattermost API v4.
 
+> [!NOTE]
+> Alerts now go through the Alertmanager engine of each cluster: routing tree, silences, inhibition and history, and alerts from Prometheus and vmalert next to the built-in rules. The channels below are the receivers. See [Alerts from Prometheus and VictoriaMetrics](Alertmanager).
+
 **On this page:** [Overview](#overview) · [Concepts](#concepts) · [Telegram, step by step](#telegram-step-by-step) · [Mattermost-compatible, step by step](#mattermost-compatible-step-by-step) · [Helm examples](#helm-examples) · [Using it](#using-it) · [Limits and safety](#limits-and-safety) · [Troubleshooting](#troubleshooting)
 
 ## Overview

@@ -157,6 +157,21 @@ After a reload the tabs come back **closed** and open only when you ask (<kbd>En
 | <kbd>v</kbd> | Values (needs Secret reveal) |
 | <kbd>Ctrl-d</kbd> | Uninstall |
 
+## Alerts (`:alerts`)
+
+| Key | Action |
+|---|---|
+| <kbd>d</kbd> | Details: labels, annotations, receivers, what silences or inhibits it |
+| <kbd>s</kbd> | Silence the alert |
+| <kbd>a</kbd> | Ask the assistant about the alert |
+| <kbd>o</kbd> | Open the object of the alert |
+| <kbd>m</kbd> | Alerts or alert groups |
+| <kbd>v</kbd> | Filter by severity (cycle) |
+| <kbd>t</kbd> | Filter by state: active, silenced, inhibited (cycle) |
+| <kbd>r</kbd> | Read again |
+
+See [Alertmanager](Alertmanager).
+
 ## Admin console (`:admin`)
 
 | Key | Where | Action |
@@ -182,6 +197,7 @@ After a reload the tabs come back **closed** and open only when you ask (<kbd>En
 | `:overview` `:pulses` | Overview, Pulses dashboard |
 | `:rightsizing [ns\|all]` `:rsz` | Right-sizing and sizing report (when on) |
 | `:helm` `:xray <resource>` `:rbac` `:can-i` | Helm, XRay, RBAC rules, your rights |
+| `:alerts` | Alerts of the cluster (Alertmanager API v2) |
 | `:pf` `:bm` | Port forwards, bookmarks |
 | `:ai` `:aikeys` | Assistant, your API keys |
 | `:admin [section]` `:users` `:stats` `:audit` `:backup` | Admin console (e.g. `:admin alerts`, `:admin clusters`) |

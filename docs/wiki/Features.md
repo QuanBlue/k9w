@@ -22,6 +22,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 | [Sign-in](#sign-in) | TOTP, passkeys, recovery codes, step-up, personal profile & activity | [Security](Security) |
 | [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and chat assistant | [AI Assistant](AI-Assistant) · [AI guide](https://k9w.dev/kubernetes-ai-assistant/) |
 | [Chat alerts](#alerts) | Many Telegram and Mattermost-compatible channels per cluster plus read-only group/channel assistant | [Chat Alerts Setup](Chat-Alerts-Setup) · [Admin Console](Admin-Console) |
+| [Alertmanager](#alertmanager) | Receives alerts from Prometheus and vmalert, routing tree, silences, inhibition, history; API v2 for amtool, Grafana, Karma | [Alertmanager](Alertmanager) |
 | [Admin console](#admin) | Eight sections for accounts, clusters, alerts and settings | [Admin Console](Admin-Console) |
 | [Audit and backup](#audit) | Audit log, usage & security statistics, encrypted backups | [Backup and Restore](Backup-and-Restore) |
 | [Look and feel](#look) | k9s keys, command bar, 45 themes, right-click menu | [Keybindings](Keybindings) · [Command bar](https://k9w.dev/kubernetes-command-bar-aliases/) · [Drill down](https://k9w.dev/kubernetes-drill-down-navigation/) · [45 themes](https://k9w.dev/kubernetes-web-ui-themes/) |
@@ -210,6 +211,16 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 - **Group and channel assistant:** members of a linked group or channel can ask `/ask <question>` (Telegram), `@<bot> <question>`, reply to a bot message, or use **Ask AI** under an alert. While investigating, the bot edits a live `Thinking…` message in place with throttled step updates matching the web assistant, then replaces it with a formatted answer (or a clear error message). Read-only under the cluster's configured group role (`viewer` by default) and namespace scope, never reads Secrets, cannot propose or make changes, rate limited and audited without message text.
 - **Several Telegram bots in one group:** make every k9w bot a group admin (no rights needed) or disable privacy mode so every form (`/ask@<bot> …`, `/ask @<bot> …`, `/ask … @<bot>`, `@<bot> …`) reaches the named bot while others stay quiet, and an unnamed `/ask …` is answered only by the bot users talked to last (fresh group: one bot only; without group admin in privacy mode, use `/ask@<bot> …` with no space — see [Several bots in one group](Chat-Alerts-Setup#several-bots-in-one-group)).
 - **Private Secret links and paired chat (opt-in):** paired users (`:telegram`, **Profile > Chat apps**) can verify with a 6-digit TOTP code in private chat for a 30-minute window to ask questions and prepare change proposals as their own k9w identity (approved in k9w, never in chat) and, when a super-admin turns on **Private Secret links** (`privateSecrets`, off by default) alongside `feature-secret-reveal`, request one-time 60-second `#tgsecret=` browser links via `/secret [cluster] <ns>/<name>` or `secret [cluster] <ns>/<name>`. With **Secrets in private chat** (`secretsInChat`, off by default) the Telegram bot sends values and deletes them after a minute; Mattermost-compatible DMs have their own switch (**Secrets in Mattermost DMs**, `mmSecretsInChat`, off by default) and otherwise send a one-time link.
+
+<a name="alertmanager"></a>
+
+### Alertmanager-compatible alert hub
+
+- **Push:** Prometheus, kube-prometheus-stack, vmalert and the VMAlert resource send alerts to `/alertmanager/<cluster>` with a per-cluster ingest token (off by default, own port 9094).
+- **Pull:** for remote clusters, k9w reads `/api/v1/alerts` of the cluster's metrics source.
+- **Alertmanager engine per cluster:** route tree, receivers (k9w channels and webhooks), inhibit rules, time intervals, silences and a 7 day history; built-in rules carry `K9w*` alert names, labels and severity.
+- **Tools:** API v2 for amtool, Grafana's Alertmanager data source and Karma; the `:alerts` view lists, silences and asks the assistant about alerts.
+- Not included: gossip clustering and receiver types other than k9w channels and webhooks. See [Alertmanager](Alertmanager) and [the feature page](https://k9w.dev/prometheus-alertmanager-web-ui/).
 - **Account security notices:** paired users (`:telegram`) receive personal security notices in every paired private chat by default: new-browser sign-ins, password, authenticator, passkey and recovery-code changes, lockouts, pairing events, and administrator resets, disables, enables or group changes. Turning them off requires a step-up and sends one last notice; CLI `k9w user …` commands run in another process and send none.
 
 <a name="admin"></a>

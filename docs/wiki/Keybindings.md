@@ -161,8 +161,8 @@ After a reload the tabs come back **closed** and open only when you ask (<kbd>En
 
 | Key | Action |
 |---|---|
-| <kbd>d</kbd> | Details: labels, annotations, receivers, what silences or inhibits it |
-| <kbd>s</kbd> | Silence the alert |
+| <kbd>Enter</kbd> / <kbd>d</kbd> | Details: labels, annotations, receivers, what silences or inhibits it |
+| <kbd>s</kbd> | Open a new silence with the alert’s labels |
 | <kbd>a</kbd> | Ask the assistant about the alert |
 | <kbd>o</kbd> | Open the object of the alert |
 | <kbd>m</kbd> | Alerts or alert groups |

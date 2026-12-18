@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/alerts"
@@ -151,11 +152,13 @@ func (s *alertsAPI) history(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	}
 	hq := alerts.HistoryQuery{Fingerprint: r.URL.Query().Get("fingerprint"), Limit: limit}
 	if v := r.URL.Query().Get("before"); v != "" {
-		t, err := time.Parse(time.RFC3339Nano, v)
-		if err != nil {
-			return settingsErr(http.StatusBadRequest, "invalid_before", "before must be an RFC 3339 time")
+		stamp, seq, cursor := strings.Cut(v, "/")
+		t, timeErr := time.Parse(time.RFC3339Nano, stamp)
+		n, seqErr := strconv.ParseUint(seq, 10, 64)
+		if timeErr != nil || cursor && (seqErr != nil || n == 0) {
+			return settingsErr(http.StatusBadRequest, "invalid_before", "before must be a history cursor or an RFC 3339 time")
 		}
-		hq.Before = t
+		hq.Before, hq.BeforeSequence = t, n
 	}
 	recs, more, err := s.alerts.History(r.Context(), id, hq)
 	if err != nil {
@@ -164,6 +167,11 @@ func (s *alertsAPI) history(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	if recs == nil {
 		recs = []alerts.HistoryEntry{}
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{"cluster": id, "records": recs, "more": more})
+	out := map[string]any{"cluster": id, "records": recs, "more": more}
+	if more {
+		last := recs[len(recs)-1]
+		out["nextBefore"] = last.At.UTC().Format(time.RFC3339Nano) + "/" + strconv.FormatUint(last.Sequence, 10)
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }

@@ -22,6 +22,7 @@ import (
 // started and only for clusters whose switch is on.
 func (a *App) newPull(reg *clusters.Registry, now func() time.Time, log *slog.Logger) *ampull.Puller {
 	return ampull.New(ampull.Options{
+		Backend:   a.ingest.Backend(),
 		Endpoints: a.sources,
 		Clusters: func() []string {
 			known := reg.Known()
@@ -84,7 +85,10 @@ func (m *metricsAPI) pullView(ctx context.Context, cluster string) (alertsPullVi
 	}
 	var st ampull.Status
 	if m.pull != nil {
-		st = m.pull.Status(cluster)
+		st, err = m.pull.Status(ctx, cluster, on)
+		if err != nil {
+			return alertsPullView{}, err
+		}
 	}
 	st.Enabled = on
 	return alertsPullView{Cluster: cluster, Status: st, Writable: m.src.Writable()}, nil

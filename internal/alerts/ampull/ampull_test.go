@@ -169,6 +169,15 @@ func snap(t *testing.T, p *Puller, cluster string) map[string]*alert.Alert {
 	return out
 }
 
+func status(t *testing.T, p *Puller, cluster string) Status {
+	t.Helper()
+	st, err := p.Status(t.Context(), cluster, p.enabled(cluster))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 func drain(p *Puller) []string {
 	var out []string
 	for {
@@ -239,7 +248,7 @@ func TestVmalertShapeFallsBackOn404(t *testing.T) {
 	if p := f.seen(); len(p) != 2 || p[0] != "/api/v1/alerts" || p[1] != "/vmalert/api/v1/alerts" {
 		t.Fatalf("paths = %v, want /api/v1/alerts then /vmalert/api/v1/alerts", p)
 	}
-	if st := r.p.Status("default"); st.LastError != "" || st.Alerts != 1 {
+	if st := status(t, r.p, "default"); st.LastError != "" || st.Alerts != 1 {
 		t.Fatalf("status = %+v", st)
 	}
 }
@@ -288,7 +297,7 @@ func TestTwoMissesResolveAndTenMinutesDrop(t *testing.T) {
 	if c := drain(r.p); len(c) != 1 {
 		t.Fatalf("changed on resolve = %v", c)
 	}
-	if st := r.p.Status("default"); st.Alerts != 1 || st.Resolved != 1 {
+	if st := status(t, r.p, "default"); st.Alerts != 1 || st.Resolved != 1 {
 		t.Fatalf("status = %+v", st)
 	}
 
@@ -327,7 +336,7 @@ func TestCapPerCluster(t *testing.T) {
 	f.set(as...)
 	r := newRig(t, endpoints{"default": f.endpoint(t, "")}, nil)
 	r.p.Poll(context.Background())
-	st := r.p.Status("default")
+	st := status(t, r.p, "default")
 	if st.Alerts != MaxAlerts || st.Dropped != 50 {
 		t.Fatalf("status = %+v, want %d kept and 50 dropped", st, MaxAlerts)
 	}
@@ -389,7 +398,7 @@ func TestClippingAndInvalidAlerts(t *testing.T) {
 	if _, ok := a.Labels["empty"]; ok {
 		t.Fatal("an empty label must be dropped")
 	}
-	if st := r.p.Status("default"); st.Dropped != 2 {
+	if st := status(t, r.p, "default"); st.Dropped != 2 {
 		t.Fatalf("dropped = %d, want 2", st.Dropped)
 	}
 }
@@ -400,14 +409,14 @@ func TestErrorStatusAndRecovery(t *testing.T) {
 	r := newRig(t, endpoints{"default": f.endpoint(t, "")}, nil)
 	ctx := context.Background()
 	r.p.Poll(ctx)
-	if st := r.p.Status("default"); !st.Enabled || st.LastSuccess.IsZero() || st.LastError != "" || st.Alerts != 1 || st.IntervalSeconds != 30 {
+	if st := status(t, r.p, "default"); !st.Enabled || st.LastSuccess.IsZero() || st.LastError != "" || st.Alerts != 1 || st.IntervalSeconds != 30 {
 		t.Fatalf("status after a read = %+v", st)
 	}
 
 	f.setStatus(500)
 	r.advance(DefaultInterval)
 	r.p.Poll(ctx)
-	st := r.p.Status("default")
+	st := status(t, r.p, "default")
 	if st.LastError == "" || !st.LastErrorAt.Equal(r.now) || st.Errors != 1 || !st.LastSuccess.Equal(t0) {
 		t.Fatalf("status after an error = %+v", st)
 	}
@@ -426,7 +435,7 @@ func TestErrorStatusAndRecovery(t *testing.T) {
 	f.setStatus(200)
 	r.advance(DefaultInterval)
 	r.p.Poll(ctx)
-	if st = r.p.Status("default"); st.LastSuccess.IsZero() || !st.LastSuccess.Equal(r.now) || st.Errors != 1 {
+	if st = status(t, r.p, "default"); st.LastSuccess.IsZero() || !st.LastSuccess.Equal(r.now) || st.Errors != 1 {
 		t.Fatalf("status after recovery = %+v", st)
 	}
 }
@@ -437,7 +446,7 @@ func TestNoMetricsSourceIsAnError(t *testing.T) {
 		o.Enabled = func(string) bool { return true }
 	})
 	r.p.Poll(context.Background())
-	if st := r.p.Status("prod"); !strings.Contains(st.LastError, "no metrics source") || st.Errors != 1 {
+	if st := status(t, r.p, "prod"); !strings.Contains(st.LastError, "no metrics source") || st.Errors != 1 {
 		t.Fatalf("status = %+v", st)
 	}
 }
@@ -460,7 +469,7 @@ func TestSwitchOffDropsTheAlerts(t *testing.T) {
 	if c := drain(r.p); len(c) != 1 {
 		t.Fatalf("the engine must be told: %v", c)
 	}
-	if st := r.p.Status("default"); st.Enabled || st.Alerts != 0 {
+	if st := status(t, r.p, "default"); st.Enabled || st.Alerts != 0 {
 		t.Fatalf("status = %+v", st)
 	}
 }
@@ -574,7 +583,7 @@ func TestRemoteClusterThroughTheServiceProxy(t *testing.T) {
 		t.Fatalf("paths at the fake = %v", paths)
 	}
 	// The primary cluster has the switch off and no source.
-	if len(snap(t, p, "default")) != 0 || p.Status("default").Enabled {
+	if len(snap(t, p, "default")) != 0 || status(t, p, "default").Enabled {
 		t.Fatal("the primary cluster must stay off")
 	}
 }
@@ -584,5 +593,90 @@ func TestSnapshotOfUnknownClusterIsEmpty(t *testing.T) {
 	as, err := r.p.Snapshot(context.Background(), "nope")
 	if err != nil || len(as) != 0 {
 		t.Fatalf("= %v, %v", as, err)
+	}
+}
+
+func TestSharedSnapshotsAndStatusAcrossReplicas(t *testing.T) {
+	f := newFakeProm(t)
+	f.set(firing("PodDown", "p1"))
+	backend := store.NewMemoryBackend()
+	var leader atomic.Bool
+	leader.Store(true)
+	eps := endpoints{"default": f.endpoint(t, ""), "prod": f.endpoint(t, "")}
+	a := newRig(t, eps, func(o *Options) {
+		o.Backend = backend
+		o.IsLeader = func(string) bool { return leader.Load() }
+	})
+	b := newRig(t, eps, func(o *Options) {
+		o.Backend = backend
+		o.IsLeader = func(string) bool { return !leader.Load() }
+	})
+
+	ctx := t.Context()
+	pollBoth := func() {
+		t.Helper()
+		a.p.Poll(ctx)
+		b.p.Poll(ctx)
+	}
+	advance := func(d time.Duration) {
+		a.advance(d)
+		b.advance(d)
+	}
+	pollBoth()
+	stored, _ := backend.Load(ctx)
+	if stored.Version != "1" || len(stored.Data) != 2 || len(f.seen()) != 2 {
+		t.Fatalf("want one batch and one poll per cluster, version=%s paths=%v", stored.Version, f.seen())
+	}
+	for id := range eps {
+		if got := snap(t, b.p, id)["p1"]; got == nil || got.ResolvedAt(b.now) || got.Annotations["summary"] != "PodDown on p1" {
+			t.Fatalf("%s: follower alert = %v", id, got)
+		}
+		if st := status(t, b.p, id); !st.LastSuccess.Equal(t0) || st.Reads != 1 || st.Alerts != 1 {
+			t.Fatalf("%s: follower status = %+v", id, st)
+		}
+	}
+
+	advance(DefaultInterval)
+	pollBoth()
+	if next, _ := backend.Load(ctx); next.Version != stored.Version {
+		t.Fatal("the unchanged poll wrote to the store")
+	}
+	advance(DefaultInterval)
+	pollBoth()
+	if got := snap(t, b.p, "default")["p1"]; got == nil || !got.EndsAt.Equal(b.now.Add(3*DefaultInterval)) {
+		t.Fatalf("the follower did not get the refreshed end: %v", got)
+	}
+
+	f.setStatus(500)
+	advance(DefaultInterval)
+	pollBoth()
+	if st := status(t, b.p, "default"); st.LastError == "" || !st.LastErrorAt.Equal(b.now) || !st.LastSuccess.Equal(t0.Add(2*DefaultInterval)) {
+		t.Fatalf("follower status after the leader's failed poll = %+v", st)
+	}
+
+	f.setStatus(200)
+	f.set()
+	advance(DefaultInterval)
+	pollBoth() // First miss is stored with the snapshot.
+	leader.Store(false)
+	advance(DefaultInterval)
+	pollBoth() // Second miss resolves the alert on the new leader.
+	if got := snap(t, a.p, "default")["p1"]; got == nil || !got.EndsAt.Equal(a.now) {
+		t.Fatalf("the former leader did not get the resolution: %v", got)
+	}
+	if st := status(t, a.p, "default"); st.Alerts != 0 || st.Resolved != 1 || st.Reads != 6 || st.Errors != 1 {
+		t.Fatalf("former leader status = %+v", st)
+	}
+	advance(ResolvedKeep + time.Second)
+	if got := snap(t, a.p, "default"); len(got) != 0 {
+		t.Fatalf("the follower kept expired resolutions: %v", got)
+	}
+
+	a.setOn("default", false)
+	b.setOn("default", false)
+	pollBoth()
+	stored, _ = backend.Load(ctx)
+	if _, ok := stored.Data[pullKey("default")]; ok {
+		t.Fatal("disabling pull did not remove the stored snapshot")
 	}
 }

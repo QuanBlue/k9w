@@ -6,8 +6,8 @@
 // It reads GET <source>/api/v1/alerts every 30 s through the metrics source of
 // the cluster (internal/metricsrc: its URL, authentication, remote *.svc service
 // proxy, address policy and label filter). Only firing alerts are kept. The
-// alerts are held in memory by the replica that polls, which is the leader of the
-// alerts; a new leader reads them again within one interval.
+// alerts leader polls and shares the snapshots and status through the
+// Alertmanager store.
 package ampull
 
 import (
@@ -25,6 +25,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/alerts/am"
 	"github.com/QuanBlue/k9w/internal/alerts/amingest"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Defaults and limits.
@@ -51,6 +52,8 @@ type Endpoints interface {
 
 // Options of a Puller.
 type Options struct {
+	// Backend shares the pull snapshot and status across replicas.
+	Backend store.Backend
 	// Endpoints supplies the metrics sources.
 	Endpoints Endpoints
 	// Clusters lists the IDs of the clusters.
@@ -74,6 +77,7 @@ type Puller struct {
 	log      *slog.Logger
 	now      func() time.Time
 
+	pollMu   sync.Mutex
 	mu       sync.Mutex
 	leaderFn func(cluster string) bool
 	clusters map[string]*state
@@ -87,25 +91,22 @@ var _ am.Source = (*Puller)(nil)
 
 // item is one alert of a cluster.
 type item struct {
-	labels      model.LabelSet
-	annotations model.LabelSet
-	startsAt    time.Time
-	endsAt      time.Time
-	missed      int
-	resolved    bool
-	updatedAt   time.Time
+	Labels      model.LabelSet `json:"l"`
+	Annotations model.LabelSet `json:"a,omitempty"`
+	StartsAt    time.Time      `json:"s"`
+	EndsAt      time.Time      `json:"e"`
+	UpdatedAt   time.Time      `json:"u"`
+	Missed      int            `json:"m,omitempty"`
+	Resolved    bool           `json:"r,omitempty"`
 }
 
 type state struct {
-	items       map[model.Fingerprint]*item
-	lastSuccess time.Time
-	lastError   string
-	lastErrorAt time.Time
-	errors      int64
-	reads       int64
-	dropped     int
+	Items  map[model.Fingerprint]*item `json:"alerts"`
+	Status Status                      `json:"status"`
 	// sig changes when the alerts do, apart from the end of firing ones.
-	sig string
+	sig     string
+	savedAt time.Time
+	dirty   bool
 }
 
 // New returns a Puller. Call Start to read in the background.
@@ -195,31 +196,29 @@ func (p *Puller) run(ctx context.Context) {
 	}
 }
 
-// Poll reads every cluster that is due: switch on and leader here. A cluster
-// that is not has its alerts dropped. The background loop calls it every interval.
+// Poll reads the enabled clusters this replica leads, then writes one batch
+// of changed snapshots. A replica that loses the lease drops its local state.
 func (p *Puller) Poll(ctx context.Context) {
+	p.pollMu.Lock()
+	defer p.pollMu.Unlock()
+
 	var ids []string
 	if p.o.Clusters != nil {
 		ids = p.o.Clusters()
 	}
-	var wg sync.WaitGroup
+	var leading, enabled []string
 	for _, id := range ids {
-		if p.o.Enabled == nil || !p.o.Enabled(id) || !p.leader(id) {
-			p.forget(id)
-			continue
+		if p.leader(id) {
+			leading = append(leading, id)
+			if p.enabled(id) {
+				enabled = append(enabled, id)
+			}
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			p.pollOne(ctx, id)
-		}()
 	}
-	wg.Wait()
-	// Clusters that are gone.
 	p.mu.Lock()
 	var gone []string
 	for id := range p.clusters {
-		if !slices.Contains(ids, id) {
+		if !slices.Contains(enabled, id) {
 			gone = append(gone, id)
 		}
 	}
@@ -227,6 +226,30 @@ func (p *Puller) Poll(ctx context.Context) {
 	for _, id := range gone {
 		p.forget(id)
 	}
+	if len(leading) == 0 {
+		return
+	}
+
+	var base store.Snapshot
+	var err error
+	if p.o.Backend != nil {
+		base, err = p.o.Backend.Load(ctx)
+		if err != nil && ctx.Err() == nil {
+			p.log.Warn("alerts pull: cannot read the shared store", "err", err)
+		}
+	}
+	var wg sync.WaitGroup
+	for _, id := range enabled {
+		wg.Go(func() { p.pollOne(ctx, id, base.Data[pullKey(id)]) })
+	}
+	wg.Wait()
+	if p.o.Backend != nil && err == nil {
+		p.persist(ctx, base, leading, enabled)
+	}
+}
+
+func (p *Puller) enabled(cluster string) bool {
+	return p.o.Enabled != nil && p.o.Enabled(cluster)
 }
 
 // forget drops what is held for cluster; its alerts end for the engine.
@@ -240,30 +263,56 @@ func (p *Puller) forget(cluster string) {
 	}
 }
 
-func (p *Puller) pollOne(ctx context.Context, cluster string) {
+func (p *Puller) pollOne(ctx context.Context, cluster string, raw []byte) {
 	alerts, err := p.read(ctx, cluster)
+	if ctx.Err() != nil || !p.leader(cluster) || !p.enabled(cluster) {
+		return
+	}
 	now := p.now()
 	p.mu.Lock()
 	st := p.clusters[cluster]
 	if st == nil {
-		st = &state{items: map[model.Fingerprint]*item{}}
+		var loadErr error
+		st, loadErr = decodeState(raw)
+		if loadErr != nil {
+			p.log.Warn("alerts pull: replacing an unreadable snapshot", "cluster", cluster, "err", loadErr)
+		}
+		if st == nil {
+			st = &state{Items: map[model.Fingerprint]*item{}, dirty: true}
+		} else {
+			st.savedAt = st.Status.LastSuccess
+			if st.Status.LastErrorAt.After(st.savedAt) {
+				st.savedAt = st.Status.LastErrorAt
+			}
+			st.sig = st.signature()
+		}
 		p.clusters[cluster] = st
 	}
-	st.reads++
+	lastFailed := st.Status.LastErrorAt.After(st.Status.LastSuccess)
+	st.Status.Reads++
 	if err != nil {
-		st.errors++
-		st.lastError, st.lastErrorAt = err.Error(), now
-		p.mu.Unlock()
-		p.log.Warn("alerts pull: cannot read the alerts", "cluster", cluster, "err", err)
-		return
+		st.dirty = st.dirty || !lastFailed || st.Status.LastError != err.Error()
+		st.Status.Errors++
+		st.Status.LastError, st.Status.LastErrorAt = err.Error(), now
+	} else {
+		st.dirty = st.dirty || lastFailed
+		st.Status.LastSuccess = now
+		dropped := st.Status.Dropped
+		p.apply(st, alerts, now)
+		st.dirty = st.dirty || dropped != st.Status.Dropped
 	}
-	st.lastSuccess = now
-	p.apply(st, alerts, now)
-	changed := false
-	if sig := st.signature(); sig != st.sig {
-		st.sig, changed = sig, true
+	for fp, it := range st.Items {
+		if now.Sub(it.EndsAt) > ResolvedKeep {
+			delete(st.Items, fp)
+		}
 	}
+	sig := st.signature()
+	changed := sig != st.sig
+	st.sig, st.dirty = sig, st.dirty || changed
 	p.mu.Unlock()
+	if err != nil {
+		p.log.Warn("alerts pull: cannot read the alerts", "cluster", cluster, "err", err)
+	}
 	if changed {
 		p.notify(cluster)
 	}
@@ -301,7 +350,7 @@ const errNoSource = pullError("this cluster has no metrics source to read the al
 func (p *Puller) apply(st *state, read []ai.PromAlert, now time.Time) {
 	end := now.Add(leaseIntervals * p.interval)
 	seen := map[model.Fingerprint]bool{}
-	st.dropped = 0
+	st.Status.Dropped = 0
 	// Alerts already held come first, so that a cluster at its cap keeps them.
 	type cand struct {
 		fp model.Fingerprint
@@ -313,7 +362,7 @@ func (p *Puller) apply(st *state, read []ai.PromAlert, now time.Time) {
 	for _, a := range read {
 		ls, as, ok := clean(a.Labels, a.Annotations)
 		if !ok {
-			st.dropped++
+			st.Status.Dropped++
 			continue
 		}
 		fp := ls.Fingerprint()
@@ -321,38 +370,40 @@ func (p *Puller) apply(st *state, read []ai.PromAlert, now time.Time) {
 			continue
 		}
 		seen[fp] = true
-		if it := st.items[fp]; it != nil {
-			it.annotations, it.endsAt, it.missed, it.resolved, it.updatedAt = as, end, 0, false, now
+		if it := st.Items[fp]; it != nil {
+			st.dirty = st.dirty || it.Missed != 0
+			it.Annotations, it.EndsAt, it.Missed, it.Resolved, it.UpdatedAt = as, end, 0, false, now
 			continue
 		}
 		fresh = append(fresh, cand{fp, ls, as, a.ActiveAt})
 	}
 	// Not in this read: one miss is forgiven, the second resolves.
-	for fp, it := range st.items {
+	for fp, it := range st.Items {
 		if seen[fp] {
 			continue
 		}
-		if it.resolved {
-			if now.Sub(it.endsAt) > ResolvedKeep {
-				delete(st.items, fp)
+		if it.Resolved {
+			if now.Sub(it.EndsAt) > ResolvedKeep {
+				delete(st.Items, fp)
 			}
 			continue
 		}
-		if it.missed++; it.missed >= missesToResolve {
-			it.resolved, it.endsAt, it.updatedAt = true, now, now
+		st.dirty = true
+		if it.Missed++; it.Missed >= missesToResolve {
+			it.Resolved, it.EndsAt, it.UpdatedAt = true, now, now
 		}
 	}
 	slices.SortFunc(fresh, func(a, b cand) int { return strings.Compare(a.fp.String(), b.fp.String()) })
 	for _, c := range fresh {
-		if len(st.items) >= MaxAlerts {
-			st.dropped++
+		if len(st.Items) >= MaxAlerts {
+			st.Status.Dropped++
 			continue
 		}
 		start := c.at
 		if start.IsZero() || start.After(now) {
 			start = now
 		}
-		st.items[c.fp] = &item{labels: c.ls, annotations: c.as, startsAt: start, endsAt: end, updatedAt: now}
+		st.Items[c.fp] = &item{Labels: c.ls, Annotations: c.as, StartsAt: start, EndsAt: end, UpdatedAt: now}
 	}
 }
 
@@ -360,9 +411,9 @@ func (p *Puller) apply(st *state, read []ai.PromAlert, now time.Time) {
 // firing ones, which moves with every read.
 func (st *state) signature() string {
 	var b strings.Builder
-	fps := make([]string, 0, len(st.items))
+	fps := make([]string, 0, len(st.Items))
 	byFP := map[string]*item{}
-	for fp, it := range st.items {
+	for fp, it := range st.Items {
 		k := fp.String()
 		fps = append(fps, k)
 		byFP[k] = it
@@ -371,10 +422,10 @@ func (st *state) signature() string {
 	for _, k := range fps {
 		it := byFP[k]
 		b.WriteString(k)
-		if it.resolved {
+		if it.Resolved {
 			b.WriteByte('r')
 		}
-		b.WriteString(it.annotations.String())
+		b.WriteString(it.Annotations.String())
 		b.WriteByte(';')
 	}
 	return b.String()
@@ -416,31 +467,30 @@ func validName(n string) bool {
 
 // Snapshot implements am.Source: the firing alerts of cluster, and those that
 // ended within ResolvedKeep, which the engine reads as resolved.
-func (p *Puller) Snapshot(_ context.Context, cluster string) ([]*alert.Alert, error) {
+func (p *Puller) Snapshot(ctx context.Context, cluster string) ([]*alert.Alert, error) {
 	if cluster == "" {
 		cluster = "default"
 	}
-	now := p.now()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	st := p.clusters[cluster]
-	if st == nil {
+	if !p.enabled(cluster) {
 		return nil, nil
 	}
-	out := make([]*alert.Alert, 0, len(st.items))
-	for fp, it := range st.items {
-		if it.resolved && now.Sub(it.endsAt) > ResolvedKeep {
-			delete(st.items, fp)
-			continue
+	now := p.now()
+	var out []*alert.Alert
+	err := p.view(ctx, cluster, func(st *state) {
+		out = make([]*alert.Alert, 0, len(st.Items))
+		for _, it := range st.Items {
+			if now.Sub(it.EndsAt) > ResolvedKeep {
+				continue
+			}
+			out = append(out, alert.New(model.Alert{
+				Labels: it.Labels, Annotations: it.Annotations, StartsAt: it.StartsAt, EndsAt: it.EndsAt,
+			}, it.UpdatedAt, !it.Resolved))
 		}
-		out = append(out, alert.New(model.Alert{
-			Labels: it.labels, Annotations: it.annotations, StartsAt: it.startsAt, EndsAt: it.endsAt,
-		}, it.updatedAt, !it.resolved))
-	}
+	})
 	slices.SortFunc(out, func(a, b *alert.Alert) int {
 		return strings.Compare(a.Fingerprint().String(), b.Fingerprint().String())
 	})
-	return out, nil
+	return out, err
 }
 
 // Status is what the admin console shows of the pull of one cluster.
@@ -457,28 +507,58 @@ type Status struct {
 	IntervalSeconds int       `json:"intervalSeconds"`
 }
 
-// Status describes the pull of cluster as this replica sees it. Only the leader
-// reads, so a replica that is not the leader shows the switch and no alerts.
-func (p *Puller) Status(cluster string) Status {
+// Status describes the last pull of cluster, including on a replica that
+// does not poll it. enabled is the current switch as read by the caller.
+func (p *Puller) Status(ctx context.Context, cluster string, enabled bool) (Status, error) {
 	if cluster == "" {
 		cluster = "default"
 	}
-	st := Status{IntervalSeconds: int(p.interval / time.Second)}
-	if p.o.Enabled != nil {
-		st.Enabled = p.o.Enabled(cluster)
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if c := p.clusters[cluster]; c != nil {
-		st.LastSuccess, st.LastError, st.LastErrorAt = c.lastSuccess, c.lastError, c.lastErrorAt
-		st.Reads, st.Errors, st.Dropped = c.reads, c.errors, c.dropped
-		for _, it := range c.items {
-			if it.resolved {
-				st.Resolved++
-			} else {
-				st.Alerts++
+	var status Status
+	now := p.now()
+	var err error
+	if enabled {
+		err = p.view(ctx, cluster, func(st *state) {
+			status = st.Status
+			for _, it := range st.Items {
+				switch {
+				case now.Sub(it.EndsAt) > ResolvedKeep:
+				case it.Resolved || !it.EndsAt.After(now):
+					status.Resolved++
+				default:
+					status.Alerts++
+				}
 			}
+		})
+	}
+	status.Enabled = enabled
+	status.IntervalSeconds = int(p.interval / time.Second)
+	return status, err
+}
+
+// view uses local state on the leader, and the shared snapshot elsewhere.
+// The local state is held under p.mu while the callback reads it.
+func (p *Puller) view(ctx context.Context, cluster string, read func(*state)) error {
+	if p.leader(cluster) {
+		p.mu.Lock()
+		st := p.clusters[cluster]
+		if st != nil {
+			read(st)
+		}
+		p.mu.Unlock()
+		if st != nil {
+			return nil
 		}
 	}
-	return st
+	if p.o.Backend == nil {
+		return nil
+	}
+	snap, err := p.o.Backend.Load(ctx)
+	if err != nil {
+		return err
+	}
+	st, err := decodeState(snap.Data[pullKey(cluster)])
+	if st != nil {
+		read(st)
+	}
+	return err
 }

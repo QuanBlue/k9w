@@ -534,6 +534,8 @@ type HistoryQuery struct {
 	Fingerprint string
 	// Before, when set, takes only records older than it.
 	Before time.Time
+	// BeforeSequence also takes records at Before with a lower sequence.
+	BeforeSequence uint64
 	// Limit is the most records (0: all).
 	Limit int
 }
@@ -559,7 +561,7 @@ func (s *Service) History(ctx context.Context, cluster string, hq HistoryQuery) 
 		if hq.Fingerprint != "" && r.Fingerprint != hq.Fingerprint {
 			continue
 		}
-		if !hq.Before.IsZero() && !r.At.Before(hq.Before) {
+		if !hq.Before.IsZero() && (r.At.After(hq.Before) || r.At.Equal(hq.Before) && r.Sequence >= hq.BeforeSequence) {
 			continue
 		}
 		if hq.Limit > 0 && len(out) >= hq.Limit {

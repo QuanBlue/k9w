@@ -117,8 +117,8 @@ Given by a super-admin, on all namespaces of one cluster. On that cluster only, 
 - adds `viewer` and `editor` rows for single users in listed namespaces;
 - creates and manages accounts whose rights are all within its reach;
 - renames, labels and tests the cluster;
-- toggles its alert switch, edits its alert rules and limits, and sends test messages (bot tokens, delivery choice, Telegram group link, Mattermost-compatible channel config and group assistant settings stay super-admin only);
-- sees the Alerts overview, Audit log and Statistics of its clusters.
+- toggles its alert switch, edits its alert rules, routing and limits, and sends test messages (bot tokens, delivery choice, Telegram group link, Mattermost-compatible channel config and group assistant settings stay super-admin only);
+- sees the Alerts overview, alert history, Audit log and Statistics of its clusters.
 
 It cannot change settings, AI (global or per-cluster), alert bot tokens, delivery targets or channel links, backups, groups, metrics sources, per-cluster right-sizing switches, or add or delete clusters.
 
@@ -168,8 +168,8 @@ More: [security.md](https://github.com/QuanBlue/k9w/blob/master/docs/security.md
 ## Alerts: silences and tokens
 
 - **Viewers** see the alerts of the namespaces they may read in `:alerts`.
-- **Editors** may silence an alert only with a single equality matcher on `namespace` of a namespace they may edit.
-- **k9w cluster admins** may create any silence on their cluster (protected namespaces stay refused).
+- **Editors** may silence an alert when exactly one matcher on `namespace` pins it by equality to a namespace they may edit. They can also match other labels.
+- **k9w cluster admins** may create silences on their cluster, including ones that do not pin a namespace. A silence that pins a namespace must pass the protected-namespace write check.
 - **Super-admins** make, rotate and revoke the ingest, read and silence tokens (with a step-up). A `silence` token acts as a cluster admin; keep it secret.
 
 See [Alertmanager](Alertmanager#silences).

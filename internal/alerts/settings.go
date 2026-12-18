@@ -81,7 +81,11 @@ func alertAnalysisPrompt(kind string, items []string) (question, data string) {
 }
 
 func alertData(kind string, items []string) string {
-	return kindTitles[kind] + " alert:\n" + strings.Join(items, "\n")
+	title := kindTitles[kind]
+	if title == "" {
+		title = "External"
+	}
+	return title + " alert:\n" + strings.Join(items, "\n")
 }
 
 // thresholds of the kinds that have one: default, minimum, maximum.
@@ -113,6 +117,33 @@ type Rule struct {
 	// Include empty means every namespace; Exclude wins.
 	Include []string `json:"include,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
+	// Severity is the severity label of the rule's alerts: critical, warning
+	// or info; "" takes the default of the kind (defaultSeverity).
+	Severity string `json:"severity,omitempty"`
+}
+
+// The severities of an alert (its "severity" label).
+const (
+	SeverityCritical = "critical"
+	SeverityWarning  = "warning"
+	SeverityInfo     = "info"
+)
+
+// defaultSeverity is the severity of kind when its rule sets none.
+func defaultSeverity(kind string) string {
+	switch kind {
+	case KindNodeNotReady, KindClusterUnreachable, KindSecurity, KindBackupFailed:
+		return SeverityCritical
+	}
+	return SeverityWarning
+}
+
+// severity is the severity label of the rule of kind.
+func (r Rule) severity(kind string) string {
+	if r.Severity != "" {
+		return r.Severity
+	}
+	return defaultSeverity(kind)
 }
 
 // matches reports whether the rule looks at ns ("" for a cluster-scoped object).
@@ -326,6 +357,11 @@ func (s Settings) Validate() (Settings, error) {
 	for k, r := range s.Rules {
 		if t, has := thresholds[k]; has && (r.Threshold < t[1] || r.Threshold > t[2]) {
 			return s, invalidf("%s: the threshold must be %d to %d", k, t[1], t[2])
+		}
+		switch r.Severity {
+		case "", SeverityCritical, SeverityWarning, SeverityInfo:
+		default:
+			return s, invalidf("%s: the severity must be critical, warning or info", k)
 		}
 		var err error
 		if r.Include, err = checkNamespaces(k+" include", r.Include); err != nil {

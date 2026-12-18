@@ -118,7 +118,7 @@ func goldenFixtures() []goldenFixture {
 func goldenSeen(t *testing.T, e *env, cluster string, st Settings, found []Finding) {
 	t.Helper()
 	if err := mutate(t.Context(), e.s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
-		e.s.reconcile(rt, st, found, map[string]string{})
+		e.s.reconcile(rt, st, found, map[string]string{}, e.s.mutesAt(t.Context(), cluster, st))
 		return nil
 	}); err != nil {
 		t.Fatal(err)

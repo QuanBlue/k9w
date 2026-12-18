@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -378,8 +379,8 @@ func TestSchemaV3LegacyKeyDeletionAndReaderGating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(snap.Data[keySchema]) != "3" {
-		t.Fatalf("schema = %q, want 3", snap.Data[keySchema])
+	if string(snap.Data[keySchema]) != strconv.Itoa(Schema) {
+		t.Fatalf("schema = %q, want the current one", snap.Data[keySchema])
 	}
 	for _, suffix := range []string{keyToken, keyLink, keyMM, keyMMToken} {
 		if _, exists := snap.Data[clusterKey(primaryID, suffix)]; exists {
@@ -435,7 +436,7 @@ func TestSchemaV3LegacyKeyDeletionAndReaderGating(t *testing.T) {
 	// Startup Migrate rejects newer schema with ErrNewerSchema and prunes stale legacy keys from initialized v2 stores.
 	newerMem := store.NewMemoryBackend()
 	newerSnap, _ := newerMem.Load(ctx)
-	if err := newerMem.Save(ctx, newerSnap, map[string][]byte{keySchema: []byte("4")}); err != nil {
+	if err := newerMem.Save(ctx, newerSnap, map[string][]byte{keySchema: []byte(strconv.Itoa(Schema + 1))}); err != nil {
 		t.Fatal(err)
 	}
 	newerSvc, err := New(Options{Backend: newerMem, TokenKey: mmTestKey()})
@@ -461,7 +462,7 @@ func TestSchemaV3LegacyKeyDeletionAndReaderGating(t *testing.T) {
 		t.Fatalf("Migrate prune initialized legacy keys: migrated=%v err=%v", migrated, err)
 	}
 	snapPruned, _ := pruneMem.Load(ctx)
-	if string(snapPruned.Data[keySchema]) != "3" {
+	if string(snapPruned.Data[keySchema]) != strconv.Itoa(Schema) {
 		t.Fatalf("schema after prune = %q", snapPruned.Data[keySchema])
 	}
 	if _, ok := snapPruned.Data[clusterKey(primaryID, keyToken)]; ok {
@@ -803,7 +804,7 @@ func TestConcurrentDeliveryTimeoutAndPerChannelRetry(t *testing.T) {
 	// Resolve condition, break MM again for flush #3: tg-slow gets resolved, mm-fast fails -> Open stays pending.
 	e.clock.add(10 * time.Minute)
 	_ = mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
-		e.s.reconcile(rt, st, nil, nil)
+		e.s.reconcile(rt, st, nil, nil, nil)
 		return nil
 	})
 	failMM = true
@@ -837,7 +838,8 @@ func TestConcurrentDeliveryTimeoutAndPerChannelRetry(t *testing.T) {
 		e.s.flush(ctx, primaryID, st, 0)
 	}
 	rtBound, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
-	if got := rtBound.Open["k-bound"].Channels["mm-fast"].Fails; got != maxDeliveryRetries {
+	told, _ := storedTold(t, e.s, primaryID, rtBound.Open["k-bound"], "mm-fast")
+	if got := told.Fails; got != maxDeliveryRetries {
 		t.Fatalf("expected Fails capped at %d, got %d", maxDeliveryRetries, got)
 	}
 }

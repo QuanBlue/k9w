@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Alerts run on the Alertmanager engine:** grouping, mutes and what each channel was told now use the upstream Alertmanager packages (routing, silences, notification log), with no change to what is sent or when. Mutes are stored as silences and move over by themselves on upgrade; nothing already sent is sent again. A rule can set an optional `severity` (`critical`, `warning` or `info`). A replica of an older release refuses the newer alerts store, so upgrade every replica together.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

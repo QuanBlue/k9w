@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/alerts/am"
 	"github.com/QuanBlue/k9w/internal/audit"
 )
 
@@ -44,6 +45,8 @@ func (obj AlertObject) Valid() bool {
 }
 
 // Mute records who silenced an object. A zero Until lasts until resolution.
+// Since schema 4 a mute is a silence of the cluster (matchers k9w_kind,
+// k9w_name and namespace); Mute is how the API shows it.
 type Mute struct {
 	AlertObject
 	Until time.Time `json:"until,omitzero"`
@@ -53,12 +56,6 @@ type Mute struct {
 
 func (m Mute) active(now time.Time) bool {
 	return m.By != "" && (m.Until.IsZero() || now.Before(m.Until))
-}
-
-func (rt *runtime) pruneMutes(now time.Time) bool {
-	n := len(rt.Mutes)
-	maps.DeleteFunc(rt.Mutes, func(_ string, m Mute) bool { return !m.active(now) })
-	return n != len(rt.Mutes)
 }
 
 // muteObjects applies a whole message at once. Callers must authorize every object first.
@@ -79,34 +76,78 @@ func (s *Service) muteObjects(ctx context.Context, cluster string, keys []string
 	default:
 		return ErrMuteDuration
 	}
-	return mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
-		now := s.now().UTC()
-		rt.pruneMutes(now)
-		if rt.Mutes == nil {
-			rt.Mutes = make(map[string]Mute)
+	if err := s.migrateMutes(ctx, cluster); err != nil {
+		return err
+	}
+	rk := clusterKey(cluster, keyRuntime)
+	rt, err := read[runtime](ctx, s.o.Backend, rk)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	var kept []string
+	for _, k := range keys {
+		o := rt.Open[k]
+		if (openOnly || forTime == 0) && (o == nil || o.Resolved) {
+			continue
 		}
-		m := Mute{By: by, At: now}
-		if forTime > 0 {
-			m.Until = now.Add(forTime)
+		kept = append(kept, k)
+	}
+	if len(kept) == 0 {
+		return ErrMuteInactive
+	}
+	if err := s.changeSilences(ctx, cluster, func(x *am.Silences) error {
+		active, err := x.Active(now)
+		if err != nil {
+			return err
 		}
-		kept := false
-		for _, k := range keys {
-			o := rt.Open[k]
-			if (openOnly || forTime == 0) && (o == nil || o.Resolved) {
-				continue
+		have := map[string][]string{}
+		for _, sil := range active {
+			if k, _, ok := muteOfSilence(sil); ok {
+				have[k] = append(have[k], sil.Id)
 			}
-			if _, ok := rt.Mutes[k]; !ok && len(rt.Mutes) >= maxMutes {
-				return ErrMuteLimit
+		}
+		n := len(have)
+		for _, k := range kept {
+			if len(have[k]) == 0 {
+				n++
 			}
-			m.AlertObject = objectFromKey(k)
-			rt.Mutes[k] = m
-			kept = true
-			if o != nil && (o.Resolved || o.Kind == KindSecurity) {
+		}
+		if n > maxMutes {
+			return ErrMuteLimit
+		}
+		end := now.Add(forTime)
+		if forTime == 0 {
+			end = now.Add(untilResolvedFor)
+		}
+		for _, k := range kept {
+			// A new mute of an object replaces the one it had.
+			for _, id := range have[k] {
+				if err := x.Expire(id, now); err != nil {
+					return err
+				}
+			}
+			if _, err := x.Add(muteSilence(k, by, now, end, forTime == 0), now); err != nil {
+				if errors.Is(err, am.ErrSilenceLimit) {
+					return ErrMuteLimit
+				}
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
+		changed := false
+		for _, k := range kept {
+			if o := rt.Open[k]; o != nil && (o.Resolved || o.Kind == KindSecurity) {
 				delete(rt.Open, k)
+				changed = true
 			}
 		}
-		if !kept {
-			return ErrMuteInactive
+		if !changed {
+			return errKeep
 		}
 		return nil
 	})
@@ -125,32 +166,70 @@ func (s *Service) Unmute(ctx context.Context, cluster string, obj AlertObject) e
 	if err != nil {
 		return err
 	}
-	return mutate(ctx, s.o.Backend, clusterKey(cid, keyRuntime), func(rt *runtime) error {
-		key := obj.key()
-		_, found := rt.Mutes[key]
-		if !rt.pruneMutes(s.now()) && !found {
+	if err := s.migrateMutes(ctx, cid); err != nil {
+		return err
+	}
+	key := obj.key()
+	return s.changeSilences(ctx, cid, func(x *am.Silences) error {
+		now := s.now()
+		active, err := x.Active(now)
+		if err != nil {
+			return err
+		}
+		changed := false
+		for _, sil := range active {
+			if k, _, ok := muteOfSilence(sil); ok && k == key {
+				if err := x.Expire(sil.Id, now); err != nil {
+					return err
+				}
+				changed = true
+			}
+		}
+		if !changed {
 			return errKeep
 		}
-		delete(rt.Mutes, key)
 		return nil
 	})
 }
 
-func activeMutes(rt runtime, now time.Time) []Mute {
-	out := make([]Mute, 0, len(rt.Mutes))
-	for _, key := range slices.Sorted(maps.Keys(rt.Mutes)) {
-		if m := rt.Mutes[key]; m.active(now) {
-			out = append(out, m)
+// activeMutes lists the mutes active at now, by key, from the stored
+// silences sil (upstream snapshot) and the mutes of schema 3 not moved yet.
+func activeMutes(sil []byte, rt runtime, now time.Time) map[string]Mute {
+	out := map[string]Mute{}
+	for k, m := range rt.Mutes {
+		if m.active(now) {
+			out[k] = m
+		}
+	}
+	x, err := am.LoadSilences(sil)
+	if err != nil {
+		return out
+	}
+	active, err := x.Active(now)
+	if err != nil {
+		return out
+	}
+	for _, s := range active {
+		if k, m, ok := muteOfSilence(s); ok {
+			out[k] = m
 		}
 	}
 	return out
 }
 
-func openMuteTargets(rt runtime, now time.Time) []AlertObject {
+func sortedMutes(ms map[string]Mute) []Mute {
+	out := make([]Mute, 0, len(ms))
+	for _, key := range slices.Sorted(maps.Keys(ms)) {
+		out = append(out, ms[key])
+	}
+	return out
+}
+
+func openMuteTargets(rt runtime, muted map[string]Mute) []AlertObject {
 	out := make([]AlertObject, 0, len(rt.Open))
 	for _, key := range slices.Sorted(maps.Keys(rt.Open)) {
 		o := rt.Open[key]
-		if !o.Resolved && !rt.Mutes[key].active(now) {
+		if _, m := muted[key]; !o.Resolved && !m {
 			out = append(out, AlertObject{Kind: o.Kind, Namespace: o.Namespace, Name: o.Name})
 		}
 	}
@@ -162,11 +241,15 @@ func (s *Service) Mutes(ctx context.Context, cluster string) ([]Mute, error) {
 	if err != nil {
 		return nil, err
 	}
-	rt, err := read[runtime](ctx, s.o.Backend, clusterKey(cid, keyRuntime))
+	snap, err := s.loadSnap(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return activeMutes(rt, s.now()), nil
+	rt, err := decode[runtime](snap.Data, clusterKey(cid, keyRuntime))
+	if err != nil {
+		return nil, err
+	}
+	return sortedMutes(activeMutes(snap.Data[clusterKey(cid, keySilences)], rt, s.now())), nil
 }
 
 func muteLabel(duration string) string {

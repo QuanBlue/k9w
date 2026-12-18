@@ -21,12 +21,16 @@ func TestAlertMuteLifecycle(t *testing.T) {
 	}
 	check := func(found ...Finding) {
 		t.Helper()
+		var after runtime
 		if err := mutate(ctx, e.s.o.Backend, rk, func(rt *runtime) error {
-			e.s.reconcile(rt, st, found, nil)
+			e.s.reconcile(rt, st, found, nil, e.s.mutesAt(ctx, primaryID, st))
+			after = *rt
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// As check does: a mute until resolved ends with its condition.
+		e.s.endResolvedMutes(ctx, primaryID, after)
 	}
 	load := func() runtime {
 		t.Helper()
@@ -90,8 +94,9 @@ func TestAlertMuteLifecycle(t *testing.T) {
 	check()
 	e.s.flush(ctx, primaryID, st, groupID)
 	rt = load()
-	if len(e.tg.messages()) != 1 || len(rt.Open) != 0 || len(rt.Mutes) != 1 || rt.Mutes[one.key()].By != "alice" {
-		t.Fatalf("resolution changed the wrong state: open=%+v mutes=%+v messages=%+v", rt.Open, rt.Mutes, e.tg.messages())
+	left, err := e.s.Mutes(ctx, primaryID)
+	if err != nil || len(e.tg.messages()) != 1 || len(rt.Open) != 0 || len(left) != 1 || left[0].key() != one.key() || left[0].By != "alice" {
+		t.Fatalf("resolution changed the wrong state: open=%+v mutes=%+v messages=%+v", rt.Open, left, e.tg.messages())
 	}
 	// The timed mute still covers a recurrence. The resolved mute no longer does.
 	check(condition(one), condition(two))
@@ -105,8 +110,8 @@ func TestAlertMuteLifecycle(t *testing.T) {
 		t.Fatalf("expired mute is visible: %+v, %v", list, err)
 	}
 	e.s.flush(ctx, primaryID, st, groupID)
-	if rt = load(); len(rt.Mutes) != 0 {
-		t.Fatalf("expired mute was not pruned: %+v", rt.Mutes)
+	if list, err := e.s.Mutes(ctx, primaryID); err != nil || len(list) != 0 {
+		t.Fatalf("expired mute was not pruned: %+v, %v", list, err)
 	}
 	if sent := e.tg.messages(); len(sent) != 4 || !strings.Contains(sent[2].Text, "web/one") {
 		t.Fatalf("expired mute still suppressed an alert: %+v", sent)
@@ -144,7 +149,7 @@ func TestTelegramMuteCallbackChecksEveryObject(t *testing.T) {
 		e.s.reconcile(rt, st, []Finding{
 			{Kind: KindCrashLoop, Namespace: "web", Name: "front"},
 			{Kind: KindCrashLoop, Namespace: "api", Name: "back"},
-		}, nil)
+		}, nil, nil)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -227,7 +232,7 @@ func TestMattermostMuteReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
-		e.s.reconcile(rt, st, []Finding{{Kind: KindCrashLoop, Namespace: "web", Name: "api"}}, nil)
+		e.s.reconcile(rt, st, []Finding{{Kind: KindCrashLoop, Namespace: "web", Name: "api"}}, nil, nil)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

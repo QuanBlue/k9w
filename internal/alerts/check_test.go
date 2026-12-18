@@ -149,7 +149,7 @@ func TestNewAlertRules(t *testing.T) {
 						} else if len(failed) > 0 {
 							t.Fatalf("unexpected rule errors: %v", failed)
 						}
-						svc.reconcile(&rt, st, found, failed)
+						svc.reconcile(&rt, st, found, failed, nil)
 					}
 					run()
 					if tc.firstSeen {
@@ -303,7 +303,7 @@ func TestImagePullFirstSeenTracksIndividualContainers(t *testing.T) {
 			Status:     corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: statuses},
 		}
 		found, failed := (checker{cs: fake.NewClientset(pod), now: now}).collect(t.Context(), st)
-		svc.reconcile(&rt, st, found, failed)
+		svc.reconcile(&rt, st, found, failed, nil)
 	}
 	run(waiting("first", "ErrImagePull"))
 	now = now.Add(4 * time.Minute)

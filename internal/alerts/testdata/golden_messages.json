@@ -1,0 +1,1450 @@
+{
+  "backup-failed/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] k9w backup failed\u003c/b\u003e\n\n• \u003cb\u003eobject-storage\u003c/b\u003e\n  \u003ci\u003elast backup failed at 2026-07-01 03:00 UTC: AccessDenied\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] k9w backup failed**\n\n• **object-storage**\n  *last backup failed at 2026-07-01 03:00 UTC: AccessDenied*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/backup) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/admin/backup"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "backup-failed/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: k9w backup failed\u003c/b\u003e\n\n• \u003cb\u003eobject-storage\u003c/b\u003e\n  \u003ci\u003elast backup failed at 2026-07-01 03:00 UTC: AccessDenied\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: k9w backup failed**\n\n• **object-storage**\n  *last backup failed at 2026-07-01 03:00 UTC: AccessDenied*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/backup) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/admin/backup"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "backup-failed/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: k9w backup failed\u003c/b\u003e\n\n• \u003cb\u003eobject-storage\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: k9w backup failed**\n\n• **object-storage**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/backup)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/admin/backup"
+      }
+    ]
+  },
+  "certexpiry/firing": {
+    "telegramHTML": "🟡 \u003cb\u003e[default] Certificate expiring\u003c/b\u003e\n\n• \u003cb\u003eingress/api-tls\u003c/b\u003e\n  \u003ci\u003eexpires on 2026-07-10\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟡 **\\[default\\] Certificate expiring**\n\n• **ingress/api-tls**\n  *expires on 2026-07-10*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/ingress/secrets/api-tls/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/ingress/secrets/api-tls/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "certexpiry/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Certificate expiring\u003c/b\u003e\n\n• \u003cb\u003eingress/api-tls\u003c/b\u003e\n  \u003ci\u003eexpires on 2026-07-10\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Certificate expiring**\n\n• **ingress/api-tls**\n  *expires on 2026-07-10*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/ingress/secrets/api-tls/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/ingress/secrets/api-tls/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "certexpiry/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Certificate expiring\u003c/b\u003e\n\n• \u003cb\u003eingress/api-tls\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Certificate expiring**\n\n• **ingress/api-tls**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/ingress/secrets/api-tls/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/ingress/secrets/api-tls/describe"
+      }
+    ]
+  },
+  "cluster-unreachable/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Cluster unreachable\u003c/b\u003e\n\n• \u003cb\u003eprod\u003c/b\u003e\n  \u003ci\u003edial tcp 10.0.0.5:6443: i/o timeout\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Cluster unreachable**\n\n• **prod**\n  *dial tcp 10.0.0.5:6443: i/o timeout*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/clusters) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/admin/clusters"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "cluster-unreachable/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Cluster unreachable\u003c/b\u003e\n\n• \u003cb\u003eprod\u003c/b\u003e\n  \u003ci\u003edial tcp 10.0.0.5:6443: i/o timeout\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Cluster unreachable**\n\n• **prod**\n  *dial tcp 10.0.0.5:6443: i/o timeout*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/clusters) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/admin/clusters"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "cluster-unreachable/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Cluster unreachable\u003c/b\u003e\n\n• \u003cb\u003eprod\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Cluster unreachable**\n\n• **prod**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/admin/clusters)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/admin/clusters"
+      }
+    ]
+  },
+  "crashloop-multi/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[prod] Crash loop\u003c/b\u003e · \u003ccode\u003e2\u003c/code\u003e\n\n• \u003ca href=\"https://k9w.example.com/c/prod/ns/prod/pods/api-0/describe\"\u003e\u003cb\u003eprod/api-0\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003econtainer app restarts in a loop\u003c/i\u003e (\u003ccode\u003e12 restarts\u003c/code\u003e)\n• \u003ca href=\"https://k9w.example.com/c/prod/ns/prod/pods/api-1/describe\"\u003e\u003cb\u003eprod/api-1\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003econtainer app restarts in a loop\u003c/i\u003e (\u003ccode\u003e5 restarts\u003c/code\u003e)\n\n\u003ci\u003eProduction (prod) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[prod\\] Crash loop** · `2`\n\n• [**prod/api-0**](https://k9w.example.com/c/prod/ns/prod/pods/api-0/describe)\n  *container app restarts in a loop* (`12 restarts`)\n• [**prod/api-1**](https://k9w.example.com/c/prod/ns/prod/pods/api-1/describe)\n  *container app restarts in a loop* (`5 restarts`)\n\n*Production (prod) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/c/prod/ns/prod/pods?filter=api-0%7Capi-1) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/c/prod/ns/prod/pods?filter=api-0%7Capi-1"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "crashloop-multi/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[prod] Still open: Crash loop\u003c/b\u003e · \u003ccode\u003e2\u003c/code\u003e\n\n• \u003ca href=\"https://k9w.example.com/c/prod/ns/prod/pods/api-0/describe\"\u003e\u003cb\u003eprod/api-0\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003econtainer app restarts in a loop\u003c/i\u003e (\u003ccode\u003e12 restarts\u003c/code\u003e)\n• \u003ca href=\"https://k9w.example.com/c/prod/ns/prod/pods/api-1/describe\"\u003e\u003cb\u003eprod/api-1\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003econtainer app restarts in a loop\u003c/i\u003e (\u003ccode\u003e5 restarts\u003c/code\u003e)\n\n\u003ci\u003eProduction (prod) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[prod\\] Still open: Crash loop** · `2`\n\n• [**prod/api-0**](https://k9w.example.com/c/prod/ns/prod/pods/api-0/describe)\n  *container app restarts in a loop* (`12 restarts`)\n• [**prod/api-1**](https://k9w.example.com/c/prod/ns/prod/pods/api-1/describe)\n  *container app restarts in a loop* (`5 restarts`)\n\n*Production (prod) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/c/prod/ns/prod/pods?filter=api-0%7Capi-1) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/c/prod/ns/prod/pods?filter=api-0%7Capi-1"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "crashloop-multi/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[prod] Resolved: Crash loop\u003c/b\u003e · \u003ccode\u003e2\u003c/code\u003e\n\n• \u003ca href=\"https://k9w.example.com/c/prod/ns/prod/pods/api-0/describe\"\u003e\u003cb\u003eprod/api-0\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/c/prod/ns/prod/pods/api-1/describe\"\u003e\u003cb\u003eprod/api-1\u003c/b\u003e\u003c/a\u003e\n\n\u003ci\u003eProduction (prod) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[prod\\] Resolved: Crash loop** · `2`\n\n• [**prod/api-0**](https://k9w.example.com/c/prod/ns/prod/pods/api-0/describe)\n• [**prod/api-1**](https://k9w.example.com/c/prod/ns/prod/pods/api-1/describe)\n\n*Production (prod) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/c/prod/ns/prod/pods?filter=api-0%7Capi-1)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/c/prod/ns/prod/pods?filter=api-0%7Capi-1"
+      }
+    ]
+  },
+  "crashloop/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Crash loop\u003c/b\u003e\n\n• \u003cb\u003eprod/api-0\u003c/b\u003e\n  \u003ci\u003econtainer app restarts in a loop\u003c/i\u003e (\u003ccode\u003e12 restarts\u003c/code\u003e)\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Crash loop**\n\n• **prod/api-0**\n  *container app restarts in a loop* (`12 restarts`)\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/api-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/api-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "crashloop/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Crash loop\u003c/b\u003e\n\n• \u003cb\u003eprod/api-0\u003c/b\u003e\n  \u003ci\u003econtainer app restarts in a loop\u003c/i\u003e (\u003ccode\u003e12 restarts\u003c/code\u003e)\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Crash loop**\n\n• **prod/api-0**\n  *container app restarts in a loop* (`12 restarts`)\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/api-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/api-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "crashloop/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Crash loop\u003c/b\u003e\n\n• \u003cb\u003eprod/api-0\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Crash loop**\n\n• **prod/api-0**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/api-0/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/api-0/describe"
+      }
+    ]
+  },
+  "cronjob-missed/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] CronJob not running\u003c/b\u003e\n\n• \u003cb\u003eprod/nightly\u003c/b\u003e\n  \u003ci\u003elast scheduled at 2026-07-01 02:00 UTC\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] CronJob not running**\n\n• **prod/nightly**\n  *last scheduled at 2026-07-01 02:00 UTC*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/cronjobs/nightly/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/cronjobs/nightly/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "cronjob-missed/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: CronJob not running\u003c/b\u003e\n\n• \u003cb\u003eprod/nightly\u003c/b\u003e\n  \u003ci\u003elast scheduled at 2026-07-01 02:00 UTC\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: CronJob not running**\n\n• **prod/nightly**\n  *last scheduled at 2026-07-01 02:00 UTC*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/cronjobs/nightly/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/cronjobs/nightly/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "cronjob-missed/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: CronJob not running\u003c/b\u003e\n\n• \u003cb\u003eprod/nightly\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: CronJob not running**\n\n• **prod/nightly**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/cronjobs/nightly/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/cronjobs/nightly/describe"
+      }
+    ]
+  },
+  "disk-fill-forecast-node/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Volume filling up\u003c/b\u003e\n\n• \u003cb\u003eworker-01\u003c/b\u003e\n  \u003ci\u003e/var/lib/kubelet: full in ~8 h\u003c/i\u003e (\u003ccode\u003e88%\u003c/code\u003e \u003ci\u003eused, +1.\u003c/i\u003e\u003ccode\u003e5%\u003c/code\u003e\u003ci\u003e/h)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Volume filling up**\n\n• **worker-01**\n  */var/lib/kubelet: full in \\~8 h* (`88%` *used, +1.*`5%`*/h)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-01/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-01/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "disk-fill-forecast-node/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Volume filling up\u003c/b\u003e\n\n• \u003cb\u003eworker-01\u003c/b\u003e\n  \u003ci\u003e/var/lib/kubelet: full in ~8 h\u003c/i\u003e (\u003ccode\u003e88%\u003c/code\u003e \u003ci\u003eused, +1.\u003c/i\u003e\u003ccode\u003e5%\u003c/code\u003e\u003ci\u003e/h)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Volume filling up**\n\n• **worker-01**\n  */var/lib/kubelet: full in \\~8 h* (`88%` *used, +1.*`5%`*/h)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-01/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-01/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "disk-fill-forecast-node/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Volume filling up\u003c/b\u003e\n\n• \u003cb\u003eworker-01\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Volume filling up**\n\n• **worker-01**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-01/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-01/describe"
+      }
+    ]
+  },
+  "disk-fill-forecast-pvc/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Volume filling up\u003c/b\u003e\n\n• \u003cb\u003edata/pg-data\u003c/b\u003e\n  \u003ci\u003efull in ~6 h\u003c/i\u003e (\u003ccode\u003e84%\u003c/code\u003e \u003ci\u003eused, +2.\u003c/i\u003e\u003ccode\u003e5%\u003c/code\u003e\u003ci\u003e/h)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Volume filling up**\n\n• **data/pg-data**\n  *full in \\~6 h* (`84%` *used, +2.*`5%`*/h)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/pg-data/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/pg-data/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "disk-fill-forecast-pvc/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Volume filling up\u003c/b\u003e\n\n• \u003cb\u003edata/pg-data\u003c/b\u003e\n  \u003ci\u003efull in ~6 h\u003c/i\u003e (\u003ccode\u003e84%\u003c/code\u003e \u003ci\u003eused, +2.\u003c/i\u003e\u003ccode\u003e5%\u003c/code\u003e\u003ci\u003e/h)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Volume filling up**\n\n• **data/pg-data**\n  *full in \\~6 h* (`84%` *used, +2.*`5%`*/h)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/pg-data/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/pg-data/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "disk-fill-forecast-pvc/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Volume filling up\u003c/b\u003e\n\n• \u003cb\u003edata/pg-data\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Volume filling up**\n\n• **data/pg-data**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/pg-data/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/pg-data/describe"
+      }
+    ]
+  },
+  "expandable-six-pods/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Pod failed\u003c/b\u003e · \u003ccode\u003e6\u003c/code\u003e\n\n\u003cblockquote expandable\u003e• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-01/describe\"\u003e\u003cb\u003eprod/p-01\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-02/describe\"\u003e\u003cb\u003eprod/p-02\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-03/describe\"\u003e\u003cb\u003eprod/p-03\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-04/describe\"\u003e\u003cb\u003eprod/p-04\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-05/describe\"\u003e\u003cb\u003eprod/p-05\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-06/describe\"\u003e\u003cb\u003eprod/p-06\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\u003c/blockquote\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Pod failed** · `6`\n\n\u003e • [**prod/p-01**](https://k9w.example.com/ns/prod/pods/p-01/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-02**](https://k9w.example.com/ns/prod/pods/p-02/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-03**](https://k9w.example.com/ns/prod/pods/p-03/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-04**](https://k9w.example.com/ns/prod/pods/p-04/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-05**](https://k9w.example.com/ns/prod/pods/p-05/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-06**](https://k9w.example.com/ns/prod/pods/p-06/describe)\n\u003e   *Evicted*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods?filter=p-01%7Cp-02%7Cp-03%7Cp-04%7Cp-05%7Cp-06) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods?filter=p-01%7Cp-02%7Cp-03%7Cp-04%7Cp-05%7Cp-06"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "expandable-six-pods/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Pod failed\u003c/b\u003e · \u003ccode\u003e6\u003c/code\u003e\n\n\u003cblockquote expandable\u003e• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-01/describe\"\u003e\u003cb\u003eprod/p-01\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-02/describe\"\u003e\u003cb\u003eprod/p-02\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-03/describe\"\u003e\u003cb\u003eprod/p-03\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-04/describe\"\u003e\u003cb\u003eprod/p-04\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-05/describe\"\u003e\u003cb\u003eprod/p-05\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-06/describe\"\u003e\u003cb\u003eprod/p-06\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\u003c/blockquote\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Pod failed** · `6`\n\n\u003e • [**prod/p-01**](https://k9w.example.com/ns/prod/pods/p-01/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-02**](https://k9w.example.com/ns/prod/pods/p-02/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-03**](https://k9w.example.com/ns/prod/pods/p-03/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-04**](https://k9w.example.com/ns/prod/pods/p-04/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-05**](https://k9w.example.com/ns/prod/pods/p-05/describe)\n\u003e   *Evicted*\n\u003e • [**prod/p-06**](https://k9w.example.com/ns/prod/pods/p-06/describe)\n\u003e   *Evicted*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods?filter=p-01%7Cp-02%7Cp-03%7Cp-04%7Cp-05%7Cp-06) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods?filter=p-01%7Cp-02%7Cp-03%7Cp-04%7Cp-05%7Cp-06"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "expandable-six-pods/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Pod failed\u003c/b\u003e · \u003ccode\u003e6\u003c/code\u003e\n\n\u003cblockquote expandable\u003e• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-01/describe\"\u003e\u003cb\u003eprod/p-01\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-02/describe\"\u003e\u003cb\u003eprod/p-02\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-03/describe\"\u003e\u003cb\u003eprod/p-03\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-04/describe\"\u003e\u003cb\u003eprod/p-04\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-05/describe\"\u003e\u003cb\u003eprod/p-05\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/pods/p-06/describe\"\u003e\u003cb\u003eprod/p-06\u003c/b\u003e\u003c/a\u003e\u003c/blockquote\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Pod failed** · `6`\n\n\u003e • [**prod/p-01**](https://k9w.example.com/ns/prod/pods/p-01/describe)\n\u003e • [**prod/p-02**](https://k9w.example.com/ns/prod/pods/p-02/describe)\n\u003e • [**prod/p-03**](https://k9w.example.com/ns/prod/pods/p-03/describe)\n\u003e • [**prod/p-04**](https://k9w.example.com/ns/prod/pods/p-04/describe)\n\u003e • [**prod/p-05**](https://k9w.example.com/ns/prod/pods/p-05/describe)\n\u003e • [**prod/p-06**](https://k9w.example.com/ns/prod/pods/p-06/describe)\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods?filter=p-01%7Cp-02%7Cp-03%7Cp-04%7Cp-05%7Cp-06)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods?filter=p-01%7Cp-02%7Cp-03%7Cp-04%7Cp-05%7Cp-06"
+      }
+    ]
+  },
+  "hpa-maxed/firing": {
+    "telegramHTML": "🟡 \u003cb\u003e[default] Autoscaler at maximum\u003c/b\u003e\n\n• \u003cb\u003eprod/api-hpa\u003c/b\u003e\n  \u003ci\u003e10 replicas (maximum 10)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟡 **\\[default\\] Autoscaler at maximum**\n\n• **prod/api-hpa**\n  *10 replicas (maximum 10)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/horizontalpodautoscalers/api-hpa/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/horizontalpodautoscalers/api-hpa/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "hpa-maxed/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Autoscaler at maximum\u003c/b\u003e\n\n• \u003cb\u003eprod/api-hpa\u003c/b\u003e\n  \u003ci\u003e10 replicas (maximum 10)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Autoscaler at maximum**\n\n• **prod/api-hpa**\n  *10 replicas (maximum 10)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/horizontalpodautoscalers/api-hpa/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/horizontalpodautoscalers/api-hpa/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "hpa-maxed/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Autoscaler at maximum\u003c/b\u003e\n\n• \u003cb\u003eprod/api-hpa\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Autoscaler at maximum**\n\n• **prod/api-hpa**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/horizontalpodautoscalers/api-hpa/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/horizontalpodautoscalers/api-hpa/describe"
+      }
+    ]
+  },
+  "image-pull/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Image pull failing\u003c/b\u003e\n\n• \u003cb\u003eprod/web-0\u003c/b\u003e\n  \u003ci\u003econtainer web: ImagePullBackOff: pull access denied\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Image pull failing**\n\n• **prod/web-0**\n  *container web: ImagePullBackOff: pull access denied*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/web-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/web-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "image-pull/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Image pull failing\u003c/b\u003e\n\n• \u003cb\u003eprod/web-0\u003c/b\u003e\n  \u003ci\u003econtainer web: ImagePullBackOff: pull access denied\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Image pull failing**\n\n• **prod/web-0**\n  *container web: ImagePullBackOff: pull access denied*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/web-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/web-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "image-pull/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Image pull failing\u003c/b\u003e\n\n• \u003cb\u003eprod/web-0\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Image pull failing**\n\n• **prod/web-0**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/web-0/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/web-0/describe"
+      }
+    ]
+  },
+  "job-failed/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Job failed\u003c/b\u003e\n\n• \u003cb\u003eprod/migrate-1\u003c/b\u003e\n  \u003ci\u003eCronJob nightly: BackoffLimitExceeded\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Job failed**\n\n• **prod/migrate-1**\n  *CronJob nightly: BackoffLimitExceeded*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/jobs/migrate-1/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/jobs/migrate-1/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "job-failed/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Job failed\u003c/b\u003e\n\n• \u003cb\u003eprod/migrate-1\u003c/b\u003e\n  \u003ci\u003eCronJob nightly: BackoffLimitExceeded\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Job failed**\n\n• **prod/migrate-1**\n  *CronJob nightly: BackoffLimitExceeded*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/jobs/migrate-1/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/jobs/migrate-1/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "job-failed/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Job failed\u003c/b\u003e\n\n• \u003cb\u003eprod/migrate-1\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Job failed**\n\n• **prod/migrate-1**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/jobs/migrate-1/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/jobs/migrate-1/describe"
+      }
+    ]
+  },
+  "node-pressure/firing": {
+    "telegramHTML": "🟡 \u003cb\u003e[default] Node under pressure\u003c/b\u003e\n\n• \u003cb\u003eworker-02\u003c/b\u003e\n  \u003ci\u003eMemoryPressure, DiskPressure\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟡 **\\[default\\] Node under pressure**\n\n• **worker-02**\n  *MemoryPressure, DiskPressure*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-02/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-02/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "node-pressure/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Node under pressure\u003c/b\u003e\n\n• \u003cb\u003eworker-02\u003c/b\u003e\n  \u003ci\u003eMemoryPressure, DiskPressure\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Node under pressure**\n\n• **worker-02**\n  *MemoryPressure, DiskPressure*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-02/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-02/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "node-pressure/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Node under pressure\u003c/b\u003e\n\n• \u003cb\u003eworker-02\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Node under pressure**\n\n• **worker-02**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-02/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-02/describe"
+      }
+    ]
+  },
+  "nodenotready/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Node not ready\u003c/b\u003e\n\n• \u003cb\u003eworker-01\u003c/b\u003e\n  \u003ci\u003enot ready since 2026-07-01 11:50 UTC (KubeletNotReady)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Node not ready**\n\n• **worker-01**\n  *not ready since 2026-07-01 11:50 UTC (KubeletNotReady)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-01/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-01/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "nodenotready/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Node not ready\u003c/b\u003e\n\n• \u003cb\u003eworker-01\u003c/b\u003e\n  \u003ci\u003enot ready since 2026-07-01 11:50 UTC (KubeletNotReady)\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Node not ready**\n\n• **worker-01**\n  *not ready since 2026-07-01 11:50 UTC (KubeletNotReady)*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-01/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-01/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "nodenotready/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Node not ready\u003c/b\u003e\n\n• \u003cb\u003eworker-01\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Node not ready**\n\n• **worker-01**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/nodes/worker-01/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/_/nodes/worker-01/describe"
+      }
+    ]
+  },
+  "oomkilled/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] OOM killed\u003c/b\u003e\n\n• \u003cb\u003eprod/worker-1\u003c/b\u003e\n  \u003ci\u003econtainer worker was OOM killed at 11:55 UTC\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] OOM killed**\n\n• **prod/worker-1**\n  *container worker was OOM killed at 11:55 UTC*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/worker-1/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/worker-1/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "oomkilled/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: OOM killed\u003c/b\u003e\n\n• \u003cb\u003eprod/worker-1\u003c/b\u003e\n  \u003ci\u003econtainer worker was OOM killed at 11:55 UTC\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: OOM killed**\n\n• **prod/worker-1**\n  *container worker was OOM killed at 11:55 UTC*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/worker-1/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/worker-1/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "oomkilled/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: OOM killed\u003c/b\u003e\n\n• \u003cb\u003eprod/worker-1\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: OOM killed**\n\n• **prod/worker-1**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/worker-1/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/worker-1/describe"
+      }
+    ]
+  },
+  "pod-pending/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Pod pending\u003c/b\u003e\n\n• \u003cb\u003eprod/ml-0\u003c/b\u003e\n  \u003ci\u003eUnschedulable: 0/3 nodes are available\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Pod pending**\n\n• **prod/ml-0**\n  *Unschedulable: 0/3 nodes are available*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/ml-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/ml-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "pod-pending/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Pod pending\u003c/b\u003e\n\n• \u003cb\u003eprod/ml-0\u003c/b\u003e\n  \u003ci\u003eUnschedulable: 0/3 nodes are available\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Pod pending**\n\n• **prod/ml-0**\n  *Unschedulable: 0/3 nodes are available*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/ml-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/ml-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "pod-pending/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Pod pending\u003c/b\u003e\n\n• \u003cb\u003eprod/ml-0\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Pod pending**\n\n• **prod/ml-0**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/ml-0/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/ml-0/describe"
+      }
+    ]
+  },
+  "podfailed/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Pod failed\u003c/b\u003e\n\n• \u003cb\u003eprod/batch-1\u003c/b\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Pod failed**\n\n• **prod/batch-1**\n  *Evicted*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/batch-1/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/batch-1/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "podfailed/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Pod failed\u003c/b\u003e\n\n• \u003cb\u003eprod/batch-1\u003c/b\u003e\n  \u003ci\u003eEvicted\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Pod failed**\n\n• **prod/batch-1**\n  *Evicted*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/batch-1/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/batch-1/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "podfailed/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Pod failed\u003c/b\u003e\n\n• \u003cb\u003eprod/batch-1\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Pod failed**\n\n• **prod/batch-1**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/pods/batch-1/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/pods/batch-1/describe"
+      }
+    ]
+  },
+  "pvc-pending/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Volume claim pending\u003c/b\u003e\n\n• \u003cb\u003edata/logs-0\u003c/b\u003e\n  \u003ci\u003ephase Pending\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Volume claim pending**\n\n• **data/logs-0**\n  *phase Pending*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/logs-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/logs-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "pvc-pending/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Volume claim pending\u003c/b\u003e\n\n• \u003cb\u003edata/logs-0\u003c/b\u003e\n  \u003ci\u003ephase Pending\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Volume claim pending**\n\n• **data/logs-0**\n  *phase Pending*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/logs-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/logs-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "pvc-pending/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Volume claim pending\u003c/b\u003e\n\n• \u003cb\u003edata/logs-0\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Volume claim pending**\n\n• **data/logs-0**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/logs-0/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/logs-0/describe"
+      }
+    ]
+  },
+  "pvcusage/firing": {
+    "telegramHTML": "🟡 \u003cb\u003e[default] Volume almost full\u003c/b\u003e\n\n• \u003cb\u003edata/pg-0\u003c/b\u003e\n  \u003ccode\u003e95%\u003c/code\u003e \u003ci\u003eused (alert at\u003c/i\u003e \u003ccode\u003e90%\u003c/code\u003e)\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟡 **\\[default\\] Volume almost full**\n\n• **data/pg-0**\n  `95%` *used (alert at* `90%`)\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/pg-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/pg-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "pvcusage/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Volume almost full\u003c/b\u003e\n\n• \u003cb\u003edata/pg-0\u003c/b\u003e\n  \u003ccode\u003e95%\u003c/code\u003e \u003ci\u003eused (alert at\u003c/i\u003e \u003ccode\u003e90%\u003c/code\u003e)\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Volume almost full**\n\n• **data/pg-0**\n  `95%` *used (alert at* `90%`)\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/pg-0/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/pg-0/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "pvcusage/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Volume almost full\u003c/b\u003e\n\n• \u003cb\u003edata/pg-0\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Volume almost full**\n\n• **data/pg-0**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/data/persistentvolumeclaims/pg-0/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/data/persistentvolumeclaims/pg-0/describe"
+      }
+    ]
+  },
+  "rollout-stuck/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Rollout stuck\u003c/b\u003e\n\n• \u003cb\u003eprod/api\u003c/b\u003e\n  \u003ci\u003eReplicaSet api-7f9 has timed out progressing.\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Rollout stuck**\n\n• **prod/api**\n  *ReplicaSet api-7f9 has timed out progressing.*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/deployments/api/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/deployments/api/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "rollout-stuck/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Rollout stuck\u003c/b\u003e\n\n• \u003cb\u003eprod/api\u003c/b\u003e\n  \u003ci\u003eReplicaSet api-7f9 has timed out progressing.\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Rollout stuck**\n\n• **prod/api**\n  *ReplicaSet api-7f9 has timed out progressing.*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/deployments/api/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/deployments/api/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "rollout-stuck/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Rollout stuck\u003c/b\u003e\n\n• \u003cb\u003eprod/api\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Rollout stuck**\n\n• **prod/api**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/deployments/api/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/deployments/api/describe"
+      }
+    ]
+  },
+  "security/firing": {
+    "telegramHTML": "🚨 \u003cb\u003e[default] Suspected attack\u003c/b\u003e\n\n• \u003cb\u003ecredential_guessing alice\u003c/b\u003e\n  \u003ci\u003esignal=credential_guessing\u003c/i\u003e \u003ccode\u003ecount=9\u003c/code\u003e \u003ci\u003ewindow=5m\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🚨 **\\[default\\] Suspected attack**\n\n• **credential\\_guessing alice**\n  *signal=credential\\_guessing* `count=9` *window=5m*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\nReply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      }
+    ]
+  },
+  "service-no-endpoints/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Service has no endpoints\u003c/b\u003e\n\n• \u003cb\u003eprod/api-svc\u003c/b\u003e\n  \u003ci\u003e0 ready of 2\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Service has no endpoints**\n\n• **prod/api-svc**\n  *0 ready of 2*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/services/api-svc/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/services/api-svc/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "service-no-endpoints/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Service has no endpoints\u003c/b\u003e\n\n• \u003cb\u003eprod/api-svc\u003c/b\u003e\n  \u003ci\u003e0 ready of 2\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Service has no endpoints**\n\n• **prod/api-svc**\n  *0 ready of 2*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/services/api-svc/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/services/api-svc/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "service-no-endpoints/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Service has no endpoints\u003c/b\u003e\n\n• \u003cb\u003eprod/api-svc\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Service has no endpoints**\n\n• **prod/api-svc**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/services/api-svc/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/services/api-svc/describe"
+      }
+    ]
+  },
+  "workload-unavailable-deployment/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Workload unavailable\u003c/b\u003e\n\n• \u003cb\u003eprod/api (deployment)\u003c/b\u003e\n  \u003ci\u003e1/3 ready\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Workload unavailable**\n\n• **prod/api (deployment)**\n  *1/3 ready*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/deployments/api/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/deployments/api/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "workload-unavailable-deployment/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Workload unavailable\u003c/b\u003e\n\n• \u003cb\u003eprod/api (deployment)\u003c/b\u003e\n  \u003ci\u003e1/3 ready\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Workload unavailable**\n\n• **prod/api (deployment)**\n  *1/3 ready*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/deployments/api/describe) · Reply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/deployments/api/describe"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "workload-unavailable-deployment/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Workload unavailable\u003c/b\u003e\n\n• \u003cb\u003eprod/api (deployment)\u003c/b\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Workload unavailable**\n\n• **prod/api (deployment)**\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/prod/deployments/api/describe)",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/ns/prod/deployments/api/describe"
+      }
+    ]
+  },
+  "workload-unavailable-multi/firing": {
+    "telegramHTML": "🔴 \u003cb\u003e[default] Workload unavailable\u003c/b\u003e · \u003ccode\u003e3\u003c/code\u003e\n\n• \u003ca href=\"https://k9w.example.com/ns/kube-system/daemonsets/agent/describe\"\u003e\u003cb\u003ekube-system/agent (daemonset)\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003e2/3 ready\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/deployments/api/describe\"\u003e\u003cb\u003eprod/api (deployment)\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003e1/3 ready\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/statefulsets/db/describe\"\u003e\u003cb\u003eprod/db (statefulset)\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003e0/1 ready\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🔴 **\\[default\\] Workload unavailable** · `3`\n\n• [**kube-system/agent (daemonset)**](https://k9w.example.com/ns/kube-system/daemonsets/agent/describe)\n  *2/3 ready*\n• [**prod/api (deployment)**](https://k9w.example.com/ns/prod/deployments/api/describe)\n  *1/3 ready*\n• [**prod/db (statefulset)**](https://k9w.example.com/ns/prod/statefulsets/db/describe)\n  *0/1 ready*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\nReply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "workload-unavailable-multi/repeat": {
+    "telegramHTML": "🟠 \u003cb\u003e[default] Still open: Workload unavailable\u003c/b\u003e · \u003ccode\u003e3\u003c/code\u003e\n\n• \u003ca href=\"https://k9w.example.com/ns/kube-system/daemonsets/agent/describe\"\u003e\u003cb\u003ekube-system/agent (daemonset)\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003e2/3 ready\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/deployments/api/describe\"\u003e\u003cb\u003eprod/api (deployment)\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003e1/3 ready\u003c/i\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/statefulsets/db/describe\"\u003e\u003cb\u003eprod/db (statefulset)\u003c/b\u003e\u003c/a\u003e\n  \u003ci\u003e0/1 ready\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "🟠 **\\[default\\] Still open: Workload unavailable** · `3`\n\n• [**kube-system/agent (daemonset)**](https://k9w.example.com/ns/kube-system/daemonsets/agent/describe)\n  *2/3 ready*\n• [**prod/api (deployment)**](https://k9w.example.com/ns/prod/deployments/api/describe)\n  *1/3 ready*\n• [**prod/db (statefulset)**](https://k9w.example.com/ns/prod/statefulsets/db/describe)\n  *0/1 ready*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\nReply `ask` (or `ask goldenid`) to analyse with AI · Reply `mute 1h` to mute",
+    "buttons": [
+      {
+        "text": "Ask AI",
+        "callback_data": "ask:goldenid"
+      },
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/"
+      },
+      {
+        "text": "Mute 1h",
+        "callback_data": "mute:1h:goldenid"
+      },
+      {
+        "text": "Mute 1d",
+        "callback_data": "mute:1d:goldenid"
+      },
+      {
+        "text": "Mute until resolved",
+        "callback_data": "mute:resolved:goldenid"
+      }
+    ]
+  },
+  "workload-unavailable-multi/resolved": {
+    "telegramHTML": "✅ \u003cb\u003e[default] Resolved: Workload unavailable\u003c/b\u003e · \u003ccode\u003e3\u003c/code\u003e\n\n• \u003ca href=\"https://k9w.example.com/ns/kube-system/daemonsets/agent/describe\"\u003e\u003cb\u003ekube-system/agent (daemonset)\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/deployments/api/describe\"\u003e\u003cb\u003eprod/api (deployment)\u003c/b\u003e\u003c/a\u003e\n• \u003ca href=\"https://k9w.example.com/ns/prod/statefulsets/db/describe\"\u003e\u003cb\u003eprod/db (statefulset)\u003c/b\u003e\u003c/a\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+    "mattermostText": "✅ **\\[default\\] Resolved: Workload unavailable** · `3`\n\n• [**kube-system/agent (daemonset)**](https://k9w.example.com/ns/kube-system/daemonsets/agent/describe)\n• [**prod/api (deployment)**](https://k9w.example.com/ns/prod/deployments/api/describe)\n• [**prod/db (statefulset)**](https://k9w.example.com/ns/prod/statefulsets/db/describe)\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*",
+    "buttons": [
+      {
+        "text": "Open in k9w",
+        "url": "https://k9w.example.com/"
+      }
+    ]
+  }
+}

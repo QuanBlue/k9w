@@ -107,6 +107,11 @@ See the full symptom → cause → fix table in [Chat Alerts Setup — Troublesh
 
 ## Alerts from Prometheus (Alertmanager)
 
+<p align="center">
+<img src="images/alerts-details.png" alt="Silenced alert with its matching silence ID" width="960"><br>
+<em>Open the alert with Enter. A silence ID explains why this alert did not notify its receiver.</em>
+</p>
+
 | Symptom | Fix |
 |---|---|
 | `401` from the receiver | Wrong, revoked or other-cluster token, or wrong `path_prefix` (`/alertmanager/<cluster>`) |

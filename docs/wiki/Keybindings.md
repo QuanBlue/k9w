@@ -111,6 +111,11 @@ Available when right-sizing is enabled (`rightsizing.enabled` or toggled in Admi
 
 ## Logs
 
+<p align="center">
+<img src="images/logs.png" alt="Pod log viewer" width="960"><br>
+<em>Select a pod and press <kbd>l</kbd> to read its logs.</em>
+</p>
+
 | Key | Action |
 |---|---|
 | <kbd>0</kbd> | Last 200 lines |
@@ -150,6 +155,11 @@ After a reload the tabs come back **closed** and open only when you ask (<kbd>En
 
 ## Helm releases (`:helm`)
 
+<p align="center">
+<img src="images/helm-list.png" alt="Helm releases table" width="960"><br>
+<em>Open <code>:helm</code> and select a release to inspect its revisions.</em>
+</p>
+
 | Key | Action |
 |---|---|
 | <kbd>r</kbd> | History (there, `r` rolls back) |
@@ -158,6 +168,11 @@ After a reload the tabs come back **closed** and open only when you ask (<kbd>En
 | <kbd>Ctrl-d</kbd> | Uninstall |
 
 ## Alerts (`:alerts`)
+
+<p align="center">
+<img src="images/alerts-groups.png" alt="Alert groups with the number of alerts per group" width="960"><br>
+<em>Press <kbd>m</kbd> to switch between groups and individual alerts.</em>
+</p>
 
 | Key | Action |
 |---|---|

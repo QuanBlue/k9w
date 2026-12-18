@@ -9,6 +9,11 @@
 
 ## Overview
 
+<p align="center">
+<img src="images/alerts-channels.png" alt="Empty Channels list with Add channel" width="960"><br>
+<em>Go to Admin → Clusters → Edit → Alerts → Channels. Select Add channel to choose a chat service.</em>
+</p>
+
 k9w sends per-cluster Kubernetes alerts and runs an optional read-only Kubernetes AI assistant directly in chat. The [alert rules](#alert-rules) have separate switches and thresholds for each cluster.
 Each cluster can have **many alert channels** (up to 16 per cluster): **Telegram**, **Mattermost-compatible**, or several channels of the same type side by side.
 The default receiver sends to every enabled channel on the cluster. Custom routing sends to the channels bound to its receivers. A failure on one channel leaves the other channels eligible to send.
@@ -52,6 +57,11 @@ Telegram’s mute buttons and the `mute` reply command in Mattermost-compatible 
 
 ## Alert rules
 
+<p align="center">
+<img src="images/alerts-rules.png" alt="Rules list with severity and namespace controls" width="960"><br>
+<em>Check which rules are enabled and which namespaces they cover before testing delivery.</em>
+</p>
+
 | Rule | Default | When it fires |
 |---|---|---|
 | Crash loop | On | A container keeps restarting. |
@@ -90,6 +100,11 @@ Namespace include and exclude filters apply to namespaced rules. For time thresh
 4. **Optional — delete leaked codes:** If someone accidentally pastes `/pair <code>` or a 6-digit TOTP code in a group, k9w immediately voids the pair code and tries to delete the message. Give the bot group admin permission to **delete messages** if you want automatic cleanup.
 
 ### 2. Configure in the Admin console
+
+<p align="center">
+<img src="images/alerts-telegram.png" alt="Telegram channel form with bot token and group fields" width="960"><br>
+<em>Choose Telegram. Test the bot token before linking the group. Keep the token out of screenshots and chat.</em>
+</p>
 
 > [!NOTE]
 > Inside a Kubernetes cluster, set `alerts.enabled: true` in Helm (even if you store the bot token in the console) so the chart creates the primary cluster's read-only ClusterRole for alert checks and opens `networkPolicy.telegram` egress on port `443`.
@@ -253,6 +268,11 @@ Platform with a separate bot gateway (set apiUrl + wsUrl):
 > Production and Helm deployments require `https://` for `apiUrl` and `wss://` for `wsUrl` (the backend only permits `http://` / `ws://` on loopback hosts for local testing).
 
 ### 4. Configure in the Admin console
+
+<p align="center">
+<img src="images/alerts-mattermost.png" alt="Mattermost-compatible channel form with API URL, WebSocket URL and channel ID" width="960"><br>
+<em>Check the API URL and optional WebSocket URL separately. Use the channel ID for group delivery.</em>
+</p>
 
 > [!NOTE]
 > Inside a Kubernetes cluster, if you configure Mattermost-compatible only in the console (no `alerts.mattermostCompatible.*` values in Helm), set `networkPolicy.mattermostCompatible.enabled: true` so the pod can reach your chat server (and set `alerts.enabled: true` if you want primary-cluster pod/node RBAC created).

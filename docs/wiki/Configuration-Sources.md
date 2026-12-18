@@ -64,6 +64,11 @@ When you deploy k9w with Helm, configuration comes from two places: **Helm value
 
 ## Clusters
 
+<p align="center">
+<img src="images/metrics-source.png" alt="Cluster metrics source settings" width="960"><br>
+<em>The metrics source belongs to the selected cluster. Use Test to check the connection.</em>
+</p>
+
 | Setting | Helm value | Console place | Category (A–E) | On helm upgrade | Notes |
 |---|---|---|---|---|---|
 | Declarative remote clusters (URL, auth, CA, display name, label, color, access) | `clusters.remote[]` | **Admin > Clusters** (row shows `deployment` / read-only) | **B** | Updates ConfigMap `<fullname>-clusters` and credential Secret (reloaded live without pod restart). | Console edits/delete return `409 cluster_managed`. **Important:** per-cluster **Debug**, **Metrics**, **Right-sizing**, **AI models**, and **Alerts** are still configurable on declarative clusters. If a console-added cluster with the same `id` existed in `k9w-clusters`, Helm shadows it without deleting it; the API flags `shadowedConsoleState: true` and **Admin > Clusters > Edit > General** shows a warning with `<Clear shadowed data>` (`DELETE /api/admin/clusters/{id}/shadowed`) so you can clean it up before removing the Helm entry. |
@@ -78,6 +83,11 @@ When you deploy k9w with Helm, configuration comes from two places: **Helm value
 ---
 
 ## Alerts and chat
+
+<p align="center">
+<img src="images/alerts-rules.png" alt="Alert rule configuration in the cluster editor" width="960"><br>
+<em>Review the rule defaults and the current settings for this cluster.</em>
+</p>
 
 | Setting | Helm value | Console place | Category (A–E) | On helm upgrade | Notes |
 |---|---|---|---|---|---|
@@ -166,6 +176,11 @@ See [Alertmanager](Alertmanager).
 ---
 
 ## Server and Admin settings
+
+<p align="center">
+<img src="images/admin-server.png" alt="Server configuration in the Admin console" width="960"><br>
+<em>Check the source shown next to a setting before changing its deployment value.</em>
+</p>
 
 | Setting | Helm value | Console place | Category (A–E) | On helm upgrade | Notes |
 |---|---|---|---|---|---|

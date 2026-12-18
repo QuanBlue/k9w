@@ -13,6 +13,11 @@ For deeper side-by-side breakdowns on the website, see [kubectl debug in browser
 
 ## Summary table
 
+<p align="center">
+<img src="images/pods-dark.png" alt="The k9w pod list with keyboard shortcuts and cluster metrics" width="960"><br>
+<em>The pod list shows resource usage, status and available keyboard shortcuts together.</em>
+</p>
+
 | Dimension | k9w | k9s | Kubernetes Dashboard | Lens / OpenLens | Headlamp |
 |---|---|---|---|---|---|
 | **Deployment model** | Single static binary (in-cluster via Helm, local, or dev mode); browser UI | Local CLI / terminal UI (TUI) | In-cluster web app (multi-component in v7+) | Desktop Electron app (macOS, Windows, Linux) | In-cluster web app or desktop app |

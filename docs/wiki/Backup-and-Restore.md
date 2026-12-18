@@ -31,11 +31,6 @@ Local mode:
 k9w backup --users-file users.json
 ```
 
-<p align="center">
-<img src="images/admin-server.png" alt="Admin console with Backup in the sidebar" width="800"><br>
-<em>Backup is section 7 of the admin console (<code>:backup</code>).</em>
-</p>
-
 ## Restore
 
 Always look first. `--dry-run` writes nothing.
@@ -62,6 +57,11 @@ What happens:
 If a restore fails halfway, restore the safety backup. `k9w restore --namespace k9w --unlock` removes a leftover lock.
 
 ## Scheduled backups to object storage
+
+<p align="center">
+<img src="images/backup.webp" alt="Scheduled backup settings in the Backup section" width="800"><br>
+<em>Open <code>:backup</code> for manual export, restore and scheduled backups.</em>
+</p>
 
 Off by default. Works with S3-compatible storage (AWS S3, MinIO, Ceph, R2, GCS interoperability). Backups are encrypted to **age public keys**, so k9w can write them but not read them. So far this has run against MinIO and a fake server only.
 

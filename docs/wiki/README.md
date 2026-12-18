@@ -6,6 +6,7 @@ workflow (`.github/workflows/wiki.yml`) publishes it to the wiki on every change
 
 - One Markdown file per page; the file name is the page name (`Getting-Started.md` is
   "Getting Started"). `_Sidebar.md` and `_Footer.md` are shown on every page.
+- Include a screenshot beside each UI walkthrough. Capture the running app with demo data, keep credentials out of the frame and add alt text and a caption that explains the next action.
 - Images go in `images/` and are linked relatively (`images/pods-dark.png`).
 - Link pages with `[text](Page-Name)`; the wiki resolves them, GitHub's file view does not.
 - Describe released behaviour only; a feature under `## [Unreleased]` in the CHANGELOG joins the

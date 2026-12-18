@@ -18,6 +18,11 @@ Each cluster has its own engine. One alerts lease elects the replica that runs a
 
 ## Push: send alerts to k9w
 
+<p align="center">
+<img src="images/alerts-sources.png" alt="Sources showing the receiver, four active alerts and the Prometheus configuration" width="960"><br>
+<em>Open Admin → Clusters → Edit → Alerts → Sources. Check Last received after sending a test alert. This demo uses port 19094. The Helm default is 9094.</em>
+</p>
+
 1. Enable the receiver in Helm (`alerts.receiver.enabled=true`, see [below](#helm-values-and-networkpolicy)).
 2. Make an **ingest token** for the cluster ([Tokens](#tokens)).
 3. Point the sender at k9w. The path is `/alertmanager/<cluster>` where `<cluster>` is `default` (the cluster k9w runs in) or the id of a remote cluster. The in-cluster address is `http://<fullname>.<namespace>.svc:9094`.
@@ -125,6 +130,11 @@ Where each setting lives: [Where Each Setting Lives](Configuration-Sources).
 
 ## Pull: remote clusters
 
+<p align="center">
+<img src="images/metrics-source.png" alt="Metrics source with a Prometheus service URL and the Test button" width="960"><br>
+<em>Test the metrics source before enabling pull. Saving the address alone leaves pull off.</em>
+</p>
+
 When the Prometheus or VictoriaMetrics of a cluster cannot reach k9w, k9w asks it. A super-admin switches **alerts pull** on with `PUT /api/admin/clusters/<id>/alerts/pull` and `{"enabled":true}` (off by default, step-up required). With the alerts lease running, the leader reads `GET <metrics source>/api/v1/alerts` every 30 seconds and feeds the same engine. The shared Alertmanager store makes the pulled alerts visible in API v2 and `:alerts` on every replica. The pull status, including the last success and error, is also shared.
 
 - It uses the cluster's **metrics source** (URL, authentication, TLS, label filter). For a remote cluster with an in-cluster `*.svc` URL the request goes through the API server's service proxy.
@@ -134,6 +144,11 @@ When the Prometheus or VictoriaMetrics of a cluster cannot reach k9w, k9w asks i
 - **VictoriaMetrics:** vmselect and single-node answer it only with `-vmalert.proxyURL=<vmalert address>`; otherwise point vmalert at the receiver, or set the metrics source to vmalert itself (`http://vmalert:8880`).
 
 ## Routing, receivers and inhibition
+
+<p align="center">
+<img src="images/alerts-routing.png" alt="Routing form showing the root route, grouping and receiver settings" width="960"><br>
+<em>Choose a receiver for the root route. Add a sub-route to send a subset of alerts elsewhere.</em>
+</p>
 
 In **Admin > Clusters > Edit > Alerts > Routing** the cluster's Alertmanager configuration is edited as a form or as YAML, with **Import** (an existing `alertmanager.yml`) and **Export**. k9w validates the supported sections with Alertmanager and checks the channel bindings and webhook URLs. **Test labels** uses the saved configuration and current alerts and silences. It shows matching routes, their receivers and timers, whether the time intervals mute each route now, and what would silence or inhibit the alert.
 
@@ -165,6 +180,11 @@ It also pairs these kube-prometheus alerts with built-in alerts:
 
 ## Silences
 
+<p align="center">
+<img src="images/alerts-silence-form.png" alt="New silence with the billing namespace and PodRestarting alert selected" width="960"><br>
+<em>Select an alert in <code>:alerts</code> and press <kbd>s</kbd>. Review the matchers, duration and comment before choosing Create.</em>
+</p>
+
 | Who | May silence |
 |---|---|
 | Editor | an alert pinned by exactly one `namespace` matcher, an equality for a namespace they may edit. Other label matchers are allowed |
@@ -176,15 +196,30 @@ It also pairs these kube-prometheus alerts with built-in alerts:
 - Expired silences are kept for up to 120 hours after they end and count toward the limit of 1000 silences per cluster. The API sets `createdBy` to the account name or `token:<name>` and audits silence changes as `alert_silence`.
 - Others see only silences that pin a namespace they may read.
 
+<p align="center">
+<img src="images/alerts-silences.png" alt="An active silence for PodRestarting in billing with start and end times" width="960"><br>
+<em>Use Silences to check which matchers are active and when they expire. Switch to History to review past events.</em>
+</p>
+
 ## History
 
 **Admin > Clusters > Edit > Alerts > History** shows what happened to each alert in the last **7 days**: fired, resolved, silenced, inhibited, sent and failed, with the receiver and delivery details when applicable. On each write, k9w prunes records older than 7 days and keeps up to 2000 records and 256 KiB compressed per cluster. Filter the loaded records by alert name and event. Use **Older** for the next page, including events at the same time.
 
 ## Built-in rules
 
+<p align="center">
+<img src="images/alerts-rules.png" alt="Rule switches and severity choices for crash loops, OOM kills and pod failures" width="960"><br>
+<em>Use the switch to turn a rule on or off. Select Edit to narrow its scope.</em>
+</p>
+
 The 21 built-in rules keep their switches, thresholds and namespace filters and now produce alerts with labels: `alertname="K9w<Rule>"` (for example `K9wCrashLoop`, `K9wOOMKilled`, `K9wNodeNotReady`), a `severity`, a `namespace` for namespaced alerts, the object (`pod`, `deployment`, `node`, …) and `k9w_source="builtin"`. Routing, silences and inhibition treat them like external alerts. Each rule can set `critical`, `warning` or `info`. Node not ready, Cluster unreachable, Suspected attack and k9w backup failed default to `critical`. The other rules default to `warning`. The rule list is in [Chat Alerts Setup](Chat-Alerts-Setup#alert-rules).
 
 ## The alerts view (`:alerts`)
+
+<p align="center">
+<img src="images/alerts-view.png" alt="Four external alerts with their namespaces, severity, object and summary" width="960"><br>
+<em>Example alerts from three namespaces. Choose a row and press Enter to see its labels and receivers.</em>
+</p>
 
 `:alerts` (or `:alert`) lists the alerts of the cluster you are on, from API v2, within the namespaces you may read. Alerts without a namespace are visible to cluster admins and super-admins. Columns: state, severity, alert, namespace, object, summary, age, source (`builtin` or `external`).
 
@@ -252,6 +287,11 @@ A limit of 300 requests a minute per token or user applies.
 Ingest drops are counted by reason and shown in the Sources section. The pull status has its own dropped count.
 
 ## Troubleshooting
+
+<p align="center">
+<img src="images/alerts-details.png" alt="Details for a silenced billing alert showing its receiver, labels and silence ID" width="960"><br>
+<em>When a notification is missing, check State and Silenced by before changing the route.</em>
+</p>
 
 | Symptom | Likely cause and fix |
 |---|---|

@@ -36,6 +36,11 @@ Add users (one-time enrollment link), edit groups, disable, reset password or 2F
 
 ## 2. Clusters
 
+<p align="center">
+<img src="images/cluster-edit.png" alt="Cluster editor and its settings tabs" width="960"><br>
+<em>Select a cluster and press <kbd>e</kbd> to open its settings.</em>
+</p>
+
 The primary cluster (`default`) and remote clusters. Shows status, version, nodes, CPU, memory and latency.
 
 - The toolbar has `add cluster (a)` (super-admin only) and `ⓘ Columns (i)` for the column legend. Notices (RBAC manifest out of date, shared identity) appear under the table after the selected row's last error.
@@ -103,6 +108,11 @@ Switch-first layout (**AI assistant** switch first, then providers, models, shar
 </p>
 
 ## 6. Backup
+
+<p align="center">
+<img src="images/backup.webp" alt="Scheduled backup settings for object storage" width="960"><br>
+<em>Check the endpoint, bucket and retention before enabling scheduled backups.</em>
+</p>
 
 Built on the Settings layout (matching Security): uppercase sections (`BACKUP`, `RESTORE`, `SCHEDULED BACKUPS`, `BUCKET BACKUPS`, `OBJECT STORAGE`), a single <kbd>j</kbd>/<kbd>k</kbd> cursor, small row action icons, inline object-storage rows and one `<s> Save` / `<d> Discard` bar.
 

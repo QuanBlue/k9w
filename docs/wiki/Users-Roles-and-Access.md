@@ -8,6 +8,11 @@ k9w uses local accounts (no OIDC yet) with argon2id passwords, mandatory two-fac
 
 ## Accounts
 
+<p align="center">
+<img src="images/admin-users.png" alt="Users list in the Admin console" width="960"><br>
+<em>Select the account in Admin → Users to inspect its status and groups.</em>
+</p>
+
 ```sh
 kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 ```
@@ -85,6 +90,11 @@ Failed sign-ins make the next attempts wait (1, 5, then 30 minutes from the thir
 </p>
 
 ## Per-cluster access table
+
+<p align="center">
+<img src="images/access.webp" alt="Access tab with roles and namespaces" width="960"><br>
+<em>Check both the role and the namespace scope for each subject.</em>
+</p>
 
 Each cluster has a table (Admin > Clusters, `x`): a user or group, a role, and all or listed namespaces. **An account that no row names has no access to that cluster.**
 

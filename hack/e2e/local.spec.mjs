@@ -3090,7 +3090,7 @@ test("admin: per-cluster alert channels overview and settings dialog from Cluste
     );
     // Configure the channel (name + write-only bot token) and distinct limits, then turn the switch back OFF before Save.
     // No chat ID: Save checks a typed chat ID against Telegram with the bot token, which a fake token cannot pass.
-    await pick(/^Channels \(1\)/);
+    await pick(/^Telegram/);
     await chan.locator(".al-ch-name").fill("E2E group");
     await chan.locator(".al-token-in").fill(fakeToken);
     // The channel's entry follows its name and marks the unsaved change.

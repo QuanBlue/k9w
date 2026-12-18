@@ -264,16 +264,11 @@ ingress:
   annotations: {}
   tls:
     secretName: ""         # required when ingress.enabled is true
-  # A second Ingress that sends /alertmanager to the alerts receiver port, for Prometheus or vmalert outside the
-  # cluster. Needs alerts.receiver.enabled. The receiver paths have no base path.
+  # Serve the two alert-ingest routes (POST /alertmanager/<cluster>/api/v2/alerts and .../webhook) on the main
+  # port too, so this Ingress carries them with the API v2 routes, for Prometheus or vmalert outside the
+  # cluster (ingest tokens, TLS from the Ingress). Needs alerts.receiver.enabled.
   alertsReceiver:
     enabled: false
-    host: ""               # empty: ingress.host
-    path: /alertmanager    # a Prefix path; everything below it goes to the receiver port
-    className: ""          # empty: ingress.className
-    annotations: {}
-    tls:
-      secretName: ""       # empty: ingress.tls.secretName
 
 # Gateway API route instead of Ingress (docs/deploy.md, "Gateway API").
 httpRoute:

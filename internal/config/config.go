@@ -222,6 +222,9 @@ type Config struct {
 	// AlertsListen is the address of the listener that receives alerts from
 	// Prometheus and vmalert (--alerts-listen); empty: off.
 	AlertsListen string
+	// AlertsIngestOnMain also serves the two ingest routes (POST api/v2/alerts and
+	// webhook) on the main listener, behind the normal Ingress (--alerts-ingest-on-main).
+	AlertsIngestOnMain bool
 
 	// ObjectBackup schedules backups to S3-compatible object storage
 	// (--backup-*); off without a bucket.
@@ -446,6 +449,11 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		return nil, err
 	}
 	alertsListen := alertsListenFlag(fs, getenv)
+	alertsOnMainDef, err := envBool("K9W_ALERTS_INGEST_ON_MAIN", false)
+	if err != nil {
+		return nil, err
+	}
+	alertsOnMain := alertsIngestOnMainFlag(fs, alertsOnMainDef)
 	if f.ReadOnly, err = envBool("K9W_READ_ONLY", f.ReadOnly); err != nil {
 		return nil, err
 	}
@@ -617,6 +625,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		Debug:                 *dbg,
 		Alerts:                *al,
 		AlertsListen:          *alertsListen,
+		AlertsIngestOnMain:    *alertsOnMain,
 		ObjectBackup:          *ob,
 		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:       2,

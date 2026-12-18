@@ -540,6 +540,14 @@ spec:
             - name: K9W_ALERTS_LISTEN
               value: {{ printf ":%d" (int (((.Values.alerts).receiver).port | default 9094)) | quote }}
             {{- end }}
+            {{- if eq (toString ((.Values.ingress).alertsReceiver | default dict).enabled) "true" }}
+            {{- if ne (toString ((.Values.alerts).receiver | default dict).enabled) "true" }}
+            {{- fail "ingress.alertsReceiver.enabled needs alerts.receiver.enabled: there is no receiver to serve on the main port" }}
+            {{- end }}
+            # The two alert-ingest routes are served on the main port too (`ingress.alertsReceiver`).
+            - name: K9W_ALERTS_INGEST_ON_MAIN
+              value: "true"
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

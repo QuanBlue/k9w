@@ -130,6 +130,10 @@ type Options struct {
 	// AdminHandler serves /api/admin/ (account administration). It checks the
 	// session, the admin group, CSRF and step-up itself. Nil in dev mode.
 	AdminHandler http.Handler
+	// Alertmanager serves /alertmanager/ (API v2 of Alertmanager for tools, and
+	// with --alerts-ingest-on-main the alert-ingest routes). It authenticates
+	// itself: a session, or a token of the cluster in its path. Nil: not served.
+	Alertmanager http.Handler
 	// AuthMiddleware wraps the router, inside the host check and body limit
 	// and outside the CSRF check, so every handler sees the session it
 	// resolved (and it can slide the idle timeout). Required outside dev mode.
@@ -507,6 +511,9 @@ func New(o Options) (*Server, error) {
 	}
 	if o.AdminHandler != nil {
 		mux.Handle("/api/admin/", noStore(s.recheckAllSockets(o.AdminHandler)))
+	}
+	if o.Alertmanager != nil {
+		mux.Handle("/alertmanager/", noStore(o.Alertmanager))
 	}
 	mux.Handle("/api/", http.HandlerFunc(apiNotFound))
 	mux.Handle("/api", http.HandlerFunc(apiNotFound))

@@ -702,15 +702,20 @@ never go to the AI model, and go to Telegram only with the second switch `secret
 With `alerts.receiver.enabled` (`--alerts-listen`, off by default) k9w accepts alerts from Prometheus and vmalert
 ([ADR 0029](decisions/0029-alertmanager.md)). It is a second listener, apart from the web port, so no session, CSRF or UI
 code is reachable on it: only `POST /alertmanager/<cluster>/api/v2/alerts` and `POST /alertmanager/<cluster>/webhook`, and a
-panic is answered with `500` without a stack. It is not behind the ingress unless `ingress.alertsReceiver` is set (TLS
-required); the NetworkPolicy allows its port from the namespaces labelled `k9w.io/alerts-sender=true` or `alerts.receiver.from`.
+panic is answered with `500` without a stack. It is not behind the ingress unless `ingress.alertsReceiver.enabled` is set, which serves the
+two ingest routes on the web port too (same tokens and limits; TLS is the Ingress's); the NetworkPolicy allows its port from the namespaces labelled `k9w.io/alerts-sender=true` or `alerts.receiver.from`.
 
 - **Tokens.** Every request needs an ingest token of the cluster in its path (bearer header, or the password of basic
   authentication). A token is 32 random bytes shown once; only its SHA-256 is stored (`k9w-alertmanager`), compared with every
   stored hash in constant time, cached for at most 10 seconds, so a revoked token works on another replica for that long at most.
   A token is bound to its cluster; a wrong cluster, an unknown cluster and a wrong token all answer `401`, so the answer does not
   say which clusters exist. At most 10 tokens per cluster; making, rotating and revoking one needs `k9w:super-admin` with a
-  step-up and is audited (`alertmanager_token`, never the secret). A token of kind `read` or `silence` cannot send (`403`).
+  step-up and is audited (`alertmanager_token`, never the secret). A token of kind `read` or `silence` cannot send (`403`), and an `ingest` token cannot read or silence through API v2.
+- **API v2 on the web port.** `/alertmanager/<cluster>/api/v2/` (api.md) takes a session or a token of the cluster. A session sees only the alerts of
+  namespaces it may read (those without a `namespace` label: cluster admin and up) and silences only with an equality on `namespace` it may edit;
+  other silences need a cluster admin or a `silence` token. A write by session needs the CSRF token and the same origin; `createdBy` is forced to
+  the account or `token:<name>`, and every silence change is audited (`alert_silence`). Unknown and hidden clusters answer the same `404`; a token of
+  another cluster answers `401`. 300 requests a minute per token or user.
 - **Limits.** 1 MiB per body, 1000 alerts per request, 40 labels and annotations, values cut to 1 KiB and 4 KiB, 16 KiB per
   alert, 20 requests a second per token (burst 40) and 2000 active alerts per cluster; a flood is dropped and counted by
   reason, and reaches neither the memory (the state of a cluster is capped at 1 MiB) nor the Secret (compressed, at most

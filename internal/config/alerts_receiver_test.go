@@ -48,3 +48,28 @@ func TestAlertsListen(t *testing.T) {
 		t.Errorf("dev mode: %v", err)
 	}
 }
+
+func TestAlertsIngestOnMain(t *testing.T) {
+	local := []string{"--kubeconfig=/k", "--users-file=/tmp/u.json", "--external-url=https://k9w.test", "--listen=:8080"}
+	load := func(env map[string]string, args ...string) (*Config, error) {
+		return Load(append(append([]string{}, local...), args...), func(k string) string { return env[k] }, io.Discard)
+	}
+	c, err := load(nil)
+	if err != nil || c.AlertsIngestOnMain {
+		t.Fatalf("default: %v %v", c, err)
+	}
+	c, err = load(map[string]string{"K9W_ALERTS_LISTEN": ":9094", "K9W_ALERTS_INGEST_ON_MAIN": "true"})
+	if err != nil || !c.AlertsIngestOnMain {
+		t.Fatalf("env: %v", err)
+	}
+	c, err = load(nil, "--alerts-listen=:9094", "--alerts-ingest-on-main")
+	if err != nil || !c.AlertsIngestOnMain {
+		t.Fatalf("flag: %v", err)
+	}
+	if _, err = load(nil, "--alerts-ingest-on-main"); err == nil || !strings.Contains(err.Error(), "needs --alerts-listen") {
+		t.Errorf("without the receiver: %v", err)
+	}
+	if _, err = load(map[string]string{"K9W_ALERTS_INGEST_ON_MAIN": "maybe"}); err == nil {
+		t.Error("a bad boolean was accepted")
+	}
+}

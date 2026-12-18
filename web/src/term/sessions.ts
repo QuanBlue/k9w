@@ -426,7 +426,7 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
     stopInput(s);
     flash(`${s.label}: ${[text.replace(/\n/g, " "), clean].filter(Boolean).join(" ")}`, level);
     remove(s);
-    if (tabs().length === 0) leaveArea();
+    if (runningCount() === 0) leaveArea();
   }
 
   /**

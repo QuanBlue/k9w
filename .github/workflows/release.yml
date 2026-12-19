@@ -50,7 +50,7 @@ jobs:
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         id: syft
         with:
-          syft-version: v1.57.2 # renovate: datasource=github-releases depName=anchore/syft
+          syft-version: v1.58.0 # renovate: datasource=github-releases depName=anchore/syft
       - name: Build the archives, SBOMs and SHA256SUMS
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}

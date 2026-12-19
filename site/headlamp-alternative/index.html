@@ -65,7 +65,7 @@
       "name": "Does k9w support OIDC like Headlamp?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Not yet. As of v0.16.4, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit."
+        "text": "Not yet. As of v0.16.5, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit."
       }
     },
     {
@@ -323,7 +323,7 @@
         </ul>
       </div>
     </div>
-    <p class="note">Transparency note: k9w (0.16.4) is in early development, does not yet support OIDC, and has not had an independent security review or penetration test. Read <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
+    <p class="note">Transparency note: k9w (0.16.5) is in early development, does not yet support OIDC, and has not had an independent security review or penetration test. Read <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
 </section>
 
 <section class="block line">
@@ -348,7 +348,7 @@ make build
   <div class="wrap narrow">
     <h2 class="center">Questions about k9w vs Headlamp</h2>
     <details><summary>What is the biggest practical difference between k9w and Headlamp?</summary><p>Interaction model and extensibility. Headlamp is a mouse-first, extensible CNCF Kubernetes UI with OIDC and a plugin ecosystem (for Flux, Karpenter, Helm, Prometheus, and more). k9w is a keyboard-first web UI modeled on k9s, shipping cluster overview, Helm releases, XRay, bulk actions, and read-only-by-default 2FA security in one small binary without plugins.</p></details>
-    <details><summary>Does k9w support OIDC like Headlamp?</summary><p>Not yet. As of v0.16.4, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit.</p></details>
+    <details><summary>Does k9w support OIDC like Headlamp?</summary><p>Not yet. As of v0.16.5, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit.</p></details>
     <details><summary>Can k9w be used with a mouse if some teammates do not know k9s?</summary><p>Yes. Although k9w is designed around keyboard navigation, every toolbar button, key hint, column header, and overview card is clickable, and <code>:guide</code> provides an in-app manual.</p></details>
   </div>
 </section>

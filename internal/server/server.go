@@ -286,6 +286,8 @@ type Server struct {
 	// drainPoll and drainRetry pace a drain; zero means the defaults of
 	// kube.DrainOptions. Tests shorten them.
 	drainPoll, drainRetry time.Duration
+	staticFS              fs.FS
+	staticBuilt           bool
 }
 
 // API request limits.
@@ -382,6 +384,8 @@ func New(o Options) (*Server, error) {
 		apiTimeoutDur:        o.APITimeout,
 		history:              o.History,
 		historyNotes:         make(chan struct{}, maxHistoryNotes),
+		staticFS:             o.Static,
+		staticBuilt:          o.Built,
 	}
 	s.readyFunc = s.kube.Ready
 	s.stopping, s.stop = context.WithCancel(context.Background())
@@ -481,6 +485,7 @@ func New(o Options) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/me", s.meAPI())
+	mux.Handle("/api/manifest.webmanifest", getOnly(noStore(s.authed(s.handleManifest))))
 	mux.Handle("/api/session", s.sessionAPI())
 	mux.Handle("/api/clusters", getOnly(s.authed(s.handleClusters)))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
@@ -520,7 +525,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/healthz", getOnly(http.HandlerFunc(s.handleHealthz)))
 	mux.Handle("/readyz", getOnly(http.HandlerFunc(s.handleReadyz)))
 	mux.Handle("/ws", s.rememberIdentity(wsh))
-	mux.Handle("/", getOnly(newStatic(o.Static, o.Built, o.Config.BasePath)))
+	mux.Handle("/", getOnly(newStatic(o.Static, o.Built, o.Config.BasePath, s.primaryLabel)))
 
 	var h http.Handler = mux
 	h = s.checkCSRF(h)
@@ -687,6 +692,45 @@ func hostNames(u *url.URL) map[string]bool {
 		hosts[h] = true
 	}
 	return hosts
+}
+
+func (s *Server) primaryLabel() string {
+	if s.clusters == nil {
+		return ""
+	}
+	l, err := s.clusters.LookOf(clusters.DefaultID)
+	if err != nil {
+		return ""
+	}
+	return l.Label
+}
+
+// handleManifest serves a per-cluster Web App Manifest for signed-in users so
+// installing k9w as a PWA while viewing any authorized cluster names the app
+// "k9w - <label>". Unauthenticated requests are refused and unknown or
+// unauthorized remote clusters answer 404.
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	if !s.staticBuilt || s.staticFS == nil {
+		writeError(w, http.StatusNotFound, "not_found", "manifest unavailable")
+		return
+	}
+	r, _, ok := s.scopedFor(w, r, id, true)
+	if !ok {
+		return
+	}
+	label := s.primaryLabel()
+	if sc := requestScope(r); sc.info.ID != "" && s.clusters != nil {
+		if l, err := s.clusters.LookOf(sc.info.ID); err == nil && strings.TrimSpace(l.Label) != "" {
+			label = l.Label
+		}
+	}
+	raw, err := fs.ReadFile(s.staticFS, "site.webmanifest")
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "manifest unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	_, _ = w.Write(renderManifest(raw, s.cfg.BasePath, label, true))
 }
 
 func contentSecurityPolicy(c *config.Config) string {

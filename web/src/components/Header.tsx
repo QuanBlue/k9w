@@ -3,6 +3,8 @@
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { ClusterInfo, Me } from "../api";
+import { withBase } from "../base";
+import { DEFAULT_CLUSTER } from "../cluster";
 import { displayKey, type Binding } from "../keys";
 import { roleLabel } from "../access";
 import { lookClass, statusLabel } from "../clusters";
@@ -191,6 +193,32 @@ export function tabTitle(label: string | undefined): string {
   return l ? `${l} · k9w` : "k9w";
 }
 
+/** The installed PWA app name: "k9w - <label>" when the cluster has a label, else "k9w". */
+export function pwaTitle(label: string | undefined): string {
+  const l = visible(label ?? "").trim();
+  return l ? `k9w - ${l}` : "k9w";
+}
+
+function updatePwaMetadata(clusterId: string | undefined, label: string | undefined): void {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return;
+  const cleanLabel = visible(label ?? "").trim();
+  const title = pwaTitle(cleanLabel);
+  const apple = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+  if (apple) apple.content = title;
+  const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+  if (link) {
+    let href: string;
+    if (clusterId && clusterId !== DEFAULT_CLUSTER) {
+      const qs = new URLSearchParams({ cluster: clusterId });
+      if (cleanLabel) qs.set("l", cleanLabel);
+      href = withBase(`/api/manifest.webmanifest?${qs.toString()}`);
+    } else {
+      href = withBase(cleanLabel ? `/site.webmanifest?l=${encodeURIComponent(cleanLabel)}` : "/site.webmanifest");
+    }
+    if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+  }
+}
+
 export function Header(props: HeaderProps): JSX.Element {
   const me = () => props.me;
   const alert = () => usageAlert(props.usage);
@@ -203,13 +231,17 @@ export function Header(props: HeaderProps): JSX.Element {
   };
   // The listed name follows a rename; /api/me has the one of when the page loaded.
   const clusterName = () => visible(props.cluster?.displayName || me()?.cluster || "n/a");
-  // The browser tab adds the cluster's label, so a "Prod" tab is told apart from the lab.
+  // The browser tab and installed PWA manifest follow the cluster's label.
   createEffect(() => {
     if (typeof document === "undefined") return;
     document.title = tabTitle(props.cluster?.label);
+    updatePwaMetadata(props.cluster?.id, props.cluster?.label);
   });
   onCleanup(() => {
-    if (typeof document !== "undefined") document.title = "k9w";
+    if (typeof document !== "undefined") {
+      document.title = "k9w";
+      updatePwaMetadata(undefined, undefined);
+    }
   });
   // A clock for the countdown, ticking only while there is a session end to count to.
   const [now, setNow] = createSignal(Date.now());

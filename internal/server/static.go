@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
@@ -25,6 +26,8 @@ type static struct {
 	// index is index.html with <base href> set; nil if missing.
 	index   []byte
 	indexGz []byte
+	// manifestLabel returns the primary cluster's display label for site.webmanifest.
+	manifestLabel func() string
 }
 
 // pagePath matches the addresses of the app's pages (web/src/router.ts):
@@ -54,8 +57,12 @@ func accepts(r *http.Request, coding string) bool {
 	return false
 }
 
-func newStatic(fsys fs.FS, built bool, base string) http.Handler {
-	s := &static{fsys: fsys, built: built && fsys != nil}
+func newStatic(fsys fs.FS, built bool, base string, manifestLabel ...func() string) http.Handler {
+	var ml func() string
+	if len(manifestLabel) > 0 {
+		ml = manifestLabel[0]
+	}
+	s := &static{fsys: fsys, built: built && fsys != nil, manifestLabel: ml}
 	if s.built {
 		if b, err := fs.ReadFile(fsys, "index.html"); err == nil {
 			s.index = withBase(b, base)
@@ -63,6 +70,52 @@ func newStatic(fsys fs.FS, built bool, base string) http.Handler {
 		}
 	}
 	return s
+}
+
+// manifestAppName formats the PWA display name: "k9w - <label>" when a cluster
+// label is configured, or "k9w" otherwise.
+func manifestAppName(label string) string {
+	l := strings.TrimSpace(label)
+	if l == "" {
+		return "k9w"
+	}
+	return "k9w - " + l
+}
+
+// renderManifest returns site.webmanifest JSON with name/short_name set from label.
+// When absPaths is true (for /api/manifest.webmanifest), relative root URLs ("./" and
+// root icon files) are rewritten under base + "/" so browsers resolve them to the app
+// root rather than /api/.
+func renderManifest(raw []byte, base, label string, absPaths bool) []byte {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return raw
+	}
+	appName := manifestAppName(label)
+	m["name"] = appName
+	m["short_name"] = appName
+	if absPaths {
+		root := base + "/"
+		m["id"] = root
+		m["start_url"] = root
+		m["scope"] = root
+		if icons, ok := m["icons"].([]any); ok {
+			for _, item := range icons {
+				ic, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if src, ok := ic["src"].(string); ok && src != "" && !strings.HasPrefix(src, "/") && !strings.Contains(src, "://") {
+					ic["src"] = root + strings.TrimPrefix(src, "./")
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // withBase puts <base href="<base>/"> first in <head>, before any relative
@@ -151,6 +204,15 @@ func (s *static) serveFile(w http.ResponseWriter, r *http.Request, name string) 
 	}
 	if path.Ext(name) == ".webmanifest" {
 		w.Header().Set("Content-Type", "application/manifest+json")
+		if name == "site.webmanifest" && s.manifestLabel != nil {
+			if label := strings.TrimSpace(s.manifestLabel()); label != "" {
+				if raw, err := fs.ReadFile(s.fsys, name); err == nil {
+					body := renderManifest(raw, "", label, false)
+					_, _ = w.Write(body)
+					return true
+				}
+			}
+		}
 	}
 	for _, enc := range []struct{ coding, ext string }{{"br", ".br"}, {"gzip", ".gz"}} {
 		b, err := fs.ReadFile(s.fsys, name+enc.ext)

@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.16.5] - 2026-12-19
+
+### Added
+
+- **Cluster-labeled PWA install name:** `/site.webmanifest` and the authenticated `/api/manifest.webmanifest?cluster=<id>` endpoint now format `name` and `short_name` as `k9w - <label>` (or `k9w` when no cluster label is set), while the header dynamically updates `<link rel="manifest">` and `<meta name="apple-mobile-web-app-title">` when switching clusters or editing labels.
+
 ## [0.16.4] - 2026-12-19
 
 ### Added
@@ -1983,7 +1989,9 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.3...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.5...HEAD
+[0.16.5]: https://github.com/QuanBlue/k9w/compare/v0.16.4...v0.16.5
+[0.16.4]: https://github.com/QuanBlue/k9w/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/QuanBlue/k9w/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/QuanBlue/k9w/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/QuanBlue/k9w/compare/v0.16.0...v0.16.1

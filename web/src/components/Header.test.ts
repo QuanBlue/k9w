@@ -3,7 +3,7 @@ import type { ClusterInfo, Me } from "../api";
 import { noteSession } from "../auth/sessionEnd";
 import type { Binding } from "../keys";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
-import { columns, Header, hintsFrom, ROWS, tabTitle } from "./Header";
+import { columns, Header, hintsFrom, pwaTitle, ROWS, tabTitle } from "./Header";
 
 vi.mock("./Pulse", () => ({
   Meter: (p: { name: string; samples: unknown; now: number | null }) => {
@@ -289,5 +289,13 @@ describe("tabTitle", () => {
     expect(tabTitle("Staging")).toBe("Staging · k9w");
     expect(tabTitle("  ")).toBe("k9w");
     expect(tabTitle(undefined)).toBe("k9w");
+  });
+});
+
+describe("pwaTitle", () => {
+  it("formats k9w - <label> when labeled, else plain k9w", () => {
+    expect(pwaTitle("VietNam")).toBe("k9w - VietNam");
+    expect(pwaTitle("  ")).toBe("k9w");
+    expect(pwaTitle(undefined)).toBe("k9w");
   });
 });

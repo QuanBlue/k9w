@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-19
+
+### Added
+
+- **Browser PWA installability:** added a lightweight, zero-cache service worker (`sw.js`, showing an offline retry page on failed navigations without caching API responses, WebSockets, or Secrets), `crossorigin="use-credentials"` on the Web App Manifest, mobile standalone meta tags, and explicit `worker-src 'self'` / `manifest-src 'self'` CSP directives so browsers on mobile and desktop offer native app installation over HTTPS.
+
 ## [0.16.3] - 2026-12-19
 
 ### Changed

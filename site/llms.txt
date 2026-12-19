@@ -4,7 +4,7 @@
 
 ## Overview & Status
 
-- **Current status:** Early development (v0.16.3). In-cluster installs are tested on kind behind Envoy Gateway; k9w has not yet had an independent security review or penetration test.
+- **Current status:** Early development (v0.16.4). In-cluster installs are tested on kind behind Envoy Gateway; k9w has not yet had an independent security review or penetration test.
 - **Footprint (v0.16.3):** 75.3 MB static Linux/amd64 binary with embedded UI, 26.4 MB compressed image layers on amd64 and 24.1 MB on arm64. Initial JavaScript is 146.9 KiB gzipped. Median idle RSS was 59.9 MiB in a synthetic KWOK benchmark. [Measurements and limits](https://github.com/QuanBlue/k9w/wiki/Performance).
 - **Storage:** No external database. In-cluster state (accounts, keys, assistant settings, remote clusters) is stored in Kubernetes Secrets; local mode uses files.
 

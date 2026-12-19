@@ -221,6 +221,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 - **Alertmanager engine per cluster:** route tree, Alertmanager grouping and timing, receivers (k9w channels and webhooks), inhibit rules, time intervals, silences and a 7-day history (up to 2000 events per cluster); built-in rules carry `K9w*` alert names, labels and severity.
 - **Tools:** API v2 for amtool, Grafana's Alertmanager data source and Karma; the `:alerts` view lists, silences and asks the assistant about alerts.
 - Not included: gossip clustering and receiver types other than k9w channels and webhooks. See [Alertmanager](Alertmanager) and [the feature page](https://k9w.dev/prometheus-alertmanager-web-ui/).
+- See also [Multi-terminal](https://k9w.dev/kubernetes-multi-terminal/).
 - **Account security notices:** paired users (`:telegram`) receive personal security notices in every paired private chat by default: new-browser sign-ins, password, authenticator, passkey and recovery-code changes, lockouts, pairing events, and administrator resets, disables, enables or group changes. Turning them off requires a step-up and sends one last notice; CLI `k9w user …` commands run in another process and send none.
 
 <a name="admin"></a>

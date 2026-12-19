@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE_DIR = ROOT / "site"
+CHART_YAML = ROOT / "deploy/helm/k9w/Chart.yaml"
 
 CANONICAL_FEATURES: list[tuple[str, str]] = [
     ("kubernetes-live-resource-usage", "Live usage columns"),
@@ -27,8 +28,63 @@ CANONICAL_FEATURES: list[tuple[str, str]] = [
     ("kubernetes-bulk-actions", "Bulk actions"),
     ("kubernetes-regex-filter", "Regular expression filter"),
     ("kubectl-debug-in-browser", "Debug containers"),
+    ("kubernetes-multi-terminal", "Multi-terminal"),
     ("prometheus-alertmanager-web-ui", "Alertmanager"),
 ]
+
+
+def read_chart_version() -> str:
+    text = CHART_YAML.read_text(encoding="utf-8")
+    m = re.search(r'^appVersion:\s*"?([^"\r\n]+)"?\s*$', text, re.MULTILINE)
+    if not m:
+        raise RuntimeError(f"appVersion not found in {CHART_YAML}")
+    return m.group(1).strip().lstrip("v")
+
+
+def sync_site_versions(version: str) -> int:
+    ver = version.strip().lstrip("v")
+    changed = 0
+    for page in sorted(SITE_DIR.glob("**/index.html")):
+        raw = page.read_bytes()
+        text = raw.decode("utf-8")
+        updated = re.sub(
+            r'("softwareVersion"\s*:\s*")[^"]+(")',
+            rf"\g<1>{ver}\g<2>",
+            text,
+        )
+        updated = re.sub(
+            r"(Not yet claimed\. v)\d+\.\d+\.\d+( is an early release)",
+            rf"\g<1>{ver}\g<2>",
+            updated,
+        )
+        updated = re.sub(
+            r"(latest:\s*v)\d+\.\d+\.\d+\)",
+            rf"\g<1>{ver})",
+            updated,
+        )
+        updated = re.sub(
+            r"(k9w \(v?)\d+\.\d+\.(?:\d+|x)(\) is in early development)",
+            rf"\g<1>{ver}\g<2>",
+            updated,
+        )
+        updated = re.sub(
+            r"(Not yet\. As of v)\d+\.\d+\.(?:\d+|x)(, k9w uses)",
+            rf"\g<1>{ver}\g<2>",
+            updated,
+        )
+        if updated != text:
+            page.write_bytes(updated.encode("utf-8"))
+            changed += 1
+    llms = SITE_DIR / "llms.txt"
+    if llms.exists():
+        raw = llms.read_bytes()
+        text = raw.decode("utf-8")
+        updated = re.sub(r"(Early development \(v)\d+\.\d+\.\d+(\))", rf"\g<1>{ver}\g<2>", text)
+        if updated != text:
+            llms.write_bytes(updated.encode("utf-8"))
+            changed += 1
+    print(f"Synced site version to {ver} ({changed} file(s) updated)")
+    return 0
 
 COMPARE_SLUGS = {
     "k9s-in-browser",
@@ -266,6 +322,11 @@ def resolve_local_target(page_path: Path, ref: str, ids_by_page: dict[Path, set[
 
 
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--sync":
+        ver = sys.argv[2] if len(sys.argv) >= 3 and sys.argv[2] else read_chart_version()
+        return sync_site_versions(ver)
+
+    expected_version = read_chart_version()
     errors: list[str] = []
     pages = sorted(SITE_DIR.glob("**/index.html"))
     if not pages:
@@ -342,11 +403,14 @@ def main() -> int:
         if missing_mob:
             errors.append(f"{rel}: mobile menu missing required links: {missing_mob}")
 
-        # Check index feature cards
+        # Check index feature cards and SoftwareApplication version
         if is_root:
             expected_cards = [f"{fslug}/" for fslug, _ in CANONICAL_FEATURES]
             if p.card_links != expected_cards:
                 errors.append(f"{rel}: feature card links {p.card_links} != {expected_cards}")
+            apps = [obj for obj in p.jsonld if obj.get("@type") == "SoftwareApplication"]
+            if len(apps) != 1 or apps[0].get("softwareVersion") != expected_version:
+                errors.append(f"{rel}: SoftwareApplication JSON-LD missing or softwareVersion != {expected_version}")
 
         # Check feature pages specifically
         if is_feature:
@@ -388,8 +452,8 @@ def main() -> int:
                     errors.append(f"{rel}: BreadcrumbList must have 3 levels via https://k9w.dev/#features")
 
             apps = [obj for obj in p.jsonld if obj.get("@type") == "SoftwareApplication"]
-            if len(apps) != 1 or apps[0].get("softwareVersion") != "0.6.0":
-                errors.append(f"{rel}: SoftwareApplication JSON-LD missing or softwareVersion != 0.6.0")
+            if len(apps) != 1 or apps[0].get("softwareVersion") != expected_version:
+                errors.append(f"{rel}: SoftwareApplication JSON-LD missing or softwareVersion != {expected_version}")
 
             faqs = [obj for obj in p.jsonld if obj.get("@type") == "FAQPage"]
             if len(faqs) != 1:

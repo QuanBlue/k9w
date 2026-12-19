@@ -9,6 +9,7 @@ on:
       - site/**
       - assets/**
       - docs/demo/assets/**
+      - deploy/helm/k9w/Chart.yaml
       - hack/site-check.py
       - .github/workflows/pages.yml
   workflow_dispatch:

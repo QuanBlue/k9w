@@ -225,6 +225,7 @@
           <a href="kubernetes-bulk-actions/">Bulk actions</a>
           <a href="kubernetes-regex-filter/">Regular expression filter</a>
           <a href="kubectl-debug-in-browser/">Debug containers</a>
+          <a href="kubernetes-multi-terminal/">Multi-terminal</a>
           <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
         </div>
       </div>
@@ -277,6 +278,7 @@
               <a href="kubernetes-bulk-actions/">Bulk actions</a>
               <a href="kubernetes-regex-filter/">Regular expression filter</a>
               <a href="kubectl-debug-in-browser/">Debug containers</a>
+              <a href="kubernetes-multi-terminal/">Multi-terminal</a>
               <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
               </div>
             </div>
@@ -314,7 +316,8 @@
       <button role="tab" aria-selected="true" aria-controls="s-overview">Cluster overview</button>
       <button role="tab" aria-selected="false" aria-controls="s-pods">Browse resources</button>
       <button role="tab" aria-selected="false" aria-controls="s-logs">Tail logs</button>
-      <button role="tab" aria-selected="false" aria-controls="s-shell">Open a shell</button>
+      <button role="tab" aria-selected="false" aria-controls="s-shell">Multi-terminal</button>
+      <button role="tab" aria-selected="false" aria-controls="s-alerts">Alerts</button>
       <button role="tab" aria-selected="false" aria-controls="s-editor">Edit YAML</button>
       <button role="tab" aria-selected="false" aria-controls="s-helm">Helm releases</button>
       <button role="tab" aria-selected="false" aria-controls="s-ai">Ask the assistant</button>
@@ -326,7 +329,8 @@
         <div role="tabpanel" id="s-overview"><img src="img/overview.webp" width="1920" height="1140" alt="Cluster overview: tiles for nodes, running and failing pods, warnings, CPU and memory, and four cards with what needs attention, the namespaces with usage bars, warning events and changes over the last hour, and the cluster and its nodes"></div>
         <div role="tabpanel" id="s-pods"><img src="img/pods.webp" width="1920" height="1140" alt="Pod list with status, restarts, CPU and memory columns and cluster usage meters; a crash-looping pod stands out in red"></div>
         <div role="tabpanel" id="s-logs"><img src="img/logs.webp" width="1920" height="1140" alt="Live log view with autoscroll, timestamps and wrap toggles"></div>
-        <div role="tabpanel" id="s-shell"><img src="img/shell.webp" width="1920" height="1140" alt="Interactive shell inside a container"></div>
+        <div role="tabpanel" id="s-shell"><img src="img/terminals.webp" width="1920" height="1140" alt="Multi-terminal view with tabs across prod and staging clusters, side-by-side split shell panes, and upload and download tools"></div>
+        <div role="tabpanel" id="s-alerts"><img src="img/alerts.webp" width="1920" height="1140" alt="Alerts view showing active, inhibited and silenced alerts from Prometheus, vmalert and k9w built-in checks"></div>
         <div role="tabpanel" id="s-editor"><img src="img/editor.webp" width="1920" height="1140" alt="YAML editor for a deployment"></div>
         <div role="tabpanel" id="s-helm"><img src="img/helm.webp" width="1920" height="1140" alt="History of a Helm release with five revisions, their status, chart version and description"></div>
         <div role="tabpanel" id="s-ai"><img src="img/ai.webp" width="1920" height="1140" alt="The assistant explaining why a pod is crash looping: the data it read, the cause, and a proposal card with a YAML diff and Confirm and Reject buttons"></div>
@@ -416,20 +420,6 @@
   </div>
 </section>
 
-<section class="block line" id="incident-workflow">
-  <div class="wrap">
-    <div class="head2">
-      <h2>From a firing rule<br>to a pod shell</h2>
-      <p>Bring alerts from your existing rules into k9w. Route them to the teams on call, then compare a failing pod with a healthy one in the same browser tab.</p>
-    </div>
-    <div class="points">
-      <article><h3>Prometheus-compatible alerts</h3><p>Enable the receiver, create an ingest token and copy the configuration from Sources. Prometheus and vmalert push alerts through the <a href="prometheus-alertmanager-web-ui/">Alertmanager v2 API</a>.</p></article>
-      <article><h3>Multi-channel alerts</h3><p>Connect up to 16 channels per cluster. Group related alerts, silence maintenance windows and route by label. Check each destination in the <a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">delivery log</a>.</p></article>
-      <article><h3>Multi-terminal</h3><p>When shell access is enabled, open <code>:term</code> to switch between sessions across clusters. Split two panes, drop in a file or download a capture. <a href="kubectl-debug-in-browser/#multi-terminal">Explore terminal controls</a>.</p></article>
-    </div>
-  </div>
-</section>
-
 <section class="block line" id="features">
   <div class="wrap">
     <h2>Keyboard&#8209;first, end to end</h2>
@@ -448,7 +438,8 @@
       <article><img src="img/card-bulk.webp" width="960" height="600" loading="lazy" alt="k9w bulk actions dialog for scaling, restarting, or deleting marked pods"><h3>Bulk actions</h3><p>Mark rows with <kbd>Space</kbd>, then delete, kill, scale or restart them together. You type the count, and every object is checked and audited on its own.</p><a class="card-go" href="kubernetes-bulk-actions/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-filter.webp" width="960" height="600" loading="lazy" alt="k9w regex, label selector, and fuzzy filtering on Kubernetes resource lists"><h3>Regular expression filter</h3><p><kbd>/</kbd> filters lists and logs by text or expression. <code>!</code> inverts, <code>-l</code> selects by label and <code>-f</code> matches fuzzily.</p><a class="card-go" href="kubernetes-regex-filter/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-debug.webp" width="960" height="600" loading="lazy" alt="k9w kubectl debug dialog attaching an ephemeral busybox container to a distroless Kubernetes pod"><h3>Debug containers</h3><p><kbd>Shift-d</kbd> runs <code>kubectl debug</code> in the browser: ephemeral containers for distroless pods, copy pods, or admin-only node debug with allowlisted images.</p><a class="card-go" href="kubectl-debug-in-browser/">How it works <span aria-hidden="true">→</span></a></article>
-      <article><h3>Alertmanager</h3><p>Prometheus and vmalert send alerts to k9w as to an Alertmanager. Routing, silences, inhibit rules and history cover them and the built-in checks; amtool, Grafana and Karma keep working.</p><a class="card-go" href="prometheus-alertmanager-web-ui/">How it works <span aria-hidden="true">→</span></a></article>
+      <article><img src="img/card-terminals.webp" width="960" height="600" loading="lazy" alt="k9w multi-terminal view with Teleport-style tabs across prod and staging clusters and side-by-side split panes"><h3>Multi-terminal</h3><p><code>:term</code> keeps pod shells and debug sessions in tabs across clusters, splits two panes side by side, and uploads or downloads files in place.</p><a class="card-go" href="kubernetes-multi-terminal/">How it works <span aria-hidden="true">→</span></a></article>
+      <article><img src="img/card-alerts.webp" width="960" height="600" loading="lazy" alt="k9w alerts table listing active, inhibited and silenced alerts from Prometheus, vmalert and built-in checks"><h3>Alertmanager</h3><p>Prometheus and vmalert send alerts to k9w as to an Alertmanager. Routing, silences, inhibit rules and history cover them and the built-in checks; amtool, Grafana and Karma keep working.</p><a class="card-go" href="prometheus-alertmanager-web-ui/">How it works <span aria-hidden="true">→</span></a></article>
     </div>
   </div>
 </section>
@@ -473,16 +464,16 @@
 <section class="block line" id="alerts">
   <div class="wrap">
     <div class="head2">
-      <h2>Kubernetes alerts and assistant<br>in Telegram and Mattermost</h2>
-      <p>Deliver per-cluster Kubernetes alerts where your team already chats, and run k9w's read-only AI assistant in channels or direct messages for lightweight ChatOps. Outbound-only connections work with Telegram, Mattermost, and platforms built on the Mattermost API v4.</p>
+      <h2>Prometheus alerts and<br>multi-channel ChatOps</h2>
+      <p>Receive alerts from Prometheus, kube-prometheus-stack or vmalert alongside k9w's built-in Kubernetes checks. Route them to up to 16 Telegram, Mattermost-compatible or webhook channels per cluster, and investigate with the read-only AI assistant where your team already chats.</p>
     </div>
+    <figure class="shot"><img src="img/alerts.webp" width="1920" height="1140" loading="lazy" alt="k9w :alerts view showing active, inhibited and silenced alerts from Prometheus, vmalert and k9w built-in checks"></figure>
     <div class="points">
-      <article><h3>Many channels per cluster</h3><p>Watch crash loops, OOM kills, failed pods, NotReady nodes, full volumes, expiring TLS certificates and suspected attacks per cluster. Add many Telegram and Mattermost-compatible channels per cluster (including several of the same type); every alert goes to every enabled channel independently, and deliveries show the channel.</p></article>
-      <article><h3>Read-only ChatOps in channels &amp; DMs</h3><p>Mention the bot or reply to an alert to investigate with live progress updates under a scoped read-only role. Paired users unlock a 30-minute DM window with a 6-digit TOTP code to ask under their own RBAC, review change proposals in k9w, and get account security notices.</p></article>
-      <article><h3>Console or Helm, Secrets stay safe</h3><p>Configure live in Admin &gt; Clusters &gt; Edit &gt; Alerts with per-channel on/off, test, and one-time link codes, map Helm values to each cluster's primary channels, or run in direct-message-only mode. Secret values are never sent to Mattermost-compatible channels — one-time k9w browser links only.</p></article>
+      <article><h3>Prometheus-compatible alert hub</h3><p>Push alerts to <code>POST /alertmanager/&lt;cluster&gt;/api/v2/alerts</code> with a per-cluster ingest token, or pull from your metrics source. Routing trees, silences, inhibit rules and 7-day history cover external rules and k9w's own checks; <code>amtool</code>, Grafana and Karma keep working.</p></article>
+      <article><h3>Multi-channel alerts per cluster</h3><p>Add up to 16 Telegram and Mattermost-compatible channels (plus webhooks) per cluster over outbound-only connections. Every enabled channel receives deliveries independently, with label routing, test buttons, one-time link codes and a per-channel delivery log.</p></article>
+      <article><h3>Read-only ChatOps, safe by default</h3><p>Mention the bot or reply to an alert to investigate under a scoped read-only role, or unlock a 30-minute DM window with a 6-digit TOTP code under your own RBAC. Secret values stay masked behind one-time k9w browser links.</p></article>
     </div>
-    <p class="note">k9w also receives alerts from Prometheus and vmalert as an Alertmanager does, with routing, silences and inhibit rules; the channels above are its receivers. See <a href="prometheus-alertmanager-web-ui/">Alertmanager-compatible alerts</a>.</p>
-    <p class="note">Follow the <a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">Telegram and Mattermost chat alerts setup guide</a> for step-by-step console setup, verified Helm examples, rate limits and troubleshooting, or review the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#mattermost-compatible-alerts">chat channel security model</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#mattermost-compatible-alerts">deploy reference</a>.</p>
+    <p class="note">See <a href="prometheus-alertmanager-web-ui/">Alertmanager-compatible alerts</a>, follow the <a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">chat alerts setup guide</a>, or review the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#mattermost-compatible-alerts">security model</a> and <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#mattermost-compatible-alerts">deploy reference</a>.</p>
   </div>
 </section>
 
@@ -648,7 +639,7 @@
         <span class="go">Read comparison →</span>
       </a>
     </div>
-    <p class="note">k9w (0.5.x) is in early development and does not yet include OIDC or a plugin system. Read each comparison page for an honest look at when to pick the other tool.</p>
+    <p class="note">k9w (v0.16.3) is in early development and does not yet include OIDC or a plugin system. Read each comparison page for an honest look at when to pick the other tool.</p>
   </div>
 </section>
 
@@ -760,7 +751,7 @@ mkdir -p ~/.config/k9w
       <a class="brand" href="#top"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
       <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
     </div>
-    <div><h3>Product</h3><a href="#tour">Tour</a><a href="#features">All features</a><a href="kubernetes-live-resource-usage/">Live usage columns</a><a href="helm-releases-web-ui/">Helm releases</a><a href="kubernetes-multi-cluster-web-ui/">Multi-cluster RBAC</a><a href="kubernetes-xray-dependency-tree/">XRay tree</a><a href="kubectl-debug-in-browser/">Debug containers</a><a href="kubernetes-ai-assistant/">AI assistant</a><a href="#alerts">Chat alerts</a><a href="#admin">Admin console</a><a href="#security">Security</a><a href="#install">Install</a></div>
+    <div><h3>Product</h3><a href="#tour">Tour</a><a href="#features">All features</a><a href="kubernetes-live-resource-usage/">Live usage columns</a><a href="helm-releases-web-ui/">Helm releases</a><a href="kubernetes-multi-cluster-web-ui/">Multi-cluster RBAC</a><a href="kubernetes-xray-dependency-tree/">XRay tree</a><a href="kubectl-debug-in-browser/">Debug containers</a><a href="kubernetes-multi-terminal/">Multi-terminal</a><a href="prometheus-alertmanager-web-ui/">Alertmanager</a><a href="kubernetes-ai-assistant/">AI assistant</a><a href="#alerts">Chat alerts</a><a href="#admin">Admin console</a><a href="#security">Security</a><a href="#install">Install</a></div>
     <div><h3>Compare</h3><a href="k9s-in-browser/">k9s in browser</a><a href="kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="lens-alternative/">vs Lens &amp; OpenLens</a><a href="headlamp-alternative/">vs Headlamp</a></div>
     <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">Chat alerts setup</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
     <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>

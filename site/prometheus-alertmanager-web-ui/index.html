@@ -62,7 +62,7 @@
   "description": "Self-hosted Kubernetes web UI that receives Prometheus and vmalert alerts as an Alertmanager does, with a routing tree, silences, inhibition, history and Alertmanager API v2 for amtool, Grafana and Karma.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "0.6.0",
+  "softwareVersion": "0.16.3",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -162,6 +162,7 @@
           <a href="../kubernetes-bulk-actions/">Bulk actions</a>
           <a href="../kubernetes-regex-filter/">Regular expression filter</a>
           <a href="../kubectl-debug-in-browser/">Debug containers</a>
+          None<a href="../kubernetes-multi-terminal/">Multi-terminal</a>
           <a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a>
         </div>
       </div>
@@ -211,6 +212,7 @@
               <a href="../kubernetes-bulk-actions/">Bulk actions</a>
               <a href="../kubernetes-regex-filter/">Regular expression filter</a>
               <a href="../kubectl-debug-in-browser/">Debug containers</a>
+              None<a href="../kubernetes-multi-terminal/">Multi-terminal</a>
               <a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a>
               </div>
             </div>
@@ -251,6 +253,7 @@
             <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
             <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
             <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+            <li><a href="../kubernetes-multi-terminal/">Multi-terminal</a></li>
             <li><a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a></li>
           </ul>
         </li>
@@ -284,6 +287,7 @@
         <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
         <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
         <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+        <li><a href="../kubernetes-multi-terminal/">Multi-terminal</a></li>
         <li><a href="../prometheus-alertmanager-web-ui/" aria-current="page">Alertmanager</a></li>
       </ul>
     </nav>
@@ -291,9 +295,9 @@
 
   <div class="feature-main">
     <nav class="pager pager-top" aria-label="Feature pagination (top)">
-      <a class="pager-btn pager-prev" href="../kubectl-debug-in-browser/">
+      <a class="pager-btn pager-prev" href="../kubernetes-multi-terminal/">
         <span class="pager-lbl">Previous feature</span>
-        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Debug containers</span></span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Multi-terminal</span></span>
       </a>
       <span></span>
     </nav>
@@ -303,6 +307,7 @@
     <h2>One engine for Prometheus alerts and Kubernetes checks</h2>
       <p>Each cluster has its own engine with Alertmanager grouping and timing, silences and inhibition. The 21 built-in rules produce alerts with labels (<code>alertname="K9wCrashLoop"</code>, <code>severity</code>, <code>namespace</code>, <code>pod</code>) and go through the same routing as the alerts you send.</p>
     </div>
+    <figure class="shot"><img src="../img/alerts.webp" width="1920" height="1140" alt="k9w :alerts view showing active, inhibited and silenced alerts from Prometheus, vmalert and k9w built-in checks"></figure>
     <div class="points">
       <article><h3>Push</h3><p>Prometheus and vmalert send alerts to <code>/alertmanager/&lt;cluster&gt;</code> on k9w's own port, with a per-cluster token that is shown once.</p></article>
       <article><h3>Pull</h3><p>When Prometheus cannot reach k9w, the alerts leader can read <code>/api/v1/alerts</code> from the cluster’s metrics source every 30 seconds. Every replica can show the pulled alerts.</p></article>
@@ -394,9 +399,9 @@ alerting:
 </section>
 
     <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
-      <a class="pager-btn pager-prev" href="../kubectl-debug-in-browser/">
+      <a class="pager-btn pager-prev" href="../kubernetes-multi-terminal/">
         <span class="pager-lbl">Previous feature</span>
-        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Debug containers</span></span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Multi-terminal</span></span>
       </a>
       <span></span>
     </nav>

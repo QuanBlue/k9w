@@ -26,7 +26,7 @@ DEV_EXTERNAL_URL := http://localhost:5173
 # `make dev DEV_FLAGS=` runs with every feature at its safe default.
 DEV_FLAGS        ?= --feature-exec
 
-.PHONY: help release-check build web dev test cover test-go test-web lint lint-go lint-web size vuln e2e bench image icons clean dist cross
+.PHONY: help release-check sync-version build web dev test cover test-go test-web lint lint-go lint-web size vuln e2e bench image icons clean dist cross
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -34,8 +34,12 @@ help: ## List targets
 web: ## Install frontend deps (npm ci) and build web/dist
 	cd web && npm ci && K9W_VERSION="$(VERSION)" npm run build
 
+sync-version: ## Sync landing page & feature JSON-LD versions with deploy/helm/k9w/Chart.yaml
+	python3 hack/site-check.py --sync
+
 release-check: ## Check release metadata, site, fresh web bundle, lint, tests and Helm before pushing
 	bash hack/release-notes.sh "$(patsubst v%,%,$(VERSION))" >/dev/null
+	python3 hack/site-check.py --sync "$(patsubst v%,%,$(VERSION))"
 	python3 hack/site-check.py
 	$(MAKE) web
 	$(MAKE) size

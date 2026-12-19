@@ -44,6 +44,7 @@
 - [Bulk actions](https://k9w.dev/kubernetes-bulk-actions/): Multi-row marking (`Space`, `Ctrl-a`, `Shift-click`) for count-confirmed, per-object audited delete, kill, scale, restart, and node cordon.
 - [Regular expression filter](https://k9w.dev/kubernetes-regex-filter/): `/` filtering across lists and logs with `!` invert, linear-time regex (`-r`), server-side label selectors (`-l`), and fuzzy matching (`-f`).
 - [Debug containers](https://k9w.dev/kubectl-debug-in-browser/): `kubectl debug` in the browser (`Shift-d`) for ephemeral containers, copy pods, and admin-only node debugging.
+- [Multi-terminal](https://k9w.dev/kubernetes-multi-terminal/): Tabbed pod shells and debug sessions across clusters (`:term`), side-by-side split panes (`Alt-\`), and drag-and-drop file upload and download.
 - [Alertmanager](https://k9w.dev/prometheus-alertmanager-web-ui/): Prometheus and vmalert push or pull alerts into k9w, with an Alertmanager-compatible routing tree, silences, inhibit rules, history and API v2 for amtool, Grafana and Karma.
 
 ## Comparisons & Positioning

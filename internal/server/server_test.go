@@ -182,7 +182,7 @@ func TestEndpoints(t *testing.T) {
 func checkSecurityHeaders(t *testing.T, h http.Header) {
 	t.Helper()
 	csp := h.Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'", "script-src 'self'", "connect-src 'self' ws://127.0.0.1:8080"} {
+	for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'", "script-src 'self'", "worker-src 'self'", "manifest-src 'self'", "connect-src 'self' ws://127.0.0.1:8080"} {
 		if !strings.Contains(csp, want) {
 			t.Errorf("CSP %q lacks %q", csp, want)
 		}

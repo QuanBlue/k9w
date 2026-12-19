@@ -695,6 +695,8 @@ func contentSecurityPolicy(c *config.Config) string {
 	return strings.Join([]string{
 		"default-src 'self'",
 		"script-src 'self'",
+		"worker-src 'self'",
+		"manifest-src 'self'",
 		// xterm.js and CodeMirror inject <style> elements.
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data:",

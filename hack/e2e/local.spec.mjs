@@ -319,7 +319,8 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await expect(ghost).toBeHidden();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await page.keyboard.press("Enter");
-  await waitTerm(page, /total\s+\d+/);
+  // "total" starts the listing. Wait for the shell to accept input again.
+  await waitTerm(page, new RegExp(`total\\s+\\d+[\\s\\S]*@${pod}:.*#\\s*$`, "m"));
   // Esc dismisses an active ghost suggestion; ArrowRight accepts it.
   await page.keyboard.type("df -");
   await expect(ghost).toHaveText("h");

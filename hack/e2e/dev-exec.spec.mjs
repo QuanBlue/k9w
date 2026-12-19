@@ -449,7 +449,8 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await expect(page.locator(".term-ghost")).toBeHidden();
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   await page.keyboard.press("Enter");
-  await waitTerm(page, /total\s+\d+/);
+  // "total" starts the listing. Wait for the shell to accept input again.
+  await waitTerm(page, new RegExp(`total\\s+\\d+[\\s\\S]*@${pod}:.*#\\s*$`, "m"));
 
   await page.keyboard.type("echo hello-$((6*7))");
   await page.keyboard.press("Enter");

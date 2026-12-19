@@ -216,6 +216,8 @@ test("admin console: all 8 sections and their hinted shortcuts", async () => {
 test("personal profile: all sections, single Esc hint in Statistics, and Select Esc", async () => {
   await command(page, "profile");
   await expect(page).toHaveURL(/\/ns\/_\/k9w-profile\/overview/);
+  // The router updates the URL before the lazy profile view registers its shortcuts.
+  await expect(page.locator('#profile-content[aria-label="Overview"]')).toBeVisible();
   await actionHints(page);
 
   // Switch across all sections with digits (AI is hidden when --feature-ai is off -> 6 sections)

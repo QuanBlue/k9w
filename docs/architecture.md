@@ -44,16 +44,16 @@ The mode follows from the flags: `--dev-kubeconfig` and `--kubeconfig` exclude e
 
 The `internal/app` package assembles the pieces for the chosen mode: the Kubernetes client factory, the user store and keys, the auth service, the audit writer, the WebSocket hub and the HTTP server. It is the only package that knows both `internal/auth` and `internal/server`.
 
-## Why it stays light
+## Resource footprint
 
-Each rule below exists to keep memory flat as the cluster grows. Measured on 2026-12-06:
+Measured for v0.16.3 on 19 December 2026. [Release sizes and methodology](https://github.com/QuanBlue/k9w/wiki/Performance).
 
 | Measure | Value |
 |---|---|
-| Memory, dev mode on a 1-node kind cluster with 39 pods | about 34 MB idle; about 41 MB with one viewer on the Overview page (the default), about 38 MB on the list of pods |
-| Static binary with the UI (linux/amd64) | 41 MB (41,025,696 bytes) |
-| Image download, compressed (the published `edge` image) | about 16 MB amd64, 15 MB arm64 |
-| Initial JavaScript, gzipped | 110.8 KB (budget 150 KB) |
+| Median idle RSS over nine KWOK scenarios | 59.9 MiB |
+| Static binary with the UI (linux/amd64) | 75.3 MB (75,346,080 bytes) |
+| Compressed container layers (versioned image) | 26.4 MB amd64, 24.1 MB arm64 |
+| Initial JavaScript, gzipped | 146.9 KiB (budget 150 KiB) |
 
 A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Measurements with up to 20,000 pods are in [benchmark.md](benchmark.md).
 
@@ -167,7 +167,7 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 - The URL mirrors the view: `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell, and `?filter=` and `&sort=` for lists. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
 - Key bindings live in one table (`web/src/keys.ts`). The header hints and the `?` overlay are generated from it. See [keybindings.md](keybindings.md).
 - xterm.js is loaded only when a shell opens, and CodeMirror only when the YAML editor opens. Describe and YAML views use a small hand-written highlighter, and logs use a hand-written list.
-- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 110.8 KB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
+- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KiB gzipped, checked in CI (`make size`). It measures 146.9 KiB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
 - The login screens, QR code (generated in the browser), recovery code screen and step-up dialog are part of the same bundle.
 
 ## WebSocket behavior

@@ -57,6 +57,7 @@
     "Built-in Helm release manager with history, notes, manifests, values, and rollback",
     "Multi-cluster management with per-cluster RBAC impersonation and mandatory 2FA",
     "Optional read-only Kubernetes AI assistant (Anthropic, OpenAI, Ollama, vLLM) with confirmed proposals",
+    "Multi-terminal tabs across clusters, split panes and file transfers",
     "Many Telegram and Mattermost-compatible alert channels per cluster with outbound-only connections",
     "Alertmanager-compatible alert hub: Prometheus and vmalert alerts, routing, silences, inhibition and API v2",
     "Read-only Kubernetes AI assistant in Telegram groups, Mattermost channels, and TOTP-unlocked direct messages",
@@ -337,14 +338,14 @@
 
 <section class="metrics" aria-label="Footprint">
   <div class="wrap">
-    <p class="eyebrow">Small enough to forget about</p>
+    <p class="eyebrow">Measured on k9w v0.16.3</p>
     <dl>
-      <div><dt>memory when idle</dt><dd>~34&nbsp;MB</dd></div>
-      <div><dt>image download, compressed</dt><dd>~16&nbsp;MB</dd></div>
-      <div><dt>initial JavaScript, gzipped</dt><dd>111&nbsp;KB</dd></div>
-      <div><dt>static binary, UI included</dt><dd>41&nbsp;MB</dd></div>
+      <div><dt>median idle memory (RSS)</dt><dd>59.9&nbsp;MiB</dd></div>
+      <div><dt>compressed image layers, amd64</dt><dd>26.4&nbsp;MB</dd></div>
+      <div><dt>initial JavaScript, gzipped</dt><dd>146.9&nbsp;KiB</dd></div>
+      <div><dt>Linux amd64 binary, UI included</dt><dd>75.3&nbsp;MB</dd></div>
     </dl>
-    <p class="note">Memory was measured in dev mode on a one-node kind cluster: about 41 MB with one viewer on the Overview page and 39 pods (38 MB on the list of pods). A password login raises it for a moment (argon2id uses 64 MiB). The image is about 16 MB to download on amd64 and 15 MB on arm64.</p>
+    <p class="note">In a local test with 20,000 simulated pods, Chromium showed the first rows in 381 ms and loaded the full table in 5.47 s. With 50 viewers across five accounts, the server peaked at 319.9 MiB. <a href="https://github.com/QuanBlue/k9w/wiki/Performance">See all nine runs and test conditions</a>.</p>
   </div>
 </section>
 
@@ -365,7 +366,7 @@
 
 <section class="block line" id="tour">
   <div class="wrap">
-    <h2 class="center">Your kubectl loop, without the terminal</h2>
+    <h2 class="center">Your kubectl workflow in the browser</h2>
     <div data-tabs class="loop">
       <div class="tabs wide" role="tablist" aria-label="Workflow">
         <button role="tab" aria-selected="true" aria-controls="l-jump">Jump</button>
@@ -412,6 +413,20 @@
     <ul class="chips">
       <li>Pods</li><li>Deployments</li><li>StatefulSets</li><li>DaemonSets</li><li>ReplicaSets</li><li>Jobs</li><li>CronJobs</li><li>Services</li><li>Ingresses</li><li>ConfigMaps</li><li>Secrets</li><li>Namespaces</li><li>Nodes</li><li>PersistentVolumeClaims</li><li>Events</li><li>CustomResourceDefinitions</li><li class="more">Any other API resource</li>
     </ul>
+  </div>
+</section>
+
+<section class="block line" id="incident-workflow">
+  <div class="wrap">
+    <div class="head2">
+      <h2>From a firing rule<br>to a pod shell</h2>
+      <p>Bring alerts from your existing rules into k9w. Route them to the teams on call, then compare a failing pod with a healthy one in the same browser tab.</p>
+    </div>
+    <div class="points">
+      <article><h3>Prometheus-compatible alerts</h3><p>Enable the receiver, create an ingest token and copy the configuration from Sources. Prometheus and vmalert push alerts through the <a href="prometheus-alertmanager-web-ui/">Alertmanager v2 API</a>.</p></article>
+      <article><h3>Multi-channel alerts</h3><p>Connect up to 16 channels per cluster. Group related alerts, silence maintenance windows and route by label. Check each destination in the <a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">delivery log</a>.</p></article>
+      <article><h3>Multi-terminal</h3><p>When shell access is enabled, open <code>:term</code> to switch between sessions across clusters. Split two panes, drop in a file or download a capture. <a href="kubectl-debug-in-browser/#multi-terminal">Explore terminal controls</a>.</p></article>
+    </div>
   </div>
 </section>
 
@@ -570,7 +585,7 @@
         <tbody>
           <tr>
             <th scope="row">Runs in</th>
-            <td class="col-hl">Browser (single Go binary, ~16 MB image)</td>
+            <td class="col-hl">Browser (single Go binary, 26.4 MB compressed amd64 image)</td>
             <td>Terminal (local TUI)</td>
             <td>Browser (in-cluster)</td>
             <td>Desktop app (Electron)</td>

@@ -4,8 +4,8 @@
 
 ## Overview & Status
 
-- **Current status:** Early development (v0.4.x). In-cluster installs are tested on kind behind Envoy Gateway; k9w has not yet had an independent security review or penetration test.
-- **Footprint:** ~41 MB static binary (UI included), ~16 MB compressed container image (amd64/arm64), ~34 MB idle memory, 111 KB gzipped initial JavaScript.
+- **Current status:** Early development (v0.16.3). In-cluster installs are tested on kind behind Envoy Gateway; k9w has not yet had an independent security review or penetration test.
+- **Footprint (v0.16.3):** 75.3 MB static Linux/amd64 binary with embedded UI, 26.4 MB compressed image layers on amd64 and 24.1 MB on arm64. Initial JavaScript is 146.9 KiB gzipped. Median idle RSS was 59.9 MiB in a synthetic KWOK benchmark. [Measurements and limits](https://github.com/QuanBlue/k9w/wiki/Performance).
 - **Storage:** No external database. In-cluster state (accounts, keys, assistant settings, remote clusters) is stored in Kubernetes Secrets; local mode uses files.
 
 ## Core Features
@@ -14,6 +14,8 @@
 - **Keyboard-first workflow:** k9s-style navigation (`j`/`k`, `:` command bar with completion, `/` regex/label/fuzzy filters, `d` describe, `y` YAML, `l` logs, `s` scale, `r` restart, `Enter` drill-down, `Esc` back, `Shift-x` XRay, `?` context-sensitive help, `:guide` in-app manual). All controls are also clickable.
 - **Dynamic resource & CRD support:** Discovers API resources dynamically and renders server-side columns without plugins.
 - **Helm release manager (`:helm`):** Lists releases, revision history, notes, manifests, and values; supports rollback and uninstall behind opt-in flags.
+- **Multi-terminal (`:term`):** Open pod shells and debug sessions in tabs across clusters, split two panes and upload or download files. Eight sessions and 20 MiB per transfer by default.
+- **Multi-channel alerts:** Push alerts from Prometheus-compatible senders to `POST /alertmanager/<cluster>/api/v2/alerts` with a cluster ingest token. Group, silence and route to up to 16 notification channels per cluster.
 - **Debug containers (`Shift-d`, `--feature-debug`, per-cluster switches in Admin > Clusters > Edit > Debug or `--debug-clusters`):** Brings `kubectl debug` into the browser (off by default, requires `--feature-exec`) with three modes: ephemeral containers (`pods/ephemeralcontainers`) for distroless pods without a shell, copy pod debugging for CrashLoop workloads (share processes, strip labels/probes, override commands/images), and admin-only node debugging (`kubectl debug node`, using `chroot /host` for node tools and `--kubeconfig /etc/kubernetes/admin.conf` on control-plane nodes). Enforces an admin-managed OCI image allowlist (`busybox:1.36`, `nicolaka/netshoot:v0.13`, `alpine:3.21`), `kubectl` v1.32 security profiles (`general`, `baseline`, `restricted`, `netadmin`, opt-in `sysadmin`), automatic pod cleanup on exit + `activeDeadlineSeconds` TTL (`5m`–`24h`), 2FA step-up, and Kubernetes RBAC impersonation. In multi-cluster setups each cluster has a switch-first Debug tab with debug/node-debug switches, a dropdown of the cluster's namespaces for node debug pods, and a read-only readiness Test (namespace, Pod Security Admission, editor RBAC).
 - **Multi-cluster & RBAC (`:ctx`, `:admin`):** Super-admins register remote clusters with per-cluster access tables (viewer, editor, k9w cluster admin, namespace scoping). Requests impersonate the logged-in user (`k9w:<name>`) so Kubernetes RBAC enforces permissions; clusters whose credentials cannot impersonate run with a shared identity where k9w enforces roles.
 - **Optional read-only AI assistant (`--feature-ai`):** Off by default. Uses a read-only cluster client (`GET` only, no shell) with the user's own permissions, and proposes fixes as YAML diffs that require explicit user confirmation (and step-up 2FA outside dev mode). Supports Anthropic, OpenAI, and OpenAI-compatible servers (e.g., Ollama, vLLM).

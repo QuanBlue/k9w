@@ -60,7 +60,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 
 - **Shell** in a container (`--feature-exec`): Ubuntu-style colored `user@host:path$` (`#` for root) prompt kept in any `bash` started later (such as `chroot /host` in node debug), `ls` colors and `ll` when missing, and ghost command suggestions from commands typed in this session plus built-ins (`Tab` or `→` accepts, `Esc` dismisses). Switch off input methods that compose characters while typing in the terminal.
 - **Debug containers** (`Shift-d`, `--feature-debug`, then per-cluster Debug and Node debug switches in Admin > Clusters > Edit > Debug with a switch-first layout and a cluster-namespace dropdown; needs `--feature-exec`): `kubectl debug` in the browser — attach ephemeral containers (`busybox`, `netshoot`, `alpine`) to distroless pods without a shell, debug CrashLoop pods with a copy pod, or launch admin-only node debug pods (run `chroot /host` for node tools; on a control-plane node `kubectl` needs `--kubeconfig /etc/kubernetes/admin.conf`). Dropdowns in the Debug dialog explain each choice inside the open list (**Mode**, **Profile**, **Target container**, **Replace command**, **Attach to**), while other fields use `ⓘ` tips. See [Debug Containers](Debug-Containers) and [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/).
-- **Terminal tabs** (`:term`): every shell and debug session is a tab that keeps running when you leave; `alt-1`-`alt-9` and `alt-←`/`alt-→` switch, `alt-t` finds a pod or node on any cluster, `alt-\` splits two side by side, `alt-w` closes; `⬆`/`⬇` upload and download files (default limit 20 MiB). Reloading the page clears the terminal tabs. See [Keybindings](Keybindings#terminal-tabs-term).
+- **Multi-terminal** (`:term`) opens pod shells and debug sessions in compact tabs across clusters. Press `alt-t` to add a session and `alt-\` to compare two panes. Reopening split view restores equal widths. Drag a file into Upload or download by container path. Leaving the view keeps sessions running. Ended tabs disappear and reloading clears the list. [Controls](Keybindings#terminal-tabs-term) · [Limits](Configuration#terminal-limits)
 - **Writes** (`--read-only=false`): [edit YAML in a vim editor](https://k9w.dev/kubernetes-yaml-server-side-apply/), delete, scale, restart, set image, rollout undo, trigger or suspend CronJobs. A concurrent change is never overwritten.
 - **Nodes:** cordon, uncordon and drain through the Eviction API, so PodDisruptionBudgets hold.
 - **Bulk actions** ([guide](https://k9w.dev/kubernetes-bulk-actions/)): mark rows with <kbd>Space</kbd>, then act on all of them.
@@ -262,6 +262,8 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 <a name="look"></a>
 
 ## <img src="images/icon-eye.svg" alt="" width="22"> Look and feel
+
+- Cluster marks keep their colour on selected rows. A slow API server has a separate badge under the logo. Success, information, warning and error messages float above the footer. Click a notification to read the full message.
 
 - **k9s keys:** <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> drills down, <kbd>Esc</kbd> goes back, <kbd>?</kbd> shows the keys of the view.
 - **Command bar** (<kbd>:</kbd>; [guide](https://k9w.dev/kubernetes-command-bar-aliases/)) with completion, and namespace shortcuts on <kbd>0</kbd> to <kbd>9</kbd>.

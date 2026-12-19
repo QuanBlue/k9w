@@ -65,6 +65,12 @@ Pod, debug, and node shells use an Ubuntu-style colored `user@host:path$` prompt
 
 Each debug session opens in a new tab of the terminal area (`:term`), next to pod shells, so you can keep a node debug shell on two nodes, or a node and a pod, and switch with <kbd>alt-1</kbd>-<kbd>alt-9</kbd> or <kbd>alt-←</kbd>/<kbd>alt-→</kbd>. <kbd>alt-t</kbd> (or `+` in the tab bar) finds a pod or node on any cluster you can see and opens the Debug dialog for it. <kbd>alt-\\</kbd> shows two tabs side by side. Leaving the area keeps the sessions running; <kbd>alt-w</kbd> closes a tab, after asking, and deletes its copy or node debug pod. When a session ends, its tab closes with a flash saying what happened to the pod. `⬆` and `⬇` in the tab bar move a file (up to 20 MiB by default) into or out of the debug container, for example a capture written to `/tmp`. Reloading clears the tabs. Start a new debug session to reconnect. See [Keybindings](Keybindings#terminal-tabs-term).
 
+### Transfer files while debugging
+
+Select the target tab before opening **Upload** or **Download**. Drop a file into the upload area or click to choose it. The destination defaults to `/tmp`. For downloads, enter the absolute path in the container. In node debug, a host file at `/var/log/example.log` is available as `/host/var/log/example.log`, even if the interactive shell has entered a chroot. The file transfer runs separately from the shell.
+
+The menu stays open while you inspect the terminal. A toast reports the result. See [transfer limits](Configuration#terminal-limits).
+
 ## Security profiles
 
 Profiles mirror `kubectl` v1.32:

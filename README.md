@@ -35,12 +35,14 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 - **The k9s web UI workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down, `shift-x` for the XRay of a workload. Not a k9s user? Everything is clickable too.
 - **Self-hosted with multi-cluster RBAC.** No SSH to a jump host and no kubeconfig on your laptop: people sign in with a password and a second factor, and Kubernetes RBAC decides what each of them can do across clusters.
 - **Secure by default.** Read-only, shell off, Secret values masked, AI off. Every risky capability is opt-in and enforced by the server.
-- **Single static binary.** One 41 MB binary, about 16 MB to pull. No database, no CDN, no telemetry.
+- **Single static binary.** 75.3 MB on Linux/amd64, 26.4 MB of compressed image layers. No database, no CDN, no telemetry.
 
 ## Features
 
 - **Browse:** a cluster overview of what needs attention, any resource (CRDs included) with live updates, filters and label selectors, logs of all pods of a workload, describe, YAML, XRay, metrics, bookmarks, 45 themes.
 - **Operate & Helm release manager** (opt-in): shell (Ubuntu-style colored `user@host:path$` prompt kept in nested `bash`, `ls` colors/`ll`, ghost command suggestions accepted with `Tab` or `→` and dismissed with `Esc`), edit, delete, scale, restart, cordon and drain, set image, rollout undo, trigger CronJobs, port forwarding, Helm release history and rollback.
+- **Multi-terminal** (`:term`). Run pod shells and debug sessions in tabs, split two panes and transfer files. [Terminal controls](https://github.com/QuanBlue/k9w/wiki/Keybindings#terminal-tabs-term).
+- **Multi-channel alerts.** Receive [Prometheus-compatible alerts](https://github.com/QuanBlue/k9w/wiki/Alertmanager) through Alertmanager API v2 and route them to up to 16 channels per cluster.
 - **Debug containers — `kubectl debug` in the browser** (opt-in): attach **ephemeral containers** to debug distroless pods without a shell, create a debug copy of a crashing pod, or run `kubectl debug node` (admin / cluster-admin only) using an admin-managed image allowlist (`busybox`, `netshoot`, `alpine`) and kubectl security profiles. See [kubectl debug in the browser](https://k9w.dev/kubectl-debug-in-browser/) and the [Debug Containers wiki](https://github.com/QuanBlue/k9w/wiki/Debug-Containers).
 - **Accounts & multi-cluster RBAC:** local users with TOTP or passkeys, per-cluster roles (viewer, editor, cluster admin), an admin console, an audit log, several clusters, encrypted backups.
 - **Optional AI assistant** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject. Works with Anthropic, OpenAI, and OpenAI-compatible endpoints (Ollama, vLLM, ...).
@@ -94,7 +96,7 @@ Read the full guide: [kubectl debug in your browser](https://k9w.dev/kubectl-deb
 
 | Tool | Form factor | Navigation | Auth & RBAC | Debug containers | Footprint & setup | Best fit |
 |---|---|---|---|---|---|---|
-| **k9w** | Self-hosted web UI (single static binary, local or in-cluster) | Keyboard-first (k9s keys) + mouse | Built-in accounts, 2FA (TOTP/passkey), K8s impersonation, multi-cluster RBAC | Built-in `kubectl debug`: ephemeral containers, copy pod, node (opt-in) | ~41 MB binary, ~34 MB idle RAM, no database | Teams wanting the k9s workflow in a browser with multi-cluster RBAC |
+| **k9w** | Self-hosted web UI (single static binary, local or in-cluster) | Keyboard-first (k9s keys) + mouse | Built-in accounts, 2FA (TOTP/passkey), K8s impersonation, multi-cluster RBAC | Built-in `kubectl debug`: ephemeral containers, copy pod, node (opt-in) | ~75.3 MB binary, ~60 MiB idle RAM, no database | Teams wanting the k9s workflow in a browser with multi-cluster RBAC |
 | **k9s** | Terminal UI (TUI) on your machine | Keyboard-first | Local kubeconfig | Via plugins or local `kubectl debug` | Small local CLI binary | Individual engineers working in a terminal with direct cluster access |
 | **Kubernetes Dashboard** | In-cluster web UI | Mouse-driven | Bearer token, kubeconfig, or external auth proxy | No (regular shell only) | Multi-component deployment | Basic in-cluster inspection behind an existing auth proxy |
 | **Lens / OpenLens** | Desktop app (Electron) | Mouse-driven | Local kubeconfigs (Lens Desktop adds commercial account/licensing) | Via integrated terminal / extensions | Heavy desktop app | Individual desktop users wanting a feature-rich GUI and extensions |
@@ -221,9 +223,8 @@ More detail: [what is not verified yet](docs/security.md#not-implemented-or-not-
 
 ### Footprint
 
-- 41 MB static binary, about 16 MB image download, 111 KB of gzipped initial JavaScript.
-- About 34 MB of memory idle on a small cluster.
-- 200 nodes and 20,000 pods: 83 MiB peak for one viewer of all pods, 276 MiB for 50 viewers ([benchmark](docs/benchmark.md)).
+- **v0.16.3 on Linux/amd64** — 75.3 MB static binary including the UI, 26.4 MB compressed image layers and 146.9 KiB of gzipped initial JavaScript.
+- **Synthetic cluster benchmark** — 59.9 MiB median idle RSS. With 20,000 pods, peak RSS reached 110.1 MiB for one viewer and 319.9 MiB for 50 viewers across five accounts. [Full benchmark](docs/benchmark.md) · [All release sizes](https://github.com/QuanBlue/k9w/wiki/Performance).
 
 ## Development
 

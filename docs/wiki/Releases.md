@@ -15,6 +15,8 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 
 ## v0.16.3 (2026-12-19)
 
+[Download sizes and performance measurements](Performance) · [Multi-terminal controls](Keybindings#terminal-tabs-term) · [Multi-channel alerts](Chat-Alerts-Setup) · [Prometheus-compatible alert ingestion](Alertmanager)
+
 - Terminal tabs are more compact and show only open sessions. Reloading clears the tab bar. Reopening split view resets the panes to equal widths.
 - Success and information messages now appear alongside warnings and errors as floating notifications above the footer.
 - The cluster list keeps the selected mark in its configured colour and shows the Alerts switch as `on` or `off`.

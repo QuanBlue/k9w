@@ -86,6 +86,9 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 
 | Symptom | Cause and fix |
 |---|---|
+| Tabs disappeared after a page reload | Only open sessions appear in `:term`. Start a new one with `Alt-T`. Moving between k9w views preserves live sessions. |
+| Download cannot find a file visible inside a node chroot | Prefix the node path with `/host`. The transfer starts in the debug container. |
+| Upload is rejected | Check [file limits](Configuration#terminal-limits), the destination directory and ingress request size. |
 | Characters look garbled or duplicated when typing in a shell | An input method that composes characters sends composed keystrokes as backspace plus replacement. Switch off composing input methods while using the browser terminal |
 | Node debug cannot find `systemctl`, `journalctl`, or `crictl` | The debug shell runs inside the debug container image, with the node's filesystem at `/host`. Run `chroot /host` to use the node's own tools (`exit` leaves the chroot) |
 | `kubectl` inside a control-plane node debug session refuses to connect | Pass the admin kubeconfig: `kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes` |

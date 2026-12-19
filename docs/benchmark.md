@@ -6,7 +6,7 @@ How k9w behaves with 1,000 to 20,000 pods and 1 to 50 viewers of the all-namespa
 
 ```sh
 make bench                              # small and medium
-make bench BENCH="small medium large"   # about an hour
+BENCH_MAX_LOAD=0 make bench BENCH="small medium large"   # settings used for v0.16.3
 ```
 
 Linux, Go and (for the browser run) Node are needed. The script installs `kwok` and `kwokctl` v0.8.0 with `go install` if they are missing, creates a kwok cluster named `k9w-bench` with a kubeconfig of its own (your kubeconfig is not touched), runs `bin/k9w` on `127.0.0.1:9106`, writes `hack/bench/results/<date>-<commit>.json` and deletes the cluster. The first run also downloads the Kubernetes binaries.
@@ -50,62 +50,65 @@ Linux, Go and (for the browser run) Node are needed. The script installs `kwok` 
 | API requests | `apiserver` audit log, requests with the user agent `k9w/…`, a watch counted once |
 | Browser | One headless Chromium tab (1600x900) with Playwright: time to load, frame times while scrolling 3 rows per frame and while jumping through the table, and main-thread long tasks during 40 s without input, in name order and sorted by CPU |
 
-## Machine
+## Results for v0.16.3
 
-Measured on 2026-12-06 on a laptop: Intel Core Ultra 5 225H (12 cores), 17.6 GiB, WSL2 (kernel 6.18). Go 1.27.4, Kubernetes v1.36.1, kwok v0.8.0, Chromium 159 headless.
+We benchmarked a local build of [v0.16.3](https://github.com/QuanBlue/k9w/releases/tag/v0.16.3) on 19 December 2026 (UTC+7) from commit `6dcb99283ccf`. The [raw results](https://github.com/QuanBlue/k9w/blob/master/hack/bench/results/2026-12-19-6dcb99283ccf.json) include machine load and individual scenarios.
 
-Everything ran on that one machine: API server, etcd, metrics-server, load driver, k9w and the browser. Other development work ran at the same time (1-minute load average about 5 to 21 during the measurements, and 10 to 21 during the 20,000-pod scenarios, where the script stopped waiting for a quieter machine after 10 minutes; each result file records it). Read times and CPU shares as indications, not as limits. There is no network latency and no TLS between k9w and the viewers.
+One Linux/amd64 WSL2 host ran the API server, etcd, metrics-server, k9w and the clients. It had 12 logical CPUs (Intel Core Ultra 5 225H) and 17.6 GiB of RAM. We used Go 1.27.5, Kubernetes 1.36.1 and KWOK 0.8.0. KWOK simulates nodes and pods. All connections to k9w used loopback without TLS.
 
-## Results
-
-Build `fa5093a`; raw data in [`hack/bench/results/2026-12-06-fa5093a616a3.json`](../hack/bench/results/2026-12-06-fa5093a616a3.json). No viewer was dropped and no watch event was missed in any scenario.
+Each run started a new server. One or ten viewers shared one identity. Fifty viewers used five accounts. We measured the all-namespaces pod table for 60 seconds per run, with changing metrics and pod creation and deletion. We recorded **0 viewer drops during measurement** and **0 missed probe events** across nine runs. Median idle RSS was **59.9 MiB** before viewers connected. These are single-host measurements. Real workloads, network latency, log streams and terminal sessions can change resource use.
 
 ### Server
 
-| Pods | Viewers (users) | Memory idle / steady / peak (MiB) | CPU (% of one core) | API requests to load | API requests/s afterwards |
-|---:|---:|---:|---:|---:|---:|
-| 1,000 | 1 (1) | 34 / 37 / 41 | 0.7 | 10 | 0.12 |
-| 1,000 | 10 (1) | 33 / 41 / 42 | 0.8 | 11 | 0.12 |
-| 1,000 | 50 (5) | 34 / 59 / 63 | 2.8 | 60 | 0.38 |
-| 5,000 | 1 (1) | 34 / 47 / 51 | 1.7 | 50 | 0.12 |
-| 5,000 | 10 (1) | 34 / 48 / 51 | 1.8 | 51 | 0.12 |
-| 5,000 | 50 (5) | 34 / 99 / 108 | 5.6 | 260 | 0.38 |
-| 20,000 | 1 (1) | 35 / 72 / 83 | 5.8 | 201 | 0.17 |
-| 20,000 | 10 (1) | 35 / 72 / 97 | 7.2 | 201 | 0.17 |
-| 20,000 | 50 (5) | 36 / 201 / 276 | 18.6 | 1,010 | 0.43 |
+| Pods | Viewers (users) | RSS idle / steady / peak (MiB) | CPU (% of one core) | API requests at load | API requests/s steady |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1 (1) | 60.4 / 60.4 / 66.4 | 1 | 10 | 0.62 |
+| 1,000 | 10 (1) | 59.7 / 64.3 / 67.4 | 1.1 | 11 | 0.62 |
+| 1,000 | 50 (5) | 62.3 / 78.7 / 91.6 | 2.3 | 60 | 0.88 |
+| 5,000 | 1 (1) | 59.6 / 68.1 / 69.7 | 2.4 | 50 | 0.62 |
+| 5,000 | 10 (1) | 62.9 / 65.6 / 74.4 | 2.3 | 51 | 0.62 |
+| 5,000 | 50 (5) | 59.9 / 118.6 / 137.2 | 6.5 | 260 | 0.88 |
+| 20,000 | 1 (1) | 59.1 / 98.6 / 110.1 | 5.9 | 201 | 0.67 |
+| 20,000 | 10 (1) | 60.5 / 106.3 / 121.3 | 6 | 201 | 0.67 |
+| 20,000 | 50 (5) | 59.8 / 220.4 / 319.9 | 19.4 | 1010 | 0.93 |
 
-The API server load grows with users, not with viewers. After the first list, one watch per user stays open and the metrics are polled every 15 s.
+Steady RSS is the median during the window. Peak RSS excludes the password hashing step. The API counter includes background cluster checks as well as requests for the pod table.
+
+At 20,000 pods and 50 viewers across five accounts, peak RSS was 319.9 MiB. A separate [run with GOMEMLIMIT=172MiB](https://github.com/QuanBlue/k9w/blob/master/hack/bench/results/2026-12-19-6dcb99283ccf-large50-gomemlimit172.json) reached 236.6 MiB. The Go limit is a soft target. Both runs were outside a pod and exceeded the chart’s default 192Mi memory limit. For this load, start with 512Mi and measure under your own workload.
+
+Repeat that additional run with `BENCH_GOMEMLIMIT=172MiB BENCH_VIEWERS=50 BENCH_BROWSER="" BENCH_MAX_LOAD=0 BENCH_OUT=/tmp/k9w-limited.json make bench BENCH=large`.
 
 ### Viewers
 
-| Pods | Viewers | First rows, cold (ms) | Full table, cold (s) | Full table, warm p50 / p95 (s) | Watch latency p50 / p95 (ms) | KiB/s per viewer |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 1 | 25 | 0.21 | | 118 / 198 | 16 |
-| 1,000 | 10 | 23 | 0.22 | 0.005 / 0.005 | 125 / 188 | 16 |
-| 1,000 | 50 | 39 | 0.33 | 0.02 / 0.03 | 111 / 203 | 16 |
-| 5,000 | 1 | 28 | 1.4 | | 131 / 197 | 77 |
-| 5,000 | 10 | 23 | 1.2 | 0.03 / 0.03 | 120 / 206 | 79 |
-| 5,000 | 50 | 44 | 1.6 | 0.21 / 0.26 | 136 / 200 | 78 |
-| 20,000 | 1 | 91 | 6.8 | | 120 / 199 | 311 |
-| 20,000 | 10 | 46 | 13.0 | 0.18 / 0.18 | 119 / 206 | 310 |
-| 20,000 | 50 | 64 | 14.0 | 0.65 / 0.98 | 104 / 230 | 311 |
+| Pods | Viewers | Cold first rows (ms) | Cold full table (ms) | Warm full p50 / p95 (ms) | Watch p50 / p95 (ms) | KiB/s per viewer |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1 | 21.3 | 208.1 | — | 115.6 / 195.7 | 16.9 |
+| 1,000 | 10 | 20.2 | 178 | 6.5 / 7.1 | 102.8 / 197.6 | 17.3 |
+| 1,000 | 50 | 28.6 | 281 | 19 / 27.2 | 101.5 / 194.4 | 17.0 |
+| 5,000 | 1 | 19.7 | 1075.6 | — | 112.4 / 196 | 82.3 |
+| 5,000 | 10 | 24.7 | 1097.1 | 24.1 / 24.8 | 93.9 / 198.7 | 82.6 |
+| 5,000 | 50 | 71.2 | 3019.2 | 194.9 / 235.3 | 101.7 / 196.8 | 82.8 |
+| 20,000 | 1 | 27.7 | 6156.9 | — | 129.6 / 208.2 | 329.3 |
+| 20,000 | 10 | 73.9 | 5022.5 | 102.5 / 105.6 | 82.5 / 195 | 330.8 |
+| 20,000 | 50 | 33.4 | 6965.4 | 671.7 / 915.7 | 96.7 / 195.6 | 330.6 |
 
-Watch latency includes the 200 ms tick that coalesces events, so about 200 ms at p95 is by design.
+Cold timings are medians across the first viewers of each identity. A warm viewer shares a cached table. Watch latency includes the create request and the delay until the viewer receives its row.
 
-### Browser, 20,000 pods
+### Browser
 
-The first rows appeared 0.35 s after navigation and the table was complete after 7.5 s (load average 6 to 10 at the start and end of this run, 16 while it waited before it). About 47 rows are in the DOM at any time. No socket was closed during the run. The server peaked at 91 MiB.
+In a separate headless Chromium 159.0.8154.6 run with 20,000 pods, the first rows appeared 381 ms after navigation. The full table arrived in 5.47 s. The browser rendered 47 rows in the DOM. The server peaked at 114.3 MiB. The browser recorded 0 socket closures and 0 page errors.
 
-| | Name order | Sorted by CPU |
+| Browser metric | Name order | CPU order |
 |---|---:|---:|
-| Frame time scrolling 3 rows per frame, p50 / p95 / max (ms) | 17 / 17 / 33 | 17 / 17 / 150 |
-| Frame time jumping 100 rows per frame, p50 / p95 / max (ms) | 17 / 33 / 50 | not measured |
-| Long tasks in 40 s without input (count) | 0 | 1 (55 ms) |
-| Main thread busy in those 40 s | 2.0 s | 3.9 s |
-| Click on the column header to the sorted table | | 211 ms |
-| JavaScript heap | 31 MiB | 37 MiB |
+| Scrolling frame time, p95 (ms) | 16.8 | 16.8 |
+| Slowest scrolling frame (ms) | 33.4 | 33.4 |
+| Long tasks in 40 s without input | 0 | 0 |
+| Main thread busy in 40 s (ms) | 1833.7 | 4389.1 |
+| JS heap after idle (MiB) | 28.2 | 58.3 |
 
-Sorting by CPU stayed smooth at p95 in this run, but one frame while scrolling took 150 ms and one long task of 55 ms came without input. The run of 2026-12-01, on the same machine with a load average up to 21, stuttered more (frames of 67 ms at p95), so a busy computer may still see it.
+Sorting by CPU took 229 ms. Jumping 100 rows per frame in name order took 33.4 ms per frame at p95.
+
+The [previous benchmark](https://github.com/QuanBlue/k9w/blob/6dcb99283ccf/docs/benchmark.md) documents the December 6 build and its memory-limited run.
 
 ## Found and fixed
 
@@ -127,7 +130,9 @@ The two runs had different background load, which moves the times and CPU shares
 
 With updates now arriving, the browser applied them row by row: with 20,000 rows sorted by CPU, one frame of 500 updates took 59 ms (median, measured in Node with Vitest, not in a browser). It now places the rows of a frame in one pass and takes 11 ms.
 
-## Known limits
+## Limits observed in the December 6 benchmark
+
+The figures below describe the earlier build `fa5093a`. See the current tables above for sizing.
 
 - **Memory grows with users, not viewers.** Each user who opens all 20,000 pods has a cached table of their own. Five such users peaked at 276 MiB, above the chart's 192Mi limit. A second run of that scenario with `BENCH_GOMEMLIMIT=172MiB`, the soft limit k9w sets itself under 192Mi ([raw data](../hack/bench/results/2026-12-06-fa5093a616a3-large50-gomemlimit172.json)), still peaked at 196 MiB, a few MiB above 192Mi, with 21% of a core (19% without the limit) and a p95 watch latency of 0.2 s. The default limit is too low for this, or too close to it (not tried in a pod); [raise it](deploy.md#memory).
 - **Ten users at most** can have the all-namespaces pods of 20,000 pods open at once: the caches are limited to 100,000 rows per user and 200,000 per process (250,000 up to v0.1). The next one gets `too_many_watches`.

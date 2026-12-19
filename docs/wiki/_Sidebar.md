@@ -4,6 +4,7 @@
 
 - [Features](Features)
 - [Comparison](Comparison)
+- [Performance](Performance)
 
 **Start**
 

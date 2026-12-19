@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kubernetes Dashboard Alternative: k9w vs Kubernetes Dashboard</title>
-<meta name="description" content="Compare k9w vs Kubernetes Dashboard: keyboard-first self-hosted Kubernetes web UI with read-only defaults, 2FA, multi-cluster RBAC, Helm, and 16 MB image.">
+<meta name="description" content="Compare k9w vs Kubernetes Dashboard: keyboard-first self-hosted Kubernetes web UI with read-only defaults, 2FA, multi-cluster RBAC, Helm, and 26.4 MB image.">
 <meta name="theme-color" content="#08090a">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://k9w.dev/kubernetes-dashboard-alternative/">
@@ -65,7 +65,7 @@
       "name": "Does k9w require a separate database or extra pods like Kong?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. k9w runs as a single static Go binary with an embedded frontend (~16 MB compressed image, ~34 MB idle RAM) and stores cluster state in Kubernetes Secrets. You place it behind your existing Ingress or Gateway API TLS terminator."
+        "text": "No. k9w runs as a single static Go binary with an embedded frontend (~26.4 MB compressed image, ~60 MiB idle RAM) and stores cluster state in Kubernetes Secrets. You place it behind your existing Ingress or Gateway API TLS terminator."
       }
     },
     {
@@ -249,7 +249,7 @@
         <tbody>
           <tr>
             <th scope="row">Deployment footprint</th>
-            <td class="col-hl">1 pod, single static Go binary (~16 MB image, ~34 MB idle RAM)</td>
+            <td class="col-hl">1 pod, single static Go binary (~26.4 MB image, ~60 MiB idle RAM)</td>
             <td>Multiple components (api, web, auth, metrics-scraper, Kong gateway in v7)</td>
           </tr>
           <tr>
@@ -351,7 +351,7 @@ kubectl -n k9w exec deploy/k9w -- \
   <div class="wrap narrow">
     <h2 class="center">Questions about switching from Kubernetes Dashboard</h2>
     <details><summary>How does k9w's security model differ from Kubernetes Dashboard?</summary><p>Kubernetes Dashboard relies on bearer tokens or kubeconfig uploads and exposes write actions whenever the token permits them. k9w starts read-only by default with shell, port forwarding, Secret reveal, and AI disabled behind explicit server flags. Users sign in with a password plus TOTP or passkey, and every write or shell requires a fresh 2FA check.</p></details>
-    <details><summary>Does k9w require a separate database or extra pods like Kong?</summary><p>No. k9w runs as a single static Go binary with an embedded frontend (~16 MB compressed image, ~34 MB idle RAM) and stores cluster state in Kubernetes Secrets. You place it behind your existing Ingress or Gateway API TLS terminator.</p></details>
+    <details><summary>Does k9w require a separate database or extra pods like Kong?</summary><p>No. k9w runs as a single static Go binary with an embedded frontend (~26.4 MB compressed image, ~60 MiB idle RAM) and stores cluster state in Kubernetes Secrets. You place it behind your existing Ingress or Gateway API TLS terminator.</p></details>
     <details><summary>Can k9w manage multiple clusters from one installation?</summary><p>Yes. Super-admins can register remote clusters in the admin console with per-cluster role tables, and users switch between their assigned clusters using <code>:ctx</code>.</p></details>
   </div>
 </section>

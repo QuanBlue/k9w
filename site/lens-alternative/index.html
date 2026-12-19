@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Open-Source Lens &amp; OpenLens Alternative: k9w vs Lens</title>
-<meta name="description" content="Open-source Lens and OpenLens alternative: compare k9w vs Lens — Apache-2.0, zero telemetry, browser-based Go binary (~34 MB RAM) with k9s keys and Helm.">
+<meta name="description" content="Open-source Lens and OpenLens alternative: compare k9w vs Lens — Apache-2.0, zero telemetry, browser-based Go binary (~60 MiB idle RAM) with k9s keys and Helm.">
 <meta name="theme-color" content="#08090a">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://k9w.dev/lens-alternative/">
@@ -15,7 +15,7 @@
 <meta property="og:site_name" content="k9w">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Open-Source Lens &amp; OpenLens Alternative: k9w vs Lens">
-<meta property="og:description" content="Compare k9w with Lens and OpenLens: Apache-2.0 licensed, self-hosted Kubernetes web UI with ~34 MB idle RAM, zero telemetry, multi-cluster RBAC, and built-in Helm support.">
+<meta property="og:description" content="Compare k9w with Lens and OpenLens: Apache-2.0 licensed, self-hosted Kubernetes web UI with ~60 MiB idle RAM, zero telemetry, multi-cluster RBAC, and built-in Helm support.">
 <meta property="og:url" content="https://k9w.dev/lens-alternative/">
 <meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
 <meta property="og:image:alt" content="k9w open-source Kubernetes web UI as an alternative to Lens and OpenLens">
@@ -23,7 +23,7 @@
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Open-Source Lens &amp; OpenLens Alternative: k9w vs Lens">
-<meta name="twitter:description" content="Compare k9w with Lens and OpenLens: Apache-2.0 licensed, self-hosted Kubernetes web UI with ~34 MB idle RAM, zero telemetry, multi-cluster RBAC, and built-in Helm support.">
+<meta name="twitter:description" content="Compare k9w with Lens and OpenLens: Apache-2.0 licensed, self-hosted Kubernetes web UI with ~60 MiB idle RAM, zero telemetry, multi-cluster RBAC, and built-in Helm support.">
 <meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
 <meta name="twitter:image:alt" content="k9w open-source Kubernetes web UI as an alternative to Lens and OpenLens">
 
@@ -199,7 +199,7 @@
       </ol>
     </nav>
     <h1>Open-source Lens &amp; OpenLens alternative</h1>
-    <p class="lede">Lens moved commercial features and telemetry behind a proprietary subscription, and OpenLens dropped built-in pod logs and exec into third-party extensions. k9w is an Apache-2.0, self-hosted Kubernetes web UI with zero telemetry, ~34 MB idle memory, and built-in logs, shell, YAML, and Helm management.</p>
+    <p class="lede">Lens moved commercial features and telemetry behind a proprietary subscription, and OpenLens dropped built-in pod logs and exec into third-party extensions. k9w is an Apache-2.0, self-hosted Kubernetes web UI with zero telemetry, ~60 MiB idle memory, and built-in logs, shell, YAML, and Helm management.</p>
     <div class="cta">
       <a class="btn solid" href="../#install">Install k9w</a>
       <a class="btn ghost" href="https://github.com/QuanBlue/k9w"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
@@ -262,7 +262,7 @@
           </tr>
           <tr>
             <th scope="row">Memory footprint</th>
-            <td class="col-hl">~34 MB idle server RAM; 111 KB gzipped JS</td>
+            <td class="col-hl">~60 MiB idle server RAM; 146.9 KiB gzipped JS</td>
             <td>Heavy (Electron + Chromium renderer)</td>
             <td>Heavy (Electron + Chromium renderer)</td>
           </tr>
@@ -316,7 +316,7 @@
         <h3>Choose k9w when</h3>
         <ul>
           <li><strong>You want a truly open-source Apache-2.0 tool</strong> with no vendor account, no telemetry, and no commercial seat limits.</li>
-          <li><strong>You want browser access instead of Electron</strong>—open a URL from any machine with ~111 KB of initial JavaScript and share direct links to pods or Helm releases.</li>
+          <li><strong>You want browser access instead of Electron</strong>—open a URL from any machine with ~146.9 KiB of initial JavaScript and share direct links to pods or Helm releases.</li>
           <li><strong>You prefer k9s-style keyboard speed</strong> (<code>:po</code>, <code>/</code>, <code>d</code>, <code>y</code>, <code>Shift-x</code>) over clicking through desktop drawers.</li>
           <li><strong>You want centralized team RBAC</strong> with read-only defaults, 2FA, and audit logs instead of distributing kubeconfigs to every laptop.</li>
         </ul>

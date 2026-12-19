@@ -150,7 +150,11 @@ Every shell and debug session (pod, copy pod, node) opens as a tab of the termin
 | <kbd>alt-Tab</kbd> or <kbd>alt-o</kbd>, click | Focus the other pane |
 | `⬆` `⬇` | Upload a file into the container (pick it or drop it on the terminal; directory `/tmp` by default) or download a file by its absolute path, with a progress bar |
 
-Reloading the page clears the terminal tabs. The browser keeps only the list of targets, per user, never a token or any output. At most 8 terminals run at once and files up to 20 MiB move, unless the server sets other limits.
+Drag the divider to resize the panes. Double-click it or turn split off and on again to return to equal widths. The focused tab has a bold title. A tinted tab identifies the other visible session.
+
+Moving to another k9w view keeps sessions running. Reloading or signing out clears the tabs. The default limits are eight running sessions and 20 MiB per file. See [Terminal limits](Configuration#terminal-limits).
+
+Upload and Download open below their toolbar buttons. Click back into the shell to run `pwd` or `ls` while keeping the form open. For a node file, prefix its host path with `/host` even after `chroot /host`.
 
 ## Helm releases (`:helm`)
 

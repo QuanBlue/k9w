@@ -404,6 +404,18 @@
     </div>
 </section>
 
+<section class="block line" id="multi-terminal">
+  <div class="head2">
+    <h2>Multi-terminal for pod and node debugging</h2>
+    <p>Open <code>:term</code> to return to live sessions. The header shows how many are running. Leaving the view keeps them open, while reloading clears the tab bar.</p>
+  </div>
+  <div class="points">
+    <article><h3>Choose a target</h3><p>Press <kbd>Alt-T</kbd> to find a pod or node. Check the cluster label on each tab before running a command.</p></article>
+    <article><h3>Compare two sessions</h3><p>Use <kbd>Alt-\</kbd> to split the view and <kbd>Alt-O</kbd> to switch focus. Drag the divider to resize. Reopening split view restores equal widths.</p></article>
+    <article><h3>Move a file</h3><p>Drop a file into Upload or give Download an absolute container path. For node files, prepend <code>/host</code>. The default limit is 20 MiB per file.</p></article>
+  </div>
+</section>
+
 <section class="block line" id="multi-cluster">
   <div class="head2">
     <h2>Debug settings per cluster for multi-cluster Kubernetes</h2>

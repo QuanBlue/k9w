@@ -313,6 +313,7 @@
 <section class="block line" id="setup">
   <div class="head2">
     <h2>Send alerts from Prometheus, kube-prometheus-stack or vmalert</h2>
+      <p>For direct HTTP clients, send an Alertmanager v2 JSON array to <code>POST /alertmanager/&lt;cluster&gt;/api/v2/alerts</code>. Prometheus adds the API suffix itself. Set only the cluster prefix in its configuration.</p>
       <p>Turn the receiver on (it is off by default), make an ingest token in <strong>Admin &gt; Clusters &gt; Edit &gt; Alerts &gt; Sources</strong>, and add k9w as an Alertmanager. The path is <code>/alertmanager/default</code> for the primary cluster or <code>/alertmanager/&lt;cluster id&gt;</code>.</p>
     </div>
     <div class="two-col">

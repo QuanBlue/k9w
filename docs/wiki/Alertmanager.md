@@ -26,6 +26,10 @@ Each cluster has its own engine. One alerts lease elects the replica that runs a
 1. Enable the receiver in Helm (`alerts.receiver.enabled=true`, see [below](#helm-values-and-networkpolicy)).
 2. Make an **ingest token** for the cluster ([Tokens](#tokens)).
 3. Point the sender at k9w. The path is `/alertmanager/<cluster>` where `<cluster>` is `default` (the cluster k9w runs in) or the id of a remote cluster. The in-cluster address is `http://<fullname>.<namespace>.svc:9094`.
+4. Enable alerts for the cluster and configure [one or more channels](Chat-Alerts-Setup). The default receiver fans out to enabled channels. For selective delivery, bind channels to receivers under **Routing**.
+5. Fire a test rule at the sender. Check **Sources → Last received** for ingestion, **History** for the alert and **Delivery log** for each destination. Group wait, silences and inhibition can delay or suppress delivery.
+
+Prometheus-compatible senders must support the Alertmanager v2 alert format. Use the prefix above when the sender appends the API path. For a client that posts JSON directly, use the full endpoint below. A metrics scrape or remote-write request has a different payload.
 
 Two routes are served: `POST /alertmanager/<cluster>/api/v2/alerts` (what Prometheus and vmalert send) and `POST /alertmanager/<cluster>/webhook` (the body of an Alertmanager `webhook_config`).
 

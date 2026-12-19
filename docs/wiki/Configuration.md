@@ -2,7 +2,7 @@
 
 > The chart values, flags and environment variables that people change most.
 
-**On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Debug containers (debug)](#debug-containers-debug) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Right-sizing (rightsizing)](#right-sizing-rightsizing) · [Object change history (history)](#object-change-history-history) · [Chat alerts (alerts)](#chat-alerts-alerts) · [NetworkPolicy](#networkpolicy) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
+**On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Debug containers (debug)](#debug-containers-debug) · [Terminal limits](#terminal-limits) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Right-sizing (rightsizing)](#right-sizing-rightsizing) · [Object change history (history)](#object-change-history-history) · [Chat alerts (alerts)](#chat-alerts-alerts) · [NetworkPolicy](#networkpolicy) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
 
 This page lists the settings people change most. The full lists are the [chart README](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/README.md), [values.yaml](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/values.yaml), the [values table](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values) and `k9w serve -h`. To see which settings live in Helm versus the Admin Console, which ones lock or override each other, and what `helm upgrade` changes, see [Where each setting lives](Configuration-Sources).
 
@@ -53,6 +53,15 @@ All debug modes require `features.exec` (`--feature-exec`), global `features.deb
 | `debug.node.enabled` | *(primary cluster default)* | `--debug-node-enabled` / `K9W_DEBUG_NODE_ENABLED` | `false` | Primary cluster (`default`) deployment default for node debug pods (admin / cluster-admin only; overridden by `debug.clusters.default.node` or Admin > Clusters > Edit > Debug) |
 | `debug.node.namespace` | *(primary cluster default)* | `--debug-node-namespace` / `K9W_DEBUG_NODE_NAMESPACE` | `default` | Primary cluster (`default`) deployment default namespace for node debug pods (DNS-1123 label) |
 | `debug.sweeper.enabled` | *(read-only in Admin > Server > Debug)* | `--debug-sweeper` / `K9W_DEBUG_SWEEPER` | `false` | Deployment-only: delete finished or expired (`> 2×podTTL`) pods carrying both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` every 10 min |
+
+## Terminal limits
+
+| Helm value | Flag | Default | Range |
+|---|---|---|---|
+| `terminal.maxSessions` | `--terminal-max-sessions` | 8 | 1–32 running sessions per user per replica, across browser tabs |
+| `terminal.fileMaxBytes` | `--terminal-file-max-bytes` | 20971520 (20 MiB) | 1048576–1073741824 (1 MiB–1 GiB) per upload or download |
+
+Shell and debug sessions share these limits. Check the ingress body size and request timeout before raising the transfer limit. See [terminal controls](Keybindings#terminal-tabs-term).
 
 ## Sign-in (`auth`)
 

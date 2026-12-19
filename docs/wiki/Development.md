@@ -22,6 +22,8 @@ Needs Go 1.27+ and Node 22+.
 <em>Pulses (<code>:pulses</code>) against the kind cluster of the end-to-end tests.</em>
 </p>
 
+See [Performance](Performance) for the release measurements and benchmark commands.
+
 ## Make targets
 
 ```sh
@@ -29,7 +31,7 @@ make dev     # server (dev mode, shell on) on 127.0.0.1:8080 + Vite on localhost
 make build   # bin/k9w with the frontend embedded
 make test    # Go tests (race) and frontend tests
 make lint    # gofmt, go vet, staticcheck, tsc --noEmit
-make size    # fail if the initial JS exceeds 150 KB gzipped (after a build)
+make size    # fail if the initial JS exceeds 150 KiB gzipped (after a build)
 make vuln    # govulncheck and npm audit
 make e2e     # browser tests against a kind cluster
 make bench   # large-cluster benchmark on a kwok cluster

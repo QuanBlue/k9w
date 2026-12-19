@@ -26,6 +26,12 @@
 > [!WARNING]
 > **Early development (0.x).** k9w can read Secrets and open shells, and it has had **no independent security review** or penetration test. Read [Security](Security) before you expose k9w to anyone.
 
+## From an alert to a running pod
+
+- **[Prometheus-compatible alerts](Alertmanager)** — Push rule alerts from Prometheus, kube-prometheus-stack or vmalert to a cluster’s Alertmanager API v2 endpoint. Group related alerts and silence planned maintenance.
+- **[Multi-channel alerts](Chat-Alerts-Setup)** — Send alerts to up to 16 channels per cluster. Use receiver bindings to send different alerts to different teams.
+- **[Multi-terminal](Keybindings#terminal-tabs-term)** — Open pod shells and debug sessions across clusters. Compare two panes, drop in a file or download a diagnostic capture without leaving the terminal.
+
 ## Why k9w
 
 <table>
@@ -117,6 +123,7 @@ More: [demo and screenshots](https://github.com/QuanBlue/k9w/tree/master/docs/de
 
 | I want to | Page |
 |---|---|
+| Check binary size, memory and watch latency | [Performance](Performance) |
 | See everything k9w does | [Features](Features) |
 | Compare k9w with k9s, Kubernetes Dashboard, Lens and Headlamp | [Comparison](Comparison) |
 | Try it locally, or do the quickest in-cluster install | [Getting Started](Getting-Started) |

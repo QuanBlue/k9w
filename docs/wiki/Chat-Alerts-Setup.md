@@ -15,6 +15,8 @@
 </p>
 
 k9w sends per-cluster Kubernetes alerts and runs an optional read-only Kubernetes AI assistant directly in chat. The [alert rules](#alert-rules) have separate switches and thresholds for each cluster.
+Use **Sources** for incoming [Prometheus-compatible alerts](Alertmanager). Use **Channels** for outgoing notifications. The overview lists each destination and its enabled state. Select **Open** to change one channel. **Test all** sends test notifications, so use it when recipients expect them. Check **Delivery log** for the result per destination.
+
 Each cluster can have **many alert channels** (up to 16 per cluster): **Telegram**, **Mattermost-compatible**, or several channels of the same type side by side.
 The default receiver sends to every enabled channel on the cluster. Custom routing sends to the channels bound to its receivers. A failure on one channel leaves the other channels eligible to send.
 All connections are outbound from k9w (HTTPS plus Telegram long polling or a Mattermost-compatible WebSocket) — nothing has to reach k9w from the chat server.

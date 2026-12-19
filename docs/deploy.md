@@ -2424,17 +2424,9 @@ tables.
 
 No limit is allowed but not recommended.
 
-**Large clusters need a higher limit.** On a fake cluster of 20,000 pods
-([benchmark.md](benchmark.md), 2026-12-06), the process peaked at 83 MiB while one user
-watched all pods and at 276 MiB while five users did, without a memory limit. With the
-soft limit k9w sets itself under 192Mi, five users still peaked at 196 MiB, above the
-192Mi limit (measured outside a pod). Each user with such a view adds a cached table, so set
-`resources.limits.memory` for the number of users who open it at once (for five, at
-least `512Mi`).
+**Large clusters need a higher limit.** At 20,000 pods and 50 viewers across five accounts, peak RSS was 319.9 MiB. A separate [run with GOMEMLIMIT=172MiB](https://github.com/QuanBlue/k9w/blob/master/hack/bench/results/2026-12-19-6dcb99283ccf-large50-gomemlimit172.json) reached 236.6 MiB. The Go limit is a soft target. Both runs were outside a pod and exceeded the chart’s default 192Mi memory limit. For this load, start with 512Mi and measure under your own workload.
 
-Measured on 2026-12-06, in dev mode on a 1-node kind cluster with 39
-pods: about 34 MB idle, about 41 MB with one viewer on the Overview page (the default)
-and about 38 MB with one viewer on the list of pods. A password login adds an argon2id
+The [v0.16.3 benchmark](benchmark.md) recorded median idle RSS of 59.9 MiB. A password login adds an argon2id
 hash, which uses 64 MiB for a moment; the server runs one at a time. `k9w user add` or
 `passwd` in `kubectl exec` is a second process in the same container with its own 64 MiB
 hash.

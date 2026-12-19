@@ -39,6 +39,8 @@ kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
 
 ## Images
 
+See [Performance](Performance) for the compressed layers by architecture, executable sizes and memory measurements. The default 192Mi limit can be too low for several users watching 20,000 pods. For that workload, start with 512Mi and measure your own cluster.
+
 | Tag | Meaning |
 |---|---|
 | `ghcr.io/quanblue/k9w:0.16.3` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |

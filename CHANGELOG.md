@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.16.6] - 2026-12-20
+
+### Changed
+
+- **Edit cluster tabs:** the tabs of Admin > Clusters > Edit are now two rows of equal cells.
+
 ## [0.16.5] - 2026-12-19
 
 ### Added

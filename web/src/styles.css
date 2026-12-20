@@ -6001,13 +6001,16 @@ mark.fh {
 }
 .ce-tabs {
   flex: none;
+  /* Two equal rows of cells (like the Admin tabs): columns = ceil(tabs / 2). */
+  display: grid;
+  grid-template-columns: repeat(var(--ce-cols, 5), minmax(0, 1fr));
   gap: 10px;
   padding-bottom: 10px;
   margin-bottom: 10px;
   border-bottom: 1px solid var(--sep);
 }
 .ce-tabs .ce-tab {
-  flex: 1 1 auto;
+  min-width: 0;
   justify-content: center;
   text-align: center;
   padding: 5px 1.6ch;

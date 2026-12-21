@@ -80,4 +80,20 @@ describe("Markdown view", () => {
     expect(findAll(root, "tbody")).toHaveLength(0);
     dispose();
   });
+
+  it("copies a code block with its button", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const root = createNode("root");
+    const dispose = render(() => createComponent(Markdown as any, { text: "```bash\nkubectl get pods\nkubectl get ns\n```" }) as any, root);
+
+    const button = findAll(root, "button")[0]!;
+    expect(textOf(button)).toContain("copy");
+    button.props.onClick();
+    await vi.waitFor(() => expect(textOf(button)).toContain("copied"));
+    expect(writeText).toHaveBeenCalledWith("kubectl get pods\nkubectl get ns");
+
+    dispose();
+    vi.unstubAllGlobals();
+  });
 });

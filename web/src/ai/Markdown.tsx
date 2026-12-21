@@ -2,8 +2,9 @@
 // there is no innerHTML, no <a>, no <img>, so whatever the model wrote cannot load or open
 // anything.
 
-import { createMemo, For, Index, Match, Show, Switch, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Index, Match, Show, Switch, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { copyText } from "./clipboard";
 import { highlight } from "./highlight";
 import { parseBlocks, splitQuestion, type Align, type Block, type Cell, type Inline } from "./render";
 
@@ -37,8 +38,18 @@ function Inlines(props: { inl: Inline[] }): JSX.Element {
 
 function Code(props: { lang: string; text: string }): JSX.Element {
   const toks = createMemo(() => highlight(props.lang, props.text));
+  const [state, setState] = createSignal<"copy" | "copied" | "failed">("copy");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function copy() {
+    setState((await copyText(props.text)) ? "copied" : "failed");
+    clearTimeout(timer);
+    timer = setTimeout(() => setState("copy"), 1500);
+  }
   return (
     <div class="ai-codebox" data-lang={props.lang || undefined}>
+      <button type="button" class="ai-copy" aria-label="Copy code" aria-live="polite" onClick={() => void copy()}>
+        {state()}
+      </button>
       <pre class="ai-code" tabindex="0">
         <code>
           <For each={toks()}>{(t) => (t.k ? <span class={"hl-" + t.k}>{t.s}</span> : t.s)}</For>

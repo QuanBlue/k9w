@@ -479,3 +479,14 @@ export function formatLocaleTime(v: Date | string | number, tz?: string): string
     return d.toLocaleTimeString();
   }
 }
+
+/** The instant of a "YYYY-MM-DDTHH:MM(:SS)" wall time read in the effective display zone, or
+    NaN. The reverse of formatYMDHMS, for date and time inputs. */
+export function parseZonedInput(value: string, tz?: string): number {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d))?/.exec(value);
+  if (!m) return NaN;
+  const wall = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +(m[6] ?? 0));
+  const offset = (at: number) => Date.parse(formatYMDHMS(at, tz).replace(" ", "T") + "Z") - at;
+  // Twice: the first guess may sit on the other side of a daylight saving change.
+  return wall - offset(wall - offset(wall));
+}

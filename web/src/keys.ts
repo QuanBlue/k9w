@@ -48,6 +48,7 @@ export type Action =
   | "mark"
   | "save"
   | "columnLock"
+  | "saveAll"
   | "fullScreen"
   | "tail"
   | "leave"
@@ -647,6 +648,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["c"], action: "copy", help: "Copy", ctx: "logs", group: "resource", hint: true },
   { keys: ["m"], action: "mark", help: "Mark", ctx: "logs", group: "resource", hint: true },
   { keys: ["C-s"], action: "save", help: "Save", ctx: "logs", group: "resource", hint: true },
+  { keys: ["S"], action: "saveAll", help: "Save the whole log", hintLabel: "Save all", ctx: "logs", group: "resource", hint: true },
   { keys: ["s"], action: "autoscroll", help: "Toggle AutoScroll", hintLabel: "AutoScroll", ctx: "logs", group: "resource", hint: true },
   { keys: ["L"], action: "columnLock", help: "Toggle ColumnLock", hintLabel: "ColumnLock", ctx: "logs", group: "resource", hint: true },
   { keys: ["f"], action: "fullScreen", help: "Toggle FullScreen", hintLabel: "FullScreen", ctx: "logs", group: "resource", hint: true },

@@ -705,6 +705,8 @@ export const en: Section[] = [
               ["m", "Insert a mark line with the time"],
               ["c", "Copy the lines in view"],
               ["ctrl-s", "Save them as a .log file"],
+              ["S", "Download the whole log of the container, unfiltered (one container; up to 100 MB)"],
+              ["download button", "Choose the shown lines or the full log (the default), see the time each one covers, then export; change From / To to save only that time, checked against what the log still holds"],
               ["shift-c", "Clear the view"],
               ["esc", "Leave full screen, clear the filter, or go back"],
             ],

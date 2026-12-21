@@ -2033,7 +2033,14 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
               <LimitInputs l={st.form().ownKeyLimits} path="ownKeyLimits" edit={(patch) => st.edit((f) => editOwnKeyLimits(f, patch))} />
             </div>
             <h4 class="aia-sub">
-              Per group <FileBadge field="groupLimits" />
+              <span class="info-tip-label">
+                Per group
+                <InfoTip
+                  label="Info for Per group"
+                  text="A quota for each member of the group, instead of the general one; members do not share it. With several groups the widest applies. A Per user row or the person's own key comes first. 0 is no limit. Grants no access."
+                />
+              </span>{" "}
+              <FileBadge field="groupLimits" />
             </h4>
             <Index each={st.form().groupLimits}>{(_, i) => <LimitRow kind="groupLimits" i={i} />}</Index>
             <div class="aia-addrow">
@@ -2051,7 +2058,14 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
               </button>
             </div>
             <h4 class="aia-sub">
-              Per user <FileBadge field="userLimits" />
+              <span class="info-tip-label">
+                Per user
+                <InfoTip
+                  label="Info for Per user"
+                  text="A quota for one person, instead of the general and Per group ones. Turns paid with their own API key use the own key row. 0 is no limit. Grants no access."
+                />
+              </span>{" "}
+              <FileBadge field="userLimits" />
             </h4>
             <Index each={st.form().userLimits}>{(_, i) => <LimitRow kind="userLimits" i={i} />}</Index>
             <div class="aia-addrow">

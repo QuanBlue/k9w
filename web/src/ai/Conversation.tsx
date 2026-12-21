@@ -2,6 +2,7 @@
 // for both shells (the panel next to a view, and the full-screen view); the conversation
 // itself lives in the store, so nothing here owns state worth losing.
 
+import { copyText } from "./clipboard";
 import { NO_PROVIDER, hasProvider } from "./visibility";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
@@ -487,23 +488,6 @@ export function Conversation(props: ConversationProps): JSX.Element {
     const items = s().items;
     for (let i = items.length - 1; i >= 0; i--) if (items[i]!.kind === "text") return items[i]!.text ?? "";
     return "";
-  }
-
-  async function copyText(text: string): Promise<boolean> {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      ta.remove();
-      return ok;
-    }
   }
 
   function download() {

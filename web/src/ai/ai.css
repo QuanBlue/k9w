@@ -645,16 +645,33 @@
   content: attr(data-lang);
   position: absolute;
   top: 0;
-  right: 0;
+  left: 2px;
   padding: 0 1ch;
   color: var(--dim);
-  background: var(--panel-bg);
   font-size: 0.85em;
   pointer-events: none;
 }
+/* the language and the copy button sit in a strip above the code, so neither covers it */
+.ai-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 1ch;
+  border: 0;
+  color: var(--dim);
+  background: none;
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+  user-select: none;
+}
+.ai-copy:hover,
+.ai-copy:focus-visible {
+  color: var(--title);
+}
 .ai-code {
   margin: 0;
-  padding: 4px 8px;
+  padding: 1.5em 8px 4px;
   border-left: 2px solid var(--border);
   background: var(--panel-bg);
   color: var(--yaml-val);

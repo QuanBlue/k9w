@@ -1776,7 +1776,14 @@ function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; on
     ...(props.onAi ? [{ label: "Assistant", title: "Ask the AI assistant about this cluster (a, or :ai for full screen)", run: props.onAi }] : []),
   ];
   return (
-    <nav class="toolbar" aria-label="Toolbar">
+    <nav
+      class="toolbar"
+      aria-label="Toolbar"
+      // A narrow window scrolls the buttons sideways; a plain mouse wheel does it too.
+      onWheel={(e) => {
+        e.currentTarget.scrollLeft += e.deltaY;
+      }}
+    >
       <For each={items()}>
         {(it) => (
           <button

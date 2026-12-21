@@ -11,9 +11,12 @@ import { Banner, Frame } from "../components/Frame";
 import { StaleBanner, ViewProblem, ViewWaiting } from "../components/ViewStatus";
 import { streamErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
+import "./terminals.css";
 import { containerRefs, type PodLike } from "../containers";
 import { filterError, highlightSpans, parseFilter, spanRuns } from "../filter";
-import { withRetryCtx, type Binding, type KeyCtx } from "../keys";
+import { withRetryCtx, type Binding, type Action, type KeyCtx } from "../keys";
+import { downloadText, EXPORT_MAX_BYTES, fetchWholeLog, type ExportWindow } from "../logs/export";
+import { LogExportForm } from "./LogRange";
 import { headRoom, linesText, markLine, PRESETS, ruleLabel, rangeOf, saveName } from "../logs/actions";
 import { LogBuffer, type LogLine } from "../logs/buffer";
 import type { FeedSink, LogFeed } from "../logs/feed";
@@ -488,17 +491,10 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         );
         return;
       }
-      case "save": {
-        const name = saveName(source?.fileName ?? pod(), container(), new Date());
-        const url = URL.createObjectURL(new Blob([linesText(buf, showTs(), prefix())], { type: "text/plain" }));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        env.flash(`saved ${count(buf.length, "line")} as ${name}`);
-        return;
-      }
+      case "save":
+        return saveShown();
+      case "saveAll":
+        return saveAll();
       case "tail": {
         const i = Number(e.key);
         if (previous() || (i === preset() && phase() === "streaming")) return;
@@ -515,6 +511,86 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         env.back();
         return;
     }
+  }
+
+  // The lines on the screen: the chosen range, filtered.
+  function saveShown() {
+    const name = saveName(source?.fileName ?? pod(), container(), new Date());
+    downloadText(name, [linesText(buf, showTs(), prefix())]);
+    env.flash(`saved ${count(buf.length, "line")} as ${name}`);
+  }
+
+  const [exportForm, setExportForm] = createSignal(false);
+  function closeExportForm() {
+    setExportForm(false);
+    el?.focus({ preventScroll: true });
+  }
+  /** The times of the first and last line on the screen. */
+  function shownSpan() {
+    ver();
+    const at = (from: number, step: number) => {
+      for (let i = from; i >= 0 && i < buf.length; i += step) {
+        const t = Date.parse(buf.at(i)!.ts);
+        if (!Number.isNaN(t)) return t;
+      }
+      return NaN;
+    };
+    const span = { from: at(0, 1), to: at(buf.length - 1, -1) };
+    return Number.isNaN(span.from) ? null : span;
+  }
+
+  // The whole log of this container, asked from the cluster again: the screen holds
+  // only the chosen range. A second press cancels.
+  const [exporting, setExporting] = createSignal<number | null>(null);
+  let exportJob: { cancel(): void } | undefined;
+  function stopExport() {
+    exportJob?.cancel();
+    exportJob = undefined;
+    setExporting(null);
+  }
+  onCleanup(stopExport);
+  /** The request for a read of the log apart from the one on screen. */
+  function readMsg() {
+    const msg = baseMsg();
+    delete msg.tailLines;
+    delete msg.sinceSeconds;
+    msg.follow = false;
+    return msg;
+  }
+  /** The whole log, or only the lines of a window of time. */
+  function saveAll(window?: Omit<ExportWindow, "keepTs">) {
+    if (source) return;
+    if (exportJob) {
+      stopExport();
+      env.flash("log export cancelled");
+      return;
+    }
+    const msg = readMsg();
+    msg.timestamps = !!window || showTs();
+    // The cluster cuts the start (a second to spare for its clock); the end is cut here.
+    if (window) msg.sinceSeconds = Math.max(1, Math.ceil((Date.now() - window.from) / 1000) + 1);
+    const name = saveName(pod(), container(), new Date());
+    setExporting(0);
+    env.flash(window ? "reading the log of that time…" : "reading the whole log…");
+    exportJob = fetchWholeLog(env.ws, msg, {
+      progress: setExporting,
+      done(parts, lines, cut) {
+        exportJob = undefined;
+        setExporting(null);
+        if (window && !lines) {
+          env.flash("no lines logged in that time, nothing saved", "err");
+          return;
+        }
+        downloadText(name, parts);
+        if (cut) env.flash(`log over ${EXPORT_MAX_BYTES / 1024 / 1024} MB: saved the first ${count(lines, "line")} as ${name}`, "err");
+        else env.flash(`saved ${count(lines, "line")} as ${name}`);
+      },
+      fail(message) {
+        exportJob = undefined;
+        setExporting(null);
+        env.flash(`log export failed: ${message}`, "err");
+      },
+    }, EXPORT_MAX_BYTES, window && { ...window, keepTs: showTs() });
   }
 
   // The status line doubles as buttons: a click does what the key does.
@@ -570,7 +646,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       helpTitle: "Logs",
       act,
       numHints: previous() ? [] : RANGE_HINTS,
-      hidden: previous() ? ["autoscroll", "tail"] : undefined,
+      hidden: [...(previous() ? (["autoscroll", "tail"] as Action[]) : []), ...(source ? (["saveAll"] as Action[]) : [])],
       filter: { value: filter, set: setLogFilter, label: "Filter" },
     });
   });
@@ -638,6 +714,46 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
           >
             Paused:<b class="on">+{pending().toLocaleString()} new</b>
           </button>
+        </Show>
+        <button
+          type="button"
+          class="term-tool log-export"
+          classList={{ "term-tool-on": exporting() !== null }}
+          tabindex="-1"
+          title={exporting() === null ? "Download the log as a .log file" : "Cancel the download (S)"}
+          aria-label="Download log"
+          aria-haspopup={source ? undefined : "dialog"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            if (exporting() !== null) saveAll();
+            else if (source) saveShown();
+            else if (exportForm()) closeExportForm();
+            else setExportForm(true);
+          }}
+        >
+          <Show
+            when={exporting() === null}
+            fallback={`${(exporting()! / 1024 / 1024).toFixed(1)} MB, cancel`}
+          >
+            <svg class="term-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2.75V10.5" />
+              <path d="M4.75 7.25L8 10.5L11.25 7.25" />
+              <path d="M2.5 11.25V12.5A1 1 0 0 0 3.5 13.5H12.5A1 1 0 0 0 13.5 12.5V11.25" />
+            </svg>
+          </Show>
+        </button>
+        <Show when={exportForm()}>
+          <LogExportForm
+            ws={env.ws}
+            msg={readMsg()}
+            shown={shownSpan}
+            onExport={(kind, window) => {
+              closeExportForm();
+              if (kind === "shown") saveShown();
+              else saveAll(window);
+            }}
+            onClose={closeExportForm}
+          />
         </Show>
       </div>
       <Show when={hasLines() && activeProblem()}>

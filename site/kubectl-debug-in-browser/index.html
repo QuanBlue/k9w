@@ -451,7 +451,7 @@
         <ul>
           <li><strong>Kubernetes RBAC decides:</strong> every API call impersonates the user. Helm grants <code>pods/ephemeralcontainers</code> to editors only when <code>features.debug=true</code>.</li>
           <li><strong>Fresh 2FA &amp; shell limits:</strong> shares step-up verification, per-user shell limits, idle/max lifetime timeouts, and protected namespaces with <code>exec</code>.</li>
-          <li><strong>Audited &amp; human-only:</strong> logged as <code>debug_start</code> / <code>debug_end</code> with mode, image, profile, and cleanup outcome. The AI assistant and chat channels can never create debug containers or debug pods.</li>
+          <li><strong>Audited &amp; human-only:</strong> logged as <code>debug_start</code> / <code>debug_end</code> with mode, image, profile, and cleanup outcome. The <a href="../kubernetes-ai-assistant/">AI assistant</a> and chat channels can never create debug containers or debug pods.</li>
         </ul>
       </div>
     </div>

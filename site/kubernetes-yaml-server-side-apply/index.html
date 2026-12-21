@@ -301,14 +301,14 @@
       <div class="points">
         <article><h3>Familiar vim commands</h3><p>Use <kbd>i</kbd>/<kbd>a</kbd>/<kbd>o</kbd> to edit, <kbd>Esc</kbd> for normal mode, <kbd>/</kbd> to search, <kbd>u</kbd>/<kbd>Ctrl-r</kbd> for undo/redo, and <code>:w</code>, <code>:wq</code>, <code>:x</code>, or <kbd>Ctrl-s</kbd> to apply.</p></article>
         <article><h3>No silent overwrites</h3><p>Direct edits check <code>metadata.resourceVersion</code> (`409 edit_conflict`), offering <strong>Reload</strong>, <strong>Diff</strong> against live YAML, or <strong>Keep editing</strong>. Status-only updates rebase automatically.</p></article>
-        <article><h3>Unsaved changes guard</h3><p>Leaving via <code>:q</code>, command bar, breadcrumbs, or cluster switch while <code>[modified]</code> is shown opens an <strong>Apply / Discard / Cancel</strong> prompt.</p></article>
+        <article><h3>Unsaved changes guard</h3><p>Leaving via <code>:q</code>, <a href="../kubernetes-command-bar-aliases/">command bar</a>, breadcrumbs, or cluster switch while <code>[modified]</code> is shown opens an <strong>Apply / Discard / Cancel</strong> prompt.</p></article>
       </div>
     </section>
 
     <section class="block line">
       <div class="head2">
         <h2>Direct YAML edit vs. Server-Side Apply</h2>
-        <p>k9w uses two tailored write paths depending on whether you are editing the whole object by hand or confirming a targeted AI assistant proposal.</p>
+        <p>k9w uses two tailored write paths depending on whether you are editing the whole object by hand or confirming a targeted <a href="../kubernetes-ai-assistant/">AI assistant proposal</a>.</p>
       </div>
       <div class="two-col">
         <div class="panel-box accent">

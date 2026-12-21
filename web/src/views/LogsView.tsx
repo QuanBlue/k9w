@@ -3,7 +3,7 @@
 // chunk), filterable, and renders once per animation frame however fast
 // lines arrive.
 
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX, lazy, Suspense } from "solid-js";
 import { errorText, getObjectJson, objectPath } from "../api";
 import { classifyApiError, classifyWsError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { EdgeCues } from "../components/EdgeCues";
@@ -16,7 +16,6 @@ import { containerRefs, type PodLike } from "../containers";
 import { filterError, highlightSpans, parseFilter, spanRuns } from "../filter";
 import { withRetryCtx, type Binding, type Action, type KeyCtx } from "../keys";
 import { downloadText, EXPORT_MAX_BYTES, fetchWholeLog, type ExportWindow } from "../logs/export";
-import { LogExportForm } from "./LogRange";
 import { headRoom, linesText, markLine, PRESETS, ruleLabel, rangeOf, saveName } from "../logs/actions";
 import { LogBuffer, type LogLine } from "../logs/buffer";
 import type { FeedSink, LogFeed } from "../logs/feed";
@@ -32,6 +31,9 @@ import { formatLogTimestamp, isUtcOverride, timezoneBadgeLabel, toggleUtcOverrid
 import { useSlowWait } from "../viewLoad";
 import { useEnv, wireNs } from "./env";
 import { count } from "../count";
+
+// Loaded on first use: the form stays out of the initial bundle.
+const LogExportForm = lazy(() => import("./LogRange").then((m) => ({ default: m.LogExportForm })));
 
 /** k9s keeps 5,000 lines by default; so do we. */
 export const LOG_CAP = 5000;
@@ -743,17 +745,19 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
           </Show>
         </button>
         <Show when={exportForm()}>
-          <LogExportForm
-            ws={env.ws}
-            msg={readMsg()}
-            shown={shownSpan}
-            onExport={(kind, window) => {
-              closeExportForm();
-              if (kind === "shown") saveShown();
-              else saveAll(window);
-            }}
-            onClose={closeExportForm}
-          />
+          <Suspense>
+            <LogExportForm
+              ws={env.ws}
+              msg={readMsg()}
+              shown={shownSpan}
+              onExport={(kind, window) => {
+                closeExportForm();
+                if (kind === "shown") saveShown();
+                else saveAll(window);
+              }}
+              onClose={closeExportForm}
+            />
+          </Suspense>
         </Show>
       </div>
       <Show when={hasLines() && activeProblem()}>

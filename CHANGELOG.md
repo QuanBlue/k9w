@@ -7,6 +7,24 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-21
+
+### Added
+
+- **Log export:** a download button in the logs view saves the shown lines or the whole log of a container (up to 100 MB). Change **From** / **To** to save only that window of time, checked against what the cluster still keeps. `S` downloads the whole log.
+- **AI assistant:** every code block has a `copy` button.
+- **Admin > AI:** an info tip on **Per group** and **Per user** explains which limit applies.
+
+### Changed
+
+- **Phone layout:** the logo, the session countdown and `logout` stay in view, and the bottom button row scrolls sideways.
+
+### Fixed
+
+- Scrollbars are square again in Chrome instead of the system ones.
+- Admin > Clusters: on the selected row, the mark colour covers only its label, not the whole column.
+- The logo shows again on screens 701 to 1000 pixels wide.
+
 ## [0.16.6] - 2026-12-20
 
 ### Changed
@@ -1995,7 +2013,9 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.16.5...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/QuanBlue/k9w/compare/v0.16.6...v0.17.0
+[0.16.6]: https://github.com/QuanBlue/k9w/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/QuanBlue/k9w/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/QuanBlue/k9w/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/QuanBlue/k9w/compare/v0.16.2...v0.16.3

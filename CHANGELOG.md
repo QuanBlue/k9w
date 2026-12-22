@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **YAML diff of two objects:** `Shift-y` on a row picks it for a comparison, and `Shift-y` on another row opens their YAMLs as one unified diff, with the counts of added and removed lines. The compared object is part of the address, so a diff can be shared as a link. The pick lives in the page only and stays inside its cluster; `Shift-y` on the picked row again clears it.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added

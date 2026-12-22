@@ -19,6 +19,7 @@ export type Action =
   | "diag"
   | "describe"
   | "yaml"
+  | "compare"
   | "bookmark"
   | "bookmarkRename"
   | "bookmarkDelete"
@@ -361,6 +362,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["C-\\"], action: "markClear", help: "Clear the marks", ctx: "marks", group: "general" },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "res", group: "resource", hint: true },
   { keys: ["y"], action: "yaml", help: "YAML", ctx: "res", group: "resource", hint: true },
+  { keys: ["Y"], action: "compare", help: "Compare YAML with the picked row", ctx: "res", group: "resource", hint: true },
   { keys: ["B"], action: "bookmark", help: "Bookmark this view", ctx: "res", group: "general" },
   { keys: ["r"], action: "bookmarkRename", help: "Rename", ctx: "bookmarks", group: "resource", hint: true },
   { keys: ["C-d", "Delete"], action: "bookmarkDelete", help: "Delete", ctx: "bookmarks", group: "resource", hint: true },

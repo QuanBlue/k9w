@@ -2,7 +2,7 @@
 // what. The diff under the table is that of the version under the cursor against the one before.
 // r restores it, after showing what that would change. Fetched over HTTP and re-read now and then.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { adminRoute } from "../admin";
 import { presetSettingFocus } from "../adminSettings";
 import { unifiedDiff, type DiffLine } from "../ai/diff";
@@ -18,78 +18,12 @@ import { createTableModel } from "../table/model";
 import { currentTimezone, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
 import { disabledReason, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
+import { Diff } from "./diffText";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 import { isPageHidden, onVisibilityChange } from "../viewLoad";
 import "./changes.css";
 
 const REFRESH_MS = 15_000;
-
-function onDiffKeyDown(e: KeyboardEvent, onExit: () => void) {
-  const el = e.currentTarget as HTMLPreElement;
-  const step = 36;
-  const page = Math.max(step, el.clientHeight * 0.85);
-  switch (e.key) {
-    case "j":
-    case "ArrowDown":
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollTop += step;
-      return;
-    case "k":
-    case "ArrowUp":
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollTop -= step;
-      return;
-    case "PageDown":
-    case " ":
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollTop += page;
-      return;
-    case "PageUp":
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollTop -= page;
-      return;
-    case "Home":
-    case "g":
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollTop = 0;
-      return;
-    case "End":
-    case "G":
-      e.preventDefault();
-      e.stopPropagation();
-      el.scrollTop = el.scrollHeight;
-      return;
-    case "Escape":
-      e.preventDefault();
-      e.stopPropagation();
-      onExit();
-  }
-}
-
-function Diff(props: { lines: DiffLine[]; label: string; ref?: (el: HTMLPreElement) => void; onExit?: () => void }): JSX.Element {
-  return (
-    <pre
-      ref={(el) => props.ref?.(el)}
-      class="chg-diff"
-      tabindex="0"
-      aria-label={props.label}
-      onKeyDown={(e) => props.onExit && onDiffKeyDown(e, props.onExit)}
-    >
-      <For each={props.lines}>
-        {(l) => (
-          <div classList={{ "dl-add": l.kind === "+", "dl-del": l.kind === "-", "dl-hunk": l.kind === "@" }}>
-            {l.kind === "@" ? l.text : l.kind + l.text}
-          </div>
-        )}
-      </For>
-    </pre>
-  );
-}
 
 export default function ChangeHistory(props: { route: Route; res: ResourceInfo }): JSX.Element {
   const env = useEnv();

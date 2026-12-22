@@ -14,7 +14,7 @@ import { stripBase } from "./base";
 import { clusterOfRoute, DEFAULT_CLUSTER, isClusterId, setCurrentCluster } from "./cluster";
 import { isNamespace, isResourceName, OVERVIEW_RES, XRAY_RES } from "./names";
 
-export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "debug", "edit", "decode", "history", "values", "rules", "jobs", "xray", "changes"] as const;
+export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "debug", "edit", "decode", "history", "values", "rules", "jobs", "xray", "changes", "diff"] as const;
 export type View = (typeof VIEWS)[number];
 
 export const ALL_NS = "_all";
@@ -39,6 +39,8 @@ export interface Route {
   sort?: string;
   /** A detail of the overview (/ns/_/overview/<block>): its preset, a reason or "failing". */
   only?: string;
+  /** The other object of a YAML diff (view "diff"): group/version/resource/ns/name with "_" placeholders. */
+  with?: string;
 }
 
 /** The page k9w opens on (an address without a page, and :ctx): the cluster overview. */
@@ -53,6 +55,8 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 export const MAX_FILTER = 1100;
 /** The preset of an overview detail: a reason ("CrashLoopBackOff") or "failing". */
 const ONLY = /^[A-Za-z][A-Za-z0-9._-]{0,62}$/;
+/** The other object of a diff: five segments of ordinary path characters ("_" placeholders included). */
+const OBJECT_WITH = /^[A-Za-z0-9._~-]{1,120}(\/[A-Za-z0-9._~-]{1,120}){4}$/;
 
 /** Routes whose view is a table that keeps its filter and order in the address (not the xray, a tree). */
 export function hasListState(r: Pick<Route, "name" | "view">): boolean {
@@ -118,6 +122,12 @@ export function parseRoute(pathname: string, search = ""): Route | null {
       r.revision = Number(rev);
     }
   }
+  if (r.view === "diff") {
+    // The object to compare with, `with=<group>/<version>/<resource>/<ns>/<name>` ("_": none).
+    const w = new URLSearchParams(search).get("with");
+    if (!w || !OBJECT_WITH.test(w)) return null;
+    r.with = w;
+  }
   if (r.resource === OVERVIEW_RES && r.name !== undefined) {
     const o = new URLSearchParams(search).get("only");
     if (o && ONLY.test(o)) r.only = o;
@@ -151,6 +161,7 @@ export function formatRoute(r: Route): string {
   if ((r.view === "logs" || r.view === "shell") && r.container) q.push(`c=${encodeURIComponent(r.container)}`);
   if (r.view === "logs" && r.previous) q.push("prev=1");
   if (r.view === "values" && r.revision) q.push(`rev=${r.revision}`);
+  if (r.view === "diff" && r.with) q.push(`with=${encodeQuery(r.with)}`);
   if (r.only && r.resource === OVERVIEW_RES && r.name !== undefined) q.push(`only=${encodeQuery(r.only)}`);
   if (r.filter && hasListState(r)) q.push(`filter=${encodeQuery(r.filter)}`);
   if (r.sort && hasListState(r)) q.push(`sort=${encodeQuery(r.sort)}`);

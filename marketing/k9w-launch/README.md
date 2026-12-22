@@ -2,7 +2,7 @@
 
 63 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
-Ý tưởng: nửa đêm, tô phở vừa ra thì pod chết. Sửa xong bằng k9w, phở vẫn nóng. Trước khi có k9w: cắt dồn, rung, nhịp tim nhanh dần, rồi im bặt. Có k9w: nhạc bung, mỗi câu một tính năng.
+Ý tưởng: nửa đêm, tô phở vừa ra thì pod chết. Sửa xong bằng k9w, phở vẫn nóng. Trước khi có k9w: cắt dồn, nhịp tim nhanh dần, không nhấp nháy, rồi im bặt. Có k9w: nhạc bung, mỗi câu một tính năng.
 
 ## Dựng và render
 

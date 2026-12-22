@@ -52,7 +52,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0b0908
   <div id="spill" class="abs" style="left:-150px;top:150px;width:820px;height:260px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,70,50,.75),rgba(255,70,50,0));opacity:0"></div>
   <div class="abs" style="left:0;top:215px;width:540px;height:130px;border-radius:50%;background:radial-gradient(closest-side,rgba(12,3,2,.95) 45%,rgba(12,3,2,0))"></div>
   <div class="abs" style="inset:0;perspective:1500px;perspective-origin:50% -60%"><div id="p3d" class="abs" style="left:145px;top:15px;width:230px;height:480px;transform-style:preserve-3d;transform:scale(.94) rotateX(66deg) rotateZ(-76deg)"></div></div></div></div>
- <div id="tmp" class="abs mono" style="left:1250px;top:470px;font-size:54px;font-weight:700;background:#fff8ee;color:#b3261e;border-radius:18px;padding:8px 24px"><span id="tn">84</span>°C</div>
+ <div id="tmp" class="abs mono" style="left:1222px;top:385px;font-size:58px;font-weight:700;background:#fff8ee;color:#b3261e;border-radius:18px;padding:8px 24px"><span id="tn">84</span>°C</div>
  <div id="ti1" class="h" style="left:130px;top:300px;font-size:190px"></div><div id="ti2" class="h" style="left:130px;top:300px;font-size:210px"></div></div>
 <div class="sc" id="b1" style="background:#4a1310"><div class="h c big" id="tb1" style="top:270px;font-size:460px"></div><div class="abs c mono" style="top:760px;font-size:52px;color:#ff9d94">payments-sync CrashLoopBackOff</div></div>
 <div class="sc" id="b2" style="background:#0d0a09"><svg class="abs" id="lap" style="left:1040px;top:250px" width="700" height="520" viewBox="0 0 70 52" fill="none" stroke="#6b5a50" stroke-width="2.4"><rect x="12" y="6" width="46" height="30" rx="3" stroke-dasharray="4 3"/><path d="M4 43h62" stroke-dasharray="4 3"/></svg><div class="h big" id="tb2" style="left:130px;top:270px;font-size:300px"></div></div>
@@ -184,7 +184,7 @@ tl.fromTo("#tw",{scale:6,rotation:-9},{scale:1.04,rotation:0,duration:1.1,ease:"
 show("#sf",s("j1")-.12,soft+.02);wipe("#sf",s("j1")-.12,0);const J=e("j1")-s("j1");[["Read-only",0],["Two-factor",.33],["Your RBAC",.68]].forEach(([t,o],i)=>slam("#s"+(i+1),t,s("j1")+J*o-.04));
 tl.set("#dot",{backgroundColor:"#140d14",x:960,y:540,scale:0,autoAlpha:1},soft-.4);dot(soft-.36,{scale:27},.36,"power3.in");
 // ---------- 6. still hot
-tl.set("#bowl",{autoAlpha:1},soft);tl.set("#bowl",{autoAlpha:0},s("l1")-.25);tl.set("#tmp",{opacity:0,left:1250,top:470,fontSize:54,color:"#b3261e"},soft-.05);tl.to("#dot",{opacity:0,duration:.35},soft+.02);tl.set("#dot",{autoAlpha:0},soft+.4);
+tl.set("#bowl",{autoAlpha:1},soft);tl.set("#bowl",{autoAlpha:0},s("l1")-.25);tl.set("#tmp",{opacity:0,left:1222,top:385,fontSize:58,color:"#b3261e"},soft-.05);tl.to("#dot",{opacity:0,duration:.35},soft+.02);tl.set("#dot",{autoAlpha:0},soft+.4);
 tl.set("#cam",{transformOrigin:"70% 70%"},soft-.05);tl.fromTo("#cam",{scale:1.16},{scale:1.03,duration:s("l1")-soft,ease:"none",immediateRender:false},soft);
 tl.set("#ti2",{opacity:1},s("k2")-.1);say("#ti2","Still|hot.",s("k2")-.02,{st:.18,d:.5});
 // ---------- 7. end card

@@ -1,139 +1,135 @@
 1
-00:00:00,500 --> 00:00:04,072
+00:00:00,300 --> 00:00:03,872
 11:47 PM. Your noodles just arrived.
 
 2
-00:00:04,472 --> 00:00:05,876
+00:00:04,172 --> 00:00:05,576
 Then your phone goes off.
 
 3
-00:00:07,676 --> 00:00:08,662
+00:00:07,026 --> 00:00:08,012
 Payments are down.
 
 4
-00:00:08,672 --> 00:00:09,786
+00:00:08,022 --> 00:00:09,136
 Your laptop is at home.
 
 5
-00:00:09,796 --> 00:00:11,066
+00:00:09,146 --> 00:00:10,416
 The VPN won't connect.
 
 6
-00:00:11,076 --> 00:00:13,051
+00:00:10,426 --> 00:00:12,401
 Which cluster? Which kubeconfig? Who has access?
 
 7
-00:00:13,061 --> 00:00:15,431
+00:00:12,411 --> 00:00:14,781
 Everyone is asking. And your noodles are getting cold!
 
 8
-00:00:16,280 --> 00:00:17,180
+00:00:15,381 --> 00:00:16,280
 Breathe.
 
 9
-00:00:17,413 --> 00:00:18,529
+00:00:16,413 --> 00:00:17,529
 Open a tab.
 
 10
-00:00:18,879 --> 00:00:22,712
-This is k9w. Your whole cluster, right in the browser.
+00:00:17,829 --> 00:00:21,261
+This is k9w. Your cluster, in a browser tab.
 
 11
-00:00:22,779 --> 00:00:25,985
-It fits your laptop, your tablet, and the phone in your pocket.
+00:00:21,271 --> 00:00:23,484
+On your PC, or right on your phone.
 
 12
-00:00:27,279 --> 00:00:29,075
+00:00:23,971 --> 00:00:25,767
 What's broken is already on top.
 
 13
-00:00:30,279 --> 00:00:32,493
+00:00:26,371 --> 00:00:28,584
 XRay it, and see everything it touches.
 
 14
-00:00:33,179 --> 00:00:34,713
+00:00:28,971 --> 00:00:30,505
 There. That one config.
 
 15
-00:00:35,279 --> 00:00:36,735
+00:00:30,571 --> 00:00:32,027
 Ask the AI what went wrong.
 
 16
-00:00:37,579 --> 00:00:40,367
+00:00:32,171 --> 00:00:34,958
 It digs through the logs, the config, the services.
 
 17
-00:00:41,079 --> 00:00:43,606
+00:00:34,971 --> 00:00:37,498
 It finds the root cause: one wrong address.
 
 18
-00:00:45,079 --> 00:00:46,586
+00:00:38,071 --> 00:00:39,579
 It even writes the fix.
 
 19
-00:00:47,779 --> 00:00:50,306
+00:00:40,071 --> 00:00:42,598
 But nothing changes until you say yes.
 
 20
-00:00:51,079 --> 00:00:52,039
+00:00:43,071 --> 00:00:44,031
 And, we're back.
 
 21
-00:00:52,979 --> 00:00:54,382
-But that's just one night.
-
-22
-00:00:54,979 --> 00:00:56,644
+00:00:44,571 --> 00:00:46,176
 You reserve this much CPU.
 
-23
-00:00:56,979 --> 00:00:58,461
+22
+00:00:46,186 --> 00:00:47,668
 You actually use this much.
 
-24
-00:00:59,379 --> 00:01:01,775
+23
+00:00:47,986 --> 00:00:50,382
 k9w shows you the right size.
 
+24
+00:00:50,686 --> 00:00:52,821
+No tools in the pod? Drop some in.
+
 25
-00:01:02,879 --> 00:01:04,988
-Debug pods that don't even have a shell.
+00:00:54,786 --> 00:00:56,007
+Split your terminals.
 
 26
-00:01:05,679 --> 00:01:08,232
-Work in several terminals, side by side.
+00:00:56,186 --> 00:00:57,303
+Roll back Helm.
 
 27
-00:01:08,479 --> 00:01:10,745
-See every Helm release, and roll it back.
+00:00:57,486 --> 00:00:58,733
+Route every alert.
 
 28
-00:01:11,079 --> 00:01:12,927
-Send each alert to the right team.
+00:00:58,886 --> 00:01:00,159
+See who changed what.
 
 29
-00:01:13,679 --> 00:01:15,344
-See who changed what, and when.
+00:01:00,286 --> 00:01:01,559
+Follow every log.
 
 30
-00:01:16,279 --> 00:01:18,388
-Follow the logs of a whole deployment.
+00:01:01,686 --> 00:01:02,829
+Switch clusters.
 
 31
-00:01:18,879 --> 00:01:21,093
-And switch clusters without leaving the tab.
-
-32
-00:01:21,679 --> 00:01:25,721
+00:01:03,286 --> 00:01:07,328
 Read-only by default. Two-factor built in. Your RBAC decides.
 
-33
-00:01:26,179 --> 00:01:27,296
+32
+00:01:07,628 --> 00:01:08,745
 And your noodles?
 
-34
-00:01:27,896 --> 00:01:28,908
+33
+00:01:09,045 --> 00:01:10,057
 Still hot.
 
-35
-00:01:29,458 --> 00:01:33,630
-k9w.dev. Open source, and ready when you are.
+34
+00:01:10,357 --> 00:01:13,903
+k9w.dev. Free, and open source.

@@ -35,73 +35,105 @@ Breathe.
 Open a tab.
 
 10
-00:00:18,879 --> 00:00:22,703
+00:00:18,879 --> 00:00:22,712
 This is k9w. Your whole cluster, right in the browser.
 
 11
-00:00:22,713 --> 00:00:24,508
-What's broken is already on top.
+00:00:22,779 --> 00:00:25,985
+It fits your laptop, your tablet, and the phone in your pocket.
 
 12
-00:00:24,713 --> 00:00:26,927
-XRay it, and see everything it touches.
+00:00:27,279 --> 00:00:29,075
+What's broken is already on top.
 
 13
-00:00:27,413 --> 00:00:28,738
-Then ask the AI why.
+00:00:30,279 --> 00:00:32,493
+XRay it, and see everything it touches.
 
 14
-00:00:29,013 --> 00:00:32,768
-It reads the logs, the config, the services, and finds one wrong line.
+00:00:33,179 --> 00:00:34,713
+There. That one config.
 
 15
-00:00:33,013 --> 00:00:35,096
-It suggests the fix. You approve it.
+00:00:35,279 --> 00:00:36,735
+Ask the AI what went wrong.
 
 16
-00:00:35,713 --> 00:00:36,673
-And, we're back.
+00:00:37,579 --> 00:00:40,367
+It digs through the logs, the config, the services.
 
 17
-00:00:37,213 --> 00:00:38,617
-But that's just one night.
+00:00:41,079 --> 00:00:43,606
+It finds the root cause: one wrong address.
 
 18
-00:00:38,913 --> 00:00:40,708
-Right-size what you're overpaying for.
+00:00:45,079 --> 00:00:46,586
+It even writes the fix.
 
 19
-00:00:41,013 --> 00:00:43,103
-Debug pods that don't even have a shell.
+00:00:47,779 --> 00:00:50,306
+But nothing changes until you say yes.
 
 20
-00:00:43,113 --> 00:00:44,308
-Split your terminals.
+00:00:51,079 --> 00:00:52,039
+And, we're back.
 
 21
-00:00:44,513 --> 00:00:45,577
-Roll back Helm.
+00:00:52,979 --> 00:00:54,382
+But that's just one night.
 
 22
-00:00:45,913 --> 00:00:47,108
-Route every alert.
+00:00:54,979 --> 00:00:56,644
+You reserve this much CPU.
 
 23
-00:00:47,313 --> 00:00:48,559
-See who changed what.
+00:00:56,979 --> 00:00:58,461
+You actually use this much.
 
 24
-00:00:48,813 --> 00:00:52,855
-Read-only by default. Two-factor built in. Your RBAC decides.
+00:00:59,379 --> 00:01:01,775
+k9w shows you the right size.
 
 25
-00:00:53,305 --> 00:00:54,422
-And your noodles?
+00:01:02,879 --> 00:01:04,988
+Debug pods that don't even have a shell.
 
 26
-00:00:55,022 --> 00:00:56,034
-Still hot.
+00:01:05,679 --> 00:01:08,232
+Work in several terminals, side by side.
 
 27
-00:00:56,584 --> 00:01:00,757
+00:01:08,479 --> 00:01:10,745
+See every Helm release, and roll it back.
+
+28
+00:01:11,079 --> 00:01:12,927
+Send each alert to the right team.
+
+29
+00:01:13,679 --> 00:01:15,344
+See who changed what, and when.
+
+30
+00:01:16,279 --> 00:01:18,388
+Follow the logs of a whole deployment.
+
+31
+00:01:18,879 --> 00:01:21,093
+And switch clusters without leaving the tab.
+
+32
+00:01:21,679 --> 00:01:25,721
+Read-only by default. Two-factor built in. Your RBAC decides.
+
+33
+00:01:26,179 --> 00:01:27,296
+And your noodles?
+
+34
+00:01:27,896 --> 00:01:28,908
+Still hot.
+
+35
+00:01:29,458 --> 00:01:33,630
 k9w.dev. Open source, and ready when you are.

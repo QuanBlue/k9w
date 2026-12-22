@@ -1,6 +1,6 @@
 # k9w launch film: "Still hot"
 
-63 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+1 phút 37 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
 Ý tưởng: nửa đêm, tô phở vừa ra thì pod chết. Sửa xong bằng k9w, phở vẫn nóng. Trước khi có k9w: cắt dồn, nhịp tim nhanh dần, không nhấp nháy, rồi im bặt. Có k9w: nhạc bung, mỗi câu một tính năng.
 
@@ -40,7 +40,7 @@ Flow, 4 đến 6 giây
 Extreme close-up at table height. The phone lies face up, screen turned away from camera, lights up and starts vibrating, sliding a little; warm red light spills onto the table. Ripples tremble across the broth in the foreground. The chopsticks freeze mid-air, out of focus. Sound: phone buzzing hard on metal. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh C: bình tĩnh xử lý (chèn quanh 0:33 nếu muốn)
+### Cảnh C: bình tĩnh xử lý (chèn quanh 0:47 nếu muốn)
 
 Flow, 6 giây
 
@@ -48,7 +48,7 @@ Flow, 6 giây
 Medium close-up. The engineer looks down at the phone held low, face lit softly by its light, calm and focused, taps once with a thumb, then a small satisfied half smile. The phone screen is never visible to camera. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: vẫn còn nóng (0:53 đến 0:56)
+### Cảnh D: vẫn còn nóng (1:26 đến 1:29)
 
 Flow, 8 giây, giữ 4 giây
 
@@ -72,26 +72,34 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 0:16 | Breathe. |
 | 0:17 | Open a tab. |
 | 0:18 | This is k9w. Your whole cluster, right in the browser. |
-| 0:22 | What's broken is already on top. |
-| 0:24 | XRay it, and see everything it touches. |
-| 0:27 | Then ask the AI why. |
-| 0:29 | It reads the logs, the config, the services, and finds one wrong line. |
-| 0:33 | It suggests the fix. You approve it. |
-| 0:35 | And, we're back. |
-| 0:37 | But that's just one night. |
-| 0:38 | Right-size what you're overpaying for. |
-| 0:41 | Debug pods that don't even have a shell. |
-| 0:43 | Split your terminals. |
-| 0:44 | Roll back Helm. |
-| 0:45 | Route every alert. |
-| 0:47 | See who changed what. |
-| 0:48 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 0:53 | And your noodles? |
-| 0:55 | Still hot. |
-| 0:56 | k9w.dev. Open source, and ready when you are. |
+| 0:22 | It fits your laptop, your tablet, and the phone in your pocket. |
+| 0:27 | What's broken is already on top. |
+| 0:30 | XRay it, and see everything it touches. |
+| 0:33 | There. That one config. |
+| 0:35 | Ask the AI what went wrong. |
+| 0:37 | It digs through the logs, the config, the services. |
+| 0:41 | It finds the root cause: one wrong address. |
+| 0:45 | It even writes the fix. |
+| 0:47 | But nothing changes until you say yes. |
+| 0:51 | And, we're back. |
+| 0:52 | But that's just one night. |
+| 0:54 | You reserve this much CPU. |
+| 0:56 | You actually use this much. |
+| 0:59 | k9w shows you the right size. |
+| 1:02 | Debug pods that don't even have a shell. |
+| 1:05 | Work in several terminals, side by side. |
+| 1:08 | See every Helm release, and roll it back. |
+| 1:11 | Send each alert to the right team. |
+| 1:13 | See who changed what, and when. |
+| 1:16 | Follow the logs of a whole deployment. |
+| 1:18 | And switch clusters without leaving the tab. |
+| 1:21 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 1:26 | And your noodles? |
+| 1:27 | Still hot. |
+| 1:29 | k9w.dev. Open source, and ready when you are. |
 
 ## Không được nói sai
 
 - AI, debug container và thao tác ghi đều phải bật mới có. Giữ dòng ghi chú ở cảnh AI: UI chụp với model giả lập.
 - Không nói production-ready hay đã kiểm toán bảo mật. Giữ dòng "Not affiliated with k9s" và "Pre-1.0".
-- Không để AI vẽ giao diện app: mọi màn hình trong phim là ảnh chụp k9w, hoặc dựng lại theo UI với dữ liệu mẫu. Số liệu ở cảnh Right-size và Change history là mẫu.
+- Không để AI vẽ giao diện app: mọi màn hình trong phim là ảnh chụp k9w, hoặc dựng lại theo UI với dữ liệu mẫu. Số liệu ở cảnh Right-size, log, danh sách cụm và Change history là mẫu.

@@ -1,7 +1,7 @@
 [
  ["a1","11:47 PM. Your noodles just arrived.","11:47 tối. Tô phở vừa ra.",1.0,0.5,"Eleven forty-seven P M. Your noodles just arrived."],
  ["a2","Then your phone goes off.","Rồi điện thoại rung.",1.08,0.55,""],
- ["b1","Payments are down.","Thanh toán sập rồi.",1.22,0.5,"Payments are down!"],
+ ["b1","Payments are down.","Thanh toán sập rồi.",1.22,1.95,"Payments are down!"],
  ["b2","Your laptop is at home.","Laptop để ở nhà.",1.28,0.03,""],
  ["b3","The VPN won't connect.","VPN không vào được.",1.32,0.0,"The V P N won't connect."],
  ["b4","Which cluster? Which kubeconfig? Who has access?","Cụm nào? Kubeconfig nào? Ai có quyền?",1.38,0.0,"Which cluster? Which kube config? Who has access?"],

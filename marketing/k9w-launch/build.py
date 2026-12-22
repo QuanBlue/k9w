@@ -17,10 +17,11 @@ for i, text, vi, _sp, gap, _say in L:
     d = dur(f"assets/vo/{i}.mp3"); V[i] = {"s": round(s, 3), "e": round(s + d, 3), "t": text}; t = s + d; prev = i
 TOT = round(t + 2.3, 2); S = lambda i: V[i]["s"]; E = lambda i: V[i]["e"]
 drop = S("d1") - .3
-score.make(dict(total=TOT, buzz=S("a2") - .45, panic=S("b1") - .12, stop=E("b5") + .12, breathe=S("c1") - .15, drop=drop, hits=[S(x) - .12 for x in ("b1", "b2", "b3", "b4", "b5")],
+score.make(dict(total=TOT, buzz=S("a2") - .45, panic=S("b1") - .12, call=E("a2") + .45, stop=E("b5") + .12, breathe=S("c1") - .15, drop=drop, hits=[S(x) - .12 for x in ("b1", "b2", "b3", "b4", "b5")],
                 back=S("h1") - .2, feat=S("i1") - .1, stamp=S("j1") - .1, soft=S("k1") - .45, end=S("l1") - .25, vo=[(v["s"], v["e"]) for v in V.values()]), "assets/bgm/track.wav")
 A = [("bgm", "assets/bgm/track.wav", 0, TOT, .26)]
 fx = [("notification", S("a2") - .45, .5), ("error", S("b1") - .1, .28), ("error", S("b3") + .35, .26), ("typing", S("b4"), .3), ("error", S("b4") + 1.5, .26)]
+fx += [("notification", S("a2") + .62, .5)]
 fx += [("notification", S("b5") + k * .42, .24) for k in range(4)]
 fx += [("pop", S("c2") + .1, .5), ("impact-bass-1", drop, .6), ("whoosh", S("e1") - .35, .4), ("whoosh-short", S("f1") - .2, .35), ("typing", S("g1"), .28), ("click-soft", S("g3") + 1.75, .9), ("chime", S("h1") - .2, .5), ("whoosh", S("i0") - .2, .4)]
 fx += [("whoosh-short", S(f"i{k}") - .12, .34) for k in range(1, 8)] + [("impact-bass-2", S("j1") + x, .34) for x in (-.1, 1.2, 2.5)] + [("chime", S("l1") - .25, .4)]

@@ -1,6 +1,6 @@
 # k9w launch film: "Still hot"
 
-63 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+65 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
 Ý tưởng: nửa đêm, tô phở vừa ra thì pod chết. Sửa xong bằng k9w, phở vẫn nóng. Trước khi có k9w: cắt dồn, nhịp tim nhanh dần, không nhấp nháy, rồi im bặt. Có k9w: nhạc bung, mỗi câu một tính năng.
 
@@ -21,7 +21,7 @@ Sửa `film.html` và `lines.json`, không sửa `index.html`. `build.py` (cần
 Gemini, tạo ảnh 16:9
 
 ```text
-Photorealistic film still, 16:9. A Vietnamese engineer in their early 30s in a dark hoodie sits alone at a low metal table at a night street noodle stall. A steaming white bowl with blue rings, beef noodle soup, herbs and chopsticks sits on the right third of the frame. A phone lies face down on the table at center left. Left third is dark and empty for a title. One warm red-shaded lamp overhead, teal and red bokeh, shallow depth of field, 35mm film look. No text, no logos.
+Photorealistic film still, 16:9. A Vietnamese engineer in their early 30s in a dark hoodie sits alone at a low metal table at a night street noodle stall. A steaming white bowl with blue rings, beef noodle soup, herbs and chopsticks sits on the right third of the frame. A phone lies face up with its screen off on the table at center left. Left third is dark and empty for a title. One warm red-shaded lamp overhead, teal and red bokeh, shallow depth of field, 35mm film look. No text, no logos.
 ```
 
 ### Cảnh A: tô phở vừa ra (0:00 đến 0:04)
@@ -32,15 +32,15 @@ Flow, 8 giây, giữ 4 giây đẹp nhất
 Slow push-in. A hand sets the steaming bowl on the table, the engineer picks up chopsticks, relaxed, about to take the first bite. Steam curls through the lamp light. Sound: quiet street at night, sizzling wok, bowl touching metal. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh B: điện thoại rung (0:04 đến 0:06)
+### Cảnh B: điện thoại rung (0:04 đến 0:05)
 
 Flow, 4 đến 6 giây
 
 ```text
-Extreme close-up at table height. The phone, face down, starts vibrating and slides a little; a red glow pulses from under its edge. Ripples tremble across the broth in the foreground. The chopsticks freeze mid-air, out of focus. Sound: phone buzzing hard on metal. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
+Extreme close-up at table height. The phone lies face up, screen turned away from camera, lights up and starts vibrating, sliding a little; warm red light spills onto the table. Ripples tremble across the broth in the foreground. The chopsticks freeze mid-air, out of focus. Sound: phone buzzing hard on metal. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh C: bình tĩnh xử lý (chèn quanh 0:31 nếu muốn)
+### Cảnh C: bình tĩnh xử lý (chèn quanh 0:33 nếu muốn)
 
 Flow, 6 giây
 
@@ -48,7 +48,7 @@ Flow, 6 giây
 Medium close-up. The engineer looks down at the phone held low, face lit softly by its light, calm and focused, taps once with a thumb, then a small satisfied half smile. The phone screen is never visible to camera. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: vẫn còn nóng (0:53 đến 0:57)
+### Cảnh D: vẫn còn nóng (0:55 đến 0:58)
 
 Flow, 8 giây, giữ 4 giây
 
@@ -64,32 +64,32 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 |---|---|
 | 0:00 | 11:47 PM. Your noodles just arrived. |
 | 0:04 | Then your phone goes off. |
-| 0:06 | Payments are down. |
-| 0:07 | Your laptop is at home. |
-| 0:08 | The VPN won't connect. |
-| 0:09 | Which cluster? Which kubeconfig? Who has access? |
-| 0:11 | Everyone is asking. And your noodles are getting cold! |
-| 0:14 | Breathe. |
-| 0:15 | Open a tab. |
-| 0:17 | This is k9w. Your whole cluster, right in the browser. |
-| 0:21 | What's broken is already on top. |
-| 0:23 | XRay it, and see everything it touches. |
-| 0:25 | Then ask the AI why. |
-| 0:27 | It reads the logs, the config, the services, and finds one wrong line. |
-| 0:31 | It suggests the fix. You approve it. |
-| 0:34 | And, we're back. |
-| 0:35 | But that's just one night. |
-| 0:37 | Right-size what you're overpaying for. |
-| 0:39 | Debug pods that don't even have a shell. |
-| 0:41 | Split your terminals. |
-| 0:43 | Roll back Helm. |
-| 0:44 | Route every alert. |
-| 0:45 | See who changed what. |
-| 0:47 | Pick from forty-five themes. |
-| 0:49 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 0:53 | And your noodles? |
-| 0:55 | Still hot. |
-| 0:57 | k9w.dev. Open source, and ready when you are. |
+| 0:07 | Payments are down. |
+| 0:08 | Your laptop is at home. |
+| 0:09 | The VPN won't connect. |
+| 0:11 | Which cluster? Which kubeconfig? Who has access? |
+| 0:13 | Everyone is asking. And your noodles are getting cold! |
+| 0:16 | Breathe. |
+| 0:17 | Open a tab. |
+| 0:18 | This is k9w. Your whole cluster, right in the browser. |
+| 0:22 | What's broken is already on top. |
+| 0:24 | XRay it, and see everything it touches. |
+| 0:27 | Then ask the AI why. |
+| 0:29 | It reads the logs, the config, the services, and finds one wrong line. |
+| 0:33 | It suggests the fix. You approve it. |
+| 0:35 | And, we're back. |
+| 0:37 | But that's just one night. |
+| 0:38 | Right-size what you're overpaying for. |
+| 0:41 | Debug pods that don't even have a shell. |
+| 0:43 | Split your terminals. |
+| 0:44 | Roll back Helm. |
+| 0:45 | Route every alert. |
+| 0:47 | See who changed what. |
+| 0:48 | Pick from forty-five themes. |
+| 0:50 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 0:55 | And your noodles? |
+| 0:57 | Still hot. |
+| 0:58 | k9w.dev. Open source, and ready when you are. |
 
 ## Không được nói sai
 

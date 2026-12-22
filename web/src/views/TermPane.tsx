@@ -52,7 +52,11 @@ export function TermPane(props: TermPaneProps): JSX.Element {
     m.detach(s.id, slot);
   });
   const state = s.state;
-  const showBanner = () => (s.debug ? s.ready() !== null && (state() === "live" || state() === "ended") : state() === "live" || state() === "ended");
+  // A shell has its bar from the start, the wait shown inside it: a bar that came or changed height
+  // once the shell is live resized the terminal just as the user began to type, and ash (BusyBox)
+  // drops the line being typed when the terminal is resized.
+  const starting = () => state() === "loading" || state() === "starting";
+  const showBanner = () => (s.debug ? s.ready() !== null && (state() === "live" || state() === "ended") : state() !== "stepup");
   const { ns = "", pod = "", container = "" } = s.target;
   const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...(e.dataTransfer.types ?? [])].includes("Files");
   return (
@@ -75,8 +79,10 @@ export function TermPane(props: TermPaneProps): JSX.Element {
         props.onDropFile(f);
       }}
     >
-      <Show when={state() === "loading" || (state() === "starting" && !s.debug)}>
-        <StartingBanner label={s.debug ? "Starting debug session…" : "Starting shell…"} />
+      <Show when={s.debug && state() === "loading"}>
+        <Banner level="info">
+          <StartingLabel label="Starting debug session…" />
+        </Banner>
       </Show>
       <Show when={s.debug && state() === "starting"}>
         <DebugStartStatus lines={s.statusLines()} />
@@ -94,6 +100,12 @@ export function TermPane(props: TermPaneProps): JSX.Element {
                 {r().pod} | Container: {r().container}
               </>
             )}
+          </Show>
+          <Show when={!s.debug && starting()}>
+            <span role="status">
+              {" | "}
+              <StartingLabel label="Starting shell…" />
+            </span>
           </Show>
         </div>
         {/* The debug image has its own tools only; the node's live under /host. */}
@@ -118,8 +130,8 @@ export function TermPane(props: TermPaneProps): JSX.Element {
   );
 }
 
-/** Animated info banner while a shell (or initial debug connection) starts: braille spinner + elapsed seconds. */
-function StartingBanner(props: { label: string }): JSX.Element {
+/** What a pane says while its shell (or the debug connection) starts: braille spinner + elapsed seconds. */
+function StartingLabel(props: { label: string }): JSX.Element {
   const t0 = Date.now();
   const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const [frame, setFrame] = createSignal(reduced ? "…" : spinnerAt(0));
@@ -131,17 +143,15 @@ function StartingBanner(props: { label: string }): JSX.Element {
   const secId = setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
   onCleanup(() => clearInterval(secId));
   return (
-    <Banner level="info">
-      <span class="term-start-row">
-        <span class="debug-status-spin" data-term-spin="" aria-hidden="true">
-          {reduced ? "…" : frame()}
-        </span>
-        <span>{props.label}</span>
-        <span class="debug-status-elapsed" data-term-elapsed="">
-          {elapsed()}s
-        </span>
+    <span class="term-start-row">
+      <span class="debug-status-spin" data-term-spin="" aria-hidden="true">
+        {reduced ? "…" : frame()}
       </span>
-    </Banner>
+      <span>{props.label}</span>
+      <span class="debug-status-elapsed" data-term-elapsed="">
+        {elapsed()}s
+      </span>
+    </span>
   );
 }
 

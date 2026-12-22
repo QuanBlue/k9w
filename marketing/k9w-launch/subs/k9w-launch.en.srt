@@ -91,21 +91,17 @@ Route every alert.
 See who changed what.
 
 24
-00:00:48,813 --> 00:00:50,452
-Pick from forty-five themes.
-
-25
-00:00:50,813 --> 00:00:54,855
+00:00:48,813 --> 00:00:52,855
 Read-only by default. Two-factor built in. Your RBAC decides.
 
-26
-00:00:55,305 --> 00:00:56,422
+25
+00:00:53,305 --> 00:00:54,422
 And your noodles?
 
-27
-00:00:57,022 --> 00:00:58,034
+26
+00:00:55,022 --> 00:00:56,034
 Still hot.
 
-28
-00:00:58,584 --> 00:01:02,757
+27
+00:00:56,584 --> 00:01:00,757
 k9w.dev. Open source, and ready when you are.

@@ -1,6 +1,6 @@
 # k9w launch film: "Still hot"
 
-65 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+63 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
 Ý tưởng: nửa đêm, tô phở vừa ra thì pod chết. Sửa xong bằng k9w, phở vẫn nóng. Trước khi có k9w: cắt dồn, nhịp tim nhanh dần, không nhấp nháy, rồi im bặt. Có k9w: nhạc bung, mỗi câu một tính năng.
 
@@ -48,7 +48,7 @@ Flow, 6 giây
 Medium close-up. The engineer looks down at the phone held low, face lit softly by its light, calm and focused, taps once with a thumb, then a small satisfied half smile. The phone screen is never visible to camera. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: vẫn còn nóng (0:55 đến 0:58)
+### Cảnh D: vẫn còn nóng (0:53 đến 0:56)
 
 Flow, 8 giây, giữ 4 giây
 
@@ -85,11 +85,10 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 0:44 | Roll back Helm. |
 | 0:45 | Route every alert. |
 | 0:47 | See who changed what. |
-| 0:48 | Pick from forty-five themes. |
-| 0:50 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 0:55 | And your noodles? |
-| 0:57 | Still hot. |
-| 0:58 | k9w.dev. Open source, and ready when you are. |
+| 0:48 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 0:53 | And your noodles? |
+| 0:55 | Still hot. |
+| 0:56 | k9w.dev. Open source, and ready when you are. |
 
 ## Không được nói sai
 

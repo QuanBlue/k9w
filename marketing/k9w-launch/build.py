@@ -30,6 +30,7 @@ audio = "\n".join(f'<audio id="{i}" src="{f}" data-start="{round(max(0, a), 3)}"
 themes = [["#000000", "#ffa500", "#00ffff", "#2ecc71", "#ff5f5f"], ["#ffffff", "#b45309", "#0369a1", "#15803d", "#b91c1c"]]
 for m in re.finditer(r'\[data-theme="[^"]+"\] \{(.*?)\n\}', css, re.S):
     g = lambda k: re.search(rf"--{k}: (#\w+)", m[1])[1]; themes.append([g(k) for k in ("bg", "title-hl", "title", "mod", "error")])
+themes.sort(key=lambda t: -sum(int(t[0][k:k + 2], 16) for k in (1, 3, 5)))   # light ones on top: the subtitle sits on the dark rows
 h = Path("film.html").read_text().replace("__TOT__", str(TOT)).replace("__V__", json.dumps(V)).replace("__TH__", json.dumps(themes)).replace("__DROP__", str(round(drop, 3))).replace("<!--AUDIO-->", audio)
 Path("index.html").write_text(h)
 def ts(x): return f"{int(x//3600):02}:{int(x//60%60):02}:{int(x%60):02},{int(x*1000%1000):03}"

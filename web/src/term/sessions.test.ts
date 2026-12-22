@@ -236,11 +236,15 @@ describe("terminal session manager", () => {
     const ok = harness({ stepUp: async () => true });
     const s = ok.m.open(shell())!;
     await flush();
+    const fitStates: string[] = [];
+    ok.terms[0]!.t.fit.mockImplementation(() => void fitStates.push(s.state()));
     ok.streams[0]!.h.onFrame({ id: "1", t: "err", code: 401, reason: "stepup_required", message: "verify" });
     expect(s.state()).toBe("stepup");
     await flush();
     expect(ok.streams).toHaveLength(2);
     expect(s.state()).toBe("starting");
+    // Measured without the step-up notice, so the shell starts at its final size.
+    expect(fitStates.at(-1)).toBe("starting");
 
     const no = harness({ stepUp: async () => false });
     const s2 = no.m.open(shell())!;

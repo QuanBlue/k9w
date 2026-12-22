@@ -14,6 +14,10 @@ change flags, chart values or the API.
 - **Helm: optional OBI.** `trafficMap.obi.enabled` installs OpenTelemetry eBPF Instrumentation, which serves the bytes between workloads to Prometheus. Off by default, not privileged.
 - Collector set-up for the traffic map in `docs/deploy.md`; audit action `traffic_map_switch`.
 
+### Fixed
+
+- **Shell:** a command typed right after a step-up opened the shell could be lost in BusyBox containers.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added

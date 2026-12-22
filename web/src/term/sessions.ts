@@ -365,6 +365,10 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
 
   function openStream(s: TermSession) {
     const t = s.term!;
+    // The state first: after a step-up it swaps the notice over the terminal for the shell bar, and
+    // the size sent with the start must be the final one. BusyBox ash drops the line being typed
+    // when it is resized.
+    s.setState("starting");
     t.fit();
     const gen = ++s.gen;
     const live = () => !s.disposed && s.gen === gen;
@@ -383,7 +387,6 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
         s.setFileToken(f.session);
       },
     };
-    s.setState("starting");
     const client = clientFor(s.target.cluster);
     if (s.debug) {
       s.setStatusLines([]);

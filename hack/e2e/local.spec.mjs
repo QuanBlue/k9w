@@ -341,6 +341,9 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   // socket of their own (opened for this shell), and both it and the list's socket move over.
   expect(sockets, "the terminals' socket, then both sockets again on the rotated session").toBe(socketsBefore + 3);
   expect(w.sent.filter((s) => s.includes('"op":"exec"')).length - execsBefore, "exec sent, refused, sent again").toBe(2);
+  // The shell starts at its final size: a resize while typing makes BusyBox ash drop the line.
+  const lastExec = w.sent.findLastIndex((s) => s.includes('"op":"exec"'));
+  expect(w.sent.slice(lastExec).filter((s) => s.includes('resize')), "no resize after the shell started").toEqual([]);
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));

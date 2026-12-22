@@ -24,6 +24,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0b0908
 .bub{position:absolute;width:640px;border-radius:30px;background:#fff8ee;color:#1b1512;padding:22px 30px;font-size:42px;letter-spacing:-.02em;box-shadow:0 30px 70px rgba(0,0,0,.5)}.bub small{display:block;font-size:24px;letter-spacing:0;color:#8a7c70;font-weight:500}
 .file{position:absolute;padding:20px 30px;border-radius:16px;background:#2a2522;border:3px solid #6b5a50;font-size:38px}
 .row{display:grid;align-items:center}
+.pl{position:absolute;inset:0;border-radius:38px}
 </style></head><body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="__TOT__" data-width="1920" data-height="1080">
 <div id="shake" class="layer">
@@ -37,7 +38,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0b0908
 <g filter="url(#b1)"><circle cx="160" cy="250" r="54" fill="#e8483a" opacity=".6"/><circle cx="410" cy="150" r="34" fill="#4fb8c9" opacity=".55"/><circle cx="700" cy="270" r="44" fill="#ffb84d" opacity=".5"/><circle cx="1740" cy="190" r="60" fill="#e8483a" opacity=".5"/><circle cx="1560" cy="330" r="30" fill="#4fb8c9" opacity=".5"/><circle cx="960" cy="140" r="26" fill="#ff7ab0" opacity=".45"/></g>
 <rect width="1920" height="1080" fill="url(#lamp)"/>
 <path d="M1300 0V80" stroke="#2a1a14" stroke-width="8"/><path d="M1190 130Q1300 30 1410 130Z" fill="#d8402c"/><ellipse cx="1300" cy="131" rx="110" ry="15" fill="#ffe2a6"/>
-<path d="M0 830H1920V1080H0Z" fill="url(#tb)"/><path d="M0 830H1920" stroke="#e58a4a" stroke-width="5" opacity=".7"/>
+<path d="M0 735H1920V1080H0Z" fill="url(#tb)"/><path d="M0 735H1920" stroke="#e58a4a" stroke-width="5" opacity=".7"/>
 <ellipse cx="1330" cy="972" rx="350" ry="40" fill="#1c0a06" opacity=".6" filter="url(#b2)"/>
 <path d="M1010 640Q1040 930 1220 958H1410Q1590 930 1620 640Z" fill="url(#bw)"/><path d="M1033 740Q1310 830 1597 740" fill="none" stroke="#2f6fb0" stroke-width="16"/><path d="M1052 790Q1310 878 1578 790" fill="none" stroke="#2f6fb0" stroke-width="6"/>
 <ellipse cx="1315" cy="640" rx="305" ry="74" fill="#fffaf0"/><ellipse cx="1315" cy="645" rx="278" ry="59" fill="url(#br)"/>
@@ -47,15 +48,18 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0b0908
 <g class="steam" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="30" filter="url(#b1)"><path d="M1180 590q-60-90 10-170t0-190"/><path d="M1310 580q70-90-5-180t20-210"/><path d="M1440 590q-50-80 20-160t-10-180"/></g>
 </svg>
  <div id="blue" class="layer" style="background:#123a63;mix-blend-mode:multiply;opacity:0"></div>
- <div id="phone" class="abs" style="left:560px;top:800px;width:350px;height:150px;border-radius:34px;background:#0a0a0c;border:5px solid #55433b;transform:perspective(900px) rotateX(48deg) rotateZ(-7deg);box-shadow:0 26px 30px rgba(0,0,0,.5)"></div></div>
+ <div id="phone" class="abs" style="left:330px;top:606px;width:520px;height:520px">
+  <div id="spill" class="abs" style="left:-150px;top:150px;width:820px;height:260px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,70,50,.75),rgba(255,70,50,0));opacity:0"></div>
+  <div class="abs" style="left:0;top:215px;width:540px;height:130px;border-radius:50%;background:radial-gradient(closest-side,rgba(12,3,2,.95) 45%,rgba(12,3,2,0))"></div>
+  <div class="abs" style="inset:0;perspective:1500px;perspective-origin:50% -60%"><div id="p3d" class="abs" style="left:145px;top:15px;width:230px;height:480px;transform-style:preserve-3d;transform:scale(.94) rotateX(66deg) rotateZ(-76deg)"></div></div></div></div>
  <div id="tmp" class="abs mono" style="left:1250px;top:470px;font-size:54px;font-weight:700;background:#fff8ee;color:#b3261e;border-radius:18px;padding:8px 24px"><span id="tn">84</span>°C</div>
  <div id="ti1" class="h" style="left:130px;top:300px;font-size:190px"></div><div id="ti2" class="h" style="left:130px;top:300px;font-size:210px"></div></div>
-<div class="sc" id="b1" style="background:#c9211a"><div class="h c big" id="tb1" style="top:270px;font-size:460px"></div><div class="abs c mono" style="top:760px;font-size:52px;color:#ffd9d4">payments-sync CrashLoopBackOff</div></div>
+<div class="sc" id="b1" style="background:#4a1310"><div class="h c big" id="tb1" style="top:270px;font-size:460px"></div><div class="abs c mono" style="top:760px;font-size:52px;color:#ff9d94">payments-sync CrashLoopBackOff</div></div>
 <div class="sc" id="b2" style="background:#0d0a09"><svg class="abs" id="lap" style="left:1040px;top:250px" width="700" height="520" viewBox="0 0 70 52" fill="none" stroke="#6b5a50" stroke-width="2.4"><rect x="12" y="6" width="46" height="30" rx="3" stroke-dasharray="4 3"/><path d="M4 43h62" stroke-dasharray="4 3"/></svg><div class="h big" id="tb2" style="left:130px;top:270px;font-size:300px"></div></div>
 <div class="sc" id="b3" style="background:#17100e"><div class="h big" id="tb3" style="left:130px;top:220px;font-size:430px"></div><div class="abs mono" style="left:150px;top:660px;width:1300px;height:26px;border-radius:13px;background:#3a2c27"><i id="bar" style="display:block;height:26px;border-radius:13px;background:#ff3b30;width:100%;transform-origin:0 0"></i></div><div class="abs mono" id="tmo" style="left:150px;top:720px;font-size:52px;color:#ff7b72">connection timed out</div></div>
 <div class="sc" id="b4" style="background:#0d0a09"></div>
-<div class="sc" id="b5" style="background:#2a0d0a"></div>
-<div id="hud" class="layer"><div id="vig" class="layer" style="box-shadow:inset 0 0 340px 90px #ff2418"></div><div class="abs mono" style="right:70px;top:52px;text-align:right;font-size:46px;font-weight:700">11:48:<span id="clk">10</span><br><span style="font-size:30px;color:#ffc4bd">failed payments <b id="fp">0</b></span></div></div>
+<div class="sc" id="b5" style="background:#1c0c0a"></div>
+<div id="hud" class="layer"><div id="vig" class="layer" style="box-shadow:inset 0 0 340px 60px #a3201a"></div><div class="abs mono" style="right:70px;top:52px;text-align:right;font-size:46px;font-weight:700">11:48:<span id="clk">10</span><br><span style="font-size:30px;color:#ffc4bd">failed payments <b id="fp">0</b></span></div></div>
 </div>
 <div class="sc" id="calm" style="background:#0b0908"><div id="tc" class="h c" style="top:640px;font-size:150px;font-weight:500"></div></div>
 <div class="sc" id="logo" style="background:#ffa500;color:#140d02"><div id="lg" class="h c" style="top:210px;font-size:400px;font-weight:800;letter-spacing:-.07em">k9w</div><div id="tl" class="h c" style="top:640px;font-size:84px"></div></div>
@@ -87,41 +91,47 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0b0908
 const V=__V__,TH=__TH__,TOT=__TOT__,DROP=__DROP__,$=s=>document.querySelector(s),tl=gsap.timeline({paused:true});
 const s=i=>V[i].s,e=i=>V[i].e;
 const say=(id,html,at,o={})=>{const el=$(id);el.innerHTML=html.split("|").map(l=>l.split(" ").map(w=>w[0]=="*"?`<span class="w o">${w.slice(1)}</span>`:`<span class="w">${w}</span>`).join(" ")).join("<br>");tl.fromTo(el.querySelectorAll(".w"),{opacity:0,y:80,filter:"blur(16px)"},{opacity:1,y:0,filter:"blur(0px)",duration:o.d??.36,ease:"power3.out",stagger:o.st??.06},at)};
-const slam=(id,t,at)=>{$(id).textContent=t;tl.fromTo(id,{scale:1.7,opacity:0},{scale:1,opacity:1,duration:.16,ease:"power4.out"},at)};
+const slam=(id,t,at)=>{$(id).textContent=t;tl.fromTo(id,{scale:1.14,opacity:0},{scale:1,opacity:1,duration:.2,ease:"power4.out"},at)};
 const show=(id,a,b)=>{if(a>0)tl.set(id,{autoAlpha:0},0);tl.set(id,{autoAlpha:1},a);if(b)tl.set(id,{autoAlpha:0},b)};
 const dot=(at,v,d=.4,ea="power3.inOut")=>tl.to("#dot",{...v,duration:d,ease:ea},at);
 const wipe=(id,at,k)=>{const f=["inset(100% 0% 0% 0%)","inset(0% 0% 0% 100%)","inset(0% 0% 100% 0%)","inset(0% 100% 0% 0%)"][k%4];tl.fromTo(id,{clipPath:f},{clipPath:"inset(0% 0% 0% 0%)",duration:.22,ease:"power4.out"},at)};
 let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
 // ---------- subtitles: the spoken words light up as they are said
 const ids=Object.keys(V);
-ids.forEach((i,n)=>{const d=document.createElement("div");d.className="cap";d.id="cap_"+i;if("a1 a2 k1 k2".includes(i))d.style.top="972px";const ws=V[i].t.split(" ");d.innerHTML=`<span>${ws.map(w=>`<i style="font-style:normal">${w}</i>`).join(" ")}</span>`;$("#caps").append(d);
+ids.forEach((i,n)=>{const d=document.createElement("div");d.className="cap";d.id="cap_"+i;if("a1 a2 k1 k2".includes(i))d.style.top="984px";const ws=V[i].t.split(" ");d.innerHTML=`<span>${ws.map(w=>`<i style="font-style:normal">${w}</i>`).join(" ")}</span>`;$("#caps").append(d);
  const nx=ids[n+1]?s(ids[n+1])-.04:TOT;show("#cap_"+i,Math.max(.01,s(i)-.04),Math.min(nx,e(i)+.35));const L=V[i].t.length;let k=0;[...d.querySelectorAll("i")].forEach((x,j)=>{tl.set(x,{opacity:.42},0);tl.to(x,{opacity:1,duration:.08},s(i)+(e(i)-s(i))*.94*k/L);k+=ws[j].length+1})});
+// ---------- the phone: a stack of slabs, so that it has a real body
+{const n=26,L=[];for(let i=0;i<n;i++){const k=i/(n-1),c=i<3||i>n-4?"#8d8a88":k<.5?"#4a4644":"#5b5654";L.push(`<div class="pl" style="transform:translateZ(${i}px);background:${c}"></div>`)}
+$("#p3d").innerHTML=L.join("")+`<div class="pl" style="transform:translateZ(${n}px);background:#050506;border:3px solid #b9b2ab"></div>
+<div id="scr" class="abs" style="inset:9px;border-radius:30px;overflow:hidden;transform:translateZ(${n+.6}px);background:linear-gradient(160deg,#5b1410,#1d0a12 70%);opacity:0"><div style="text-align:center;margin-top:52px;font-size:60px;letter-spacing:-.04em;font-weight:500">11:47</div><div style="margin:26px 12px 0;background:#fff8ee;border-radius:20px;padding:16px 14px;color:#1b1512;font-size:21px;line-height:1.25"><i style="display:inline-block;width:18px;height:18px;border-radius:50%;background:#ff3b30;margin-right:7px"></i>Crash loop<br><span style="font-size:17px;font-weight:500">payments-sync</span></div></div>
+<div class="abs" style="left:85px;top:20px;width:42px;height:13px;border-radius:7px;background:#000;transform:translateZ(${n+1}px)"></div>
+<div class="abs" style="inset:9px;border-radius:30px;transform:translateZ(${n+1.2}px);background:linear-gradient(115deg,rgba(255,190,110,.34),rgba(255,190,110,.05) 34%,transparent 35%)"></div>`}
 // ---------- 1. calm
 const buzz=s("a2")-.45,panic=s("b1")-.12,stop=e("b5")+.12,soft=s("k1")-.45;
 tl.set("#bowl",{autoAlpha:1},0);tl.set("#bowl",{autoAlpha:0},panic);
 tl.fromTo("#cam",{scale:1,transformOrigin:"70% 70%"},{scale:1.1,duration:buzz,ease:"none"},0);tl.to("#cam",{scale:1.32,transformOrigin:"40% 84%",duration:panic-buzz,ease:"power2.in"},buzz);
 document.querySelectorAll(".steam path").forEach((p,i)=>{for(const T of [0,soft]){tl.fromTo(p,{y:60,x:-14,opacity:.08},{y:-50,x:16,opacity:.45,duration:1.7,ease:"sine.inOut",repeat:2,yoyo:true,immediateRender:T==0},T+i*.2)}});
 say("#ti1","11:47|PM",.35,{st:.2,d:.6});tl.fromTo("#tmp",{scale:0},{scale:1,duration:.5,ease:"back.out(2)"},1.7);tl.to(["#ti1","#tmp"],{opacity:0,duration:.25},buzz+.35);tl.set("#ti2",{opacity:0},0);
-tl.set("#dot",{x:650,y:857,scale:0,backgroundColor:"#ff3b30"},0);dot(buzz,{scale:.3},.2,"back.out(3)");
-tl.fromTo("#phone",{x:0},{x:12,duration:.04,repeat:27,yoyo:true,ease:"none"},buzz);
-tl.fromTo("#dot",{boxShadow:"0 0 0 0 rgba(255,59,48,.8)"},{boxShadow:"0 0 0 150px rgba(255,59,48,0)",duration:.45,repeat:2},buzz+.05);
-dot(panic-.3,{x:960,y:540,scale:27},.3,"power4.in");tl.set("#dot",{autoAlpha:0},panic+.02);
+tl.set("#dot",{x:480,y:870,scale:0,backgroundColor:"#ff3b30",autoAlpha:0},0);tl.set("#dot",{autoAlpha:1},panic-.32);
+tl.to("#scr",{opacity:1,duration:.3},buzz);tl.set("#scr",{opacity:0},panic+.1);tl.to("#spill",{opacity:.6,duration:.5,ease:"sine.out"},buzz);tl.set("#spill",{opacity:0},panic+.1);
+tl.fromTo("#p3d",{x:0,y:0},{x:4,y:-3,duration:.05,repeat:Math.floor((panic-buzz)/.05)|1,yoyo:true,ease:"none"},buzz);tl.to("#phone",{x:16,duration:panic-buzz,ease:"none"},buzz);tl.set("#phone",{x:0},panic+.1);
+dot(panic-.32,{x:960,y:540,scale:27,backgroundColor:"#4a1310"},.32,"power3.in");tl.set("#dot",{autoAlpha:0},panic+.02);
 // ---------- 2. panic: hard cuts, shake, heartbeat, counters
 const B=["b1","b2","b3","b4","b5"];B.forEach((b,i)=>show("#"+b,s(b)-.12,i<4?s(B[i+1])-.12:stop));
 slam("#tb1","DOWN",s("b1")-.1);tl.to("#tb1",{scale:1.12,duration:1,ease:"none"},s("b1")+.08);
 slam("#tb2","No|laptop".replace("|"," "),s("b2")-.1);$("#tb2").innerHTML="No<br>laptop";tl.fromTo("#lap",{x:0,opacity:1},{x:420,opacity:.1,duration:1,ease:"power2.in"},s("b2")+.1);
 slam("#tb3","No VPN",s("b3")-.1);tl.fromTo("#bar",{scaleX:0},{scaleX:.86,duration:.45,ease:"power2.out"},s("b3"));tl.fromTo("#tmo",{opacity:0},{opacity:1,duration:.05},s("b3")+.45);
 const F=["prod-eu-1 ?","prod-us-2 ?","prod-us-2-NEW ?","kubeconfig.yaml","kubeconfig (3).yaml","kubeconfig-final.yaml","prod-old-DO-NOT-USE","403 Forbidden","403 Forbidden","403 Forbidden"],P=[[120,140],[900,90],[470,300],[1150,330],[150,480],[830,520],[330,670],[1240,600],[200,250],[820,210]];
-$("#b4").innerHTML=F.map((f,i)=>`<div class="file mono" style="left:${P[i][0]}px;top:${P[i][1]}px;font-size:${i>6?72:50}px;${i>6?"background:#c9211a;border-color:#ff8a80;font-weight:700":""}">${f}</div>`).join("");
-const d4=(e("b4")-s("b4"))/10;[...$("#b4").children].forEach((x,i)=>tl.fromTo(x,{scale:1.8,opacity:0,rotation:rnd()*24-12},{scale:1,opacity:1,rotation:rnd()*10-5,duration:.13,ease:"power4.out"},s("b4")-.1+i*d4));
+$("#b4").innerHTML=F.map((f,i)=>`<div class="file mono" style="left:${P[i][0]}px;top:${P[i][1]}px;font-size:${i>6?72:50}px;${i>6?"background:#8f1d18;border-color:#c9584f;font-weight:700":""}">${f}</div>`).join("");
+const d4=(e("b4")-s("b4"))/10;[...$("#b4").children].forEach((x,i)=>tl.fromTo(x,{scale:1.15,opacity:0,rotation:rnd()*12-6},{scale:1,opacity:1,rotation:rnd()*10-5,duration:.13,ease:"power4.out"},s("b4")-.1+i*d4));
 const M=[["CEO","Is checkout down??",140,120],["Support","42 tickets and counting",1060,175],["Lead","any update?",220,360],["Sales","customer is on the phone",1060,330],["CEO","ANY UPDATE???",420,560],["Lead","who can log in???",1010,590]];
 $("#b5").innerHTML=M.map(m=>`<div class="bub" style="left:${m[2]}px;top:${m[3]}px"><small>${m[0]}</small>${m[1]}</div>`).join("");
 [...$("#b5").children].forEach((x,i)=>tl.fromTo(x,{scale:.3,opacity:0,y:140},{scale:1,opacity:1,y:0,duration:.18,ease:"back.out(1.8)"},s("b5")-.1+i*.17));
 const cold=s("b5")+1.12;tl.set("#b5",{autoAlpha:0},cold);tl.set("#bowl",{autoAlpha:1},cold);tl.set("#bowl",{autoAlpha:0},stop);tl.set("#cam",{transformOrigin:"68% 62%"},cold);tl.fromTo("#cam",{scale:1.25},{scale:1.75,duration:stop-cold,ease:"power2.in",immediateRender:false},cold);tl.set("#tmp",{opacity:1,left:960,top:120,fontSize:150,color:"#0b4f8a"},cold);tl.set("#phone",{opacity:0},cold);tl.set("#phone",{opacity:1},soft-.1);tl.to("#blue",{opacity:.75,duration:.3},cold);tl.set("#blue",{opacity:0},soft-.1);
 tl.fromTo("#tn",{textContent:84},{textContent:61,duration:stop-cold,ease:"none",snap:{textContent:1},immediateRender:false},cold);
 show("#hud",panic,stop);tl.fromTo("#fp",{textContent:12},{textContent:3184,duration:stop-panic,ease:"power1.in",snap:{textContent:1}},panic);tl.fromTo("#clk",{textContent:10},{textContent:59,duration:stop-panic,ease:"power1.in",snap:{textContent:1}},panic);
-let x=panic,per=.56;while(x<stop-.3){tl.fromTo("#vig",{opacity:.75},{opacity:.12,duration:per*.9,ease:"power1.out",immediateRender:false},x);x+=per;per=Math.max(.42,per*.965)}
-x=panic;while(x<stop-.06){const q=(x-panic)/(stop-panic),a=4+20*q*q;tl.to("#shake",{x:(rnd()-.5)*2*a,y:(rnd()-.5)*2*a,rotation:(rnd()-.5)*.9*q,scale:1.02+.03*q,duration:.055,ease:"none"},x);x+=.055}tl.set("#shake",{x:0,y:0,rotation:0,scale:1},stop);
+tl.fromTo("#vig",{opacity:.1},{opacity:.6,duration:stop-panic,ease:"none"},panic); // a slow squeeze, never a flash
+let x=panic;while(x<stop-.16){const q=(x-panic)/(stop-panic),a=2+5*q;tl.to("#shake",{x:(rnd()-.5)*2*a,y:(rnd()-.5)*2*a,scale:1.012+.03*q,duration:.15,ease:"sine.inOut"},x);x+=.15}tl.set("#shake",{x:0,y:0,rotation:0,scale:1},stop);
 // ---------- 3. silence
 show("#calm",stop,DROP+.02);tl.set("#dot",{autoAlpha:1,backgroundColor:"#ffa500",x:960,y:430,scale:0,boxShadow:"0 0 0 0 rgba(0,0,0,0)"},stop+.02);
 dot(s("c1")-.15,{scale:2.1},.75,"sine.inOut");dot(s("c1")+.62,{scale:1.1},.4,"sine.inOut");

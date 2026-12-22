@@ -1,7 +1,7 @@
 // Label and fuzzy filters, logs of all pods of a workload, and bookmarks (dev mode, read-only).
 // Uses the "chatter" deployment of fixtures.yaml: two pods that print a line every second.
 import { expect, test } from "@playwright/test";
-import { BASE, command, expectClean, filter, grid, kubectl, loaded, names, NS, row, rows, selectRow, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { BASE, command, expectClean, filter, grid, kubectl, loaded, names, natural, NS, row, rows, selectRow, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 /** @type {import("@playwright/test").Page} */
 let page;
@@ -105,7 +105,7 @@ test("/-f matches names fuzzily and marks the characters; the order is in the ad
   await expect
     .poll(async () => {
       const n = await names(page);
-      return n.length === 2 && n.join() === [...n].sort().reverse().join();
+      return n.length === 2 && n.join() === [...n].sort(natural).reverse().join();
     })
     .toBe(true);
 });

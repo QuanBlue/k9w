@@ -8,7 +8,9 @@ name: image
 #   pull_request        -> build amd64 only, size check, no push
 #   workflow_dispatch   -> publishes only from main/master or a v* tag
 # Nothing is published unless ci.yml (tests, govulncheck, chart checks) and e2e.yml pass on the
-# same commit: both run here and the publish job needs them.
+# same commit. A push to the default branch runs both. A tag on a commit whose branch run passed
+# does not run them again (job "verified"; it waits for a branch run that is still going); a tag
+# on any other commit runs them in full.
 # Every push is signed by digest with cosign (keyless: the workflow's GitHub OIDC identity), and
 # each platform's SBOM is attested to it; verification: docs/security.md#verify-the-image.
 # Only publish holds packages: write, and only publish and release hold id-token: write; pull
@@ -45,13 +47,37 @@ env:
   IMAGE_MAX_SIZE: "33554432" # 32 MiB, same limit as `make image` (ADR 0029)
 
 jobs:
+  # Has this commit passed ci and e2e already, in the image run of its push to the default branch?
+  verified:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read # hack/ci-verified.sh
+      actions: read # the runs of this commit
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          persist-credentials: false
+      - id: check
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: echo "passed=$(bash hack/ci-verified.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$DEFAULT_BRANCH")" >> "$GITHUB_OUTPUT"
+
   # Pull requests run ci.yml on their own and do not publish.
   ci:
-    if: github.event_name != 'pull_request'
+    needs: verified
+    if: github.event_name != 'pull_request' && needs.verified.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
 
   e2e:
-    if: github.event_name != 'pull_request'
+    needs: verified
+    if: github.event_name != 'pull_request' && needs.verified.outputs.passed != 'true'
     uses: ./.github/workflows/e2e.yml
 
   build:
@@ -106,10 +132,14 @@ jobs:
         run: docker run --rm k9w:ci version
 
   publish:
-    # No status function in `if`, so a failed or skipped need skips this job.
-    needs: [build, ci, e2e]
+    # ci and e2e must have passed here, or be skipped because this commit passed them before.
+    # Anything else (failed, cancelled, skipped for another reason) publishes nothing.
+    needs: [verified, build, ci, e2e]
     if: >-
-      github.event_name != 'pull_request' &&
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.verified.result == 'success' && needs.build.result == 'success' &&
+      ((needs.ci.result == 'success' && needs.e2e.result == 'success') ||
+       (needs.verified.outputs.passed == 'true' && needs.ci.result == 'skipped' && needs.e2e.result == 'skipped')) &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 75 # signing waits out short failures of the Sigstore log
@@ -258,8 +288,9 @@ jobs:
   release:
     # The release page appears only once the tag's image is pushed and signed (build is
     # needed for its version values).
+    # The result is checked by hand: the skipped ci and e2e of a tag would skip this job too.
     needs: [build, publish]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: write # create the release and upload its files
       id-token: write # keyless signing of the chart and the checksums
@@ -273,7 +304,7 @@ jobs:
   chart:
     # The released chart also goes to oci://ghcr.io/<owner>/charts/k9w (chart.yml).
     needs: release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && needs.release.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: read # download the release files
       packages: write # push to ghcr.io

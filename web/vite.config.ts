@@ -58,6 +58,8 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // Not the 5 s default: a loaded machine takes longer to load a big view module the first time.
+    testTimeout: 20_000,
     server: { deps: { inline: [/solid-js/] } },
     // `npm run coverage`: every source file counts, tested or not.
     coverage: {

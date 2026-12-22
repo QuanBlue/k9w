@@ -75,6 +75,8 @@ jobs:
 
   release:
     needs: binaries
+    # By hand: on a tag, image.yml's skipped ci and e2e would skip this job too.
+    if: ${{ !cancelled() && needs.binaries.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45 # signing waits out short failures of the Sigstore log
     permissions:

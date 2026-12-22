@@ -147,7 +147,13 @@ debug_fixtures() {
 }
 
 results="${E2E_RESULTS:-$here/test-results}"
-work="$(mktemp -d)"
+# The server's data directory lives here, and every write to it is an fsync. On a busy disk one
+# fsync can take over 10 s, which fails the specs' timeouts: use memory where there is some.
+if [ -z "${TMPDIR:-}" ] && [ -d /dev/shm ] && [ -w /dev/shm ]; then
+  work="$(mktemp -d -p /dev/shm k9w-e2e.XXXXXX)"
+else
+  work="$(mktemp -d)"
+fi
 server=""
 # A spec may restart the server (restart.sh, E2E_RESTART): the new process is not a child of this
 # shell, and its pid is in this file.

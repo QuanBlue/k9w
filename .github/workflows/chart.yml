@@ -80,8 +80,18 @@ jobs:
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          printf '%s' "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$REGISTRY_USER" --password-stdin
-          out="$(helm push "$RUNNER_TEMP/chart/k9w-${TAG#v}.tgz" "oci://ghcr.io/$owner/charts" 2>&1)"
+          # A registry that is briefly down should not fail a release: each try logs in and pushes.
+          push() {
+            printf '%s' "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$REGISTRY_USER" --password-stdin &&
+              helm push "$RUNNER_TEMP/chart/k9w-${TAG#v}.tgz" "oci://ghcr.io/$owner/charts"
+          }
+          for i in 1 2 3 4 5; do
+            if out="$(push 2>&1)"; then break; fi
+            echo "$out"
+            [[ "$i" != 5 ]] || { echo "::error::helm push failed 5 times"; exit 1; }
+            echo "::warning::helm push failed (try $i of 5), again in $((i * 15)) s"
+            sleep $((i * 15))
+          done
           echo "$out"
           digest="$(sed -n 's/^Digest: //p' <<<"$out")"
           [[ "$digest" == sha256:* ]] || { echo "no digest in the helm push output"; exit 1; }
@@ -106,7 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          curl -fsSLo oras.tar.gz "https://github.com/oras-project/oras/releases/download/v$ORAS_VERSION/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors -o oras.tar.gz "https://github.com/oras-project/oras/releases/download/v$ORAS_VERSION/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
           echo "$ORAS_SHA256  oras.tar.gz" | sha256sum -c -
           tar -xzf oras.tar.gz oras
           cp "$GITHUB_WORKSPACE/deploy/helm/artifacthub-repo.yml" artifacthub-repo.yml

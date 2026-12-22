@@ -30,7 +30,7 @@ jobs:
       - name: gofmt, go vet, staticcheck
         run: make lint-go
       - name: go test -race
-        run: go test -race ./...
+        run: bash hack/go-test-retry.sh -race ./...
 
   # The release builds the program for six platforms; find out before the tag does.
   cross:

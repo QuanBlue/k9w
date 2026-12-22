@@ -442,6 +442,11 @@ test("s opens a shell: output, colours, line editing, Ctrl-c, paste, resize, exi
   await expect(page).toHaveURL(TERMS);
   await waitTerm(page, new RegExp(`@${pod}:.*#\\s*$`, "m"));
   expect(w.sent.some((s) => s.includes('"op":"exec"'))).toBe(true);
+  // No resize once the prompt is there: ash drops the line being typed when the terminal is
+  // resized, so the user would lose the first command.
+  const resizesAtPrompt = w.sent.filter((s) => s.includes('"op":"resize"')).length;
+  await page.waitForTimeout(400);
+  expect(w.sent.filter((s) => s.includes('"op":"resize"')).length).toBe(resizesAtPrompt);
 
   await page.keyboard.type("ls -");
   await expect(page.locator(".term-ghost")).toHaveText("la");

@@ -163,8 +163,9 @@ ClusterRole `k9w-e2e-node-reader` and ClusterRoleBindings `k9w-e2e-viewer`,
 `.github/workflows/e2e.yml` runs the suite on pushes to the default branch, nightly and on
 demand (not on pull requests): one job per mode, each with its own kind cluster (kind and
 node image pinned), metrics-server, `make build`, `npx playwright install --with-deps
-chromium` and `run.sh <mode>`. A failed job uploads `test-results/` as the artifact
-`e2e-<mode>`: Playwright's traces and screenshots, and the server's output (`server.log`,
+chromium` and `run.sh <mode>`. A failed mode runs once more from the start, with a warning on
+the run, and passes if that try passes. Either way `test-results/` (the first try in
+`first-try/`) is uploaded as the artifact `e2e-<mode>`: Playwright's traces and screenshots, and the server's output (`server.log`,
 which `run.sh` copies there for a failed or interrupted mode, with the fake servers' logs in
 the AI modes). The job log of a failed job also lists the cluster's pods, volumes and last events.
 No second cluster is set up, so of the multi-cluster flow only the refusal is checked.

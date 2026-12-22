@@ -566,6 +566,8 @@ type deliveryTarget struct {
 	// sendOnly: k9w reads no messages for this channel, so no callback
 	// buttons (another program would get the presses).
 	sendOnly bool
+	// noResolved: the target gets no message when an alert resolves.
+	noResolved bool
 	// forCluster, when non-empty, scopes this target to KindClusterUnreachable
 	// alerts for that secondary cluster; origID is its channel ID on that cluster.
 	forCluster string
@@ -586,6 +588,13 @@ func (s *Service) deliveryTargetsFromData(ctx context.Context, data map[string][
 		return nil, err
 	}
 	var targets []deliveryTarget
+	// The deployment's choice for a channel wins over the cluster's switch.
+	noResolved := func(channel *bool) bool {
+		if channel != nil {
+			return !*channel
+		}
+		return !st.SendResolved && !s.o.SendResolved
+	}
 	hasTGTarget := false
 	for _, ch := range chs {
 		if !ch.isEnabledForDelivery(st) {
@@ -599,11 +608,12 @@ func (s *Service) deliveryTargetsFromData(ctx context.Context, data map[string][
 			if c, cerr := newClient(s.o.APIBase, ch.tok, s.o.HTTPClient); cerr == nil {
 				hasTGTarget = true
 				targets = append(targets, deliveryTarget{
-					id:       ch.rec.ID,
-					name:     ch.displayName(),
-					m:        s.tgMessenger(c),
-					chatID:   formatTGID(ch.link.ChatID),
-					sendOnly: !ch.receives(),
+					id:         ch.rec.ID,
+					name:       ch.displayName(),
+					m:          s.tgMessenger(c),
+					chatID:     formatTGID(ch.link.ChatID),
+					sendOnly:   !ch.receives(),
+					noResolved: noResolved(ch.sendResolved),
 				})
 			}
 		case ChannelMattermost:
@@ -612,10 +622,11 @@ func (s *Service) deliveryTargetsFromData(ctx context.Context, data map[string][
 			}
 			if mc, _, botID, merr := s.mmClientForChannel(data, ch); merr == nil {
 				targets = append(targets, deliveryTarget{
-					id:     ch.rec.ID,
-					name:   ch.displayName(),
-					m:      &mmMessenger{c: mc, botUserID: botID, editInterval: s.mmEditInterval()},
-					chatID: ch.mmCfg.ChannelID,
+					id:         ch.rec.ID,
+					name:       ch.displayName(),
+					m:          &mmMessenger{c: mc, botUserID: botID, editInterval: s.mmEditInterval()},
+					chatID:     ch.mmCfg.ChannelID,
+					noResolved: noResolved(ch.sendResolved),
 				})
 			}
 		}
@@ -623,10 +634,11 @@ func (s *Service) deliveryTargetsFromData(ctx context.Context, data map[string][
 	if !hasTGTarget && fallbackChat != 0 && deliveryAllowsChannel(st.Delivery, ChannelTelegram) {
 		if c, cerr := s.clientCtx(ctx, cluster); cerr == nil {
 			targets = append(targets, deliveryTarget{
-				id:     ChannelTelegram,
-				name:   "Telegram",
-				m:      s.tgMessenger(c),
-				chatID: formatTGID(fallbackChat),
+				id:         ChannelTelegram,
+				name:       "Telegram",
+				m:          s.tgMessenger(c),
+				chatID:     formatTGID(fallbackChat),
+				noResolved: noResolved(s.channelFileSendResolved(cluster, ChannelTelegram, ChannelTelegram)),
 			})
 		}
 	}

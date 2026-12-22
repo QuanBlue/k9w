@@ -213,6 +213,9 @@ type Settings struct {
 	Rules       map[string]Rule `json:"rules"`
 	RepeatHours int             `json:"repeatHours"`
 	MaxPerHour  int             `json:"maxPerHour"`
+	// SendResolved also sends the chat channels a message when an alert
+	// resolves. Off by default. Webhooks follow their own send_resolved.
+	SendResolved bool `json:"sendResolved"`
 	// Chat lets the members of the group ask the assistant.
 	Chat bool `json:"chat"`
 	// PrivateSecrets allows paired users to request one-time private Secret

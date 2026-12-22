@@ -239,12 +239,12 @@
       <h2>Side-by-side comparison</h2>
       <p>Lens and OpenLens are Electron desktop IDEs. k9w is a lightweight Go + SolidJS web server you can run locally or deploy once in-cluster for an entire team.</p>
     </div>
-    <div class="table-scroll">
+    <div class="table-scroll cmp-wrap">
       <table class="cmp-cols">
         <thead>
           <tr>
             <th scope="col">Dimension</th>
-            <th scope="col" class="col-hl">k9w</th>
+            <th scope="col" class="col-hl"><span class="cmp-us"><svg width="20" height="20" aria-hidden="true"><use href="#logo"/></svg>k9w</span></th>
             <th scope="col">Lens Desktop</th>
             <th scope="col">OpenLens</th>
           </tr>
@@ -276,9 +276,9 @@
           </tr>
           <tr>
             <th scope="row">Logs, shell &amp; Helm</th>
-            <td class="col-hl">Built-in (shell/writes opt-in by flag)</td>
-            <td>Built-in</td>
-            <td>Requires community extensions for pod logs/shell</td>
+            <td class="col-hl yes">Built-in (shell/writes opt-in by flag)</td>
+            <td class="yes">Built-in</td>
+            <td class="part">Requires community extensions for pod logs/shell</td>
           </tr>
           <tr>
             <th scope="row">Workflow style</th>
@@ -294,8 +294,8 @@
           </tr>
           <tr>
             <th scope="row">Prometheus / extensions</th>
-            <td>Uses metrics-server; no plugin system yet (0.4.x)</td>
-            <td>Built-in Prometheus charts + extensions</td>
+            <td class="col-hl">Live usage from metrics-server, sizing report from Prometheus; no plugin system yet</td>
+            <td class="yes">Built-in Prometheus charts + extensions</td>
             <td>Extension ecosystem</td>
           </tr>
         </tbody>
@@ -324,7 +324,7 @@
         </ul>
       </div>
     </div>
-    <p class="note">Note: k9w (0.17.0) is in early development and refuses <code>exec</code> kubeconfig plugins for remote clusters for security reasons. It has not had an independent security audit yet—read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model</a> before exposing it.</p>
+    <p class="note">Note: k9w (0.18.0) is in early development and refuses <code>exec</code> kubeconfig plugins for remote clusters for security reasons. It has not had an independent security audit yet—read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model</a> before exposing it.</p>
 </section>
 
 <section class="block line">

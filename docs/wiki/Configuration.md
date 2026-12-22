@@ -29,6 +29,7 @@ This page lists the settings people change most. The full lists are the [chart R
 | `ai.enabled` | `false` | `--feature-ai` | The AI assistant |
 | `rightsizing.enabled` | `false` | `--rightsizing` | Right-sizing and sizing report (default of the runtime switch in Admin > Clusters) |
 | `alerts.enabled` | `false` | `--alerts` | Primary cluster's default alerts switch (Telegram / Mattermost-compatible), primary alert RBAC and Telegram egress |
+| `alerts.sendResolved` | `false` | `--alerts-send-resolved` | Chat message when an alert resolves, for every cluster (`false`: each cluster's **Resolved messages** switch, off by default). `sendResolved` of a channel in `alerts.telegram.clusters.<id>` or `alerts.mattermostCompatible.clusters.<id>` wins |
 | `timezone` | `""` | `--timezone` | Display IANA timezone across Statistics, Audit log, Alerts, History, Backup and Logs |
 
 A disabled feature is refused by the server, not only hidden.
@@ -142,6 +143,7 @@ Configured per cluster in **Admin > Clusters > Edit > Alerts** (`n`) — with an
 | Value | Default | Flag | Purpose |
 |---|---|---|---|
 | `alerts.enabled` | `false` | `--alerts` | Default of the primary cluster's switch (console switch overrides; remote clusters default off), primary alert RBAC and Telegram egress |
+| `alerts.sendResolved` | `false` | `--alerts-send-resolved` | Chat message when an alert resolves, for every cluster (`false`: each cluster's **Resolved messages** switch, off by default). `sendResolved` of a channel in `alerts.telegram.clusters.<id>` or `alerts.mattermostCompatible.clusters.<id>` wins |
 | `alerts.telegram.clusters`, `existingSecrets` | `{}` / `""` | `--alerts-telegram-tokens-dir`, `--alerts-config` | Per-cluster Telegram bot tokens (`token` / `existingSecret` / `existingSecrets`) and optional declarative `chatId` (wins over `/link`; legacy keys still work for upgrades) |
 | `alerts.telegram.pollTimeout` | `30s` | `--alerts-telegram-poll-timeout` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
 | `alerts.mattermostCompatible.clusters`, `existingSecrets` | `{}` / `""` | `--alerts-config`, `--alerts-mattermost-tokens-dir` | Per-cluster Mattermost-compatible targets (`apiUrl`, optional `wsUrl`, optional `channelId`, optional `delivery`) and bot tokens (`token` / `existingSecret` / `existingSecrets`); deprecated alias `alerts.mattermost.*` |

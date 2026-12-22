@@ -236,12 +236,12 @@
       <h2>Side-by-side comparison</h2>
       <p>Both tools share a fast, keyboard-driven philosophy. The main difference is where they run and who they serve: a local terminal for one engineer, or a self-hosted web UI for a team.</p>
     </div>
-    <div class="table-scroll">
+    <div class="table-scroll cmp-wrap">
       <table class="cmp-cols">
         <thead>
           <tr>
             <th scope="col">Dimension</th>
-            <th scope="col" class="col-hl">k9w</th>
+            <th scope="col" class="col-hl"><span class="cmp-us"><svg width="20" height="20" aria-hidden="true"><use href="#logo"/></svg>k9w</span></th>
             <th scope="col">k9s</th>
           </tr>
         </thead>
@@ -263,13 +263,13 @@
           </tr>
           <tr>
             <th scope="row">Team auth &amp; RBAC</th>
-            <td class="col-hl">Built-in accounts, TOTP/passkey 2FA, Kubernetes user impersonation, per-cluster roles</td>
+            <td class="col-hl yes">Built-in accounts, TOTP/passkey 2FA, Kubernetes user impersonation, per-cluster roles</td>
             <td>Inherits local kubeconfig identity</td>
           </tr>
           <tr>
             <th scope="row">Shareable deep links</th>
-            <td class="col-hl">Yes — every cluster, namespace, resource, and view has a URL</td>
-            <td>No (terminal session only)</td>
+            <td class="col-hl yes">Yes — every cluster, namespace, resource, and view has a URL</td>
+            <td class="no">No (terminal session only)</td>
           </tr>
           <tr>
             <th scope="row">Landing view</th>
@@ -283,17 +283,17 @@
           </tr>
           <tr>
             <th scope="row">Helm releases</th>
-            <td class="col-hl">Built-in (<code>:helm</code> history, manifests, values, rollback, uninstall)</td>
-            <td>Built-in (<code>:helm</code>)</td>
+            <td class="col-hl yes">Built-in (<code>:helm</code> history, manifests, values, rollback, uninstall)</td>
+            <td class="yes">Built-in (<code>:helm</code>)</td>
           </tr>
           <tr>
             <th scope="row">AI assistant</th>
             <td class="col-hl">Optional read-only assistant with user-confirmed fix proposals</td>
-            <td>Not built-in</td>
+            <td class="no">Not built-in</td>
           </tr>
           <tr>
             <th scope="row">Maturity &amp; plugins</th>
-            <td>Early development (0.4.x); no plugin system yet</td>
+            <td class="col-hl part">Early development; no plugin system yet</td>
             <td>Mature, battle-tested, rich plugin &amp; skin ecosystem</td>
           </tr>
           <tr>
@@ -328,7 +328,7 @@
         </ul>
       </div>
     </div>
-    <p class="note">Note: k9w (0.4.x) is an independent project in early development and is not affiliated with k9s. It has not had an independent security review or penetration test yet—read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model</a> before exposing it.</p>
+    <p class="note">Note: k9w (0.18.0) is in early development. It is an independent project and is not affiliated with k9s. It has not had an independent security review or penetration test yet—read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model</a> before exposing it.</p>
 </section>
 
 <section class="block line">

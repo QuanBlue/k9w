@@ -7,6 +7,22 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-22
+
+### Added
+
+- **Alerts: resolved messages are optional.** Admin > Clusters > Edit > Alerts > Limits has a **Resolved messages** switch per cluster, and Helm has `alerts.sendResolved` (`--alerts-send-resolved`) to turn them on for every cluster. `sendResolved` in `alerts.telegram.clusters.<id>` or `alerts.mattermostCompatible.clusters.<id>` sets it for that channel alone.
+
+### Changed
+
+- **Alerts: Telegram and Mattermost-compatible channels no longer get a message when an alert resolves**, unless you turn **Resolved messages** on. This also applies to existing installs. Webhooks keep their own `send_resolved`.
+- **Phone layout:** the logo stays to the right of the cluster details, with the cluster label, the session countdown and `logout` under it. The diagnostic line is hidden.
+
+### Fixed
+
+- While a view loads, its title and placeholder no longer show through the previous screen.
+- **Shell:** the first command typed right after a shell opened could vanish without output in containers with BusyBox `ash`, such as Alpine. The terminal changed height when the shell became ready, and `ash` drops the line being typed when that happens. The wait now shows in the shell's title bar, so the height stays the same.
+
 ## [0.17.0] - 2026-12-21
 
 ### Added
@@ -2013,7 +2029,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/QuanBlue/k9w/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/QuanBlue/k9w/compare/v0.16.6...v0.17.0
 [0.16.6]: https://github.com/QuanBlue/k9w/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/QuanBlue/k9w/compare/v0.16.4...v0.16.5

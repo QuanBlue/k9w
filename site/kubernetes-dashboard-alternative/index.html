@@ -201,7 +201,7 @@
       </ol>
     </nav>
     <h1>k9w vs Kubernetes Dashboard</h1>
-    <p class="lede">Kubernetes Dashboard is the official web UI, but it was designed around mouse navigation, bearer-token logins, and a single cluster. k9w offers a single-binary, keyboard-first alternative with read-only defaults, two-factor auth, multi-cluster RBAC, and built-in Helm management.</p>
+    <p class="lede">Kubernetes Dashboard was the official web UI, but the project is now archived and no longer maintained. It was designed around mouse navigation, bearer-token logins, and a single cluster. k9w offers a single-binary, keyboard-first alternative with read-only defaults, two-factor auth, multi-cluster RBAC, and built-in Helm management.</p>
     <div class="cta">
       <a class="btn solid" href="../#install">Install k9w</a>
       <a class="btn ghost" href="https://github.com/QuanBlue/k9w"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
@@ -239,12 +239,12 @@
       <h2>Side-by-side comparison</h2>
       <p>Both projects are open source under Apache-2.0 and run inside your cluster. Here is how their architecture, workflows, and security models compare.</p>
     </div>
-    <div class="table-scroll">
+    <div class="table-scroll cmp-wrap">
       <table class="cmp-cols">
         <thead>
           <tr>
             <th scope="col">Dimension</th>
-            <th scope="col" class="col-hl">k9w</th>
+            <th scope="col" class="col-hl"><span class="cmp-us"><svg width="20" height="20" aria-hidden="true"><use href="#logo"/></svg>k9w</span></th>
             <th scope="col">Kubernetes Dashboard</th>
           </tr>
         </thead>
@@ -271,23 +271,23 @@
           </tr>
           <tr>
             <th scope="row">Multi-cluster</th>
-            <td class="col-hl">Built-in (<code>:ctx</code>) with per-cluster role tables</td>
+            <td class="col-hl yes">Built-in (<code>:ctx</code>) with per-cluster role tables</td>
             <td>Single cluster per installation</td>
           </tr>
           <tr>
             <th scope="row">Helm releases</th>
-            <td class="col-hl">Built-in (releases, history, manifests, values, rollback, uninstall)</td>
-            <td>Not built-in</td>
+            <td class="col-hl yes">Built-in (releases, history, manifests, values, rollback, uninstall)</td>
+            <td class="no">Not built-in</td>
           </tr>
           <tr>
             <th scope="row">Workload XRay &amp; bulk actions</th>
-            <td class="col-hl">Built-in XRay tree + multi-row delete, scale, and restart</td>
-            <td>Not built-in</td>
+            <td class="col-hl yes">Built-in XRay tree + multi-row delete, scale, and restart</td>
+            <td class="no">Not built-in</td>
           </tr>
           <tr>
             <th scope="row">CRDs</th>
             <td class="col-hl">Dynamic API discovery renders any CRD with server-side columns</td>
-            <td>Basic CRD listing and YAML view</td>
+            <td class="part">Basic CRD listing and YAML view</td>
           </tr>
           <tr>
             <th scope="row">Audit trail</th>
@@ -296,8 +296,8 @@
           </tr>
           <tr>
             <th scope="row">Maturity</th>
-            <td>Early development (0.4.x); no OIDC yet</td>
-            <td>Long-standing official Kubernetes SIG UI project</td>
+            <td class="col-hl">Early development, actively released; no OIDC yet</td>
+            <td>Archived by Kubernetes SIG UI, no longer maintained</td>
           </tr>
         </tbody>
       </table>
@@ -310,7 +310,7 @@
       <div class="panel-box">
         <h3>Choose Kubernetes Dashboard when</h3>
         <ul>
-          <li><strong>You need an official Kubernetes SIG project</strong> to satisfy internal vendor or compliance checklists.</li>
+          <li><strong>You already run it</strong> and accept an archived project with no further fixes. For a new install that must be a Kubernetes SIG project, look at <a href="../headlamp-alternative/">Headlamp</a>, which the Kubernetes docs recommend instead.</li>
           <li><strong>You already have an external OIDC proxy</strong> injecting bearer tokens into the Dashboard and only need single-cluster visibility.</li>
           <li><strong>You want a traditional web console</strong> with familiar sidebar navigation and minimal keyboard shortcuts.</li>
         </ul>
@@ -325,7 +325,7 @@
         </ul>
       </div>
     </div>
-    <p class="note">Transparency note: k9w (0.17.0) is in early development and has not yet undergone an independent security audit or penetration test. OIDC sign-in is not implemented yet. Review <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
+    <p class="note">Transparency note: k9w (0.18.0) is in early development and has not yet undergone an independent security audit or penetration test. OIDC sign-in is not implemented yet. Review <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
 </section>
 
 <section class="block line">

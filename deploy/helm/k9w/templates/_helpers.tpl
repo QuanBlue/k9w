@@ -600,6 +600,12 @@ JSON: valueTokens, clusterSecrets, existingSecrets, legacyPrimarySecret, legacyU
 {{- $_ := set $entry "receive" false -}}
 {{- end -}}
 {{- end -}}
+{{- if and (hasKey $c "sendResolved") (not (kindIs "invalid" $c.sendResolved)) -}}
+{{- if not (kindIs "bool" $c.sendResolved) -}}
+{{- fail (printf "alerts.telegram.clusters.%s.sendResolved must be true or false" $k) -}}
+{{- end -}}
+{{- $_ := set $entry "sendResolved" $c.sendResolved -}}
+{{- end -}}
 {{- if $name -}}
 {{- $_ := set $entry "name" $name -}}
 {{- end -}}
@@ -747,6 +753,14 @@ postsPerMinute, editInterval, suspendDuration, tuned, legacyUsed.
 {{- if $exSec -}}
 {{- $_ := set $clusterSecrets $k (dict "secretName" $exSec "secretKey" (default "token" $secKey)) -}}
 {{- end -}}
+{{- $entry := dict -}}
+{{- if and (hasKey $c "sendResolved") (not (kindIs "invalid" $c.sendResolved)) -}}
+{{- if not (kindIs "bool" $c.sendResolved) -}}
+{{- fail (printf "%s.clusters.%s.sendResolved must be true or false" $keyPrefix $k) -}}
+{{- end -}}
+{{- $_ := set $entry "sendResolved" $c.sendResolved -}}
+{{- end -}}
+{{- if $name -}}{{- $_ := set $entry "name" $name -}}{{- end -}}
 {{- if $hasTarget -}}
 {{- if not $api -}}
 {{- fail (printf "%s.clusters.%s.apiUrl: valid https:// URL is required" $keyPrefix $k) -}}
@@ -763,14 +777,13 @@ postsPerMinute, editInterval, suspendDuration, tuned, legacyUsed.
 {{- if and $del (not (has $del (list "telegram" "mattermost" "both"))) -}}
 {{- fail (printf "%s.clusters.%s.delivery: %q must be telegram, mattermost or both" $keyPrefix $k $del) -}}
 {{- end -}}
-{{- $entry := dict "apiUrl" $api -}}
+{{- $_ := set $entry "apiUrl" $api -}}
 {{- if $ws -}}{{- $_ := set $entry "wsUrl" $ws -}}{{- end -}}
 {{- if $chan -}}{{- $_ := set $entry "channelId" $chan -}}{{- end -}}
 {{- if $del -}}{{- $_ := set $entry "delivery" $del -}}{{- end -}}
-{{- if $name -}}{{- $_ := set $entry "name" $name -}}{{- end -}}
+{{- end -}}
+{{- if not (empty $entry) -}}
 {{- $_ := set $configClusters $k $entry -}}
-{{- else if $name -}}
-{{- $_ := set $configClusters $k (dict "name" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- if and (not (empty $valueTokens)) (ne $exSecs "") -}}

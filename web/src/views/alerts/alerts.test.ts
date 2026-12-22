@@ -187,6 +187,7 @@ vi.mock("./api", async (orig) => {
         ...(patch.rules ? { rules: { ...cur.settings.rules, ...patch.rules } as AlertSettings["rules"] } : {}),
         ...(patch.repeatHours !== undefined ? { repeatHours: patch.repeatHours } : {}),
         ...(patch.maxPerHour !== undefined ? { maxPerHour: patch.maxPerHour } : {}),
+        ...(patch.sendResolved !== undefined ? { sendResolved: patch.sendResolved } : {}),
         ...(patch.chat !== undefined ? { chat: patch.chat } : {}),
         ...(patch.privateSecrets !== undefined ? { privateSecrets: patch.privateSecrets } : {}),
         ...(patch.secretsInChat !== undefined ? { secretsInChat: patch.secretsInChat } : {}),
@@ -887,6 +888,35 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.puts[0]![1].repeatHours).toBe(6);
   });
 
+  it("has a Resolved messages switch, off by default, that a cluster-admin can save, undo and reset", async () => {
+    h.views.prod = makeView("prod", { canManageBot: false });
+    const { root } = mountDialog();
+    await tick();
+    const box = () => one(root, "id", "al-in-sendResolved");
+    expect(box().props["aria-checked"]).toBe(false);
+    click(box());
+    expect(box().props["aria-checked"]).toBe(true);
+    click(one(root, "aria-label", "Undo resolved messages change"));
+    expect(box().props["aria-checked"]).toBe(false);
+    click(box());
+    click(one(root, "aria-label", "Reset resolved messages to default"));
+    expect(box().props["aria-checked"]).toBe(false);
+    click(box());
+    click(findAll(one(root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.puts).toHaveLength(1);
+    expect(h.puts[0]![1].sendResolved).toBe(true);
+  });
+
+  it("locks the Resolved messages switch while the deployment turns it on", async () => {
+    h.views.prod = makeView("prod", { deploymentSendResolved: true, settings: { ...makeView("prod").settings, sendResolved: true } });
+    const { root } = mountDialog();
+    await tick();
+    const box = one(root, "id", "al-in-sendResolved");
+    expect(box.props["aria-checked"]).toBe(true);
+    expect(box.props.disabled).toBe(true);
+  });
+
   it("has a separate Mattermost DM Secrets switch that saves as mmSecretsInChat", async () => {
     h.views.prod = makeView("prod", { settings: { ...makeView("prod").settings, privateSecrets: true } });
     const { root } = mountDialog();
@@ -1135,6 +1165,18 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.channelPuts[0]![1][1]).toMatchObject({ id: "mattermost", enabled: true });
     expect(h.channelPuts[0]![1][1]).not.toHaveProperty("name");
     expect(h.channelPuts[0]![1][2]).toMatchObject({ id: "tg-web", name: "Console TG", enabled: true });
+  });
+
+  it("shows the resolved messages of a channel only when the deployment sets them", async () => {
+    h.views.prod = makeView("prod", {
+      channels: [defaultTGChannel({ id: "tg-a" }), defaultTGChannel({ id: "telegram", linkSource: "file", sendResolved: false })],
+    });
+    const { root } = mountDialog();
+    await tick();
+    expect(byProp(one(root, "id", "al-row-channel:tg-a"), "data-row", "sendResolved")).toHaveLength(0);
+    const row = one(one(root, "id", "al-row-channel:telegram"), "data-row", "sendResolved");
+    expect(plain(row)).toContain("Resolved messages");
+    expect(plain(row)).toContain("off");
   });
 
   it("toggles Telegram Receive messages (send-only), hides Link code, requires a Chat ID, and saves receive", async () => {

@@ -1,9 +1,11 @@
 // RULES and LIMITS sections of ClusterAlertsPanel: per-kind rule switches, thresholds,
-// namespace include/exclude filters, repeat interval, and hourly message cap.
+// namespace include/exclude filters, repeat interval, hourly message cap, and resolved messages.
 
-import { For, Show, type JSX } from "solid-js";
+import { For, Show, useContext, type JSX } from "solid-js";
 import { InfoTip } from "../../components/InfoTip";
 import { Select } from "../../components/Select";
+import { SourceBadge } from "../../components/SourceBadge";
+import { EnvCtx } from "../env";
 import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, defaultSeverity, KIND_INFO, ruleThresholdBounds, ruleThresholdError, SEVERITIES, type Severity } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
 import { noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
@@ -196,6 +198,10 @@ export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
 export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
   const v = () => props.store.view()!;
   const s = () => props.store.settings()!;
+  const env = useContext(EnvCtx);
+  const resolved = () => Boolean(s().sendResolved);
+  /** Helm turns the resolved messages on: the switch is shown, not changed here. */
+  const resolvedLocked = () => props.store.resolvedHelmSet();
 
   return (
     <section class="set-group" aria-label="Limits">
@@ -329,6 +335,79 @@ export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
           onUndo={() => {
             props.store.setSelRow("maxPerHour");
             props.store.undoRow("maxPerHour");
+          }}
+        />
+      </div>
+
+      <div
+        id="al-row-sendResolved"
+        data-setting="sendResolved"
+        class="set-row"
+        classList={{ "set-sel": props.store.isSel("sendResolved"), "set-dirty": props.store.resolvedDirty() }}
+        onClick={props.store.rowClick("sendResolved")}
+      >
+        <span class="set-mark" aria-hidden="true">
+          {props.store.isSel("sendResolved") ? "▶" : ""}
+        </span>
+        <div class="set-id">
+          <div class="set-head">
+            <span class="set-key">Resolved messages</span>
+            <InfoTip
+              id="al-help-sendResolved"
+              for="al-in-sendResolved"
+              label="Info for Resolved messages"
+              text="Also send the chat channels a message when an alert resolves. Off means fewer messages; resolved alerts still show in History. A channel can have its own value from Helm. Webhooks have their own switch in Routing."
+            />
+            <Show when={resolvedLocked()}>
+              <SourceBadge state="helm" inCluster={!!env?.me?.inCluster} localKind="flag" helmKey="alerts.sendResolved" />
+            </Show>
+            <Show when={props.store.resolvedDirty()}>
+              <span class="set-edited">● edited</span>
+            </Show>
+          </div>
+          <div class="set-sub">
+            <span class="set-meta">
+              default {resolvedLocked() ? "on" : "off"}
+              <Show when={props.store.resolvedDirty()}>
+                <span class="set-was"> · was {v().settings.sendResolved ? "on" : "off"}</span>
+              </Show>
+            </span>
+          </div>
+        </div>
+        <span class="set-edit">
+          <button
+            id="al-in-sendResolved"
+            type="button"
+            role="checkbox"
+            aria-checked={resolved()}
+            aria-label="Resolved messages enabled"
+            aria-describedby="al-help-sendResolved"
+            class={`set-bool ${resolved() ? "set-bool-on" : "set-bool-off"}`}
+            tabindex="-1"
+            disabled={resolvedLocked()}
+            onMouseDown={noMouseFocus}
+            onClick={() => {
+              props.store.setSelRow("sendResolved");
+              props.store.editSettings((st) => void (st.sendResolved = !st.sendResolved));
+              props.store.focusList();
+            }}
+          >
+            {resolved() ? "[x] on" : "[ ] off"}
+          </button>
+        </span>
+        <RowEditIcons
+          resetDisabled={resolved() === resolvedLocked()}
+          resetTitle={`Reset to default (${resolvedLocked() ? "on" : "off"}) (R)`}
+          resetLabel="Reset resolved messages to default"
+          onReset={() => {
+            props.store.setSelRow("sendResolved");
+            props.store.resetRowToDefault("sendResolved");
+          }}
+          undoDisabled={!props.store.resolvedDirty()}
+          undoLabel="Undo resolved messages change"
+          onUndo={() => {
+            props.store.setSelRow("sendResolved");
+            props.store.undoRow("sendResolved");
           }}
         />
       </div>

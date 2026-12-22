@@ -76,7 +76,7 @@
 {{- $alertsMMConfig := not (empty $mmPlan.config) -}}
 {{- $alertsRate := $alerts.rateLimit | default dict -}}
 {{- /* Alerts can be turned on in the console too, so values that are not the defaults are always passed. */ -}}
-{{- $alertsTuned := or $alerts.publicURL (ne (toString ($tg.pollTimeout | default "30s")) "30s") (ne (toString ($alertsRate.questionsPerHour | default 20)) "20") (ne (toString ($alertsRate.questionsPerUserPerMinute | default 5)) "5") -}}
+{{- $alertsTuned := or $alerts.publicURL $alerts.sendResolved (ne (toString ($tg.pollTimeout | default "30s")) "30s") (ne (toString ($alertsRate.questionsPerHour | default 20)) "20") (ne (toString ($alertsRate.questionsPerUserPerMinute | default 5)) "5") -}}
 {{- $alertsMMTuned := $mmPlan.tuned -}}
 {{- $alertsMMConfigured := or $alertsMMTokensDir $alertsMMConfig $alertsMMTuned -}}
 {{- $alertsConfigured := or $alerts.enabled $alertsToken $alertsTokensDir $alertsConfig $alertsTuned $alertsMMConfigured -}}
@@ -482,6 +482,10 @@ spec:
             # Alerts in Telegram and Mattermost-compatible channels (`alerts` in values.yaml).
             {{- if $alerts.enabled }}
             - name: K9W_ALERTS
+              value: "true"
+            {{- end }}
+            {{- if $alerts.sendResolved }}
+            - name: K9W_ALERTS_SEND_RESOLVED
               value: "true"
             {{- end }}
             {{- if $alertsToken }}

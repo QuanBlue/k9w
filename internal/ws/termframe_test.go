@@ -25,15 +25,23 @@ type wireTerm struct {
 // readSkipTerm is c.Read without "term" frames, which it records in termFrames.
 func readSkipTerm(ctx context.Context, c *websocket.Conn) (websocket.MessageType, []byte, error) {
 	for {
-		typ, b, err := c.Read(ctx)
-		if err != nil || typ != websocket.MessageText {
+		typ, b, term, err := readOne(ctx, c)
+		if !term {
 			return typ, b, err
 		}
-		var f wireTerm
-		if json.Unmarshal(b, &f) == nil && f.T == "term" {
-			termFrames.Store(f.ID, f)
-			continue
-		}
-		return typ, b, err
 	}
+}
+
+// readOne is one c.Read; term is true for a "term" frame, recorded in termFrames.
+func readOne(ctx context.Context, c *websocket.Conn) (typ websocket.MessageType, b []byte, term bool, err error) {
+	typ, b, err = c.Read(ctx)
+	if err != nil || typ != websocket.MessageText {
+		return typ, b, false, err
+	}
+	var f wireTerm
+	if json.Unmarshal(b, &f) == nil && f.T == "term" {
+		termFrames.Store(f.ID, f)
+		return typ, b, true, nil
+	}
+	return typ, b, false, nil
 }

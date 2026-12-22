@@ -45,7 +45,7 @@
   "description": "Keyboard-first, self-hosted Kubernetes web UI inspired by k9s. Single static binary with cluster overview, live logs, YAML editing, Helm release management, multi-cluster RBAC impersonation, an optional read-only AI assistant, and Kubernetes alerts to Telegram and Mattermost-compatible chat channels.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "0.17.0",
+  "softwareVersion": "0.18.0",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -97,7 +97,7 @@
       "name": "Is it ready for production?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Not yet claimed. v0.17.0 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test."
+        "text": "Not yet claimed. v0.18.0 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test."
       }
     },
     {
@@ -561,12 +561,12 @@
       <h2>How k9w compares<br>to other Kubernetes UIs</h2>
       <p>Every Kubernetes UI makes different trade-offs between terminal speed, browser access, desktop packaging, and multi-user security. Here is where k9w fits—and when another tool is a better match.</p>
     </div>
-    <div class="table-scroll">
+    <div class="table-scroll cmp-wrap">
       <table class="cmp-cols">
         <thead>
           <tr>
             <th scope="col">Feature</th>
-            <th scope="col" class="col-hl">k9w</th>
+            <th scope="col" class="col-hl"><span class="cmp-us"><svg width="20" height="20" aria-hidden="true"><use href="#logo"/></svg>k9w</span></th>
             <th scope="col">k9s</th>
             <th scope="col">Kubernetes Dashboard</th>
             <th scope="col">Lens / OpenLens</th>
@@ -576,7 +576,7 @@
         <tbody>
           <tr>
             <th scope="row">Runs in</th>
-            <td class="col-hl">Browser (single Go binary, 26.4 MB compressed amd64 image)</td>
+            <td class="col-hl">Browser (one Go binary, 26.4 MB image)</td>
             <td>Terminal (local TUI)</td>
             <td>Browser (in-cluster)</td>
             <td>Desktop app (Electron)</td>
@@ -584,8 +584,8 @@
           </tr>
           <tr>
             <th scope="row">Keyboard-first</th>
-            <td class="col-hl">k9s-style keys + clickable UI</td>
-            <td>Yes (the original)</td>
+            <td class="col-hl yes">Yes, k9s-style keys + clickable UI</td>
+            <td class="yes">Yes (the original)</td>
             <td>Mouse-first</td>
             <td>Mouse-first</td>
             <td>Mouse-first</td>
@@ -600,11 +600,43 @@
           </tr>
           <tr>
             <th scope="row">Helm releases</th>
-            <td class="col-hl">Built-in (history, values, rollback)</td>
-            <td>Built-in</td>
-            <td>No</td>
-            <td>Built-in (Lens) / extension</td>
-            <td>Via plugin</td>
+            <td class="col-hl yes">Built-in (history, values, rollback)</td>
+            <td class="yes">Built-in</td>
+            <td class="no">No</td>
+            <td class="part">Built-in (Lens) / extension</td>
+            <td class="part">Via plugin</td>
+          </tr>
+          <tr>
+            <th scope="row">Default posture</th>
+            <td class="col-hl">Read-only, shell off, Secrets masked</td>
+            <td>Your kubeconfig rights (read-only flag optional)</td>
+            <td>Whatever the token allows</td>
+            <td>Your kubeconfig rights</td>
+            <td>Signed-in user's RBAC</td>
+          </tr>
+          <tr>
+            <th scope="row">AI assistant</th>
+            <td class="col-hl yes">Built-in, optional, read-only</td>
+            <td class="no">No</td>
+            <td class="no">No</td>
+            <td class="part">Lens Prism (paid) / no</td>
+            <td class="part">Via plugin</td>
+          </tr>
+          <tr>
+            <th scope="row">Plugins</th>
+            <td class="col-hl no">No plugin system yet</td>
+            <td class="yes">Yes</td>
+            <td class="no">No</td>
+            <td class="yes">Yes (extensions)</td>
+            <td class="yes">Yes, large ecosystem</td>
+          </tr>
+          <tr>
+            <th scope="row">Project status</th>
+            <td class="col-hl">Early development</td>
+            <td>Mature</td>
+            <td>Archived, no longer maintained</td>
+            <td>Commercial / community builds</td>
+            <td>Mature, Kubernetes SIG UI</td>
           </tr>
           <tr>
             <th scope="row">License</th>
@@ -639,7 +671,7 @@
         <span class="go">Read comparison →</span>
       </a>
     </div>
-    <p class="note">k9w (v0.17.0) is in early development and does not yet include OIDC or a plugin system. Read each comparison page for an honest look at when to pick the other tool.</p>
+    <p class="note">k9w (v0.18.0) is in early development and does not yet include OIDC or a plugin system. Read each comparison page for an honest look at when to pick the other tool.</p>
   </div>
 </section>
 
@@ -647,34 +679,46 @@
   <div class="wrap install" data-tabs>
     <div>
       <h2>Install it where it runs best</h2>
-      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.17.0).</p>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.18.0).</p>
       <div class="tabs stack" role="tablist" aria-label="Install method">
-        <button role="tab" aria-selected="true" aria-controls="i-dev">Try it locally</button>
-        <button role="tab" aria-selected="false" aria-controls="i-helm">Helm</button>
-        <button role="tab" aria-selected="false" aria-controls="i-local">Local with login</button>
+        <button role="tab" aria-selected="true" aria-controls="i-local">On your laptop</button>
+        <button role="tab" aria-selected="false" aria-controls="i-helm">In your cluster with Helm</button>
       </div>
     </div>
     <div class="panels code">
-      <div role="tabpanel" id="i-dev">
-<pre><code><span class="c"># Needs Go 1.27.5+, Node 22+ and a working kubeconfig</span>
-
-<span class="c"># Get the source and build the k9w binary</span>
+      <div role="tabpanel" id="i-local">
+        <div class="step">
+          <h3><b>1</b>Get the source and build</h3>
+<pre><code><span class="c"># Needs Go 1.27.5+, Node 22+ and a kubeconfig</span>
 git clone https://github.com/QuanBlue/k9w
 cd k9w
-make build
+make build</code></pre>
+        </div>
+        <div class="step">
+          <h3><b>2</b>Start it: quick look, no login</h3>
+<pre><code>./bin/k9w serve --dev-kubeconfig</code></pre>
+          <p>Loopback only, acts with your own kubeconfig identity. Open <code>http://127.0.0.1:8080</code>.</p>
+        </div>
+        <div class="step">
+          <h3><b>or</b>Start it: with real login</h3>
+<pre><code><span class="c"># Create user alice as super-admin</span>
+mkdir -p ~/.config/k9w
+./bin/k9w user add alice --group k9w:super-admin \
+  --users-file ~/.config/k9w/users.json
 
-<span class="c"># Start in dev mode: no login, loopback only, acts as your kubeconfig user</span>
-./bin/k9w serve --dev-kubeconfig
-
-<span class="c"># Then open http://127.0.0.1:8080</span></code></pre>
-        <p>No login, loopback only. It acts with your own kubeconfig identity.</p>
+<span class="c"># Start with login and impersonation</span>
+./bin/k9w serve --kubeconfig ~/.kube/config \
+  --users-file ~/.config/k9w/users.json \
+  --external-url http://localhost:8080</code></pre>
+          <p>TOTP or passkey sign-in, like a team install. Your kubeconfig must be allowed to impersonate users. Open <code>http://localhost:8080</code> and sign in as alice. See <a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">local mode</a>.</p>
+        </div>
       </div>
       <div role="tabpanel" id="i-helm">
 <pre><code><span class="c"># Get the chart</span>
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 
-<span class="c"># Install k9w in its own namespace (replace k9w.example.com with your host)</span>
+<span class="c"># Install it (replace k9w.example.com)</span>
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set image.tag=edge \
   --set externalURL=https://k9w.example.com
@@ -682,31 +726,10 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
 <span class="c"># Wait until it is running</span>
 kubectl -n k9w rollout status deploy/k9w
 
-<span class="c"># Create the first user, alice, as super-admin: prints a one-time sign-in link</span>
+<span class="c"># Create alice as super-admin: prints a sign-in link</span>
 kubectl -n k9w exec deploy/k9w -- \
   k9w user add alice --group k9w:super-admin</code></pre>
         <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code> (plus <code>--set ingress.path=/k9w</code> for a sub path), or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
-      </div>
-      <div role="tabpanel" id="i-local">
-<pre><code><span class="c"># Needs Go 1.27.5+, Node 22+ and a kubeconfig that may impersonate users</span>
-
-<span class="c"># Get the source and build the k9w binary</span>
-git clone https://github.com/QuanBlue/k9w
-cd k9w
-make build
-
-<span class="c"># Create user alice with the super-admin role in a local users file</span>
-mkdir -p ~/.config/k9w
-./bin/k9w user add alice --group k9w:super-admin \
-  --users-file ~/.config/k9w/users.json
-
-<span class="c"># Start k9w with real login (TOTP or passkeys) and impersonation</span>
-./bin/k9w serve --kubeconfig ~/.kube/config \
-  --users-file ~/.config/k9w/users.json \
-  --external-url http://localhost:8080
-
-<span class="c"># Then open http://localhost:8080 and sign in as alice</span></code></pre>
-        <p>Real login with TOTP or passkeys and impersonation, for development and testing. See <a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">local mode</a>.</p>
       </div>
     </div>
   </div>
@@ -717,7 +740,7 @@ mkdir -p ~/.config/k9w
     <h2 class="center">Frequently asked questions</h2>
     <details><summary>What is k9w?</summary><p>k9s for the web: a web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary.</p></details>
     <details><summary>Is it part of the k9s project?</summary><p>No. k9w is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s.</p></details>
-    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.17.0 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.18.0 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
     <details><summary>How are permissions handled?</summary><p>Each cluster's access table says who may use it, as which role and in which namespaces. k9w sends each request to the API server impersonating the logged-in user as <code>k9w:&lt;name&gt;</code> with the groups of that role, so Kubernetes RBAC enforces it, and k9w only restricts further, for example with protected namespaces. On an added cluster whose credential may not impersonate, k9w enforces the role itself.</p></details>
     <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files.</p></details>
     <details><summary>Can one instance manage several clusters?</summary><p>Yes. A super-admin adds remote clusters in the console, and users switch with <code>:ctx</code> among those they were given. Users are impersonated there, so that cluster's RBAC applies; with a credential that may not impersonate, the cluster runs with a shared identity and k9w enforces the roles.</p></details>

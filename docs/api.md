@@ -2652,7 +2652,7 @@ Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edit
 | `GET /api/admin/alerts` | super-admin or cluster-admin | the overview below: one summary row per cluster the caller administers (`clusters` and `superAdmin`) |
 | `GET /api/admin/clusters/{id}/alerts` | super-admin or cluster-admin of `{id}` | the cluster view below (`404 unknown_cluster` when `{id}` does not exist) |
 | `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
-| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `delivery`, `chat`, `privateSecrets`, `secretsInChat`, `mmSecretsInChat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
+| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `delivery`, `chat`, `privateSecrets`, `secretsInChat`, `mmSecretsInChat`, `identity` or `model` needs `k9w:super-admin` (`403`); `sendResolved: false` while the deployment turns it on (`deploymentSendResolved` in the view, Helm `alerts.sendResolved`) is `409 helm_managed` |
 | `PUT /api/admin/clusters/{id}/alerts/channels` | super-admin, CSRF, step-up | body `{"channels":[{"id":"…","name":"…","type":"telegram\|mattermost","enabled":true,"token":"…","clearToken":false,"chatId":"-1001234567890","apiUrl":"…","wsUrl":"…","channelId":"…"}]}` (max 16 channels; `id` empty on new rows; `token` empty keeps stored/file token; Telegram `chatId` is optional — omitted keeps an existing link, `""` clears a web link, and a non-zero signed 64-bit integer string links that channel directly with source `web`, clears any pending link code, and audits `telegram_link`; clears legacy `settings.delivery` restriction); the view. `400 invalid_settings`, `409 config_from_file`, `409 token_from_file`, `501 token_unavailable` |
 | `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | legacy single-channel: body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
 | `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…","channelId":"…"}`; checks the candidate token (or channel `channelId`'s stored/file token when `token` is empty) via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
@@ -2753,6 +2753,7 @@ Cluster view (`GET /api/admin/clusters/{id}/alerts`):
                "state":"ok|error|unauthorized|forbidden|suspended|off",
                "lastConnect":"…","lastError":"…","lastErrorAt":"…","suspendedUntil":"…"},
  "channels":[{"id":"ch-tg-1","name":"Ops TG","nameSource":"file","type":"telegram","enabled":true,
+              "sendResolved":true, // either type; only when the deployment sets it for the channel
               "source":"file|web","storable":true,"tokenSet":true,"tokenSource":"file|web",
               "linked":true,"linkSource":"file|web","chatId":"-1001234567890","chatTitle":"Ops","linkedAt":"…",
               "codeExpires":"…","botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":"",
@@ -2790,7 +2791,7 @@ Settings:
           "rollout-stuck":{"enabled":true},"service-no-endpoints":{"enabled":true,"threshold":5},
           "disk-fill-forecast":{"enabled":true,"threshold":24},
           "cluster-unreachable":{"enabled":true,"threshold":5},"backup-failed":{"enabled":true,"threshold":26}},
- "repeatHours":4,"maxPerHour":20,"chat":true,"privateSecrets":false,"secretsInChat":false,"mmSecretsInChat":false,
+ "repeatHours":4,"maxPerHour":20,"sendResolved":false,"chat":true,"privateSecrets":false,"secretsInChat":false,"mmSecretsInChat":false,
  "delivery":"|telegram|mattermost|both",
  "identity":{"role":"viewer","namespaces":[]},"model":""}
 ```

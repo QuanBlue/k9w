@@ -152,26 +152,22 @@ func termOf(t *testing.T, c *websocket.Conn, id string) wireTerm {
 	if v, ok := termFrames.Load(id); ok {
 		return v.(wireTerm)
 	}
-	deadline := time.Now().Add(hangGuard)
+	// A read whose context ends closes the connection, and the session with it:
+	// read frame by frame until the term frame, never with a short timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
 	for {
 		if v, ok := termFrames.Load(id); ok {
 			return v.(wireTerm)
 		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
-			t.Fatal("timed out waiting for term frame of " + id)
-		}
 		if c == nil {
+			if ctx.Err() != nil {
+				t.Fatal("timed out waiting for term frame of " + id)
+			}
 			time.Sleep(5 * time.Millisecond)
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), min(rem, 100*time.Millisecond))
-		_, _, err := readSkipTerm(ctx, c)
-		cancel()
-		if v, ok := termFrames.Load(id); ok {
-			return v.(wireTerm)
-		}
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if _, _, _, err := readOne(ctx, c); err != nil {
 			t.Fatalf("reading term frame of %s: %v", id, err)
 		}
 	}

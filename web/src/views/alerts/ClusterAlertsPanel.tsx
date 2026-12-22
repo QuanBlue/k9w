@@ -74,6 +74,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       if (cur) store.editRule(k, { enabled: !cur.enabled });
       return;
     }
+    if (id === "sendResolved") {
+      if (store.resolvedHelmSet()) return store.flash("Resolved messages are set by the deployment (Helm alerts.sendResolved, or --alerts-send-resolved): change it there", "warn");
+      if (store.settings()) store.editSettings((s) => void (s.sendResolved = !s.sendResolved));
+      return;
+    }
     if (id === "chat") {
       if (store.canManageBot() && store.settings()) store.editSettings((s) => void (s.chat = !s.chat));
       return;

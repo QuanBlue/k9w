@@ -206,6 +206,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
           ),
           repeatHours: s.repeatHours,
           maxPerHour: s.maxPerHour,
+          sendResolved: Boolean(s.sendResolved),
         };
         if (v.canManageBot) {
           patch.chat = s.chat;

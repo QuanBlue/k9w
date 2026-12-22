@@ -542,6 +542,17 @@ good alerts-off-tuned "${url[@]}" --set alerts.publicURL=https://tg.example.com 
 f="$out/alerts-off-tuned.yaml"
 grep -A1 'name: K9W_ALERTS_PUBLIC_URL' "$f" | grep -q 'https://tg.example.com' && grep -A1 'name: K9W_ALERTS_QUESTIONS_PER_HOUR' "$f" | grep -q '"99"' || { echo "FAIL  alerts-off-tuned: values dropped"; fail=1; }
 # The primary cluster's token gives the rights the rules need, whatever the switch.
+! grep -q 'K9W_ALERTS_SEND_RESOLVED' "$f" || { echo "FAIL  alerts-off-tuned: resolved messages are on by default"; fail=1; }
+good alerts-send-resolved "${url[@]}" --set alerts.sendResolved=true
+grep -A1 'name: K9W_ALERTS_SEND_RESOLVED$' "$out/alerts-send-resolved.yaml" | grep -q 'value: "true"' || { echo "FAIL  alerts-send-resolved: K9W_ALERTS_SEND_RESOLVED"; fail=1; }
+# sendResolved of one channel: true and false both reach the ConfigMap; unset renders nothing.
+tgc=alerts.telegram.clusters mmc=alerts.mattermostCompatible.clusters
+cm_sr="$(helm template k9w "$chart" -n k9w "${url[@]}" --set $tgc.default.token=123456:TEST --set $tgc.default.sendResolved=true --set $mmc.default.token=T --set $mmc.default.sendResolved=false --set $mmc.prod.apiUrl=https://chat.example.com --set $mmc.prod.sendResolved=true --show-only templates/alerts-configmap.yaml)"
+[ "$(grep -c '"sendResolved": true' <<<"$cm_sr")" = 2 ] && [ "$(grep -c '"sendResolved": false' <<<"$cm_sr")" = 1 ] || { echo "FAIL  alerts-channel-send-resolved: ConfigMap"; fail=1; }
+cm_sr="$(helm template k9w "$chart" -n k9w "${url[@]}" --set $tgc.default.chatId=-1001234567890 --set $mmc.default.apiUrl=https://chat.example.com --show-only templates/alerts-configmap.yaml)"
+! grep -q sendResolved <<<"$cm_sr" || { echo "FAIL  alerts-channel-send-resolved: rendered while unset"; fail=1; }
+bad alerts-tg-send-resolved-type 'boolean' "${url[@]}" --set $tgc.default.token=123456:TEST --set-string $tgc.default.sendResolved=no
+bad alerts-mm-send-resolved-type-tpl 'must be true or false' --skip-schema-validation "${url[@]}" --set $mmc.default.token=T --set-string $mmc.default.sendResolved=no
 good alerts-primary-token "${url[@]}" --set alerts.telegram.token=123456:TEST
 grep -q 'resources: \[pods, nodes\]' "$out/alerts-primary-token.yaml" || { echo "FAIL  alerts-primary-token: no ClusterRole"; fail=1; }
 # Without a Secret or values token, tokens are set in Admin > Clusters (n): no token file/dir, no mount.

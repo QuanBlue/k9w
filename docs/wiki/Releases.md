@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.17.0 (2026-12-21)](#v0170-2026-12-21) · [v0.16.6 (2026-12-20)](#v0166-2026-12-20) · [v0.16.5 (2026-12-19)](#v0165-2026-12-19) · [v0.16.4 (2026-12-19)](#v0164-2026-12-19) · [v0.16.3 (2026-12-19)](#v0163-2026-12-19) · [v0.16.2 (2026-12-18)](#v0162-2026-12-18) · [v0.16.1 (2026-12-18)](#v0161-2026-12-18) · [v0.16.0 (2026-12-18)](#v0160-2026-12-18) · [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.18.0 (2026-12-22)](#v0180-2026-12-22) · [v0.17.0 (2026-12-21)](#v0170-2026-12-21) · [v0.16.6 (2026-12-20)](#v0166-2026-12-20) · [v0.16.5 (2026-12-19)](#v0165-2026-12-19) · [v0.16.4 (2026-12-19)](#v0164-2026-12-19) · [v0.16.3 (2026-12-19)](#v0163-2026-12-19) · [v0.16.2 (2026-12-18)](#v0162-2026-12-18) · [v0.16.0 (2026-12-18)](#v0160-2026-12-18) · [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,13 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.18.0 (2026-12-22)
+
+- **Changed default:** Telegram and Mattermost-compatible channels no longer get a message when an alert resolves. Turn it on per cluster in Admin > Clusters > Edit > Alerts > Limits, for every cluster with Helm `alerts.sendResolved`, or for one channel with `sendResolved` in its Helm entry.
+- Phone layout: the logo stays to the right of the cluster details, with the cluster label, the session countdown and logout under it.
+- A loading view no longer shows through the previous screen.
+- Shell: the first command typed right after a shell opens no longer vanishes in BusyBox containers.
 
 ## v0.17.0 (2026-12-21)
 
@@ -281,10 +288,10 @@ The first tagged release: browsing and operating resources with k9s keys, local 
 1. Set `version` and `appVersion` in `deploy/helm/k9w/Chart.yaml`.
 2. Date the version's section in `CHANGELOG.md`.
 3. Run `make release-check VERSION=vX.Y.Z` to verify the release notes, site, frontend bundle size, lint, tests and Helm chart locally.
-4. Merge to `master` and check the image workflow for that commit.
-5. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. Push to `master` and wait until the image workflow passes for that commit.
+5. Push the tag on the same commit: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-The tag run publishes nothing unless the chart and CHANGELOG match the tag and CI and every e2e mode pass on that commit. For a flaky failure, re-run the failed jobs; a real failure needs a fix and a new tag.
+The tag run publishes nothing unless the chart and CHANGELOG match the tag and CI and every e2e mode passed on that commit. It uses the result of the `master` run (and waits for it if it is still going) instead of testing the same commit twice; a tag on a commit without a passed `master` run gets the full checks. A failed e2e mode or Go package runs once more by itself, with a warning on the run: read those warnings and fix the cause. A failure after that needs a fix and a new tag.
 
 ---
 

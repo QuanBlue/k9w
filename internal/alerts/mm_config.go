@@ -39,6 +39,8 @@ type tgFileClusterDoc struct {
 	Name    string `json:"name,omitempty"`
 	ChatID  *int64 `json:"chatId,omitempty"`
 	Receive *bool  `json:"receive,omitempty"`
+	// SendResolved, when set, decides the resolved messages of this channel.
+	SendResolved *bool `json:"sendResolved,omitempty"`
 }
 
 type mmFileSection struct {
@@ -51,6 +53,8 @@ type mmFileClusterDoc struct {
 	WSURL     string `json:"wsUrl,omitempty"`
 	ChannelID string `json:"channelId,omitempty"`
 	Delivery  string `json:"delivery,omitempty"`
+	// SendResolved, when set, decides the resolved messages of this channel.
+	SendResolved *bool `json:"sendResolved,omitempty"`
 }
 
 type tgFileCluster struct {
@@ -63,6 +67,8 @@ type tgFileCluster struct {
 	// Telegram channel send-only.
 	receiveSet bool
 	receive    bool
+	// sendResolved is nil unless the file sets it.
+	sendResolved *bool
 }
 
 type mmFileCluster struct {
@@ -74,6 +80,8 @@ type mmFileCluster struct {
 	channelID string
 	delivery  string
 	err       string
+	// sendResolved is nil unless the file sets it.
+	sendResolved *bool
 }
 
 type tgTitleEntry struct {
@@ -198,18 +206,18 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 				if recvSet && !recv {
 					s.log.Warn("alerts: Telegram channel in alerts config file has receive: false but no chatId; it cannot send alerts until a Chat ID is set", "cluster", id)
 				}
-				if name != "" || recvSet {
-					parsedTG[id] = tgFileCluster{name: name, receiveSet: recvSet, receive: recv}
+				if name != "" || recvSet || c.SendResolved != nil {
+					parsedTG[id] = tgFileCluster{name: name, receiveSet: recvSet, receive: recv, sendResolved: c.SendResolved}
 				}
 				continue
 			}
 			if *c.ChatID >= 0 {
 				const msg = "Telegram chatId must be a negative group chat ID"
 				s.log.Warn("alerts: invalid Telegram alerts config entry; cluster treated as not linked", "cluster", id, "err", msg)
-				parsedTG[id] = tgFileCluster{hasChatID: true, valid: false, name: name, err: msg, receiveSet: recvSet, receive: recv}
+				parsedTG[id] = tgFileCluster{hasChatID: true, valid: false, name: name, err: msg, receiveSet: recvSet, receive: recv, sendResolved: c.SendResolved}
 				continue
 			}
-			parsedTG[id] = tgFileCluster{hasChatID: true, valid: true, name: name, chatID: *c.ChatID, receiveSet: recvSet, receive: recv}
+			parsedTG[id] = tgFileCluster{hasChatID: true, valid: true, name: name, chatID: *c.ChatID, receiveSet: recvSet, receive: recv, sendResolved: c.SendResolved}
 		}
 	}
 
@@ -234,8 +242,8 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 			hasTarget := strings.TrimSpace(c.APIURL) != "" || strings.TrimSpace(c.WSURL) != "" ||
 				strings.TrimSpace(c.ChannelID) != "" || strings.TrimSpace(c.Delivery) != ""
 			if !hasTarget {
-				if name != "" {
-					parsedMM[id] = mmFileCluster{name: name}
+				if name != "" || c.SendResolved != nil {
+					parsedMM[id] = mmFileCluster{name: name, sendResolved: c.SendResolved}
 				}
 				continue
 			}
@@ -253,7 +261,7 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 			if verr != nil {
 				msg := trimMMInvalid(verr)
 				s.log.Warn("alerts: invalid Mattermost-compatible config entry; cluster treated as not configured", "cluster", id, "err", msg)
-				parsedMM[id] = mmFileCluster{hasConfig: true, valid: false, name: name, err: msg}
+				parsedMM[id] = mmFileCluster{hasConfig: true, valid: false, name: name, err: msg, sendResolved: c.SendResolved}
 				continue
 			}
 			parsedMM[id] = mmFileCluster{
@@ -264,6 +272,8 @@ func (s *Service) alertsFileSnapshot() (map[string]tgFileCluster, map[string]mmF
 				wsURL:     wsURL,
 				channelID: chanID,
 				delivery:  delivery,
+
+				sendResolved: c.SendResolved,
 			}
 		}
 	}
@@ -424,6 +434,24 @@ func (s *Service) mmFileName(cluster string) string {
 		return ""
 	}
 	return fc.name
+}
+
+// channelFileSendResolved is the deployment's choice of resolved messages for a
+// channel, nil when it leaves the channel to the cluster's switch.
+func (s *Service) channelFileSendResolved(cluster, chID, chType string) *bool {
+	switch {
+	case chID != chType:
+		// Only the primary channel of each type comes from the deployment.
+	case chType == ChannelTelegram:
+		if fc, ok := s.tgFileCluster(cluster); ok {
+			return fc.sendResolved
+		}
+	case chType == ChannelMattermost:
+		if fc, _, ok := s.mmFileCluster(cluster); ok {
+			return fc.sendResolved
+		}
+	}
+	return nil
 }
 
 func (s *Service) channelFileName(cluster, chID, chType string) string {

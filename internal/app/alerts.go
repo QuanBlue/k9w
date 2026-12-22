@@ -307,7 +307,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	prot := protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome)
 	o := alerts.Options{
-		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, ConfigFile: cfg.Alerts.ConfigFile, TokenKey: a.keys.AI,
+		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, SendResolved: cfg.Alerts.SendResolved, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, ConfigFile: cfg.Alerts.ConfigFile, TokenKey: a.keys.AI,
 		SourceFile: srcFile, BackupFile: bakFile,
 		APIBase: d.TelegramAPI, Net: np, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
@@ -757,6 +757,7 @@ type alertSettingsInput struct {
 	Rules           map[string]alerts.Rule `json:"rules"`
 	RepeatHours     *int                   `json:"repeatHours"`
 	MaxPerHour      *int                   `json:"maxPerHour"`
+	SendResolved    *bool                  `json:"sendResolved"`
 	Chat            *bool                  `json:"chat"`
 	PrivateSecrets  *bool                  `json:"privateSecrets"`
 	SecretsInChat   *bool                  `json:"secretsInChat"`
@@ -806,12 +807,21 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 			return errBotSettingsAdminOnly
 		}
 	}
+	// The deployment turns the resolved messages on: the console does not
+	// switch them off.
+	if in.SendResolved != nil && !*in.SendResolved && s.alerts.DeploymentSendsResolved() {
+		s.record(r, sess, audit.AlertSettings, id, audit.Denied, "reason=helm_managed")
+		return helmManagedFieldErr("Resolved messages", "alerts.sendResolved", "the --alerts-send-resolved flag", s.inCluster)
+	}
 	next := cur.WithRuleOverrides(in.Rules)
 	if in.RepeatHours != nil {
 		next.RepeatHours = *in.RepeatHours
 	}
 	if in.MaxPerHour != nil {
 		next.MaxPerHour = *in.MaxPerHour
+	}
+	if in.SendResolved != nil {
+		next.SendResolved = *in.SendResolved
 	}
 	if in.Chat != nil {
 		next.Chat = *in.Chat
@@ -871,8 +881,12 @@ func alertSummary(s alerts.Settings) string {
 			priv += "+mmchat"
 		}
 	}
-	out := fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d",
-		strings.Join(on, ","), s.Identity.Role, len(s.Identity.Namespaces), chat, priv, s.RepeatHours, s.MaxPerHour)
+	resolved := "off"
+	if s.SendResolved {
+		resolved = "on"
+	}
+	out := fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d resolved=%s",
+		strings.Join(on, ","), s.Identity.Role, len(s.Identity.Namespaces), chat, priv, s.RepeatHours, s.MaxPerHour, resolved)
 	if s.Delivery != "" {
 		out += " delivery=" + s.Delivery
 	}

@@ -211,7 +211,7 @@ function RoutingForm(props: { routing: RoutingStore; store: AlertsPanelStore }):
                   onChange={(e) => r().editForm((x) => void (x.receivers[i]!.sendResolved = e.currentTarget.checked))}
                 />
                 send resolved
-                <InfoTip id={`am-help-sr-${i}`} label="Info for send resolved" text="Also send a notice to the webhook URLs when an alert resolves. k9w channels always get the resolved notice." />
+                <InfoTip id={`am-help-sr-${i}`} label="Info for send resolved" text="Also send a notice to the webhook URLs when an alert resolves. Chat channels follow Limits > Resolved messages." />
               </label>
               <button type="button" class="tool set-ico" disabled={lock("receivers")} aria-label={`Remove receiver ${rc().name || i + 1}`} onClick={() => r().editForm((x) => void x.receivers.splice(i, 1))}>
                 ×

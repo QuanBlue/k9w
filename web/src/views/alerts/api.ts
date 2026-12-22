@@ -143,6 +143,8 @@ export interface AlertChannelView {
   /** Telegram "Receive messages"; false = send-only (absent = on). */
   receive?: boolean;
   receiveSource?: "file" | "";
+  /** Set when the deployment decides the resolved messages of this channel (wins over settings.sendResolved). */
+  sendResolved?: boolean;
   /** New chat ID of a group whose chat ID comes from Helm (linkSource "file") after Telegram moved it to a supergroup. */
   migratedTo?: string;
   // Mattermost-compatible fields:
@@ -232,6 +234,8 @@ export interface AlertSettings {
   rules: Record<Kind, Rule>;
   repeatHours: number;
   maxPerHour: number;
+  /** Chat channels also get a message when an alert resolves (default off). */
+  sendResolved?: boolean;
   delivery?: DeliveryChannel;
   chat: boolean;
   privateSecrets?: boolean;
@@ -247,6 +251,7 @@ export interface AlertSettingsPatch {
   rules?: Partial<Record<Kind, Rule>>;
   repeatHours?: number;
   maxPerHour?: number;
+  sendResolved?: boolean;
   delivery?: DeliveryChannel;
   chat?: boolean;
   privateSecrets?: boolean;
@@ -331,6 +336,8 @@ export interface AlertsView {
   enabledSource: "deployment" | "default" | "web";
   /** The default of the deployment on primary (false on remote). */
   deploymentEnabled: boolean;
+  /** The deployment turns the resolved messages on for every cluster (Helm alerts.sendResolved). */
+  deploymentSendResolved?: boolean;
   /** Set when primary alerts are console-enabled without Helm RBAC/NetworkPolicy. */
   helmWarning?: string;
   settings: AlertSettings;

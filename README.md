@@ -98,7 +98,7 @@ Read the full guide: [kubectl debug in your browser](https://k9w.dev/kubectl-deb
 |---|---|---|---|---|---|---|
 | **k9w** | Self-hosted web UI (single static binary, local or in-cluster) | Keyboard-first (k9s keys) + mouse | Built-in accounts, 2FA (TOTP/passkey), K8s impersonation, multi-cluster RBAC | Built-in `kubectl debug`: ephemeral containers, copy pod, node (opt-in) | ~75.3 MB binary, ~60 MiB idle RAM, no database | Teams wanting the k9s workflow in a browser with multi-cluster RBAC |
 | **k9s** | Terminal UI (TUI) on your machine | Keyboard-first | Local kubeconfig | Via plugins or local `kubectl debug` | Small local CLI binary | Individual engineers working in a terminal with direct cluster access |
-| **Kubernetes Dashboard** | In-cluster web UI | Mouse-driven | Bearer token, kubeconfig, or external auth proxy | No (regular shell only) | Multi-component deployment | Basic in-cluster inspection behind an existing auth proxy |
+| **Kubernetes Dashboard** | In-cluster web UI | Mouse-driven | Bearer token, kubeconfig, or external auth proxy | No (regular shell only) | Multi-component deployment | Existing installs only: the project is archived and no longer maintained |
 | **Lens / OpenLens** | Desktop app (Electron) | Mouse-driven | Local kubeconfigs (Lens Desktop adds commercial account/licensing) | Via integrated terminal / extensions | Heavy desktop app | Individual desktop users wanting a feature-rich GUI and extensions |
 | **Headlamp** | Web UI (in-cluster) or desktop app | Mouse-driven | ServiceAccount token, OIDC, or kubeconfig | No (regular shell only) | Go backend + React frontend | Teams wanting an extensible CNCF web UI with OIDC and plugins |
 
@@ -213,7 +213,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 
 ## Project status
 
-- **Latest release: v0.17.0** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
+- **Latest release: v0.18.0** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
 - **In-cluster mode** has been tested on kind only, not on a production or managed cluster. Several replicas are new and not tested under load.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers.

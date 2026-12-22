@@ -16,6 +16,9 @@ type Alerts struct {
 	// Enabled is the default of the on/off switch: off unless set. Admin >
 	// Alerts overrides it at runtime.
 	Enabled bool
+	// SendResolved sends the chat channels of every cluster a message when an
+	// alert resolves. Off, each cluster's switch in the console decides.
+	SendResolved bool
 	// TokenFile holds the bot token of the deployment for the primary cluster
 	// ("default"), winning over TokensDir and the token set in Admin > Alerts.
 	// There is no flag or variable that takes a token value directly.
@@ -74,6 +77,11 @@ func alertsFlags(fs *flag.FlagSet, getenv func(string) string) (*Alerts, error) 
 			return nil, fmt.Errorf("K9W_ALERTS: invalid boolean %q", s)
 		}
 	}
+	if s := getenv("K9W_ALERTS_SEND_RESOLVED"); s != "" {
+		if a.SendResolved, err = strconv.ParseBool(s); err != nil {
+			return nil, fmt.Errorf("K9W_ALERTS_SEND_RESOLVED: invalid boolean %q", s)
+		}
+	}
 	for env, to := range map[string]*time.Duration{
 		"K9W_ALERTS_TELEGRAM_POLL_TIMEOUT":       &a.PollTimeout,
 		"K9W_ALERTS_MATTERMOST_EDIT_INTERVAL":    &a.MMEditInterval,
@@ -104,6 +112,7 @@ func alertsFlags(fs *flag.FlagSet, getenv func(string) string) (*Alerts, error) 
 	a.ConfigFile = getenv("K9W_ALERTS_CONFIG")
 	a.PublicURL = getenv("K9W_ALERTS_PUBLIC_URL")
 	fs.BoolVar(&a.Enabled, "alerts", a.Enabled, "default of the on/off switch of the Telegram alerts (a group that gets alerts and may ask the assistant read-only questions); the switch, the rules and the bot token can be set in Admin > Alerts (env K9W_ALERTS)")
+	fs.BoolVar(&a.SendResolved, "alerts-send-resolved", a.SendResolved, "also send the chat channels of every cluster a message when an alert resolves; off, each cluster's switch in Admin > Clusters decides (env K9W_ALERTS_SEND_RESOLVED)")
 	fs.StringVar(&a.TokenFile, "alerts-telegram-token-file", a.TokenFile, "file with the primary cluster's Telegram bot token; wins over --alerts-telegram-tokens-dir and Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKEN_FILE)")
 	fs.StringVar(&a.TokensDir, "alerts-telegram-tokens-dir", a.TokensDir, "directory with per-cluster Telegram bot token files named by cluster id; wins over Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKENS_DIR)")
 	fs.StringVar(&a.MMTokensDir, "alerts-mattermost-tokens-dir", a.MMTokensDir, "directory with per-cluster Mattermost-compatible bot token files named by cluster id; wins over Admin > Alerts (env K9W_ALERTS_MATTERMOST_TOKENS_DIR)")

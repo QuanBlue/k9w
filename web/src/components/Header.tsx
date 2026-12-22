@@ -287,8 +287,10 @@ export function Header(props: HeaderProps): JSX.Element {
           {access()}
           {/* The administrator's mark of this cluster: a "prod" does not look like the lab. */}
           <Show when={props.cluster?.label || lookClass(props.cluster?.color)}>
-            {" "}
-            <ClusterMark cluster={props.cluster} />
+            <span class="mark-wide">
+              {" "}
+              <ClusterMark cluster={props.cluster} />
+            </span>
           </Show>
         </dd>
         <dt>Cluster:</dt>
@@ -400,12 +402,18 @@ export function Header(props: HeaderProps): JSX.Element {
             </Show>
           </div>
         </Show>
+        {/* A phone has no room for the mark beside the context: it sits under the logo there. */}
+        <Show when={props.cluster?.label || lookClass(props.cluster?.color)}>
+          <div class="mark-compact">
+            <ClusterMark cluster={props.cluster} />
+          </div>
+        </Show>
         <Show when={props.onDiag}>
           <div class="diag-compact">
             <DiagLineView report={props.diag ?? null} failed={props.diagFailed ?? false} onOpen={() => props.onDiag?.()} />
           </div>
         </Show>
-        {/* One line: the countdown, then logout on its right. */}
+        {/* One line: the countdown, then logout on its right. A phone shows only the time and logout. */}
         <Show when={me()?.mode === "local"}>
           <div class="sess-row">
             <Show when={sessionEnd()}>
@@ -415,7 +423,8 @@ export function Header(props: HeaderProps): JSX.Element {
                   classList={{ "sess-warn": phaseAt(end(), now()) === "warn", "sess-over": phaseAt(end(), now()) === "over" }}
                   title={`The session ends at ${clockText(end())} unless you are active before then (a login lasts at most 12 hours); then you sign in again`}
                 >
-                  session ends in {countdownText(end(), now())}
+                  <span class="sess-words">session ends in </span>
+                  {countdownText(end(), now())}
                 </span>
               )}
             </Show>

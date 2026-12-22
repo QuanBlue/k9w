@@ -25,7 +25,7 @@ func TestAlertsFlags(t *testing.T) {
 	}
 
 	c, err = Load(local, env(map[string]string{
-		"K9W_ALERTS": "true", "K9W_ALERTS_TELEGRAM_POLL_TIMEOUT": "10s",
+		"K9W_ALERTS": "true", "K9W_ALERTS_SEND_RESOLVED": "true", "K9W_ALERTS_TELEGRAM_POLL_TIMEOUT": "10s",
 		"K9W_ALERTS_QUESTIONS_PER_HOUR": "7", "K9W_ALERTS_QUESTIONS_PER_USER_MINUTE": "2",
 		"K9W_ALERTS_TELEGRAM_TOKEN_FILE": " /run/token ", "K9W_ALERTS_TELEGRAM_TOKENS_DIR": " /etc/k9w/alerts/tokens ",
 		"K9W_ALERTS_MATTERMOST_TOKENS_DIR":          " /etc/k9w/alerts/mm-tokens ",
@@ -39,7 +39,7 @@ func TestAlertsFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Alerts{
-		Enabled: true, TokenFile: "/run/token", TokensDir: "/etc/k9w/alerts/tokens", MMTokensDir: "/etc/k9w/alerts/mm-tokens", ConfigFile: "/etc/k9w/alerts/config/config.json",
+		Enabled: true, SendResolved: true, TokenFile: "/run/token", TokensDir: "/etc/k9w/alerts/tokens", MMTokensDir: "/etc/k9w/alerts/mm-tokens", ConfigFile: "/etc/k9w/alerts/config/config.json",
 		PollTimeout: 10 * time.Second, PublicURL: "https://k9w.example.com/a/k9w/", QuestionsPerHour: 7, QuestionsPerUserMinute: 2,
 		MMRequestsPerMin: 45, MMBurst: 8, MMPostsPerMin: 15, MMEditInterval: 12 * time.Second, MMSuspendDuration: 20 * time.Minute,
 	}
@@ -57,6 +57,7 @@ func TestAlertsFlags(t *testing.T) {
 
 	for _, bad := range []map[string]string{
 		{"K9W_ALERTS": "maybe"},
+		{"K9W_ALERTS_SEND_RESOLVED": "maybe"},
 		{"K9W_ALERTS_TELEGRAM_POLL_TIMEOUT": "soon"},
 		{"K9W_ALERTS_QUESTIONS_PER_HOUR": "many"},
 		{"K9W_ALERTS_QUESTIONS_PER_USER_MINUTE": "1.5"},

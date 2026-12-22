@@ -71,7 +71,7 @@ export function sectionOfRow(id: RowId): AlertSectionId {
   if (id === "enabled") return "alerts";
   if (id.startsWith("channel:")) return id as AlertSectionId;
   if (id.startsWith("rule:")) return "rules";
-  if (id === "repeatHours" || id === "maxPerHour") return "limits";
+  if (id === "repeatHours" || id === "maxPerHour" || id === "sendResolved") return "limits";
   return "assistant";
 }
 
@@ -229,6 +229,8 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
   const enabledVal = () => draftEnabled() ?? view()?.enabled ?? false;
   /** Helm turns the alerts on (alerts.enabled / --alerts, primary cluster): the switch is shown, not changed here. Off is the chart default, not a Helm choice. */
   const enabledHelmSet = () => !!view()?.deploymentEnabled;
+  /** Helm turns the resolved messages on (alerts.sendResolved / --alerts-send-resolved) for every cluster. */
+  const resolvedHelmSet = () => !!view()?.deploymentSendResolved;
   const defaultNameWarn = createMemo(() => {
     if (!enabledVal()) return false;
     const v = view();
@@ -289,6 +291,11 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     const s = settings();
     return v !== null && s !== null && s.maxPerHour !== v.settings.maxPerHour;
   };
+  const resolvedDirty = () => {
+    const v = view();
+    const s = settings();
+    return v !== null && s !== null && Boolean(s.sendResolved) !== Boolean(v.settings.sendResolved);
+  };
   const chatDirty = () => {
     const v = view();
     const s = settings();
@@ -325,7 +332,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     return v !== null && s !== null && s.model !== v.settings.model;
   };
   const settingsDirty = () =>
-    visibleKinds().some(ruleDirty) || repeatDirty() || maxDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
+    visibleKinds().some(ruleDirty) || repeatDirty() || maxDirty() || resolvedDirty() || chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty();
 
   const channelHasErr = (d: ChannelDraft) => Object.keys(channelErrors(d)).length > 0;
   const sections = createMemo((): AlertSection[] => {
@@ -341,7 +348,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
       }
       out.push(
         { id: "rules", label: "Rules", dirty: visibleKinds().some(ruleDirty) },
-        { id: "limits", label: "Limits", dirty: repeatDirty() || maxDirty() },
+        { id: "limits", label: "Limits", dirty: repeatDirty() || maxDirty() || resolvedDirty() },
         { id: "routing", label: "Routing", dirty: routing.dirty() },
         { id: "assistant", label: "Assistant in the group", dirty: chatDirty() || privateSecretsDirty() || secretsInChatDirty() || mmSecretsInChatDirty() || roleDirty() || nsDirty() || modelDirty() },
       );
@@ -389,6 +396,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     for (const k of visibleKinds()) if (ruleDirty(k)) n++;
     if (repeatDirty()) n++;
     if (maxDirty()) n++;
+    if (resolvedDirty()) n++;
     if (chatDirty()) n++;
     if (privateSecretsDirty()) n++;
     if (secretsInChatDirty()) n++;
@@ -867,6 +875,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     }
     if (id === "repeatHours") return editSettings((s) => void (s.repeatHours = v.settings.repeatHours));
     if (id === "maxPerHour") return editSettings((s) => void (s.maxPerHour = v.settings.maxPerHour));
+    if (id === "sendResolved") return editSettings((s) => void (s.sendResolved = Boolean(v.settings.sendResolved)));
     if (id === "chat") return editSettings((s) => void (s.chat = v.settings.chat));
     if (id === "privateSecrets") return editSettings((s) => void (s.privateSecrets = Boolean(v.settings.privateSecrets)));
     if (id === "secretsInChat") return editSettings((s) => void (s.secretsInChat = Boolean(v.settings.secretsInChat)));
@@ -886,6 +895,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     }
     if (id === "repeatHours") return editSettings((s) => void (s.repeatHours = DEFAULT_REPEAT_HOURS));
     if (id === "maxPerHour") return editSettings((s) => void (s.maxPerHour = DEFAULT_MAX_PER_HOUR));
+    if (id === "sendResolved") return editSettings((s) => void (s.sendResolved = resolvedHelmSet()));
     if (!canManageBot()) return;
     if (id === "chat") return editSettings((s) => void (s.chat = true));
     if (id === "privateSecrets") return editSettings((s) => void (s.privateSecrets = false));
@@ -929,6 +939,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     tgChats,
     err,
     enabledHelmSet,
+    resolvedHelmSet,
     setDraftEnabled,
     channels,
     savedChannels,
@@ -995,6 +1006,7 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     ruleDirty,
     repeatDirty,
     maxDirty,
+    resolvedDirty,
     chatDirty,
     privateSecretsDirty,
     secretsInChatDirty,

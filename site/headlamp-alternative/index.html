@@ -65,7 +65,7 @@
       "name": "Does k9w support OIDC like Headlamp?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Not yet. As of v0.17.0, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit."
+        "text": "Not yet. As of v0.18.0, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit."
       }
     },
     {
@@ -236,12 +236,12 @@
       <h2>Side-by-side comparison</h2>
       <p>Both projects are Apache-2.0 and respect Kubernetes RBAC. The trade-off is Headlamp's plugin ecosystem and OIDC vs k9w's terminal-speed workflow and opinionated security defaults.</p>
     </div>
-    <div class="table-scroll">
+    <div class="table-scroll cmp-wrap">
       <table class="cmp-cols">
         <thead>
           <tr>
             <th scope="col">Dimension</th>
-            <th scope="col" class="col-hl">k9w</th>
+            <th scope="col" class="col-hl"><span class="cmp-us"><svg width="20" height="20" aria-hidden="true"><use href="#logo"/></svg>k9w</span></th>
             <th scope="col">Headlamp</th>
           </tr>
         </thead>
@@ -268,28 +268,28 @@
           </tr>
           <tr>
             <th scope="row">Helm releases</th>
-            <td class="col-hl">Built-in (<code>:helm</code> history, manifests, values, rollback, uninstall)</td>
-            <td>Available via Headlamp plugin / desktop mode</td>
+            <td class="col-hl yes">Built-in (<code>:helm</code> history, manifests, values, rollback, uninstall)</td>
+            <td class="part">Available via Headlamp plugin / desktop mode</td>
           </tr>
           <tr>
             <th scope="row">Workload XRay &amp; bulk ops</th>
-            <td class="col-hl">Built-in XRay tree + multi-row delete, scale, and restart</td>
-            <td>Resource Map view; bulk actions vary by view</td>
+            <td class="col-hl yes">Built-in XRay tree + multi-row delete, scale, and restart</td>
+            <td class="part">Resource Map view; bulk actions vary by view</td>
           </tr>
           <tr>
             <th scope="row">AI assistant</th>
             <td class="col-hl">Optional read-only assistant with user-confirmed YAML proposals (BYO provider)</td>
-            <td>Optional AI Assistant plugin</td>
+            <td class="part">Optional AI Assistant plugin</td>
           </tr>
           <tr>
             <th scope="row">Plugins &amp; ecosystem</th>
-            <td>No plugin system yet (dynamic CRD rendering built in)</td>
+            <td class="col-hl no">No plugin system yet (dynamic CRD rendering built in)</td>
             <td>Mature plugin architecture (Flux, Karpenter, Prometheus, etc.)</td>
           </tr>
           <tr>
             <th scope="row">Project maturity</th>
-            <td>Early development (0.4.x)</td>
-            <td>CNCF SIG UI project, widely deployed</td>
+            <td class="col-hl">Early development</td>
+            <td>Kubernetes SIG UI project, widely deployed</td>
           </tr>
           <tr>
             <th scope="row">License</th>
@@ -323,7 +323,7 @@
         </ul>
       </div>
     </div>
-    <p class="note">Transparency note: k9w (0.17.0) is in early development, does not yet support OIDC, and has not had an independent security review or penetration test. Read <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
+    <p class="note">Transparency note: k9w (0.18.0) is in early development, does not yet support OIDC, and has not had an independent security review or penetration test. Read <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
 </section>
 
 <section class="block line">
@@ -348,7 +348,7 @@ make build
   <div class="wrap narrow">
     <h2 class="center">Questions about k9w vs Headlamp</h2>
     <details><summary>What is the biggest practical difference between k9w and Headlamp?</summary><p>Interaction model and extensibility. Headlamp is a mouse-first, extensible CNCF Kubernetes UI with OIDC and a plugin ecosystem (for Flux, Karpenter, Helm, Prometheus, and more). k9w is a keyboard-first web UI modeled on k9s, shipping cluster overview, Helm releases, XRay, bulk actions, and read-only-by-default 2FA security in one small binary without plugins.</p></details>
-    <details><summary>Does k9w support OIDC like Headlamp?</summary><p>Not yet. As of v0.17.0, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit.</p></details>
+    <details><summary>Does k9w support OIDC like Headlamp?</summary><p>Not yet. As of v0.18.0, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit.</p></details>
     <details><summary>Can k9w be used with a mouse if some teammates do not know k9s?</summary><p>Yes. Although k9w is designed around keyboard navigation, every toolbar button, key hint, column header, and overview card is clickable, and <code>:guide</code> provides an in-app manual.</p></details>
   </div>
 </section>

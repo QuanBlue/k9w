@@ -819,7 +819,8 @@ body.splitting .admin-main {
     min-width: 300px;
   }
 }
-.diag-compact {
+.diag-compact,
+.mark-compact {
   display: none;
 }
 @media (max-width: 1000px) {
@@ -5177,43 +5178,12 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   font: inherit;
 }
 
-/* A phone: the key hints and charts have no room. The logo takes a row on top, the session
-   countdown and logout one under the info block, and the bottom buttons one that scrolls sideways. */
+/* A phone: the key hints and charts have no room, and the bottom buttons take a row that scrolls
+   sideways. */
 @media (max-width: 700px) {
-  .header {
-    flex-wrap: wrap;
-    gap: 2px 2ch;
-    height: auto;
-  }
   .header > .menu,
   .header > .pulse-col {
     display: none;
-  }
-  /* The column is dissolved: the logo goes on top (right), the countdown and logout under MEM. */
-  .header > .logo-col {
-    display: contents;
-  }
-  .logo-col > .logo,
-  .logo-col:has(> .logo-alerts) > .logo {
-    display: grid;
-    justify-content: end;
-    order: -1;
-    flex: 1 1 100%;
-    font-size: clamp(8px, 2.6vw, 12px);
-    line-height: 1.15;
-  }
-  .logo-col > .logo-alerts {
-    order: -1;
-    flex: 1 1 100%;
-  }
-  /* The diagnostic line comes last, so the session line stays right under MEM. */
-  .logo-col > .diag-compact {
-    order: 2;
-  }
-  .logo-col > .sess-row {
-    order: 1;
-    flex: 1 1 100%;
-    justify-content: flex-start;
   }
   /* No room for equal sides: the export button sits in the row with the toggles. */
   .log-indicator {
@@ -5247,12 +5217,54 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   }
 }
 
-/* A wide phone has room for both: the logo level with the info block, at its right. Long values
-   are cut rather than pushing the logo off that line. */
-@media (min-width: 500px) and (max-width: 700px) {
+/* On every phone the logo stays level with the info block, at its right, and shrinks with the
+   screen (about a third of the width) instead of dropping to its own row. Long values are cut
+   rather than pushing the logo off that line. The cluster's mark, the time the session has left
+   and logout sit under the logo, beside the info block; an alert goes above. The diagnostic line is
+   left out: the logo's colour and the overview already tell. */
+@media (max-width: 700px) {
+  .header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto 1fr;
+    gap: 0 1ch;
+    height: auto;
+  }
+  .header > .logo-col {
+    display: contents;
+  }
+  .logo-col > .logo-alerts {
+    grid-area: 1 / 1 / auto / -1;
+  }
+  .logo-col > .diag-compact {
+    display: none;
+  }
+  .mark-wide {
+    display: none;
+  }
+  .logo-col > .mark-compact {
+    grid-area: 3 / 2;
+    display: block;
+    justify-self: end;
+    margin-top: 5px;
+    line-height: calc(var(--row-h) - 2px);
+  }
+  .logo-col > .sess-row {
+    grid-area: 4 / 2;
+    align-self: start;
+    justify-self: end;
+    margin-top: 5px;
+  }
+  /* Only the time shows; a screen reader still gets the words. */
+  .sess-end > .sess-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
   .header > .info {
-    order: -1;
-    flex: 1 1 0;
+    grid-area: 2 / 1 / span 3 / auto;
     min-width: 0;
     grid-template-columns: max-content minmax(0, 1fr);
   }
@@ -5260,12 +5272,34 @@ input[type="checkbox"]:not(.k-check-in):disabled {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* The cluster name gives way, never the switch button beside it; the meters fit the column. */
+  .header > .info dd:has(> .hdr-switch) {
+    display: flex;
+    align-items: center;
+  }
+  .header > .info dd:has(> .hdr-switch) > * {
+    flex: none;
+  }
+  .header > .info dd:has(> .hdr-switch) > .hdr-cluster {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .header > .info .meter {
+    width: min(22ch, 100%);
+  }
   .logo-col > .logo,
   .logo-col:has(> .logo-alerts) > .logo {
-    order: 0;
-    flex: none;
-    align-self: flex-start;
-    margin-left: auto;
+    grid-area: 2 / 2;
+    justify-self: end;
+    font-size: clamp(6px, 2vw, 12px);
+    line-height: 1.15;
+  }
+}
+@media (min-width: 500px) and (max-width: 700px) {
+  .logo-col > .logo,
+  .logo-col:has(> .logo-alerts) > .logo {
     font-size: clamp(11px, 2.3vw, 12px);
   }
 }
@@ -5753,7 +5787,8 @@ mark.fh {
   position: relative;
 }
 /* A still picture of the screen being replaced, over the new view until its data arrives. After a
-   moment it dims a little, so the wait reads as a wait. */
+   moment its content dims a little, so the wait reads as a wait; the backdrop stays opaque, or the
+   title and skeleton of the new view would show through the old rows. */
 .view-retained {
   position: absolute;
   inset: 0;
@@ -5764,11 +5799,11 @@ mark.fh {
   background: var(--bg);
   pointer-events: none;
   user-select: none;
-  animation: view-dim 0.2s ease 0.3s forwards;
 }
 .view-retained > * {
   flex: 1;
   min-height: 0;
+  animation: view-dim 0.2s ease 0.3s forwards;
 }
 @keyframes view-dim {
   to {
@@ -5980,7 +6015,7 @@ mark.fh {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .view-retained {
+  .view-retained > * {
     animation: none;
     opacity: 0.6;
   }

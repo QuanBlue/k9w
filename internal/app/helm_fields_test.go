@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func TestHelmSetFieldsRefusedInConsole(t *testing.T) {
 	e := newClusterEnvWithDeps(t, "", nil,
 		"--feature-exec=true", "--feature-debug=true",
 		`--debug-clusters={"default":{"enabled":true}}`,
-		"--rightsizing", "--alerts", "--alerts-telegram-poll-timeout=1s",
+		"--rightsizing", "--alerts", "--alerts-send-resolved", "--alerts-telegram-poll-timeout=1s",
 		"--metrics-config="+mPath)
 	c := adminClient(t, e)
 
@@ -52,6 +53,14 @@ func TestHelmSetFieldsRefusedInConsole(t *testing.T) {
 	expect(t, c.do(http.MethodPut, "/api/admin/clusters/default/alerts/enabled", `{"enabled":false}`), http.StatusConflict, "helm_managed")
 	if r := c.do(http.MethodPut, "/api/admin/clusters/default/alerts/enabled", `{"enabled":true}`); r.status != http.StatusOK {
 		t.Fatalf("PUT alerts unchanged = %d %s", r.status, r.body)
+	}
+	const settings = "/api/admin/clusters/default/alerts/settings"
+	expect(t, c.do(http.MethodPut, settings, `{"sendResolved":false}`), http.StatusConflict, "helm_managed")
+	if r := c.do(http.MethodPut, settings, `{"sendResolved":true,"repeatHours":6}`); r.status != http.StatusOK || !strings.Contains(string(r.body), `"sendResolved":true`) {
+		t.Fatalf("PUT resolved messages unchanged = %d %s", r.status, r.body)
+	}
+	if r := c.do(http.MethodGet, "/api/admin/clusters/default/alerts", ""); !strings.Contains(string(r.body), `"deploymentSendResolved":true`) {
+		t.Fatalf("GET alerts = %d %s", r.status, r.body)
 	}
 
 	// Metrics source from metrics.clusters.default: every connection field is Helm's.

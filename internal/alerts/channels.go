@@ -138,6 +138,9 @@ type ChannelView struct {
 	// the deployment sets it.
 	Receive       *bool  `json:"receive,omitempty"`
 	ReceiveSource string `json:"receiveSource,omitempty"`
+	// SendResolved is set when the deployment decides the resolved messages of
+	// this channel; it wins over the cluster's sendResolved setting.
+	SendResolved *bool `json:"sendResolved,omitempty"`
 	// MigratedTo is the new chat ID of a group whose chat ID comes from Helm
 	// (linkSource "file") after Telegram moved it to a supergroup: k9w still
 	// sends to the old ID until Helm is updated.
@@ -194,6 +197,8 @@ type resolvedChannel struct {
 	fileManagedMM  bool
 	initialized    bool
 	shadowedFields []string
+	// sendResolved is the deployment's choice for this channel, or nil.
+	sendResolved *bool
 }
 
 func isEmptyPrimaryTGStub(c ChannelRecord) bool {
@@ -493,7 +498,7 @@ func (s *Service) loadChannelRecords(data map[string][]byte, cluster string) ([]
 }
 
 func (s *Service) resolveChannel(data map[string][]byte, cluster string, rec ChannelRecord) resolvedChannel {
-	out := resolvedChannel{rec: rec}
+	out := resolvedChannel{rec: rec, sendResolved: s.channelFileSendResolved(cluster, rec.ID, rec.Type)}
 	switch rec.Type {
 	case ChannelTelegram:
 		isPrimary := rec.ID == ChannelTelegram
@@ -842,6 +847,7 @@ func (s *Service) channelViewFromResolved(data map[string][]byte, cluster string
 		Enabled:        ch.rec.Enabled,
 		Storable:       ch.storable,
 		ShadowedFields: slices.Clone(ch.shadowedFields),
+		SendResolved:   ch.sendResolved,
 	}
 	switch ch.rec.Type {
 	case ChannelTelegram:

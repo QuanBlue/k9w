@@ -151,6 +151,10 @@ type Options struct {
 	// alerts.enabled); the console switch overrides it once set. Remote
 	// clusters default to off.
 	Enabled bool
+	// SendResolved turns the resolved messages on for every cluster
+	// (--alerts-send-resolved, alerts.sendResolved); off, each cluster's
+	// Settings.SendResolved decides.
+	SendResolved bool
 	// TokenFile holds the bot token of the deployment for the primary cluster
 	// ("default"). Read again by every reconcile/poll, so a rotated Secret is
 	// picked up. When set, it wins over TokensDir and the primary cluster's
@@ -1154,6 +1158,9 @@ type View struct {
 	Enabled           bool   `json:"enabled"`
 	EnabledSource     string `json:"enabledSource"`
 	DeploymentEnabled bool   `json:"deploymentEnabled"`
+	// DeploymentSendResolved says the deployment turns the resolved messages
+	// on, so the console does not switch them off.
+	DeploymentSendResolved bool `json:"deploymentSendResolved,omitempty"`
 	// HelmWarning is set by the HTTP API when alerts are enabled in the console
 	// on the primary cluster while Helm has alerts.enabled=false without primary
 	// deployment alert configuration (so RBAC/NetworkPolicy may be missing).
@@ -1202,6 +1209,7 @@ func (s *Service) settingsFromData(data map[string][]byte, cluster string) (Sett
 	} else {
 		st = st.normalise()
 	}
+	st.SendResolved = st.SendResolved || s.o.SendResolved
 	if st.Delivery == "" && !s.channelsInitialized(data, cluster) {
 		st.Delivery = s.defaultDeliveryFromData(cluster)
 	}
@@ -1304,6 +1312,7 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	v.Status = rt.Status
 	q, metricsErr := s.forecastMetrics(info.ID)
 	v.ForecastMetricsConfigured = q != nil || metricsErr != nil
+	v.DeploymentSendResolved = s.o.SendResolved
 	if q == nil {
 		if v.Status.RuleErrors == nil {
 			v.Status.RuleErrors = make(map[string]string)
@@ -1510,6 +1519,19 @@ func (s *Service) List(ctx context.Context, list []ClusterInfo) ([]Summary, erro
 	return out, nil
 }
 
+// keepResolved keeps the stored choice of resolved messages while the
+// deployment turns them on, so saving other settings does not freeze its value.
+func (s *Service) keepResolved(next, stored Settings) Settings {
+	if s.o.SendResolved {
+		next.SendResolved = stored.SendResolved
+	}
+	return next
+}
+
+// DeploymentSendsResolved reports whether the deployment turns the resolved
+// messages on for every cluster.
+func (s *Service) DeploymentSendsResolved() bool { return s.o.SendResolved }
+
 // PutSettings validates and stores cluster's settings (including an explicit
 // Delivery value; empty Delivery resets to automatic / deployment default).
 func (s *Service) PutSettings(ctx context.Context, cluster string, in Settings) (Settings, error) {
@@ -1522,7 +1544,7 @@ func (s *Service) PutSettings(ctx context.Context, cluster string, in Settings) 
 		return in, err
 	}
 	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySettings), func(st *Settings) error {
-		*st = in.forStorage()
+		*st = s.keepResolved(in.forStorage(), *st)
 		return nil
 	})
 	if err != nil {
@@ -1547,7 +1569,7 @@ func (s *Service) PutSettingsKeepDelivery(ctx context.Context, cluster string, i
 		return in, err
 	}
 	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySettings), func(st *Settings) error {
-		toSave := in.forStorage()
+		toSave := s.keepResolved(in.forStorage(), *st)
 		toSave.Delivery = st.Delivery
 		*st = toSave
 		return nil

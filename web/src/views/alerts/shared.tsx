@@ -21,6 +21,7 @@ export type RowId =
   | `rule:${Kind}`
   | "repeatHours"
   | "maxPerHour"
+  | "sendResolved"
   | "chat"
   | "privateSecrets"
   | "secretsInChat"
@@ -34,6 +35,7 @@ export const ROWS: readonly RowId[] = [
   ...KINDS.map((k): RowId => `rule:${k}`),
   "repeatHours",
   "maxPerHour",
+  "sendResolved",
   "chat",
   "privateSecrets",
   "secretsInChat",
@@ -52,6 +54,7 @@ export function visibleRows(enabled: boolean, channelKeys: readonly string[] = [
     ...kindsForCluster(primary).map((k): RowId => `rule:${k}`),
     "repeatHours",
     "maxPerHour",
+    "sendResolved",
     "chat",
     "privateSecrets",
     "secretsInChat",

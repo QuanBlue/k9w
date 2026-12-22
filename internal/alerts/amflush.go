@@ -63,6 +63,8 @@ type flushState struct {
 	flushed map[string]bool
 	hooks   []hookJob
 	hist    []am.Record
+	// quiet: a resolution was recorded for a target that gets no message of it.
+	quiet bool
 }
 
 // targetsFor are the chat targets of receiver: every target with the
@@ -296,7 +298,17 @@ func (s *Service) plan(ctx context.Context, cluster string, rt *runtime, st Sett
 				switch {
 				case a.ResolvedAt(now):
 					// A resolution goes only to who got the alert.
-					if !t.Resolved && !t.Sent.IsZero() {
+					switch {
+					case t.Resolved || t.Sent.IsZero():
+					case tgt.noResolved:
+						// Recorded as told without a message, so the alert ends
+						// here as it does for a target that was told.
+						t.Resolved = true
+						if err := fs.log.Set(g.Key, am.Receiver(rcv, tgt.id), a.Fingerprint(), t, now); err != nil {
+							s.log.Warn("alerts: cannot record a resolution", "cluster", cluster, "err", err)
+						}
+						fs.quiet = true
+					default:
 						add(g, order, name, "resolved", k, tgt.id)
 					}
 				case t.Sent.IsZero():
@@ -668,7 +680,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 	var due []message
 	rk := clusterKey(cluster, keyRuntime)
 	err = mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
-		due, fs.hooks, fs.hist = nil, nil, nil
+		due, fs.hooks, fs.hist, fs.quiet = nil, nil, nil, false
 		changed := s.takeInbox(rt, st, fs.mutes)
 		if !hasTargets {
 			if !changed {
@@ -685,9 +697,10 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, fallba
 			}
 		}
 		all := s.plan(ctx, cluster, rt, st, fs, ext)
-		// A webhook with send_resolved off has no resolution job to retire
-		// its alert. Drop it once no other destination needs a resolution.
-		if hooks {
+		// A webhook with send_resolved off, or a chat target that gets no
+		// resolved messages, has no job to retire its alert. Drop it once no
+		// other destination needs a resolution.
+		if hooks || fs.quiet {
 			for k, p := range fs.alerts {
 				if p.o != nil && p.o.Resolved && fs.doneEverywhere(p, true) {
 					delete(rt.Open, k)

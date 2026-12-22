@@ -388,6 +388,29 @@ export function ChannelsSection(props: { store: AlertsPanelStore; only?: string;
                           stateDisplay={st()}
                         />
                       </Show>
+
+                      {/* Only when the deployment decides it for this channel; else Limits has the cluster's switch. */}
+                      <Show when={saved()?.sendResolved !== undefined}>
+                        <div class="al-ch-row" data-row="sendResolved">
+                          <div class="al-ch-meta">
+                            <div class="set-head">
+                              <span class="set-key">Resolved messages</span>
+                              <SourceBadge
+                                state="locked"
+                                inCluster={inCluster()}
+                                localKind="file"
+                                helmKey={`alerts.${curCh().type === "mattermost" ? "mattermostCompatible" : "telegram"}.clusters.${clusterId()}.sendResolved`}
+                              />
+                            </div>
+                            <div class="set-sub">
+                              <span class="set-meta">wins over Resolved messages in Limits for this channel</span>
+                            </div>
+                          </div>
+                          <div class="al-ch-ctrl">
+                            <span class="set-meta">{saved()!.sendResolved ? "on" : "off"}</span>
+                          </div>
+                        </div>
+                      </Show>
                     </div>
                   </div>
                 )}

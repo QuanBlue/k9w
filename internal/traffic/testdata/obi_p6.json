@@ -1,0 +1,135 @@
+{
+  "description": "P6 fixture: OBI 1.0.1 obi_network_flow_bytes_total (two nodes, Service double-count, response swap, unknown direction)",
+  "network_flow_bytes_total": [
+    {
+      "labels": {
+        "direction": "request",
+        "instance": "10.0.0.1:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "report",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "api",
+        "k8s_dst_owner_type": "Deployment"
+      },
+      "value": 1000.0
+    },
+    {
+      "labels": {
+        "direction": "request",
+        "instance": "10.0.0.2:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "report",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "api",
+        "k8s_dst_owner_type": "Deployment"
+      },
+      "value": 1200.0
+    },
+    {
+      "labels": {
+        "direction": "response",
+        "instance": "10.0.0.1:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "api",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "report",
+        "k8s_dst_owner_type": "Deployment"
+      },
+      "value": 4500.0
+    },
+    {
+      "labels": {
+        "direction": "response",
+        "instance": "10.0.0.2:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "api",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "report",
+        "k8s_dst_owner_type": "Deployment"
+      },
+      "value": 4800.0
+    },
+    {
+      "labels": {
+        "direction": "request",
+        "instance": "10.0.0.1:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "report",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "api",
+        "k8s_dst_owner_type": "Service"
+      },
+      "value": 1200.0
+    },
+    {
+      "labels": {
+        "direction": "response",
+        "instance": "10.0.0.1:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "api",
+        "k8s_src_owner_type": "Service",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "report",
+        "k8s_dst_owner_type": "Deployment"
+      },
+      "value": 4800.0
+    },
+    {
+      "labels": {
+        "direction": "request",
+        "instance": "10.0.0.1:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "web",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "checkout",
+        "k8s_dst_owner_type": "Deployment"
+      },
+      "value": 9999.0
+    },
+    {
+      "labels": {
+        "direction": "unknown",
+        "instance": "10.0.0.1:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "api",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "cache",
+        "k8s_dst_owner_type": "StatefulSet"
+      },
+      "value": 300.0
+    },
+    {
+      "labels": {
+        "direction": "unknown",
+        "instance": "10.0.0.2:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "api",
+        "k8s_src_owner_type": "Deployment",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "cache",
+        "k8s_dst_owner_type": "StatefulSet"
+      },
+      "value": 350.0
+    },
+    {
+      "labels": {
+        "direction": "unknown",
+        "instance": "10.0.0.1:9400",
+        "k8s_src_namespace": "shop",
+        "k8s_src_owner_name": "cache",
+        "k8s_src_owner_type": "StatefulSet",
+        "k8s_dst_namespace": "shop",
+        "k8s_dst_owner_name": "api",
+        "k8s_dst_owner_type": "Deployment"
+      },
+      "value": 700.0
+    }
+  ]
+}

@@ -474,6 +474,14 @@ spec:
               value: {{ $rs.sampleInterval | default "1m" | quote }}
             - name: K9W_RIGHTSIZING_RETENTION_DAYS
               value: {{ $rs.retentionDays | default 30 | quote }}
+            {{- $tm := .Values.trafficMap | default dict }}
+            # Traffic map (`trafficMap` in values.yaml).
+            - name: K9W_TRAFFIC_MAP
+              value: {{ eq (toString $tm.enabled) "true" | quote }}
+            {{- if and $tm.source (ne (toString $tm.source) "auto") }}
+            - name: K9W_TRAFFIC_MAP_SOURCE
+              value: {{ $tm.source | quote }}
+            {{- end }}
             {{- if $metricsFile }}
             - name: K9W_METRICS_CONFIG
               value: /etc/k9w/metrics/config.yaml

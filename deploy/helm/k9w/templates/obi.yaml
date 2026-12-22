@@ -1,0 +1,137 @@
+{{- $obi := (.Values.trafficMap | default dict).obi | default dict }}
+{{- if $obi.enabled }}
+{{- $name := printf "%s-obi" (include "k9w.fullname" . | trunc 59 | trimSuffix "-") -}}
+{{- $cluster := include "k9w.clusterName" . -}}
+{{- $img := $obi.image -}}
+# OpenTelemetry eBPF Instrumentation (OBI) in network mode: one pod per node that counts
+# the bytes between workloads and serves them to Prometheus. It reads no payload into the
+# metrics, changes no application and sends nothing anywhere. It is not privileged: BPF
+# loads the socket filter, NET_RAW attaches it. The host network is needed to see the
+# traffic of every pod of the node. OBI warns that PERFMON is missing; network mode works
+# without it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.obiLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Turns addresses into workload names. Read-only, no Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-obi
+  labels:
+    {{- include "k9w.obiLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $cluster }}-obi
+  labels:
+    {{- include "k9w.obiLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-obi
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.obiLabels" . | nindent 4 }}
+data:
+  config.yml: |
+    {{- include "k9w.obiConfig" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.obiLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "k9w.obiSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "k9w.obiLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "k9w.obiConfig" . | sha256sum }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $obi.port | quote }}
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $obi.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $obi.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: obi
+          {{- if $img.digest }}
+          image: {{ printf "%s@%s" $img.repository $img.digest }}
+          {{- else }}
+          image: {{ printf "%s:%s" $img.repository $img.tag }}
+          {{- end }}
+          imagePullPolicy: {{ $img.pullPolicy }}
+          env:
+            - name: OTEL_EBPF_CONFIG_PATH
+              value: /etc/obi/config.yml
+          ports:
+            - name: metrics
+              containerPort: {{ $obi.port }}
+              hostPort: {{ $obi.port }}
+          securityContext:
+            runAsUser: 0
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [BPF, NET_RAW]
+          {{- with $obi.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/obi
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+{{- end }}

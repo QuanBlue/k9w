@@ -45,6 +45,11 @@ type Features struct {
 	// off by default; this is the default of the switch in Admin > Clusters, which
 	// overrides it at runtime (--rightsizing, rightsizing.enabled).
 	RightSizing bool `json:"rightsizing"`
+	// TrafficMap is the service-to-service traffic map (:traffic / :tm). Off by
+	// default; this is the default of the per-cluster switch in Admin > Clusters,
+	// which overrides it at runtime (--traffic-map, trafficMap.enabled). Reading
+	// needs no write permission, so read-only mode does not turn it off.
+	TrafficMap bool `json:"trafficmap"`
 	// Debug is the master switch for debug containers (--feature-debug):
 	// ephemeral, copy pod, and node (with --debug-node-enabled). Also needs Exec.
 	// Serialized in /api/me via the structured debug object.
@@ -214,6 +219,8 @@ type Config struct {
 	VolumeStats VolumeStats
 	// RightSizing is the sampling of the right-sizing view.
 	RightSizing RightSizing
+	// TrafficMap configures the traffic map metrics source.
+	TrafficMap TrafficMap
 	// Debug configures debug containers (ephemeral, copy pod, node).
 	Debug Debug
 
@@ -440,6 +447,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	tm, err := trafficMapFlags(fs, getenv, &f.TrafficMap)
+	if err != nil {
+		return nil, err
+	}
 	dbg, dbgImagesRaw, dbgClustersRaw, err := debugFlags(fs, getenv, &f.Debug)
 	if err != nil {
 		return nil, err
@@ -622,6 +633,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		HistoryMaxVersions:    historyVersions,
 		VolumeStats:           *vs,
 		RightSizing:           *rs,
+		TrafficMap:            *tm,
 		Debug:                 *dbg,
 		Alerts:                *al,
 		AlertsListen:          *alertsListen,
@@ -885,6 +897,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.RightSizing.validate(c.Features.RightSizing); err != nil {
+		return err
+	}
+	if err := c.TrafficMap.validate(); err != nil {
 		return err
 	}
 	if err := c.Debug.validate(); err != nil {

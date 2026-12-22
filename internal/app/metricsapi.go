@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
@@ -18,6 +19,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/metricsrc"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -25,6 +27,19 @@ import (
 
 // maxMetricsBody bounds a source request: a CA bundle with headroom.
 const maxMetricsBody = 128 << 10
+
+// trafficDetectTimeout bounds how long GET /api/admin/clusters/{id}/traffic
+// waits when probing the cluster's metrics source for traffic map series.
+var trafficDetectTimeout = 5 * time.Second
+
+// TrafficDetection is the result of probing a cluster's metrics source for
+// traffic map series and Kubernetes workload labels.
+type TrafficDetection struct {
+	OTel   bool   `json:"otel"`
+	OBI    bool   `json:"obi"`
+	Labels bool   `json:"labels"`
+	Error  string `json:"error,omitempty"`
+}
 
 // metricsAPI serves /api/admin/clusters/{id}/metrics and
 // /api/admin/rightsizing/settings.
@@ -38,11 +53,26 @@ type metricsAPI struct {
 	// limit bounds how often one admin makes k9w connect to a metrics server
 	// (test, save): netLimitPerMinute a minute. Nil: no limit.
 	limit *netLimiter
+	// detectLimit bounds traffic map detection probes separately from limit so
+	// opening ClusterEditModal does not starve metrics source tests. Nil falls
+	// back to limit.
+	detectLimit *netLimiter
 	// deployOn is the deployment's default of the right-sizing switch.
-	deployOn  bool
-	inCluster bool
-	ai        *ai.Service
-	aiOn      func() bool
+	deployOn bool
+	// deployTrafficOn is the deployment's default of the traffic map switch.
+	deployTrafficOn bool
+	// deployTrafficSource is the deployment's default traffic map source
+	// ("auto", "otel", or "obi").
+	deployTrafficSource string
+	// deployTrafficSourceSet reports whether the deployment explicitly set
+	// trafficMap.source / --traffic-map-source (locks source in the console).
+	deployTrafficSourceSet bool
+	// detectTraffic probes the cluster's metrics source for traffic map series.
+	// Nil until wired to internal/traffic.Detect at merge.
+	detectTraffic func(ctx context.Context, cluster string) (*TrafficDetection, error)
+	inCluster     bool
+	ai            *ai.Service
+	aiOn          func() bool
 	// pull is the alerts pull whose status is shown; nil: none.
 	pull *ampull.Puller
 }
@@ -62,6 +92,8 @@ func (m *metricsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/rightsizing/enabled", m.svc.AdminOnlyBody(maxMetricsBody, m.putEnabled))
 	adm.Handle("GET /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnly(false, m.getClusterRightSizing))
 	adm.Handle("PUT /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterRightSizing))
+	adm.Handle("GET /api/admin/clusters/{id}/traffic", m.svc.AdminOnly(false, m.getClusterTraffic))
+	adm.Handle("PUT /api/admin/clusters/{id}/traffic", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterTraffic))
 	adm.Handle("GET /api/admin/clusters/{id}/alerts/pull", m.svc.Scoped(false, m.getAlertsPull))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/pull", m.svc.AdminOnlyBody(maxMetricsBody, m.putAlertsPull))
 	adm.Handle("GET /api/admin/clusters/{id}/ai", m.svc.AdminOnly(false, m.getClusterAI))
@@ -473,6 +505,201 @@ func (m *metricsAPI) putClusterRightSizing(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return m.fail(err)
 	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func trafficSourceHelmSet(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	if cfg.TrafficMap.Source != "" && cfg.TrafficMap.Source != config.DefaultTrafficMapSource {
+		return true
+	}
+	src := cfg.Sources["traffic-map-source"]
+	return src == "flag" || src == "env"
+}
+
+type clusterTrafficView struct {
+	Cluster           string            `json:"cluster"`
+	Enabled           bool              `json:"enabled"`
+	EnabledSource     string            `json:"enabledSource"`
+	DeploymentEnabled bool              `json:"deploymentEnabled"`
+	Writable          bool              `json:"writable"`
+	Source            string            `json:"source"`
+	SourceSource      string            `json:"sourceSource"`
+	DeploymentSource  string            `json:"deploymentSource"`
+	HelmSource        bool              `json:"helmSource"`
+	Detected          *TrafficDetection `json:"detected,omitempty"`
+}
+
+func (m *metricsAPI) deployTrafficSourceOrDefault() string {
+	if config.ValidTrafficMapSource(m.deployTrafficSource) {
+		return m.deployTrafficSource
+	}
+	return config.DefaultTrafficMapSource
+}
+
+func (m *metricsAPI) allowDetect(sess auth.Session) bool {
+	lim := m.detectLimit
+	if lim == nil {
+		lim = m.limit
+	}
+	if lim == nil {
+		return true
+	}
+	_, ok := lim.allow(sess.Username, m.now())
+	return ok
+}
+
+// sanitizeTrafficDetectError maps probe errors to fixed safe messages so a
+// source URL, host, IP, header or secret can never leak into the API response.
+func sanitizeTrafficDetectError(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "metrics source timed out"
+	case errors.Is(err, context.Canceled):
+		return "detection cancelled"
+	case errors.Is(err, metricsrc.ErrNoSource):
+		return "no metrics source configured"
+	default:
+		return "metrics source could not be reached"
+	}
+}
+
+func sanitizeTrafficDetection(det *TrafficDetection, err error) *TrafficDetection {
+	if err != nil {
+		out := TrafficDetection{Error: sanitizeTrafficDetectError(err)}
+		if det != nil {
+			out.OTel, out.OBI, out.Labels = det.OTel, det.OBI, det.Labels
+		}
+		return &out
+	}
+	if det == nil {
+		return nil
+	}
+	out := *det
+	if out.Error != "" {
+		low := strings.ToLower(out.Error)
+		if len(out.Error) > 120 ||
+			strings.ContainsAny(out.Error, "\r\n@") ||
+			strings.Contains(low, "://") ||
+			strings.Contains(low, "bearer") ||
+			strings.Contains(low, "basic") ||
+			strings.Contains(low, "authorization") ||
+			strings.Contains(low, "secret") ||
+			strings.Contains(low, "token") ||
+			strings.Contains(low, "password") {
+			out.Error = "metrics source could not be reached"
+		}
+	}
+	return &out
+}
+
+func (m *metricsAPI) clusterTrafficView(ctx context.Context, cluster string, sess *auth.Session, probe bool) (clusterTrafficView, error) {
+	deploySrc := m.deployTrafficSourceOrDefault()
+	enabled, enabledSource := m.deployTrafficOn, "deployment"
+	source, sourceSource := deploySrc, "deployment"
+	rec, err := m.src.ClusterTrafficMapWithError(ctx, cluster)
+	if err != nil && !errors.Is(err, metricsrc.ErrCorrupt) {
+		return clusterTrafficView{}, err
+	}
+	if rec.Enabled != nil {
+		enabled, enabledSource = *rec.Enabled, "web"
+	}
+	if rec.Source != "" && config.ValidTrafficMapSource(rec.Source) {
+		source, sourceSource = rec.Source, "web"
+	}
+	v := clusterTrafficView{
+		Cluster:           cluster,
+		Enabled:           enabled,
+		EnabledSource:     enabledSource,
+		DeploymentEnabled: m.deployTrafficOn,
+		Writable:          m.src.Writable(),
+		Source:            source,
+		SourceSource:      sourceSource,
+		DeploymentSource:  deploySrc,
+		HelmSource:        m.deployTrafficSourceSet,
+	}
+	if probe && m.detectTraffic != nil {
+		if sess != nil && !m.allowDetect(*sess) {
+			v.Detected = &TrafficDetection{Error: "too many detection attempts; try again shortly"}
+		} else {
+			dctx, cancel := context.WithTimeout(ctx, trafficDetectTimeout)
+			det, derr := m.detectTraffic(dctx, cluster)
+			cancel()
+			if derr != nil && m.log != nil {
+				m.log.Warn("traffic map detection failed", "cluster", cluster, "reason", sanitizeTrafficDetectError(derr))
+			}
+			v.Detected = sanitizeTrafficDetection(det, derr)
+		}
+	}
+	return v, nil
+}
+
+func (m *metricsAPI) getClusterTraffic(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		return err
+	}
+	v, err := m.clusterTrafficView(r.Context(), id, &sess, true)
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (m *metricsAPI) putClusterTraffic(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Enabled *bool   `json:"enabled"`
+		Source  *string `json:"source"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		return err
+	}
+	if in.Enabled == nil && in.Source == nil {
+		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled or source is required"}
+	}
+	if in.Source != nil {
+		clean := strings.TrimSpace(*in.Source)
+		if !config.ValidTrafficMapSource(clean) {
+			return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "source: must be auto, otel, or obi"}
+		}
+		in.Source = &clean
+	}
+	cur, err := m.clusterTrafficView(r.Context(), id, nil, false)
+	if err != nil {
+		return m.fail(err)
+	}
+	if in.Enabled != nil && m.deployTrafficOn && !*in.Enabled && cur.Enabled {
+		e := helmManagedFieldErr("Traffic map", "trafficMap.enabled", "the --traffic-map flag", m.inCluster)
+		m.record(r, sess, audit.TrafficMapSwitch, "clusters", auditName(id), e, "")
+		return e
+	}
+	deploySrc := m.deployTrafficSourceOrDefault()
+	if in.Source != nil && m.deployTrafficSourceSet && *in.Source != deploySrc && *in.Source != cur.Source {
+		e := helmManagedFieldErr("Traffic map source", "trafficMap.source", "the --traffic-map-source flag", m.inCluster)
+		m.record(r, sess, audit.TrafficMapSwitch, "clusters", auditName(id), e, "")
+		return e
+	}
+	if err := m.src.SetClusterTrafficMap(r.Context(), id, in.Enabled, in.Source, m.deployTrafficOn, deploySrc); err != nil {
+		m.record(r, sess, audit.TrafficMapSwitch, "clusters", auditName(id), err, "")
+		return m.fail(err)
+	}
+	v, err := m.clusterTrafficView(r.Context(), id, nil, false)
+	if err != nil {
+		return m.fail(err)
+	}
+	on := "off"
+	if v.Enabled {
+		on = "on"
+	}
+	m.record(r, sess, audit.TrafficMapSwitch, "clusters", auditName(id), nil, fmt.Sprintf("enabled=%s source=%s", on, v.Source))
 	writeSettingsJSON(w, http.StatusOK, v)
 	return nil
 }

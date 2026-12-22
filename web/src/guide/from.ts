@@ -9,6 +9,7 @@ const BY_TITLE: Record<string, string> = {
   Overview: "health",
   Pulses: "health",
   "Right-sizing": "rightsizing",
+  "Traffic map": "traffic",
   Bookmarks: "filters",
   "Can I": "related",
   Rules: "related",

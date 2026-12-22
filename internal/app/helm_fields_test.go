@@ -20,7 +20,7 @@ func TestHelmSetFieldsRefusedInConsole(t *testing.T) {
 	e := newClusterEnvWithDeps(t, "", nil,
 		"--feature-exec=true", "--feature-debug=true",
 		`--debug-clusters={"default":{"enabled":true}}`,
-		"--rightsizing", "--alerts", "--alerts-send-resolved", "--alerts-telegram-poll-timeout=1s",
+		"--rightsizing", "--traffic-map", "--traffic-map-source=otel", "--alerts", "--alerts-send-resolved", "--alerts-telegram-poll-timeout=1s",
 		"--metrics-config="+mPath)
 	c := adminClient(t, e)
 
@@ -47,6 +47,17 @@ func TestHelmSetFieldsRefusedInConsole(t *testing.T) {
 	expect(t, c.do(http.MethodPut, "/api/admin/rightsizing/enabled", `{"enabled":false}`), http.StatusConflict, "helm_managed")
 	if r := c.do(http.MethodPut, "/api/admin/clusters/default/rightsizing", `{"enabled":true}`); r.status != http.StatusOK {
 		t.Fatalf("PUT rightsizing unchanged = %d %s", r.status, r.body)
+	}
+
+	// Traffic map on and source=otel from Helm: neither can be changed here; unchanged is fine.
+	expect(t, c.do(http.MethodPut, "/api/admin/clusters/default/traffic", `{"enabled":false}`), http.StatusConflict, "helm_managed")
+	expect(t, c.do(http.MethodPut, "/api/admin/clusters/default/traffic", `{"source":"obi"}`), http.StatusConflict, "helm_managed")
+	expect(t, c.do(http.MethodPut, "/api/admin/clusters/default/traffic", `{"source":"auto"}`), http.StatusConflict, "helm_managed")
+	if r := c.do(http.MethodPut, "/api/admin/clusters/default/traffic", `{"enabled":true,"source":"otel"}`); r.status != http.StatusOK {
+		t.Fatalf("PUT traffic unchanged = %d %s", r.status, r.body)
+	}
+	if r := c.do(http.MethodGet, "/api/admin/clusters/default/traffic", ""); r.status != http.StatusOK || !strings.Contains(string(r.body), `"helmSource":true`) || !strings.Contains(string(r.body), `"deploymentEnabled":true`) {
+		t.Fatalf("GET traffic = %d %s", r.status, r.body)
 	}
 
 	// Alerts on from Helm: same.

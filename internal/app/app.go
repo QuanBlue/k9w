@@ -530,6 +530,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	a.ingestListen = cfg.AlertsListen
 	opts.RightSizing = a.rightSizing
 	opts.RightSizingClusterOn = func(c string) bool { return a.rightSizingOnCluster(cfg, c) }
+	opts.TrafficOn = func(c string) bool { return a.trafficMapOnCluster(cfg, c) }
+	opts.TrafficSource = func(c string) string { return a.trafficMapSource(cfg, c) }
 	aiFile, err := loadAIFile(cfg, d, log)
 	if err != nil {
 		return fail(err)
@@ -798,12 +800,17 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		(&metricsAPI{
 			src: a.sources, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
-			limit:     newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
-			deployOn:  cfg.Features.RightSizing,
-			inCluster: cfg.Mode == config.ModeInCluster,
-			ai:        a.ai,
-			aiOn:      aiOn,
-			pull:      a.pull,
+			limit:                  newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+			detectLimit:            newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+			deployOn:               cfg.Features.RightSizing,
+			deployTrafficOn:        cfg.Features.TrafficMap,
+			deployTrafficSource:    cfg.TrafficMap.Source,
+			deployTrafficSourceSet: trafficSourceHelmSet(cfg),
+			detectTraffic:          a.detectTraffic,
+			inCluster:              cfg.Mode == config.ModeInCluster,
+			ai:                     a.ai,
+			aiOn:                   aiOn,
+			pull:                   a.pull,
 		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.

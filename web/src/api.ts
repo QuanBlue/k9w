@@ -44,6 +44,8 @@ export interface Features {
   portForward: boolean;
   /** Right-sizing suggestions (:rightsizing). */
   rightsizing?: boolean;
+  /** Service traffic map (:traffic / :tm). */
+  trafficmap?: boolean;
   /** The assistant (:ai) is on for this account. Absent on older servers: off. */
   ai?: boolean;
   /** Object changes are recorded (the Change history view). Absent: off. */
@@ -302,6 +304,7 @@ const DEDUPE_PREFIXES = [
   "/api/history/",
   "/api/cani",
   "/api/rightsizing/",
+  "/api/traffic",
   "/api/pulses/",
   "/api/portforward",
 ];

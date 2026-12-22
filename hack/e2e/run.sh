@@ -2,7 +2,7 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-mm|local-webkit|local-authz|alertmanager ...]
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-mm|local-traffic|local-webkit|local-authz|alertmanager ...]
 #   (default: all but alertmanager, local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it. local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
@@ -29,7 +29,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-debug local-passkey local-backup dev-ai dev-ai-readonly local-ai local-mm)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-debug local-passkey local-backup dev-ai dev-ai-readonly local-ai local-mm local-traffic)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -256,6 +256,7 @@ keep_logs() { # mode
   case "$1" in
     *-ai*) cp "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
     local-backup) cp "$work/fakes3.log" "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
+    local-traffic) cp "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
     local-mm) cp "$work/fakemm.log" "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
     alertmanager)
       cp "$work/fakehook.log" "$results/$1/" 2>/dev/null || true
@@ -295,6 +296,19 @@ start_fake_hook() {
   export E2E_FAKE_HOOK="http://127.0.0.1:$(cat "$work/fakehook.port")"
 }
 
+# The scripted Prometheus (fake-prom.mjs) on a free port. Sets E2E_FAKE_PROM (its URL).
+start_fake_prom() {
+  rm -f "$work/fakeprom.port"
+  FAKE_PROM_PORT=0 FAKE_PROM_PORT_FILE="$work/fakeprom.port" node "$here/fake-prom.mjs" >"$work/fakeprom.log" 2>&1 &
+  fakeprom=$!
+  for _ in $(seq 100); do
+    [ -s "$work/fakeprom.port" ] && break
+    kill -0 "$fakeprom" 2>/dev/null || { echo "error: fake Prometheus did not start:" >&2; cat "$work/fakeprom.log" >&2; return 1; }
+    sleep 0.1
+  done
+  export E2E_FAKE_PROM="http://127.0.0.1:$(cat "$work/fakeprom.port")"
+}
+
 # The scripted model provider on a free port, and an --ai-config with two models that
 # points at it (no API key), and a fake Prometheus (E2E_FAKE_PROM, fake-prom.mjs) as its metrics source. Sets E2E_FAKE_LLM (its base URL) and ai_config.
 ai_config=""
@@ -308,16 +322,7 @@ start_fake() {
     sleep 0.1
   done
   export E2E_FAKE_LLM="http://127.0.0.1:$(cat "$work/fake.port")"
-  # The scripted Prometheus (metrics source of the assistant), on a free port.
-  rm -f "$work/fakeprom.port"
-  FAKE_PROM_PORT=0 FAKE_PROM_PORT_FILE="$work/fakeprom.port" node "$here/fake-prom.mjs" >"$work/fakeprom.log" 2>&1 &
-  fakeprom=$!
-  for _ in $(seq 100); do
-    [ -s "$work/fakeprom.port" ] && break
-    kill -0 "$fakeprom" 2>/dev/null || { echo "error: fake Prometheus did not start:" >&2; cat "$work/fakeprom.log" >&2; return 1; }
-    sleep 0.1
-  done
-  export E2E_FAKE_PROM="http://127.0.0.1:$(cat "$work/fakeprom.port")"
+  start_fake_prom
   ai_config="$work/ai.yaml"
   cat >"$ai_config" <<AICONF
 providers:
@@ -491,6 +496,20 @@ run_mode() {
       pf_fixtures || { result[$mode]=1; return 0; }
       add_users "$work/local-pf/users.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-port-forward --protected-namespaces k9w-e2e-pf-locked
+      ;;
+    local-traffic)
+      # The traffic map from a scripted Prometheus with service graph series. The viewer reads every
+      # namespace, the scoped account only k9w-e2e.
+      add_users "$work/local-traffic/users.json"
+      # The Kubernetes side of the scoped account's row: without it the API server refuses its lists.
+      kc -n k9w-e2e create rolebinding k9w-e2e-ns-viewer --clusterrole=view --group=k9w:ns:k9w-e2e:viewer --dry-run=client -o yaml | kc apply -f - >/dev/null
+      printf '%s' "[{\"subject\":\"user\",\"name\":\"$E2E_VIEWER\",\"role\":\"viewer\",\"namespaces\":[]},{\"subject\":\"user\",\"name\":\"$E2E_SCOPED\",\"role\":\"viewer\",\"namespaces\":[\"k9w-e2e\"]}]" |
+        "$bin" cluster access default --set - --users-file "$E2E_USERS_FILE" >/dev/null 2>&1 || { echo "   cannot set the access table" >&2; result[$mode]=1; return 0; }
+      export FAKE_PROM_TRAFFIC=1
+      start_fake_prom || { unset FAKE_PROM_TRAFFIC; result[$mode]=1; return 0; }
+      unset FAKE_PROM_TRAFFIC
+      printf 'clusters:\n  default:\n    kind: prometheus\n    url: %s\n' "$E2E_FAKE_PROM" >"$work/local-traffic/metrics.yaml"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --metrics-config "$work/local-traffic/metrics.yaml"
       ;;
     local-debug)
       debug_fixtures || { result[$mode]=1; return 0; }

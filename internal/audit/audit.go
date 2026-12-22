@@ -284,6 +284,9 @@ var (
 	SizingSettings    = Action{"sizing_settings"}
 	// RightSizingSwitch is the on/off switch of right-sizing (detail "enabled=on|off").
 	RightSizingSwitch = Action{"rightsizing_switch"}
+	// TrafficMapSwitch is the per-cluster traffic map switch and source change
+	// (Resource "clusters", Name the cluster, Detail "enabled=on|off source=auto|otel|obi").
+	TrafficMapSwitch = Action{"traffic_map_switch"}
 	// ClusterAISettings is a per-cluster AI model availability policy change
 	// (Resource "clusters", Name the cluster, Detail "mode=all|selected|off ...").
 	ClusterAISettings = Action{"cluster_ai_settings"}
@@ -320,7 +323,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest, AlertmanagerToken, AlertSilence, AlertmanagerConfig}
+		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, TrafficMapSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest, AlertmanagerToken, AlertSilence, AlertmanagerConfig}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

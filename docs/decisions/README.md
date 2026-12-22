@@ -35,3 +35,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0027](0027-debug-containers.md) | Debug containers: ephemeral, copy pod, node | Accepted |
 | [0028](0028-apiserver-isolation-and-error-contract.md) | API server fault isolation and timeout/unavailability error contract | Accepted |
 | [0029](0029-alertmanager.md) | k9w as an Alertmanager for Prometheus and VictoriaMetrics | Accepted |
+| [0030](0030-traffic-map.md) | Traffic map from existing metrics | Accepted |

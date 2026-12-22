@@ -7,6 +7,13 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Traffic map.** `:traffic` (`:tm`) shows which workloads call which, as a table or a graph, with requests per second, failures and latency per arrow, and the callers and callees around one workload. k9w reads it from metrics your Prometheus or VictoriaMetrics already holds: the OpenTelemetry Collector service graph, OBI network flows, or both. Off by default; a super-admin turns it on per cluster in Admin > Clusters > Edit > General, or for every cluster with `--traffic-map` / `trafficMap.enabled`. Everyone sees only the namespaces they can list; other peers appear as "other namespaces" without a name.
+- **Callers in Delete and Scale to 0.** With the traffic map on, both dialogs list the workloads that called the target in the last 24 hours.
+- **Helm: optional OBI.** `trafficMap.obi.enabled` installs OpenTelemetry eBPF Instrumentation, which serves the bytes between workloads to Prometheus. Off by default, not privileged.
+- Collector set-up for the traffic map in `docs/deploy.md`; audit action `traffic_map_switch`.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added

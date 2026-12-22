@@ -163,26 +163,20 @@ func TestCollectorBounds(t *testing.T) {
 	calls := 0
 	q := func(context.Context, string) ([]Sample, error) {
 		calls++
-		return make([]Sample, maxAnswerSeries+5), nil
+		return make([]Sample, 20005), nil
 	}
-	s, _ := c.Do(context.Background(), "a", q, "x")
-	if len(s) != maxAnswerSeries {
+	s, _ := c.Do(context.Background(), "a", q, "x", reportFresh)
+	if len(s) != 20000 {
 		t.Errorf("%d series", len(s))
 	}
-	c.Do(context.Background(), "a", q, "x")
+	c.Do(context.Background(), "a", q, "x", reportFresh)
 	if calls != 1 {
 		t.Errorf("%d calls", calls)
 	}
 	now = now.Add(reportFresh + time.Second)
-	c.Do(context.Background(), "a", q, "x")
+	c.Do(context.Background(), "a", q, "x", reportFresh)
 	if calls != 2 {
 		t.Errorf("%d calls after expiry", calls)
-	}
-	for i := range maxCached + 10 {
-		c.Do(context.Background(), "a", q, strings.Repeat("y", i+1))
-	}
-	if len(c.cache) > maxCached {
-		t.Errorf("%d cached", len(c.cache))
 	}
 }
 

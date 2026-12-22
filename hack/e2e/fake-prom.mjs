@@ -12,7 +12,8 @@
 // The query is never evaluated: the answer is the same for every query, and the specs read the PromQL
 // that was received (it must be limited to the namespace of the person).
 // Env: FAKE_PROM_PORT (0 = pick one), FAKE_PROM_PORT_FILE (the chosen port is written there),
-// FAKE_PROM_TOKEN (when set, a request without "Authorization: Bearer <token>" is answered with 401).
+// FAKE_PROM_TOKEN (when set, a request without "Authorization: Bearer <token>" is answered with 401),
+// FAKE_PROM_TRAFFIC=1 (local-traffic: answers with service graph series instead, see trafficAnswer).
 // Listens on 127.0.0.1 only.
 import http from "node:http";
 import { writeFileSync } from "node:fs";
@@ -38,6 +39,31 @@ function matrix(start, end) {
   }));
 }
 
+// The service graph of the local-traffic spec, as the OpenTelemetry Collector would report it:
+//   k9w-e2e      chatter -> web (half of the calls fail), web -> a database outside
+//   k9w-e2e-ops  ops-web -> k9w-e2e/web, and ops-sts -> ops-web (both ends in this namespace)
+// and an untraced caller of web. calls and failed are per second.
+const dep = (side, ns, name, kind = "deployment") => ({ [side]: name, [`${side}_k8s_namespace_name`]: ns, [`${side}_k8s_${kind}_name`]: name });
+const GRAPH = [
+  { m: { ...dep("client", "k9w-e2e", "chatter"), ...dep("server", "k9w-e2e", "web"), connection_type: "" }, calls: 4, failed: 2 },
+  { m: { ...dep("client", "k9w-e2e", "web"), server: "db.outside.example", connection_type: "database" }, calls: 3, failed: 0 },
+  { m: { ...dep("client", "k9w-e2e-ops", "ops-web"), ...dep("server", "k9w-e2e", "web"), connection_type: "" }, calls: 2, failed: 0 },
+  { m: { ...dep("client", "k9w-e2e-ops", "ops-sts", "statefulset"), ...dep("server", "k9w-e2e-ops", "ops-web"), connection_type: "" }, calls: 7, failed: 0 },
+  { m: { client: "user", ...dep("server", "k9w-e2e", "web"), connection_type: "virtual_node", virtual_node: "client" }, calls: 1, failed: 0 },
+];
+
+/** Series for a traffic query; no OBI metric exists here, so its queries find nothing. */
+function trafficAnswer(query) {
+  if (!query.includes("traces_service_graph_request")) return [];
+  // A query for one edge names its ends: keep the edges whose label values the query asks for.
+  const want = [...query.matchAll(/(\w+)\s*=\s*"([^"]*)"/g)].map((x) => [x[1], x[2]]);
+  const hit = GRAPH.filter((e) => want.every(([k, v]) => (e.m[k] ?? "") === v));
+  if (/_seconds_bucket/.test(query)) return hit.map((e) => ({ metric: e.m, value: /0\.95/.test(query) ? "0.25" : "0.05" }));
+  if (/request_failed_total/.test(query)) return hit.filter((e) => e.failed > 0).map((e) => ({ metric: e.m, value: String(e.failed) }));
+  return hit.map((e) => ({ metric: e.m, value: String(e.calls) }));
+}
+const TRAFFIC = process.env.FAKE_PROM_TRAFFIC === "1";
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (req.method === "GET" && url.pathname === "/_requests") return json(res, 200, requests);
@@ -61,11 +87,21 @@ const server = http.createServer((req, res) => {
     if (url.pathname === "/api/v1/status/buildinfo") return json(res, 200, { status: "success", data: { version: "2.54.1", revision: "e2e" } });
     if (url.pathname === "/api/v1/query") {
       const now = Math.floor(Date.now() / 1000);
+      if (TRAFFIC) {
+        const result = trafficAnswer(url.searchParams.get("query") ?? "").map((s) => ({ metric: s.metric, value: [now, s.value] }));
+        return json(res, 200, { status: "success", data: { resultType: "vector", result } });
+      }
       return json(res, 200, { status: "success", data: { resultType: "vector", result: [{ metric: {}, value: [now, "1"] }] } });
     }
     if (url.pathname === "/api/v1/query_range") {
       const end = Number(url.searchParams.get("end")) || Math.floor(Date.now() / 1000);
       const start = Number(url.searchParams.get("start")) || end - 3600;
+      if (TRAFFIC) {
+        const step = Math.max(1, Number(url.searchParams.get("step")) || Math.floor((end - start) / 59));
+        const times = Array.from({ length: Math.min(200, Math.floor((end - start) / step) + 1) }, (_, i) => start + i * step);
+        const result = trafficAnswer(url.searchParams.get("query") ?? "").map((s) => ({ metric: s.metric, values: times.map((t) => [t, s.value]) }));
+        return json(res, 200, { status: "success", data: { resultType: "matrix", result } });
+      }
       return json(res, 200, { status: "success", data: { resultType: "matrix", result: matrix(start, end) } });
     }
   }

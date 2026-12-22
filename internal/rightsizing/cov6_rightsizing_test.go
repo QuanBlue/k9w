@@ -151,7 +151,7 @@ func TestCov6CollectorWaiting(t *testing.T) {
 	// A caller whose context has ended does not start anything.
 	done, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Do(done, "a", func(context.Context, string) ([]Sample, error) { return nil, nil }, "x"); !errors.Is(err, context.Canceled) {
+	if _, err := c.Do(done, "a", func(context.Context, string) ([]Sample, error) { return nil, nil }, "x", reportFresh); !errors.Is(err, context.Canceled) {
 		t.Errorf("%v", err)
 	}
 
@@ -159,62 +159,18 @@ func TestCov6CollectorWaiting(t *testing.T) {
 	calls := 0
 	failing := func(context.Context, string) ([]Sample, error) { calls++; return nil, errors.New("down") }
 	for range 2 {
-		if _, err := c.Do(context.Background(), "a", failing, "f"); err == nil {
+		if _, err := c.Do(context.Background(), "a", failing, "f", reportFresh); err == nil {
 			t.Fatal("no error")
 		}
 	}
 	if calls != 1 {
 		t.Errorf("%d calls inside the failure window", calls)
 	}
-	clock.add(reportFailed + time.Second)
-	_, _ = c.Do(context.Background(), "a", failing, "f")
+	clock.add(31 * time.Second)
+	_, _ = c.Do(context.Background(), "a", failing, "f", reportFresh)
 	if calls != 2 {
 		t.Errorf("%d calls after the failure window", calls)
 	}
-
-	// A query still running: another caller waits for it and can give up; so can the first.
-	started, release := make(chan struct{}), make(chan struct{})
-	slow := func(context.Context, string) ([]Sample, error) {
-		close(started)
-		<-release
-		return []Sample{{Value: 1}}, nil
-	}
-	first, cancelFirst := context.WithCancel(context.Background())
-	firstErr := make(chan error, 1)
-	go func() {
-		_, err := c.Do(first, "a", slow, "slow")
-		firstErr <- err
-	}()
-	<-started
-	waiter, cancelWaiter := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancelWaiter()
-	if _, err := c.Do(waiter, "a", slow, "slow"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("waiter: %v", err)
-	}
-	cancelFirst()
-	if err := <-firstErr; !errors.Is(err, context.Canceled) {
-		t.Errorf("first: %v", err)
-	}
-
-	// A full cache drops the answers that are old and finished, and keeps the one running.
-	ok := func(context.Context, string) ([]Sample, error) { return nil, nil }
-	for i := range maxCached - 2 {
-		if _, err := c.Do(context.Background(), "a", ok, fmt.Sprintf("q%d", i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	clock.add(reportFresh + time.Minute)
-	if _, err := c.Do(context.Background(), "a", ok, "new"); err != nil {
-		t.Fatal(err)
-	}
-	c.mu.Lock()
-	n := len(c.cache)
-	_, running := c.cache["a|slow"]
-	c.mu.Unlock()
-	if n >= maxCached-2 || !running {
-		t.Errorf("%d cached, running kept: %v", n, running)
-	}
-	close(release)
 }
 
 func TestCov6SeriesAndSettings(t *testing.T) {

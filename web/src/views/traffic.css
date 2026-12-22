@@ -1,0 +1,464 @@
+/* Traffic map (:traffic / :tm): table, SVG graph, quiet workloads, and edge detail modal.
+   Themed exclusively with existing CSS variables so it works across all 45 themes.
+   No inline style attributes needed (CSP-safe). */
+
+.tm-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 4px;
+}
+
+.tm-bar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 2ch;
+}
+
+.tm-bar-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 1.5ch;
+}
+
+.tm-disclaimer {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.92em;
+}
+
+.tm-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 1.5ch;
+  color: var(--dim);
+  font-size: 0.92em;
+}
+
+.tm-note-warn {
+  color: var(--msg-warn);
+}
+
+.tm-stale-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 1.2ch;
+  padding: 3px 1ch;
+  border-bottom: 1px solid var(--sep);
+  background: color-mix(in srgb, var(--pending) 12%, var(--bg));
+  color: var(--msg-warn);
+}
+
+/* Table cell accents */
+.tm-untraced {
+  color: var(--completed);
+  opacity: 0.85;
+}
+
+.tm-cell-warn {
+  color: var(--pending);
+  font-weight: 600;
+}
+
+.tm-cell-err {
+  color: var(--error);
+  font-weight: 700;
+}
+
+/* Empty state card */
+.tm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px 2ch;
+  margin: 8px 1ch;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+  background: var(--input-bg);
+}
+
+.tm-empty-title {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tm-empty-next {
+  margin: 0;
+  color: var(--dim);
+}
+
+.tm-empty-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Graph layout container */
+.tm-graph-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tm-graph-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 240px;
+  overflow: hidden;
+  border-top: 1px solid var(--sep);
+  background: var(--bg);
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+}
+
+.tm-graph-stage:active {
+  cursor: grabbing;
+}
+
+.tm-graph-stage:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--border-focus);
+}
+
+.tm-graph-controls {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  padding: 2px;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+}
+
+.tm-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+/* Arrowhead markers */
+.tm-arrow-ok {
+  fill: var(--std);
+}
+
+.tm-arrow-warn {
+  fill: var(--pending);
+}
+
+.tm-arrow-err {
+  fill: var(--error);
+}
+
+.tm-arrow-dim {
+  fill: var(--dim);
+}
+
+/* SVG Edges */
+.tm-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  cursor: pointer;
+}
+
+.tm-edge-line {
+  fill: none;
+  stroke: var(--std);
+  stroke-width: 1.8;
+  pointer-events: none;
+}
+
+.tm-edge-warn .tm-edge-line {
+  stroke: var(--pending);
+  stroke-width: 2.2;
+}
+
+.tm-edge-err .tm-edge-line {
+  stroke: var(--error);
+  stroke-width: 2.5;
+}
+
+.tm-edge-dim .tm-edge-line {
+  stroke: var(--dim);
+}
+
+.tm-edge-dashed .tm-edge-line {
+  stroke-dasharray: 5 4;
+}
+
+.tm-edge:hover .tm-edge-line {
+  stroke-width: 3;
+}
+
+.tm-edge-pill {
+  cursor: pointer;
+}
+
+.tm-edge-label-bg {
+  fill: var(--bg);
+  stroke: var(--sep);
+  stroke-width: 1;
+  rx: 3;
+  ry: 3;
+}
+
+.tm-edge-label {
+  fill: var(--text);
+  font-size: 11px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+
+.tm-edge-warn .tm-edge-label {
+  fill: var(--pending);
+}
+
+.tm-edge-err .tm-edge-label {
+  fill: var(--error);
+  font-weight: 700;
+}
+
+/* SVG Nodes */
+.tm-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.tm-node-box {
+  fill: var(--input-bg);
+  stroke: var(--border);
+  stroke-width: 1.5;
+  rx: 5;
+  ry: 5;
+}
+
+.tm-node-untraced .tm-node-box {
+  stroke: var(--dim);
+  stroke-dasharray: 4 3;
+  opacity: 0.78;
+}
+
+.tm-node-synthetic .tm-node-box {
+  stroke: var(--dim);
+  stroke-dasharray: 2 2;
+}
+
+.tm-node-focus .tm-node-box {
+  stroke: var(--border-focus);
+  stroke-width: 2.4;
+}
+
+.tm-node-selected .tm-node-box,
+.tm-node:focus-visible .tm-node-box {
+  fill: var(--hit-bg);
+  stroke: var(--cursor-bg);
+  stroke-width: 2.4;
+}
+
+.tm-node-title {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+
+.tm-node-selected .tm-node-title {
+  fill: var(--hit-fg);
+}
+
+.tm-node-untraced .tm-node-title {
+  fill: var(--completed);
+}
+
+.tm-node-sub {
+  fill: var(--dim);
+  font-size: 10.5px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+
+.tm-node-untraced .tm-node-sub {
+  fill: var(--completed);
+}
+
+/* Quiet workloads strip (under graph and table footer) */
+.tm-quiet {
+  border-top: 1px solid var(--sep);
+  padding: 6px 1ch;
+  background: var(--bg);
+  max-height: 112px;
+  overflow-y: auto;
+}
+
+.tm-quiet-head {
+  color: var(--dim);
+  font-size: 0.9em;
+  margin-bottom: 4px;
+}
+
+.tm-quiet-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.tm-quiet-chip {
+  background: var(--input-bg);
+  border: 1px solid var(--sep);
+  border-radius: 3px;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9em;
+  padding: 1px 0.8ch;
+  cursor: pointer;
+}
+
+.tm-quiet-chip:hover,
+.tm-quiet-chip:focus-visible {
+  border-color: var(--border-focus);
+  color: var(--title);
+  outline: none;
+}
+
+.tm-quiet-untraced {
+  color: var(--completed);
+  border-style: dashed;
+}
+
+/* Edge detail modal */
+.tm-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: min(520px, 86vw);
+  max-width: 100%;
+}
+
+.tm-detail-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.tm-detail-dir {
+  color: var(--title);
+}
+
+.tm-detail-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 6px;
+}
+
+.tm-stat {
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+  padding: 5px 8px;
+  background: var(--input-bg);
+}
+
+.tm-stat-k {
+  display: block;
+  color: var(--dim);
+  font-size: 0.85em;
+}
+
+.tm-stat-v {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tm-stat-v.tm-cell-warn {
+  color: var(--pending);
+}
+
+.tm-stat-v.tm-cell-err {
+  color: var(--error);
+}
+
+.tm-spark-box {
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+  padding: 8px;
+  background: var(--input-bg);
+}
+
+.tm-spark-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--dim);
+  font-size: 0.85em;
+  margin-bottom: 4px;
+}
+
+.tm-spark-svg {
+  display: block;
+  width: 100%;
+  height: 76px;
+}
+
+.tm-spark-axis {
+  stroke: var(--sep);
+  stroke-width: 1;
+}
+
+.tm-spark-line {
+  fill: none;
+  stroke: var(--std);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tm-spark-fail {
+  fill: none;
+  stroke: var(--error);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 2;
+}
+
+.tm-detail-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .tm-bar-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .tm-detail {
+    min-width: 0;
+    width: 100%;
+  }
+  .tm-graph-stage {
+    min-height: 200px;
+  }
+  .tm-quiet {
+    max-height: 88px;
+  }
+}

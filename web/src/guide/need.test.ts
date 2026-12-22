@@ -12,9 +12,10 @@ const ON: Features = {
   portForward: true,
   ai: true,
   rightsizing: true,
+  trafficmap: true,
   debug: { enabled: true, node: true, images: [{ image: "busybox:1.36", description: "basic shell tools" }], profiles: ["general", "baseline", "restricted", "netadmin"] },
 };
-const OFF: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false, ai: false, rightsizing: false };
+const OFF: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false, ai: false, rightsizing: false, trafficmap: false };
 
 function me(over: Partial<Me> = {}): Me {
   return { username: "u", groups: [], features: ON, csrfToken: "", mode: "local", adminClusters: [], superAdmin: false, ...over };
@@ -147,6 +148,7 @@ describe("the guide for a reader", () => {
     expect(ids(v.secs)).not.toContain("shell");
     expect(ids(v.secs)).not.toContain("portforward");
     expect(ids(v.secs)).not.toContain("assistant");
+    expect(ids(v.secs)).not.toContain("traffic");
     expect(ids(v.secs)).not.toContain("editor");
     expect(ids(v.secs)).toContain("admin");
     expect(rowKeys(sec(v.secs, "tasks"))).not.toContain("s");

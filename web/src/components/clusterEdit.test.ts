@@ -72,6 +72,7 @@ describe("clusterEdit pure helpers", () => {
     expect(initialTabFor(all, "debug")).toBe("debug");
     expect(initialTabFor(all, "look")).toBe("general");
     expect(initialTabFor(all, "rightsizing")).toBe("general");
+    expect(initialTabFor(all, "traffic")).toBe("general");
     expect(initialTabFor(all, "ai")).toBe("general");
     expect(initialTabFor(all, "rbac", false)).toBe("access");
     expect(initialTabFor([...all, { id: "rbac", label: "RBAC" }], "rbac")).toBe("rbac");
@@ -149,6 +150,11 @@ describe("clusterEdit pure helpers", () => {
       kind: "ok",
     });
     expect(saveFlashText("prod", ["rightsizing"], labels, { sizingEnabled: false }).text).toContain("right-sizing for prod is off");
+    expect(saveFlashText("prod", ["traffic"], labels, { trafficEnabled: true })).toEqual({
+      text: "traffic map for prod is on",
+      kind: "ok",
+    });
+    expect(saveFlashText("prod", ["traffic"], labels, { trafficEnabled: false }).text).toContain("traffic map for prod is off");
     expect(saveFlashText("prod", ["ai"], labels)).toEqual({
       text: "AI assistant models of prod saved",
       kind: "ok",

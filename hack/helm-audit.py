@@ -360,7 +360,8 @@ def main() -> int:
 
     # 2. values.yaml leaves -> values.schema.json
     # Dynamic-key maps whose children are checked by parent additionalProperties:
-    dynamic_map_parents = {"rbac.defaultBindings", "resources.requests", "resources.limits"}
+    dynamic_map_parents = {"rbac.defaultBindings", "resources.requests", "resources.limits",
+                           "trafficMap.obi.resources.requests", "trafficMap.obi.resources.limits"}
     for p, v in sorted(val_leaves.items()):
         parent = ".".join(p.split(".")[:-1])
         if p in schema_paths:
@@ -574,6 +575,7 @@ def main() -> int:
         ("debug.podTTL", "DefaultDebugPodTTL", "internal/config/debug.go", "dur"),
         ("rightsizing.sampleInterval", "DefaultRightSizingInterval", "internal/config/rightsizing.go", "dur"),
         ("rightsizing.retentionDays", "DefaultRightSizingRetention", "internal/config/rightsizing.go", "int"),
+        ("trafficMap.source", "DefaultTrafficMapSource", "internal/config/trafficmap.go", "str"),
         ("volumeStats.port", "DefaultVolumeStatsPort", "internal/config/volumestats.go", "int"),
         ("volumeStats.interval", "DefaultVolumeStatsInterval", "internal/config/volumestats.go", "dur"),
         ("alerts.telegram.pollTimeout", "DefaultAlertsPollTimeout", "internal/config/alerts.go", "dur"),

@@ -25,14 +25,15 @@ export type Level = (typeof LEVELS)[number];
  *   the install lets the group k9w:editor read them, rbac.editorSecrets, which the page cannot tell: the server answers 403 otherwise);
  * - ai: the assistant is on for this account;
  * - rightsizing: the server has right-sizing suggestions on;
+ * - trafficmap: the cluster has the service traffic map on;
  * - login: there is a sign-in (not dev mode);
  * - passkeys: signed in, and passkeys work at this address (HTTPS or localhost, a host name);
  * - local: k9w runs outside a cluster (local mode), where groups and settings are edited from the web;
  * - "!super-admin": below k9w:super-admin. For the cluster admin's own variant of a text that a
  *   super-admin reads in a wider form: hiding it is no loss, so it adds nothing to the note.
  */
-export type Atom = Exclude<Level, "viewer"> | "write" | "exec" | "debug" | "nodeDebug" | "anyDebug" | "pf" | "reveal" | "ai" | "rightsizing" | "login" | "passkeys" | "local" | "!super-admin";
-export const ATOMS: readonly Atom[] = ["editor", "admin", "cluster-admin", "super-admin", "write", "exec", "debug", "nodeDebug", "anyDebug", "pf", "reveal", "ai", "rightsizing", "login", "passkeys", "local", "!super-admin"];
+export type Atom = Exclude<Level, "viewer"> | "write" | "exec" | "debug" | "nodeDebug" | "anyDebug" | "pf" | "reveal" | "ai" | "rightsizing" | "trafficmap" | "login" | "passkeys" | "local" | "!super-admin";
+export const ATOMS: readonly Atom[] = ["editor", "admin", "cluster-admin", "super-admin", "write", "exec", "debug", "nodeDebug", "anyDebug", "pf", "reveal", "ai", "rightsizing", "trafficmap", "login", "passkeys", "local", "!super-admin"];
 
 /** Every atom must hold. */
 export type Need = Atom | readonly Atom[];
@@ -124,6 +125,7 @@ export function readerOf(me: Me | undefined, where: Where = { passkeys: passkeys
     // Off on the server, or not allowed to this account (its group): the role then.
     ai: features.ai ? null : me.ai?.enabled && me.ai.configured ? "role" : "feature",
     rightsizing: features.rightsizing ? null : "feature",
+    trafficmap: features.trafficmap ? null : "feature",
     login: dev ? "feature" : null,
     passkeys: dev || !where.passkeys ? "feature" : null,
     local: me.inCluster ? "feature" : null,

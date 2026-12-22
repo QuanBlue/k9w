@@ -33,6 +33,7 @@ import {
   type SizingSwitch,
 } from "../../api";
 import { debugNamespaceProblem } from "../../adminSettings";
+import type { TrafficAdmin, TrafficAdminSource } from "../../traffic";
 import { withStepUp } from "../../auth/stepup";
 import { splitFieldError, type ClusterForm, type FormField } from "../../clusters";
 import { isDirty } from "../../dirty";
@@ -1025,9 +1026,94 @@ export function createDebugSlice(
   };
 }
 
+/** Creates the Traffic map state slice (General tab, super-admin only). */
+export function createTrafficSlice(
+  props: ClusterEditModalProps,
+  restricted: () => boolean,
+  setSaveSummary: Setter<string>,
+) {
+  const [trafficView, setTrafficView] = createSignal<TrafficAdmin | undefined>();
+  const [trafficLoaded, setTrafficLoaded] = createSignal(false);
+  const [trafficLoadErr, setTrafficLoadErr] = createSignal("");
+  const [trafficInitEnabled, setTrafficInitEnabled] = createSignal(false);
+  const [trafficEnabled, setTrafficEnabled] = createSignal(false);
+  const [trafficInitSource, setTrafficInitSource] = createSignal<TrafficAdminSource>("auto");
+  const [trafficSource, setTrafficSource] = createSignal<TrafficAdminSource>("auto");
+  const [trafficErr, setTrafficErr] = createSignal("");
+  let trafficStarted = false;
+
+  function applyTrafficView(v: TrafficAdmin) {
+    setTrafficView(v);
+    setTrafficInitEnabled(v.enabled);
+    setTrafficEnabled(v.enabled);
+    const src: TrafficAdminSource = v.source === "otel" || v.source === "obi" ? v.source : "auto";
+    setTrafficInitSource(src);
+    setTrafficSource(src);
+    setTrafficLoaded(true);
+  }
+
+  function ensureTraffic() {
+    if (restricted() || trafficStarted || !props.onLoadTraffic) return;
+    trafficStarted = true;
+    props.onLoadTraffic().then(
+      (v) => applyTrafficView(v),
+      (e) => {
+        setTrafficLoadErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read traffic map settings");
+      },
+    );
+  }
+
+  const trafficEnabledHelmSet = () => !!trafficView()?.deploymentEnabled;
+  const trafficSourceHelmSet = () => !!trafficView()?.helmSource;
+
+  const trafficDirty = createMemo(() => {
+    if (restricted() || !trafficLoaded() || trafficView()?.writable === false) return false;
+    const enChanged = !trafficEnabledHelmSet() && trafficEnabled() !== trafficInitEnabled();
+    const srcChanged = !trafficSourceHelmSet() && trafficSource() !== trafficInitSource();
+    return enChanged || srcChanged;
+  });
+
+  return {
+    trafficView,
+    setTrafficView,
+    applyTrafficView,
+    trafficLoaded,
+    trafficLoadErr,
+    trafficInitEnabled,
+    trafficEnabled,
+    setTrafficEnabled,
+    trafficInitSource,
+    trafficSource,
+    setTrafficSource,
+    trafficErr,
+    setTrafficErr,
+    hasTrafficLoader: () => !!props.onLoadTraffic,
+    ensureTraffic,
+    trafficDirty,
+    trafficEnabledHelmSet,
+    trafficSourceHelmSet,
+    onTrafficEnabledChange: (checked: boolean) => {
+      setTrafficEnabled(checked);
+      setTrafficErr("");
+      setSaveSummary("");
+    },
+    onTrafficSourceChange: (src: TrafficAdminSource) => {
+      setTrafficSource(src);
+      setTrafficErr("");
+      setSaveSummary("");
+    },
+    discardTraffic: () => {
+      setTrafficEnabled(trafficInitEnabled());
+      setTrafficSource(trafficInitSource());
+      setTrafficErr("");
+    },
+  };
+}
+
 export type GeneralSlice = ReturnType<typeof createGeneralSlice>;
 export type AccessSlice = ReturnType<typeof createAccessSlice>;
 export type MetricsSlice = ReturnType<typeof createMetricsSlice>;
 export type SizingSlice = ReturnType<typeof createSizingSlice>;
+export type TrafficSlice = ReturnType<typeof createTrafficSlice>;
 export type AISlice = ReturnType<typeof createAISlice>;
 export type DebugSlice = ReturnType<typeof createDebugSlice>;

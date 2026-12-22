@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/promcache"
 )
 
 // NeedsPrometheus is the message of a section whose numbers need a Prometheus.
@@ -27,118 +28,12 @@ const (
 	MaxPVCs  = 5000
 	MaxNodes = 2000
 	MaxPods  = 50000
-	// maxAnswerSeries bounds the series read from one query.
-	maxAnswerSeries = 20000
 	// reportFresh is how long the answer of a query is reused.
-	reportFresh  = 10 * time.Minute
-	reportFailed = 30 * time.Second
-	maxCached    = 512
+	reportFresh = 10 * time.Minute
 )
 
-// Collector asks a Prometheus the queries of a report and keeps the answers for
-// a while, per cluster and source, so that a page that is reloaded or shared
-// between people does not repeat them. Queries run at the same time, a few at
-// once, and the same query asked twice at the same time runs once. It is safe
-// for concurrent use.
-type Collector struct {
-	Now func() time.Time
-
-	mu    sync.Mutex
-	cache map[string]*cachedAnswer
-	sem   chan struct{}
-}
-
-type cachedAnswer struct {
-	done    chan struct{} // closed when the answer is in
-	samples []Sample
-	err     error
-	at      time.Time
-}
-
-// maxParallel is how many queries one Collector sends at the same time.
-const maxParallel = 6
-
-func (c *Collector) now() time.Time {
-	if c.Now != nil {
-		return c.Now()
-	}
-	return time.Now()
-}
-
-// Do runs expr through q. scope names the source (cluster and its generation) so
-// that two sources never share an answer. A caller whose context ends stops
-// waiting; the query itself finishes for the others.
-func (c *Collector) Do(ctx context.Context, scope string, q Query, expr string) ([]Sample, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	key := scope + "|" + expr // a scope has no |
-	now := c.now()
-	c.mu.Lock()
-	if c.cache == nil {
-		c.cache = map[string]*cachedAnswer{}
-		c.sem = make(chan struct{}, maxParallel)
-	}
-	if a, ok := c.cache[key]; ok {
-		finished := false
-		select {
-		case <-a.done:
-			finished = true
-		default:
-		}
-		ttl := reportFresh
-		if a.err != nil {
-			ttl = reportFailed
-		}
-		if !finished || now.Sub(a.at) < ttl {
-			c.mu.Unlock()
-			select {
-			case <-a.done:
-				return a.samples, a.err
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-	}
-	if len(c.cache) >= maxCached {
-		for k, v := range c.cache {
-			select {
-			case <-v.done:
-				if now.Sub(v.at) > reportFresh {
-					delete(c.cache, k)
-				}
-			default:
-			}
-		}
-		if len(c.cache) >= maxCached {
-			clear(c.cache)
-		}
-	}
-	a := &cachedAnswer{done: make(chan struct{}), at: now}
-	c.cache[key] = a
-	sem := c.sem
-	c.mu.Unlock()
-
-	go func() {
-		defer close(a.done)
-		sem <- struct{}{}
-		defer func() { <-sem }()
-		// The answer is shared: it does not end when this caller goes away.
-		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
-		defer cancel()
-		s, err := q(qctx, expr)
-		if len(s) > maxAnswerSeries {
-			s = s[:maxAnswerSeries]
-		}
-		a.samples, a.err = s, err
-	}()
-	select {
-	case <-a.done:
-		return a.samples, a.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
+// Collector is the shared single-flight Prometheus query cache.
+type Collector = promcache.Collector
 
 func okValue(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1e18 }
 
@@ -306,7 +201,7 @@ func BuildPVCs(ctx context.Context, col *Collector, scope string, q Query, infos
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				s, err := col.Do(ctx, scope, q, expr)
+				s, err := col.Do(ctx, scope, q, expr, reportFresh)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {

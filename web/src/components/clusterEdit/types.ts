@@ -18,6 +18,7 @@ import type {
   SizingSwitch,
 } from "../../api";
 import { ADMIN_GROUP, cleanTable } from "../../access";
+import type { TrafficAdmin, TrafficAdminSource } from "../../traffic";
 import type { FlashLevel } from "../../views/env";
 import type { AuthMode, ClusterForm } from "../../clusters";
 import type { Look } from "../../clusters";
@@ -76,6 +77,7 @@ export interface ClusterEditSavedEvent {
   rbacStale?: boolean;
   promoted?: PromotedLink[];
   sizingEnabled?: boolean;
+  trafficEnabled?: boolean;
   metricsCleared?: boolean;
   primaryPending?: PrimaryValues;
 }
@@ -115,6 +117,8 @@ export interface ClusterEditModalProps {
   onClearMetrics: () => Promise<string | null>;
   onLoadSizing: () => Promise<SizingSwitch>;
   onSaveSizing: (enabled: boolean) => Promise<{ enabled?: boolean; error?: string }>;
+  onLoadTraffic?: () => Promise<TrafficAdmin>;
+  onSaveTraffic?: (body: { enabled?: boolean; source?: TrafficAdminSource }) => Promise<{ view?: TrafficAdmin; error?: string }>;
   onLoadAI?: () => Promise<ClusterAIView>;
   onSaveAI?: (body: ClusterAIBody) => Promise<{ view?: ClusterAIView; error?: string }>;
   onLoadDebug?: () => Promise<ClusterDebugView>;

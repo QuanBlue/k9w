@@ -177,6 +177,12 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
 | `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `false` / `1m` / `30` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
 | `metrics.clusters` / `secrets` / `existingSecrets` | `{}` / `{}` / `""` | Declarative per-cluster Prometheus-compatible metrics sources (`--metrics-config`) for Right-sizing and AI; see [Metrics (Prometheus)](#metrics-prometheus) and [Right-sizing](#right-sizing) |
+| `trafficMap.enabled` / `source` | `false` / `auto` | [Traffic map](#traffic-map) (`:traffic` / `:tm`) default switch and source (`auto`, `otel`, `obi`); non-default values lock the field in the console |
+| `trafficMap.obi.enabled` | `false` | Installs OBI, a DaemonSet that serves the bytes between workloads to Prometheus; see [Traffic map](#traffic-map) |
+| `trafficMap.obi.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/open-telemetry/opentelemetry-ebpf-instrumentation/ebpf-instrument` / `v1.0.1` / `""` / `IfNotPresent` | OBI image; a digest wins over the tag |
+| `trafficMap.obi.port` | `8999` | Metrics port, open on the address of every node |
+| `trafficMap.obi.resources` | requests 50m/128Mi, limit 512Mi | Per node |
+| `trafficMap.obi.nodeSelector` / `trafficMap.obi.tolerations` | `{}` / `[]` | Nodes OBI runs on; tainted nodes need a toleration |
 | `volumeStats.enabled` / `port` / `interval` / `insecureSkipTLSVerify` / `caConfigMap` | `false` / `10250` / `60s` / `false` / `""` | PVC/PV `USED` and `%USED` from kubelet `/stats/summary` via a dedicated minimal ServiceAccount; see [Volume statistics](#volume-statistics) |
 | `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and [Mattermost-compatible alerts](#mattermost-compatible-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`), which overrides it until it is set back to this value; remote clusters default to off |
 | `alerts.sendResolved` | `false` | Send the chat channels of every cluster a message when an alert resolves (`--alerts-send-resolved`). `true` locks **Resolved messages** in Admin > Clusters > Edit > Alerts > Limits; `false` leaves it to that switch, off by default. `sendResolved` of a channel (`alerts.telegram.clusters.<id>`, `alerts.mattermostCompatible.clusters.<id>`) wins. Webhooks follow their own `send_resolved` |
@@ -599,7 +605,7 @@ over a later `helm upgrade`:
 | Values | Replaced by | Back to the Helm value |
 |---|---|---|
 | `metrics.clusters.<id>` | Admin > Clusters > Metrics | `<Reset to Helm values>`, then Save |
-| `alerts.enabled`, `rightsizing.enabled` | The switch of the cluster | Set the switch to the Helm value |
+| `alerts.enabled`, `rightsizing.enabled`, `trafficMap.enabled`, `trafficMap.source` | The per-cluster switch or source | Set the field back to the Helm value |
 | `ai.config` (all of it) | Any save in Admin > AI | `<Reset to Helm values>` there (`r`) |
 | `features.*`, `debug.images`, `debug.sysadminProfile`, `debug.nodeRole`, `debug.podTTL`, session and shell timeouts, `logLevel`, `timezone` | Admin > Server and Security | `↺` on the row, then Save |
 | `debug.clusters.<id>`, `debug.node.*` | Admin > Clusters > Edit > Debug | Set back to deployment value in Debug tab, or clear override |
@@ -1299,6 +1305,126 @@ enforces conservative **per-bot-token** client-side limits by default:
 - HTTP `401` marks the channel `unauthorized` and stops retrying until the token is updated. HTTP
   `403` indicates the bot is not in the channel or is blocked by the platform's capability or
   recipient policy.
+
+## Traffic map
+
+Off by default. The traffic map (`:traffic`, alias `:tm`, and `Shift-V` on a Service or workload) shows which workloads call which, and adds a 24 h caller notice to Delete and Scale-to-0 dialogs, by reading metrics from the cluster's configured Prometheus-compatible metrics source (`metrics.clusters.<id>` or **Admin > Clusters > Edit > Metrics source**). k9w never queries Jaeger and captures no packets itself.
+
+### Switching it on
+
+- **Per cluster in the console.** A `k9w:super-admin` turns the map on or off and chooses its source (`auto`, `otel`, or `obi`) in **Admin > Clusters > Edit > General > Traffic map** (`GET/PUT /api/admin/clusters/{id}/traffic`), with a two-factor step-up. Changes are audited as `traffic_map_switch`, stored in `k9w-clusters`, and take effect across all replicas without a restart. Setting a field back to the deployment default removes the override.
+- **In Helm or flags.** `trafficMap.enabled` (`--traffic-map` / `K9W_TRAFFIC_MAP`, default `false`) enables the map by default on every cluster; `trafficMap.source` (`--traffic-map-source` / `K9W_TRAFFIC_MAP_SOURCE`, default `auto`) sets the source. Setting `trafficMap.enabled=true` or a non-default `trafficMap.source` (`otel` or `obi`) locks that field in the console (`409 helm_managed`).
+- **Read-only mode.** Reading the traffic map needs no write permission, so `features.readOnly: true` does not turn it off.
+- **Interpretation.** No arrow means **not seen**, never **not used**. Workloads without traces appear dimmed as `(not traced)` when called by a traced service, and calls between two untraced workloads are invisible until OBI is enabled.
+
+### OpenTelemetry Collector (`otel`)
+
+k9w reads the `traces_service_graph_*` metrics produced by the OpenTelemetry Collector's `service_graph` connector and scraped by Prometheus or VictoriaMetrics.
+
+```text
+traced apps --OTLP--> existing Collector pods           graph Collector (1 pod)
+                      k8s_attributes           traceID  service_graph connector
+                      |-- existing pipeline --> Jaeger   |
+                      +-- load_balancing --------------> +--> :8889 --> Prometheus --> k9w
+```
+
+- **Why a second Collector.** `service_graph` pairs a caller's client span with the callee's server span in memory. When the existing Collector runs several pods, the two halves of a call land on different pods and the pair is lost. Forwarding a copy via `load_balancing` (`routing_key: traceID`) to a dedicated graph Collector keeps every trace on one pod, leaves the existing Jaeger pipeline untouched, and isolates failures (if the graph Collector stops, only the traffic map goes stale). Starting with 1 replica is enough; using `load_balancing` from the start means scaling later is just a replica change.
+- **One graph Collector per cluster.** Shared Prometheus or VictoriaMetrics stores separate clusters by a cluster label (`metrics.clusters.<id>.filter`). A single shared graph Collector would label every edge with its own cluster and mix clusters together. Run one graph Collector per cluster fed only by that cluster's applications, and filter out spans forwarded from another cluster on `cluster.name`; cross-cluster calls then end at an **External** node instead of duplicating or mislabelling edges.
+
+**1. Existing Collector (added parts).** Run `k8s_attributes` in the first Collector (in the second Collector every connection comes from the first Collector's IP, so pods can no longer be resolved by IP) and add a separate `traces/graph` pipeline pointing at a headless Service for the graph Collector. Note that `resolver.dns.port` **must be a quoted string** (`"4317"`):
+
+```yaml
+processors:
+  k8s_attributes:
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.deployment.name
+        - k8s.statefulset.name
+        - k8s.daemonset.name
+        - k8s.pod.name
+exporters:
+  load_balancing:
+    routing_key: traceID
+    protocol:
+      otlp:
+        tls:
+          insecure: true
+    resolver:
+      dns:
+        hostname: otel-graph-headless.observability.svc.cluster.local
+        port: "4317"   # must be a quoted string
+service:
+  pipelines:
+    traces/graph:      # separate pipeline: the existing Jaeger pipeline is unchanged
+      receivers: [otlp]
+      processors: [memory_limiter, k8s_attributes]
+      exporters: [load_balancing]
+```
+
+**2. Graph Collector.** Deploy a single-replica Collector with a headless Service on port `4317` and scrape port `8889` from Prometheus:
+
+```yaml
+connectors:
+  service_graph:
+    dimensions:
+      - cluster.name
+      - k8s.namespace.name
+      - k8s.deployment.name
+      - k8s.statefulset.name
+      - k8s.daemonset.name
+    virtual_node_peer_attributes:
+      - peer.service
+      - server.address
+      - net.peer.name
+      - db.name
+      - db.system
+    virtual_node_extra_label: true
+    store:
+      ttl: 10s
+      max_items: 10000
+exporters:
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [service_graph]
+    metrics:
+      receivers: [service_graph]
+      exporters: [prometheus]
+```
+
+**Collector version and operational notes:**
+
+- **Component names (`0.128.0` vs newer).** The connector is *alpha* and is included only in the `contrib` and `k8s` Collector distributions. In Collector **0.128.0**, the component names have no underscores: use `servicegraph` instead of `service_graph` and `loadbalancing` instead of `load_balancing`. Newer releases use `service_graph` and `load_balancing` as shown above. Virtual nodes are enabled by default in 0.128.0.
+- **Untraced targets and series cardinality.** Including `server.address` in `virtual_node_peer_attributes` lets k9w resolve untraced Services in the caller's namespace. Never add `k8s.pod.name` to `dimensions`. If applications call many distinct external hosts, drop or normalize external `server.address` attributes before the connector to keep Prometheus cardinality bounded.
+- **Metrics written by remote write.** If you push metrics via remote write instead of scraping `:8889`, attach a unique per-replica label so multiple pods do not overwrite each other's series.
+- **NetworkPolicy and sizing.** Allow existing Collector pods to reach the graph Collector on TCP `4317` and Prometheus to scrape TCP `8889`. Tested with 3 existing Collector pods and 1 graph pod (`contrib` 0.128.0), each pod used about `3m` CPU and `35–60 MiB` RAM at a few calls per second; size the graph Collector on staging for your span rate.
+- **Sampling (Jaeger pipeline only).** Adding `traces/graph` adds no load to Jaeger. To cut Jaeger volume, place `probabilistic_sampler` **in the Collector on the Jaeger pipeline only** (not in the applications) so the traffic map still counts every span.
+- **Filtered callers give no arrow.** If a caller's spans are dropped before reaching the graph Collector (for example, spans forwarded from another cluster dropped by a `cluster.name` filter, or spans dropped by a filter or application-side sampling), calls from that caller produce **no arrow** at all. The connector emits `user` ("Untraced caller") only for a server span that has no parent span.
+- **How to undo.** Remove `traces/graph` and the `load_balancing` exporter from the existing Collector configuration and roll it out, then delete the graph Collector Deployment and headless Service. The existing Jaeger pipeline is unaffected throughout.
+
+### OBI (eBPF network flows)
+
+As an alternative to tracing — or to fill in edges for workloads that do not emit traces — `--set trafficMap.obi.enabled=true` installs [OpenTelemetry eBPF Instrumentation](https://opentelemetry.io/docs/zero-code/obi/network/) (OBI) in network mode: one pod per node that counts bytes per second between workloads without changing or restarting applications and without sending anything to Jaeger.
+
+When both OTel and OBI metrics are present and `trafficMap.source` is `auto`, `otel` figures win and `obi` only adds edges that `otel` does not have; the two are never summed. Set `trafficMap.source: obi` (or select OBI in the console) to read OBI alone.
+
+- **No database.** The figures are kept in Prometheus or VictoriaMetrics. It must scrape the pods: they carry the `prometheus.io/scrape`, `port` and `path` annotations; a Prometheus Operator install needs a PodMonitor for port `metrics`.
+- **Metric.** `obi_network_flow_bytes_total`, with namespace, name and type of both workloads and the `direction`. No pod names, addresses or ports. No request count, errors or latency.
+- **Double counting and directions.** A call through a Service is reported twice, once for the Service and once for the workload behind it (k9w drops rows where either owner type is `Service`). `direction="response"` runs from the callee back to the caller (k9w swaps it rather than drawing a second arrow). `direction="unknown"` covers UDP such as DNS and connections that were already open when OBI started (shown without an arrow head).
+- **DNS and nodes.** Lookups to CoreDNS are drawn only in the map of `kube-system` and around CoreDNS itself, because every workload makes them. Traffic of a node (kubelet probes, `hostNetwork` pods) appears as External, and does not count as a caller in the Delete and Scale to 0 dialogs.
+- **Multi-node lower bound.** A call between two nodes is reported by the agents on both nodes with the same bytes, while a call inside a node is reported once. k9w takes the maximum over agents (`instance`), never the sum; for workloads spread across several nodes, the reported bytes per second are therefore a **lower bound**.
+- **Log.** OBI warns at start that `CAP_PERFMON` is missing. The network metrics work without it.
+- **Rights.** Not privileged: `CAP_BPF` and `CAP_NET_RAW`, as root, on the host network. Its own ServiceAccount reads pods, services, nodes and replicasets. A namespace that enforces the `baseline` or `restricted` Pod Security Standard refuses these pods. See [security.md](security.md#traffic-map).
+- **Firewall warning.** The metrics port (`trafficMap.obi.port`, default `8999`) is open on the address of every node without authentication, and NetworkPolicies usually do not apply to `hostNetwork` pods. Limit port `8999` to Prometheus in your node firewall.
+- **Nodes.** Linux 5.8 or later with BTF (RHEL family from 4.18).
+- **This cluster only.** Remote clusters need their own OBI install.
+
+For a trial, label one node and set `trafficMap.obi.nodeSelector` to that label, then watch the CPU and memory of the pod.
 
 ## Volume statistics
 

@@ -2062,4 +2062,91 @@ describe("ClusterEditModal: General's section sidebar", () => {
     expect(textOf(look())).not.toContain("*");
     m.dispose();
   });
+
+  it("Traffic map section: loads detection, edits switch and source, respects Helm locks, saves and discards", async () => {
+    const onLoadTraffic = vi.fn(async () => ({
+      cluster: "prod",
+      enabled: false,
+      enabledSource: "deployment" as const,
+      deploymentEnabled: false,
+      writable: true,
+      source: "auto" as const,
+      sourceSource: "deployment" as const,
+      deploymentSource: "auto" as const,
+      helmSource: false,
+      detected: { otel: true, obi: false, labels: true },
+    }));
+    const onSaveTraffic = vi.fn(async (body: { enabled?: boolean; source?: "auto" | "otel" | "obi" }) => ({
+      view: {
+        cluster: "prod",
+        enabled: body.enabled ?? false,
+        enabledSource: "web" as const,
+        deploymentEnabled: false,
+        writable: true,
+        source: body.source ?? "auto",
+        sourceSource: "web" as const,
+        deploymentSource: "auto" as const,
+        helmSource: false,
+        detected: { otel: true, obi: false, labels: true },
+      },
+    }));
+    const onSaved = vi.fn();
+
+    const m = mount({ cluster: remoteCluster, initialTab: "traffic", onLoadTraffic, onSaveTraffic, onSaved });
+    await flush();
+    expect(active(m)).toBe("traffic");
+    const txt = textOf(m.root);
+    expect(txt).toContain("Traffic map");
+    expect(txt).toContain("OTel service_graph");
+    expect(txt).toContain("OBI network flows");
+    expect(txt).toContain("k8s labels");
+
+    // Toggle switch & change source, then Discard
+    const cb = m.byId("tm-enabled")!;
+    cb.props.onChange({ currentTarget: { checked: true } });
+    const srcSel = selects.find((s) => s.id === "tm-source");
+    expect(srcSel).toBeTruthy();
+    srcSel.onChange("otel");
+    await flush();
+    expect(m.btn("Save")?.props.disabled).toBe(false);
+
+    m.btn("Discard")!.props.onClick();
+    await flush();
+    expect(m.btn("Save")?.props.disabled).toBe(true);
+
+    // Toggle again & Save
+    m.byId("tm-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    selects.findLast((s) => s.id === "tm-source")!.onChange("obi");
+    await flush();
+    await m.btn("Save")!.props.onClick();
+    await flush();
+    expect(onSaveTraffic).toHaveBeenCalledWith({ enabled: true, source: "obi" });
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ saved: ["traffic"], trafficEnabled: true }));
+    m.dispose();
+
+    // Helm-locked enabled & source disable both controls
+    selects.length = 0;
+    const locked = mount({
+      cluster: remoteCluster,
+      initialTab: "traffic",
+      inCluster: true,
+      onLoadTraffic: vi.fn(async () => ({
+        cluster: "prod",
+        enabled: true,
+        enabledSource: "deployment" as const,
+        deploymentEnabled: true,
+        writable: true,
+        source: "otel" as const,
+        sourceSource: "deployment" as const,
+        deploymentSource: "otel" as const,
+        helmSource: true,
+        detected: { otel: true, obi: false, labels: false, error: "missing k8s labels" },
+      })),
+    });
+    await flush();
+    expect(locked.byId("tm-enabled")!.props.disabled).toBe(true);
+    expect(selects.findLast((s) => s.id === "tm-source")!.disabled).toBe(true);
+    expect(textOf(locked.root)).toContain("missing k8s labels");
+    locked.dispose();
+  });
 });

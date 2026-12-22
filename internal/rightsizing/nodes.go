@@ -297,7 +297,7 @@ func nodeUsage(ctx context.Context, col *Collector, scope string, q Query, infos
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				answers[i], errs[i] = col.Do(ctx, scope, q, r.expr)
+				answers[i], errs[i] = col.Do(ctx, scope, q, r.expr, reportFresh)
 			}()
 		}
 		wg.Wait()

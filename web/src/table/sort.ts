@@ -19,9 +19,19 @@ export function parseAge(s: string): number {
   return total;
 }
 
+const BYTE_UNIT: Record<string, number> = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 };
+
+/** "12.5 KB/s" -> bytes/s. Non-numeric ("-") returns NaN so it sorts after numbers. */
+function parseByteRate(s: string): number {
+  const m = /^(\d+(?:\.\d+)?)\s*(b|kb|mb|gb|tb)\/s$/i.exec(s.trim());
+  if (!m) return Number.NaN;
+  return Number(m[1]) * (BYTE_UNIT[m[2]!.toLowerCase()] ?? 1);
+}
+
 /** Comparable value for a cell of the named column. */
 export function sortValue(col: string, text: string): string | number {
   if (col === "AGE" || col === "LAST SEEN" || col === "DURATION") return parseAge(text);
+  if (col === "BYTES/S") return parseByteRate(text);
   if (col === "RESTARTS" || col === "COUNT") {
     const n = parseInt(text, 10);
     return Number.isNaN(n) ? -1 : n;

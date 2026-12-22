@@ -18,4 +18,8 @@ describe("commandRows", () => {
     expect(commandRows({ rightSizing: true }).flat().join(" ")).toMatch(/:rightsizing .*\(also :rsz\)/);
     expect(commandRows({}).flat().join(" ")).not.toContain(":rightsizing");
   });
+  it("lists :traffic and :tm only when traffic map is on", () => {
+    expect(commandRows({ trafficMap: true }).flat().join(" ")).toMatch(/:traffic .*\(also :tm\)/);
+    expect(commandRows({}).flat().join(" ")).not.toContain(":traffic");
+  });
 });

@@ -26,6 +26,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/overview"
 	"github.com/QuanBlue/k9w/internal/portforward"
+	"github.com/QuanBlue/k9w/internal/promcache"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/pulses"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
@@ -179,6 +180,11 @@ type Options struct {
 	RightSizingOn func() bool
 	// RightSizingClusterOn overrides RightSizingOn per cluster when set.
 	RightSizingClusterOn func(cluster string) bool
+	// TrafficOn says whether the service traffic map is on for cluster; nil: off.
+	TrafficOn func(cluster string) bool
+	// TrafficSource returns the configured traffic map source ("auto", "otel"
+	// or "obi") for cluster; nil or empty defaults to "auto".
+	TrafficSource func(cluster string) string
 	// FeaturesFn, when set, supplies Config.Features dynamically at runtime.
 	FeaturesFn func() config.Features
 	// DebugFn, when set, supplies Config.Debug dynamically at runtime.
@@ -233,12 +239,16 @@ type Server struct {
 	rightSizing          *rightsizing.Engine
 	rightSizingOn        func() bool
 	rightSizingClusterOn func(cluster string) bool
+	trafficOn            func(cluster string) bool
+	trafficSource        func(cluster string) string
+	trafficMu            sync.Mutex
+	trafficMemo          map[string]trafficCacheEntry
 	featuresFn           func() config.Features
 	debugFn              func() config.Debug
 	clusterDebugFn       func(cluster string) ws.ClusterDebug
 	timezoneFn           func() string
 	sizing               SizingSources
-	collector            *rightsizing.Collector
+	collector            *promcache.Collector
 	sizingMu             sync.Mutex
 	sizingMemo           map[string]sizingCacheEntry
 	security             func(kind, user, ip string)
@@ -363,12 +373,14 @@ func New(o Options) (*Server, error) {
 		rightSizing:          o.RightSizing,
 		rightSizingOn:        o.RightSizingOn,
 		rightSizingClusterOn: o.RightSizingClusterOn,
+		trafficOn:            o.TrafficOn,
+		trafficSource:        o.TrafficSource,
 		featuresFn:           o.FeaturesFn,
 		debugFn:              o.DebugFn,
 		clusterDebugFn:       o.ClusterDebugFn,
 		timezoneFn:           o.TimezoneFn,
 		sizing:               o.Sizing,
-		collector:            &rightsizing.Collector{},
+		collector:            &promcache.Collector{},
 		accounts:             o.Accounts,
 		protect:              protect.ForConfig(o.Config).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:                 diag.NewCache(diagTTL, 8, 512),
@@ -496,6 +508,10 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/rightsizing", s.api(s.handleRightSizing))
 	mux.Handle("/api/rightsizing/report", s.apiTimed(sizingTimeout, s.handleSizingReport))
 	mux.Handle("/api/rightsizing/projection", s.apiPost(s.handleProjection))
+	mux.Handle("/api/traffic", s.apiTimed(trafficTimeout, s.handleTraffic))
+	mux.Handle("/api/traffic/focus", s.apiTimed(trafficTimeout, s.handleTrafficFocus))
+	mux.Handle("/api/traffic/edge", s.apiTimed(trafficTimeout, s.handleTrafficEdge))
+	mux.Handle("/api/traffic/callers", s.apiTimed(trafficTimeout, s.handleTrafficCallers))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))

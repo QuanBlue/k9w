@@ -7,6 +7,7 @@ import { MANAGED_SETTINGS_TEXT } from "../../adminSettings";
 import { clearClusterShadowed, type ClusterAIModel, type SettingInfo } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import { ceilingText, LOOK_COLORS, SHARED_IDENTITY, type FormField } from "../../clusters";
+import type { TrafficAdminSource } from "../../traffic";
 import { Check } from "../Check";
 import { ClusterMark } from "../ClusterMark";
 import { InfoTip } from "../InfoTip";
@@ -738,6 +739,154 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
   );
 }
 
+const TRAFFIC_SOURCES: { value: TrafficAdminSource; label: string }[] = [
+  { value: "auto", label: "Auto (OTel first, OBI fills gaps)" },
+  { value: "otel", label: "OpenTelemetry Collector (otel)" },
+  { value: "obi", label: "OpenTelemetry eBPF (obi)" },
+];
+
+function TrafficSection(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <Show when={props.store.hasTrafficLoader()}>
+      <div class="ce-section ce-traffic-section ce-sizing" ref={(el) => props.store.setTrafficSectionEl(el)}>
+        <h4 class="ce-section-title">Traffic map</h4>
+        <Show when={props.store.trafficLoadErr()}>
+          <div class="cl-err" role="alert">
+            {props.store.trafficLoadErr()}
+          </div>
+        </Show>
+        <Show when={!props.store.trafficLoaded() && !props.store.trafficLoadErr()}>
+          <div class="cl-hint">Loading traffic map settings…</div>
+        </Show>
+        <Show when={props.store.trafficLoaded() && props.store.trafficView()}>
+          {(v) => {
+            const inCluster = () => props.store.inCluster();
+            const badgeState = () => (v().enabledSource === "web" ? "override" : v().deploymentEnabled ? "helm" : "default");
+            const reverting = () =>
+              v().enabledSource === "web" &&
+              props.store.trafficDirty() &&
+              props.store.trafficEnabled() === v().deploymentEnabled;
+            const srcBadgeState = () => (v().helmSource ? "helm" : v().sourceSource === "web" ? "override" : "default");
+            return (
+              <>
+                <p class="ce-sizing-status">
+                  Traffic map for <b>{props.store.cluster().id}</b> is currently{" "}
+                  <b classList={{ "set-val-on": v().enabled, "set-val-off": !v().enabled }}>{v().enabled ? "on" : "off"}</b>{" "}
+                  <SourceBadge
+                    state={badgeState()}
+                    inCluster={inCluster()}
+                    localKind="flag"
+                    helmKey="trafficMap.enabled"
+                    secretName={inCluster() ? "k9w-clusters" : undefined}
+                    baselineValue={v().enabledSource === "web" ? (v().deploymentEnabled ? "on" : "off") : undefined}
+                    showBaseline
+                  />
+                  <Show when={reverting()}>
+                    {" "}
+                    <span class="set-pending-chip">{inCluster() ? "will revert to Helm on Save" : "will revert to default on Save"}</span>
+                  </Show>
+                </p>
+
+                <div class="info-tip-check">
+                  <Check
+                    id="tm-enabled"
+                    class="check"
+                    disabled={v().writable === false || props.store.trafficEnabledHelmSet()}
+                    aria-describedby="tm-enabled-help"
+                    checked={props.store.trafficEnabled()}
+                    onChange={(checked) => props.store.onTrafficEnabledChange(checked)}
+                  >
+                    <span class="acct-group">Enable traffic map for this cluster</span>
+                  </Check>
+                  <InfoTip
+                    id="tm-enabled-help"
+                    for="tm-enabled"
+                    label="Info for traffic map"
+                    text="Serves :traffic (:tm), Shift-V focus maps, and caller notices on Delete and Scale-to-0 using this cluster's Metrics source. Applies live without a restart."
+                  />
+                  <Show when={v().enabledSource === "web" && v().writable !== false && props.store.trafficEnabled() !== v().deploymentEnabled}>
+                    <button
+                      type="button"
+                      class="btn"
+                      onClick={() => props.store.onTrafficEnabledChange(v().deploymentEnabled)}
+                    >
+                      {inCluster() ? "<Reset to Helm>" : "<Reset to default>"}
+                    </button>
+                  </Show>
+                </div>
+
+                <div class="cl-grid">
+                  <span class="cl-label info-tip-label">
+                    <label for="tm-source">Source</label>
+                    <InfoTip
+                      id="tm-source-help"
+                      for="tm-source"
+                      label="Info for traffic map source"
+                      text="Auto uses OpenTelemetry Collector service_graph metrics first and lets OBI fill missing edges (never summed). Choose otel or obi to read only one source."
+                    />
+                  </span>
+                  <div class="cl-ctl">
+                    <Select
+                      id="tm-source"
+                      disabled={v().writable === false || props.store.trafficSourceHelmSet()}
+                      aria-describedby="tm-source-help"
+                      value={props.store.trafficSource()}
+                      options={TRAFFIC_SOURCES}
+                      onChange={(val) => props.store.onTrafficSourceChange(val as TrafficAdminSource)}
+                    />
+                    <Show when={v().helmSource || v().sourceSource === "web"}>
+                      {" "}
+                      <SourceBadge
+                        state={srcBadgeState()}
+                        inCluster={inCluster()}
+                        localKind="flag"
+                        helmKey="trafficMap.source"
+                        secretName={inCluster() ? "k9w-clusters" : undefined}
+                        baselineValue={v().sourceSource === "web" ? v().deploymentSource : undefined}
+                        showBaseline
+                      />
+                    </Show>
+                  </div>
+                </div>
+
+                <Show when={v().detected}>
+                  {(det) => (
+                    <div class="cl-test" classList={{ "cl-test-bad": !!det().error }} role="status" aria-label="Traffic metrics detection">
+                      <div>
+                        <span class="cl-test-k">Detected: </span>
+                        <span>OTel service_graph </span>
+                        <span class={det().otel ? "cl-ok" : "cl-dim"}>{det().otel ? "yes" : "no"}</span>
+                        <span class="cl-test-k"> · OBI network flows </span>
+                        <span class={det().obi ? "cl-ok" : "cl-dim"}>{det().obi ? "yes" : "no"}</span>
+                        <span class="cl-test-k"> · k8s labels </span>
+                        <span class={det().labels ? "cl-ok" : "cl-warnc"}>{det().labels ? "yes" : "missing"}</span>
+                      </div>
+                      <Show when={det().error}>
+                        <div class="cl-test-warn">! {det().error}</div>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+
+                <Show when={v().writable === false}>
+                  <div class="cl-hint" role="note">
+                    The clusters store is read-only; traffic map settings cannot be changed here.
+                  </div>
+                </Show>
+              </>
+            );
+          }}
+        </Show>
+        <Show when={props.store.trafficErr()}>
+          <div class="cl-err" role="alert">
+            {props.store.trafficErr()}
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
 /** The id of a model without its provider, which the card shows on its own. */
 const modelId = (m: ClusterAIModel) => (m.ref.startsWith(`${m.provider}/`) ? m.ref.slice(m.provider.length + 1) : m.ref);
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -928,9 +1077,12 @@ export function GeneralTab(props: { store: ClusterEditStore }): JSX.Element {
           <LookSection store={props.store} />
         </Show>
 
-        {/* ---- Right-sizing & AI Assistant (super-admin only) ---- */}
+        {/* ---- Right-sizing, Traffic map & AI Assistant (super-admin only) ---- */}
         <Show when={!props.store.restricted() && sec() === "rightsizing"}>
           <RightSizingSection store={props.store} />
+        </Show>
+        <Show when={!props.store.restricted() && sec() === "traffic"}>
+          <TrafficSection store={props.store} />
         </Show>
         <Show when={!props.store.restricted() && sec() === "ai"}>
           <AISection store={props.store} />

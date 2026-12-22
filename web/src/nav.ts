@@ -19,6 +19,13 @@ export function xrayable(r: Pick<ResourceInfo, "group" | "resource">): boolean {
   return XRAYABLE.has(`${r.group}/${r.resource}`);
 }
 
+const TRAFFICABLE = new Set(["/services", "apps/deployments", "apps/statefulsets", "apps/daemonsets"]);
+
+/** Services, Deployments, StatefulSets and DaemonSets have a focus traffic map (Shift-V) and caller checks. */
+export function trafficable(r: Pick<ResourceInfo, "group" | "resource">): boolean {
+  return TRAFFICABLE.has(`${r.group}/${r.resource}`);
+}
+
 export interface OwnerRef {
   apiVersion: string;
   kind: string;

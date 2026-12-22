@@ -82,6 +82,18 @@ good clusters-netpol "${url[@]}" --set 'clusters.allowCidrs={10.96.0.0/12}' --se
   --set 'networkPolicy.egressToClusters[0].cidrs={203.0.113.10/32,198.51.100.0/24}' --set 'networkPolicy.egressToClusters[0].ports={6443}' \
   --set 'networkPolicy.egressToClusters[1].cidrs={192.0.2.0/24}'
 good ai-cidrs "${url[@]}" --set 'ai.allowCidrs={127.0.0.0/8}' --set 'ai.denyCidrs={10.244.0.0/16,10.96.0.0/12}'
+good obi "${url[@]}" --set trafficMap.obi.enabled=true
+good obi-options "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.port=9400 --set 'trafficMap.obi.tolerations[0].operator=Exists' --set 'trafficMap.obi.nodeSelector.trial=yes' --set "trafficMap.obi.image.digest=sha256:$(printf 'a%.0s' {1..64})"
+good traffic-map "${url[@]}" --set trafficMap.enabled=true --set trafficMap.source=otel
+good traffic-map-obi "${url[@]}" --set trafficMap.enabled=true --set trafficMap.source=obi --set trafficMap.obi.enabled=true
+good traffic-map-older-values "${url[@]}" --set trafficMap=null
+grep -A1 'name: K9W_TRAFFIC_MAP$' "$out/defaults.yaml" | grep -q 'value: "false"' || { echo "FAIL  defaults: K9W_TRAFFIC_MAP is not false"; fail=1; }
+! grep -q 'name: K9W_TRAFFIC_MAP_SOURCE$' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_TRAFFIC_MAP_SOURCE should be omitted for auto"; fail=1; }
+grep -A1 'name: K9W_TRAFFIC_MAP$' "$out/traffic-map.yaml" | grep -q 'value: "true"' || { echo "FAIL  traffic-map: K9W_TRAFFIC_MAP missing"; fail=1; }
+grep -A1 'name: K9W_TRAFFIC_MAP_SOURCE$' "$out/traffic-map.yaml" | grep -q 'value: "otel"' || { echo "FAIL  traffic-map: K9W_TRAFFIC_MAP_SOURCE is not otel"; fail=1; }
+grep -A1 'name: K9W_TRAFFIC_MAP_SOURCE$' "$out/traffic-map-obi.yaml" | grep -q 'value: "obi"' || { echo "FAIL  traffic-map-obi: K9W_TRAFFIC_MAP_SOURCE is not obi"; fail=1; }
+grep -A1 'name: K9W_TRAFFIC_MAP$' "$out/traffic-map-older-values.yaml" | grep -q 'value: "false"' || { echo "FAIL  traffic-map-older-values: K9W_TRAFFIC_MAP is not false"; fail=1; }
+! grep -q 'name: K9W_TRAFFIC_MAP_SOURCE$' "$out/traffic-map-older-values.yaml" || { echo "FAIL  traffic-map-older-values: unexpected K9W_TRAFFIC_MAP_SOURCE"; fail=1; }
 good volstats "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
 good volstats-ca "${url[@]}" --set volumeStats.enabled=true --set volumeStats.caConfigMap=kubelet-ca --set volumeStats.port=10255
 good volstats-strict "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
@@ -1496,6 +1508,10 @@ echo "== refuse"
 bad volstats-insecure-and-ca "exclude each other" "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set volumeStats.caConfigMap=ca
 bad volstats-strict-no-kubelet-cidrs "networkPolicy.kubelet.cidrs" "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 bad volstats-bad-interval "interval" "${url[@]}" --set volumeStats.interval=soon
+bad obi-bad-port "port" "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.port=0
+bad obi-privileged "obi" "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.privileged=true
+bad traffic-map-bad-source "source" "${url[@]}" --set trafficMap.source=jaeger
+bad traffic-map-unknown-key "additional properties" "${url[@]}" --set trafficMap.unknownKey=true
 bad volstats-bad-port "port" "${url[@]}" --set volumeStats.port=0
 bad volstats-unknown-key "volumeStats" "${url[@]}" --set volumeStats.nodeProxy=true
 bad empty-url "externalURL"

@@ -705,6 +705,43 @@
         "certificateExpiry": {"type": "boolean"}
       }
     },
+    "trafficMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "source": {"enum": ["auto", "otel", "obi"]},
+        "obi": {
+          "description": "OpenTelemetry eBPF Instrumentation in network mode: a DaemonSet that serves the bytes between workloads to Prometheus.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "repository": {"type": "string", "minLength": 1},
+                "tag": {"type": "string", "minLength": 1},
+                "digest": {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"},
+                "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+              }
+            },
+            "port": {"$ref": "#/definitions/port"},
+            "resources": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "requests": {"$ref": "#/definitions/resourceList"},
+                "limits": {"$ref": "#/definitions/resourceList"}
+              }
+            },
+            "nodeSelector": {"type": "object"},
+            "tolerations": {"type": "array"}
+          }
+        }
+      }
+    },
     "volumeStats": {
       "type": "object",
       "additionalProperties": false,

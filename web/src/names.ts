@@ -28,3 +28,6 @@ export const ALERTS_RES = "k9w-alerts";
 export const OVERVIEW_RES = "overview";
 /** The blocks of the overview, each a detail of its own: /ns/_/overview/<block> (BLOCKS of overview.ts). */
 export const OVERVIEW_BLOCKS: readonly string[] = ["attention", "namespaces", "cluster", "events"];
+
+/** The route resource of the service traffic map (:traffic / :tm): /ns/<namespace>/traffic. */
+export const TRAFFIC_RES = "traffic";

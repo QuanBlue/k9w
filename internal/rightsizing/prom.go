@@ -12,16 +12,15 @@ import (
 	"math"
 	"strconv"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/promcache"
 )
 
 // Sample is one series of an instant query.
-type Sample struct {
-	Labels map[string]string
-	Value  float64
-}
+type Sample = promcache.Sample
 
 // Query runs one PromQL instant query.
-type Query func(ctx context.Context, expr string) ([]Sample, error)
+type Query = promcache.Query
 
 const (
 	// The characters the controllers use in generated name suffixes

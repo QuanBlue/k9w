@@ -16,7 +16,7 @@ import {
   type ClusterEditTabId,
 } from "../clusterEdit";
 import type { PrimaryValues } from "../PrimaryDialog";
-import type { AccessSlice, AISlice, DebugSlice, GeneralSlice, MetricsSlice, SizingSlice } from "./slices";
+import type { AccessSlice, AISlice, DebugSlice, GeneralSlice, MetricsSlice, SizingSlice, TrafficSlice } from "./slices";
 import type { ClusterEditModalProps } from "./types";
 
 export interface ClusterEditSaveCtx {
@@ -44,6 +44,7 @@ export interface ClusterEditSaveCtx {
   met: MetricsSlice;
   dbg: DebugSlice;
   sz: SizingSlice;
+  tm: TrafficSlice;
   ai: AISlice;
 }
 
@@ -121,7 +122,7 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
           markInvalid("debug");
         }
       }
-    } else if (id !== "rightsizing" && id !== "ai" && id !== "rbac") {
+    } else if (id !== "rightsizing" && id !== "traffic" && id !== "ai" && id !== "rbac") {
       const msg = ctx.extraTab(id)?.validate?.();
       if (msg) {
         ctx.setExtraErrs((prev) => ({ ...prev, [id]: msg }));
@@ -143,6 +144,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   ctx.met.setMetricsErr("");
   ctx.dbg.setDebugErr("");
   ctx.sz.setSizingErr("");
+  ctx.tm.setTrafficErr("");
   ctx.ai.setAiErr("");
   ctx.setExtraErrs({});
 
@@ -186,6 +188,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   let rbacStaleResult: boolean | undefined;
   let promotedResult: PromotedLink[] | undefined;
   let sizingResult: boolean | undefined;
+  let trafficResult: boolean | undefined;
   let metricsClearedResult = false;
   let primaryPending: PrimaryValues | undefined;
 
@@ -217,6 +220,42 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
     }
   };
 
+  const saveTraffic = async () => {
+    if (!ctx.props.onSaveTraffic) return;
+    const body: { enabled?: boolean; source?: "auto" | "otel" | "obi" } = {};
+    if (!ctx.tm.trafficEnabledHelmSet() && ctx.tm.trafficEnabled() !== ctx.tm.trafficInitEnabled()) {
+      body.enabled = ctx.tm.trafficEnabled();
+    }
+    if (!ctx.tm.trafficSourceHelmSet() && ctx.tm.trafficSource() !== ctx.tm.trafficInitSource()) {
+      body.source = ctx.tm.trafficSource();
+    }
+    const res = await ctx.props.onSaveTraffic(body);
+    if (res.error) {
+      ctx.tm.setTrafficErr(res.error);
+      failTab("traffic", res.error);
+    } else {
+      if (res.view) {
+        ctx.tm.applyTrafficView(res.view);
+        trafficResult = res.view.enabled;
+      } else {
+        const cur = ctx.tm.trafficView();
+        const en = body.enabled ?? ctx.tm.trafficEnabled();
+        const src = body.source ?? ctx.tm.trafficSource();
+        trafficResult = en;
+        if (cur) {
+          ctx.tm.applyTrafficView({
+            ...cur,
+            enabled: en,
+            enabledSource: body.enabled !== undefined ? "web" : cur.enabledSource,
+            source: src,
+            sourceSource: body.source !== undefined ? "web" : cur.sourceSource,
+          });
+        }
+      }
+      saved.push("traffic");
+    }
+  };
+
   const saveAI = async () => {
     if (!ctx.props.onSaveAI) return;
     const body: ClusterAIBody = {
@@ -243,6 +282,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   // On primary clusters, folded General sub-sections run before restarting tabs so any failure prevents restart.
   if (ctx.primary() && ctx.lookDirty()) await saveLook();
   if (ctx.primary() && !aborted && ctx.sz.sizingDirty()) await saveSizing();
+  if (ctx.primary() && !aborted && ctx.tm.trafficDirty()) await saveTraffic();
   if (ctx.primary() && !aborted && ctx.ai.aiDirty()) await saveAI();
 
   for (const id of order) {
@@ -286,6 +326,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       }
       if (!aborted && ctx.lookDirty()) await saveLook();
       if (!aborted && ctx.sz.sizingDirty()) await saveSizing();
+      if (!aborted && ctx.tm.trafficDirty()) await saveTraffic();
       if (!aborted && ctx.ai.aiDirty()) await saveAI();
     } else if (id === "access") {
       const all = ctx.ac.acEntries();
@@ -428,7 +469,9 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
         ? "Label & colour"
         : id === "rightsizing"
           ? "Right-sizing"
-          : id === "ai"
+          : id === "traffic"
+            ? "Traffic map"
+            : id === "ai"
             ? "AI Assistant"
             : id === "rbac"
               ? "RBAC YAML"
@@ -442,6 +485,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
         rbacStale: rbacStaleResult,
         promoted: promotedResult,
         sizingEnabled: sizingResult,
+        trafficEnabled: trafficResult,
         metricsCleared: metricsClearedResult,
       });
     }
@@ -455,6 +499,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       rbacStale: rbacStaleResult,
       promoted: promotedResult,
       sizingEnabled: sizingResult,
+      trafficEnabled: trafficResult,
       metricsCleared: metricsClearedResult,
       primaryPending,
     });
@@ -470,6 +515,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       rbacStale: rbacStaleResult,
       promoted: promotedResult,
       sizingEnabled: sizingResult,
+      trafficEnabled: trafficResult,
       metricsCleared: metricsClearedResult,
     });
     return;
@@ -481,6 +527,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
     rbacStale: rbacStaleResult,
     promoted: promotedResult,
     sizingEnabled: sizingResult,
+    trafficEnabled: trafficResult,
     metricsCleared: metricsClearedResult,
   });
 

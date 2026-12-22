@@ -59,7 +59,9 @@ const MAX_EXEC = 2;
 // Appendix C: K9W_MOCK_METRICS=0 answers stats and usage cells as unavailable.
 const METRICS = env.K9W_MOCK_METRICS !== "0";
 const STATS_MS = Number(env.K9W_MOCK_STATS_MS ?? 15_000);
-const FEATURES = { readOnly: true, exec: EXEC, secretReveal: false, portForward: false };
+const TRAFFIC = env.K9W_MOCK_TRAFFIC !== "0";
+const TRAFFIC_MODE = env.K9W_MOCK_TRAFFIC_MODE ?? "normal";
+const FEATURES = { readOnly: env.K9W_MOCK_WRITES === "1" ? false : true, exec: EXEC, secretReveal: false, portForward: false, trafficmap: TRAFFIC };
 
 // Deterministic PRNG so runs are comparable.
 let seed = 42;
@@ -1184,8 +1186,30 @@ const server = http.createServer(async (req, res) => {
       }
       return apiError(req, res, 405, "method_not_allowed", "use GET or PUT");
     }
+    if (pathname.startsWith("/api/admin/clusters/") && pathname.endsWith("/traffic")) {
+      const id = decodeURIComponent(pathname.slice("/api/admin/clusters/".length, -"/traffic".length));
+      if (req.method === "GET") return json(req, res, 200, mockTrafficAdmin(id));
+      if (req.method === "PUT") {
+        const body = await readBody(req);
+        if (!body || typeof body !== "object") return apiError(req, res, 400, "bad_request", "invalid JSON body");
+        if (typeof body.enabled === "boolean") {
+          mockTrafficCfg.enabled = body.enabled;
+          mockTrafficCfg.enabledSource = "web";
+          FEATURES.trafficmap = body.enabled;
+        }
+        if (body.source === "auto" || body.source === "otel" || body.source === "obi") {
+          mockTrafficCfg.source = body.source;
+          mockTrafficCfg.sourceSource = "web";
+        }
+        return json(req, res, 200, mockTrafficAdmin(id));
+      }
+      return apiError(req, res, 405, "method_not_allowed", "use GET or PUT");
+    }
     if (req.method !== "GET") return apiError(req, res, 405, "method_not_allowed", "the mock is read-only");
     if (pathname === "/api/me") return json(req, res, 200, meBody(s));
+    if (pathname === "/api/traffic" || pathname === "/api/traffic/focus" || pathname === "/api/traffic/edge" || pathname === "/api/traffic/callers") {
+      return handleMockTraffic(req, res, pathname, url);
+    }
     if (pathname === "/api/clusters") {
       return json(req, res, 200, {
         clusters: [{ id: "default", displayName: "in-cluster", server: "https://mock:6443", primary: true, status: "ok", role: s ? (USERS.get(s.user)?.groups.includes("k9w:super-admin") ? "admin" : "viewer") : "admin", all: true }],
@@ -1222,6 +1246,200 @@ const server = http.createServer(async (req, res) => {
   if (STATIC && req.method === "GET") return serveStatic(req, res, pathname);
   apiError(req, res, 404, "not_found", "not found");
 });
+
+// ---------------------------------------------------------------- traffic map mock
+
+const mockTrafficCfg = {
+  enabled: TRAFFIC,
+  enabledSource: "web",
+  deploymentEnabled: false,
+  writable: true,
+  source: "auto",
+  sourceSource: "deployment",
+  deploymentSource: "auto",
+  helmSource: false,
+  detected: { otel: true, obi: true, labels: true },
+};
+
+function mockTrafficAdmin(cluster) {
+  return { cluster, ...mockTrafficCfg };
+}
+
+function mockTrafficNodes(ns) {
+  const scope = ns || "default";
+  return [
+    { id: "UntracedCaller", kind: "UntracedCaller", traced: false },
+    { id: "OtherNamespaces", kind: "OtherNamespaces", traced: true },
+    { id: `Deployment/${scope}/gateway`, kind: "Deployment", namespace: scope, name: "gateway", traced: true },
+    { id: `Deployment/${scope}/web`, kind: "Deployment", namespace: scope, name: "web", traced: true },
+    { id: `Deployment/${scope}/api`, kind: "Deployment", namespace: scope, name: "api", traced: true },
+    { id: `Deployment/${scope}/auth`, kind: "Deployment", namespace: scope, name: "auth", traced: true },
+    { id: `Deployment/${scope}/billing`, kind: "Deployment", namespace: scope, name: "billing", traced: true },
+    { id: `StatefulSet/${scope}/cache`, kind: "StatefulSet", namespace: scope, name: "cache", traced: false },
+    { id: `StatefulSet/${scope}/queue`, kind: "StatefulSet", namespace: scope, name: "queue", traced: false },
+    { id: "External", kind: "External", name: "MariaDB", traced: false },
+  ];
+}
+
+function mockTrafficEdges(ns, win) {
+  const scope = ns || "default";
+  const scale = win === "7d" ? 0.85 : win === "24h" ? 0.92 : win === "1h" ? 1.05 : 1;
+  const r = (v) => Number((v * scale).toFixed(1));
+  return [
+    { from: "UntracedCaller", to: `Deployment/${scope}/gateway`, kind: "request", rps: r(64.5), failedRatio: 0.0, source: "otel", directed: true },
+    { from: `Deployment/${scope}/gateway`, to: `Deployment/${scope}/web`, kind: "request", rps: r(41.2), failedRatio: 0.002, source: "otel", directed: true },
+    { from: `Deployment/${scope}/gateway`, to: `Deployment/${scope}/api`, kind: "request", rps: r(23.3), failedRatio: 0.0, source: "otel", directed: true },
+    { from: `Deployment/${scope}/web`, to: `Deployment/${scope}/api`, kind: "request", rps: r(38.9), failedRatio: 0.004, source: "otel", directed: true },
+    { from: `Deployment/${scope}/api`, to: `Deployment/${scope}/auth`, kind: "request", rps: r(29.4), failedRatio: 0.0, source: "otel", directed: true },
+    { from: `Deployment/${scope}/api`, to: `Deployment/${scope}/billing`, kind: "request", rps: r(12.0), failedRatio: 0.076, source: "otel", directed: true },
+    { from: `Deployment/${scope}/api`, to: `StatefulSet/${scope}/cache`, kind: "database", rps: r(51.8), failedRatio: 0.0, source: "otel", directed: true },
+    { from: `Deployment/${scope}/api`, to: "External", kind: "database", rps: r(18.4), failedRatio: 0.0, source: "otel", directed: true },
+    { from: "OtherNamespaces", to: `Deployment/${scope}/api`, kind: "request", rps: r(0.8), failedRatio: 0.0, source: "otel", directed: true },
+    { from: `Deployment/${scope}/billing`, to: `StatefulSet/${scope}/queue`, kind: "network", bytesPerSec: Math.round(148200 * scale), source: "obi", directed: false },
+  ];
+}
+
+function mockQuietNodes(ns) {
+  const scope = ns || "default";
+  return [
+    { id: `Deployment/${scope}/worker`, kind: "Deployment", namespace: scope, name: "worker", traced: true },
+    { id: `Deployment/${scope}/notifier`, kind: "Deployment", namespace: scope, name: "notifier", traced: false },
+    { id: `Deployment/${scope}/search`, kind: "Deployment", namespace: scope, name: "search", traced: true },
+  ];
+}
+
+function handleMockTraffic(req, res, pathname, url) {
+  if (!FEATURES.trafficmap) return apiError(req, res, 403, "feature_disabled", "traffic map is disabled");
+  const mode = url.searchParams.get("mockMode") ?? TRAFFIC_MODE;
+  const win = url.searchParams.get("window") || "15m";
+  const windows = ["15m", "1h", "24h", "7d"];
+
+  if (pathname === "/api/traffic" || pathname === "/api/traffic/focus") {
+    const ns = url.searchParams.get("namespace") || "";
+    if (ns === FORBIDDEN_NS) return apiError(req, res, 403, "namespace_protected", `namespace ${ns} is protected`);
+    if (mode === "no_source" || mode === "no_series" || mode === "no_labels" || mode === "unreachable") {
+      return json(req, res, 200, {
+        supported: false,
+        code: mode,
+        window: win,
+        windows,
+        nodes: [],
+        edges: [],
+        quiet: [],
+      });
+    }
+    if (mode === "no_traffic" || ns === "empty") {
+      return json(req, res, 200, {
+        supported: true,
+        code: "no_traffic",
+        source: "otel+obi",
+        window: win,
+        windows,
+        asOf: iso(now()),
+        nodes: [],
+        edges: [],
+        quiet: mockQuietNodes(ns || "default"),
+      });
+    }
+
+    const allNodes = mockTrafficNodes(ns);
+    const allEdges = mockTrafficEdges(ns, win);
+    let nodes = allNodes;
+    let edges = allEdges;
+    let focus;
+
+    if (pathname === "/api/traffic/focus") {
+      const kind = url.searchParams.get("kind") || "Deployment";
+      const name = url.searchParams.get("name") || "api";
+      const hops = url.searchParams.get("hops") === "2" ? 2 : 1;
+      const scope = ns || "default";
+      focus = `${kind === "Service" ? "Deployment" : kind}/${scope}/${name}`;
+      if (!allNodes.some((n) => n.id === focus)) focus = `${kind}/${scope}/${name}`;
+      const keep = new Set([focus]);
+      for (let h = 0; h < hops; h++) {
+        const next = new Set(keep);
+        for (const e of allEdges) {
+          if (keep.has(e.from) || keep.has(e.to)) {
+            next.add(e.from);
+            next.add(e.to);
+          }
+        }
+        for (const id of next) keep.add(id);
+      }
+      edges = allEdges.filter((e) => keep.has(e.from) && keep.has(e.to));
+      nodes = allNodes.filter((n) => keep.has(n.id));
+    }
+
+    return json(req, res, 200, {
+      supported: true,
+      source: "otel+obi",
+      window: win,
+      windows,
+      asOf: iso(mode === "stale" ? now() - 6 * 60_000 : now() - 12_000),
+      ...(mode === "stale" ? { stale: true } : {}),
+      ...(focus ? { focus } : {}),
+      nodes,
+      edges,
+      quiet: focus ? [] : mockQuietNodes(ns),
+    });
+  }
+
+  if (pathname === "/api/traffic/edge") {
+    const from = url.searchParams.get("from") || "";
+    const to = url.searchParams.get("to") || "";
+    const step = win === "7d" ? 10080 : win === "24h" ? 1440 : win === "1h" ? 60 : 15;
+    const endSec = Math.floor(now() / 1000);
+    const isObi = to.endsWith("/queue") || from.endsWith("/queue");
+    const isFailing = to.endsWith("/billing");
+    const points = Array.from({ length: 60 }, (_, i) => {
+      const t = endSec - (59 - i) * step;
+      const wave = 1 + 0.25 * Math.sin(i / 5) + 0.1 * Math.cos(i / 2.3);
+      return isObi
+        ? { t, bytesPerSec: Math.round(148200 * wave) }
+        : {
+            t,
+            rps: Number((28 * wave).toFixed(2)),
+            failedRatio: isFailing ? Number((0.06 + 0.03 * Math.abs(Math.sin(i / 7))).toFixed(3)) : i % 19 === 0 ? 0.002 : 0,
+          };
+    });
+    return json(req, res, 200, {
+      from,
+      to,
+      window: win,
+      supported: true,
+      ...(isObi ? {} : { p50: isFailing ? 0.084 : 0.014, p95: isFailing ? 0.412 : 0.062 }),
+      points,
+    });
+  }
+
+  if (pathname === "/api/traffic/callers") {
+    const kind = url.searchParams.get("kind") || "Deployment";
+    const ns = url.searchParams.get("namespace") || "default";
+    const name = url.searchParams.get("name") || "";
+    const targetId = `${kind === "Service" ? "Deployment" : kind}/${ns}/${name}`;
+    const allNodes = new Map(mockTrafficNodes(ns).map((n) => [n.id, n]));
+    const incoming = mockTrafficEdges(ns, "24h").filter((e) => e.to === targetId || (!e.directed && e.from === targetId));
+    const callers = [];
+    let otherNamespaces = false;
+    let untracedCaller = false;
+    for (const e of incoming) {
+      const peerId = e.to === targetId ? e.from : e.to;
+      const node = allNodes.get(peerId);
+      if (!node) continue;
+      if (node.kind === "OtherNamespaces") otherNamespaces = true;
+      else if (node.kind === "UntracedCaller") untracedCaller = true;
+      else callers.push({ node, ...(e.rps !== undefined ? { rps: e.rps } : {}), ...(e.bytesPerSec !== undefined ? { bytesPerSec: e.bytesPerSec } : {}) });
+    }
+    return json(req, res, 200, {
+      supported: true,
+      window: "24h",
+      callers,
+      otherNamespaces,
+      untracedCaller,
+    });
+  }
+  return apiError(req, res, 404, "not_found", "not found");
+}
 
 // ---------------------------------------------------------------- WebSocket
 

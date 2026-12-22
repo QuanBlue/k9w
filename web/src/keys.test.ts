@@ -31,6 +31,8 @@ const VIEWS: Record<string, KeyCtx[]> = {
   bookmarks: ["global", "nav", "table", "bookmarks"],
   audit: ["global", "nav", "table", "audit"],
   rightsizing: ["global", "nav", "table", "nsKeys", "rightsizing"],
+  traffic: ["global", "nav", "table", "nsKeys", "trafficview"],
+  trafficServices: ["global", "nav", "table", "res", "nsKeys", "edit", "delete", "pf", "xray", "traffic", "assist"],
   rolloutHistory: ["global", "nav", "table", "rollouthist"],
   helmHistory: ["global", "nav", "table", "helmhist"],
   changesHistory: ["global", "nav", "table", "changeshist"],
@@ -210,6 +212,19 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("D"), VIEWS.nodes)).toBe("nodeDebug");
     expect(actionFor(ev("D"), VIEWS.list)).toBeNull();
     expect(displayKey("D")).toBe("shift-d");
+  });
+
+  it("maps Shift-v to traffic map on services/workloads and trafficview keys without conflicts", () => {
+    expect(actionFor(ev("V"), VIEWS.trafficServices)).toBe("traffic");
+    expect(actionFor(ev("V"), VIEWS.list)).toBeNull();
+    expect(displayKey("V")).toBe("shift-v");
+    expect(actionFor(ev("v"), VIEWS.traffic)).toBe("tmView");
+    expect(actionFor(ev("t"), VIEWS.traffic)).toBe("tmWindow");
+    expect(actionFor(ev("e"), VIEWS.traffic)).toBe("tmFailing");
+    expect(actionFor(ev("f"), VIEWS.traffic)).toBe("tmFocus");
+    expect(actionFor(ev("h"), VIEWS.traffic)).toBe("tmHops");
+    expect(actionFor(ev("d"), VIEWS.traffic)).toBe("describe");
+    expect(actionFor(ev("r"), VIEWS.traffic)).toBe("tmRefresh");
   });
 
   it("displays keys the k9s way", () => {

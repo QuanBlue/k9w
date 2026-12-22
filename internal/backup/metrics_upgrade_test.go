@@ -146,6 +146,14 @@ func TestBackup015RestoreAndV020MetricsRecords(t *testing.T) {
 			if err := srcMetrics.SetClusterRightSizing(ctx, clusters.DefaultID, false, true); err != nil {
 				t.Fatal(err)
 			}
+			tmOn, tmOff := true, false
+			tmOTel, tmOBI := metricsrc.TrafficSourceOTel, metricsrc.TrafficSourceOBI
+			if err := srcMetrics.SetClusterTrafficMap(ctx, "remote-a", &tmOn, &tmOTel, false, metricsrc.TrafficSourceAuto); err != nil {
+				t.Fatal(err)
+			}
+			if err := srcMetrics.SetClusterTrafficMap(ctx, clusters.DefaultID, &tmOff, &tmOBI, true, metricsrc.TrafficSourceAuto); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := srcMetrics.PutClusterAI(ctx, "remote-a", metricsrc.ClusterAIPolicy{
 				Mode:   metricsrc.AIModeSelected,
 				Models: []string{"p1/m1"},
@@ -164,6 +172,8 @@ func TestBackup015RestoreAndV020MetricsRecords(t *testing.T) {
 				"metrics.cluster.remote-a",
 				"metrics.rightsizing.remote-a",
 				"metrics.rightsizing.default",
+				"metrics.trafficmap.remote-a",
+				"metrics.trafficmap.default",
 				"ai.cluster.remote-a",
 				"ai.cluster.default",
 			} {
@@ -188,6 +198,12 @@ func TestBackup015RestoreAndV020MetricsRecords(t *testing.T) {
 			}
 			if on, set := got.ClusterRightSizing(clusters.DefaultID); !set || on {
 				t.Fatalf("restored default right-sizing = (%v, %v)", on, set)
+			}
+			if tm := got.ClusterTrafficMap("remote-a"); tm.Enabled == nil || !*tm.Enabled || tm.Source != metricsrc.TrafficSourceOTel {
+				t.Fatalf("restored remote-a traffic map = %+v", tm)
+			}
+			if tm := got.ClusterTrafficMap(clusters.DefaultID); tm.Enabled == nil || *tm.Enabled || tm.Source != metricsrc.TrafficSourceOBI {
+				t.Fatalf("restored default traffic map = %+v", tm)
 			}
 			if p := got.ClusterAI("remote-a"); p.Mode != metricsrc.AIModeSelected || !slices.Equal(p.Models, []string{"p1/m1"}) {
 				t.Fatalf("restored remote-a ClusterAI = %+v", p)

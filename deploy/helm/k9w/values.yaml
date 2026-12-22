@@ -193,6 +193,28 @@ volumeStats:
   insecureSkipTLSVerify: false   # excludes caConfigMap
   caConfigMap: ""          # existing ConfigMap holding ca.crt
 
+# Service-to-service traffic map (:traffic / :tm) from existing Prometheus metrics
+# (docs/deploy.md, "Traffic map"). Off by default; per-cluster switch and source can be
+# changed live in Admin > Clusters > Edit > General unless set here.
+trafficMap:
+  enabled: false           # true enables the traffic map on every cluster (locks the switch in the console)
+  source: auto             # auto | otel | obi; auto uses OTel first and lets OBI fill gaps (non-auto locks source in the console)
+  # Installs OpenTelemetry eBPF Instrumentation in this cluster only: a DaemonSet on the host
+  # network with CAP_BPF and CAP_NET_RAW, not privileged. Prometheus must scrape its pods.
+  obi:
+    enabled: false
+    image:
+      repository: ghcr.io/open-telemetry/opentelemetry-ebpf-instrumentation/ebpf-instrument
+      tag: v1.0.1
+      digest: ""           # sha256:... wins over the tag
+      pullPolicy: IfNotPresent
+    port: 8999             # metrics port, open on every node: limit it to Prometheus in your firewall
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 512Mi}
+    nodeSelector: {}       # e.g. one node for a trial
+    tolerations: []        # [{operator: Exists}] = tainted nodes too
+
 # Per-cluster alerts and read-only chat assistant (docs/deploy.md, "Telegram alerts" / "Mattermost-compatible alerts").
 # Keep inline tokens out of git or use existingSecrets / per-cluster existingSecret.
 # How to use (one entry per cluster id; channels can also be set in Admin > Clusters > Alerts):

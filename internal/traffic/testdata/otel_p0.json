@@ -1,0 +1,125 @@
+{
+  "description": "P0 fixture: OpenTelemetry Collector contrib 0.128.0 servicegraph connector series (3 collector pods + 1 graph pod)",
+  "request_total": [
+    {
+      "labels": {
+        "client": "web",
+        "server": "checkout",
+        "connection_type": "",
+        "virtual_node": "",
+        "failed": "false",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "web",
+        "server_k8s_namespace_name": "shop",
+        "server_k8s_deployment_name": "checkout"
+      },
+      "value": 40.0
+    },
+    {
+      "labels": {
+        "client": "checkout",
+        "server": "payment",
+        "connection_type": "",
+        "virtual_node": "",
+        "failed": "false",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "checkout",
+        "server_k8s_namespace_name": "shop",
+        "server_k8s_statefulset_name": "payment"
+      },
+      "value": 41.0
+    },
+    {
+      "labels": {
+        "client": "checkout",
+        "server": "payment",
+        "connection_type": "",
+        "virtual_node": "",
+        "failed": "true",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "checkout",
+        "server_k8s_namespace_name": "shop",
+        "server_k8s_statefulset_name": "payment"
+      },
+      "value": 20.0
+    },
+    {
+      "labels": {
+        "client": "checkout",
+        "server": "api",
+        "connection_type": "",
+        "virtual_node": "",
+        "failed": "false",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "checkout",
+        "server_k8s_namespace_name": "platform",
+        "server_k8s_deployment_name": "api"
+      },
+      "value": 61.0
+    },
+    {
+      "labels": {
+        "client": "checkout",
+        "server": "mailer",
+        "connection_type": "virtual_node",
+        "virtual_node": "server",
+        "failed": "false",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "checkout"
+      },
+      "value": 62.0
+    },
+    {
+      "labels": {
+        "client": "user",
+        "server": "checkout",
+        "connection_type": "virtual_node",
+        "virtual_node": "client",
+        "failed": "false",
+        "server_k8s_namespace_name": "shop",
+        "server_k8s_deployment_name": "checkout"
+      },
+      "value": 21.0
+    },
+    {
+      "labels": {
+        "client": "checkout",
+        "server": "mariadb",
+        "connection_type": "database",
+        "virtual_node": "server",
+        "failed": "false",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "checkout"
+      },
+      "value": 15.0
+    },
+    {
+      "labels": {
+        "client": "checkout",
+        "server": "payment",
+        "connection_type": "",
+        "virtual_node": "",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "checkout",
+        "server_k8s_namespace_name": "shop",
+        "server_k8s_statefulset_name": "payment"
+      },
+      "value": 0.0
+    }
+  ],
+  "request_failed_total": [
+    {
+      "labels": {
+        "client": "checkout",
+        "server": "payment",
+        "connection_type": "",
+        "virtual_node": "",
+        "client_k8s_namespace_name": "shop",
+        "client_k8s_deployment_name": "checkout",
+        "server_k8s_namespace_name": "shop",
+        "server_k8s_statefulset_name": "payment"
+      },
+      "value": 20.0
+    }
+  ]
+}

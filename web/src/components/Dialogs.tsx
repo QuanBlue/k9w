@@ -219,7 +219,7 @@ export function useDiscardGuard(dirty: () => boolean, onCancel: () => void): { r
 
 const MAX_REPLICAS =2 ** 31 - 1;
 
-export function ScaleDialog(props: { title: string; current: number | null | undefined; onApply: (n: number) => void; onCancel: () => void }): JSX.Element {
+export function ScaleDialog(props: { title: string; current: number | null | undefined; zeroNote?: JSX.Element; onApply: (n: number) => void; onCancel: () => void }): JSX.Element {
   let input!: HTMLInputElement;
   const [v, setV] = createSignal("");
   const [touched, setTouched] = createSignal(false);
@@ -270,6 +270,7 @@ export function ScaleDialog(props: { title: string; current: number | null | und
           <p class="confirm-warn" role="alert">
             Scaling to 0 stops all pods of this workload.
           </p>
+          {props.zeroNote}
         </Show>
         <div class="row">
           <button type="submit" class="btn btn-save" disabled={!valid()}>

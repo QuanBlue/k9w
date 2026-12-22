@@ -1,6 +1,6 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, lazy, on, onCleanup, Show, Suspense, untrack, type JSX } from "solid-js";
 import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm, type Propagation } from "../api";
 import { classifyApiError, classifyWsError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { isClusterLevelAdmin } from "../access";
@@ -17,7 +17,7 @@ import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../dril
 import { favourites } from "../favs";
 import { helmHidden, isHelmRes, valuesKey } from "../helm";
 import { canBindRetry, withRetryCtx, type Action, type Binding, type KeyCtx } from "../keys";
-import { ownedFrame, ownerOf, resourceOfCrd, resourceOfKind, xrayable, type OwnerRef } from "../nav";
+import { ownedFrame, ownerOf, resourceOfCrd, resourceOfKind, trafficable, xrayable, type OwnerRef } from "../nav";
 import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
 import { ALL_CONTAINERS, ALL_NS, formatRoute, withoutListState, type Route } from "../router";
@@ -63,6 +63,19 @@ const DebugDialog = lazyDialog(
   "the debug dialog",
   (p) => p.onClose(),
 );
+
+// Traffic callers notice in Delete / Scale-to-0 dialogs: lazy so traffic.ts stays out of the initial bundle.
+const TrafficCallersLazy = lazy(() => import("../components/TrafficCallers"));
+
+function TrafficCallersNote(props: { kind: string; namespace: string; name: string }): JSX.Element {
+  return (
+    <ErrorBoundary fallback={() => null}>
+      <Suspense>
+        <TrafficCallersLazy kind={props.kind} namespace={props.namespace} name={props.name} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
 
 const SORT_COLS: Partial<Record<string, string[]>> = {
   sortName: ["NAME"],
@@ -504,6 +517,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     if (!helm()) c.push("marks");
     if (!helm()) c.push("owner");
     if (xrayable(listRes())) c.push("xray");
+    if (env.me.features.trafficmap === true && trafficable(listRes())) c.push("traffic");
     if (env.me.features.portForward && (isPods() || isServiceRes(listRes()))) c.push("pf");
     c.push(...writeCtxs(listRes()));
     if (env.me.features.history && isHistoryRes(listRes())) c.push("changes");
@@ -819,6 +833,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       case "xray":
         if (row) child(row, "xray");
         return;
+      case "traffic":
+        if (row) child(row, "traffic");
+        return;
       case "portForward":
         if (row) setDlg({ kind: "portforward", row: { ns: row.ns, name: row.name } });
         return;
@@ -983,6 +1000,11 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
             <ScaleDialog
               title={`Scale ${rowText(d.row)}`}
               current={scaleCurrent()}
+              zeroNote={
+                env.me.features.trafficmap === true && trafficable(listRes()) ? (
+                  <TrafficCallersNote kind={listRes().kind} namespace={d.row.ns} name={d.row.name} />
+                ) : undefined
+              }
               onCancel={closeDlg}
               onApply={(n) => void write("scale", () => scaleObject(rowPath(d.row), n), `scaled ${rowText(d.row)} to ${n}`)}
             />
@@ -1046,6 +1068,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
                         <p class="confirm-warn">
                           Protected namespace ({protNs[0]}): deleting resources here can disrupt the cluster.
                         </p>
+                      </Show>
+                      <Show when={env.me.features.trafficmap === true && trafficable(listRes())}>
+                        <TrafficCallersNote kind={listRes().kind} namespace={d.row.ns} name={d.row.name} />
                       </Show>
                     </>
                   }

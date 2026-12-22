@@ -289,7 +289,8 @@ type debugFeatures struct {
 
 type meFeatures struct {
 	config.Features
-	Debug *debugFeatures `json:"debug,omitempty"`
+	TrafficMap bool           `json:"trafficmap"`
+	Debug      *debugFeatures `json:"debug,omitempty"`
 }
 
 func (s *Server) meFeatures(f config.Features, id kube.Identity, hasAccess bool) meFeatures {
@@ -306,7 +307,8 @@ func (s *Server) meFeatures(f config.Features, id kube.Identity, hasAccess bool)
 		nodeNS = cdbg.NodeNamespace
 	}
 	return meFeatures{
-		Features: f,
+		Features:   f,
+		TrafficMap: hasAccess && s.trafficOnFor(id.Cluster),
 		Debug: &debugFeatures{
 			Enabled:       podOn,
 			Node:          nodeOn,

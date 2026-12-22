@@ -281,7 +281,7 @@ func TestPrometheus(t *testing.T) {
 		}
 		v := map[string]float64{pq.points: 288 * 2, pq.cpuP95: 0.2501, pq.memP95: 100 * mi, pq.memMax: 150 * mi}[expr]
 		l := map[string]string{"namespace": "shop", "workload": "web", "container": "app"}
-		return []Sample{{l, v}, {map[string]string{"namespace": "shop"}, 1}}, nil
+		return []Sample{{Labels: l, Value: v}, {Labels: map[string]string{"namespace": "shop"}, Value: 1}}, nil
 	}
 	sampled := false
 	e := New(Options{Now: c.now, Prometheus: func() Query { return q },

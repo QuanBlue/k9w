@@ -50,6 +50,7 @@ import {
   type MetricsTest,
   type PromotedLink,
 } from "../api";
+import { getClusterTraffic, putClusterTraffic, type TrafficAdmin, type TrafficAdminSource } from "../traffic";
 import { withStepUp } from "../auth/stepup";
 import { RowActions, ToolbarActions, type BarItem } from "../components/AdminBar";
 import { PromotedLinksDialog } from "../components/AccountDialogs";
@@ -82,6 +83,7 @@ const TAB_LABELS: Partial<Record<ClusterEditTabId, string>> = {
   ...Object.fromEntries(CLUSTER_EDIT_TABS.map((t) => [t.id, t.label])),
   look: "Label & colour",
   rightsizing: "Right-sizing",
+  traffic: "Traffic map",
   ai: "AI Assistant",
   alerts: "Alerts",
 };
@@ -501,6 +503,19 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
+  async function onEditSaveTraffic(
+    id: string,
+    body: { enabled?: boolean; source?: TrafficAdminSource },
+  ): Promise<{ view?: TrafficAdmin; error?: string }> {
+    try {
+      const view = await withStepUp(() => putClusterTraffic(id, body));
+      return { view };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return { error: "cancelled: saving needs a two-factor verification" };
+      return { error: errorText(e).replace(/^\d+ /, "") };
+    }
+  }
+
   async function onEditSaveAI(id: string, body: ClusterAIBody): Promise<{ view?: ClusterAIView; error?: string }> {
     try {
       const view = await withStepUp(() => putClusterAI(id, body));
@@ -541,13 +556,14 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     if (ev.saved.includes("ai")) {
       void import("../ai/store").then((m) => m.refreshAiInfo());
     }
-    if (ev.saved.includes("debug")) {
+    if (ev.saved.includes("debug") || ev.saved.includes("traffic")) {
       void getMe({ background: true, cluster: cluster.id }).catch(() => {});
     }
     if (ev.saved.length > 0) {
       const msg = saveFlashText(cluster.id, ev.saved, TAB_LABELS, {
         rbacStale: ev.rbacStale,
         sizingEnabled: ev.sizingEnabled,
+        trafficEnabled: ev.trafficEnabled,
         metricsCleared: ev.metricsCleared,
       });
       env.flash(msg.text, msg.kind);
@@ -757,6 +773,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               onClearMetrics={() => onEditClearMetrics(d.cluster.id)}
               onLoadSizing={() => getClusterSizing(d.cluster.id)}
               onSaveSizing={(en) => onEditSaveSizing(d.cluster.id, en)}
+              onLoadTraffic={() => getClusterTraffic(d.cluster.id)}
+              onSaveTraffic={(body) => onEditSaveTraffic(d.cluster.id, body)}
               onLoadAI={() => getClusterAI(d.cluster.id)}
               onSaveAI={(body) => onEditSaveAI(d.cluster.id, body)}
               onLoadDebug={() => getClusterDebug(d.cluster.id)}

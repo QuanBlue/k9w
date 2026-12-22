@@ -118,7 +118,7 @@ See `docs/decisions/0001-contract-clarifications.md`.
 
 ```jsonc
 // GET /api/me
-{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true,"debug":{"enabled":false,"node":false,"images":[{"image":"busybox:1.36","description":"basic shell tools"},{"image":"nicolaka/netshoot:v0.13","description":"network troubleshooting"},{"image":"alpine:3.21","description":"apk package manager"}],"profiles":["general","baseline","restricted","netadmin"]}},"csrfToken":"..."}
+{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true,"trafficmap":false,"debug":{"enabled":false,"node":false,"images":[{"image":"busybox:1.36","description":"basic shell tools"},{"image":"nicolaka/netshoot:v0.13","description":"network troubleshooting"},{"image":"alpine:3.21","description":"apk package manager"}],"profiles":["general","baseline","restricted","netadmin"]}},"csrfToken":"..."}
 
 // GET /api/namespaces
 {"namespaces":["default","kube-system"]}
@@ -3019,3 +3019,92 @@ namespace and name the session's pod (none when the session is unknown), outcome
 `denied` or `failure`, and detail `dir=up|down path=<path> size=<bytes> container=<c or -> cluster=<id>`,
 plus `reason=<code>` on a refusal or failure. The path keeps letters, digits and `-_.:/` (others
 become `_`) and is cut to fit the 160-byte detail. The file content is never logged.
+
+## Appendix R. Service traffic map
+
+Per cluster (`X-K9w-Cluster` or `?cluster=`), off by default ([ADR 0030](decisions/0030-traffic-map.md)). While it is off for a cluster, all four read routes answer `403 feature_disabled` and `GET /api/me` reports `features.trafficmap: false`.
+
+Traffic metrics are read from the cluster's configured Prometheus-compatible metrics source using fixed PromQL templates (`traces_service_graph_*` from OpenTelemetry Collector and/or `obi_network_flow_bytes_total` from OBI); no user input enters PromQL. Pre-filter query results are cached in memory across callers (`30 s` for `15m`/`1h`, `5 min` for `24h`/`7d`) and never leave the server. Every response is filtered to the namespaces the caller's own Kubernetes identity can list (Services and workloads), minus protected and hidden namespaces:
+
+- Both ends visible: full edge.
+- One end visible, one end hidden: the hidden end collapses into one `OtherNamespaces` node (no name or peer count; `rps` and `bytesPerSec` are summed, `failedRatio` is weighted by `rps`).
+- Neither end visible: dropped completely, absent from edges, nodes, notes and truncation.
+- Unresolved peer names are shown only when the caller can read every namespace with nothing hidden; other callers receive `Unresolved` without a name.
+- Asking for a protected namespace by name returns `403 namespace_protected` and records `protected_namespace_denied` in the audit log.
+
+Absent figures (`rps`, `failedRatio`, `bytesPerSec`, `p50`, `p95`) mean "not measured by this source", never zero. When a cluster has no metrics source, no traffic series, missing Kubernetes labels, or an unreachable source, the routes return HTTP `200` with `supported: false`, a machine `code` (`no_source`, `no_series`, `no_labels`, `unreachable`) and an actionable `message`. When supported but no edges fall in the window and scope, `supported: true` with `code: "no_traffic"` is returned.
+
+### R.1 `GET /api/traffic?namespace=<ns>&window=<w>`
+
+Returns the traffic map for one namespace or all visible namespaces (`namespace` empty). `window` is `15m` (default), `1h`, `24h` or `7d`. Any invalid or duplicate query parameter is `400 bad_request`. At most 2,000 filtered edges are returned (`truncated: true` when cut).
+
+```jsonc
+{
+  "supported": true,
+  "code": "no_traffic",               // omitted when edges are present; or no_source|no_series|no_labels|unreachable when supported=false
+  "message": "...",                   // present with code
+  "source": "otel+obi",               // otel, obi, or otel+obi
+  "window": "15m",
+  "windows": ["15m", "1h", "24h", "7d"],
+  "asOf": "2026-12-22T12:00:00Z",
+  "stale": false,                     // omitted when false
+  "truncated": false,                 // omitted when false
+  "notes": [],                        // omitted when empty
+  "nodes": [
+    {"id": "Deployment/shop/web", "kind": "Deployment", "namespace": "shop", "name": "web", "traced": true},
+    {"id": "StatefulSet/shop/payment", "kind": "StatefulSet", "namespace": "shop", "name": "payment", "traced": true},
+    {"id": "OtherNamespaces", "kind": "OtherNamespaces", "traced": true}
+  ],
+  "edges": [
+    {"from": "Deployment/shop/web", "to": "StatefulSet/shop/payment", "kind": "request", "rps": 41.2, "failedRatio": 0.002, "source": "otel", "directed": true},
+    {"from": "Deployment/shop/web", "to": "StatefulSet/shop/cache", "kind": "network", "bytesPerSec": 148200, "source": "obi", "directed": false}
+  ],
+  "quiet": [
+    {"id": "Deployment/shop/worker", "kind": "Deployment", "namespace": "shop", "name": "worker", "traced": false}
+  ]
+}
+```
+
+Node kinds: `Deployment`, `StatefulSet`, `DaemonSet`, `Service`, `External`, `OtherNamespaces`, `UntracedCaller`, `Unresolved`. Edge kinds: `request`, `database`, `messaging`, `network`. `quiet` lists visible workloads in scope that have no edge in the window.
+
+### R.2 `GET /api/traffic/focus?kind=<k>&namespace=<ns>&name=<n>&hops=1|2&window=<w>`
+
+Returns the same `Map` shape restricted to the 1-hop (default) or 2-hop neighbourhood of one Kubernetes object (`kind` in `Deployment`, `StatefulSet`, `DaemonSet`, `Service`), with `focus` set to the resolved node ID and `quiet: []`. When `kind` is `Service`, the Service is matched to the single workload its selector targets when one exists. A target in a non-protected namespace the caller cannot list returns an empty `no_traffic` map without revealing whether the object exists.
+
+### R.3 `GET /api/traffic/edge?from=<id>&to=<id>&window=<w>`
+
+Returns latency percentiles (`p50`, `p95` in seconds, OTel only; server histogram with client histogram fallback) and a time series (`points`, timestamps in Unix seconds) for one edge in the caller's visible graph.
+
+```jsonc
+{
+  "from": "Deployment/shop/web",
+  "to": "Deployment/shop/checkout",
+  "window": "15m",
+  "supported": true,
+  "p50": 0.015,
+  "p95": 0.085,
+  "points": [
+    {"t": 1766403900, "rps": 20.0, "failedRatio": 0.1}
+  ]
+}
+```
+
+Both `from` and `to` are validated as node IDs (`400 bad_request` if malformed) and checked against the caller's scope. Naming a protected namespace on either end returns `403 namespace_protected` (audited). A hidden pair that the caller cannot see returns the exact same answer (`200` with `supported: false`, no latency fields, `points: []`) as a pair that does not exist.
+
+### R.4 `GET /api/traffic/callers?kind=<k>&namespace=<ns>&name=<n>`
+
+Returns incoming callers over a fixed `24h` window for the Delete and Scale-to-0 confirmation notices (`kind` in `Deployment`, `StatefulSet`, `DaemonSet`, `Service`).
+
+```jsonc
+{
+  "supported": true,
+  "window": "24h",
+  "callers": [
+    {"node": {"id": "Deployment/shop/web", "kind": "Deployment", "namespace": "shop", "name": "web", "traced": true}, "rps": 20.0}
+  ],
+  "otherNamespaces": true,
+  "untracedCaller": false
+}
+```
+
+Hidden incoming peers set `otherNamespaces: true` without naming or counting them; `UntracedCaller` sets `untracedCaller: true`. Undirected OBI peers of the target are included as callers with `bytesPerSec`; OBI traffic from External (mostly kubelet probes) is not. When the caller cannot list the Services and workloads of `namespace`, the answer is `supported: false`.

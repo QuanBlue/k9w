@@ -20,7 +20,7 @@ import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
 import { aggregatesLogs, drillsToPods, enterAction } from "./drill";
-import { xrayable } from "./nav";
+import { trafficable, xrayable } from "./nav";
 import { favourites, setNamespaceLimit, setRecentCluster, useNamespace } from "./favs";
 import { restrictedNamespaces } from "./access";
 import { wireNs } from "./views/env";
@@ -46,7 +46,7 @@ import { isPageHidden, onVisibilityChange, restoreScrolls, retainable, RETAIN_MA
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { prefChanged } from "./prefsBus";
-import { ALERTS_RES, OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, TERMINALS_RES, XRAY_RES } from "./names";
+import { ALERTS_RES, OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, TERMINALS_RES, TRAFFIC_RES, XRAY_RES } from "./names";
 import { deniedActions, isHistoryRes, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { RIGHTSIZING_RES } from "./rightsizing";
@@ -132,6 +132,7 @@ const KeysDialog = lazyDialog(
 const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i view");
 // So is the list of port forwards (:pf), which only some servers offer.
 const RightSizingView = lazyView(() => import("./views/RightSizingView"), "Right-sizing", "the right-sizing suggestions");
+const TrafficView = lazyView(() => import("./views/TrafficView"), "Traffic", "the traffic map");
 const TerminalsView = lazyView(() => import("./views/TerminalsView").then((m) => ({ default: m.TerminalsView })), "Terminals", "the terminal area");
 const PortForwardsView = lazyView(() => import("./views/PortForwardsView"), "PortForwards", "the list of port forwards");
 // The alerts of the cluster (:alerts) with the silence dialog are a chunk of their own.
@@ -178,6 +179,8 @@ type ViewSpec =
   | { kind: "portforwards" }
   | { kind: "alerts" }
   | { kind: "rightsizing" }
+  | { kind: "traffic" }
+  | { kind: "trafficFocus"; res: ResourceInfo }
   | { kind: "cani" }
   | { kind: "logs" }
   | { kind: "multilogs"; res: ResourceInfo }
@@ -237,6 +240,7 @@ export function App(props: AppProps): JSX.Element {
   const aiOn = () => assistantOn(props.me);
   const forwardsOn = () => featuresOf(props.me).portForward;
   const rightSizingOn = () => featuresOf(props.me).rightsizing === true;
+  const trafficMapOn = () => featuresOf(props.me).trafficmap === true;
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
   const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
@@ -515,6 +519,16 @@ export function App(props: AppProps): JSX.Element {
       }
       return { kind: "rightsizing" };
     }
+    // Nor is the traffic map: /ns/<namespace>/traffic.
+    if (r.resource === TRAFFIC_RES) {
+      if (!trafficMapOn()) return { kind: "error", message: "traffic map is disabled; enable it in Admin > Clusters > Edit > General" };
+      if (r.name !== undefined) return { kind: "error", message: "traffic map has no object views; open it with :traffic" };
+      if (r.ns === CLUSTER_NS) {
+        queueMicrotask(() => router.navigate({ ...r, ns: untrack(lastNs) }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "traffic" };
+    }
     // Nor are the alerts of the cluster: /ns/_/k9w-alerts.
     if (r.resource === ALERTS_RES) {
       if (r.name !== undefined) return { kind: "error", message: "the alerts have no object views; open them with :alerts" };
@@ -587,6 +601,11 @@ export function App(props: AppProps): JSX.Element {
         return enterAction(hit) === "jobs" ? { kind: "drill", res: hit } : { kind: "error", message: `${hit.resource} have no jobs` };
       case "xray":
         return xrayable(hit) ? { kind: "xray", res: hit } : { kind: "error", message: `no xray for ${hit.resource}` };
+      case "traffic":
+        if (!trafficMapOn()) return { kind: "error", message: "traffic map is disabled; enable it in Admin > Clusters > Edit > General" };
+        return trafficable(hit)
+          ? { kind: "trafficFocus", res: hit }
+          : { kind: "error", message: `no traffic map focus for ${hit.resource}: Services, Deployments, StatefulSets and DaemonSets have one` };
       case "containers":
         return isPod ? { kind: "containers" } : { kind: "error", message: "containers exist only for pods" };
       case "logs":
@@ -844,7 +863,7 @@ export function App(props: AppProps): JSX.Element {
     }
     const rg = reg();
     const cur = rg?.byUrlName(r.resource);
-    const target = r.resource === PULSES_RES || r.resource === RIGHTSIZING_RES ? r.resource : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
+    const target = r.resource === PULSES_RES || r.resource === RIGHTSIZING_RES || r.resource === TRAFFIC_RES ? r.resource : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
     // The xray of a whole resource stays one, in the new namespace.
     if (r.resource === XRAY_RES) return router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: XRAY_RES, name: r.name });
     router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: target });
@@ -852,7 +871,7 @@ export function App(props: AppProps): JSX.Element {
 
   function runCommand(text: string) {
     const rg = reg() ?? fallbackReg;
-    const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn() });
+    const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn() });
     if (!c) return;
     switch (c.kind) {
       case "ai":
@@ -922,6 +941,9 @@ export function App(props: AppProps): JSX.Element {
       case "rightsizing":
         // Right-sizing is a cluster-wide report: all namespaces unless one is named.
         router.navigate({ ns: c.ns === undefined || c.ns === "" ? ALL_NS : c.ns, resource: RIGHTSIZING_RES });
+        return;
+      case "traffic":
+        router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: TRAFFIC_RES });
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });
@@ -1294,7 +1316,7 @@ export function App(props: AppProps): JSX.Element {
               kind={kind}
               label={kind === "/" ? view()?.filter?.label : undefined}
               initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
-              suggest={kind === ":" ? (v) => completions(v, reg() ?? fallbackReg, nsNames(), { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : undefined}
+              suggest={kind === ":" ? (v) => completions(v, reg() ?? fallbackReg, nsNames(), { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : undefined}
               onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
               onSubmit={(v) => {
                 setPrompt(null);
@@ -1393,6 +1415,12 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "rightsizing" && route().ns} keyed>
                 {(_ns) => <RightSizingView route={untrack(route)} />}
+              </Match>
+              <Match when={spec().kind === "traffic" && route().ns} keyed>
+                {(_ns) => <TrafficView route={untrack(route)} />}
+              </Match>
+              <Match when={spec().kind === "trafficFocus" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <TrafficView route={untrack(route)} focusRes={res()} />}
               </Match>
               <Match when={spec().kind === "portforwards"}>
                 <PortForwardsView />
@@ -1692,7 +1720,7 @@ export function App(props: AppProps): JSX.Element {
             labels={active()?.labels}
             hidden={active()?.hidden}
             denied={denied()}
-            commands={{ ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), admin: isAdmin(props.me) }}
+            commands={{ ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn(), admin: isAdmin(props.me) }}
             onGuide={helpToGuide}
             onClose={() => {
               setHelpOpen(false);

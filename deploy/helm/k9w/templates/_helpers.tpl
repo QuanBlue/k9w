@@ -1248,3 +1248,41 @@ into a compact JSON object for K9W_DEBUG_CLUSTERS. Empty when debug.clusters is 
 {{- end -}}
 {{- $total -}}
 {{- end -}}
+
+{{/* OBI has a name of its own, so k9w's Service, PodDisruptionBudget and policies never select it. */}}
+{{- define "k9w.obiSelectorLabels" -}}
+app.kubernetes.io/name: {{ .Chart.Name }}-obi
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "k9w.obiLabels" -}}
+{{ include "k9w.obiSelectorLabels" . }}
+app.kubernetes.io/component: traffic-map
+app.kubernetes.io/part-of: {{ .Chart.Name }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+{{- end -}}
+
+{{/* Workload labels only: no pod names, addresses or ports, to keep the number of series low. */}}
+{{- define "k9w.obiConfig" -}}
+metrics:
+  features: [network]
+network:
+  source: socket_filter
+prometheus_export:
+  port: {{ .Values.trafficMap.obi.port }}
+  path: /metrics
+attributes:
+  kubernetes:
+    enable: "true"
+  select:
+    obi_network_flow_bytes:
+      include:
+        - direction
+        - k8s.src.namespace
+        - k8s.src.owner.name
+        - k8s.src.owner.type
+        - k8s.dst.namespace
+        - k8s.dst.owner.name
+        - k8s.dst.owner.type
+{{- end -}}

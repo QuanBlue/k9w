@@ -806,6 +806,28 @@ An admin can make k9w connect to another cluster by giving it an API server URL.
 - **Who sees it.** A row exists only for a workload the person could list with their own Kubernetes identity; protected namespaces and k9w's own objects are left out. The assistant's `rightsizing` tool reads the workload as the person first and has no way to change it.
 - **Applying** is an ordinary write: read-only mode, CSRF, step-up, namespace protection, role and Kubernetes RBAC (impersonated) apply, and it is audited as `set_resources`. The assistant cannot apply.
 
+## Traffic map
+
+`--traffic-map` (Helm `trafficMap.enabled`, off by default) and `--traffic-map-source` (`trafficMap.source`, default `auto`) set the defaults of the per-cluster traffic map switch (`GET/PUT /api/admin/clusters/{id}/traffic`), which reads service-to-service traffic from existing Prometheus metrics ([deploy guide](deploy.md#traffic-map)).
+
+- **Control and storage.** Only `k9w:super-admin` with a recent two-factor step-up may change a cluster's traffic map switch or source; changes are audited as `traffic_map_switch` (`detail` is `enabled=on|off source=<auto|otel|obi>`) and stored in `k9w-clusters`. Values set by Helm (`trafficMap.enabled=true` or a non-default `trafficMap.source`) are locked in the console (`409 helm_managed`). Corrupt or unreadable stored records fail closed (off). Reading needs no write permission, so read-only mode does not turn the traffic map off.
+- **No new Kubernetes permissions or credentials.** k9w reuses the cluster's configured Prometheus-compatible metrics source, its SSRF/network policy and its cluster label filter. All queries use fixed PromQL templates: no user text enters PromQL. Detection errors returned to the admin console are bounded by a timeout and never include the source URL or any secret.
+- **Authorization (rights filter).** Because Prometheus returns metrics for the whole cluster, k9w filters every traffic map response per caller:
+  1. A namespace is *visible* only if the caller can list its Services and workloads with their own Kubernetes identity.
+  2. Both ends visible: full edge.
+  3. One end visible: the hidden end is collapsed into a single node `Other namespaces`, without its name or number of peers; figures are summed.
+  4. Neither end visible: dropped before the response is built, and absent from totals and notes.
+  5. Unresolved target names are shown only to callers who can read every namespace; everyone else sees `Unresolved service`.
+  6. Protected namespaces count as not visible; asking for one returns `403 namespace_protected` and writes an audit entry.
+  7. Raw Prometheus answers may be cached briefly before filtering; filtered maps are cached per identity only, so one caller never receives another's view.
+  8. Metric labels are untrusted: length-limited, validated, and rendered as plain text only.
+  9. Shared-identity clusters follow the same path, enforced by k9w's per-namespace grants.
+- **OBI privileges (`trafficMap.obi.enabled`, off by default).** When enabled, the chart installs OpenTelemetry eBPF Instrumentation as a DaemonSet on the primary cluster only:
+  - Runs as root (`runAsUser: 0`) on `hostNetwork: true` with `privileged: false`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`, `capabilities.drop: [ALL]`, and `capabilities.add: [BPF, NET_RAW]` (the minimum capabilities to load and attach eBPF socket filters; `CAP_PERFMON` is not granted). Namespaces enforcing the `baseline` or `restricted` Pod Security Standard refuse these pods.
+  - Uses a dedicated ServiceAccount (`<fullname>-obi`) bound to a read-only ClusterRole (`get, list, watch` on `pods`, `services`, `nodes`; `list, watch` on `apps/replicasets`) to map addresses to workload names. It has no access to Secrets and no write verbs.
+  - Network mode counts flow bytes only and reads no application payloads into metrics.
+  - Its unauthenticated Prometheus metrics port (`trafficMap.obi.port`, default `8999`) binds on every node's host network, where Kubernetes NetworkPolicies usually do not apply; restrict that port to Prometheus in the node firewall.
+
 ## Volume statistics
 
 `--volume-stats` (Helm `volumeStats.enabled`, off by default) adds the columns `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables. The kubelet is the only component that knows how full a volume is: its `GET /stats/summary` lists, for each pod on the node, the volumes with `usedBytes`, `capacityBytes` and the claim they belong to. k9w asks every kubelet, directly, while a volume table is open (one shared poll, every `--volume-stats-interval`, 60 s by default).
@@ -1080,6 +1102,7 @@ Written today:
 | `protected_namespace_denied` | A non-admin asked for a protected namespace, or wrote an RBAC object while protection is on |
 | `suspected_attack` | An address or a user crossed a threshold of the security statistics ([api.md](api.md), `security`); `resource` is `security`, `detail` is `signal=<credential_guessing, ip_probing, user_overreach or mass_destructive> count=<n> window=<n>m`. Written once per window, for all replicas. It marks only: nothing is blocked. Beyond the audit log's own sinks it is sent only to the [Telegram group](#telegram-alerts), when alerts are on and their rule "Suspected attack" is enabled. The statistics keep, of each event, its kind, the user name and the client address, never a password, token or request body |
 | `metrics_source`, `metrics_source_test`, `sizing_settings` | A change of the metrics source of a cluster in Admin > Clusters (`resource` is `clusters`, `name` the cluster), a test of it, and a change of the defaults of the sizing report (`resource` is `rightsizing`). A super-admin or the k9w cluster admin of that cluster, with a step-up. `detail` is `set kind=<kind> auth=<none, basic or bearer> secret=<set, kept or none>`, `cleared`, `ok=<bool> source=<stored or typed>`, or the numbers of the defaults. The secret, the address and the CA are never in a line |
+| `rightsizing_switch`, `traffic_map_switch` | A super-admin with a step-up switching right-sizing or the traffic map on or off for a cluster (`resource` is `clusters`, `name` the cluster). `detail` is `enabled=on\|off` (plus `source=auto\|otel\|obi` for `traffic_map_switch`). No source URL or secret is ever logged |
 | `integrity_violation`, `integrity_migrated` | A stored user record or `settings.json` failed its MAC; stored records were signed for the first time |
 | `node_cordon`, `node_uncordon`, `node_drain`, `rollout_undo`, `set_image`, `cronjob_trigger`, `cronjob_suspend`, `cronjob_resume` | Same outcomes as the write actions. `detail` holds `revision=N`, `containers=N`, `job=<name>`, or for a drain `start pods=N` (outcome `unknown`, before the first eviction), then `evicted=N of=M skipped=K` with `reason=` and `left=` when incomplete, `blocked=` on a refusal, or `dryrun` |
 | `set_resources` | A right-sizing suggestion was applied to a workload. Same outcomes as the write actions. `detail` holds the containers and the new requests and limits |

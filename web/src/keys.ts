@@ -85,6 +85,13 @@ export type Action =
   | "rules"
   | "jumpOwner"
   | "xray"
+  | "traffic"
+  | "tmView"
+  | "tmWindow"
+  | "tmFailing"
+  | "tmFocus"
+  | "tmHops"
+  | "tmRefresh"
   | "userAdd"
   | "roleInfo"
   | "clusterAdd"
@@ -304,6 +311,8 @@ export type KeyCtx =
   | "pfview"
   | "alertsview"
   | "rightsizing"
+  | "traffic"
+  | "trafficview"
   | "retry";
 
 export type HelpGroup = "resource" | "general" | "navigation";
@@ -425,6 +434,15 @@ export const BINDINGS: readonly Binding[] = [
   // related objects (shift-j, and k9s :xray as a key)
   { keys: ["J"], action: "jumpOwner", help: "Jump to owner", ctx: "owner", group: "resource" },
   { keys: ["X"], action: "xray", help: "XRay (related resources)", hintLabel: "XRay", ctx: "xray", group: "resource", hint: true },
+  { keys: ["V"], action: "traffic", help: "Traffic map", ctx: "traffic", group: "resource", hint: true },
+  // traffic map (:traffic / :tm)
+  { keys: ["v"], action: "tmView", help: "Table / graph", hintLabel: "Graph", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["t"], action: "tmWindow", help: "Window (15m, 1h, 24h, 7d)", hintLabel: "Window", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["e"], action: "tmFailing", help: "Only failing", hintLabel: "Failing", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["f"], action: "tmFocus", help: "Focus object", hintLabel: "Focus", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["h"], action: "tmHops", help: "Hops (1 / 2)", hintLabel: "Hops", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["d"], action: "describe", help: "Describe", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["r"], action: "tmRefresh", help: "Read again", ctx: "trafficview", group: "general", hint: true },
   // account administration
   { keys: ["a"], action: "userAdd", help: "Add user", ctx: "users", group: "resource", hint: true },
   { keys: ["e"], action: "userGroups", help: "Edit groups", ctx: "users", group: "resource", hint: true },

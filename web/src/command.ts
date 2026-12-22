@@ -55,6 +55,8 @@ export type Command =
   /** The alerts of the cluster: groups and alerts from Alertmanager API v2 (:alerts). */
   | { kind: "alerts" }
   | { kind: "rightsizing"; ns?: string }
+  /** The service traffic map (:traffic [ns|all], alias :tm; only when features.trafficmap === true). */
+  | { kind: "traffic"; ns?: string }
   /** Switch cluster (k9s contexts): no id opens the picker. */
   | { kind: "ctx"; id?: string }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
@@ -68,6 +70,7 @@ export const BOOKMARKS_RES = "k9w-bookmarks";
 export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "activity", "passwd", "passkeys", "sessions", "chat", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "term", "terms", "terminals", "xray", "alerts", "alert", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 export const RIGHTSIZING_WORDS = ["rightsizing", "rsz"];
+export const TRAFFIC_WORDS = ["traffic", "tm"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -88,6 +91,8 @@ export interface CommandOpts {
   portForward?: boolean;
   /** The server has right-sizing on: ":rightsizing" exists. */
   rightSizing?: boolean;
+  /** The server has traffic map on: ":traffic" / ":tm" exists. */
+  trafficMap?: boolean;
   /** Ids of the clusters the user may use, for the completion of ":ctx <id>". */
   clusters?: readonly string[];
 }
@@ -177,6 +182,15 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     const a = nsArg(args[0]!);
     return "error" in a ? { kind: "error", message: a.error } : { kind: "rightsizing", ns: a.ns };
   }
+  if (TRAFFIC_WORDS.includes(cmd)) {
+    if (!opts.trafficMap) {
+      return { kind: "error", message: "traffic map is disabled; enable it in Admin > Clusters > Edit > General" };
+    }
+    if (args.length === 0) return { kind: "traffic" };
+    if (args.length > 1) return { kind: "error", message: "usage: :traffic [namespace | all]" };
+    const a = nsArg(args[0]!);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "traffic", ns: a.ns };
+  }
   if (cmd === "theme") {
     if (args.length === 0) return { kind: "theme" };
     const id = themeId(args[0]);
@@ -236,7 +250,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
     // kind, as k9s names it (ingress, ingressclass), when that name leads to it; the plural
     // stays accepted.
     const short = (a: string, b: string) => a.length - b.length || (a < b ? -1 : 1);
-    const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : []), ...(opts.rightSizing ? RIGHTSIZING_WORDS : [])];
+    const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : []), ...(opts.rightSizing ? RIGHTSIZING_WORDS : []), ...(opts.trafficMap ? TRAFFIC_WORDS : [])];
     const kindName = (r: Registry["list"][number]) => {
       const k = r.kind.toLowerCase();
       const hit = reg.resolve(k);
@@ -271,7 +285,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
       .filter((t) => t.startsWith(p) && t !== p)
       .map((t) => prefix + t);
   }
-  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu" || RIGHTSIZING_WORDS.includes(head) || CANI_WORDS.includes(head);
+  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu" || RIGHTSIZING_WORDS.includes(head) || TRAFFIC_WORDS.includes(head) || CANI_WORDS.includes(head);
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];
   return ["all", ...namespaces].filter((n) => n.startsWith(p) && n !== p).map((n) => prefix + n);

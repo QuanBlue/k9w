@@ -36,6 +36,7 @@ export default defineConfig({
     { name: "dev-ai-readonly", testMatch: "dev-ai-readonly.spec.mjs" },
     { name: "local-ai", testMatch: ["local-ai-admin.spec.mjs", "local-ai.spec.mjs", "local-ai-stats.spec.mjs"] },
     { name: "local-mm", testMatch: "local-mm.spec.mjs" },
+    { name: "local-traffic", testMatch: "local-traffic.spec.mjs" },
     // k9w as an Alertmanager against Prometheus, vmalert, amtool, Grafana and Karma (opt-in: run.sh alertmanager).
     { name: "alertmanager", testMatch: "local-alertmanager.spec.mjs" },
     // Several clusters, kubeconfigs and users: needs E2E_SECOND_KUBECONFIG.

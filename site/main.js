@@ -255,6 +255,32 @@
     });
   }
 
+  // Small screens show each table row as a card, so every cell carries its column name.
+  // The roles keep it a table for screen readers once CSS changes the display.
+  each(".table-scroll table", function (table) {
+    var heads = Array.prototype.map.call(table.querySelectorAll("thead th"), function (th) { return th.textContent.trim(); });
+    if (!heads.length) return;
+    table.setAttribute("role", "table");
+    Array.prototype.forEach.call(table.querySelectorAll("thead, tbody"), function (g) { g.setAttribute("role", "rowgroup"); });
+    Array.prototype.forEach.call(table.rows, function (tr) {
+      tr.setAttribute("role", "row");
+      Array.prototype.forEach.call(tr.cells, function (cell, i) {
+        var head = cell.tagName === "TH";
+        cell.setAttribute("role", !head ? "cell" : cell.scope === "row" ? "rowheader" : "columnheader");
+        if (head) return;
+        var body = document.createElement("div");
+        while (cell.firstChild) body.appendChild(cell.firstChild);
+        var label = document.createElement("span");
+        label.className = "cell-lbl";
+        label.setAttribute("aria-hidden", "true");
+        label.textContent = heads[i] || "";
+        cell.appendChild(label);
+        cell.appendChild(body);
+      });
+    });
+    table.classList.add("cards");
+  });
+
   // Shell colours for the command blocks: the command, its flags, quoted strings, URLs and
   // the line continuations. Comments are already <span class="c"> in the page.
   function shellLine(line, cont) {

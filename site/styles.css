@@ -300,10 +300,11 @@ p code, li code, td code, th code { overflow-wrap: break-word; }
 .points p { margin: .4rem 0 0; color: var(--muted); font-size: .9rem; }
 .callout { margin: 12px 0 0; padding: 1.15rem 1.25rem; border: 1px solid rgba(255, 165, 0, .35); border-radius: 14px; background: rgba(255, 165, 0, .06); color: var(--muted); font-size: .94rem; }
 .callout strong { color: var(--text); font-weight: 600; }
-.table-scroll { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); -webkit-overflow-scrolling: touch; }
-table { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 560px; }
-table:has(thead th:nth-child(4)) { min-width: 660px; }
-table:has(thead th:nth-child(6)) { min-width: 780px; }
+.table-scroll { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+/* tables never scroll sideways: cells wrap, and small screens get one card per row (main.js) */
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { overflow-wrap: anywhere; }
+thead th, tbody th { overflow-wrap: break-word; }
 th, td { text-align: left; padding: .85rem 1.25rem; border-top: 1px solid var(--line); font-weight: 400; }
 thead th { border-top: 0; color: var(--muted); font-size: .8rem; }
 tbody th { color: var(--text); }
@@ -318,10 +319,14 @@ td { color: var(--muted); }
 .code { position: relative; }
 .code > div { position: relative; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow: hidden; }
 .code > div + div { margin-top: 12px; }
-.code pre { margin: 0; padding: 1.4rem 4.75rem 1.4rem 1.4rem; overflow-x: auto; font-size: .82rem; line-height: 1.8; }
+.code pre { margin: 0; padding: 1.4rem 4.75rem 1.4rem 1.4rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; line-height: 1.8; }
 .code pre code { background: none; padding: 0; font-size: 1em; }
 .code .step { position: relative; display: block; }
 .code .step + .step { border-top: 1px solid var(--line); }
+.code .step h3 { display: flex; align-items: center; gap: .6rem; padding: 1rem 5rem 0 1.4rem; font-size: .95rem; }
+.code .step h3 b { flex: none; min-width: 1.6rem; padding: .1rem .4rem; border-radius: 99px; background: rgba(255, 165, 0, .13); color: var(--brand); font-size: .74rem; font-weight: 600; line-height: 1.4rem; text-align: center; }
+.code .step h3 ~ pre { padding: .7rem 1.4rem 1.1rem; }
+.code .step h3 ~ p { padding-top: 0; border-top: 0; }
 .code .c { color: #7d828b; }
 .code .sh-cmd { color: #ffb547; font-weight: 600; }
 .code .sh-flag { color: #7cc4ff; }
@@ -358,12 +363,21 @@ footer { padding: 4rem 0 2.5rem; }
 .compare-card p { margin: 0; color: var(--muted); font-size: .86rem; line-height: 1.5; }
 .compare-card .go { margin-top: auto; padding-top: .5rem; font-size: .82rem; color: var(--brand); }
 .col-hl { color: var(--text); font-weight: 500; }
-/* the k9w column stands out: tinted, framed in brand orange, read top to bottom */
-.cmp-cols .col-hl { background: rgba(255, 165, 0, .07); border-left: 1px solid rgba(255, 165, 0, .45); border-right: 1px solid rgba(255, 165, 0, .45); }
-.cmp-cols thead .col-hl { color: var(--brand); font-size: .95rem; font-weight: 600; box-shadow: inset 0 2px 0 var(--brand); }
-.cmp-cols tbody tr:last-child .col-hl { border-bottom: 1px solid rgba(255, 165, 0, .45); }
-.cmp-cols tbody th { color: var(--muted); font-size: .84rem; white-space: nowrap; }
-.cmp-cols td, .cmp-cols th { vertical-align: top; }
+/* comparison table: the k9w column is one unbroken, lit panel from header to last row */
+.cmp-wrap { border-color: var(--line2); border-radius: 18px; background: radial-gradient(36rem 16rem at 30% 0, rgba(255, 165, 0, .1), transparent 70%), var(--panel); box-shadow: 0 30px 80px -40px rgba(255, 165, 0, .35); }
+.cmp-cols td, .cmp-cols th { vertical-align: top; padding: 1rem 1.1rem; line-height: 1.5; }
+.cmp-cols thead th { padding-block: 1.15rem; vertical-align: middle; background: rgba(255, 255, 255, .03); color: var(--text); font-size: .92rem; font-weight: 600; }
+.cmp-cols thead th:first-child { color: var(--muted); font-size: .8rem; font-weight: 500; }
+.cmp-cols tbody th { color: var(--muted); font-size: .84rem; }
+.cmp-cols .col-hl { background: rgba(255, 165, 0, .085); box-shadow: inset 1px 0 rgba(255, 165, 0, .5), inset -1px 0 rgba(255, 165, 0, .5); }
+.cmp-cols thead .col-hl { background: linear-gradient(rgba(255, 165, 0, .3), rgba(255, 165, 0, .12)); box-shadow: inset 1px 0 rgba(255, 165, 0, .5), inset -1px 0 rgba(255, 165, 0, .5), inset 0 3px var(--brand); color: var(--brand); font-size: 1.05rem; }
+.cmp-cols tbody tr:last-child .col-hl { box-shadow: inset 1px 0 rgba(255, 165, 0, .5), inset -1px 0 rgba(255, 165, 0, .5), inset 0 -2px var(--brand); }
+.cmp-us { vertical-align: middle; display: inline-flex; align-items: center; gap: .5rem; }
+.cmp-cols .yes, .cmp-cols .no, .cmp-cols .part { position: relative; padding-left: 2.5rem; }
+.cmp-cols .yes::before, .cmp-cols .no::before, .cmp-cols .part::before { position: absolute; left: 1.05rem; top: 1.1rem; width: 1.1rem; height: 1.1rem; border-radius: 50%; font: 700 .68rem/1.1rem var(--sans); text-align: center; }
+.cmp-cols .yes::before { content: "\2713"; content: "\2713" / ""; background: rgba(74, 222, 128, .16); color: var(--ok); }
+.cmp-cols .no::before { content: "\2715"; content: "\2715" / ""; background: rgba(255, 255, 255, .07); color: #8b9099; }
+.cmp-cols .part::before { content: "~"; content: "~" / ""; background: rgba(255, 200, 80, .14); color: #ffc850; }
 
 .sub-hero { padding: 4rem 0 3.5rem; }
 .sub-hero h1 { font-size: clamp(2rem, 4.6vw, 3.25rem); max-width: 24ch; margin: 0; }
@@ -516,7 +530,7 @@ main details[open] summary::after { transform: rotate(180deg); }
   .feature-shell { grid-template-columns: minmax(0, 1fr); gap: 0; padding-top: 1.25rem; }
   .feature-aside { position: static; padding-bottom: .5rem; max-width: 100%; overflow: hidden; }
   .feature-menu-title { padding-left: 0; margin-bottom: .45rem; }
-  .feature-menu ul { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; gap: .4rem; border-left: 0; padding: .15rem 0 .6rem; -webkit-overflow-scrolling: touch; }
+  .feature-menu ul { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: .4rem; border-left: 0; padding: .15rem 0 .6rem; -webkit-overflow-scrolling: touch; }
   .feature-menu li { flex: none; }
   .feature-menu a { margin-left: 0; border-left: 1px solid var(--line); border: 1px solid var(--line); border-radius: 99px; padding: .35rem .8rem; white-space: nowrap; background: var(--panel); font-size: .82rem; }
   .feature-menu a[aria-current="page"] { border-color: rgba(255, 165, 0, .55); background: rgba(255, 165, 0, .12); color: var(--brand); }
@@ -540,11 +554,10 @@ main details[open] summary::after { transform: rotate(180deg); }
   .foot { grid-template-columns: repeat(2, 1fr); }
   .nav-cta .ghost { display: none; }
   .showcase { padding-bottom: 3.5rem; }
-  table { min-width: 440px; font-size: .85rem; }
-  table:has(thead th:nth-child(4)) { min-width: 640px; }
-  table:has(thead th:nth-child(6)) { min-width: 760px; }
-  th, td { padding: .7rem .85rem; }
-  .code pre { padding: 2.5rem 1.1rem 1.1rem; }
+  .code pre { padding: 2.75rem 1.1rem 1.1rem; font-size: .76rem; }
+  .code .step h3 { padding-left: 1.1rem; }
+  .code .step h3 ~ pre { padding: .7rem 1.1rem 1rem; }
+  .code p { padding-inline: 1.1rem; }
   .pager { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; padding: .75rem 0 1rem; }
   .pager-top { padding-top: .25rem; }
   .pager-bottom { padding: 1.5rem 0 2.5rem; }
@@ -553,6 +566,33 @@ main details[open] summary::after { transform: rotate(180deg); }
   .pager-lbl { font-size: .68rem; }
   .pager-name { font-size: .84rem; width: 100%; }
   .pager-next .pager-name { justify-content: flex-end; }
+}
+/* one card per row: comparison tables on tablets and phones, the others on phones */
+.cell-lbl { display: none; }
+@media (max-width: 900px) {
+  table.cards.cmp-cols, table.cards.cmp-cols tbody, table.cards.cmp-cols tr, table.cards.cmp-cols th, table.cards.cmp-cols td { display: block; }
+  table.cards.cmp-cols thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.cards.cmp-cols tbody tr { padding: 1rem; border-top: 1px solid var(--line); }
+  table.cards.cmp-cols tbody tr:first-child { border-top: 0; }
+  table.cards.cmp-cols tbody th { padding: 0 0 .5rem; border: 0; color: var(--text); font-size: .95rem; font-weight: 600; }
+  table.cards.cmp-cols tbody td { display: grid; grid-template-columns: 6.75rem minmax(0, 1fr); gap: .75rem; padding: .45rem .7rem; border: 0; border-radius: 8px; }
+  table.cards.cmp-cols td > .cell-lbl { display: block; color: var(--muted); font-size: .8rem; line-height: 1.6; }
+}
+@media (max-width: 600px) {
+  table.cards:not(.cmp-cols), table.cards:not(.cmp-cols) tbody, table.cards:not(.cmp-cols) tr, table.cards:not(.cmp-cols) th, table.cards:not(.cmp-cols) td { display: block; }
+  table.cards:not(.cmp-cols) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.cards:not(.cmp-cols) tbody tr { padding: 1rem; border-top: 1px solid var(--line); }
+  table.cards:not(.cmp-cols) tbody tr:first-child { border-top: 0; }
+  table.cards:not(.cmp-cols) tbody th { padding: 0 0 .5rem; border: 0; color: var(--text); font-size: .95rem; font-weight: 600; }
+  table.cards:not(.cmp-cols) tbody td { display: grid; grid-template-columns: 6.75rem minmax(0, 1fr); gap: .75rem; padding: .45rem .7rem; border: 0; border-radius: 8px; }
+  table.cards:not(.cmp-cols) td > .cell-lbl { display: block; color: var(--muted); font-size: .8rem; line-height: 1.6; }
+}
+@media (max-width: 900px) {
+  .cmp-cols.cards tbody .col-hl, .cmp-cols.cards tbody tr:last-child .col-hl { box-shadow: inset 0 0 0 1px rgba(255, 165, 0, .4); margin-bottom: .25rem; }
+  .cmp-cols.cards .col-hl > .cell-lbl { color: var(--brand); font-weight: 600; }
+  .cmp-cols.cards .yes, .cmp-cols.cards .no, .cmp-cols.cards .part { padding-left: .7rem; }
+  .cmp-cols.cards .yes > div, .cmp-cols.cards .no > div, .cmp-cols.cards .part > div { padding-left: 1.6rem; }
+  .cmp-cols.cards .yes::before, .cmp-cols.cards .no::before, .cmp-cols.cards .part::before { left: 8.2rem; top: .6rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

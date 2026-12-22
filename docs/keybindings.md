@@ -128,6 +128,7 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `Shift-c` `Shift-m` | Pods and nodes: sort by CPU or memory, biggest first; again reverses. Rows without a figure (`n/a`) stay last. Without metrics-server a message says there is nothing to sort by |
 | `d` | Describe (not in containers) |
 | `y` | YAML (not in containers) |
+| `Shift-y` | [Compare the YAML of two objects](#comparing-two-objects): pick the row under the cursor, then `Shift-y` on another row opens the diff (`Shift-y` on the same row again clears the pick) |
 | `0`-`9` | Namespace shortcuts (see below; top-level namespaced lists only) |
 | `l` | Logs (pods and containers); on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services the [logs of all pods](#logs-of-all-pods) |
 | `p` | Previous container logs (pods and containers) |
@@ -171,6 +172,10 @@ The dialog gives the number of objects and the namespaces with their counts, lis
 - `/-l` is applied by the cluster: the list is read again with the selector, so objects that do not match are never sent. It is applied when you finish the filter (`Enter`, or a click outside the box), not at every keystroke; a wrong selector shows what is wrong above the table and the rows are then not filtered by labels. In a drill-down (the pods of a deployment) a row must match the object's selector and yours. It works on lists of Kubernetes resources; Helm releases, containers, users and the other tables say so.
 - The filter stays in the title (`Pods(default)[3] </-l app=web>`) until `Esc` clears it.
 - The filter and the sort order are part of the address (`?filter=...&sort=-AGE`): a link, a reload, [a bookmark](#bookmarks-bm) and `Esc` back from an object bring them back.
+
+### Comparing two objects
+
+`Shift-y` on a row of any list picks its object for a comparison; a message says so. `Shift-y` on another row of the same cluster opens their YAMLs as one unified diff, with the counts of added and removed lines above it (`j`, `k`, the arrows and the page keys scroll it; `Esc` goes back). Comparing the same row again clears the pick. The pick lives in the page only — it does not travel to another tab, person or cluster. The compared object is part of the address (`?with=...`), so a diff can be shared as a link: what you may not read stays refused there too.
 
 ### Bookmarks (`:bm`)
 

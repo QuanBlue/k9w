@@ -123,6 +123,8 @@ const AiHost = lazyOverlay(
 const RolloutHistory = lazyView(() => import("./views/RolloutHistory"), "Rollout history", "the rollout history");
 // So is the change history of an object (shift-h).
 const ChangeHistory = lazyView(() => import("./views/ChangeHistory"), "Change history", "the change history");
+// And the YAML diff of two objects (shift-y twice).
+const DiffView = lazyView(() => import("./views/DiffView"), "YAML diff", "the YAML diff");
 // "My API keys" (:aikeys) is another chunk: most people never open it.
 const KeysDialog = lazyDialog(
   () => import("./ai/keys/KeysDialog"),
@@ -167,6 +169,7 @@ type ViewSpec =
   | { kind: "helmhist"; res: ResourceInfo }
   | { kind: "rollout"; res: ResourceInfo }
   | { kind: "changes"; res: ResourceInfo }
+  | { kind: "diff"; res: ResourceInfo }
   | { kind: "rules"; res: ResourceInfo }
   | { kind: "xray"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
@@ -604,6 +607,8 @@ export function App(props: AppProps): JSX.Element {
         return isRestartable(hit) ? { kind: "rollout", res: hit } : { kind: "error", message: "history exists for Deployments, StatefulSets, DaemonSets and Helm releases (:helm)" };
       case "changes":
         return isHistoryRes(hit) ? { kind: "changes", res: hit } : { kind: "error", message: `no change history is recorded for ${hit.resource}` };
+      case "diff":
+        return r.with ? { kind: "diff", res: hit } : { kind: "error", message: "a diff needs the object to compare with: press Y on a row, then Y on another" };
       case "values":
         return { kind: "error", message: "values exists only for Helm releases (:helm)" };
       case "decode":
@@ -1381,6 +1386,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "changes" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <ChangeHistory route={untrack(route)} res={res()} />}
+              </Match>
+              <Match when={spec().kind === "diff" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <DiffView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "xray" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <XRayView route={untrack(route)} res={res()} />}

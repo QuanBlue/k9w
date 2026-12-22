@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, t
 import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm, type Propagation } from "../api";
 import { classifyApiError, classifyWsError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { isClusterLevelAdmin } from "../access";
+import { clearCompare, comparePick, pickForCompare } from "../compare";
 import { withStepUp } from "../auth/stepup";
 import type { ForwardTarget } from "../components/PortForwardDialog";
 import type { DebugTarget } from "./DebugDialog";
@@ -712,6 +713,29 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     );
   }
 
+  /** shift-y: pick the row's object for a YAML comparison, or open the diff with the row picked before. */
+  function compareWith(row: Row) {
+    if (helm()) return env.flash("compare works on Kubernetes objects, not on Helm releases", "warn");
+    const p = comparePick();
+    const label = rowText(row);
+    // The pick travels in the address (with=), so it stays plain, not URL-encoded.
+    const pathB = rowPath(row)
+      .split("/")
+      .map(decodeURIComponent)
+      .join("/");
+    const cluster = env.router.cluster();
+    if (!p || p.cluster !== cluster) {
+      pickForCompare({ path: pathB, label, cluster });
+      return env.flash(p ? `the pick was in cluster ${p.cluster}: picked ${label} instead` : `picked ${label} for comparison: press Y on another row to see the YAML diff`);
+    }
+    if (p.path === pathB) {
+      clearCompare();
+      return env.flash(`cleared the comparison pick of ${label}`);
+    }
+    env.rememberCursor(path(), row.ns, row.name);
+    env.router.navigate({ ns: row.ns || "_", resource: listRes().urlName, name: row.name, view: "diff", with: p.path }, { child: true });
+  }
+
   /** r on a (Cluster)RoleBinding: the rules of the role its roleRef names. */
   function openRoleRules(row: Row) {
     getObjectJson(rowPath(row), { signal: actionCtrl.signal }).then(
@@ -809,6 +833,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return;
       case "changes":
         if (row) child(row, "changes");
+        return;
+      case "compare":
+        if (row) compareWith(row);
         return;
       case "rules":
         if (row) openRoleRules(row);

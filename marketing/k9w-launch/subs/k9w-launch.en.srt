@@ -47,89 +47,93 @@ On your PC, or right on your phone.
 What's broken is already on top.
 
 13
-00:00:26,371 --> 00:00:28,584
-XRay it, and see everything it touches.
+00:00:26,171 --> 00:00:29,038
+The traffic map shows who calls who, and where it breaks.
 
 14
-00:00:28,971 --> 00:00:30,505
-There. That one config.
+00:00:30,171 --> 00:00:32,384
+XRay it, and see everything it touches.
 
 15
-00:00:30,571 --> 00:00:32,027
-Ask the AI what went wrong.
+00:00:32,771 --> 00:00:34,305
+There. That one config.
 
 16
-00:00:32,171 --> 00:00:34,958
-It digs through the logs, the config, the services.
+00:00:34,371 --> 00:00:35,827
+Ask the AI what went wrong.
 
 17
-00:00:34,971 --> 00:00:37,498
-It finds the root cause: one wrong address.
+00:00:35,971 --> 00:00:38,759
+It digs through the logs, the config, the services.
 
 18
-00:00:38,071 --> 00:00:39,579
-It even writes the fix.
+00:00:38,771 --> 00:00:41,298
+It finds the root cause: one wrong address.
 
 19
-00:00:40,071 --> 00:00:42,598
-But nothing changes until you say yes.
+00:00:41,671 --> 00:00:43,179
+It even writes the fix.
 
 20
-00:00:43,071 --> 00:00:44,031
-And, we're back.
+00:00:43,671 --> 00:00:46,198
+But nothing changes until you say yes.
 
 21
-00:00:44,571 --> 00:00:46,176
-You reserve this much CPU.
+00:00:46,671 --> 00:00:47,631
+And, we're back.
 
 22
-00:00:46,186 --> 00:00:47,668
-You actually use this much.
+00:00:48,071 --> 00:00:49,676
+You reserve this much CPU.
 
 23
-00:00:47,986 --> 00:00:50,382
-k9w shows you the right size.
+00:00:49,686 --> 00:00:51,168
+You actually use this much.
 
 24
-00:00:50,686 --> 00:00:52,821
-No tools in the pod? Drop some in.
+00:00:51,486 --> 00:00:53,882
+k9w shows you the right size.
 
 25
-00:00:54,786 --> 00:00:56,007
-Split your terminals.
+00:00:54,186 --> 00:00:56,321
+No tools in the pod? Drop some in.
 
 26
-00:00:56,186 --> 00:00:57,303
-Roll back Helm.
+00:00:58,086 --> 00:00:59,306
+Split your terminals.
 
 27
-00:00:57,486 --> 00:00:58,733
-Route every alert.
+00:00:59,486 --> 00:01:00,603
+Roll back Helm.
 
 28
-00:00:58,886 --> 00:01:00,159
-See who changed what.
+00:01:00,786 --> 00:01:02,033
+Route every alert.
 
 29
-00:01:00,286 --> 00:01:01,559
-Follow every log.
+00:01:02,186 --> 00:01:03,458
+See who changed what.
 
 30
-00:01:01,686 --> 00:01:02,829
-Switch clusters.
+00:01:03,586 --> 00:01:04,859
+Follow every log.
 
 31
-00:01:03,286 --> 00:01:07,328
-Read-only by default. Two-factor built in. Your RBAC decides.
+00:01:04,986 --> 00:01:06,129
+Switch clusters.
 
 32
-00:01:07,628 --> 00:01:08,745
-And your noodles?
+00:01:06,586 --> 00:01:10,628
+Read-only by default. Two-factor built in. Your RBAC decides.
 
 33
-00:01:09,045 --> 00:01:10,057
-Still hot.
+00:01:10,928 --> 00:01:12,045
+And your noodles?
 
 34
-00:01:10,357 --> 00:01:13,903
+00:01:12,345 --> 00:01:13,357
+Still hot.
+
+35
+00:01:13,657 --> 00:01:17,203
 k9w.dev. Free, and open source.

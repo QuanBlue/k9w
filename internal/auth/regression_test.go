@@ -88,9 +88,6 @@ func limited(t *testing.T) *harness {
 	h := newHarness(t, func(o *Options) {
 		o.RateLimits = RateLimits{IPBurst: 100000}
 	})
-	// Before the bounds change back: a write of the limits that still waits for
-	// its timer reads them. With nothing pending the timer does nothing.
-	t.Cleanup(h.svc.Close)
 	return h
 }
 

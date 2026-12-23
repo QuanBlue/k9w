@@ -82,6 +82,9 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A write of the sign-in limits that still waits for its timer reads bounds
+	// that other tests change. With nothing pending the timer does nothing.
+	t.Cleanup(svc.Close)
 	h := &harness{t: t, svc: svc, backend: backend, users: users, keys: keys, clock: clk, rec: rec, codes: map[string][]string{}}
 
 	mux := http.NewServeMux()

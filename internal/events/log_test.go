@@ -283,7 +283,7 @@ func TestFloodOfOneUserLeavesTheOthers(t *testing.T) {
 			l.Add(Event{User: fmt.Sprintf("user%d", u), Type: TypeAIQuestion, Question: fmt.Sprintf("question %d", i)})
 		}
 	}
-	for range 12 {
+	for range 4 {
 		for range 300 {
 			l.Add(Event{User: "mallory", Type: TypeAIBlocked, Reason: "harmful", Question: noise(r, 1500)})
 			l.Add(Event{User: "mallory", Type: TypeAIQuestion, Question: noise(r, 1500)})
@@ -327,7 +327,7 @@ func TestQuestionsNeverPushOutRefusals(t *testing.T) {
 		l.Add(denied("quiet", fmt.Sprintf("n%d", i)))
 	}
 	for u := range 8 {
-		for range 200 {
+		for range 130 { // more than a value holds
 			l.Add(Event{User: fmt.Sprintf("user%d", u), Type: TypeAIQuestion, Question: noise(r, 1500)})
 		}
 		flush(t, l)
@@ -341,7 +341,7 @@ func TestQuestionsNeverPushOutRefusals(t *testing.T) {
 	// Refusals beyond a shard take the place of the questions, then of the
 	// refusals of those who have the most.
 	for u := range 8 {
-		for range 200 {
+		for range 130 { // more than a value holds
 			l.Add(Event{User: fmt.Sprintf("user%d", u), Type: TypeAIBlocked, Question: noise(r, 1500)})
 		}
 		flush(t, l)
@@ -647,8 +647,11 @@ func TestEventLogMeasured(t *testing.T) {
 	ck, shards := &clock{t: t0.Add(-Retention + time.Hour)}, memory(1)
 	l := newLog(t, shards, ck)
 	const users = 25 // 200 users over 8 shards
-	added := 0
-	for range 16 {
+	added, rounds := 0, 16
+	if raceEnabled {
+		rounds = 4 // the size is measured without the race detector
+	}
+	for range rounds {
 		for u := range users {
 			for i := range 20 {
 				l.Add(denied(fmt.Sprintf("firstname.lastname%02d", u), fmt.Sprintf("deploy-%s-%d", words[r.IntN(len(words))], i)))

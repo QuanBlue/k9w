@@ -98,13 +98,13 @@ type Deps struct {
 	AlertmanagerBackend store.Backend
 	// AlertsQuerier replaces what API v2 (/alertmanager/<cluster>/api/v2/) reads:
 	// by default the alerts service, when it implements am.Querier.
-	AlertsQuerier     am.Querier
-	StatsBackend      store.Backend
+	AlertsQuerier am.Querier
+	StatsBackend  store.Backend
 	// UserStatsBackend and EventsBackends replace the stores of the statistics
 	// per user (Secret k9w-user-stats) and of the event log (Secrets
 	// k9w-events-*). With UsersBackend set, each that is nil is in memory.
-	UserStatsBackend store.Backend
-	EventsBackends   []store.Backend
+	UserStatsBackend  store.Backend
+	EventsBackends    []store.Backend
 	AIUsageBackend    store.Backend
 	ForwardsBackend   store.Backend
 	ChallengesBackend store.Backend

@@ -5,7 +5,8 @@ package server
 // read off the answer: a foreign origin, a bad CSRF token, a 403 of a role or
 // of the cluster, and a body that is not JSON. A read the cluster refuses is not
 // one: browsing past one's rights is no attempt to do more. Only the kind, the
-// user name and the client address leave this file.
+// user name and the client address go to the statistics; the event log
+// (internal/events) also gets the object the path names.
 
 import (
 	"bytes"
@@ -14,10 +15,14 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/events"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/stats"
 )
 
@@ -58,8 +63,114 @@ func (s *Server) noteSecurityCluster(kind, user, ip, cluster string) {
 	}
 }
 
-func (s *Server) noteSecurityReq(r *http.Request, kind, user, ip string) {
-	s.noteSecurityCluster(kind, user, ip, requestCluster(r))
+// noteSecurityReq reports what was refused to r; code is the error code of the
+// answer.
+func (s *Server) noteSecurityReq(r *http.Request, kind, code, user, ip string) {
+	s.noteSecurityTarget(r, kind, code, user, ip, refusedTarget(r))
+}
+
+func (s *Server) noteSecurityTarget(r *http.Request, kind, code, user, ip string, t wanted) {
+	cluster := requestCluster(r)
+	s.noteSecurityCluster(kind, user, ip, cluster)
+	if s.events == nil {
+		return
+	}
+	ev := events.Event{
+		Time: time.Now(), User: user, IP: ip, Channel: events.ChannelWeb, Type: events.TypeAbnormal, Reason: kind,
+		Cluster: cluster, Namespace: t.ns, Resource: t.resource, Name: t.name, Verb: t.verb, Outcome: "denied",
+	}
+	if kind == stats.SecForbidden {
+		ev.Type, ev.Reason = events.TypeForbidden, code
+	}
+	if ev.User == "" {
+		ev.User = events.UnknownUser
+	}
+	if ev.Cluster == "" && t.inCluster {
+		ev.Cluster = clusters.DefaultID
+	}
+	s.events.Add(ev)
+}
+
+// wanted is what a refused request wanted.
+type wanted struct {
+	verb, resource, ns, name string
+	inCluster                bool // an object of a cluster, not of k9w
+}
+
+var routeWordRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+
+// refusedTarget reads the object off the path of r: what is refused before the
+// router or by it has the same form. Only what is valid as a kind, a namespace
+// and a name is taken, since a path can hold anything.
+func refusedTarget(r *http.Request) wanted {
+	t := wanted{verb: requestVerb(r)}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/")
+	if !ok {
+		return t
+	}
+	p := strings.Split(rest, "/")
+	switch {
+	case len(p) == 6:
+		if gvr, ns, name, err := pathTarget(p[1], p[2], p[3], p[4], p[5]); err == nil {
+			t.resource, t.ns, t.name, t.inCluster = gvr.String(), ns, name, true
+			return t
+		}
+	case len(p) >= 3 && p[0] == "helm" && helmTargetErr(p[1], p[2]) == nil:
+		t.resource, t.ns, t.name, t.inCluster = kube.HelmGVR.String(), p[1], p[2], true
+		return t
+	}
+	if len(p) > 2 {
+		p = p[:2]
+	}
+	if p[0] != "admin" {
+		p = p[:1]
+	}
+	for _, w := range p {
+		if !routeWordRe.MatchString(w) {
+			return t
+		}
+	}
+	t.resource = strings.Join(p, "/")
+	q := r.URL.Query()
+	for _, k := range []string{"ns", "namespace"} {
+		if ns := q.Get(k); ns != "" && kube.ValidNamespace(ns) {
+			t.ns, t.inCluster = ns, true
+		}
+	}
+	return t
+}
+
+// requestVerb is what r does, in one word.
+func requestVerb(r *http.Request) string {
+	rest := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/"), "/")
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		return "read"
+	case http.MethodPut:
+		if rest[0] == "object" {
+			return "apply"
+		}
+		return "update"
+	case http.MethodPatch:
+		return "update"
+	case http.MethodDelete:
+		return "delete"
+	}
+	if len(rest) == 6 && routeWordRe.MatchString(rest[0]) && rest[0] != "object" {
+		return rest[0] // scale, restart, ...
+	}
+	if len(rest) == 4 && rest[0] == "helm" && routeWordRe.MatchString(rest[3]) {
+		return rest[3]
+	}
+	return "create"
+}
+
+// clusterOf is the cluster of id by its public name.
+func clusterOf(id kube.Identity) string {
+	if id.Cluster == "" {
+		return clusters.DefaultID
+	}
+	return id.Cluster
 }
 
 // requestCluster returns the cluster id targeted by r, or "" for global routes.
@@ -97,7 +208,7 @@ func (s *Server) securityUser(r *http.Request) string {
 // watchRefusals reads the security events off the answers of the API. It sits
 // inside the session middleware, so that the user is known.
 func (s *Server) watchRefusals(next http.Handler) http.Handler {
-	if s.security == nil && s.securityCluster == nil {
+	if s.security == nil && s.securityCluster == nil && s.events == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,9 +230,9 @@ func (s *Server) watchRefusals(next http.Handler) http.Handler {
 		switch rw.status {
 		case http.StatusBadRequest:
 			if rw.code() == ceilingCode {
-				s.noteSecurityReq(r, stats.SecForbidden, s.securityUser(r), s.clientIP(r))
+				s.noteSecurityReq(r, stats.SecForbidden, ceilingCode, s.securityUser(r), s.clientIP(r))
 			} else if body != nil && body.malformed() {
-				s.noteSecurityReq(r, stats.SecBadBody, s.securityUser(r), s.clientIP(r))
+				s.noteSecurityReq(r, stats.SecBadBody, "", s.securityUser(r), s.clientIP(r))
 			}
 		case http.StatusForbidden:
 			if *byCluster && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -153,7 +264,7 @@ func (s *Server) noteForbidden(r *http.Request, code string) {
 	default:
 		return
 	}
-	s.noteSecurityReq(r, kind, s.securityUser(r), s.clientIP(r))
+	s.noteSecurityReq(r, kind, code, s.securityUser(r), s.clientIP(r))
 }
 
 // refusalWriter keeps the status and the start of an error answer.

@@ -22,6 +22,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/overview"
@@ -172,6 +173,9 @@ type Options struct {
 	// SecurityCluster, when set, receives the same events with the cluster id
 	// (empty for installation-wide requests); it takes precedence over Security.
 	SecurityCluster func(kind, user, ip, cluster string)
+	// Events takes the same refusals with the object they were about, for the
+	// event log; nil keeps nothing.
+	Events events.Sink
 	// RightSizing answers the usage behind the right-sizing view; nil (or the
 	// feature off) makes its routes answer feature_disabled.
 	RightSizing *rightsizing.Engine
@@ -253,6 +257,7 @@ type Server struct {
 	sizingMemo           map[string]sizingCacheEntry
 	security             func(kind, user, ip string)
 	securityCluster      func(kind, user, ip, cluster string)
+	events               events.Sink
 	protect              *protect.Policy
 	accounts             func(ctx context.Context, name string) (Account, error)
 	diag                 *diag.Cache
@@ -390,6 +395,7 @@ func New(o Options) (*Server, error) {
 		adminWarnings:        o.AdminWarnings,
 		security:             o.Security,
 		securityCluster:      o.SecurityCluster,
+		events:               o.Events,
 		hosts:                allowedHosts(o.Config),
 		csp:                  contentSecurityPolicy(o.Config),
 		readyTTL:             5 * time.Second,
@@ -466,12 +472,14 @@ func New(o Options) (*Server, error) {
 		Auditor:           o.Auditor,
 		ClientIP:          s.clientIP,
 		AI:                assistant,
-		Refused: func(r *http.Request, upgrade bool, user string) {
-			kind := stats.SecForbidden
+		Refused: func(r *http.Request, upgrade bool, user string, what ws.AuditEvent) {
 			if upgrade {
-				kind = stats.SecWebSocket
+				s.noteSecurityReq(r, stats.SecWebSocket, "", user, s.clientIP(r))
+				return
 			}
-			s.noteSecurityReq(r, kind, user, s.clientIP(r))
+			verb, _, _ := strings.Cut(what.Action, ".")
+			s.noteSecurityTarget(r, stats.SecForbidden, strings.TrimPrefix(what.Outcome, "denied: "), user, s.clientIP(r),
+				wanted{verb: verb, resource: what.Resource, ns: what.Namespace, name: what.Name, inCluster: true})
 		},
 	}
 
@@ -586,7 +594,7 @@ func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 		id, err := s.identifyScoped(r)
 		if errors.Is(err, errNoClusterAccess) || errors.Is(err, errUnknownCluster) || errors.Is(err, errConflictingCluster) || errors.Is(err, errClusterChecking) {
 			if errors.Is(err, errNoClusterAccess) {
-				s.noteSecurityReq(r, stats.SecWebSocket, s.securityUser(r), s.clientIP(r))
+				s.noteSecurityReq(r, stats.SecWebSocket, "", s.securityUser(r), s.clientIP(r))
 			}
 			writeAuthError(w, err)
 			return

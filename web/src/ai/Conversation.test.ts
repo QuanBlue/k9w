@@ -1358,6 +1358,19 @@ describe("Conversation: less common turns", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says what administrators can read of the questions, and nothing at off", () => {
+    const text = (questionLog?: string) => {
+      const m = mountConv({ info: { ...INFO, questionLog } });
+      const t = textOf(m.root);
+      m.dispose();
+      return t;
+    };
+    expect(text("refused")).toContain("Administrators can read questions the assistant refused.");
+    expect(text("all")).toContain("Administrators can read the questions you ask the assistant.");
+    expect(text("off")).not.toContain("Administrators can read");
+    expect(text()).not.toContain("Administrators can read");
+  });
+
   it("without a provider there is no input: the keys that would fill or empty it change only the draft", async () => {
     prefillAssistant("@po");
     const m = mountConv({ info: { models: [], readOnly: false, toolCallsPerTurn: 0, userKeys: false } });

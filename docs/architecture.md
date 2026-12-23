@@ -250,6 +250,8 @@ The Helm chart under `deploy/helm/k9w` is the only in-cluster install.
 | Logged-out and replaced session ids | In the keys file or Secret `k9w-keys` | Yes |
 | Rate limits, lockouts, per-session activity, passkey challenges | Process memory; in a cluster, Secrets `k9w-logins`, `k9w-activity` and `k9w-challenges` | In a cluster: yes |
 | Statistics of the admin console | File `stats.json` or Secret `k9w-stats`; memory in dev mode without a data dir | Yes, in local mode and in a cluster |
+| Statistics per user | File `user-stats.json` or Secret `k9w-user-stats` | Yes, in local mode and in a cluster |
+| Event log: what was refused, and questions as far as `questionLog` allows | Files `events/events-N.json` or Secrets `k9w-events-0` … `k9w-events-7`, sealed with a key derived from `conv-key` | Yes, in local mode and in a cluster |
 | Assistant token counters, cooldowns | File `ai-usage.json` or Secret `k9w-ai-usage`; memory in dev mode | Yes, in local mode and in a cluster |
 | Port forwards | Process memory; in a cluster, records in Secret `k9w-portforwards` | In a cluster: yes |
 | UI preferences of each account (theme, line wrap, panel sizes) | File `prefs.json` or Secret `k9w-prefs`, cached in each browser's localStorage; the browser only in dev mode | Yes, in local mode and in a cluster |

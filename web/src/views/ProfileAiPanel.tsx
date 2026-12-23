@@ -6,7 +6,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { getUserKeys } from "../ai/adminApi";
 import { deleteConversation, getAiInfo, listConversations } from "../ai/api";
-import { keyNote, UNAVAILABLE } from "../ai/models";
+import { keyNote, questionLogNote, UNAVAILABLE } from "../ai/models";
 import type { AiInfo, ConversationSummary } from "../ai/wire";
 import { ApiError, errorText } from "../api";
 import { ConfirmDialog } from "../components/Dialogs";
@@ -466,6 +466,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
             {deleteErr()}
           </div>
         </Show>
+        <Show when={questionLogNote(info()?.questionLog)}>{(note) => <p class="acct-hint prof-ai-qlog">{note()}</p>}</Show>
       </ProfileGroup>
 
       <Show when={confirmDelete()}>

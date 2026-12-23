@@ -22,7 +22,7 @@ import { aiKey, optionKey, type KeyState } from "./input";
 import { formatMs, formatSecs, toolFacts } from "./tool";
 import { spinnerFrame, statusDetail, summaryHover, textHover, toolBrief, toolHover, verbFor } from "./turn";
 import { cardRoute, toolLink } from "./links";
-import { keyNote, UNAVAILABLE, usable } from "./models";
+import { keyNote, questionLogNote, UNAVAILABLE, usable } from "./models";
 import { exportName, toMarkdown } from "./exportmd";
 import { rotate, starters } from "./suggest";
 import { cleanGoal, COMMANDS, matchModel, parseNs, parseSlash, suggest, type Cmd, type Suggestion } from "./slash";
@@ -1580,6 +1580,10 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   <span class="ai-goal-text">goal: {visible(s().goal)}</span>
                   <span class="ai-goal-x" aria-hidden="true">×</span>
                 </button>
+              </Show>
+
+              <Show when={questionLogNote(info()?.questionLog)}>
+                {(note) => <div class="ai-qlog ai-dim">{note()}</div>}
               </Show>
 
               <Show when={histOpen()}>

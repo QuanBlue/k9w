@@ -223,7 +223,7 @@ func (c *conn) debug(m ClientMsg) {
 	if badImg := disallowedDebugImage(m, dbg); badImg != "" {
 		ev.Outcome = "denied: image_not_allowed"
 		c.audit(ev)
-		c.refusedByCluster()
+		c.refusedByCluster(ev)
 		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "image_not_allowed", "image "+badImg+" is not in the allowed debug images list"))
 		return
 	}
@@ -232,7 +232,7 @@ func (c *conn) debug(m ClientMsg) {
 	if kube.DebugProfile(m.Profile) == kube.ProfileSysadmin && !dbg.SysadminProfile {
 		ev.Outcome = "denied: profile_not_allowed"
 		c.audit(ev)
-		c.refusedByCluster()
+		c.refusedByCluster(ev)
 		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "profile_not_allowed", "the sysadmin debug profile is disabled on this server (enable debug-sysadmin-profile in Admin > Server > Debug)"))
 		return
 	}
@@ -241,7 +241,7 @@ func (c *conn) debug(m ClientMsg) {
 	if nodeRole := c.debugConfig().NodeRole; kube.DebugMode(m.Mode) == kube.DebugModeNode && !IsNodeDebugAdmin(c.id, nodeRole) {
 		ev.Outcome = "denied: role_required"
 		c.audit(ev)
-		c.refusedByCluster()
+		c.refusedByCluster(ev)
 		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "role_required", "node debug requires "+nodeDebugRoleText(nodeRole)+" (debug-node-role in Admin > Server > Debug)"))
 		return
 	}
@@ -568,7 +568,7 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 		if reason, statusCode, msg := classifyDebugCreateErr(kube.DebugMode(m.Mode), targetNS, createErr); reason != "" {
 			if reason == "rbac" {
 				ev.Outcome = "denied: rbac"
-				c.refusedByCluster()
+				c.refusedByCluster(ev)
 			} else {
 				ev.Outcome = "denied: " + reason
 			}
@@ -647,7 +647,8 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 		case forbidden(waitErr):
 			reason = "rbac"
 			outcome = "denied: rbac"
-			c.refusedByCluster()
+			ev.Outcome = outcome
+			c.refusedByCluster(ev)
 			c.sendDebugFinal(st, errCleanupFrame(st.id, http.StatusForbidden, "rbac", kubeErrMsg(waitErr), cleanup))
 		default:
 			var we *kube.DebugWaitError
@@ -730,7 +731,8 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 	case forbidden(err):
 		reason = "rbac"
 		outcome = "denied: rbac"
-		c.refusedByCluster()
+		ev.Outcome = outcome
+		c.refusedByCluster(ev)
 		c.sendDebugFinal(st, errCleanupFrame(st.id, http.StatusForbidden, "rbac", kubeErrMsg(err), cleanup))
 	default:
 		reason = endError

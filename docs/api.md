@@ -1312,7 +1312,7 @@ hexadecimal characters; anything else is `404 not_found`.
 
 | Request | Answer |
 |---|---|
-| `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
+| `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool,"questionLog":"off\|refused\|all"}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7). `questionLog` says which questions administrators can read; the UI shows a notice unless it is `off` |
 | `GET /api/ai/conversations` (also `GET`/`PATCH`/`DELETE` of one) | These four take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
 | `GET /api/ai/conversations/{id}` | `{"id","model","rev","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; `"ctx"?` (`{"used","max"}`); each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`, `sys`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
@@ -1433,7 +1433,8 @@ fields are refused, and so is a body above 64 KiB:
   "ownKeyLimits": {"requestsPerMinute": 0, "tokensPerDay": 0},
   "groupLimits": {"k9w:viewer": {"requestsPerMinute": 5, "tokensPerDay": 200000}},
   "userLimits": {"alice": {"requestsPerMinute": 0, "tokensPerDay": 0}},
-  "guard": "standard"
+  "guard": "standard",
+  "questionLog": "refused"
 }
 ```
 
@@ -1468,6 +1469,10 @@ fields are refused, and so is a body above 64 KiB:
 - `guard` is the input guard (see Guard below): `"standard"` (also when the field is missing
   or empty), `"strict"` or `"off"`. Any other value is refused. `GET /api/admin/ai` always
   shows the effective value.
+- `questionLog` says which questions are kept for the administrators: `"refused"` (also when the
+  field is missing or empty) those the guard, policy or the provider refused, `"all"` every one,
+  `"off"` none (that something was refused is still recorded, without its text). Any other value is
+  refused. The audit detail of a configuration change ends with it (`questionLog=all`).
 - `PUT .../config` **replaces** the file configuration completely. Keys stored for a
   provider that the new document does not have are deleted, shared and personal.
   `DELETE .../config` drops the web configuration, so the `--ai-config` file applies again

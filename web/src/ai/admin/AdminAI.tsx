@@ -35,6 +35,7 @@ import {
   cursorField,
   EFFORTS,
   editGuard,
+  editQuestionLog,
   emptyModel,
   editLimits,
   editModel,
@@ -46,6 +47,9 @@ import {
   GUARD_TEXT,
   GUARDS,
   guardOf,
+  QUESTION_LOG_LABEL,
+  QUESTION_LOGS,
+  questionLogOf,
   hasProblemUnder,
   keyStateText,
   limitText,
@@ -269,7 +273,7 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
       [/provider/, '[aria-label="Providers"]'],
       [/allowed groups/, '[aria-label="Access"]'],
       [/limits/, '[aria-label="Limits"]'],
-      [/guardrails/, '[aria-label="Guardrails"]'],
+      [/guardrails|question log/, '[aria-label="Guardrails"]'],
       [/Prometheus|metrics/, '[aria-label="Metrics"]'],
     ];
     for (const [re, selCss] of sectionMap) {
@@ -1917,6 +1921,25 @@ export default function AdminAI(props: { keep: AiKeep; settingsStore?: SettingsS
                 Guardrails are off: nothing checks what people type before it reaches the model, so anyone who may use the assistant can try to make it ignore its instructions or help with harmful requests. Use this only on a closed, trusted install.
               </p>
             </Show>
+            <div id="aia-row-qlog" class="aia-row aia-qlog" classList={{ "aia-sel": isSel("aia-row-qlog") }} onClick={() => moveTo("aia-row-qlog")}>
+              <span class="aia-mark" aria-hidden="true">
+                {isSel("aia-row-qlog") ? "▶" : ""}
+              </span>
+              <span class="aia-qlog-name">Question log</span>
+              <InfoTip
+                label="Info for Question log"
+                text="Which questions super-admins can read in Statistics, for 30 days, with secrets masked. Refused only: what the guard, policy or the provider refused. All questions: every question. Off: no text is kept, only that something was refused. People see a notice in the assistant while it is on."
+              />
+              <Select
+                class="set-input aia-first aia-qlog-select"
+                aria-label="Question log"
+                disabled={fro("questionLog")}
+                value={st.form().questionLog}
+                options={QUESTION_LOGS.map((q) => ({ value: q, label: QUESTION_LOG_LABEL[q] }))}
+                onChange={(q) => st.edit((f) => editQuestionLog(f, questionLogOf(q)))}
+              />
+              <FileBadge field="questionLog" />
+            </div>
           </section>
 
           <MetricsSection />

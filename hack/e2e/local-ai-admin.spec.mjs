@@ -731,8 +731,18 @@ test("h: the guardrails: strict is saved and survives a reload; off warns; stand
   await expect(radio("strict")).toBeChecked();
   await expect(page.locator(".aia-guard-warn")).toHaveCount(0);
   await radio("standard").check();
+  // The question log next to it: a level is saved with the same Save, and people are told about it.
+  const qlog = page.getByRole("combobox", { name: "Question log" });
+  await expect(qlog).toHaveAttribute("data-value", "refused");
+  await choose(qlog, "all");
   await save(adm);
-  expect((await apiView(adm)).config.guard).toBe("standard");
+  const saved = (await apiView(adm)).config;
+  expect(saved.guard).toBe("standard");
+  expect(saved.questionLog).toBe("all");
+  expect((await api(page, "GET", "/api/ai/config")).body.questionLog).toBe("all");
+  await choose(qlog, "refused");
+  await save(adm);
+  expect((await apiView(adm)).config.questionLog).toBe("refused");
 });
 
 test("i: a jailbreak message is refused politely, in the language of the message, and never reaches the provider", async () => {

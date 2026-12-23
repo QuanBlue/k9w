@@ -48,6 +48,8 @@ export interface AIConfigDoc {
   userLimits: Record<string, RateLimits>;
   /** The input guard: "standard" (also when missing), "strict" or "off". */
   guard: string;
+  /** Which questions admins can read: "refused" (also when missing), "all" or "off". */
+  questionLog?: string;
   /** The metrics source; prometheus is null when none is connected. */
   metrics?: { prometheus: PromDoc | null };
 }
@@ -134,6 +136,12 @@ export const GUARD_TEXT: Record<Guard, { label: string; text: string }> = {
   off: { label: "off", text: "No check of what people type. The instructions to the model and the check of its answers stay." },
 };
 export const guardOf = (s: string | undefined | null): Guard => (GUARDS.includes(s as Guard) ? (s as Guard) : "standard");
+
+export const QUESTION_LOGS = ["refused", "all", "off"] as const;
+export type QuestionLog = (typeof QUESTION_LOGS)[number];
+export const QUESTION_LOG_LABEL: Record<QuestionLog, string> = { refused: "Refused only", all: "All questions", off: "Off" };
+export const questionLogOf = (s: string | undefined | null): QuestionLog => (QUESTION_LOGS.includes(s as QuestionLog) ? (s as QuestionLog) : "refused");
+
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
 export const MAX_PROVIDERS = 16;
 export const MAX_MODELS = 32;
@@ -192,6 +200,7 @@ export interface FForm {
   groupLimits: FRow[];
   userLimits: FRow[];
   guard: Guard;
+  questionLog: QuestionLog;
   /** null: no Prometheus connected. */
   metrics: PromDoc | null;
 }
@@ -229,6 +238,7 @@ export function fromDoc(doc: Partial<AIConfigDoc> | null | undefined): FForm {
     groupLimits: fRows(d.groupLimits),
     userLimits: fRows(d.userLimits),
     guard: guardOf(d.guard),
+    questionLog: questionLogOf(d.questionLog),
     metrics: d.metrics?.prometheus ? { ...emptyProm(), ...d.metrics.prometheus, timeout: d.metrics.prometheus.timeout === "10s" ? "" : (d.metrics.prometheus.timeout ?? "") } : null,
   };
 }
@@ -286,6 +296,7 @@ export function toDoc(f: FForm): AIConfigDoc {
     groupLimits: rowsToMap(f.groupLimits),
     userLimits: rowsToMap(f.userLimits),
     guard: f.guard,
+    questionLog: f.questionLog,
     metrics: {
       prometheus: f.metrics
         ? {
@@ -359,6 +370,7 @@ export const editModel = (f: FForm, i: number, j: number, patch: Partial<FModel>
   ({ ...f, providers: at(f.providers, i, (p) => ({ ...p, models: at(p.models, j, (m) => ({ ...m, ...patch })) })) });
 
 export const editGuard = (f: FForm, guard: Guard): FForm => ({ ...f, guard });
+export const editQuestionLog = (f: FForm, questionLog: QuestionLog): FForm => ({ ...f, questionLog });
 
 /** Connects (a blank) or disconnects the Prometheus. */
 export const setMetricsOn = (f: FForm, on: boolean): FForm => ({ ...f, metrics: on ? (f.metrics ?? emptyProm()) : null });
@@ -452,6 +464,7 @@ export type Cursor =
   | { kind: "model"; p: number; m: number; id: string }
   | { kind: "groups"; id: string }
   | { kind: "guard"; id: string }
+  | { kind: "questionLog"; id: string }
   | { kind: "metrics"; id: string }
   | { kind: "limit"; which: "global" | "own"; id: string }
   | { kind: "row"; rows: RowsKind; i: number; id: string };
@@ -466,6 +479,7 @@ export function cursorRows(f: FForm, enabled = true): Cursor[] {
   });
   out.push({ kind: "groups", id: "aia-row-groups" });
   out.push({ kind: "guard", id: "aia-row-guard" });
+  out.push({ kind: "questionLog", id: "aia-row-qlog" });
   out.push({ kind: "metrics", id: "aia-row-metrics" });
   out.push({ kind: "limit", which: "global", id: "aia-row-lim-global" });
   out.push({ kind: "limit", which: "own", id: "aia-row-lim-own" });
@@ -597,6 +611,7 @@ export function changeSummary(before: FForm, after: FForm): string[] {
   if (canon(b.groupLimits) !== canon(a.groupLimits)) out.push("change the group limits");
   if (canon(b.userLimits) !== canon(a.userLimits)) out.push("change the user limits");
   if (b.guard !== a.guard) out.push(`set the guardrails to ${a.guard}`);
+  if (questionLogOf(b.questionLog) !== questionLogOf(a.questionLog)) out.push(`set the question log to ${questionLogOf(a.questionLog)}`);
   if (canon(b.metrics) !== canon(a.metrics)) out.push(a.metrics?.prometheus ? (b.metrics?.prometheus ? "change the metrics source" : "connect a Prometheus") : "disconnect the Prometheus");
   return out;
 }
@@ -684,6 +699,7 @@ export type ConfigField =
   | "groupLimits"
   | "userLimits"
   | "guard"
+  | "questionLog"
   | "metrics";
 
 /** The file configuration (Helm ai.config, --ai-config) sets field: the console cannot change it. */
@@ -701,6 +717,8 @@ export function cursorField(c: Cursor | undefined): ConfigField | undefined {
       return "allowedGroups";
     case "guard":
       return "guard";
+    case "questionLog":
+      return "questionLog";
     case "row":
       return c.rows;
   }

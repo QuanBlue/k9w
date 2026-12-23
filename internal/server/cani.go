@@ -145,7 +145,7 @@ func (s *Server) handleCanI(w http.ResponseWriter, r *http.Request, id kube.Iden
 	}
 	// The caller never learns about a namespace protected from them.
 	if msg, denied := s.protect.Denied(id, ns); denied {
-		s.auditProtected(id, s.clientIP(r), "rbac", ns, "")
+		s.auditProtected(id, s.clientIP(r), "read", "rbac", ns, "")
 		writeError(w, http.StatusForbidden, "namespace_protected", msg)
 		return
 	}

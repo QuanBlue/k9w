@@ -2,7 +2,7 @@
 // them, themed via CSS variables. Pan and zoom go through the viewBox (CSP-safe: no inline style),
 // and nodes keep their place across refreshes.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import {
   failSeverity,
   formatFailed,
@@ -15,10 +15,13 @@ import {
   type TrafficEdge,
   type TrafficNode,
 } from "../traffic";
-import { edgePathD, layoutTrafficGraph, nodeBeside, type LayoutEdge, type LayoutNode, type TrafficLayout } from "../trafficLayout";
+import { edgePathD, layoutTrafficGraph, nodeBeside, type LayoutEdge, type LayoutNode, type LayoutZone, type TrafficLayout } from "../trafficLayout";
+import { cardAt, cardToward, dropCard, dropGroup, isMoved, layoutByNamespace, nudge, type Moved, type NsLayout } from "../trafficNsLayout";
+import { trafficPng } from "../trafficImage";
+import type { GroupBy } from "../trafficPrefs";
 
 export interface TrafficGraphProps {
-  /** Changes when the user switches namespace or focus target: resets saved layout positions. */
+  /** Changes with the namespace, the focus target, the grouping and what is hidden: starts a new layout. */
   scopeKey: string;
   nodes: readonly TrafficNode[];
   edges: readonly TrafficEdge[];
@@ -29,6 +32,13 @@ export interface TrafficGraphProps {
   onSelectNode: (id: string | null) => void;
   onFocusNode: (node: TrafficNode) => void;
   onOpenEdge: (edge: TrafficEdge) => void;
+  groupBy: GroupBy;
+  /** Where the user dragged panels and cards in this scope. */
+  moved: Moved;
+  onMoved: (m: Moved) => void;
+  onHideNs: (ns: string) => void;
+  /** Hands out the function that draws the whole map as a PNG; undefined when the graph goes. */
+  onImage: (make: ((title: string, note: string) => Promise<Blob>) | undefined) => void;
 }
 
 const MIN_ZOOM = 0.25;
@@ -56,13 +66,29 @@ function podsText(n: TrafficNode): string {
 export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   let prevLayout: TrafficLayout | undefined;
   let prevScope = "";
+  let prevMoved = false;
+
+  /** The panel or card under the pointer while it is dragged, and where it would be dropped. */
+  const [held, setHeld] = createSignal<{ id: string; card: boolean; x: number; y: number }>();
+  const byNs = () => props.groupBy === "ns";
+  const moved = createMemo<Moved>(() => {
+    const at = held();
+    if (!at) return props.moved;
+    const to = { [at.id]: [at.x, at.y] as const };
+    return at.card ? { ...props.moved, cards: { ...props.moved.cards, ...to } } : { ...props.moved, groups: { ...props.moved.groups, ...to } };
+  });
 
   const graphLayout = createMemo<TrafficLayout>(() => {
     if (props.scopeKey !== prevScope) {
       prevScope = props.scopeKey;
       prevLayout = undefined;
     }
-    const next = layoutTrafficGraph(props.nodes, props.edges, { previous: prevLayout });
+    // Reset: back to the first arrangement.
+    if (prevMoved && !isMoved(moved())) prevLayout = undefined;
+    prevMoved = isMoved(moved());
+    const next = byNs()
+      ? layoutByNamespace(props.nodes, props.edges, { previous: prevLayout as NsLayout | undefined, moved: moved(), loose: held()?.id })
+      : layoutTrafficGraph(props.nodes, props.edges, { previous: prevLayout });
     prevLayout = next;
     return next;
   });
@@ -73,10 +99,13 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   const [pointed, setHovered] = createSignal<string | null>(null);
   // A card that is gone never tells that the pointer left it.
   const hovered = createMemo(() => (pointed() && nodeById().has(pointed()!) ? pointed() : null));
-  const current = () => hovered() ?? props.selectedNodeId;
+  // Chosen by the user, not only the card the keys start from: the rest steps back for it.
+  const [picked, setPicked] = createSignal<string | null>(null);
+  const spot = createMemo(() => hovered() ?? (picked() && picked() === props.selectedNodeId && nodeById().has(picked()!) ? picked() : null));
+  const current = () => spot() ?? props.selectedNodeId;
   const touches = (e: TrafficEdge) => e.from === current() || e.to === current();
   const linked = createMemo(() => {
-    const at = hovered();
+    const at = spot();
     if (!at) return undefined;
     const ids = new Set([at]);
     for (const e of props.edges) if (e.from === at || e.to === at) ids.add(e.from).add(e.to);
@@ -107,8 +136,11 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   const [view, setView] = createSignal<{ scale: number; x: number; y: number }>();
   const [stage, setStage] = createSignal({ w: 0, h: 0 });
   const [dragging, setDragging] = createSignal(false);
+  let panned = false;
   let dragStart = { px: 0, py: 0, x: 0, y: 0 };
   let svgEl: SVGSVGElement | undefined;
+  onMount(() => props.onImage((title, note) => trafficPng(svgEl!, { x: graphLayout().x0, y: graphLayout().y0, width: graphLayout().width, height: graphLayout().height }, title, note)));
+  onCleanup(() => props.onImage(undefined));
 
   function measure() {
     const box = svgEl?.getBoundingClientRect?.();
@@ -125,7 +157,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     const l = graphLayout();
     return stage().w && stage().h && l.width ? Math.min(stage().w / l.width, stage().h / l.height) : 1;
   };
-  const shown = () => view() ?? { scale: fitScale(), x: graphLayout().width / 2, y: graphLayout().height / 2 };
+  const shown = () => view() ?? { scale: fitScale(), x: graphLayout().x0 + graphLayout().width / 2, y: graphLayout().y0 + graphLayout().height / 2 };
   const clampScale = (s: number) => Math.max(Math.min(MIN_ZOOM, fitScale()), Math.min(MAX_ZOOM, s));
   const fitView = () => setView(undefined);
 
@@ -142,7 +174,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
       l.nodes.reduce((a, b) => ((degree.get(b.id) ?? 0) > (degree.get(a.id) ?? 0) ? b : a));
     // Along an axis that fits, or near the border of the map, there is nothing to centre on.
     const mid = (size: number, room: number, c: number) => (size <= room ? size / 2 : Math.min(size - room / 2, Math.max(room / 2, c)));
-    setView({ scale: MIN_SCALE, x: mid(l.width, stage().w / MIN_SCALE, at.x), y: mid(l.height, stage().h / MIN_SCALE, at.y) });
+    setView({ scale: MIN_SCALE, x: l.x0 + mid(l.width, stage().w / MIN_SCALE, at.x - l.x0), y: l.y0 + mid(l.height, stage().h / MIN_SCALE, at.y - l.y0) });
   }
 
   // A new scope starts at its own view, a periodic refresh does not.
@@ -153,11 +185,15 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     ),
   );
 
+  let seenMoved = untrack(moved);
   // A zone that appears moves the ones beside it: the view goes along, so the cards stay under the eye.
   createEffect(
     on(graphLayout, (next, before: TrafficLayout | undefined) => {
       const v = untrack(view);
-      if (before && v) {
+      // What the user moves goes over the map, the map does not go along.
+      const own = untrack(moved) !== seenMoved;
+      seenMoved = untrack(moved);
+      if (before && v && !own) {
         const old = new Map(before.nodes.map((n) => [n.id, n]));
         const pick = (id: string | null) => next.nodes.find((n) => n.id === id && old.has(n.id));
         const anchor =
@@ -186,21 +222,72 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
 
   function onPointerDown(e: PointerEvent) {
     const target = e.target as Element | null;
-    if (target?.closest?.(".tm-node, .tm-edge, .tm-edge-pill, .tm-graph-controls")) return;
+    if (target?.closest?.(".tm-node, .tm-edge, .tm-edge-pill, .tm-graph-controls, .tm-zone-head, .tm-zone-btn")) return;
     setDragging(true);
+    panned = false;
     dragStart = { px: e.clientX, py: e.clientY, x: shown().x, y: shown().y };
     svgEl?.setPointerCapture?.(e.pointerId);
   }
 
+  // A press on a card or a panel title: it becomes a drag once the pointer moves a little.
+  let grab: { id: string; card: boolean; px: number; py: number; x: number; y: number } | undefined;
+  let next: ReturnType<typeof held>;
+  let frame = 0;
+  onCleanup(() => frame && cancelAnimationFrame(frame));
+  function onGrab(e: PointerEvent, id: string, card: boolean) {
+    if (!byNs() || e.button !== 0) return;
+    const l = graphLayout() as NsLayout;
+    const z = l.zones.find((o) => o.id === id);
+    const [x, y] = card ? cardAt(l, id) : [z!.x, z!.y];
+    grab = { id, card, px: e.clientX, py: e.clientY, x, y };
+  }
+
   function onPointerMove(e: PointerEvent) {
+    // The button was let go outside the graph before the drag began.
+    if (grab && !held() && e.buttons === 0) grab = undefined;
+    if (grab) {
+      const dx = e.clientX - grab.px;
+      const dy = e.clientY - grab.py;
+      if (!held()) {
+        if (Math.hypot(dx, dy) < 5) return;
+        setView(shown()); // the map would shrink to fit what is dragged out of it
+        setHovered(null);
+        svgEl?.setPointerCapture?.(e.pointerId);
+      }
+      const { scale } = shown();
+      const min = grab.card ? 0 : -Infinity;
+      next = { id: grab.id, card: grab.card, x: Math.max(min, grab.x + dx / scale), y: Math.max(min, grab.y + dy / scale) };
+      if (!held()) setHeld(next);
+      // At most one new layout per frame, however fast the pointer reports.
+      else frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        if (held()) setHeld(next);
+      });
+      return;
+    }
     if (!dragging()) return;
+    if (Math.hypot(e.clientX - dragStart.px, e.clientY - dragStart.py) >= 5) panned = true;
     const { scale } = shown();
     setView({ scale, x: dragStart.x - (e.clientX - dragStart.px) / scale, y: dragStart.y - (e.clientY - dragStart.py) / scale });
   }
 
   function onPointerUp(e: PointerEvent) {
+    grab = undefined;
+    const at = held() && next;
+    if (at) {
+      setHeld(at);
+      const l = graphLayout() as NsLayout;
+      const to = e.type === "pointercancel" ? props.moved : (at.card ? dropCard : dropGroup)(l, props.moved, at.id, at.x, at.y);
+      batch(() => {
+        setHeld(undefined);
+        props.onMoved(to);
+      });
+      svgEl?.releasePointerCapture?.(e.pointerId);
+      return;
+    }
     if (!dragging()) return;
     setDragging(false);
+    if (!panned) setPicked(null); // a click beside the cards
     svgEl?.releasePointerCapture?.(e.pointerId);
   }
 
@@ -214,6 +301,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
 
   /** Selects from the keyboard, and moves the view when the card is outside it. */
   function selectAndShow(id: string) {
+    setPicked(id);
     props.onSelectNode(id);
     const n = graphLayout().nodes.find((x) => x.id === id);
     if (!n || !stage().w) return;
@@ -232,12 +320,31 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     selectAndShow(next.id);
   }
 
+  const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  /** Moves a panel or card one step; false when the key is not for that. */
+  function moveByKey(e: KeyboardEvent, id: string | null): boolean {
+    const by = ARROWS[e.key];
+    if (!by || !id || !byNs() || e.ctrlKey || e.metaKey || e.altKey) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!view()) setView(shown());
+    props.onMoved(nudge(graphLayout() as NsLayout, props.moved, id, by[0], by[1]));
+    return true;
+  }
+
   function onGraphKeyDown(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.shiftKey && moveByKey(e, props.selectedNodeId)) return;
+    if (e.key === "Escape" && picked()) {
+      e.preventDefault();
+      e.stopPropagation();
+      setPicked(null);
+      return;
+    }
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       e.preventDefault();
       e.stopPropagation();
-      const to = nodeBeside(graphLayout(), props.selectedNodeId, e.key === "ArrowRight" ? 1 : -1);
+      const to = (byNs() ? cardToward : nodeBeside)(graphLayout(), props.selectedNodeId, e.key === "ArrowRight" ? 1 : -1);
       if (to) selectAndShow(to);
     } else if (e.key === "ArrowDown" || e.key === "j") {
       e.preventDefault();
@@ -273,6 +380,8 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   const sameIds = { equals: (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]) };
   const nodeIds = createMemo(() => graphLayout().nodes.map((n) => n.id), undefined, sameIds);
   const edgeIds = createMemo(() => graphLayout().edges.map((e) => e.id), undefined, sameIds);
+  const zoneIds = createMemo(() => graphLayout().zones.map((z) => z.id), undefined, sameIds);
+  const placedZones = createMemo(() => new Map(graphLayout().zones.map((z) => [z.id, z])));
   const placedNodes = createMemo(() => new Map(graphLayout().nodes.map((n) => [n.id, n])));
   const placedEdges = createMemo(() => new Map(graphLayout().edges.map((e) => [e.id, e])));
   /** The item with this id; the last one known while its row is being removed. */
@@ -281,7 +390,8 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     return () => (last = all().get(id) ?? last);
   }
 
-  const labelOpts = () => ({ showNs: props.showNs, routeNs: props.routeNs });
+  // The panel already tells the namespace.
+  const labelOpts = () => ({ showNs: props.showNs && !byNs(), routeNs: props.routeNs });
 
   return (
     <div class="tm-graph-wrap">
@@ -308,6 +418,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
         <svg
           ref={svgEl}
           class="tm-svg"
+          classList={{ "tm-moving": !!held() }}
           viewBox={viewBox()}
           preserveAspectRatio="xMidYMid meet"
           onPointerDown={onPointerDown}
@@ -327,21 +438,27 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
           </defs>
 
           <g class="tm-zones">
-            <For each={graphLayout().zones}>
-              {(z) => (
-                <g class="tm-zone" classList={{ "tm-zone-platform": z.id === "platform" }} data-zone={z.id}>
-                  <rect class="tm-zone-box" x={z.x} y={z.y} width={z.width} height={z.height} />
-                  <text class="tm-zone-title" x={z.x + 14} y={z.y + 20}>
-                    {z.title.toUpperCase()}
-                    <tspan class="tm-zone-count" dx="8">
-                      {z.count}
-                    </tspan>
-                  </text>
-                  <text class="tm-zone-hint" x={z.x + 14} y={z.y + 35}>
-                    {z.hint}
-                  </text>
-                </g>
-              )}
+            <For each={zoneIds()}>
+              {(id) => {
+                const z: () => LayoutZone = itemOf(placedZones, id);
+                const ns = z().ns;
+                return (
+                  <g class="tm-zone" classList={{ "tm-zone-platform": z().platform, "tm-zone-held": held()?.id === id }} data-zone={id}>
+                    <rect class="tm-zone-box" x={z().x} y={z().y} width={z().width} height={z().height} />
+                    <text class="tm-zone-title" classList={{ "tm-zone-ns": ns !== undefined }} x={z().x + 14} y={z().y + 20}>
+                      {truncateLabel(z().title, Math.floor((z().width - 70) / 7.6))}
+                      <tspan class="tm-zone-count" dx="8">
+                        {z().count}
+                      </tspan>
+                    </text>
+                    <Show when={!byNs()}>
+                      <text class="tm-zone-hint" x={z().x + 14} y={z().y + 35}>
+                        {z().hint}
+                      </text>
+                    </Show>
+                  </g>
+                );
+              }}
             </For>
           </g>
 
@@ -362,7 +479,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                       "tm-edge-dim": sev() === "ok" && dashed,
                       "tm-edge-dashed": dashed,
                       "tm-edge-hot": touches(le().edge),
-                      "tm-edge-away": !!hovered() && !touches(le().edge),
+                      "tm-edge-away": !!spot() && !touches(le().edge),
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -374,6 +491,50 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                     {/* Dots that run from the caller to the callee. */}
                     <Show when={directed && touches(le().edge)}>
                       <path class="tm-edge-flow" d={d()} />
+                    </Show>
+                  </g>
+                );
+              }}
+            </For>
+          </g>
+
+          {/* Over the arrows, whose wide click area would cover the title and the button. */}
+          <g class="tm-zone-heads">
+            <For each={zoneIds()}>
+              {(id) => {
+                const z: () => LayoutZone = itemOf(placedZones, id);
+                const ns = z().ns;
+                return (
+                  <g data-zone-head={id} classList={{ "tm-zone-held": held()?.id === id }}>
+                    <Show when={byNs()}>
+                      <g
+                        class="tm-zone-head"
+                        role="button"
+                        tabindex="0"
+                        aria-label={`${ns === undefined ? z().title : `Namespace ${ns}`}, ${z().count} shown: drag or use the arrow keys to move`}
+                        onPointerDown={(e) => onGrab(e, id, false)}
+                        onKeyDown={(e) => {
+                          if (!moveByKey(e, id) && e.key === "Enter") e.stopPropagation();
+                        }}
+                      >
+                        <title>Drag to move</title>
+                        <rect class="tm-zone-grip" x={z().x + 1} y={z().y + 1} width={z().width - 2} height="30" />
+                      </g>
+                    </Show>
+                    <Show when={ns !== undefined && ns !== props.routeNs && !props.focusId}>
+                      <g
+                        class="tm-zone-btn"
+                        role="button"
+                        aria-label={`Hide namespace ${ns}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          props.onHideNs(ns!);
+                        }}
+                      >
+                        <title>Hide this namespace (n shows it again)</title>
+                        <rect x={z().x + z().width - 30} y={z().y + 5} width="22" height="22" />
+                        <path d={`M ${z().x + z().width - 23} ${z().y + 12} l 8 8 m 0 -8 l -8 8`} />
+                      </g>
                     </Show>
                   </g>
                 );
@@ -395,7 +556,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                 const left = () => ln().x - ln().width / 2;
                 const top = () => ln().y - ln().height / 2;
                 const says = () =>
-                  [nodeBaseLabel(n(), id, labelOpts()), nodeKindShort(n().kind), podsText(n()), untraced() && "not traced", fail() > 0 && `${formatFailed(fail(), false)} of calls fail`]
+                  [nodeBaseLabel(n(), id, { showNs: props.showNs, routeNs: props.routeNs }), nodeKindShort(n().kind), podsText(n()), untraced() && "not traced", fail() > 0 && `${formatFailed(fail(), false)} of calls fail`]
                     .filter(Boolean)
                     .join(", ");
                 return (
@@ -404,8 +565,10 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                     classList={{
                       "tm-node-untraced": untraced(),
                       "tm-node-synthetic": !isDescribableNode(n()),
+                      "tm-node-movable": byNs(),
                       "tm-node-focus": props.focusId === id,
                       "tm-node-selected": props.selectedNodeId === id,
+                      "tm-node-linked": !!linked()?.has(id) && spot() !== id,
                       "tm-node-away": !!linked() && !linked()!.has(id),
                     }}
                     role="button"
@@ -413,10 +576,12 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                     aria-label={says()}
                     aria-pressed={props.selectedNodeId === id}
                     onFocus={() => props.onSelectNode(id)}
-                    onPointerEnter={(e) => e.pointerType === "mouse" && setHovered(id)}
+                    onPointerDown={(e) => onGrab(e, id, true)}
+                    onPointerEnter={(e) => e.pointerType === "mouse" && !held() && setHovered(id)}
                     onPointerLeave={() => setHovered(null)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      setPicked(id);
                       props.onSelectNode(id);
                     }}
                     onDblClick={(e) => {
@@ -447,7 +612,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
               {(id) => {
                 const le: () => LayoutEdge = itemOf(placedEdges, id);
                 const sev = () => failSeverity(le().edge.failedRatio);
-                const labelled = () => !!le().label && (touches(le().edge) || (!hovered() && (sev() !== "ok" || edgeIds().length <= MAX_LABELS)));
+                const labelled = () => !!le().label && (touches(le().edge) || (!spot() && (sev() !== "ok" || edgeIds().length <= MAX_LABELS)));
                 return (
                   <Show when={labelled()}>
                     <g

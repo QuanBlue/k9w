@@ -476,7 +476,10 @@ export const en: Section[] = [
           { text: "`:traffic [ns|all]` (or `:tm`) shows service-to-service traffic built from the cluster's Prometheus or VictoriaMetrics metrics (OpenTelemetry Collector `service_graph` metrics, and optionally OBI network flow metrics). Press `shift-v` on a Service, Deployment, StatefulSet or DaemonSet row (or choose Traffic map from its right-click menu) to open the focus map around that object." },
           { text: "The view opens as a table: failing calls first, then the busiest, then plain network links. It has `FROM`, `TO`, whichever of `RPS`, `FAILED` and `BYTES/S` the source measures, and `KIND`; type `/request` to hide the network links. An absent figure is `-`, never `0`. Undirected network links appear as `<->` in the table and without an arrow head in the graph. Press `v` to switch between the table and the graph; above 150 nodes or 400 edges only the table is offered." },
           { h: "The graph" },
-          { text: "The graph draws a card for each workload, in zones from left to right. k9w guesses the zone, from the calls first and from usual names (`redis`, `gateway`) second, so a card can land in another zone than you expect." },
+          { text: "The graph draws a card for each workload, in one panel per namespace: callers left, callees right, system and monitoring namespaces underneath. Drag a panel by its title to move it, and drag a card to move it inside its panel. What you moved stays there after a reload; `u` puts everything back. This browser remembers it for your account, per cluster." },
+          { text: "To make a busy map readable, hide namespaces: the `✕` on a panel, or `n` for the list (`space` shows or hides one, `o` keeps only that one, `a` shows all). The table hides them too, and the toolbar tells how many are hidden. The map around one object always shows every namespace." },
+          { text: "`i` saves the whole graph as a PNG, also what is outside the visible part; `c` copies it instead (on https or localhost)." },
+          { text: "`b` switches to zones by role. k9w guesses the zone, from the calls first and from usual names (`redis`, `gateway`) second, so a card can land in another zone than you expect." },
           {
             table: [
               ["Callers", "Calls from something that is not a known workload"],
@@ -488,7 +491,7 @@ export const en: Section[] = [
             ],
           },
           { text: "The dot on a card shows whether its pods are ready, and the text under the name gives the count (`2/2 ready`). A diamond in the corner means that callers see failures. A dashed border means not traced." },
-          { text: "Point at a card to dim everything it has no arrow with. The arrows of that card, or of the selected one, light up, with dots running from the caller to the callee. With more than 14 arrows, only the failing ones and those of the current card show their figures." },
+          { text: "Point at a card, or click it, to dim everything it has no arrow with; `Esc` or a click beside the cards ends it. The arrows of that card light up, with dots running from the caller to the callee. With more than 14 arrows, only the failing ones and those of the current card show their figures." },
           { h: "Special labels and permissions" },
           {
             table: [
@@ -509,6 +512,11 @@ export const en: Section[] = [
               ["Enter", "In table: the detail of the arrow, with latency (p50, p95) and a trend; point at the trend, or use `←` `→` on it, for the time and values. In graph: focus on the selected object"],
               ["f", "Focus on the selected row's Kubernetes object"],
               ["h", "In focus mode: switch between 1 hop and 2 hops"],
+              ["n", "Show or hide namespaces"],
+              ["b", "In the graph: group by namespace or by role"],
+              ["i c", "In the graph: save it as an image, or copy it"],
+              ["u", "In the graph: put moved panels and cards back"],
+              ["shift-← → ↑ ↓", "In the graph by namespace: move the selected card; on a panel title, the arrow keys alone move the panel"],
               ["d", "Describe the object (not available for synthetic labels)"],
               ["0-9", "Switch namespace (0 = all) in `:traffic`"],
               ["/", "Filter the table"],

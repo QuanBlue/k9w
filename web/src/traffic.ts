@@ -189,7 +189,7 @@ export function canShowGraph(nodes: readonly TrafficNode[], edges: readonly Traf
 }
 
 export function graphLimitHint(nodeCount: number, edgeCount: number): string {
-  return `Graph view is hidden above ${GRAPH_MAX_NODES} nodes or ${GRAPH_MAX_EDGES} edges (${nodeCount} nodes, ${edgeCount} edges) — filter to one namespace or focus a workload with Shift-V.`;
+  return `Graph view is hidden above ${GRAPH_MAX_NODES} nodes or ${GRAPH_MAX_EDGES} edges (${nodeCount} nodes, ${edgeCount} edges) — filter to one namespace, hide some (n) or focus a workload with Shift-V.`;
 }
 
 // ---- Node labels & K8s identity ----

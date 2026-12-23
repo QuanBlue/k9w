@@ -1,6 +1,6 @@
 # Plan: traffic map (which service calls which)
 
-Status: built 2026-12-23 (P0 to P4 and P6), not released yet. Decision record: [ADR 0030](../decisions/0030-traffic-map.md).
+Status: built 2026-12-23 (P0 to P4 and P6), released in v0.19.0. Decision record: [ADR 0030](../decisions/0030-traffic-map.md).
 The approval covers the full feature, so the `obi` adapter (P6) ships in the same release.
 
 ## 1. Decisions taken (2026-12-22)

@@ -20,6 +20,25 @@ import { cardAt, cardToward, dropCard, dropGroup, isMoved, layoutByNamespace, nu
 import { trafficPng } from "../trafficImage";
 import type { GroupBy } from "../trafficPrefs";
 
+/** A small button in the corner of the graph, next to the zoom. */
+export interface GraphTool {
+  icon: "eye" | "group" | "undo" | "save" | "copy";
+  /** Tooltip and accessible name. */
+  title: string;
+  onClick: () => void;
+  hidden?: boolean;
+  /** Shown on the button, such as how many are hidden. */
+  badge?: number;
+}
+
+const ICONS: Record<GraphTool["icon"], string> = {
+  eye: "M1.5 8S4 3.7 8 3.7 14.5 8 14.5 8 12 12.3 8 12.3 1.5 8 1.5 8z M10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
+  group: "M2.5 2.5H7V7H2.5z M9 2.5h4.5V7H9z M2.5 9H7v4.5H2.5z M9 9h4.5v4.5H9z",
+  undo: "M3 2.8v4h4 M3.3 6.6A5.2 5.2 0 1 1 3 9.8",
+  save: "M8 2v8 M4.5 7 8 10.5 11.5 7 M2.5 13.5h11",
+  copy: "M5.5 5.5h8v8h-8z M10.5 5.5v-3h-8v8h3",
+};
+
 export interface TrafficGraphProps {
   /** Changes with the namespace, the focus target, the grouping and what is hidden: starts a new layout. */
   scopeKey: string;
@@ -30,6 +49,13 @@ export interface TrafficGraphProps {
   routeNs?: string;
   selectedNodeId: string | null;
   onSelectNode: (id: string | null) => void;
+  /** The card the user chose, which the rest steps back for; not only the one the keys start from. */
+  picked: string | null;
+  /** open: also show its details. */
+  onPick: (id: string | null, open?: boolean) => void;
+  /** The details are open beside the graph and take a part of its width or height. */
+  sideOpen: boolean;
+  tools: readonly GraphTool[];
   onFocusNode: (node: TrafficNode) => void;
   onOpenEdge: (edge: TrafficEdge) => void;
   groupBy: GroupBy;
@@ -45,6 +71,7 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 3;
 /** Pixels per graph unit under which node names are not readable. */
 const MIN_SCALE = 0.7;
+const DOUBLE_CLICK_MS = 220;
 /** Above this many arrows only the failing ones and those of the current card show their figures. */
 const MAX_LABELS = 14;
 
@@ -99,8 +126,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   const [pointed, setHovered] = createSignal<string | null>(null);
   // A card that is gone never tells that the pointer left it.
   const hovered = createMemo(() => (pointed() && nodeById().has(pointed()!) ? pointed() : null));
-  // Chosen by the user, not only the card the keys start from: the rest steps back for it.
-  const [picked, setPicked] = createSignal<string | null>(null);
+  const picked = () => props.picked;
   const spot = createMemo(() => hovered() ?? (picked() && picked() === props.selectedNodeId && nodeById().has(picked()!) ? picked() : null));
   const current = () => spot() ?? props.selectedNodeId;
   const touches = (e: TrafficEdge) => e.from === current() || e.to === current();
@@ -144,8 +170,50 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
 
   function measure() {
     const box = svgEl?.getBoundingClientRect?.();
-    if (box && (box.width !== stage().w || box.height !== stage().h)) setStage({ w: box.width, h: box.height });
+    if (!box || (box.width === stage().w && box.height === stage().h)) return;
+    const v = view();
+    const was = stage();
+    batch(() => {
+      setStage({ w: box.width, h: box.height });
+      // The top left corner stays where it is when something opens beside or under the graph.
+      if (v && was.w) moveView({ ...v, x: v.x + (box.width - was.w) / 2 / v.scale, y: v.y + (box.height - was.h) / 2 / v.scale });
+    });
   }
+
+  // While the details are open the map does not shrink to what is left of the room; it fits again
+  // afterwards, unless the user moved it.
+  let fitted: ReturnType<typeof view>;
+  /** Moves the view for the user, which leaves it "fitted" when it was. */
+  function moveView(to: NonNullable<ReturnType<typeof view>>) {
+    if (fitted && fitted === view()) fitted = to;
+    setView(to);
+  }
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  let opening: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => {
+    clearTimeout(settle);
+    clearTimeout(opening);
+  });
+  createEffect(
+    on(
+      () => props.sideOpen,
+      (open) => {
+        clearTimeout(settle);
+        if (open) {
+          if (!view()) setView((fitted = shown()));
+          // Once the panel has taken its room, the card may be under it.
+          settle = setTimeout(() => {
+            measure();
+            if (picked()) reveal(picked()!);
+          });
+        } else {
+          if (fitted && fitted === view()) setView(undefined);
+          fitted = undefined;
+        }
+      },
+      { defer: true },
+    ),
+  );
   onMount(() => {
     if (typeof ResizeObserver === "undefined" || !svgEl) return;
     const ro = new ResizeObserver(measure);
@@ -231,10 +299,13 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
 
   // A press on a card or a panel title: it becomes a drag once the pointer moves a little.
   let grab: { id: string; card: boolean; px: number; py: number; x: number; y: number } | undefined;
+  /** The press ended as a drag: the click that follows it opens nothing. */
+  let dropped = false;
   let next: ReturnType<typeof held>;
   let frame = 0;
   onCleanup(() => frame && cancelAnimationFrame(frame));
   function onGrab(e: PointerEvent, id: string, card: boolean) {
+    dropped = false;
     if (!byNs() || e.button !== 0) return;
     const l = graphLayout() as NsLayout;
     const z = l.zones.find((o) => o.id === id);
@@ -275,6 +346,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     grab = undefined;
     const at = held() && next;
     if (at) {
+      dropped = true;
       setHeld(at);
       const l = graphLayout() as NsLayout;
       const to = e.type === "pointercancel" ? props.moved : (at.card ? dropCard : dropGroup)(l, props.moved, at.id, at.x, at.y);
@@ -287,7 +359,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     }
     if (!dragging()) return;
     setDragging(false);
-    if (!panned) setPicked(null); // a click beside the cards
+    if (!panned) props.onPick(null); // a click beside the cards
     svgEl?.releasePointerCapture?.(e.pointerId);
   }
 
@@ -301,15 +373,19 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
 
   /** Selects from the keyboard, and moves the view when the card is outside it. */
   function selectAndShow(id: string) {
-    setPicked(id);
+    props.onPick(id);
     props.onSelectNode(id);
+    reveal(id);
+  }
+
+  function reveal(id: string) {
     const n = graphLayout().nodes.find((x) => x.id === id);
     if (!n || !stage().w) return;
     const v = shown();
     const into = (c: number, half: number, at: number, size: number) => (at - size < c - half ? at - size + half : at + size > c + half ? at + size - half : c);
     const x = into(v.x, stage().w / v.scale / 2, n.x, n.width / 2 + 16);
     const y = into(v.y, stage().h / v.scale / 2, n.y, n.height / 2 + 16);
-    if (x !== v.x || y !== v.y) setView({ scale: v.scale, x, y });
+    if (x !== v.x || y !== v.y) moveView({ scale: v.scale, x, y });
   }
 
   function stepSelection(delta: number) {
@@ -338,7 +414,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     if (e.key === "Escape" && picked()) {
       e.preventDefault();
       e.stopPropagation();
-      setPicked(null);
+      props.onPick(null);
       return;
     }
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
@@ -371,7 +447,8 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
       if (sel) {
         e.preventDefault();
         e.stopPropagation();
-        props.onFocusNode(sel);
+        props.onSelectNode(sel.id);
+        props.onPick(sel.id, true);
       }
     }
   }
@@ -403,8 +480,20 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
         aria-label="Traffic map graph"
         onKeyDown={onGraphKeyDown}
       >
-        <div class="tm-graph-controls" role="toolbar" aria-label="Graph zoom controls">
-          <button type="button" class="tm-zoom" tabindex="-1" title="Zoom in (+)" onClick={() => stepZoom(1.25)}>
+        <div class="tm-graph-controls" role="toolbar" aria-label="Graph controls">
+          <For each={props.tools.filter((t) => !t.hidden)}>
+            {(t) => (
+              <button type="button" class="tm-zoom tm-tool" tabindex="-1" title={t.title} aria-label={t.title} onClick={() => t.onClick()}>
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d={ICONS[t.icon]} />
+                </svg>
+                <Show when={t.badge}>
+                  <span class="tm-tool-badge" aria-hidden="true">{t.badge}</span>
+                </Show>
+              </button>
+            )}
+          </For>
+          <button type="button" class="tm-zoom tm-zoom-first" tabindex="-1" title="Zoom in (+)" onClick={() => stepZoom(1.25)}>
             +
           </button>
           <button type="button" class="tm-zoom" tabindex="-1" title="Zoom out (-)" onClick={() => stepZoom(1 / 1.25)}>
@@ -531,7 +620,7 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                           props.onHideNs(ns!);
                         }}
                       >
-                        <title>Hide this namespace (n shows it again)</title>
+                        <title>Hide this namespace; a button above the map shows it again</title>
                         <rect x={z().x + z().width - 30} y={z().y + 5} width="22" height="22" />
                         <path d={`M ${z().x + z().width - 23} ${z().y + 12} l 8 8 m 0 -8 l -8 8`} />
                       </g>
@@ -581,11 +670,15 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                     onPointerLeave={() => setHovered(null)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setPicked(id);
                       props.onSelectNode(id);
+                      props.onPick(id);
+                      // Not at once: the panel could come under the second click of a double click.
+                      clearTimeout(opening);
+                      if (!props.sideOpen && !dropped) opening = setTimeout(() => props.picked === id && props.onPick(id, true), DOUBLE_CLICK_MS);
                     }}
                     onDblClick={(e) => {
                       e.stopPropagation();
+                      clearTimeout(opening);
                       props.onFocusNode(n());
                     }}
                   >

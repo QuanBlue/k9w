@@ -1,6 +1,6 @@
 // :traffic (:tm) and Shift-V focus map.
 // Table first, v switches to the lazy-loaded SVG graph, t cycles window (15m, 1h, 24h, 7d),
-// e toggles failing only, Enter opens edge detail (p50, p95, sparkline) or focuses a graph node,
+// e toggles failing only, Enter opens edge detail (p50, p95, sparkline) or the panel of a graph node,
 // n shows or hides namespaces, b groups the graph by namespace or by role, i and c save or copy it.
 // f focuses an object from a table row, d describes, h cycles hops in focus mode, r reads again.
 
@@ -54,9 +54,13 @@ import { isPageHidden, onVisibilityChange } from "../viewLoad";
 import { scopeOf, useEnv, wireNs } from "./env";
 import { focusGrid, TableFrame, tableKeys } from "./TableView";
 import { TrafficEdgeModal } from "./TrafficEdgeModal";
+import type { GraphTool } from "./TrafficGraph";
+import { TrafficNodePanel } from "./TrafficNodePanel";
 import { TrafficNsMenu } from "./TrafficNsMenu";
 
 const REFRESH_MS = 60_000;
+/** Hidden namespaces named above the map; the rest are in the list (n). */
+const MAX_HIDDEN_CHIPS = 8;
 
 // Separate lazy chunk so the graph code only downloads when the user opens the graph view.
 const TrafficGraph = lazy(() => import("./TrafficGraph"));
@@ -80,6 +84,9 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
   const [problem, setProblem] = createSignal<ViewProblemInfo | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [selectedGraphNode, setSelectedGraphNode] = createSignal<string | null>(null);
+  /** The card chosen on the graph, and whether its details are open beside it. */
+  const [picked, setPicked] = createSignal<string | null>(null);
+  const [side, setSide] = createSignal(false);
   const [detailEdge, setDetailEdge] = createSignal<TrafficEdge | null>(null);
   const [nowMs, setNowMs] = createSignal(Date.now());
 
@@ -174,6 +181,21 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
 
   const graphAllowed = createMemo(() => canShowGraph(visibleNodes(), visibleEdges()));
 
+  const graphShown = () => mode() === "graph" && !!displayMap()?.supported && visibleNodes().length > 0;
+  /** The workload whose details are open; none once it left the map. */
+  const sideNode = createMemo(() => (side() && graphShown() ? visibleNodes().find((n) => n.id === picked()) : undefined));
+  const allNodes = createMemo(() => new Map((displayMap()?.nodes ?? []).map((n) => [n.id, n])));
+  function pick(id: string | null, open = false) {
+    batch(() => {
+      setPicked(id);
+      setSide(!!id && (open || !!sideNode()));
+    });
+  }
+  function closeSide() {
+    pick(null);
+    focusGrid();
+  }
+
   const tableSpec = createMemo(() =>
     buildTrafficTable(visibleNodes(), visibleEdges(), { showNs: showNs(), routeNs: routeNs() }),
   );
@@ -251,6 +273,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
       setLastGood(null);
       setLastGoodAt(0);
       setDetailEdge(null);
+      pick(null);
       shape = "";
     }
     setLoading(!keepLastGood);
@@ -317,7 +340,8 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     env.router.navigate({ ns: node.namespace!, resource: res.urlName, name: node.name!, view: "traffic" }, { child: true });
   }
 
-  function openDescribe(node: TrafficNode) {
+  const openDescribe = (node: TrafficNode) => openObject(node, "describe");
+  function openObject(node: TrafficNode, view: "describe" | "pods" | "logs") {
     if (!isDescribableNode(node)) {
       env.flash(`${nodeBaseLabel(node, node.id)} has no Kubernetes object to describe`, "warn");
       return;
@@ -326,7 +350,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     const res = spec ? env.reg.byGroupResource(spec.group, spec.resource) : undefined;
     if (!res) return;
     setDetailEdge(null);
-    env.router.navigate({ ns: node.namespace!, resource: res.urlName, name: node.name!, view: "describe" }, { child: true });
+    env.router.navigate({ ns: node.namespace!, resource: res.urlName, name: node.name!, view }, { child: true });
   }
 
   function toggleView() {
@@ -374,6 +398,12 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     setNsMenu(true);
   }
 
+  /** Shows one hidden namespace again, or all of them. */
+  function unhide(ns?: string) {
+    setHiddenNs(ns === undefined ? [] : hiddenNs().filter((n) => n !== ns));
+    focusGrid();
+  }
+
   function toggleGroup() {
     const by = prefs().by === "ns" ? "role" : "ns";
     changePrefs({ ...prefs(), by });
@@ -406,7 +436,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
   function act(b: Binding, e: KeyboardEvent) {
     if (detailEdge() || nsMenu()) return;
     if (mode() === "table" && tableKeys(env, m, b)) return;
-    if (mode() === "graph" && b.action === "escape") return env.back();
+    if (mode() === "graph" && b.action === "escape") return picked() ? closeSide() : env.back();
     switch (b.action) {
       case "tmView":
         return toggleView();
@@ -437,12 +467,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
         return;
       }
       case "select": {
-        if (mode() === "graph") {
-          const id = selectedGraphNode();
-          const n = id ? tableSpec().nodeById.get(id) : undefined;
-          if (n) openFocus(n);
-          return;
-        }
+        if (mode() === "graph") return pick(selectedGraphNode(), true);
         const edge = selectedEdge();
         if (edge) setDetailEdge(edge);
         return;
@@ -489,7 +514,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     env.setView({
       ctxs,
       labels: {
-        select: mode() === "graph" ? "Focus" : "Detail",
+        select: "Detail",
         tmView: mode() === "graph" ? "Table" : "Graph",
       },
       helpTitle: "Traffic map",
@@ -562,26 +587,10 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
       label: hiddenNs().length ? `namespaces: ${hiddenNs().length} hidden` : "namespaces",
       title: "Show or hide namespaces (n)",
       active: hiddenNs().length > 0,
-      hidden: isFocus(),
+      // The graph has it in its corner, with what else only concerns the graph.
+      hidden: isFocus() || graphShown(),
       onClick: openNsMenu,
     },
-    {
-      key: "b",
-      label: prefs().by === "ns" ? "by namespace" : "by role",
-      title: "Group the graph by namespace or by role (b)",
-      hidden: mode() !== "graph",
-      onClick: toggleGroup,
-    },
-    {
-      key: "u",
-      label: "reset layout",
-      title: "Put moved panels and cards back (u)",
-      hidden: mode() !== "graph" || prefs().by !== "ns" || !isMoved(moved()),
-      onClick: () => setMoved(NOT_MOVED),
-    },
-    { key: "i", label: "image", title: "Save the whole graph as a PNG (i)", hidden: mode() !== "graph", onClick: () => void takeImage(false) },
-    // Browsers offer the clipboard on https and localhost only.
-    { key: "c", label: "copy", title: "Copy the whole graph as an image (c)", hidden: mode() !== "graph" || !window.isSecureContext, onClick: () => void takeImage(true) },
     {
       key: "r",
       label: "refresh",
@@ -590,17 +599,20 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     },
   ];
 
-  const metaItems = () => {
-    const dm = displayMap();
-    const items: { label: string; value: string }[] = [{ label: "window", value: windowVal() }];
-    if (dm?.source) items.push({ label: "source", value: dm.source });
-    if (dm?.supported) {
-      items.push({ label: "edges", value: String(visibleEdges().length) });
-      items.push({ label: "nodes", value: String(visibleNodes().length) });
-    }
-    if (onlyFailing()) items.push({ label: "filter", value: "failing only" });
-    return items;
-  };
+  const graphTools = (): GraphTool[] => [
+    {
+      icon: "eye",
+      title: hiddenNs().length ? `Show or hide namespaces, ${hiddenNs().length} hidden (n)` : "Show or hide namespaces (n)",
+      badge: hiddenNs().length,
+      hidden: isFocus(),
+      onClick: openNsMenu,
+    },
+    { icon: "group", title: prefs().by === "ns" ? "Group by role (b)" : "Group by namespace (b)", onClick: toggleGroup },
+    { icon: "undo", title: "Put moved panels and cards back (u)", hidden: prefs().by !== "ns" || !isMoved(moved()), onClick: () => setMoved(NOT_MOVED) },
+    { icon: "save", title: "Save the whole graph as an image (i)", onClick: () => void takeImage(false) },
+    // Browsers offer the clipboard on https and localhost only.
+    { icon: "copy", title: "Copy the whole graph as an image (c)", hidden: !window.isSecureContext, onClick: () => void takeImage(true) },
+  ];
 
   const hasUntraced = () => visibleNodes().some(isUntraced) || (displayMap()?.quiet ?? []).some(isUntraced);
 
@@ -629,22 +641,6 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
       <div class="tm-bar-top">
         <div class="tm-bar-lead">
           <ToolbarActions label="Traffic map actions" items={barItems()} />
-          <div class="rs-meta">
-            <For each={metaItems()}>
-              {(it, i) => (
-                <>
-                  <Show when={i() > 0}>
-                    <span class="rs-meta-sep" aria-hidden="true">
-                      {" · "}
-                    </span>
-                  </Show>
-                  <span class="rs-meta-item">
-                    <span class="rs-meta-k">{it.label}</span> <span class="rs-meta-v">{it.value}</span>
-                  </span>
-                </>
-              )}
-            </For>
-          </div>
         </div>
         <div class="tm-legend">
           <Show when={hasUntraced()}>
@@ -657,6 +653,28 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
           </p>
         </div>
       </div>
+      <Show when={hiddenNs().length > 0}>
+        <div class="tm-hidden" role="group" aria-label="Hidden namespaces">
+          <span>Hidden, click to show again:</span>
+          <For each={hiddenNs().slice(0, MAX_HIDDEN_CHIPS)}>
+            {(ns) => (
+              <button type="button" class="tm-quiet-chip" tabindex="-1" title={`Show ${ns} again`} aria-label={`Show namespace ${ns}`} onClick={() => unhide(ns)}>
+                {ns} <span aria-hidden="true">+</span>
+              </button>
+            )}
+          </For>
+          <Show when={hiddenNs().length > MAX_HIDDEN_CHIPS}>
+            <button type="button" class="tm-quiet-chip" tabindex="-1" onClick={openNsMenu}>
+              {hiddenNs().length - MAX_HIDDEN_CHIPS} more…
+            </button>
+          </Show>
+          <Show when={hiddenNs().length > 1}>
+            <button type="button" class="tm-quiet-chip" tabindex="-1" onClick={() => unhide()}>
+              Show all
+            </button>
+          </Show>
+        </div>
+      </Show>
       <Show when={!graphAllowed() && displayMap()?.supported}>
         <div class="tm-notes tm-note-warn" role="status">
           {graphLimitHint(visibleNodes().length, visibleEdges().length)}
@@ -750,7 +768,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
   return (
     <>
       <Show
-        when={mode() === "graph" && displayMap()?.supported && visibleNodes().length > 0}
+        when={graphShown()}
         fallback={
           <Show
             when={!emptyInfo()}
@@ -813,6 +831,8 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
             )}
           >
             <Suspense fallback={<ViewWaiting class="view-wait-full" slow={false} elapsed={0} />}>
+              <div class="tm-graph-row">
+              <div class="tm-graph-cols">
               <TrafficGraph
                 scopeKey={`${scopeKey()}|${prefs().by}|${hiddenNs().join()}`}
                 groupBy={prefs().by}
@@ -820,7 +840,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
                 onMoved={setMoved}
                 onHideNs={(ns) => {
                   setHiddenNs([...hiddenNs(), ns]);
-                  env.flash(`${ns} hidden; press n to show it again`);
+                  env.flash(`${ns} hidden; its button above the map shows it again`);
                 }}
                 onImage={(f) => (makeImage = f)}
                 nodes={visibleNodes()}
@@ -830,9 +850,38 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
                 routeNs={routeNs()}
                 selectedNodeId={selectedGraphNode()}
                 onSelectNode={setSelectedGraphNode}
+                picked={picked()}
+                onPick={pick}
+                sideOpen={!!sideNode()}
+                tools={graphTools()}
                 onFocusNode={openFocus}
                 onOpenEdge={setDetailEdge}
               />
+              <Show when={sideNode()}>
+                {(n) => (
+                  <TrafficNodePanel
+                    node={n()}
+                    edges={displayMap()?.edges ?? []}
+                    nodeById={allNodes()}
+                    window={windowVal()}
+                    partial={
+                      isFocus()
+                        ? n().id === displayMap()?.focus
+                          ? undefined
+                          : "Only the arrows of this map are listed; Focus shows all of its own."
+                        : routeNs() && n().namespace !== routeNs()
+                          ? `Only its traffic with ${routeNs()} is on this map.`
+                          : undefined
+                    }
+                    onOpenEdge={setDetailEdge}
+                    onFocus={n().id === displayMap()?.focus ? undefined : openFocus}
+                    onGo={openObject}
+                    onClose={closeSide}
+                  />
+                )}
+              </Show>
+              </div>
+              </div>
             </Suspense>
           </ErrorBoundary>
           {quietEl(false)}

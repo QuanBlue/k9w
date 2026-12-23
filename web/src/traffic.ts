@@ -462,7 +462,7 @@ export function emptyStateFor(code: TrafficCode | undefined, message: string | u
     case "no_traffic":
       return {
         title: message || `No traffic seen in the last ${window}.`,
-        nextStep: "Try a wider window with t, switch namespace with 0-9 or :traffic all, or check that services are receiving traffic. No arrow means not seen, not unused.",
+        nextStep: "Try a wider window with t, switch namespace with 0-9 or :traffic, or check that services are receiving traffic. No arrow means not seen, not unused.",
         action: "window",
       };
     case "unreachable":

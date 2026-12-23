@@ -89,6 +89,7 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   const detail = page.locator("[data-modal]");
   await expect(detail).toContainText("p95");
   await expect(detail).toContainText("250.0 ms");
+  await expect(detail).toContainText("50.0% of the calls fail");
   // Pointing at the trend tells the time and the values there; nothing makes the dialog scroll sideways.
   await detail.locator(".tm-chart-plot").hover();
   await expect(detail.locator("[data-traffic-tip]")).toContainText(/\d\d:\d\d:\d\d[\s\S]*rps/);
@@ -139,16 +140,32 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   await card(`${NS}/chatter`).click();
   await page.mouse.move(2, 2);
   await expect(card(`${OPS}/ops-sts`)).toHaveClass(/tm-node-away/);
+  // Its details open beside the graph and follow the keys; an arrow in them opens its own detail.
+  const side = page.locator("[data-traffic-side]");
+  await expect(side).toContainText("chatter");
+  await expect(side.getByRole("button", { name: /web.*50\.0% fail/ })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(side).toContainText("Called by 3");
+  await uiShot(page, "traffic-side");
+  await side.getByRole("button", { name: /chatter/ }).click();
+  await expect(detail).toContainText("50.0% of the calls fail");
   await page.keyboard.press("Escape");
+  await expect(detail).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(side).toHaveCount(0);
   await expect(page.locator(".tm-node-away")).toHaveCount(0);
 
   // Hide a namespace, take the picture, and show it again.
   await top.locator(".tm-zone-btn").click();
   await expect(panel(OPS)).toHaveCount(0);
   await expect(card(`${OPS}/ops-web`)).toHaveCount(0);
-  const [png] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "image (i)" }).click()]);
+  const [png] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save the whole graph as an image (i)" }).click()]);
   expect(png.suggestedFilename()).toMatch(/^k9w-traffic-default-all-.*\.png$/);
   expect(readFileSync(await png.path()).subarray(1, 4).toString()).toBe("PNG");
+  await page.getByRole("button", { name: `Show namespace ${OPS}` }).click();
+  await expect(panel(OPS)).toBeVisible();
+  await top.locator(".tm-zone-btn").click();
+  await expect(panel(OPS)).toHaveCount(0);
   await page.locator("#main-grid").focus();
   await page.keyboard.press("n");
   await page.keyboard.press("a");

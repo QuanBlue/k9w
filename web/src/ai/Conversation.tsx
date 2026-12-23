@@ -28,7 +28,7 @@ import { rotate, starters } from "./suggest";
 import { cleanGoal, COMMANDS, matchModel, parseNs, parseSlash, suggest, type Cmd, type Suggestion } from "./slash";
 import { deleteConversation, listConversations, renameConversation } from "./api";
 import { checkTitle, clampAfterDelete, withoutConv, withTitle } from "./convEdit";
-import { newestFirst } from "./recent";
+import { KEEP_NOTE, newestFirst } from "./recent";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
 import { addQuote, formatQuotes, pickSelection } from "./cite";
@@ -1487,6 +1487,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                 <div class="ai-dim ai-side-empty">no match</div>
               </Show>
             </div>
+            <div class="ai-dim ai-keep">{KEEP_NOTE}</div>
             <div class="ai-side-foot ai-dim" title="j/k move · enter open · r rename · d delete · / filter · tab back to the input">
               <span class="ai-wk"><b>&lt;j/k&gt;</b> move</span>
               <span class="ai-wk"><b>&lt;enter&gt;</b> open</span>
@@ -1627,6 +1628,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     )}
                   </For>
                 </div>
+                <div class="ai-dim ai-keep">{KEEP_NOTE}</div>
                 </MenuBox>
               </Show>
 
@@ -1906,6 +1908,10 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                             </button>
                           )}
                         </For>
+                        {/* Full screen says it under the list at the side. */}
+                        <Show when={props.mode !== "full"}>
+                          <div class="ai-dim ai-keep">{KEEP_NOTE}</div>
+                        </Show>
                       </section>
                     </Show>
                     <section class="ai-sec ai-tips" aria-label="Tips">

@@ -431,7 +431,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
           id="profile-ai-convs"
           name="Conversation history"
           controlId="profile-ai-convs-btn"
-          help="Your assistant conversations stored on this server for the current cluster."
+          help="Your assistant conversations stored on this server for the current cluster. The 10 most recent of all clusters are kept, each for 7 days after its last use."
           meta={
             <span class="prof-val" role={convs() === null ? "status" : undefined}>
               {convCountText()}

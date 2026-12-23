@@ -1254,7 +1254,7 @@ export const en: Section[] = [
               "Every code block in an answer has a `copy` button.",
               "Ask about the past too (`CPU of api over the last day`): with a Prometheus connected it reads CPU, memory, restarts, throttling, network and disk over time.",
               "`context 9%` is how full the model's window is; `used` counts billed tokens. Near 75% older turns are summarised.",
-              "Conversations are stored encrypted, only you read them: 10 are kept, 7 days without use. Sign out everywhere deletes them.",
+              "Conversations are stored encrypted, only you read them. Your 10 most recent ones are kept (all clusters together), each for 7 days after its last use; `/export` saves one as a file. Sign out everywhere deletes them.",
               "In full screen the history is on the left (`Tab`, `j` `k`, `Enter`, `/`, `r` rename, `d` delete); the ✎ and ✕ buttons of a row do the same. Rename: `Enter` saves, `Esc` cancels (1 to 80 characters).",
             ],
           },

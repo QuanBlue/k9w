@@ -1376,6 +1376,12 @@
 .ai-goal:hover .ai-goal-x {
   color: var(--text);
 }
+.ai-keep {
+  flex: none;
+  padding: 2px 1ch;
+  font-size: 0.85em;
+  line-height: 1.3;
+}
 .ai-hist-empty {
   padding: 0 1ch;
 }

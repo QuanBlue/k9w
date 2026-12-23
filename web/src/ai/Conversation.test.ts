@@ -1993,6 +1993,8 @@ describe("Conversation: less common turns", () => {
 
     // /history with one row: r starts rename, sum.title returned, context menu opens
     await run("/history");
+    // The list says how many conversations are kept, and for how long.
+    expect(textOf(byClass(m.root, "ai-keep")[0]!)).toMatch(/10 most recent .* 7 days/);
     m.key("r");
     await flush();
     m.patch();

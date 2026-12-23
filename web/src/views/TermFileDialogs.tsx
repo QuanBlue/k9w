@@ -75,8 +75,12 @@ export function UploadDialog(props: FileDialogProps & { file?: File }): JSX.Elem
   const [error, setError] = createSignal("");
   let dragDepth = 0;
   let ctrl: AbortController | undefined;
-  let first: HTMLInputElement | undefined;
-  onMount(() => first?.focus());
+  let dirInput: HTMLInputElement | undefined;
+  let fileInput: HTMLInputElement | undefined;
+  onMount(() => {
+    dirInput?.focus();
+    dirInput?.select(); // typing replaces the default directory
+  });
   onCleanup(() => ctrl?.abort());
   const pickFile = (f: File | undefined) => {
     setFile(f);
@@ -112,6 +116,14 @@ export function UploadDialog(props: FileDialogProps & { file?: File }): JSX.Elem
           void submit();
         }}
       >
+        <label for="term-up-dir">
+          Directory in the container{" "}
+          <InfoTip for="term-up-dir" text="An absolute path of a directory that exists in the container; the file keeps its name and replaces a file of the same name." />
+        </label>
+        <input ref={dirInput} id="term-up-dir" value={dir()} autocomplete="off" spellcheck={false} disabled={busy()} onInput={(e) => setDir(e.currentTarget.value)} />
+        <Show when={props.isNode}>
+          <div class="term-file-hint">Node filesystem is mounted at <code>/host</code> (e.g. <code>/host/tmp</code>).</div>
+        </Show>
         <label for="term-up-file">
           File{" "}
           <InfoTip for="term-up-file" text={`A file of this computer, at most ${fmtBytes(props.maxBytes)}. Drop a file here or onto the terminal.`} />
@@ -149,10 +161,10 @@ export function UploadDialog(props: FileDialogProps & { file?: File }): JSX.Elem
             const dropped = e.dataTransfer?.files?.[0];
             if (dropped) pickFile(dropped);
           }}
-          onClick={() => !busy() && first?.click()}
+          onClick={() => !busy() && fileInput?.click()}
         >
           <input
-            ref={first}
+            ref={fileInput}
             id="term-up-file"
             class="term-dropzone-input"
             type="file"
@@ -188,14 +200,6 @@ export function UploadDialog(props: FileDialogProps & { file?: File }): JSX.Elem
             </Show>
           </Show>
         </div>
-        <label for="term-up-dir">
-          Directory in the container{" "}
-          <InfoTip for="term-up-dir" text="An absolute path of a directory that exists in the container; the file keeps its name and replaces a file of the same name." />
-        </label>
-        <input id="term-up-dir" value={dir()} autocomplete="off" spellcheck={false} disabled={busy()} onInput={(e) => setDir(e.currentTarget.value)} />
-        <Show when={props.isNode}>
-          <div class="term-file-hint">Node filesystem is mounted at <code>/host</code> (e.g. <code>/host/tmp</code>).</div>
-        </Show>
         <Show when={busy() || progress()}>
           <ProgressBar p={progress()} />
         </Show>

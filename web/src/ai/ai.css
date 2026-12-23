@@ -796,8 +796,7 @@
 }
 .ai-tool-row .ai-dot {
   display: inline-block;
-  width: 1ch;
-  margin-right: 1ch;
+  width: 1ch; /* with the space after it, the text starts in the column of the "└" below */
   text-indent: 0;
 }
 /* a chevron after the line says it opens */

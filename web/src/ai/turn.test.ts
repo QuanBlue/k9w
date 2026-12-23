@@ -107,6 +107,8 @@ describe("the detail line under a tool", () => {
     expect(toolBrief(tool("error", { note: "forbidden" }))).toBe("get_logs web-0/app → forbidden");
     expect(toolBrief(tool("start"))).toBe("get_logs web-0/app …");
     expect(toolBrief(tool("ok"))).toBe("get_logs web-0/app → ok");
+    expect(toolBrief(tool("ok", { name: "events", target: "events in default", note: "1 event" }))).toBe("events in default → 1 event");
+    expect(toolBrief(tool("ok", { name: "list", target: "listeners in default" }))).toBe("list listeners in default → ok");
   });
 });
 

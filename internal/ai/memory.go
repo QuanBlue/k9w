@@ -190,7 +190,7 @@ func summaryPair(summary string) []Message {
 func userStarts(h []Message) []int {
 	var at []int
 	for i, m := range h {
-		if m.Role == RoleUser && m.Text != "" {
+		if personText(m) {
 			at = append(at, i)
 		}
 	}
@@ -218,7 +218,7 @@ func transcript(prev string, msgs []Message, clipTo int) string {
 	for _, m := range msgs {
 		switch m.Role {
 		case RoleUser:
-			if m.Text != "" {
+			if personText(m) {
 				b.WriteString("Person: " + m.Text + "\n\n")
 			}
 			for _, r := range m.ToolResults {

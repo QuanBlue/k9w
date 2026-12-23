@@ -138,7 +138,9 @@ export function summaryHover(it: Item): string {
 
 /** The dim "└" line under a tool: what it ran on, and what came of it. */
 export function toolBrief(t: ToolEvent): string {
-  const parts = [t.name, t.target].filter((x) => x && x !== "-");
+  // Some targets start with the tool's own name ("events in default"): say it once.
+  const named = !!t.name && (t.target === t.name || t.target.startsWith(`${t.name} `));
+  const parts = [named ? "" : t.name, t.target].filter((x) => x && x !== "-");
   const head = parts.join(" ");
   if (t.state === "start") return head ? `${head} …` : "…";
   const res = t.note || (t.state === "ok" ? "ok" : "failed");

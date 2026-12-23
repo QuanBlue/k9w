@@ -294,6 +294,9 @@ func (t *turn) loop() endInfo {
 		case len(m.ToolCalls) == 0 && resp.Stop == StopMaxTokens:
 			return endInfo{End: EndLimit, Note: noteMaxTokens}
 		case len(m.ToolCalls) == 0:
+			if end := t.askAsMenu(m.Text); end != nil {
+				return *end
+			}
 			return endInfo{End: EndAnswer}
 		}
 		if end := t.handleCalls(m.ToolCalls, resp.Stop == StopMaxTokens); end != nil {
@@ -667,7 +670,7 @@ func (t *turn) recentAsk() string {
 	defer t.s.mu.Unlock()
 	var parts []string
 	for i := len(t.c.history) - 1; i >= 0 && len(parts) < 3; i-- {
-		if m := t.c.history[i]; m.Role == RoleUser && m.Text != "" {
+		if m := t.c.history[i]; personText(m) {
 			parts = append(parts, m.Text)
 		}
 	}

@@ -36,7 +36,7 @@ func textHash(text string) string {
 func (t *turn) blockEvent(now time.Time, cat, text string) audit.Event {
 	return audit.Event{
 		Time: now, User: t.id.Username, SourceIP: t.ip, Action: audit.AIBlocked,
-		Resource: "ai", Outcome: audit.Denied,
+		Resource: "ai", Outcome: audit.Denied, Account: t.account(),
 		Detail: "category=" + cat + " hash=" + textHash(text),
 	}
 }

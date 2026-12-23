@@ -27,7 +27,7 @@ export function StatsRefused(props: { shell: StatsShell; addr: StatsAddr }): JSX
   const shell = props.shell;
   const get = (k: Field) => props.addr[k] ?? "";
   const log = createEventLog(
-    () => ({ user: get("user"), type: get("type"), cluster: get("cluster"), channel: get("channel"), q: get("q"), after: rangeStart(shell.range()) }),
+    () => ({ user: get("user"), type: get("type") || "refusals", cluster: get("cluster"), channel: get("channel"), q: get("q"), after: rangeStart(shell.range()) }),
     (e) => e.type !== "ai_question",
     shell,
   );

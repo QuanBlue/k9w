@@ -373,8 +373,14 @@ const maxScopedStatsEvents = 50000
 // scopedEntries reads the events of clusters since start, newest first, at
 // most maxScopedStatsEvents.
 func scopedEntries(read auditRead, clusters []string, start time.Time) ([]audit.Entry, error) {
+	return scopedEntriesBefore(read, clusters, start, time.Time{})
+}
+
+// scopedEntriesBefore is scopedEntries for the events strictly older than
+// before (the zero time: no bound).
+func scopedEntriesBefore(read auditRead, clusters []string, start, before time.Time) ([]audit.Entry, error) {
 	var out []audit.Entry
-	q := audit.Query{Limit: 1000, Clusters: append([]string{}, clusters...)}
+	q := audit.Query{Limit: 1000, Before: before, Clusters: append([]string{}, clusters...)}
 	for len(out) < maxScopedStatsEvents {
 		page, more, err := read(q)
 		if err != nil {

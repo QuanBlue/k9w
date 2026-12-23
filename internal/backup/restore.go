@@ -302,6 +302,14 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 				}
 				data[stats.DataKey] = s
 			}
+		case PartUserStats:
+			if raw := data[stats.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
+				s, err := stats.UsersForSecret(raw)
+				if err != nil {
+					return nil, nil, fmt.Errorf("statistics per user: %w", err)
+				}
+				data[stats.DataKey] = s
+			}
 		case PartRightSizing:
 			if raw := data[rightsizing.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
 				s, err := rightsizing.ForSecret(raw)

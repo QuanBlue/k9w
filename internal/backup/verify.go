@@ -153,8 +153,8 @@ func check(b *Bundle) (Counts, error) {
 			return c, newerOr(err, m, "statistics")
 		}
 	}
-	if d, ok := b.Parts[PartUserStats]; ok {
-		if err := checkUserStats(d[stats.DataKey]); err != nil {
+	if d, ok := b.Parts[PartUserStats]; ok && len(d[stats.DataKey]) > 0 {
+		if _, err := stats.UsersForSecret(d[stats.DataKey]); err != nil {
 			return c, newerOr(err, m, "statistics per user")
 		}
 	}

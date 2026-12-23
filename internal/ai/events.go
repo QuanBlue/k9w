@@ -38,6 +38,9 @@ func (c *Config) QuestionLogLevel() string {
 	return c.QuestionLog
 }
 
+// QuestionLogLevel is the level in effect now.
+func (s *Service) QuestionLogLevel() string { return s.state().cfg.QuestionLogLevel() }
+
 // questionLevel is the level for this turn: the lower of the one it started
 // with, which the person was told, and the one in effect now.
 func (t *turn) questionLevel() string {

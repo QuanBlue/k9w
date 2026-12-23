@@ -42,7 +42,8 @@ type ServiceQuestion struct {
 	Asker string
 	// Channel (events.Channel*), Sender (the chat user's ID) and Account (the
 	// k9w account paired with them, "" for none) say in the event log who wrote
-	// the message. They never decide what the turn may do: Identity does.
+	// the message; the statistics per user count the turn for Account. They never
+	// decide what the turn may do: Identity does.
 	Channel, Sender, Account string
 	// Cards, when not nil, offers propose_action to the person Identity is: it
 	// reads what a card shows. The card never reaches the model or the chat.
@@ -77,8 +78,17 @@ type serviceTurn struct {
 	reader, cards     Reader
 	asker, data, lang string
 	nodeMetrics       bool
-	// who wrote the message, for the event log only
+	// who wrote the message, for the event log and the statistics per user
 	channel, sender, account string
+}
+
+// account is the user the statistics count the turn for: the paired account of
+// a person in a chat when it is known, else the identity of the turn.
+func (t *turn) account() string {
+	if t.svc != nil && t.svc.account != "" {
+		return t.svc.account
+	}
+	return t.id.Username
 }
 
 // may reports whether the model may call the tool name in this turn.

@@ -865,7 +865,7 @@ func (s *Service) Turn(ctx context.Context, id kube.Identity, ip netip.Addr, msg
 
 func (t *turn) reject(code, note string) {
 	if code == "rate_limited" {
-		t.s.opt.Stats.Refuse("rate_limited")
+		t.s.opt.Stats.Refuse(t.account(), "rate_limited")
 		t.noteEvent(events.Event{Type: events.TypeRateLimited, Reason: "ai", Outcome: "denied"}, "")
 	}
 	t.em.done(Event{Ev: EvDone, End: EndError, Code: code, Note: note})
@@ -1113,7 +1113,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 
 	if decided != nil {
 		c.items[decided.itemIdx].Outcome = decision
-		s.opt.Stats.Proposal(decision)
+		s.opt.Stats.Proposal(t.account(), decision)
 		audits = append(audits, withIP(proposalAudit(c, decided, decision, now), t.ip))
 	}
 	if ct.Kind == TurnCompact {

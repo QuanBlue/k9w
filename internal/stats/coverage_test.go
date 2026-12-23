@@ -245,7 +245,7 @@ func TestQueryAndStatsHelpers(t *testing.T) {
 			return store.Snapshot{}, errors.New("store down")
 		},
 	}, KindFile, 0, nil, slog.New(slog.DiscardHandler))
-	c.Refuse("forbidden")
+	c.Refuse("ann", "forbidden")
 	c.Start(func() int { return 3 })
 	c.Start(nil) // second Start is a no-op
 	// Close stops loop and logs warning on final Flush failure

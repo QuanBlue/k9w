@@ -1,24 +1,77 @@
 package backup
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-func seedUserLog(t *testing.T, env *Env, tag string) {
+// eventLog opens the event log of env with the keys env has now.
+func eventLog(t *testing.T, env *Env) *events.Log {
 	t.Helper()
-	put(t, env.Backends[PartUserStats], map[string][]byte{stats.DataKey: []byte(`{"version":1,"tag":"` + tag + `"}`)})
-	put(t, env.Backends[eventsPrefix+"3"], map[string][]byte{"u": []byte("sealed-" + tag)})
+	keys, err := store.LoadOrCreateKeys(context.Background(), env.Backends[PartKeys])
+	if err != nil {
+		t.Fatal(err)
+	}
+	shards := make([]store.Backend, store.EventsShards)
+	for i := range shards {
+		shards[i] = env.Backends[eventsPrefix+strconv.Itoa(i)]
+	}
+	l := events.New(events.Options{Redact: func(s string) string { return s }})
+	if err := l.Open(shards, keys.Conv); err != nil {
+		t.Fatal(err)
+	}
+	return l
 }
 
+func seedUserLog(t *testing.T, env *Env, tag string) {
+	t.Helper()
+	put(t, env.Backends[PartUserStats], map[string][]byte{stats.DataKey: []byte(`{"version":1,"seen":{"` + tag + `":1}}`)})
+	l := eventLog(t, env)
+	l.Add(events.Event{Time: time.Now(), User: tag, Type: events.TypeAIBlocked, Question: "question of " + tag})
+	if err := l.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// userLog returns who the stored counters and the stored questions are of.
 func userLog(t *testing.T, env *Env) (counters, log string) {
 	t.Helper()
-	return string(load(t, env.Backends[PartUserStats])[stats.DataKey]), string(load(t, env.Backends[eventsPrefix+"3"])["u"])
+	raw := load(t, env.Backends[PartUserStats])[stats.DataKey]
+	if zr, err := gzip.NewReader(bytes.NewReader(raw)); err == nil {
+		if raw, err = io.ReadAll(zr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var d struct {
+		Seen map[string]int64 `json:"seen"`
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	list, _, err := eventLog(t, env).Search(context.Background(), events.Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qs []string
+	for _, e := range list {
+		qs = append(qs, e.Question)
+	}
+	slices.Sort(qs)
+	return strings.Join(slices.Sorted(maps.Keys(d.Seen)), ","), strings.Join(qs, ",")
 }
 
 func TestUserStatsAlwaysAndEventsWithConversations(t *testing.T) {
@@ -34,7 +87,7 @@ func TestUserStatsAlwaysAndEventsWithConversations(t *testing.T) {
 	if _, err := Restore(ctx, open(t, file), dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if c, l := userLog(t, dst); c != `{"version":1,"tag":"a"}` || l != "sealed-a" {
+	if c, l := userLog(t, dst); c != "a" || l != "question of a" {
 		t.Fatalf("with conversations: %q %q", c, l)
 	}
 
@@ -68,7 +121,7 @@ func TestUserStatsAlwaysAndEventsWithConversations(t *testing.T) {
 	if _, err := Restore(ctx, b, dst, restoreOpts(t, &memSafety{}, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if c, l := userLog(t, dst); c != `{"version":1,"tag":"a"}` || l != "" {
+	if c, l := userLog(t, dst); c != "a" || l != "" {
 		t.Fatalf("another installation: %q %q", c, l)
 	}
 	// The same keys: what was recorded since stays.
@@ -79,7 +132,7 @@ func TestUserStatsAlwaysAndEventsWithConversations(t *testing.T) {
 	if _, err := Restore(ctx, b, src, restoreOpts(t, &memSafety{}, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if c, l := userLog(t, src); c != `{"version":1,"tag":"a"}` || l != "sealed-later" {
+	if c, l := userLog(t, src); c != "a" || l != "question of a,question of later" {
 		t.Fatalf("the same installation: %q %q", c, l)
 	}
 }

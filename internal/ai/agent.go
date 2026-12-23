@@ -179,7 +179,7 @@ func (t *turn) finish(end endInfo) {
 			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d%s", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens, note),
 		})
 		s.opt.Stats.Turn(stats.TurnRec{
-			User: t.id.Username, Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,
+			User: t.account(), Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,
 			In: t.usage.InputTokens, Out: t.usage.OutputTokens, Dur: now.Sub(t.t0), Outcome: statsOutcome(end),
 		})
 		t.noteEnd(end, now)
@@ -370,7 +370,7 @@ func (t *turn) prepare() *endInfo {
 func (t *turn) leaked() endInfo {
 	t.s.record(audit.Event{
 		Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AILeakBlocked,
-		Resource: "ai/" + t.pc.ID + "/" + t.mc.ID, Outcome: audit.Denied,
+		Resource: "ai/" + t.pc.ID + "/" + t.mc.ID, Outcome: audit.Denied, Account: t.account(),
 	})
 	t.held = true
 	t.noteEvent(events.Event{Type: events.TypeAILeak, Reason: reasonSystemPrompt, Outcome: "held"}, t.asked())
@@ -392,7 +392,7 @@ func (t *turn) policyRefused(act Action, reason string) {
 	t.notePolicy(act.Kind, gvr, act.Namespace, act.Name, policyCode(reason))
 	t.s.record(audit.Event{
 		Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AIPolicyRefused,
-		Resource: gvr, Namespace: act.Namespace, Name: act.Name, Outcome: audit.Denied,
+		Resource: gvr, Namespace: act.Namespace, Name: act.Name, Outcome: audit.Denied, Account: t.account(),
 		Detail: "via=ai action=" + act.Kind + " reason=" + policyCode(reason),
 	})
 	text := "blocked by policy: " + reason
@@ -537,7 +537,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 			// Not offered, and refused however the model came to call it.
 			res[i] = errResult(c.ID, resNotInChat)
 		case c.Name == ToolAskUser:
-			t.s.opt.Stats.Tool(c.Name)
+			t.s.opt.Stats.Tool(t.account(), c.Name)
 			q, err := ParseQuestion(c)
 			if err != nil {
 				res[i] = errResult(c.ID, "invalid question: "+err.Error())
@@ -546,7 +546,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 			qs[i] = q
 			asks = append(asks, i)
 		case c.Name == ToolProposeAction:
-			t.s.opt.Stats.Tool(c.Name)
+			t.s.opt.Stats.Tool(t.account(), c.Name)
 			a, err := ParseAction(c)
 			if err != nil {
 				res[i] = errResult(c.ID, "invalid proposal: "+err.Error())
@@ -646,7 +646,7 @@ func (t *turn) guardReads(calls []ToolCall, reads []int, res []ToolResult) []int
 		t.addItem(Item{Kind: ItemTool, Tool: &ev})
 		t.s.record(audit.Event{
 			Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AIPolicyRefused,
-			Resource: a.GVR, Namespace: a.Namespace, Outcome: audit.Denied,
+			Resource: a.GVR, Namespace: a.Namespace, Outcome: audit.Denied, Account: t.account(),
 			Detail: "via=ai action=read tool=" + calls[i].Name + " reason=" + reconCode(why),
 		})
 		t.notePolicy("read", a.GVR, a.Namespace, a.Name, reconCode(why))
@@ -698,7 +698,7 @@ func (t *turn) runReads(calls []ToolCall, reads []int, res []ToolResult) {
 	}
 	wg.Wait()
 	for _, i := range reads {
-		t.s.opt.Stats.Tool(calls[i].Name)
+		t.s.opt.Stats.Tool(t.account(), calls[i].Name)
 	}
 	for k := range evs {
 		ev := evs[k]

@@ -24,6 +24,9 @@ const (
 	TypeMassDestructive = "mass_destructive" // many deletes in a short time
 )
 
+// TypeRefusals in a Query is every type but TypeAIQuestion.
+const TypeRefusals = "refusals"
+
 // Channels a request comes from.
 const (
 	ChannelWeb        = "web"

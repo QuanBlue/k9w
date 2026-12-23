@@ -47,6 +47,8 @@ One entry per user and bucket (hourly for 48 hours, then daily for 90 days):
 
 Tokens, models and time of use stay in `k9w-stats` and are joined when read, so no number is stored twice.
 Limits: 200 users (then `other`), 900 KiB, oldest days merged first. Plain counts, not sealed, as `k9w-stats`.
+Measured (WP 0, `TestUserStatsMeasured`, synthetic counts): 50 users over the whole 90 days and 48 hours take 145 KiB
+compressed, 200 users 580 KiB (4.3 MiB of JSON), written in about 0.15 s. The bounds stay.
 
 Counting starts at the upgrade: older days have tokens and time of use only, and the page says from when.
 
@@ -67,8 +69,14 @@ One record per refusal, and per question when the admin chose that (section 4).
 - **Sealed** with AES-256-GCM under a key derived from `conv-key`, as the object history does. Reading the Secret alone
   shows nothing.
 - **Shard by a hash of the user**, so one user's page reads one shard.
-- **Bounds**: 30 days, 1000 records per user, 900 KiB per shard. Refusals and questions have separate quotas, so many
-  ordinary questions never push out a refusal, and a flood from one user never pushes out another user's refusals.
+- **Bounds**: 30 days, 900 KiB per shard, and per user 1000 refusals and 1000 ordinary questions, each at most 160 KiB
+  compressed. The two are stored and sealed apart, so many ordinary questions never push out a refusal, and a flood from
+  one user never pushes out another user's refusals: a full shard drops ordinary questions first, then the oldest
+  records of the user who takes the most.
+- **Measured** (WP 0, `TestEventLogMeasured`): 25 users in a shard (200 in all) with 320 refusals and 320 questions of 120
+  characters each take 724 KiB; a write takes under 10 ms and a text search about 0.2 s per shard. The questions are made
+  of few words and compress better than real ones, so a real shard fills sooner; long questions fill it first.
+- **Queue** in memory: 4000 records, 200 per user and kind between two writes; more is dropped and logged.
 - Events without a known user (a wrong name at sign-in, a forged cookie) go under `unknown`, with the IP. An unknown
   name typed at sign-in is not stored: people sometimes type their password there.
 - **Answers are never stored here.** They hold cluster data; the question is enough to judge the intent.
@@ -233,7 +241,8 @@ the Secrets are missing (old chart); the rows then carry only what `k9w-stats` k
 An unknown user is `404 not_found`.
 
 `GET /api/admin/stats/events?user&type&cluster&channel&q&after&before&limit`: `after` and `before` are milliseconds;
-`before` is the paging cursor (records strictly older); `limit` is 50 by default and 200 at most.
+`before` is the paging cursor (records strictly older);
+`type=refusals` is every type but `ai_question`; `limit` is 50 by default and 200 at most.
 
 ```json
 {"available":true,"questionLog":"refused","retentionDays":30,"more":false,

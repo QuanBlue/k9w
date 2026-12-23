@@ -22,7 +22,7 @@ func TestWSCover5(t *testing.T) {
 		var calls []string
 		h := &Handler{
 			Origin: "http://good.example",
-			Refused: func(r *http.Request, upgrade bool, user string) {
+			Refused: func(r *http.Request, upgrade bool, user string, _ AuditEvent) {
 				if upgrade {
 					calls = append(calls, "upgrade:"+user)
 				} else {
@@ -39,7 +39,7 @@ func TestWSCover5(t *testing.T) {
 		}
 
 		c := &conn{h: h, req: r, id: kube.Identity{Username: "alice"}}
-		c.refusedByCluster()
+		c.refusedByCluster(AuditEvent{})
 
 		if len(calls) != 2 || calls[0] != "upgrade:" || calls[1] != "cluster:alice" {
 			t.Fatalf("calls = %v", calls)

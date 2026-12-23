@@ -54,12 +54,13 @@ func noteUsage(namespace, name string, data map[string][]byte) {
 }
 
 // Usage lists the state Secrets this process has seen, fullest first. The
-// conversation and history shards are left out: they drop their oldest entries
+// conversation, history and event shards are left out: they drop their oldest entries
 // themselves. Local mode keeps files, which have no such limit.
 func Usage() []SecretUsage {
 	var out []SecretUsage
 	usage.Range(func(_, v any) bool {
-		if u := v.(SecretUsage); !strings.HasPrefix(u.Secret, ConvSecretPrefix) && !strings.HasPrefix(u.Secret, HistorySecretPrefix) {
+		if u := v.(SecretUsage); !strings.HasPrefix(u.Secret, ConvSecretPrefix) && !strings.HasPrefix(u.Secret, HistorySecretPrefix) &&
+			!strings.HasPrefix(u.Secret, EventsSecretPrefix) {
 			out = append(out, u)
 		}
 		return true

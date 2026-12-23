@@ -111,7 +111,7 @@ func check(b *Bundle) (Counts, error) {
 		}
 		// The manifest records the admin's choice: a backup made without the
 		// conversations holds none (a missing shard is then intended).
-		if isConv(name) && !m.Conversations {
+		if private(name) && !m.Conversations {
 			return c, fmt.Errorf("%w: part %s in a backup made without the conversations", ErrInvalid, name)
 		}
 		// A new export fills the manifest when it is written.
@@ -151,6 +151,11 @@ func check(b *Bundle) (Counts, error) {
 	if d, ok := b.Parts[PartStats]; ok && len(d[stats.DataKey]) > 0 {
 		if err := stats.Check(d[stats.DataKey]); err != nil {
 			return c, newerOr(err, m, "statistics")
+		}
+	}
+	if d, ok := b.Parts[PartUserStats]; ok {
+		if err := checkUserStats(d[stats.DataKey]); err != nil {
+			return c, newerOr(err, m, "statistics per user")
 		}
 	}
 	if d, ok := b.Parts[PartAIUsage]; ok {
@@ -197,6 +202,18 @@ func check(b *Bundle) (Counts, error) {
 				return c, newerOr(err, m, fmt.Sprintf("history (shard %d)", i))
 			}
 			return c, fmt.Errorf("%w: history (shard %d): %v", store.ErrIntegrity, i, err)
+		}
+	}
+	for i := range store.EventsShards {
+		d, ok := b.Parts[fmt.Sprintf("%s%d", eventsPrefix, i)]
+		if !ok {
+			continue
+		}
+		if err := checkEvents(i, d, ck); err != nil {
+			if errors.Is(err, store.ErrNewerSchema) {
+				return c, newerOr(err, m, fmt.Sprintf("event log (shard %d)", i))
+			}
+			return c, fmt.Errorf("%w: event log (shard %d): %v", store.ErrIntegrity, i, err)
 		}
 	}
 	for i := range store.ConvShards {

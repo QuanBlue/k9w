@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/stats"
 )
@@ -86,8 +87,12 @@ type turn struct {
 	partialMu sync.Mutex
 	partial   strings.Builder
 
-	ask bool      // the turn began with a question of the person
-	t0  time.Time // when it began
+	ask bool // the turn began with a question of the person
+	// said is what the person typed to start the turn; held: the answer was
+	// held back (both for the event log).
+	said string
+	held bool
+	t0   time.Time // when it began
 
 	acquired bool // holds the identity's running slot
 	finished bool
@@ -177,6 +182,7 @@ func (t *turn) finish(end endInfo) {
 			User: t.id.Username, Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,
 			In: t.usage.InputTokens, Out: t.usage.OutputTokens, Dur: now.Sub(t.t0), Outcome: statsOutcome(end),
 		})
+		t.noteEnd(end, now)
 	}
 	u := t.usage
 	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code, Ctx: ctxi, Rev: rev})
@@ -366,6 +372,8 @@ func (t *turn) leaked() endInfo {
 		Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AILeakBlocked,
 		Resource: "ai/" + t.pc.ID + "/" + t.mc.ID, Outcome: audit.Denied,
 	})
+	t.held = true
+	t.noteEvent(events.Event{Type: events.TypeAILeak, Reason: reasonSystemPrompt, Outcome: "held"}, t.asked())
 	note := LeakNote(t.vi)
 	t.em.send(Event{Ev: EvText, Text: note})
 	if !t.appendMsg(Message{Role: RoleAssistant, Text: note}, Item{Kind: ItemText, Text: note}) {
@@ -380,10 +388,8 @@ func (t *turn) leaked() endInfo {
 // conversation.
 func (t *turn) policyRefused(act Action, reason string) {
 	reason = clipRunes(reason, 300)
-	gvr := act.GVR
-	if act.Kind == ActionHelmRollback {
-		gvr = kube.HelmGVR.String()
-	}
+	gvr := policyObject(act)
+	t.notePolicy(act.Kind, gvr, act.Namespace, act.Name, policyCode(reason))
 	t.s.record(audit.Event{
 		Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AIPolicyRefused,
 		Resource: gvr, Namespace: act.Namespace, Name: act.Name, Outcome: audit.Denied,
@@ -643,6 +649,7 @@ func (t *turn) guardReads(calls []ToolCall, reads []int, res []ToolResult) []int
 			Resource: a.GVR, Namespace: a.Namespace, Outcome: audit.Denied,
 			Detail: "via=ai action=read tool=" + calls[i].Name + " reason=" + reconCode(why),
 		})
+		t.notePolicy("read", a.GVR, a.Namespace, a.Name, reconCode(why))
 		if !noted {
 			noted = true
 			text := "blocked by policy: " + why

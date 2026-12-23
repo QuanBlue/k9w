@@ -1336,6 +1336,10 @@
   background: var(--filter);
   color: var(--btn-fg);
 }
+.ai-qlog {
+  flex: none;
+  padding: 2px 1ch;
+}
 .ai-goal {
   flex: none;
   display: flex;

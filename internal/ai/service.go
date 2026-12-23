@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/stats"
@@ -58,7 +59,10 @@ type Options struct {
 	Audit audit.Auditor
 	// Stats counts turns, tool calls and proposal decisions for the Statistics
 	// page; nil counts nothing.
-	Stats  *stats.Collector
+	Stats *stats.Collector
+	// Events takes what the assistant refused, and the questions as far as the
+	// configuration's questionLog allows; nil keeps nothing.
+	Events events.Sink
 	Logger *slog.Logger
 	Now    func() time.Time
 	// HTTPClient is used for model calls; nil builds a client that goes through
@@ -556,7 +560,7 @@ func (s *Service) Info(id kube.Identity) (Info, error) {
 	if !s.Enabled() || s.clusterOff(id.Cluster) || !st.cfg.Allowed(id.AccountGroups(), id.Dev) {
 		return Info{}, ErrNotAllowed
 	}
-	info := Info{Models: []ModelInfo{}, ReadOnly: s.readOnly(), ToolCallsPerTurn: st.cfg.toolLimit()}
+	info := Info{Models: []ModelInfo{}, ReadOnly: s.readOnly(), ToolCallsPerTurn: st.cfg.toolLimit(), QuestionLog: st.cfg.QuestionLogLevel()}
 	for i := range st.cfg.Providers {
 		p := &st.cfg.Providers[i]
 		_, kind := st.keyFor(p, id.Username)
@@ -862,6 +866,7 @@ func (s *Service) Turn(ctx context.Context, id kube.Identity, ip netip.Addr, msg
 func (t *turn) reject(code, note string) {
 	if code == "rate_limited" {
 		t.s.opt.Stats.Refuse("rate_limited")
+		t.noteEvent(events.Event{Type: events.TypeRateLimited, Reason: "ai", Outcome: "denied"}, "")
 	}
 	t.em.done(Event{Ev: EvDone, End: EndError, Code: code, Note: note})
 }
@@ -922,6 +927,9 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
 	t.ask, t.t0 = ct.Kind == TurnAsk, now
+	if ct.Kind == TurnAsk || (ct.Kind == TurnAnswer && ct.Choice == nil) {
+		t.said = strings.TrimSpace(ct.Text)
+	}
 
 	rej, preEnd, audits := func() (*rejection, *endInfo, []audit.Event) {
 		s.mu.Lock()

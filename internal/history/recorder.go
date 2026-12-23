@@ -150,9 +150,11 @@ func New(o Options) *Recorder {
 
 // Own reports whether the object is k9w's own and so not recorded.
 func (r *Recorder) Own(gvr kube.GVR, ns, name string) bool {
-	// Whatever the release is called, the history's own Secrets are never
-	// recorded: every write of one would be a change to record.
-	if gvr.Group == "" && gvr.Resource == "secrets" && strings.HasPrefix(name, store.HistorySecretPrefix) {
+	// Whatever the release is called, the history's own Secrets, and those
+	// of the events and of the statistics per user, are never recorded: they are
+	// written often, and every write of one would be a change to record.
+	if gvr.Group == "" && gvr.Resource == "secrets" &&
+		(name == store.UserStatsSecretName || strings.HasPrefix(name, store.HistorySecretPrefix) || strings.HasPrefix(name, store.EventsSecretPrefix)) {
 		return true
 	}
 	return r.own(gvr, ns, name)

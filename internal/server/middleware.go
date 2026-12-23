@@ -203,7 +203,7 @@ func (s *Server) checkSameOrigin(next http.Handler) http.Handler {
 			}
 			if foreign("Origin", origin) || foreign("Sec-Fetch-Site", "same-origin", "none") {
 				w.Header().Set("Cache-Control", "no-store")
-				s.noteSecurityReq(r, stats.SecOrigin, "", s.clientIP(r))
+				s.noteSecurityReq(r, stats.SecOrigin, "invalid_origin", "", s.clientIP(r))
 				writeError(w, http.StatusForbidden, "invalid_origin", "cross-origin request refused")
 				return
 			}

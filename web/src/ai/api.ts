@@ -8,7 +8,7 @@ import type { AiInfo, ConversationSummary, Snapshot } from "./wire";
 export async function getAiInfo(): Promise<AiInfo | null> {
   try {
     const i = await request<AiInfo>("/api/ai/config");
-    return { models: i.models ?? [], readOnly: !!i.readOnly, toolCallsPerTurn: i.toolCallsPerTurn ?? 0, userKeys: !!i.userKeys };
+    return { models: i.models ?? [], readOnly: !!i.readOnly, toolCallsPerTurn: i.toolCallsPerTurn ?? 0, userKeys: !!i.userKeys, questionLog: i.questionLog ?? "off" };
   } catch (e) {
     if (e instanceof ApiError && e.status === 403 && e.code === "feature_disabled") return null;
     throw e;

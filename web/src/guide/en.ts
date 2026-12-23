@@ -1644,7 +1644,7 @@ export const en: Section[] = [
             list: [
               "Accounts and credentials come back as they were: revoke again what you had revoked since.",
               "With another external URL, passkeys do not work: sign in with a code and add them again.",
-              "Backups include object change history (`k9w-history-0..7`, including the Record Secret history switch) and right-sizing samples (`k9w-rightsizing`). Conversations are restored only if included; otherwise the stored ones are deleted. Helm values are shown, not applied.",
+              "Backups include object change history (`k9w-history-0..7`, including the Record Secret history switch) and right-sizing samples (`k9w-rightsizing`). Conversations are restored only if included; otherwise the stored ones are deleted. The event log of Statistics goes with the conversations. Helm values are shown, not applied.",
               "Files over 64 MiB need `k9w restore`.",
             ],
           },

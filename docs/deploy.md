@@ -1725,6 +1725,7 @@ several, and needs no database and no volume.
 | `k9w-ai` | Assistant settings and API keys (encrypted) | yes |
 | `k9w-clusters` | Remote clusters (credentials encrypted) and access tables | yes |
 | `k9w-stats` | Statistics of the admin console, 90 days, compressed, at most 900 KiB | yes |
+| `k9w-user-stats` | Statistics per user (counts and names only), at most 900 KiB. A pod starts without it | yes |
 | `k9w-ai-usage` | Tokens per user and day (2 days), cooldowns | yes |
 | `k9w-logins` | Failed sign-ins and lockouts, names as keyed hashes | no |
 | `k9w-activity` | Sessions in use and when they were last used, and the state of the scheduled backups (the claimed slot, the last runs) | no |
@@ -1737,6 +1738,7 @@ several, and needs no database and no volume.
 | `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session, exec and state timeouts, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each, plus the **Record Secret history** switch in `k9w-history-0`). Without them the history is off | yes |
+| `k9w-events-0` … `k9w-events-7` | What k9w refused and, as far as `ai.config.questionLog` allows, the questions behind it (encrypted with a key derived from `conv-key`, 30 days, at most 900 KiB each). A pod starts without them | with the conversations only |
 
 A pod does not start when one of those it needs cannot be read. Writes are small and rare:
 at most two statistics updates and six usage updates a minute from a pod that has something to
@@ -1825,7 +1827,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-alertmanager`, `k9w-settings`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-user-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-alertmanager`, `k9w-settings`, `k9w-conv-0` … `15`, `k9w-history-0` … `7`, `k9w-events-0` … `7` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -1862,8 +1864,9 @@ claims you made):
 ```sh
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings \
-  $(printf 'k9w-conv-%d ' $(seq 0 15)) $(printf 'k9w-history-%d ' $(seq 0 7))
+  k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings \
+  $(printf 'k9w-conv-%d ' $(seq 0 15)) $(printf 'k9w-history-%d ' $(seq 0 7)) \
+  $(printf 'k9w-events-%d ' $(seq 0 7))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
   -l app.kubernetes.io/name=k9w
 kubectl delete clusterrole,clusterrolebinding -l app.kubernetes.io/name=k9w,app.kubernetes.io/instance=k9w
@@ -2041,7 +2044,9 @@ k9w backup --namespace k9w            # writes k9w-backup-<UTC time>.k9wb here, 
 **Stored AI conversations** are left out unless you add `--include-conversations`
 ([ADR 0019](decisions/0019-backup-conversations-opt-in.md)): they hold cluster data people read
 and what they asked, and whoever has the file and its passphrase reads them all. A restore of a
-backup without them deletes the conversations stored at that time (the preview says so).
+backup without them deletes the conversations stored at that time (the preview says so). The event
+log (`k9w-events-*`) holds questions too and follows the same choice; a backup without it leaves the
+log as it is when it was made with the same keys, and clears it otherwise.
 
 **Restore** — always look first; `--dry-run` decrypts, checks and shows, and writes nothing:
 

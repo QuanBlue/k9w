@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -1128,11 +1129,17 @@ func TestGroupQuestionLanguageUserForPairedAndUnpaired(t *testing.T) {
 	if len(e.ai.questions) != 1 || e.ai.questions[0].LanguageUser != "alice" || e.ai.questions[0].PrivateUser != nil {
 		t.Fatalf("paired group question: got=%+v, want LanguageUser=alice and PrivateUser=nil", e.ai.questions)
 	}
+	if q := e.ai.questions[0]; q.Account != "alice" || q.Sender != "700" {
+		t.Fatalf("paired group question: account %q, sender %q", q.Account, q.Sender)
+	}
 
 	// 2. Unpaired Telegram user asking in a group leaves Question.LanguageUser empty.
 	e.deliver(t, update(groupID, 701, "/ask why is api crashing?"))
 	if len(e.ai.questions) != 2 || e.ai.questions[1].LanguageUser != "" || e.ai.questions[1].PrivateUser != nil {
 		t.Fatalf("unpaired group question: got=%+v, want empty LanguageUser", e.ai.questions[1])
+	}
+	if q := e.ai.questions[1]; q.Account != "" || q.Sender != "701" {
+		t.Fatalf("unpaired group question: account %q, sender %q", q.Account, q.Sender)
 	}
 
 	// 3. "Ask AI" alert button clicked by paired vs unpaired user sets LanguageUser the same way.
@@ -1224,5 +1231,42 @@ func TestPairStepsAndK9wLinksAndFallback(t *testing.T) {
 	me := last(t, eEmpty)
 	if len(me.Buttons) != 0 || strings.Contains(me.Text, "<a href=") {
 		t.Fatalf("empty PublicURL /start should have no links/buttons: %+v", me)
+	}
+}
+
+type eventSink struct{ evs []events.Event }
+
+func (s *eventSink) Add(e events.Event) { s.evs = append(s.evs, e) }
+
+// A question over the bot's limit is recorded for the person, once for each
+// notice; an account deleted and made again under the name is not that person.
+func TestChatLimitIsRecordedForTheSender(t *testing.T) {
+	sink := &eventSink{}
+	e, _ := newBotPrivateEnv(t, func(o *Options) { o.Events = sink })
+	e.linkGroup(t)
+	pairAccount(t, e, "alice", "uid-alice", 700)
+	flood := func(user int64) events.Event {
+		t.Helper()
+		sink.evs = nil
+		for range 60 {
+			e.deliver(t, update(groupID, user, "/ask why?"))
+		}
+		if len(sink.evs) != 1 {
+			t.Fatalf("%d events: %+v", len(sink.evs), sink.evs)
+		}
+		return sink.evs[0]
+	}
+	if ev := flood(700); ev.Type != events.TypeRateLimited || ev.User != "alice" || ev.Sender != "700" || ev.Channel != events.ChannelTelegram || ev.Cluster != primaryID {
+		t.Errorf("paired: %+v", ev)
+	}
+	if ev := flood(701); ev.User != UsernameFor(primaryID) || ev.Sender != "701" {
+		t.Errorf("not paired: %+v", ev)
+	}
+	if name, verified := e.s.pairedWith(t.Context(), ask{user: tgUser{ID: 700}}); name != "alice" || verified != "alice" {
+		t.Errorf("%q %q", name, verified)
+	}
+	pairAccount(t, e, "bob", "uid-of-a-deleted-bob", 702)
+	if name, verified := e.s.pairedWith(t.Context(), ask{user: tgUser{ID: 702}}); name != "bob" || verified != "" {
+		t.Errorf("another account of the name: %q %q", name, verified)
 	}
 }

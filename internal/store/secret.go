@@ -76,7 +76,24 @@ const (
 	HistorySecretPrefix = "k9w-history-"
 	// HistoryShards is how many Secrets the history is spread over.
 	HistoryShards = 8
+	// UserStatsSecretName holds the statistics per user (internal/stats).
+	// Counts and names only, not sealed.
+	UserStatsSecretName = "k9w-user-stats"
+	// EventsSecretPrefix names the pool of EventsShards Secrets that hold what
+	// was refused and the questions behind it, sealed (internal/events).
+	EventsSecretPrefix = "k9w-events-"
+	// EventsShards is how many Secrets the events are spread over.
+	EventsShards = 8
 )
+
+// EventsSecretNames are the names of the event Secrets, in shard order.
+func EventsSecretNames() []string {
+	out := make([]string, EventsShards)
+	for i := range out {
+		out[i] = EventsSecretPrefix + strconv.Itoa(i)
+	}
+	return out
+}
 
 // ConvSecretNames are the names of the conversation Secrets, in shard order.
 func ConvSecretNames() []string {

@@ -209,7 +209,7 @@ The rule is per **field**, not per block, and there is no unlock step:
 | Screen | Granularity |
 |---|---|
 | **Admin > Server / Security / Backup** | Each row (`deploymentSet` in `GET /api/admin/settings`) |
-| **Admin > AI** | Each field of the configuration: `providers`, `allowedGroups`, each `limits.*` and `ownKeyLimits.*`, `groupLimits`, `userLimits`, `guard`, `metrics` (`fileFields` in `GET /api/admin/ai`); the `feature-ai` switch. Shared API keys are separate and unchanged. |
+| **Admin > AI** | Each field of the configuration: `providers`, `allowedGroups`, each `limits.*` and `ownKeyLimits.*`, `groupLimits`, `userLimits`, `guard`, `questionLog`, `metrics` (`fileFields` in `GET /api/admin/ai`); the `feature-ai` switch. Shared API keys are separate and unchanged. |
 | **Admin > Clusters > Edit** (Metrics source, Debug, General > Right-sizing, Alerts switch) | Each field / switch the deployment sets for the cluster |
 
 Locked values (`🔒 Helm`, e.g. Helm-set alert channel fields or `clusters.remote[]`) were never editable in the console and stay so.

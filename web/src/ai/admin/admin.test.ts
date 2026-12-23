@@ -67,6 +67,7 @@ const doc = (o: Partial<AIConfigDoc> = {}): AIConfigDoc => ({
   groupLimits: { "k9w:viewer": { requestsPerMinute: 5, tokensPerDay: 200000 } },
   userLimits: { alice: { requestsPerMinute: 0, tokensPerDay: 0 } },
   guard: "standard",
+  questionLog: "refused",
   metrics: { prometheus: null },
   ...o,
 });
@@ -147,6 +148,7 @@ describe("form <-> document", () => {
       "aia-row-p0m1",
       "aia-row-groups",
       "aia-row-guard",
+      "aia-row-qlog",
       "aia-row-metrics",
       "aia-row-lim-global",
       "aia-row-lim-own",

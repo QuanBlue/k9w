@@ -15,6 +15,9 @@ change flags, chart values or the API.
 - **Helm: optional OBI.** `trafficMap.obi.enabled` installs OpenTelemetry eBPF Instrumentation, which serves the bytes between workloads to Prometheus. Off by default, not privileged.
 - Collector set-up for the traffic map in `docs/deploy.md`; audit action `traffic_map_switch`.
 
+- **Question log.** Admin > AI > Guardrails has a **Question log** setting (`questionLog` in `ai.config`): keep the questions the assistant refused (the default), all questions, or none. While it is on, the assistant and Profile > AI tell people that administrators can read them. A message from a chat is recorded with the paired k9w account and the chat user, also in groups.
+- **New state Secrets** `k9w-user-stats` and `k9w-events-0` … `7`: upgrade the chart with the image. Backups always hold the statistics per user; the event log only with the stored AI conversations.
+
 ### Changed
 
 - **User guide:** new pages for alerts (`:alerts`, silences), the chat bot, and the alert settings of a cluster; the settings of Admin > Server and the per-cluster feature switches are explained; terminal tabs, file limits, the graph keys of the traffic map and installing k9w as an app are covered.

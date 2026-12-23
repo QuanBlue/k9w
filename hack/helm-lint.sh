@@ -331,7 +331,7 @@ good netpol-configured "${url[@]}" --set metrics.clusters.default.url=http://pro
   --set metrics.clusters.ext.url=https://mimir.example.com:8482/prometheus \
   --set metrics.clusters.proxied.url=http://prom.mon.svc:9999 --set ai.enabled=true --set 'ai.config.providers[0].id=ollama' \
   --set 'ai.config.providers[0].type=openai-compatible' --set 'ai.config.providers[0].baseURL=http://ollama.ai:11434/v1' \
-  --set 'ai.config.providers[0].models[0].id=m' --set ai.config.guard=strict
+  --set 'ai.config.providers[0].models[0].id=m' --set ai.config.guard=strict --set ai.config.questionLog=off
 for p in 9091 8481 8482 11434; do
   grep -q "port: $p" "$out/netpol-configured.yaml" || { echo "FAIL  netpol-configured: no egress to $p"; fail=1; }
 done
@@ -467,7 +467,7 @@ grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  p
 # k9w's own Secrets: every one is created, empty, and named in the rule that grants them
 # get and update, however many replicas run. No other rule grants Secrets, unless
 # history.secrets=true or alerts.certificateExpiry=true (checked below).
-state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)))
+state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)) $(printf "k9w-events-%d " $(seq 0 7)))
 names="$(printf '%s, ' "${state[@]}")"
 names="resourceNames: [${names%, }]"
 for r in defaults replicas ai ai-web-only port-forward; do

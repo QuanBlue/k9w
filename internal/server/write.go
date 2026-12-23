@@ -231,6 +231,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		}
 	}
 	ev.Detail = clusterDetail(ev.Detail, id.Cluster)
+	ev.Verb = a.verb
 	if a.perr != nil {
 		finish(audit.Failure)
 		writeError(w, http.StatusBadRequest, "bad_request", a.perr.Error())

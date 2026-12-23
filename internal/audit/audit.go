@@ -383,6 +383,9 @@ type Event struct {
 	// carried for in-process listeners such as account security notices. It is
 	// never written to the audit log.
 	Agent string
+	// Verb and Cluster say what a refused request wanted, for the event log
+	// (internal/events). In-process only, like Agent.
+	Verb, Cluster string
 }
 
 // Auditor records events. Implementations must be safe for concurrent use.

@@ -35,6 +35,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/metricsrc"
@@ -63,6 +64,10 @@ type Deps struct {
 	Version string
 	// Audit receives the audit log (JSON lines). Default os.Stdout.
 	Audit io.Writer
+	// Events takes what k9w refused, and the questions behind it: every source
+	// (the assistant, the API, the bot, the audit log) gets this one sink. Nil
+	// keeps nothing.
+	Events events.Sink
 
 	// For tests: a ready factory and store backends instead of the ones the
 	// mode implies, a clock, cheap password hashing and a short WebSocket
@@ -490,7 +495,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	coll.WrapBackend(d.guard.wrap)
 	a.stats = coll
 	rawLog := audit.New(sinks.out)
-	tee := &alertTee{next: coll.Tee(rawLog)}
+	tee := &alertTee{next: events.Audited(coll.Tee(rawLog), d.Events)}
 	var auditLog audit.Auditor = tee
 	// A security threshold crossed is one audit line, which the alerts follow.
 	coll.SetAlert(func(al stats.Alert) { timedAuditor{auditLog, now}.Record(suspectedAttack(al)) })
@@ -509,6 +514,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		WSRecheckInterval: d.RecheckInterval,
 		Security:          coll.Security,
 		SecurityCluster:   coll.SecurityIn,
+		Events:            d.Events,
 	}
 	if cfg.Shared() {
 		opts.WSRecheckFresh = sharedRecheckFresh
@@ -1230,6 +1236,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		},
 		Audit:       al,
 		Stats:       sc,
+		Events:      d.Events,
 		Logger:      log,
 		Now:         now,
 		NewProvider: d.AIProvider,
@@ -1393,6 +1400,16 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 				addr = ip.String()
 			}
 			a.stats.Security(stats.SecSession, user, addr)
+			if d.Events != nil {
+				ev := events.Event{
+					Time: now(), User: user, IP: addr, Channel: events.ChannelWeb,
+					Type: events.TypeAbnormal, Reason: stats.SecSession, Outcome: "denied",
+				}
+				if user == "" {
+					ev.User = events.UnknownUser
+				}
+				d.Events.Add(ev)
+			}
 		},
 	})
 }

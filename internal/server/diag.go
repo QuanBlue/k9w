@@ -29,7 +29,7 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 		return
 	}
 	if msg, denied := s.protect.Denied(id, ns); ns != "" && denied {
-		s.auditProtected(id, s.clientIP(r), "v1/pods", ns, "")
+		s.auditProtected(id, s.clientIP(r), "read", "v1/pods", ns, "")
 		writeError(w, http.StatusForbidden, "namespace_protected", msg)
 		return
 	}

@@ -16,10 +16,11 @@ import (
 )
 
 // auditProtected records a refused request.
-func (s *Server) auditProtected(id kube.Identity, ip, resource, ns, name string) {
+func (s *Server) auditProtected(id kube.Identity, ip, verb, resource, ns, name string) {
 	s.record(audit.Event{
 		User: id.Username, Action: audit.ProtectedNamespaceDenied, Outcome: audit.Denied,
 		Resource: resource, Namespace: ns, Name: name, SourceIP: parseIP(ip),
+		Verb: verb, Cluster: clusterOf(id),
 	})
 }
 
@@ -46,7 +47,7 @@ func (s *Server) denyPath(w http.ResponseWriter, r *http.Request, id kube.Identi
 	if msg == "" {
 		return false
 	}
-	s.auditProtected(id, s.clientIP(r), gvr.String(), ns, name)
+	s.auditProtected(id, s.clientIP(r), requestVerb(r), gvr.String(), ns, name)
 	if notFound {
 		// An object of k9w in the shared namespace: the answer does not say why.
 		writeError(w, http.StatusNotFound, "not_found", msg)
@@ -60,7 +61,7 @@ func (s *Server) denyPath(w http.ResponseWriter, r *http.Request, id kube.Identi
 // is not in it (a volume bound to a claim there) as not found, so the answer
 // does not name the namespace. It is audited like the other refusals.
 func (s *Server) hiddenObject(w http.ResponseWriter, id kube.Identity, r *http.Request, gvr kube.GVR, name string) {
-	s.auditProtected(id, s.clientIP(r), gvr.String(), "", name)
+	s.auditProtected(id, s.clientIP(r), requestVerb(r), gvr.String(), "", name)
 	writeError(w, http.StatusNotFound, "not_found", gvr.Resource+" \""+name+"\" not found")
 }
 
@@ -87,7 +88,7 @@ func (s *Server) wsProtect(id kube.Identity, ip, op, ns, pod string) string {
 	if !denied {
 		return ""
 	}
-	s.auditProtected(id, ip, res, ns, "")
+	s.auditProtected(id, ip, op, res, ns, "")
 	return msg
 }
 

@@ -448,6 +448,14 @@
   max-width: 90ch;
 }
 
+.aia-qlog {
+  align-items: center;
+  gap: 4px 1ch;
+}
+.aia-qlog-select {
+  min-width: 18ch;
+}
+
 /* the problem of a provider's model list: level with the fields, inside the card */
 .aia-prov > .aia-prob {
   display: block;

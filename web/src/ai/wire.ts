@@ -172,6 +172,8 @@ export interface AiInfo {
   toolCallsPerTurn: number;
   /** At least one provider lets people add their own API key (:aikeys). */
   userKeys: boolean;
+  /** Which questions admins can read: "off", "refused" or "all"; absent on older servers, which keep none. */
+  questionLog?: string;
 }
 
 export interface ConversationSummary {

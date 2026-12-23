@@ -312,7 +312,7 @@ func (s *Server) handleSizingReport(w http.ResponseWriter, r *http.Request, id k
 	}
 	if q.Namespace != "" {
 		if msg, denied := s.protect.Denied(id, q.Namespace); denied {
-			s.auditProtected(id, s.clientIP(r), "v1/persistentvolumeclaims", q.Namespace, "")
+			s.auditProtected(id, s.clientIP(r), "read", "v1/persistentvolumeclaims", q.Namespace, "")
 			writeError(w, http.StatusForbidden, "namespace_protected", msg)
 			return
 		}
@@ -684,7 +684,7 @@ func (s *Server) handleProjection(w http.ResponseWriter, r *http.Request, id kub
 	default:
 		if body.Namespace != "" {
 			if msg, denied := s.protect.Denied(id, body.Namespace); denied {
-				s.auditProtected(id, s.clientIP(r), "v1/persistentvolumeclaims", body.Namespace, "")
+				s.auditProtected(id, s.clientIP(r), "read", "v1/persistentvolumeclaims", body.Namespace, "")
 				writeError(w, http.StatusForbidden, "namespace_protected", msg)
 				return
 			}

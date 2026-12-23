@@ -51,7 +51,7 @@ func (s *Server) handlePulsesHistory(w http.ResponseWriter, r *http.Request, id 
 	}
 	if ns != "" {
 		if msg, denied := s.protect.Denied(id, ns); denied {
-			s.auditProtected(id, s.clientIP(r), "v1/pods", ns, "")
+			s.auditProtected(id, s.clientIP(r), "read", "v1/pods", ns, "")
 			writeError(w, http.StatusForbidden, "namespace_protected", msg)
 			return
 		}

@@ -687,3 +687,45 @@ func TestConversationsOfTheSameSecondListNewestFirst(t *testing.T) {
 		}
 	}
 }
+
+// A conversation asked at noon opens and goes on hours later: what leaves the
+// memory of a replica after convIdleExpiry is still stored for convRetention.
+func TestIdleConversationOpensAndContinues(t *testing.T) {
+	setup := func(t *testing.T) (a, b *env, conv string) {
+		a, b, _ = replicas(t)
+		a.script(stepText("noon"))
+		conv = convOf(a.ask(idAlice, "", "q"))
+		a.flush()
+		a.clk.Advance(4 * time.Hour)
+		return a, b, conv
+	}
+	opens := func(t *testing.T, e *env, conv string) {
+		t.Helper()
+		if snap, ok := e.svc.Conversation(idAlice, conv); !ok || len(snap.Items) != 2 {
+			t.Fatalf("an idle conversation did not open: %v %+v", ok, snap)
+		}
+	}
+	t.Run("open", func(t *testing.T) {
+		a, b, conv := setup(t)
+		opens(t, a, conv) // still in memory
+		opens(t, b, conv) // only stored
+		// The copy read then is idle again later, and opens all the same.
+		a.clk.Advance(2 * convIdleExpiry)
+		opens(t, b, conv)
+		if l := b.svc.Conversations(idAlice); len(l) != 1 {
+			t.Fatalf("listed %+v", l)
+		}
+		opens(t, b, conv)
+	})
+	t.Run("continue", func(t *testing.T) {
+		_, b, conv := setup(t)
+		b.script(stepText("later"))
+		evs := b.ask(idAlice, conv, "more")
+		if last(evs).End != EndAnswer {
+			t.Fatalf("the turn was refused: %+v", evs)
+		}
+		if snap, _ := b.svc.Conversation(idAlice, conv); len(snap.Items) != 4 {
+			t.Fatalf("items %+v", snap.Items)
+		}
+	})
+}

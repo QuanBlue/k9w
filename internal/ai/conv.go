@@ -61,6 +61,18 @@ type conv struct {
 	saveMu    sync.Mutex
 	born      time.Time
 	local     bool
+	// touched is when this copy was last read from, or checked against, the
+	// store: a conversation opened again hours later is not idle here.
+	touched time.Time
+}
+
+// usedAt is when this copy was last needed here: the later of the last turn
+// and the last time it was opened.
+func (c *conv) usedAt() time.Time {
+	if c.touched.After(c.last) {
+		return c.touched
+	}
+	return c.last
 }
 
 // pending is what a conversation waits for: the answer to a question or the
@@ -351,11 +363,12 @@ func (s *Service) dropLocked(c *conv) {
 	}
 }
 
-// sweepLocked drops the conversations nobody touched for convIdleExpiry and
-// forgets old usage counters.
+// sweepLocked drops the copies nobody used or opened for convIdleExpiry (a
+// stored conversation is read again when it is opened) and forgets old usage
+// counters.
 func (s *Service) sweepLocked(now time.Time) {
 	for _, c := range s.convs {
-		if !c.running && !c.dirty && now.Sub(c.last) > convIdleExpiry {
+		if !c.running && !c.dirty && now.Sub(c.usedAt()) > convIdleExpiry {
 			s.dropLocked(c)
 		}
 	}
@@ -399,7 +412,7 @@ func (s *Service) lruLocked(match func(*conv) bool) *conv {
 		if c.running || c.dirty || !match(c) {
 			continue
 		}
-		if v == nil || c.last.Before(v.last) || (c.last.Equal(v.last) && c.id < v.id) {
+		if v == nil || c.usedAt().Before(v.usedAt()) || (c.usedAt().Equal(v.usedAt()) && c.id < v.id) {
 			v = c
 		}
 	}

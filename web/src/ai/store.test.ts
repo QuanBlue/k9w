@@ -362,6 +362,18 @@ describe("aiStore full lifecycle and edge cases", () => {
     expect(st.state().model).toBe("p/m2");
   });
 
+  it("keeps the conversation of the tab when it cannot be read for a moment", async () => {
+    const session = memStorage();
+    session.setItem("k9w.ai.conv", "c1");
+    vi.stubGlobal("localStorage", memStorage());
+    vi.stubGlobal("sessionStorage", session);
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.includes("/api/ai/config") ? new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1" }] }), { status: 200 }) : err(503, "unavailable", "try again"),
+    );
+    await aiStore(fakeWs().ws).load();
+    expect(session.getItem("k9w.ai.conv")).toBe("c1");
+  });
+
   it("loads info, handles feature_disabled, errors with retry, refresh, and refreshAiInfo", async () => {
     await expect(refreshAiInfo()).resolves.toBeUndefined();
 

@@ -361,7 +361,8 @@ const closeFlushTimeout = 5 * time.Second
 
 // refresh makes the cached copy of conversation conv of id the stored one,
 // unless this replica has unsaved changes or a running turn on it. A
-// conversation that is no longer stored leaves the cache.
+// conversation that is no longer stored leaves the cache. The copy counts as
+// used now, so the sweep that follows does not drop what was just read.
 func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) error {
 	if s.cs == nil || !validConvID(conv) {
 		return nil
@@ -370,6 +371,9 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 	s.mu.Lock()
 	c := s.convs[conv]
 	busy := c != nil && (c.running || c.dirty || c.local)
+	if busy && c.key == key {
+		c.touched = s.now()
+	}
 	s.mu.Unlock()
 	if busy {
 		s.dropDeleted(ctx, key, conv)
@@ -395,6 +399,7 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 	}
 	if c != nil {
 		if c.seq == meta.Seq {
+			c.touched = s.now()
 			return nil
 		}
 		s.dropLocked(c)
@@ -402,7 +407,9 @@ func (s *Service) refresh(ctx context.Context, id kube.Identity, conv string) er
 	// The cache keeps its bounds (an idle copy makes room); the stored copy
 	// is what counts, so a full cache still takes it.
 	s.makeRoomLocked(key)
-	s.convs[conv] = convFromRecord(rec, meta.Seq)
+	c = convFromRecord(rec, meta.Seq)
+	c.touched = s.now()
+	s.convs[conv] = c
 	return nil
 }
 

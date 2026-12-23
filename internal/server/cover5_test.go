@@ -108,6 +108,21 @@ func TestAIRenameEdges(t *testing.T) {
 	if w := eStored.do("PATCH", "/api/ai/conversations/"+convID, `{"title":"renamed"}`, true); w.Code != http.StatusServiceUnavailable || errorCode(t, w) != "unavailable" {
 		t.Fatalf("store fail: %d %s", w.Code, w.Body)
 	}
+
+	// A replica that does not hold the conversation cannot tell whether it
+	// exists: opening it is 503, not 404, and works once the store is back.
+	svcOther := newTestService(t, testAIConfig(t, "k9w:editor"), nil)
+	eOther := newAIEnv(t, svcOther, wa, nil)
+	svcOther.SetConversations(cs)
+	if w := eOther.do("GET", "/api/ai/conversations/"+convID, "", false); w.Code != http.StatusServiceUnavailable || errorCode(t, w) != "unavailable" {
+		t.Fatalf("open with the store down: %d %s", w.Code, w.Body)
+	}
+	for _, tb := range toggles {
+		tb.fail.Store(false)
+	}
+	if w := eOther.do("GET", "/api/ai/conversations/"+convID, "", false); w.Code != http.StatusOK {
+		t.Fatalf("open with the store back: %d %s", w.Code, w.Body)
+	}
 }
 
 func TestMeAPIDenyPath(t *testing.T) {

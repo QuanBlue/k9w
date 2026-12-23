@@ -219,6 +219,10 @@ func TestC4AIA_ContinuingNeedsTheStoreToBeReadable(t *testing.T) {
 	if d.End != EndError || d.Code != "busy" || d.Note != noteConvRead {
 		t.Fatalf("done: %+v", d)
 	}
+	// Opening it says so too, instead of "no such conversation".
+	if _, ok, err := b.svc.ReadConversation(idAlice, conv); ok || !errors.Is(err, ErrConvRead) {
+		t.Fatalf("open with the store down: %v %v", ok, err)
+	}
 	fs[shardOf(conv)].failLoads.Store(false)
 	wantShape(t, b.ask(idAlice, conv, "next"), "conv text done:answer")
 }

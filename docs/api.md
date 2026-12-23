@@ -1335,7 +1335,7 @@ hexadecimal characters; anything else is `404 not_found`.
 
 Errors: `403 feature_disabled` ("the assistant is not enabled for this account") when the
 feature is off or the account may not use it; `404 not_found` for an unknown conversation
-(another user's included); this holds for `PATCH` and `DELETE` too. A conversation deleted on another replica or tab answers `404` on the next `GET`, `PATCH` or `DELETE`.
+(another user's included); this holds for `PATCH` and `DELETE` too. A conversation deleted on another replica or tab answers `404` on the next `GET`, `PATCH` or `DELETE`. `GET` answers `503 unavailable` when the stored conversations cannot be read just now.
 
 ### F.3 Who may use it
 

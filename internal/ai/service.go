@@ -642,11 +642,24 @@ func (s *Service) Conversations(id kube.Identity) []Summary {
 	return res
 }
 
-// Conversation returns one of id's conversations, as stored unless this
-// replica has newer changes.
+// ErrConvRead is returned by ReadConversation when the store cannot be read:
+// the conversation may well exist.
+var ErrConvRead = errors.New("ai: the stored conversations cannot be read just now")
+
+// Conversation is ReadConversation for callers that need no reason.
 func (s *Service) Conversation(id kube.Identity, conv string) (Snapshot, bool) {
+	snap, ok, _ := s.ReadConversation(id, conv)
+	return snap, ok
+}
+
+// ReadConversation returns one of id's conversations, as stored unless this
+// replica has newer changes. It reports false when there is none, with
+// ErrConvRead when that is not known.
+func (s *Service) ReadConversation(id kube.Identity, conv string) (Snapshot, bool, error) {
+	var readErr error
 	if err := s.refresh(context.Background(), id, conv); err != nil {
 		s.log.Warn("ai: a stored conversation cannot be read", "err", err)
+		readErr = ErrConvRead
 	}
 	key := id.Key()
 	s.mu.Lock()
@@ -654,9 +667,9 @@ func (s *Service) Conversation(id kube.Identity, conv string) (Snapshot, bool) {
 	s.sweepLocked(s.now())
 	c := s.convs[conv]
 	if c == nil || c.key != key {
-		return Snapshot{}, false
+		return Snapshot{}, false, readErr
 	}
-	return c.snapshot(), true
+	return c.snapshot(), true, nil
 }
 
 // Delete removes one of id's conversations, here and in the store, stopping

@@ -158,8 +158,9 @@ function create(ws: WsClient, cluster: string): Store {
         try {
           const snap = await getConversation(id);
           if (alive && !state().conv && !acted) dispatch({ type: "restore", snap: { ...snap, running: false, model: i.models.some((m) => m.ref === snap.model) ? snap.model : state().model } });
-        } catch {
-          remember("");
+        } catch (e) {
+          // Only one that is gone is forgotten: after a passing error the next reload finds it.
+          if (e instanceof ApiError && (e.status === 404 || e.status === 403)) remember("");
         }
       }
     } catch (e) {

@@ -7,6 +7,10 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Assistant:** a conversation not used for 30 minutes could not be opened or continued ("That conversation no longer exists") although it is kept for 7 days. When the stored conversations cannot be read for a moment, the assistant now says so instead of taking the conversation off the list.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added

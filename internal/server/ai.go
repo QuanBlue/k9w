@@ -147,7 +147,12 @@ func (s *Server) aiConversation(w http.ResponseWriter, r *http.Request, id kube.
 		noConversation(w)
 		return
 	}
-	snap, ok := s.ai.Conversation(id, conv)
+	snap, ok, err := s.ai.ReadConversation(id, conv)
+	if err != nil {
+		// Not a 404: the browser would take the conversation off its lists.
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the stored conversations cannot be read just now; try again in a moment")
+		return
+	}
 	if !ok {
 		noConversation(w)
 		return

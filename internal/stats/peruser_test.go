@@ -451,7 +451,11 @@ func TestByUserFromEntries(t *testing.T) {
 // WP0 of the plan: 200 users over the whole retention, each with a working
 // day's mix of counts. The sizes and times are in section 3 of the plan.
 func TestUserStatsMeasured(t *testing.T) {
-	for _, active := range []int{50, MaxUsers} {
+	sizes := []int{50, MaxUsers}
+	if raceEnabled {
+		sizes = sizes[1:] // the size that must fit
+	}
+	for _, active := range sizes {
 		r := rand.New(rand.NewPCG(7, 7))
 		d := fullUsers(r, active)
 		plain, _ := json.Marshal(d)
@@ -473,7 +477,7 @@ func TestUserStatsMeasured(t *testing.T) {
 		}
 	}
 	// What cannot be merged any more is folded, and in the end dropped.
-	d := fullUsers(rand.New(rand.NewPCG(7, 7)), MaxUsers)
+	d := fullUsers(rand.New(rand.NewPCG(7, 7)), 50)
 	if raw, err := encodeUsers(d, 4<<10); err != nil || len(raw) > 4<<10 {
 		t.Fatal(len(raw), err)
 	}

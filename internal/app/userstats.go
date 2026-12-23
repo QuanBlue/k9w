@@ -29,7 +29,7 @@ func optionalSecrets(ctx context.Context, names ...string) ([]store.Backend, err
 	for _, n := range names {
 		b, err := inClusterSecretBackend("", n)
 		if err != nil {
-			return nil, fmt.Errorf("Secret %s: %w", n, err)
+			return nil, fmt.Errorf("secret %s: %w", n, err)
 		}
 		out = append(out, b)
 	}

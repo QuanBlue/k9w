@@ -156,7 +156,7 @@
 
 .tm-graph-controls {
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   right: 8px;
   z-index: 2;
   display: flex;
@@ -174,7 +174,39 @@
   user-select: none;
 }
 
-/* Arrowhead markers */
+/* Zones: the panels the cards lie on */
+.tm-zone-box {
+  fill: color-mix(in srgb, var(--input-bg) 45%, var(--bg));
+  stroke: var(--sep);
+  rx: 8px;
+}
+
+.tm-zone-platform .tm-zone-box {
+  stroke-dasharray: 4 4;
+}
+
+.tm-zone text {
+  pointer-events: none;
+}
+
+.tm-zone-title {
+  fill: var(--title);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.tm-zone-count,
+.tm-zone-hint {
+  fill: var(--dim);
+  font-weight: 400;
+}
+
+.tm-zone-hint {
+  font-size: 10.5px;
+}
+
+/* Arrow heads, and the mark on a card whose callers see failures */
 .tm-arrow-ok {
   fill: var(--std);
 }
@@ -191,29 +223,20 @@
   fill: var(--dim);
 }
 
-/* SVG Edges */
+/* Edges: quiet until they touch the card under the pointer or the selected one */
 .tm-edge-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: 16;
+  stroke-width: 14;
   cursor: pointer;
 }
 
 .tm-edge-line {
   fill: none;
   stroke: var(--std);
-  stroke-width: 1.8;
+  stroke-width: 1.3;
+  opacity: 0.5;
   pointer-events: none;
-}
-
-.tm-edge-warn .tm-edge-line {
-  stroke: var(--pending);
-  stroke-width: 2.2;
-}
-
-.tm-edge-err .tm-edge-line {
-  stroke: var(--error);
-  stroke-width: 2.5;
 }
 
 .tm-edge-dim .tm-edge-line {
@@ -224,8 +247,55 @@
   stroke-dasharray: 5 4;
 }
 
+.tm-edge-warn .tm-edge-line {
+  stroke: var(--pending);
+  opacity: 0.85;
+}
+
+.tm-edge-err .tm-edge-line {
+  stroke: var(--error);
+  stroke-width: 1.8;
+  opacity: 0.9;
+}
+
+.tm-edge-away .tm-edge-line {
+  opacity: 0.12;
+}
+
+.tm-edge-hot .tm-edge-line,
 .tm-edge:hover .tm-edge-line {
-  stroke-width: 3;
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.tm-edge-flow {
+  fill: none;
+  stroke: var(--std);
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 27.9;
+  pointer-events: none;
+  animation: tm-flow 1.4s linear infinite;
+}
+
+.tm-edge-warn .tm-edge-flow {
+  stroke: var(--pending);
+}
+
+.tm-edge-err .tm-edge-flow {
+  stroke: var(--error);
+}
+
+@keyframes tm-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-edge-flow {
+    display: none;
+  }
 }
 
 .tm-edge-pill {
@@ -236,8 +306,7 @@
   fill: var(--bg);
   stroke: var(--sep);
   stroke-width: 1;
-  rx: 3;
-  ry: 3;
+  rx: 9px;
 }
 
 .tm-edge-label {
@@ -257,29 +326,30 @@
   font-weight: 700;
 }
 
-/* SVG Nodes */
+/* Cards */
 .tm-node {
   cursor: pointer;
   outline: none;
 }
 
+.tm-node-away {
+  opacity: 0.35;
+}
+
 .tm-node-box {
   fill: var(--input-bg);
-  stroke: var(--border);
-  stroke-width: 1.5;
-  rx: 5;
-  ry: 5;
+  stroke: color-mix(in srgb, var(--border) 60%, var(--bg));
+  stroke-width: 1.2;
+  rx: 6px;
+}
+
+.tm-node:hover .tm-node-box {
+  stroke: var(--border-focus);
 }
 
 .tm-node-untraced .tm-node-box {
   stroke: var(--dim);
   stroke-dasharray: 4 3;
-  opacity: 0.78;
-}
-
-.tm-node-synthetic .tm-node-box {
-  stroke: var(--dim);
-  stroke-dasharray: 2 2;
 }
 
 .tm-node-focus .tm-node-box {
@@ -289,38 +359,57 @@
 
 .tm-node-selected .tm-node-box,
 .tm-node:focus-visible .tm-node-box {
-  fill: var(--hit-bg);
   stroke: var(--cursor-bg);
   stroke-width: 2.4;
+  stroke-dasharray: none;
+}
+
+.tm-node-dot {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 1.5;
+}
+
+.tm-dot-ok {
+  fill: var(--on);
+  stroke: var(--on);
+}
+
+.tm-dot-warn {
+  fill: var(--pending);
+  stroke: var(--pending);
+}
+
+.tm-dot-err {
+  fill: var(--error);
+  stroke: var(--error);
+}
+
+.tm-node-alert {
+  stroke: var(--bg);
+  stroke-width: 1.5;
 }
 
 .tm-node-title {
   fill: var(--text);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  text-anchor: middle;
   dominant-baseline: middle;
   pointer-events: none;
-}
-
-.tm-node-selected .tm-node-title {
-  fill: var(--hit-fg);
-}
-
-.tm-node-untraced .tm-node-title {
-  fill: var(--completed);
 }
 
 .tm-node-sub {
   fill: var(--dim);
   font-size: 10.5px;
-  text-anchor: middle;
   dominant-baseline: middle;
   pointer-events: none;
 }
 
-.tm-node-untraced .tm-node-sub {
-  fill: var(--completed);
+/* The legend's sample of an untraced card */
+.tm-key-card {
+  padding: 0 0.6ch;
+  border: 1px dashed var(--dim);
+  border-radius: 3px;
 }
 
 /* Quiet workloads strip (under graph and table footer) */

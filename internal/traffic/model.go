@@ -171,6 +171,9 @@ type Node struct {
 	Namespace string   `json:"namespace,omitempty"`
 	Name      string   `json:"name,omitempty"`
 	Traced    bool     `json:"traced"`
+	// Ready and Desired count the pods of a workload; absent for anything else.
+	Ready   *int `json:"ready,omitempty"`
+	Desired *int `json:"desired,omitempty"`
 }
 
 // NodeID builds the canonical node ID: Kind/namespace/name for a Kubernetes

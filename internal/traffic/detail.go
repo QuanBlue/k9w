@@ -167,6 +167,8 @@ func BuildMap(ctx context.Context, in BuildInput) Map {
 		return EmptyMap(in.Window, false, fg.code, fg.msg)
 	}
 	quiet := QuietWorkloads(in.Workloads, fg.filtered.Edges, in.Scope)
+	withPods(fg.filtered.Nodes, in.Workloads)
+	withPods(quiet, in.Workloads)
 	m := Map{
 		Supported: true,
 		Source:    fg.source,
@@ -205,6 +207,7 @@ func BuildFocus(ctx context.Context, in BuildInput, kind NodeKind, ns, name stri
 		return m
 	}
 	nodes, edges, focusID := Focus(fg.filtered, targetIDs, hops)
+	withPods(nodes, in.Workloads)
 	truncated := len(edges) > MaxEdges
 	if truncated {
 		edges = edges[:MaxEdges]

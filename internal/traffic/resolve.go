@@ -1,6 +1,7 @@
 package traffic
 
 import (
+	"encoding/json"
 	"net"
 	"net/netip"
 	"regexp"
@@ -16,6 +17,9 @@ type WorkloadInfo struct {
 	Namespace string
 	Name      string
 	PodLabels map[string]string
+	// Ready and Desired count pods; nil when the object does not tell.
+	Ready   *int
+	Desired *int
 }
 
 // ServiceInfo is a Kubernetes Service listed with the caller's own identity.
@@ -41,7 +45,59 @@ func ParseWorkload(kind NodeKind, obj kube.Object) WorkloadInfo {
 			}
 		}
 	}
-	return WorkloadInfo{Kind: kind, Namespace: ns, Name: name, PodLabels: labels}
+	w := WorkloadInfo{Kind: kind, Namespace: ns, Name: name, PodLabels: labels}
+	w.Ready, w.Desired = podCounts(kind, obj)
+	return w
+}
+
+// podCounts reads ready and wanted pods. An absent readyReplicas is 0 (the API omits
+// zeroes), an absent spec.replicas is 1 (the API default).
+func podCounts(kind NodeKind, obj kube.Object) (ready, desired *int) {
+	spec, _ := obj["spec"].(map[string]any)
+	status, _ := obj["status"].(map[string]any)
+	if status == nil {
+		return nil, nil
+	}
+	var r, d int
+	if kind == NodeDaemonSet {
+		r, _ = intValue(status["numberReady"])
+		d, _ = intValue(status["desiredNumberScheduled"])
+	} else {
+		var ok bool
+		r, _ = intValue(status["readyReplicas"])
+		if d, ok = intValue(spec["replicas"]); !ok {
+			d = 1
+		}
+	}
+	return &r, &d
+}
+
+func intValue(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	case json.Number:
+		i, err := n.Int64()
+		return int(i), err == nil
+	}
+	return 0, false
+}
+
+// withPods fills the pod counts of nodes already filtered to the caller's scope.
+func withPods(nodes []Node, workloads []WorkloadInfo) {
+	byID := make(map[string]WorkloadInfo, len(workloads))
+	for _, w := range workloads {
+		byID[NodeID(w.Kind, w.Namespace, w.Name)] = w
+	}
+	for i := range nodes {
+		if w, ok := byID[nodes[i].ID]; ok {
+			nodes[i].Ready, nodes[i].Desired = w.Ready, w.Desired
+		}
+	}
 }
 
 // ParseService extracts ServiceInfo from a raw Kubernetes Service object.

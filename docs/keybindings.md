@@ -232,7 +232,7 @@ Available per cluster when enabled in **Admin > Clusters > Edit > General > Traf
 
 | Key | Action |
 |---|---|
-| `v` | Switch between table and left-to-right graph (table only above 150 nodes or 400 edges) |
+| `v` | Switch between table and graph (table only above 150 nodes or 400 edges) |
 | `t` | Cycle time window (`15m`, `1h`, `24h`, `7d`) |
 | `e` | Toggle failing edges only |
 | `Enter` | Table: open the detail (`p50`, `p95`, and a trend: point at it, or `←` `→` on it, for the time and values). Graph: focus on the selected object |
@@ -244,7 +244,11 @@ Available per cluster when enabled in **Admin > Clusters > Edit > General > Traf
 | `r` | Read again |
 | `Esc` | Close edge detail, clear filter, or go back |
 
-In the graph view, `j`/`k`/arrow keys move between nodes, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Workloads with no edge in the window are listed under the graph. The table opens with failing calls first, then calls by rate, then network links by bytes. Untraced workloads have a dotted line under their name (`not traced` in the graph); undirected links show `<->` in the table and have no arrow head in the graph. Absent figures are `-`, never `0`. When deleting or scaling a Service, Deployment, StatefulSet or DaemonSet to `0`, k9w shows callers seen in the last 24 h without blocking the dialog. No arrow means not seen, not unused.
+In the graph view, `←`/`→` go to the nearest card in the neighbouring column, `j`/`k`/`↑`/`↓` step through the cards, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Pointing at a card dims what it has no arrow with; its arrows, or those of the selected card, light up with dots running from caller to callee. With more than 14 arrows, only failing ones and those of the current card show figures.
+
+The cards are in zones: `Callers`, `Entry` (ingress, gateways), `Services` (callers left, callees right), `Data` and `Dependencies`, with `Platform` (system and monitoring namespaces) underneath. The zone is a guess, from the calls first and usual names second. A card has a dot for pod readiness, the count (`2/2 ready`), and a diamond when callers see failures.
+
+Workloads with no edge in the window are folded under the table and the graph. The table opens with failing calls first, then calls by rate, then network links by bytes. Untraced workloads have a dotted line under their name in the table and a dashed border in the graph (`not traced`); undirected links show `<->` in the table and have no arrow head in the graph. Absent figures are `-`, never `0`. When deleting or scaling a Service, Deployment, StatefulSet or DaemonSet to `0`, k9w shows callers seen in the last 24 h without blocking the dialog. No arrow means not seen, not unused.
 
 ### Alerts view (`:alerts`)
 

@@ -3051,8 +3051,8 @@ Returns the traffic map for one namespace or all visible namespaces (`namespace`
   "truncated": false,                 // omitted when false
   "notes": [],                        // omitted when empty
   "nodes": [
-    {"id": "Deployment/shop/web", "kind": "Deployment", "namespace": "shop", "name": "web", "traced": true},
-    {"id": "StatefulSet/shop/payment", "kind": "StatefulSet", "namespace": "shop", "name": "payment", "traced": true},
+    {"id": "Deployment/shop/web", "kind": "Deployment", "namespace": "shop", "name": "web", "traced": true, "ready": 2, "desired": 2},
+    {"id": "StatefulSet/shop/payment", "kind": "StatefulSet", "namespace": "shop", "name": "payment", "traced": true, "ready": 0, "desired": 1},
     {"id": "OtherNamespaces", "kind": "OtherNamespaces", "traced": true}
   ],
   "edges": [
@@ -3060,12 +3060,14 @@ Returns the traffic map for one namespace or all visible namespaces (`namespace`
     {"from": "Deployment/shop/web", "to": "StatefulSet/shop/cache", "kind": "network", "bytesPerSec": 148200, "source": "obi", "directed": false}
   ],
   "quiet": [
-    {"id": "Deployment/shop/worker", "kind": "Deployment", "namespace": "shop", "name": "worker", "traced": false}
+    {"id": "Deployment/shop/worker", "kind": "Deployment", "namespace": "shop", "name": "worker", "traced": false, "ready": 1, "desired": 1}
   ]
 }
 ```
 
 Node kinds: `Deployment`, `StatefulSet`, `DaemonSet`, `Service`, `External`, `OtherNamespaces`, `UntracedCaller`, `Unresolved`. Edge kinds: `request`, `database`, `messaging`, `network`. `quiet` lists visible workloads in scope that have no edge in the window.
+
+`ready` and `desired` are the ready and wanted pods of a `Deployment`, `StatefulSet` or `DaemonSet`, in `nodes` and `quiet` (`0` is a real count). They are absent for every other node kind, and when the workload's status is not known. R.2 returns them too; R.4 does not.
 
 ### R.2 `GET /api/traffic/focus?kind=<k>&namespace=<ns>&name=<n>&hops=1|2&window=<w>`
 

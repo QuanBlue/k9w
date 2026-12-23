@@ -4,6 +4,7 @@ import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { StatsSection, takeStatsReturn } from "./StatsView";
 import type { StatsView } from "../stats/api";
 import { adminRoute } from "../admin";
+import { statsRoute } from "../statsAddr";
 import { auditWindow, takeAuditPreset } from "../adminAudit";
 import { takeSettingFocus } from "../adminSettings";
 import { profileRoute } from "../profile";
@@ -293,16 +294,25 @@ describe("StatsSection", () => {
     expect(win.after).toBeTruthy();
     h.lists.get("Top suspicious IPs").onPick("203.0.113.9");
     expect(takeAuditPreset()).toEqual({ ip: "203.0.113.9", ...win });
+    // A user, from any of the lists, opens the page of that user.
     h.lists.get("Top suspicious users").onPick("ann");
-    expect(takeAuditPreset()).toEqual({ user: "ann", ...win });
+    expect(takeAuditPreset()).toEqual({});
     expect(t.navigate).toHaveBeenCalledTimes(2);
-    expect(t.navigate).toHaveBeenLastCalledWith(adminRoute("audit"));
+    expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "users", user: "ann" }), { child: true });
+    h.lists.get("Top users").onPick("alice");
+    expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "users", user: "alice" }), { child: true });
+    // A kind of refusal or of security event opens Refused filtered on the type of its records.
+    h.lists.get("Refused requests").onPick("forbidden");
+    expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "refused", type: "forbidden" }), { child: true });
+    h.lists.get("Security events by kind").onPick("failed login");
+    expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "refused", type: "failed_login" }), { child: true });
+    h.lists.get("Top suspicious users").onPick("ann");
     expect(h.lists.get("Top suspicious users").picked).toBe("ann");
     expect(h.lists.get("Top suspicious IPs").picked).toBeUndefined();
     t.dispose();
     // The place is kept once, and not for long.
     expect(takeStatsReturn(Date.now() + 31 * 60_000)).toBeNull();
-    h.lists.get("Top suspicious users").onPick("ann");
+    h.lists.get("Top suspicious IPs").onPick("203.0.113.9");
     takeAuditPreset();
     expect(takeStatsReturn()).not.toBeNull();
     expect(takeStatsReturn()).toBeNull();

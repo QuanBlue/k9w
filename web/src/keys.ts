@@ -162,6 +162,10 @@ export type Action =
   | "statsWeek"
   | "statsMonth"
   | "statsRefresh"
+  | "statsTab"
+  | "statsSort"
+  | "statsOlder"
+  | "statsDelete"
   | "backupExport"
   | "backupImport"
   | "backupRun"
@@ -243,6 +247,8 @@ export type Action =
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
+ *   statsTabs: its tabs in the admin console ([ / ]); statsList: the Users and Refused lists (/ filter);
+ *   statsUsers: s / shift-s sort; statsEvents: o loads older records; statsUser: ctrl-d deletes a user's records (super-admin);
  *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter edit / activate / restore from bucket, r refresh, c jump to object storage, t test storage, s save, d discard, u undo, x remove web value)
  * - profile: the personal profile page (:profile): section keys, Tab between sidebar and content, Esc back;
  *   profileSide: the sidebar has the focus (Enter opens the section)
@@ -306,6 +312,11 @@ export type KeyCtx =
   | "secretHistory"
   | "aiadmin"
   | "stats"
+  | "statsTabs"
+  | "statsList"
+  | "statsUsers"
+  | "statsEvents"
+  | "statsUser"
   | "backup"
   | "pf"
   | "pfview"
@@ -638,6 +649,13 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["w"], action: "statsWeek", help: "Last 7 days", ctx: "stats", group: "resource", hint: true },
   { keys: ["m"], action: "statsMonth", help: "Last 30 days", ctx: "stats", group: "resource", hint: true },
   { keys: ["r"], action: "statsRefresh", help: "Read the numbers again", hintLabel: "Refresh", ctx: "stats", group: "resource", hint: true },
+  { keys: ["]", "["], action: "statsTab", help: "Next / previous tab", ctx: "statsTabs", group: "navigation", hint: true },
+  { keys: ["/"], action: "filter", help: "Filter", ctx: "statsList", group: "general", hint: true },
+  { keys: ["Enter"], action: "select", help: "Open", ctx: "statsUsers", group: "resource", hint: true },
+  { keys: ["Enter"], action: "select", help: "Open", ctx: "statsEvents", group: "resource", hint: true },
+  { keys: ["s", "S"], action: "statsSort", help: "Sort (shift: reverse)", ctx: "statsUsers", group: "resource", hint: true },
+  { keys: ["o"], action: "statsOlder", help: "Load older", ctx: "statsEvents", group: "resource", hint: true },
+  { keys: ["C-d", "Delete"], action: "statsDelete", help: "Delete records", ctx: "statsUser", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "stats", group: "general", hint: true },
   { keys: ["e"], action: "backupExport", help: "Export backup", ctx: "backup", group: "resource", hint: true },
   { keys: ["i"], action: "backupImport", help: "Import & restore", ctx: "backup", group: "resource", hint: true },

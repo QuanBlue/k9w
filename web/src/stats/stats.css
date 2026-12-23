@@ -1,6 +1,7 @@
 /* Admin console, section Statistics: tiles, panels and inline SVG charts. Every colour is a
    theme variable, so the charts follow the theme. */
-.st-bar {
+.st-bar,
+.st-tabs {
   flex: none;
   display: flex;
   flex-wrap: wrap;
@@ -280,4 +281,243 @@
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
+}
+
+/* tabs, the Users and Refused lists, the page of a user */
+.st-tab.active {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+  border-color: var(--cursor-bg);
+}
+.st-listbar,
+.st-filters,
+.st-userhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1ch;
+  margin: 6px 0;
+}
+.st-count {
+  color: var(--dim);
+}
+.st-sortpick {
+  display: none;
+  align-items: center;
+  gap: 1ch;
+}
+.st-filter {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  color: var(--dim);
+}
+.st-input {
+  width: 16ch;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 1px 1ch;
+}
+.st-input:focus-visible {
+  border-color: var(--border-focus);
+  outline: none;
+}
+.st-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text);
+}
+.st-table th,
+.st-table td {
+  padding: 2px 1ch;
+  text-align: left;
+  vertical-align: top;
+}
+.st-table th {
+  font-weight: normal;
+  color: var(--info-label);
+  border-bottom: 1px solid var(--sep);
+  white-space: nowrap;
+}
+.st-table .st-num {
+  text-align: right;
+}
+.st-th {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.st-users tbody tr,
+.st-events tbody {
+  cursor: pointer;
+}
+.st-users tbody tr:hover,
+.st-events tbody:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.st-users tbody tr.st-cursor,
+.st-users tbody tr.st-cursor td,
+.st-events tbody.st-cursor tr:first-child,
+.st-events tbody.st-cursor tr:first-child td {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.st-users tbody tr.st-cursor .st-tag,
+.st-events tbody.st-cursor tr:first-child span {
+  color: inherit;
+}
+.st-users tbody tr:not(.st-cursor) .st-flags,
+.st-flagtext {
+  color: var(--error);
+}
+.st-name {
+  overflow-wrap: anywhere;
+}
+.st-tag {
+  margin-left: 1ch;
+  color: var(--pending);
+  white-space: nowrap;
+}
+.st-times {
+  color: var(--pending);
+}
+.st-time {
+  white-space: nowrap;
+}
+.st-events tbody {
+  border-bottom: 1px solid var(--sep);
+}
+/* Text typed by users: line breaks kept, long words wrapped. */
+.st-question {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--sep);
+  padding-left: 1ch;
+  margin: 2px 0 4px 2ch;
+  color: var(--text);
+  max-height: 7.5em;
+  overflow: auto;
+}
+.st-question.st-hidden {
+  color: var(--dim);
+  font-style: italic;
+}
+.st-record .st-question {
+  max-height: 40vh;
+  margin: 8px 0;
+}
+.st-record .audit-detail dd {
+  overflow-wrap: anywhere;
+}
+.st-more {
+  margin: 8px 0;
+}
+.st-username {
+  margin: 0;
+  font: inherit;
+  font-weight: bold;
+  color: var(--title-hl);
+  overflow-wrap: anywhere;
+}
+.st-delete {
+  margin-left: auto;
+  color: var(--error);
+}
+.st-facts {
+  display: grid;
+  grid-template-columns: repeat(3, auto minmax(0, 1fr));
+  gap: 2px 2ch;
+  margin: 6px 0;
+}
+.st-facts dt {
+  color: var(--dim);
+}
+.st-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1100px) {
+  .st-facts {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .st-users {
+    display: block;
+    overflow-x: auto;
+  }
+}
+/* A phone: each row is a card, each cell names its column. */
+@media (max-width: 640px) {
+  .st-sortpick {
+    display: inline-flex;
+  }
+  .st-table,
+  .st-table tbody,
+  .st-table tr,
+  .st-table td {
+    display: block;
+  }
+  .st-table thead {
+    display: none;
+  }
+  .st-users tbody tr,
+  .st-events tbody {
+    border: 1px solid var(--sep);
+    margin-bottom: 8px;
+    padding: 2px 0;
+  }
+  .st-table td[data-label] {
+    display: grid;
+    grid-template-columns: 11ch minmax(0, 1fr);
+    gap: 1ch;
+    text-align: left;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .st-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--dim);
+  }
+  .st-users tbody tr.st-cursor td::before,
+  .st-events tbody.st-cursor tr:first-child td::before {
+    color: inherit;
+  }
+  .st-question {
+    margin-left: 0;
+  }
+  .st-filter {
+    flex: 1 1 100%;
+  }
+  .st-filter > span:first-child {
+    width: 8ch;
+  }
+  .st-input {
+    flex: 1;
+  }
+  .st-utc {
+    margin-left: 0;
+  }
+  /* No room beside the page: the sections sit above it. */
+  .admin:has(.st-frame) {
+    flex-direction: column;
+  }
+  .admin:has(.st-frame) > .admin-side {
+    width: auto;
+    min-width: 0;
+  }
+  .admin:has(.st-frame) .side-list {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .admin:has(.st-frame) :is(.side-mark, .side-hint) {
+    display: none;
+  }
+  .admin:has(.st-frame) > .admin-main {
+    min-width: 0;
+  }
 }

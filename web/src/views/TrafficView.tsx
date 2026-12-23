@@ -1,5 +1,5 @@
 // :traffic (:tm) and Shift-V focus map.
-// Table first, v switches to the lazy-loaded dagre SVG graph, t cycles window (15m, 1h, 24h, 7d),
+// Table first, v switches to the lazy-loaded SVG graph, t cycles window (15m, 1h, 24h, 7d),
 // e toggles failing only, Enter opens edge detail (p50, p95, sparkline) or focuses a graph node,
 // f focuses an object from a table row, d describes, h cycles hops in focus mode, r reads again.
 
@@ -52,7 +52,7 @@ import { TrafficEdgeModal } from "./TrafficEdgeModal";
 
 const REFRESH_MS = 60_000;
 
-// Separate lazy chunk so @dagrejs/dagre only downloads when the user opens the graph view.
+// Separate lazy chunk so the graph code only downloads when the user opens the graph view.
 const TrafficGraph = lazy(() => import("./TrafficGraph"));
 
 export interface TrafficViewProps {
@@ -539,9 +539,9 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
           </div>
         </div>
         <div class="tm-legend">
-          <Show when={mode() === "table" && hasUntraced()}>
+          <Show when={hasUntraced()}>
             <span title="It sends no traces itself: k9w knows it from its callers or from network metrics">
-              <span class="tm-untraced">name</span> not traced
+              <span class={mode() === "graph" ? "tm-key-card" : "tm-untraced"}>name</span> not traced
             </span>
           </Show>
           <p class="tm-disclaimer" data-traffic-disclaimer="">
@@ -707,18 +707,17 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
                 scopeKey={scopeKey()}
                 nodes={visibleNodes()}
                 edges={visibleEdges()}
-                quiet={quietList()}
                 focusId={displayMap()?.focus}
                 showNs={showNs()}
                 routeNs={routeNs()}
                 selectedNodeId={selectedGraphNode()}
                 onSelectNode={setSelectedGraphNode}
                 onFocusNode={openFocus}
-                onDescribeNode={openDescribe}
                 onOpenEdge={setDetailEdge}
               />
             </Suspense>
           </ErrorBoundary>
+          {quietEl(false)}
         </Frame>
       </Show>
 

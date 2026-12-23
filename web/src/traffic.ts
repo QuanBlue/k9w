@@ -25,6 +25,9 @@ export interface TrafficNode {
   namespace?: string;
   name?: string;
   traced: boolean;
+  /** Pods ready and wanted; absent for anything but a workload. */
+  ready?: number;
+  desired?: number;
 }
 
 export interface TrafficEdge {

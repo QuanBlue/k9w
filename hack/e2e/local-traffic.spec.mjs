@@ -99,6 +99,16 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   await page.keyboard.press("v");
   await expect(page.locator(".tm-node")).toHaveCount(all.body.nodes.length);
   await expect(page.locator(".tm-edge-line")).toHaveCount(5);
+  // Cards lie in zones, tell their pods, and mark the failing callee; pointing at one dims the rest.
+  await expect(page.locator('.tm-zone[data-zone="outside"]')).toContainText("CALLERS");
+  await expect(page.locator('.tm-zone[data-zone="external"]')).toContainText("DEPENDENCIES");
+  const card = (name) => page.locator(`.tm-node[aria-label^="${name},"]`);
+  await expect(card(`${NS}/web`)).toHaveAttribute("aria-label", /\d+\/\d+ ready.*of calls fail/);
+  await card(`${NS}/chatter`).hover();
+  await expect(card(`${OPS}/ops-sts`)).toHaveClass(/tm-node-away/);
+  await expect(card(`${NS}/web`)).not.toHaveClass(/tm-node-away/);
+  await page.mouse.move(2, 2);
+  await expect(page.locator(".tm-node-away")).toHaveCount(0);
   await uiShot(page, "traffic-graph");
   await page.keyboard.press("v");
   await expect(grid(page)).toBeVisible();

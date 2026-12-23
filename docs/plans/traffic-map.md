@@ -254,8 +254,8 @@ Keys: `Enter` focus or edge detail, `v` table or graph, `t` window, `e` only fai
 seen in 24 h. Callers without tracing are not visible, so this does not prove it is unused." It informs
 and never blocks.
 
-Graph: `@dagrejs/dagre` (MIT, 17.6 KB gzipped) for the layout, SVG drawn by k9w, in a lazy chunk. The
-first bundle stays under its 150 KB budget.
+Graph: k9w's own zone layout (`web/src/trafficLayout.ts`, no library; it replaced `@dagrejs/dagre`), SVG
+drawn by k9w, in a lazy chunk. The first bundle stays under its 150 KB budget.
 
 Empty states, each with the next step: feature off; no metrics source; no service graph metrics (link to
 the Collector guide); namespace labels missing (`k8s_attributes` or `dimensions` not set); no traffic in

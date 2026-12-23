@@ -1380,7 +1380,8 @@ test("admin console: the users table fits its pane, has no fold button, and a so
   await expect(header("NAME")).toHaveAttribute("aria-sort", "descending");
   expectTree(await table(), "after a refresh");
   await fits("after a refresh");
-  await page.locator(".tr.sel").first().scrollIntoViewIfNeeded();
+  // The periodic refresh may replace the row while it is scrolled to.
+  await expect(() => page.locator(".tr.sel").first().scrollIntoViewIfNeeded({ timeout: 2000 })).toPass({ timeout: 15000 });
   await xshot(page, "users-sorted-dark");
   await page.evaluate(() => (document.documentElement.dataset.theme = "solarized-light"));
   await xshot(page, "users-sorted-solarized-light");

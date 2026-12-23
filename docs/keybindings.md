@@ -228,15 +228,15 @@ The XRay is read-only and is read again every few seconds. It is read with your 
 
 ### Traffic map (`:traffic`, `:tm`, `Shift-v`)
 
-Available per cluster when enabled in **Admin > Clusters > Edit > General > Traffic map** (`features.trafficmap`). `:traffic [ns|all]` (alias `:tm`) opens the traffic map for the current or named namespace; `Shift-v` on a Service, Deployment, StatefulSet or DaemonSet row (also in its context menu) opens the focus map around that object.
+Available per cluster when enabled in **Admin > Clusters > Edit > General > Traffic map** (`features.trafficmap`). `:traffic [ns|all]` (alias `:tm`) opens the traffic map of all namespaces, or of the named one; `Shift-v` on a Service, Deployment, StatefulSet or DaemonSet row (also in its context menu) opens the focus map around that object.
 
 | Key | Action |
 |---|---|
 | `v` | Switch between table and graph (table only above 150 nodes or 400 edges) |
 | `t` | Cycle time window (`15m`, `1h`, `24h`, `7d`) |
 | `e` | Toggle failing edges only |
-| `Enter` | Table: open the detail (`p50`, `p95`, and a trend: point at it, or `←` `→` on it, for the time and values). Graph: focus on the selected object |
-| `f` | Focus on the selected row's Kubernetes object |
+| `Enter` | Table: open the detail (share of failed calls, `p50`, `p95`, and a trend with the failed calls as the red part: point at it, or `←` `→` on it, for the time and values). Graph: open the details of the selected card beside the graph |
+| `f` | Open the map around the selected object (graph: also a double click) |
 | `h` | Focus mode: toggle 1 hop / 2 hops |
 | `n` | Show or hide namespaces: `space` toggles one, `o` keeps only that one, `a` shows all (not in the focus map) |
 | `b` | Graph: group by namespace or by role |
@@ -247,11 +247,11 @@ Available per cluster when enabled in **Admin > Clusters > Edit > General > Traf
 | `0`-`9` | Namespace shortcuts in `:traffic` (`0` = all) |
 | `/` | Filter rows |
 | `r` | Read again |
-| `Esc` | Close edge detail, clear filter, or go back |
+| `Esc` | Close edge detail or the details panel, clear filter, or go back |
 
-In the graph view, `←`/`→` go to the nearest card in the neighbouring column, `j`/`k`/`↑`/`↓` step through the cards, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Pointing at a card or clicking it dims what it has no arrow with (`Esc` or a click beside the cards ends it); its arrows light up with dots running from caller to callee. With more than 14 arrows, only failing ones and those of the current card show figures.
+In the graph view, `←`/`→` go to the nearest card in the neighbouring column, `j`/`k`/`↑`/`↓` step through the cards, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Pointing at a card or clicking it dims what it has no arrow with (`Esc` or a click beside the cards ends it); its arrows light up with dots running from caller to callee. A click (or `Enter`) also opens its details on the right: failed calls, callers, callees, buttons to its map, description, pods and logs, and, where the assistant is on, questions about it. A question is filled into the assistant with the panel's figures; `Enter` there sends it. With more than 14 arrows, only failing ones and those of the current card show figures.
 
-The cards are in one panel per namespace, system and monitoring namespaces underneath. Panels are dragged by their title, cards inside their panel, and the `✕` of a panel hides its namespace. Positions, hidden namespaces and the grouping are kept in this browser per account and cluster.
+The buttons for namespaces, grouping, undo, save and copy are in the bottom right corner of the graph, next to the zoom. The cards are in one panel per namespace, system and monitoring namespaces underneath. Panels are dragged by their title, cards inside their panel, and the `✕` of a panel hides its namespace. Hidden namespaces are named above the map; a click shows one again. Positions, hidden namespaces and the grouping are kept in this browser per account and cluster.
 
 Grouped by role (`b`), the cards are in zones: `Callers`, `Entry` (ingress, gateways), `Services` (callers left, callees right), `Data` and `Dependencies`, with `Platform` (system and monitoring namespaces) underneath. The zone is a guess, from the calls first and usual names second. A card has a dot for pod readiness, the count (`2/2 ready`), and a diamond when callers see failures.
 
@@ -556,7 +556,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
 | `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `[` `]` switch tabs (Workloads, Volumes, Nodes, Projection), `0`-`9` switch namespaces, `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `v` groups, `o` options, `x` exports, `r` reads again (only when the server has right-sizing on) |
-| `:traffic [ns\|all]` `:tm` | Service traffic map: table first, `v` table/graph, `t` window (`15m`, `1h`, `24h`, `7d`), `e` only failing, `Enter` edge detail or focus, `f` focus object, `h` 1/2 hops in focus mode, `n` hide namespaces, `b` group by namespace / role, `i` save image, `d` describe, `0`-`9` namespaces, `/` filter, `r` read again (only when enabled for this cluster) |
+| `:traffic [ns\|all]` `:tm` | Service traffic map: table first, `v` table/graph, `t` window (`15m`, `1h`, `24h`, `7d`), `e` only failing, `Enter` edge detail or workload details, `f` focus object, `h` 1/2 hops in focus mode, `n` hide namespaces, `b` group by namespace / role, `i` save image, `d` describe, `0`-`9` namespaces, `/` filter, `r` read again (only when enabled for this cluster) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.

@@ -3,7 +3,7 @@
 import { hasNumber, type TrafficEdgePoint } from "./traffic";
 
 export const TREND_W = 600;
-export const TREND_H = 130;
+export const TREND_H = 160;
 const TOP = 6;
 const BOTTOM = 4;
 
@@ -12,6 +12,8 @@ export interface TrendPoint {
   x: number;
   /** Absent: nothing was measured then. Never read it as 0. */
   value?: number;
+  /** Failed calls per second, on the same scale as the calls. */
+  bad?: number;
   failed?: number;
 }
 
@@ -22,8 +24,12 @@ export interface Trend {
   y: (v: number) => number;
   line: string;
   area: string;
-  /** The failed share on its own 0 to 100% scale; "" when nothing failed. */
+  /** The failed calls as the lowest part of all calls; "" when nothing failed. */
   failLine: string;
+  failArea: string;
+  /** Round figures for the axis, 0 first; the last is the top of the chart. */
+  ticks: number[];
+  peak: number;
 }
 
 /** Runs of points with a figure: a gap breaks the line. */
@@ -42,6 +48,16 @@ function runs(points: readonly TrendPoint[], get: (p: TrendPoint) => number | un
   return out;
 }
 
+/** Three or four round steps that hold `max`; bytes step in powers of 1024. */
+export function niceTicks(max: number, bytes = false): number[] {
+  const unit = bytes ? 1024 ** Math.max(0, Math.floor(Math.log(max) / Math.log(1024))) : 1;
+  const raw = max / unit / 3;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * pow).find((s) => s >= raw * 0.999)!;
+  const n = Math.max(1, Math.ceil(max / unit / step - 1e-6));
+  return Array.from({ length: n + 1 }, (_, i) => Number((i * step * unit).toPrecision(12)));
+}
+
 const f = (n: number) => n.toFixed(1);
 
 export function buildTrend(raw: readonly TrafficEdgePoint[]): Trend | null {
@@ -51,15 +67,23 @@ export function buildTrend(raw: readonly TrafficEdgePoint[]): Trend | null {
   const t0 = raw[0]!.t;
   const span = raw[raw.length - 1]!.t - t0 || 1;
   const points = raw.map(
-    (p): TrendPoint => ({ ms: p.t * 1000, x: ((p.t - t0) / span) * TREND_W, value: rps ? p.rps : p.bytesPerSec, failed: p.failedRatio }),
+    (p): TrendPoint => ({ ms: p.t * 1000, x: ((p.t - t0) / span) * TREND_W, value: rps ? p.rps : p.bytesPerSec, bad: hasNumber(p.rps) && hasNumber(p.failedRatio) ? p.rps * Math.min(1, Math.max(0, p.failedRatio)) : undefined, failed: p.failedRatio }),
   );
-  const max = Math.max(...points.map((p) => (hasNumber(p.value) ? p.value : 0)), 0) || 1;
+  const peak = Math.max(...points.map((p) => (hasNumber(p.value) ? p.value : 0)), 0);
+  const ticks = niceTicks(peak || 1, !rps);
+  const max = ticks[ticks.length - 1]!;
   const h = TREND_H - TOP - BOTTOM;
   const y = (v: number) => TOP + h - (v / max) * h;
   const path = (r: [number, number][], at: (v: number) => number) =>
     // One lone point is still a dot: the round cap of a line to itself.
     r.map(([x, v], i) => `${i ? "L" : "M"}${f(x)},${f(at(v))}`).join(" ") + (r.length === 1 ? ` L${f(r[0]![0])},${f(at(r[0]![1]))}` : "");
+  const under = (rs: [number, number][][]) =>
+    rs
+      .filter((r) => r.length > 1)
+      .map((r) => `${path(r, y)} L${f(r[r.length - 1]![0])},${f(y(0))} L${f(r[0]![0])},${f(y(0))} Z`)
+      .join(" ");
   const vals = runs(points, (p) => p.value);
+  const bad = runs(points, (p) => p.bad);
   const failed = points.some((p) => hasNumber(p.failed) && p.failed > 0);
   return {
     metric: rps ? "rps" : "bytes",
@@ -67,11 +91,11 @@ export function buildTrend(raw: readonly TrafficEdgePoint[]): Trend | null {
     points,
     y,
     line: vals.map((r) => path(r, y)).join(" "),
-    area: vals
-      .filter((r) => r.length > 1)
-      .map((r) => `${path(r, y)} L${f(r[r.length - 1]![0])},${f(y(0))} L${f(r[0]![0])},${f(y(0))} Z`)
-      .join(" "),
-    failLine: failed ? runs(points, (p) => p.failed).map((r) => path(r, (v) => TOP + h - Math.min(1, Math.max(0, v)) * h)).join(" ") : "",
+    area: under(vals),
+    failLine: failed ? bad.map((r) => path(r, y)).join(" ") : "",
+    failArea: failed ? under(bad) : "",
+    ticks,
+    peak,
   };
 }
 

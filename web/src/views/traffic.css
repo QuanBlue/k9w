@@ -84,13 +84,11 @@
 }
 
 /* On the cursor row the bar itself is red or amber: the text keeps the row's colour. */
-.tr:not(.sel) .tm-cell-warn,
-.tm-stat-v.tm-cell-warn {
+.tr:not(.sel) .tm-cell-warn {
   color: var(--pending);
 }
 
-.tr:not(.sel) .tm-cell-err,
-.tm-stat-v.tm-cell-err {
+.tr:not(.sel) .tm-cell-err {
   color: var(--error);
 }
 
@@ -125,11 +123,208 @@
   align-items: center;
 }
 
+.tm-hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0.8ch;
+  color: var(--dim);
+  font-size: 0.92em;
+}
+
+/* The graph, and the details of the chosen card beside it, or under it where there is little width. */
+.tm-graph-row {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.tm-graph-cols {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tm-side {
+  display: flex;
+  flex: 0 0 clamp(300px, 27%, 420px);
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 10px 1.5ch;
+  overflow-y: auto;
+  border-top: 1px solid var(--sep);
+  border-left: 1px solid var(--sep);
+}
+
+.tm-side > * {
+  flex: none;
+}
+
+@container (max-width: 700px) {
+  .tm-graph-cols {
+    flex-direction: column;
+  }
+  .tm-graph-cols .tm-graph-stage {
+    min-height: 140px;
+  }
+  .tm-side {
+    flex: 0 1 auto;
+    max-height: 58%;
+    border-left: 0;
+  }
+}
+
+.tm-side-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1ch;
+}
+
+.tm-side-title h2 {
+  margin: 0;
+}
+
+.tm-side-x {
+  padding: 2px 1ch;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tm-side-x:hover {
+  color: var(--title);
+}
+
+.tm-side-sums {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tm-side-h {
+  margin: 0 0 4px;
+  color: var(--title);
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.tm-side-h span,
+.tm-side-note {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.tm-side-note {
+  margin: 0;
+  font-size: 0.9em;
+}
+
+.tm-side-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tm-side-row {
+  display: flex;
+  align-items: baseline;
+  gap: 1ch;
+  width: 100%;
+  padding: 3px 0.6ch;
+  border: 0;
+  border-bottom: 1px solid var(--sep);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tm-side-row:hover,
+.tm-side-row:focus-visible {
+  background: var(--input-bg);
+  color: var(--title);
+}
+
+.tm-side-peer {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tm-side-rate,
+.tm-side-row .tm-side-warn,
+.tm-side-row .tm-side-err {
+  flex: none;
+  white-space: nowrap;
+}
+
+.tm-side-warn {
+  color: var(--pending);
+}
+
+.tm-side-err {
+  color: var(--error);
+}
+
+.tm-side-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tm-side-q {
+  padding: 4px 1ch;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.tm-side-q:hover,
+.tm-side-q:focus-visible {
+  border-color: var(--border-focus);
+  color: var(--title);
+}
+
+.tm-side-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tm-side-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 1ch;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.tm-side-form input:focus {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
 /* Graph layout container */
 .tm-graph-wrap {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
@@ -181,6 +376,33 @@
 
 .tm-zoom + .tm-zoom {
   border-left: 1px solid var(--sep);
+}
+
+/* A stronger line between the tools and the zoom. */
+.tm-tool + .tm-zoom-first {
+  border-left-color: var(--dim);
+}
+
+.tm-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.tm-tool svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tm-tool-badge {
+  color: var(--title);
+  font-weight: 700;
 }
 
 .tm-zoom:hover {
@@ -573,43 +795,44 @@
   border-style: dashed;
 }
 
-/* Edge detail: both ends, the figures, the trend. Nothing here may be wider than the dialog. */
+/* Edge detail: who calls whom, whether it fails, the figures, the trend. Nothing here may be wider
+   than the dialog. */
 .dialog-confirm.tm-dlg {
-  width: min(680px, 100%);
+  width: min(720px, 100%);
 }
 
 .tm-detail {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
 .tm-route {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(12ch, 0.7fr) minmax(0, 1fr);
+  align-items: start;
   gap: 1.5ch;
 }
 
 .tm-end {
-  align-self: stretch;
   min-width: 0;
-  padding: 8px 1.2ch;
-  border: 1px solid var(--sep);
-  border-radius: 4px;
-  background: var(--input-bg);
+}
+
+.tm-end-to {
+  text-align: right;
 }
 
 .tm-end-name {
   color: var(--text);
-  font-weight: 600;
+  font-size: 1.3em;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .tm-end-sub {
   color: var(--dim);
-  font-size: 0.88em;
+  font-size: 0.9em;
   overflow-wrap: anywhere;
 }
 
@@ -617,68 +840,180 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
+.tm-end-to .tm-end-acts {
+  justify-content: flex-end;
+}
+
+/* The arrow between the two, in the colour it has on the map. */
 .tm-mid {
+  --tm-c: var(--std);
   text-align: center;
   color: var(--dim);
   font-size: 0.88em;
 }
 
-.tm-mid-arrow {
+.tm-mid-warn {
+  --tm-c: var(--pending);
+}
+
+.tm-mid-err {
+  --tm-c: var(--error);
+}
+
+.tm-mid-line {
+  position: relative;
   display: block;
-  color: var(--title);
-  font-size: 1.6em;
-  line-height: 1;
+  height: 2px;
+  margin: 6px 6px 0 0;
+  background: var(--tm-c);
+}
+
+.tm-mid-line::after,
+.tm-mid-both .tm-mid-line::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  border: 5px solid transparent;
+  border-left: 8px solid var(--tm-c);
+  border-right: 0;
+}
+
+.tm-mid-both .tm-mid-line {
+  margin-left: 6px;
+}
+
+.tm-mid-both .tm-mid-line::before {
+  right: auto;
+  left: -6px;
+  transform: scaleX(-1);
+}
+
+.tm-verdict {
+  --tm-c: var(--on);
+  margin: 0;
+  padding: 5px 1.2ch;
+  border-left: 3px solid var(--tm-c);
+  background: color-mix(in srgb, var(--tm-c) 12%, transparent);
+  color: var(--text);
+}
+
+.tm-verdict span {
+  color: var(--tm-c);
+}
+
+/* Nothing measured: neither good nor bad. */
+.tm-verdict-none {
+  --tm-c: var(--dim);
+}
+
+.tm-verdict-warn {
+  --tm-c: var(--pending);
+}
+
+.tm-verdict-err {
+  --tm-c: var(--error);
 }
 
 .tm-detail-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11ch, 1fr));
-  gap: 0 2ch;
-  padding: 0 1.2ch;
+  grid-template-columns: repeat(auto-fit, minmax(14ch, 1fr));
+  gap: 8px;
+}
+
+.tm-stat {
+  min-width: 0;
+  padding: 6px 1.2ch;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
 }
 
 .tm-stat-k {
-  display: block;
   color: var(--dim);
-  font-size: 0.88em;
+  font-size: 0.85em;
 }
 
 .tm-stat-v {
   display: block;
   color: var(--text);
-  font-size: 1.25em;
-  font-weight: 600;
+  font-size: 1.4em;
+  font-weight: 700;
   white-space: nowrap;
 }
 
-.tm-chart {
-  position: relative;
-  padding: 8px 1.2ch 6px;
-  border: 1px solid var(--sep);
-  border-radius: 4px;
-  background: var(--input-bg);
+.tm-stat-v + .tm-stat-k {
+  display: block;
 }
 
-.tm-chart-head,
+.tm-stat-warn .tm-stat-v {
+  color: var(--pending);
+}
+
+.tm-stat-err .tm-stat-v {
+  color: var(--error);
+}
+
+.tm-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 2ch;
+  color: var(--dim);
+  font-size: 0.9em;
+}
+
+.tm-swatch {
+  display: inline-block;
+  width: 1.4ch;
+  height: 0.7em;
+  margin-left: 1ch;
+  border-top: 2px solid var(--std);
+  background: color-mix(in srgb, var(--std) 22%, transparent);
+}
+
+.tm-swatch-fail {
+  border-color: var(--error);
+  background: color-mix(in srgb, var(--error) 45%, transparent);
+}
+
+.tm-chart-body {
+  --tm-axis: 7ch;
+  position: relative;
+  padding-left: var(--tm-axis);
+}
+
+/* As high as the plot, so a figure stands at its line. */
+.tm-chart-y {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--tm-axis) - 1ch);
+  height: 160px;
+}
+
+.tm-chart-y span {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  color: var(--dim);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
 .tm-chart-foot {
   display: flex;
   justify-content: space-between;
-  gap: 2ch;
   color: var(--dim);
-  font-size: 0.88em;
-}
-
-.tm-key-fail {
-  color: var(--error);
+  font-size: 0.85em;
 }
 
 /* The height is kept while the series loads, so the dialog does not jump. */
 .tm-chart-plot {
-  height: 130px;
-  margin: 6px 0 4px;
+  height: 160px;
+  margin: 8px 0 4px;
   outline: none;
   cursor: crosshair;
 }
@@ -703,8 +1038,17 @@
   stroke-dasharray: 2 3;
 }
 
+.tm-chart-base {
+  stroke: var(--dim);
+  stroke-dasharray: none;
+}
+
 .tm-chart-area {
   fill: color-mix(in srgb, var(--std) 14%, transparent);
+}
+
+.tm-chart-fail-area {
+  fill: color-mix(in srgb, var(--error) 38%, transparent);
 }
 
 .tm-chart-line {
@@ -733,11 +1077,15 @@
   stroke-linecap: round;
 }
 
+.tm-chart-dot-fail {
+  stroke: var(--error);
+}
+
 .tm-tip {
   z-index: 3;
   pointer-events: none;
   position: absolute;
-  top: 34px;
+  top: 12px;
   padding: 3px 1ch;
   border: 1px solid var(--border-focus);
   border-radius: 3px;
@@ -782,12 +1130,14 @@
   .tm-route {
     grid-template-columns: minmax(0, 1fr);
   }
-  .tm-mid-arrow {
-    transform: rotate(90deg);
+  .tm-end-to {
+    text-align: left;
+  }
+  .tm-end-to .tm-end-acts {
+    justify-content: flex-start;
   }
   .tm-detail-stats {
     grid-template-columns: 1fr 1fr;
-    gap: 6px 2ch;
   }
   .tm-graph-stage {
     min-height: 200px;

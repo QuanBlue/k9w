@@ -948,7 +948,8 @@ export function App(props: AppProps): JSX.Element {
         router.navigate({ ns: c.ns === undefined || c.ns === "" ? ALL_NS : c.ns, resource: RIGHTSIZING_RES });
         return;
       case "traffic":
-        router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: TRAFFIC_RES });
+        // Who calls whom is a question about the whole cluster: all namespaces unless one is named.
+        router.navigate({ ns: c.ns === undefined || c.ns === "" ? ALL_NS : c.ns, resource: TRAFFIC_RES });
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });

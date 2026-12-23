@@ -39,6 +39,8 @@ export interface Route {
   sort?: string;
   /** A detail of the overview (/ns/_/overview/<block>): its preset, a reason or "failing". */
   only?: string;
+  /** The query of Admin > Statistics (a tab or a user page), read by statsAddr.ts; absent: its Overview. */
+  stats?: string;
 }
 
 /** The page k9w opens on (an address without a page, and :ctx): the cluster overview. */
@@ -122,6 +124,10 @@ export function parseRoute(pathname: string, search = ""): Route | null {
     const o = new URLSearchParams(search).get("only");
     if (o && ONLY.test(o)) r.only = o;
   }
+  if (isStatsPage(r)) {
+    const q = new URLSearchParams(search).toString();
+    if (q && q.length <= MAX_FILTER) r.stats = q;
+  }
   if (hasListState(r)) {
     const q = new URLSearchParams(search);
     // A value the address bar cannot mean (too long, control characters) is dropped, not an error.
@@ -132,6 +138,8 @@ export function parseRoute(pathname: string, search = ""): Route | null {
   }
   return r;
 }
+
+const isStatsPage = (r: Route) => r.ns === CLUSTER_NS && r.resource === "admin" && r.name === "stats" && !r.view;
 
 /** encodeURIComponent, and "'" too: browsers encode it in a query, and the address must come back unchanged. */
 const encodeQuery = (v: string) => encodeURIComponent(v).replace(/'/g, "%27");
@@ -152,6 +160,7 @@ export function formatRoute(r: Route): string {
   if (r.view === "logs" && r.previous) q.push("prev=1");
   if (r.view === "values" && r.revision) q.push(`rev=${r.revision}`);
   if (r.only && r.resource === OVERVIEW_RES && r.name !== undefined) q.push(`only=${encodeQuery(r.only)}`);
+  if (r.stats && isStatsPage(r)) q.push(r.stats);
   if (r.filter && hasListState(r)) q.push(`filter=${encodeQuery(r.filter)}`);
   if (r.sort && hasListState(r)) q.push(`sort=${encodeQuery(r.sort)}`);
   return q.length ? `${p}?${q.join("&")}` : p;
@@ -220,6 +229,8 @@ export interface NavOpts {
   /** Open as a child of the current view (drill-down, describe...). Default: a new top-level view. */
   child?: boolean;
   replace?: boolean;
+  /** A new history entry on the same level (a tab): the browser returns to the last one, Esc leaves as before. */
+  keepStack?: boolean;
 }
 
 /**
@@ -342,10 +353,10 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       guarded(r, () => {
         navigated = true;
         let stack: string[];
-        if (opts.replace) stack = cur.stack;
+        if (opts.replace || opts.keepStack) stack = cur.stack;
         else if (opts.child) stack = [...cur.stack, curPath];
         else stack = [];
-        const isChild = opts.replace ? child : !!opts.child;
+        const isChild = opts.replace ? child : !opts.keepStack && !!opts.child;
         const st: HState = { k9w: 1, stack, child: isChild };
         if (opts.replace) history.replaceState(st, "", url(path));
         else history.pushState(st, "", url(path));

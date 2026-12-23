@@ -294,13 +294,13 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
         onKeyDown={onGraphKeyDown}
       >
         <div class="tm-graph-controls" role="toolbar" aria-label="Graph zoom controls">
-          <button type="button" class="btn btn-dim" tabindex="-1" title="Zoom in (+)" onClick={() => stepZoom(1.25)}>
+          <button type="button" class="tm-zoom" tabindex="-1" title="Zoom in (+)" onClick={() => stepZoom(1.25)}>
             +
           </button>
-          <button type="button" class="btn btn-dim" tabindex="-1" title="Zoom out (-)" onClick={() => stepZoom(1 / 1.25)}>
-            -
+          <button type="button" class="tm-zoom" tabindex="-1" title="Zoom out (-)" onClick={() => stepZoom(1 / 1.25)}>
+            −
           </button>
-          <button type="button" class="btn btn-dim" tabindex="-1" title="Reset view (z)" onClick={fitView}>
+          <button type="button" class="tm-zoom" tabindex="-1" title="Reset view (z)" onClick={fitView}>
             Fit
           </button>
         </div>

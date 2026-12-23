@@ -37,6 +37,9 @@ describe("narrowCols", () => {
     const ev = cols("Last Seen", "Message", "ExtraA", "ExtraB");
     expect(named(ev, narrowCols(ev, [0, 1, 2, 3], [8, 80, 10, 10], 55))).toEqual(["Last Seen", "Message", "ExtraA"]);
     expect(narrowCols(cols("Name"), [0, 99], [40], 20)).toEqual([0]);
+    // A traffic row without its target says nothing.
+    const tr = cols("FROM", "TO", "RPS", "FAILED");
+    expect(named(tr, narrowCols(tr, [0, 1, 2, 3], [26, 26, 5, 10], 45))).toEqual(["FROM", "TO"]);
   });
   it("drops low-priority %CPU/%MEM columns on 1024px-class frames when natural widths overflow by >25%", () => {
     const rich = cols("NAMESPACE", "NAME", "READY", "STATUS", "RESTARTS", "IP", "NODE", "CPU", "MEM", "%CPU/R", "%CPU/L", "%MEM/R", "%MEM/L", "AGE");

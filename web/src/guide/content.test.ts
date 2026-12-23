@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { flatten, GUIDE, inline, placeOf, type Block } from "./content";
 import { glossaryText } from "../glossary";
+import { commandRows } from "../helpCommands";
 
 /** The texts of a block, without its tags. */
 const texts = (b: Block): string[] => {
@@ -43,6 +44,15 @@ describe("guide content", () => {
     for (const cmd of [":guide", ":help", ":theme", ":helm", ":ns", ":logout", ":xray", ":rbac", ":can-i", ":pf", ":bm", ":pulses", ":overview", ":ctx", ":profile", ":me", ":activity", ":sessions", ":passkeys", ":admin", ":stats", ":backup", ":ai", ":aikeys", ":about"]) {
       expect(JSON.stringify(GUIDE)).toContain(cmd);
     }
+  });
+
+  // The help lists every command of the parser (helpCommands.test.ts), so a new feature with a
+  // command cannot be left out of the guide.
+  it("explains every command of the help", () => {
+    const text = JSON.stringify(GUIDE);
+    const rows = commandRows({ ai: true, portForward: true, rightSizing: true, trafficMap: true, admin: true });
+    const missing = rows.map(([c]) => c.split(" ")[0]!).filter((c) => !c.includes("<") && !new RegExp(`${c}(?![a-z-])`).test(text));
+    expect(missing).toEqual([]);
   });
 });
 

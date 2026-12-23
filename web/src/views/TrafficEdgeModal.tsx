@@ -1,4 +1,5 @@
-// Edge detail modal for :traffic: p50, p95, 60-point sparkline, and Focus/Describe actions.
+// Edge detail of :traffic: both ends with their actions, the figures, and the trend with the exact
+// values under the pointer (Left and Right with the keyboard).
 // Uses Modal so it follows the dimmed-backdrop, Esc, and outside-click overlay rule.
 
 import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
@@ -6,6 +7,7 @@ import { errorText } from "../api";
 import { isAbortError } from "../apiProblem";
 import { Modal } from "../components/Dialogs";
 import { Hints } from "../components/MenuBox";
+import { formatHMS, formatMDHMS } from "../timezone";
 import {
   edgeKindLabel,
   failSeverity,
@@ -16,77 +18,137 @@ import {
   getTrafficEdge,
   hasNumber,
   isDescribableNode,
+  isUntraced,
   nodeBaseLabel,
-  nodeLabel,
-  TRAFFIC_DISCLAIMER,
   type TrafficEdge,
   type TrafficEdgeDetail,
-  type TrafficEdgePoint,
   type TrafficNode,
   type TrafficWindow,
 } from "../traffic";
+import { buildTrend, nearestPoint, TREND_H, TREND_W, type Trend } from "../trafficTrend";
 
 export interface TrafficEdgeModalProps {
   edge: TrafficEdge;
   fromNode?: TrafficNode;
   toNode?: TrafficNode;
   window: TrafficWindow;
-  showNs?: boolean;
-  routeNs?: string;
   onFocus: (node: TrafficNode) => void;
   onDescribe: (node: TrafficNode) => void;
   onClose: () => void;
 }
 
-const SPARK_W = 460;
-const SPARK_H = 72;
-const SPARK_PAD = 6;
+function End(props: { role: string; node?: TrafficNode; id: string; onFocus: (n: TrafficNode) => void; onDescribe: (n: TrafficNode) => void }): JSX.Element {
+  const real = () => (isDescribableNode(props.node) ? props.node : undefined);
+  const name = () => nodeBaseLabel(props.node, props.id);
+  return (
+    <div class="tm-end">
+      <div class="tm-end-sub">{props.role}</div>
+      <div class="tm-end-name">{name()}</div>
+      <Show when={real()}>
+        {(n) => (
+          <>
+            <div class="tm-end-sub">
+              {n().kind} in {n().namespace}
+              {isUntraced(n()) ? " · not traced" : ""}
+            </div>
+            <div class="tm-end-acts">
+              <button type="button" class="btn" aria-label={`Focus ${name()}`} title="The map around it" onClick={() => props.onFocus(n())}>
+                Focus
+              </button>
+              <button type="button" class="btn btn-dim" aria-label={`Describe ${name()}`} onClick={() => props.onDescribe(n())}>
+                Describe
+              </button>
+            </div>
+          </>
+        )}
+      </Show>
+    </div>
+  );
+}
 
-function buildSparkline(points: readonly TrafficEdgePoint[]): {
-  metric: "rps" | "bytes";
-  line: string;
-  failLine: string;
-  maxLabel: string;
-  hasFail: boolean;
-} | null {
-  if (points.length < 2) return null;
-  const useRps = points.some((p) => hasNumber(p.rps));
-  const useBytes = !useRps && points.some((p) => hasNumber(p.bytesPerSec));
-  if (!useRps && !useBytes) return null;
+function Stat(props: { k: string; v: string; class?: string }): JSX.Element {
+  return (
+    <div>
+      <span class="tm-stat-k">{props.k}</span>
+      <span class={`tm-stat-v ${props.class ?? ""}`.trimEnd()}>{props.v}</span>
+    </div>
+  );
+}
 
-  const vals = points.map((p) => (useRps ? (hasNumber(p.rps) ? p.rps : 0) : hasNumber(p.bytesPerSec) ? p.bytesPerSec : 0));
-  const maxVal = Math.max(...vals, 0.0001);
-  const w = SPARK_W - SPARK_PAD * 2;
-  const h = SPARK_H - SPARK_PAD * 2;
-  const stepX = w / Math.max(1, points.length - 1);
-
-  const line = vals
-    .map((v, i) => {
-      const x = SPARK_PAD + i * stepX;
-      const y = SPARK_PAD + h - (v / maxVal) * h;
-      return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-
-  const hasFail = points.some((p) => hasNumber(p.failedRatio) && p.failedRatio > 0);
-  const failLine = hasFail
-    ? points
-        .map((p, i) => {
-          const r = hasNumber(p.failedRatio) ? Math.min(1, Math.max(0, p.failedRatio)) : 0;
-          const x = SPARK_PAD + i * stepX;
-          const y = SPARK_PAD + h - r * h;
-          return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-        })
-        .join(" ")
-    : "";
-
-  return {
-    metric: useRps ? "rps" : "bytes",
-    line,
-    failLine,
-    maxLabel: useRps ? `${formatRps(maxVal)} rps peak` : `${formatBytesPerSec(maxVal)} peak`,
-    hasFail,
+function TrendChart(props: { trend: Trend; window: TrafficWindow }): JSX.Element {
+  const [at, setAt] = createSignal<number | null>(null);
+  const t = () => props.trend;
+  const n = () => t().points.length;
+  const when = (ms: number) => (props.window === "24h" || props.window === "7d" ? formatMDHMS(ms) : formatHMS(ms));
+  const fmt = (v: number | undefined) => (!hasNumber(v) ? "no data" : t().metric === "rps" ? `${formatRps(v)} rps` : formatBytesPerSec(v));
+  const cur = () => (at() === null ? undefined : t().points[at()!]);
+  const move = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (r.width > 0) setAt(nearestPoint(t(), (e.clientX - r.left) / r.width));
   };
+  const key = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const d = e.key === "ArrowRight" ? 1 : -1;
+    setAt((i) => (i === null ? (d > 0 ? 0 : n() - 1) : Math.min(Math.max(i + d, 0), n() - 1)));
+  };
+  return (
+    <>
+      <div
+        class="tm-chart-plot"
+        tabindex="0"
+        role="img"
+        aria-label={`Trend over ${props.window}, peak ${fmt(t().max)}. Left and Right read the values.`}
+        onMouseMove={move}
+        onMouseLeave={() => setAt(null)}
+        onBlur={() => setAt(null)}
+        onKeyDown={key}
+      >
+        <svg viewBox={`0 0 ${TREND_W} ${TREND_H}`} preserveAspectRatio="none" aria-hidden="true">
+          <line class="tm-chart-grid" x1="0" x2={TREND_W} y1={t().y(t().max)} y2={t().y(t().max)} />
+          <line class="tm-chart-grid" x1="0" x2={TREND_W} y1={t().y(t().max / 2)} y2={t().y(t().max / 2)} />
+          <line class="tm-chart-grid" x1="0" x2={TREND_W} y1={t().y(0)} y2={t().y(0)} />
+          <path class="tm-chart-area" d={t().area} />
+          <path class="tm-chart-line" d={t().line} />
+          <Show when={t().failLine}>
+            <path class="tm-chart-fail" d={t().failLine} />
+          </Show>
+          <Show when={cur()}>
+            {(p) => (
+              <>
+                <line class="tm-chart-cross" x1={p().x} x2={p().x} y1="0" y2={TREND_H} />
+                <Show when={hasNumber(p().value)}>
+                  <line class="tm-chart-dot" x1={p().x} x2={p().x} y1={t().y(p().value!)} y2={t().y(p().value!)} />
+                </Show>
+              </>
+            )}
+          </Show>
+        </svg>
+      </div>
+      <Show when={cur()}>
+        {(p) => (
+          <div class="tm-tip" role="status" data-traffic-tip="" style={p().x > TREND_W / 2 ? { right: `${(1 - p().x / TREND_W) * 90 + 6}%` } : { left: `${(p().x / TREND_W) * 90 + 6}%` }}>
+            <b>{when(p().ms)}</b>
+            <div>
+              <span class="tm-tip-k">{t().metric === "rps" ? "Requests" : "Bytes"}</span>
+              <span>{fmt(p().value)}</span>
+            </div>
+            <Show when={hasNumber(p().failed)}>
+              <div>
+                <span class="tm-tip-k">Failed</span>
+                <span classList={{ "tm-key-fail": p().failed! > 0 }}>{formatFailed(p().failed, false)}</span>
+              </div>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <div class="tm-chart-foot">
+        <span>{when(t().points[0]!.ms)}</span>
+        <span>{when(t().points[n() - 1]!.ms)}</span>
+      </div>
+    </>
+  );
 }
 
 export function TrafficEdgeModal(props: TrafficEdgeModalProps): JSX.Element {
@@ -119,120 +181,68 @@ export function TrafficEdgeModal(props: TrafficEdgeModalProps): JSX.Element {
     });
   });
 
-  const labelOpts = () => ({ showNs: props.showNs, routeNs: props.routeNs });
-  const fromLabel = () => nodeLabel(props.fromNode, props.edge.from, labelOpts());
-  const toLabel = () => nodeLabel(props.toNode, props.edge.to, labelOpts());
-  const fromShort = () => nodeBaseLabel(props.fromNode, props.edge.from, labelOpts());
-  const toShort = () => nodeBaseLabel(props.toNode, props.edge.to, labelOpts());
   const sev = () => failSeverity(props.edge.failedRatio);
-  const spark = createMemo(() => buildSparkline(detail()?.points ?? []));
+  const trend = createMemo(() => buildTrend(detail()?.points ?? []));
+  const isCall = () => hasNumber(props.edge.rps);
+  const latency = (v: number | undefined) => (loading() ? "…" : formatLatency(v));
+  const why = () => {
+    if (loading()) return "Loading the trend…";
+    if (err()) return `Could not load the trend: ${err()}`;
+    return detail()?.supported ? "No points in this window." : "No trend is available for this arrow.";
+  };
 
   return (
     <Modal
-      title="Edge detail"
+      title="Traffic detail"
+      class="tm-dlg"
       onCancel={props.onClose}
-      foot={<Hints items={[["tab", "next"], ["esc", "close"]]} />}
+      foot={<Hints items={[["tab", "next"], ["← →", "read the chart"], ["esc", "close"]]} />}
     >
       <div class="tm-detail">
-        <div class="tm-detail-route">
-          <span>{fromLabel()}</span>
-          <span class="tm-detail-dir" aria-label={props.edge.directed ? "calls" : "bidirectional traffic with"}>
-            {props.edge.directed ? "->" : "<->"}
-          </span>
-          <span>{toLabel()}</span>
+        <div class="tm-route">
+          <End role={props.edge.directed ? "From" : "Between"} node={props.fromNode} id={props.edge.from} onFocus={props.onFocus} onDescribe={props.onDescribe} />
+          <div class="tm-mid" role="img" aria-label={props.edge.directed ? "calls" : "exchanges traffic with"}>
+            <span class="tm-mid-arrow">{props.edge.directed ? "→" : "↔"}</span>
+            {edgeKindLabel(props.edge.kind)}
+          </div>
+          <End role={props.edge.directed ? "To" : "And"} node={props.toNode} id={props.edge.to} onFocus={props.onFocus} onDescribe={props.onDescribe} />
         </div>
 
         <div class="tm-detail-stats">
-          <div class="tm-stat">
-            <span class="tm-stat-k">Kind</span>
-            <span class="tm-stat-v">{edgeKindLabel(props.edge.kind)}</span>
-          </div>
-          <div class="tm-stat">
-            <span class="tm-stat-k">Source</span>
-            <span class="tm-stat-v">{props.edge.source}</span>
-          </div>
-          <div class="tm-stat">
-            <span class="tm-stat-k">Window</span>
-            <span class="tm-stat-v">{props.window}</span>
-          </div>
-          <div class="tm-stat">
-            <span class="tm-stat-k">RPS</span>
-            <span class="tm-stat-v">{formatRps(props.edge.rps)}</span>
-          </div>
-          <div class="tm-stat">
-            <span class="tm-stat-k">Failed</span>
-            <span class="tm-stat-v" classList={{ "tm-cell-warn": sev() === "warn", "tm-cell-err": sev() === "err" }}>
-              {formatFailed(props.edge.failedRatio)}
-            </span>
-          </div>
+          <Show when={isCall()}>
+            <Stat k="Requests/s" v={formatRps(props.edge.rps)} />
+            <Stat k="Failed" v={formatFailed(props.edge.failedRatio, false)} class={sev() === "ok" ? "" : sev() === "err" ? "tm-cell-err" : "tm-cell-warn"} />
+            <Stat k="Latency p50" v={latency(detail()?.p50)} />
+            <Stat k="Latency p95" v={latency(detail()?.p95)} />
+          </Show>
           <Show when={hasNumber(props.edge.bytesPerSec)}>
-            <div class="tm-stat">
-              <span class="tm-stat-k">Bytes/s</span>
-              <span class="tm-stat-v">{formatBytesPerSec(props.edge.bytesPerSec)}</span>
-            </div>
-          </Show>
-          <div class="tm-stat">
-            <span class="tm-stat-k">p50</span>
-            <span class="tm-stat-v">{loading() ? "…" : formatLatency(detail()?.p50)}</span>
-          </div>
-          <div class="tm-stat">
-            <span class="tm-stat-k">p95</span>
-            <span class="tm-stat-v">{loading() ? "…" : formatLatency(detail()?.p95)}</span>
-          </div>
-        </div>
-
-        <div class="tm-spark-box">
-          <div class="tm-spark-head">
-            <span>{spark()?.metric === "bytes" ? `Bytes/s (${props.window})` : `Requests/s (${props.window})`}</span>
-            <span>{spark()?.maxLabel ?? (loading() ? "Loading series…" : "-")}</span>
-          </div>
-          <Show when={err()}>
-            <p class="cl-err" role="alert">
-              Could not load edge series: {err()}
-            </p>
-          </Show>
-          <Show when={!loading() && !err() && detail() && !detail()!.supported}>
-            <p class="cl-hint">Detailed latency and time-series data are not available for this edge.</p>
-          </Show>
-          <Show when={spark()}>
-            {(s) => (
-              <svg class="tm-spark-svg" viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} role="img" aria-label={`Traffic trend over ${props.window}`}>
-                <line class="tm-spark-axis" x1={SPARK_PAD} y1={SPARK_H - SPARK_PAD} x2={SPARK_W - SPARK_PAD} y2={SPARK_H - SPARK_PAD} />
-                <path class="tm-spark-line" d={s().line} />
-                <Show when={s().hasFail}>
-                  <path class="tm-spark-fail" d={s().failLine} />
-                </Show>
-              </svg>
-            )}
-          </Show>
-          <Show when={!loading() && !err() && detail()?.supported && !spark()}>
-            <p class="cl-hint">No time-series points in this window.</p>
+            <Stat k="Bytes/s" v={formatBytesPerSec(props.edge.bytesPerSec)} />
           </Show>
         </div>
 
-        <div class="tm-detail-acts">
-          <Show when={isDescribableNode(props.fromNode)}>
-            <button type="button" class="btn" onClick={() => props.onFocus(props.fromNode!)}>
-              Focus {fromShort()}
-            </button>
-            <button type="button" class="btn btn-dim" onClick={() => props.onDescribe(props.fromNode!)}>
-              Describe {fromShort()}
-            </button>
+        <div class="tm-chart">
+          <div class="tm-chart-head">
+            <span>
+              {(trend()?.metric ?? (isCall() ? "rps" : "bytes")) === "bytes" ? "Bytes/s" : "Requests/s"}
+              <Show when={trend()?.failLine}>
+                <span class="tm-key-fail"> — failed share, 0 to 100%</span>
+              </Show>
+            </span>
+            <Show when={trend()}>{(t) => <span>peak {t().metric === "rps" ? formatRps(t().max) : formatBytesPerSec(t().max)}</span>}</Show>
+          </div>
+          <Show when={trend()} fallback={<div class="tm-chart-plot dim" role={err() ? "alert" : "status"}>{why()}</div>}>
+            {(t) => <TrendChart trend={t()} window={props.window} />}
           </Show>
-          <Show when={isDescribableNode(props.toNode) && props.toNode?.id !== props.fromNode?.id}>
-            <button type="button" class="btn" onClick={() => props.onFocus(props.toNode!)}>
-              Focus {toShort()}
-            </button>
-            <button type="button" class="btn btn-dim" onClick={() => props.onDescribe(props.toNode!)}>
-              Describe {toShort()}
-            </button>
-          </Show>
+        </div>
+
+        <div class="tm-detail-end">
+          <span>
+            Last {props.window} · measured by {props.edge.source === "obi" ? "OBI (network)" : "traces"}
+          </span>
           <button type="button" class="btn btn-dim" onClick={props.onClose}>
             &lt;Close&gt;
           </button>
         </div>
-
-        <p class="tm-disclaimer">{TRAFFIC_DISCLAIMER}</p>
       </div>
     </Modal>
   );

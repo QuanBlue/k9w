@@ -26,6 +26,8 @@ export interface VirtualTableProps {
   hideEmpty?: boolean;
   /** An extra class for a cell, from its column name (upper case), its text and the key of its row. */
   cellClass?: (col: string, text: string, key: string) => string | undefined;
+  /** What a cell shows instead of its plain text (the same words, styled); undefined: the text. */
+  cellView?: (col: string, key: string) => JSX.Element | undefined;
   /** Overrides the whole-row state class derived from the table's STATUS/READY columns. */
   rowState?: (key: string) => RowState | undefined;
   /** Buttons shown on the selected or hovered row (the admin console). */
@@ -290,7 +292,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                             if (c.scrollWidth > c.clientWidth) c.title = text();
                           }}
                         >
-                          {m.fuzzy() && m.cols()[ci]?.name.toUpperCase() === "NAME" ? marked(text(), m.fuzzy()) : text()}
+                          {props.cellView?.(m.cols()[ci]?.name ?? "", k) ?? (m.fuzzy() && m.cols()[ci]?.name.toUpperCase() === "NAME" ? marked(text(), m.fuzzy()) : text())}
                         </div>
                       );
                     }}

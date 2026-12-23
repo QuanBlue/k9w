@@ -334,6 +334,31 @@ export interface TrafficTableSpec {
   nodeById: Map<string, TrafficNode>;
 }
 
+/**
+ * The order the table opens in: what fails first, then calls by rate, then bare network links by
+ * bytes. A link that only OBI saw is background detail next to a measured call.
+ */
+export function compareEdges(a: TrafficEdge, b: TrafficEdge): number {
+  const num = (v: number | undefined) => (hasNumber(v) ? v : -1);
+  const bad = (e: TrafficEdge) => (hasNumber(e.failedRatio) ? Math.max(0, e.failedRatio) : 0);
+  return (
+    bad(b) - bad(a) ||
+    Number(a.kind === "network") - Number(b.kind === "network") ||
+    num(b.rps) - num(a.rps) ||
+    num(b.bytesPerSec) - num(a.bytesPerSec) ||
+    edgeRowId(a).localeCompare(edgeRowId(b))
+  );
+}
+
+/** The namespace part of a label ("shop/") and the rest, so the name stands out; "" when the label has none. */
+export function splitLabel(n: TrafficNode | undefined, fallbackId: string, opts: { showNs?: boolean; routeNs?: string } = {}): [ns: string, name: string] {
+  const full = nodeBaseLabel(n, fallbackId, opts);
+  const pre = n && isDescribableNode(n) ? `${n.namespace}/` : "";
+  return pre && full.startsWith(pre) ? [pre, full.slice(pre.length)] : ["", full];
+}
+
+export const isUntraced = (n: TrafficNode | undefined): boolean => !!n && isDescribableNode(n) && !n.traced;
+
 /** Builds table columns (conditional on data presence) and formatted rows. */
 export function buildTrafficTable(
   nodes: readonly TrafficNode[],
@@ -349,29 +374,32 @@ export function buildTrafficTable(
 
   const colNames: string[] = ["FROM"];
   if (hasUndirected) colNames.push("DIR");
-  colNames.push("TO", "KIND");
+  colNames.push("TO");
   if (hasRps) colNames.push("RPS");
   if (hasFailed) colNames.push("FAILED");
   if (hasBytes) colNames.push("BYTES/S");
+  colNames.push("KIND");
 
   const cols: Col[] = colNames.map((name) => ({ name, type: "string", priority: 0 }));
-  const rows: Row[] = edges.map((e) => {
+  const rows: Row[] = [...edges].sort(compareEdges).map((e, i) => {
     const uid = edgeRowId(e);
     edgeById.set(uid, e);
     const fromNode = nodeById.get(e.from);
     const toNode = nodeById.get(e.to);
-    const fromText = nodeLabel(fromNode, e.from, opts);
-    const toText = nodeLabel(toNode, e.to, opts);
+    const fromText = nodeBaseLabel(fromNode, e.from, opts);
+    const toText = nodeBaseLabel(toNode, e.to, opts);
     const cells: string[] = [fromText];
     if (hasUndirected) cells.push(e.directed ? "->" : "<->");
-    cells.push(toText, edgeKindLabel(e.kind));
+    cells.push(toText);
     if (hasRps) cells.push(formatRps(e.rps));
     if (hasFailed) cells.push(formatFailed(e.failedRatio));
     if (hasBytes) cells.push(formatBytesPerSec(e.bytesPerSec));
+    cells.push(edgeKindLabel(e.kind));
     return {
       uid,
-      ns: toNode?.namespace ?? fromNode?.namespace ?? "",
-      name: `${fromText} -> ${toText}`,
+      // The default order of a table is by namespace and name: the rank makes it compareEdges.
+      ns: "",
+      name: `${String(i).padStart(5, "0")} ${fromText} -> ${toText}`,
       cells,
     };
   });
@@ -379,36 +407,25 @@ export function buildTrafficTable(
   return { cols, rows, edgeById, nodeById };
 }
 
-export function edgeRowState(edge: TrafficEdge | undefined, nodeById: ReadonlyMap<string, TrafficNode>): RowState {
-  if (!edge) return "st-ok";
-  const sev = failSeverity(edge.failedRatio);
-  if (sev === "err") return "st-err";
-  if (sev === "warn") return "st-warn";
-  const toNode = nodeById.get(edge.to);
-  if (toNode && isDescribableNode(toNode) && !toNode.traced) return "st-done";
-  return "st-ok";
+export function edgeRowState(edge: TrafficEdge | undefined): RowState {
+  const sev = failSeverity(edge?.failedRatio);
+  return sev === "err" ? "st-err" : sev === "warn" ? "st-warn" : "st-ok";
 }
 
 export function edgeCellClass(
   col: string,
+  text: string,
   edge: TrafficEdge | undefined,
   nodeById: ReadonlyMap<string, TrafficNode>,
 ): string | undefined {
   if (!edge) return undefined;
+  if (col === "TO" || col === "FROM") return isUntraced(nodeById.get(col === "TO" ? edge.to : edge.from)) ? "tm-untraced" : undefined;
   if (col === "FAILED") {
     const sev = failSeverity(edge.failedRatio);
-    if (sev === "err") return "tm-cell-err";
-    if (sev === "warn") return "tm-cell-warn";
+    if (sev !== "ok") return sev === "err" ? "tm-cell-err" : "tm-cell-warn";
+    return "tm-faint";
   }
-  if (col === "TO") {
-    const to = nodeById.get(edge.to);
-    if (to && isDescribableNode(to) && !to.traced) return "tm-untraced";
-  }
-  if (col === "FROM") {
-    const from = nodeById.get(edge.from);
-    if (from && isDescribableNode(from) && !from.traced) return "tm-untraced";
-  }
-  return undefined;
+  return col === "KIND" || text === "-" ? "tm-faint" : undefined;
 }
 
 // ---- Empty states per code ----

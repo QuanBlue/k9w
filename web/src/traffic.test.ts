@@ -19,6 +19,7 @@ import {
   isDescribableNode,
   nextWindow,
   nodeLabel,
+  splitLabel,
   staleAgeText,
   type TrafficCode,
   type TrafficEdge,
@@ -120,21 +121,42 @@ describe("traffic formatting, columns, filtering and labels", () => {
       { from: "Deployment/shop/web", to: "StatefulSet/shop/cache", kind: "database", rps: 40, failedRatio: 0, source: "otel", directed: true },
     ];
     const t1 = buildTrafficTable(nodes, otelOnly);
-    expect(t1.cols.map((c) => c.name)).toEqual(["FROM", "TO", "KIND", "RPS", "FAILED"]);
-    expect(t1.rows[0]!.cells).toEqual(["web", "pay", "request", "12.0", "8.0% fail"]);
-    expect(t1.rows[1]!.cells).toEqual(["web", "cache (not traced)", "db", "40.0", "0.0%"]);
+    expect(t1.cols.map((c) => c.name)).toEqual(["FROM", "TO", "RPS", "FAILED", "KIND"]);
+    expect(t1.rows[0]!.cells).toEqual(["web", "pay", "12.0", "8.0% fail", "request"]);
+    expect(t1.rows[1]!.cells).toEqual(["web", "cache", "40.0", "0.0%", "db"]);
 
-    expect(edgeRowState(otelOnly[0], t1.nodeById)).toBe("st-err");
-    expect(edgeRowState(otelOnly[1], t1.nodeById)).toBe("st-done");
-    expect(edgeCellClass("FAILED", otelOnly[0], t1.nodeById)).toBe("tm-cell-err");
-    expect(edgeCellClass("TO", otelOnly[1], t1.nodeById)).toBe("tm-untraced");
+    expect(edgeRowState(otelOnly[0])).toBe("st-err");
+    expect(edgeRowState(otelOnly[1])).toBe("st-ok");
+    expect(edgeCellClass("FAILED", "8.0% fail", otelOnly[0], t1.nodeById)).toBe("tm-cell-err");
+    expect(edgeCellClass("TO", "cache", otelOnly[1], t1.nodeById)).toBe("tm-untraced");
 
     const obiUndirected: TrafficEdge[] = [
       { from: "Deployment/shop/pay", to: "StatefulSet/shop/cache", kind: "network", bytesPerSec: 4096, source: "obi", directed: false },
     ];
     const t2 = buildTrafficTable(nodes, obiUndirected);
-    expect(t2.cols.map((c) => c.name)).toEqual(["FROM", "DIR", "TO", "KIND", "BYTES/S"]);
-    expect(t2.rows[0]!.cells).toEqual(["pay", "<->", "cache (not traced)", "network", "4.0 KB/s"]);
+    expect(t2.cols.map((c) => c.name)).toEqual(["FROM", "DIR", "TO", "BYTES/S", "KIND"]);
+    expect(t2.rows[0]!.cells).toEqual(["pay", "<->", "cache", "4.0 KB/s", "network"]);
+  });
+
+  it("puts failures first, then calls by rate, then network links by bytes", () => {
+    const e = (to: string, o: Partial<TrafficEdge>): TrafficEdge => ({ from: "a", to, kind: "request", source: "otel", directed: true, ...o });
+    const list = [
+      e("small-link", { kind: "network", bytesPerSec: 10 }),
+      e("big-link", { kind: "network", bytesPerSec: 9000 }),
+      e("slow", { rps: 1, failedRatio: 0 }),
+      e("busy", { rps: 50, failedRatio: 0 }),
+      e("failing", { rps: 0.1, failedRatio: 0.3 }),
+    ];
+    const t = buildTrafficTable([], list);
+    expect(t.rows.map((r) => r.cells[1])).toEqual(["failing", "busy", "slow", "big-link", "small-link"]);
+    // The table sorts by name when no column is chosen.
+    expect([...t.rows].sort((x, y) => x.name.localeCompare(y.name))).toEqual(t.rows);
+  });
+
+  it("splits the namespace from the name", () => {
+    expect(splitLabel(nodes[0], "", { showNs: true })).toEqual(["shop/", "web"]);
+    expect(splitLabel(nodes[0], "")).toEqual(["", "web"]);
+    expect(splitLabel(nodes[4], "", { showNs: true })).toEqual(["", "External (MariaDB)"]);
   });
 
   it("filters to failing edges only and cycles windows", () => {

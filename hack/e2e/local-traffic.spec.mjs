@@ -88,6 +88,11 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   const detail = page.locator("[data-modal]");
   await expect(detail).toContainText("p95");
   await expect(detail).toContainText("250.0 ms");
+  // Pointing at the trend tells the time and the values there; nothing makes the dialog scroll sideways.
+  await detail.locator(".tm-chart-plot").hover();
+  await expect(detail.locator("[data-traffic-tip]")).toContainText(/\d\d:\d\d:\d\d[\s\S]*rps/);
+  expect(await detail.evaluate((el) => [el, ...el.querySelectorAll("div")].some((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1))).toBe(false);
+  await uiShot(page, "traffic-detail");
   await page.keyboard.press("Escape");
   await expect(detail).toHaveCount(0);
 

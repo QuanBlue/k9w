@@ -75,6 +75,7 @@ describe("the initial bundle", () => {
     "views/TrafficEdgeModal.tsx",
     "components/TrafficCallers.tsx",
     "traffic.ts",
+    "trafficTrend.ts",
     "trafficLayout.ts",
     "views/HelmHistory.tsx",
     "views/DebugDialog.tsx",

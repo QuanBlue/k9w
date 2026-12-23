@@ -32,9 +32,11 @@ import {
   getTrafficMap,
   graphLimitHint,
   isDescribableNode,
+  isUntraced,
   nextWindow,
   nodeBaseLabel,
   nodeResource,
+  splitLabel,
   staleAgeText,
   TRAFFIC_DISCLAIMER,
   TRAFFIC_NUMERIC_COLS,
@@ -492,6 +494,8 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     return items;
   };
 
+  const hasUntraced = () => visibleNodes().some(isUntraced) || (displayMap()?.quiet ?? []).some(isUntraced);
+
   const titleScope = () => {
     if (isFocus()) return `${ns()}/${props.route.name}`;
     return scopeOf(props.route.ns);
@@ -534,9 +538,16 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
             </For>
           </div>
         </div>
-        <p class="tm-disclaimer" data-traffic-disclaimer="">
-          {TRAFFIC_DISCLAIMER}
-        </p>
+        <div class="tm-legend">
+          <Show when={mode() === "table" && hasUntraced()}>
+            <span title="It sends no traces itself: k9w knows it from its callers or from network metrics">
+              <span class="tm-untraced">name</span> not traced
+            </span>
+          </Show>
+          <p class="tm-disclaimer" data-traffic-disclaimer="">
+            {TRAFFIC_DISCLAIMER}
+          </p>
+        </div>
       </div>
       <Show when={!graphAllowed() && displayMap()?.supported}>
         <div class="tm-notes tm-note-warn" role="status">
@@ -591,6 +602,43 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
 
   const quietList = () => displayMap()?.quiet ?? [];
 
+  /** The namespace of a workload is dimmed, so the name reads first. */
+  const edgeCellView = (col: string, uid: string) => {
+    const e = col === "FROM" || col === "TO" ? tableSpec().edgeById.get(uid) : undefined;
+    if (!e) return undefined;
+    const id = col === "FROM" ? e.from : e.to;
+    const [pre, name] = splitLabel(tableSpec().nodeById.get(id), id, { showNs: showNs(), routeNs: routeNs() });
+    return pre ? (
+      <>
+        <span class="tm-ns">{pre}</span>
+        {name}
+      </>
+    ) : undefined;
+  };
+
+  // Folded under the table, where it would take the room of the rows; open when there are none.
+  const [quietOpen, setQuietOpen] = createSignal(false);
+  const quietEl = (open: boolean) => (
+    <Show when={quietList().length > 0}>
+      <details class="tm-quiet" aria-label="Quiet workloads" open={open || quietOpen()} onToggle={(e) => !open && setQuietOpen(e.currentTarget.open)}>
+        <summary class="tm-quiet-head">Quiet workloads ({quietList().length} without an arrow in this window)</summary>
+        <div class="tm-quiet-list">
+          <For each={quietList()}>
+            {(n) => {
+              const [pre, name] = splitLabel(n, n.id, { showNs: showNs(), routeNs: routeNs() });
+              return (
+                <button type="button" class="tm-quiet-chip" classList={{ "tm-quiet-untraced": isUntraced(n) }} onClick={() => openFocus(n)}>
+                  <span class="tm-ns">{pre}</span>
+                  {name}
+                </button>
+              );
+            }}
+          </For>
+        </div>
+      </details>
+    </Show>
+  );
+
   return (
     <>
       <Show
@@ -602,30 +650,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
               <Frame title={{ name: "Traffic", scope: titleScope(), namespaced: !isFocus(), count: "0", extra: windowVal() }}>
                 {headerBar()}
                 {emptyStateEl()}
-                <Show when={quietList().length > 0}>
-                  <div class="tm-quiet" aria-label="Quiet workloads">
-                    <div class="tm-quiet-head">Quiet workloads ({quietList().length} without an arrow in this window)</div>
-                    <div class="tm-quiet-list">
-                      <For each={quietList()}>
-                        {(n) => {
-                          const base = () => nodeBaseLabel(n, n.id, { showNs: showNs(), routeNs: routeNs() });
-                          const untraced = () => isDescribableNode(n) && !n.traced;
-                          return (
-                            <button
-                              type="button"
-                              class="tm-quiet-chip"
-                              classList={{ "tm-quiet-untraced": untraced() }}
-                              onClick={() => openFocus(n)}
-                            >
-                              {base()}
-                              <Show when={untraced()}> (not traced)</Show>
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </div>
-                </Show>
+                {quietEl(true)}
               </Frame>
             }
           >
@@ -644,40 +669,16 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
                 const edge = selectedEdge();
                 if (edge) setDetailEdge(edge);
               }}
-              rowState={(uid) => edgeRowState(tableSpec().edgeById.get(uid), tableSpec().nodeById)}
-              cellClass={(col, _text, uid) => edgeCellClass(col, tableSpec().edgeById.get(uid), tableSpec().nodeById)}
+              rowState={(uid) => edgeRowState(tableSpec().edgeById.get(uid))}
+              cellClass={(col, text, uid) => edgeCellClass(col, text, tableSpec().edgeById.get(uid), tableSpec().nodeById)}
+              cellView={edgeCellView}
               empty={
                 onlyFailing()
                   ? { text: "No failing edges in this window.", hint: "Press e to show all edges." }
                   : { text: "No traffic edges to show.", hint: TRAFFIC_DISCLAIMER }
               }
               bar={headerBar()}
-              foot={
-                <Show when={quietList().length > 0}>
-                  <div class="tm-quiet" aria-label="Quiet workloads">
-                    <div class="tm-quiet-head">Quiet workloads ({quietList().length} without an arrow in this window)</div>
-                    <div class="tm-quiet-list">
-                      <For each={quietList()}>
-                        {(n) => {
-                          const base = () => nodeBaseLabel(n, n.id, { showNs: showNs(), routeNs: routeNs() });
-                          const untraced = () => isDescribableNode(n) && !n.traced;
-                          return (
-                            <button
-                              type="button"
-                              class="tm-quiet-chip"
-                              classList={{ "tm-quiet-untraced": untraced() }}
-                              onClick={() => openFocus(n)}
-                            >
-                              {base()}
-                              <Show when={untraced()}> (not traced)</Show>
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </div>
-                </Show>
-              }
+              foot={quietEl(false)}
             />
           </Show>
         }
@@ -728,8 +729,6 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
             fromNode={tableSpec().nodeById.get(edge.from)}
             toNode={tableSpec().nodeById.get(edge.to)}
             window={windowVal()}
-            showNs={showNs()}
-            routeNs={routeNs()}
             onFocus={openFocus}
             onDescribe={openDescribe}
             onClose={() => {

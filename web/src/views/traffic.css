@@ -53,20 +53,45 @@
   color: var(--msg-warn);
 }
 
-/* Table cell accents */
+/* Table cell accents. An untraced workload has a dotted line under its name (see the legend). */
 .tm-untraced {
-  color: var(--completed);
-  opacity: 0.85;
+  text-decoration: underline dotted color-mix(in srgb, var(--dim) 80%, transparent);
+  text-underline-offset: 3px;
 }
 
-.tm-cell-warn {
-  color: var(--pending);
-  font-weight: 600;
+/* The cursor row and a failing row set their own colour. */
+.tr:not(.sel, .st-err, .st-warn) .tm-ns,
+.tm-quiet-chip .tm-ns,
+.tr:not(.sel, .st-err, .st-warn) .tm-faint {
+  color: var(--dim);
 }
 
+.tm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2.5ch;
+  color: var(--dim);
+  font-size: 0.92em;
+}
+
+.tm-legend .tm-disclaimer {
+  font-size: 1em;
+}
+
+.tm-cell-warn,
 .tm-cell-err {
-  color: var(--error);
   font-weight: 700;
+}
+
+/* On the cursor row the bar itself is red or amber: the text keeps the row's colour. */
+.tr:not(.sel) .tm-cell-warn,
+.tm-stat-v.tm-cell-warn {
+  color: var(--pending);
+}
+
+.tr:not(.sel) .tm-cell-err,
+.tm-stat-v.tm-cell-err {
+  color: var(--error);
 }
 
 /* Empty state card */
@@ -310,7 +335,17 @@
 .tm-quiet-head {
   color: var(--dim);
   font-size: 0.9em;
-  margin-bottom: 4px;
+  cursor: pointer;
+  width: fit-content;
+}
+
+.tm-quiet-head:hover,
+.tm-quiet-head:focus-visible {
+  color: var(--title);
+}
+
+.tm-quiet-list {
+  margin-top: 4px;
 }
 
 .tm-quiet-list {
@@ -342,108 +377,196 @@
   border-style: dashed;
 }
 
-/* Edge detail modal */
+/* Edge detail: both ends, the figures, the trend. Nothing here may be wider than the dialog. */
+.dialog-confirm.tm-dlg {
+  width: min(680px, 100%);
+}
+
 .tm-detail {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-width: min(520px, 86vw);
-  max-width: 100%;
+  gap: 12px;
+  min-width: 0;
 }
 
-.tm-detail-route {
-  display: flex;
-  flex-wrap: wrap;
+.tm-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
+  gap: 1.5ch;
+}
+
+.tm-end {
+  align-self: stretch;
+  min-width: 0;
+  padding: 8px 1.2ch;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+  background: var(--input-bg);
+}
+
+.tm-end-name {
   color: var(--text);
   font-weight: 600;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-.tm-detail-dir {
+.tm-end-sub {
+  color: var(--dim);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.tm-end-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tm-mid {
+  text-align: center;
+  color: var(--dim);
+  font-size: 0.88em;
+}
+
+.tm-mid-arrow {
+  display: block;
   color: var(--title);
+  font-size: 1.6em;
+  line-height: 1;
 }
 
 .tm-detail-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
-  gap: 6px;
-}
-
-.tm-stat {
-  border: 1px solid var(--sep);
-  border-radius: 4px;
-  padding: 5px 8px;
-  background: var(--input-bg);
+  grid-template-columns: repeat(auto-fit, minmax(11ch, 1fr));
+  gap: 0 2ch;
+  padding: 0 1.2ch;
 }
 
 .tm-stat-k {
   display: block;
   color: var(--dim);
-  font-size: 0.85em;
+  font-size: 0.88em;
 }
 
 .tm-stat-v {
   display: block;
   color: var(--text);
+  font-size: 1.25em;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.tm-stat-v.tm-cell-warn {
-  color: var(--pending);
-}
-
-.tm-stat-v.tm-cell-err {
-  color: var(--error);
-}
-
-.tm-spark-box {
+.tm-chart {
+  position: relative;
+  padding: 8px 1.2ch 6px;
   border: 1px solid var(--sep);
   border-radius: 4px;
-  padding: 8px;
   background: var(--input-bg);
 }
 
-.tm-spark-head {
+.tm-chart-head,
+.tm-chart-foot {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2ch;
   color: var(--dim);
-  font-size: 0.85em;
-  margin-bottom: 4px;
+  font-size: 0.88em;
 }
 
-.tm-spark-svg {
+.tm-key-fail {
+  color: var(--error);
+}
+
+/* The height is kept while the series loads, so the dialog does not jump. */
+.tm-chart-plot {
+  height: 130px;
+  margin: 6px 0 4px;
+  outline: none;
+  cursor: crosshair;
+}
+
+.tm-chart-plot:focus-visible {
+  outline: 1px dotted var(--focus);
+}
+
+.tm-chart-plot svg {
   display: block;
   width: 100%;
-  height: 76px;
+  height: 100%;
 }
 
-.tm-spark-axis {
+.tm-chart-plot path,
+.tm-chart-plot line {
+  vector-effect: non-scaling-stroke;
+}
+
+.tm-chart-grid {
   stroke: var(--sep);
-  stroke-width: 1;
+  stroke-dasharray: 2 3;
 }
 
-.tm-spark-line {
+.tm-chart-area {
+  fill: color-mix(in srgb, var(--std) 14%, transparent);
+}
+
+.tm-chart-line {
   fill: none;
   stroke: var(--std);
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
 
-.tm-spark-fail {
+.tm-chart-fail {
   fill: none;
   stroke: var(--error);
-  stroke-width: 1.4;
-  stroke-dasharray: 3 2;
+  stroke-width: 1.5;
+  stroke-linecap: round;
 }
 
-.tm-detail-acts {
+.tm-chart-cross {
+  stroke: var(--text);
+  stroke-width: 1;
+}
+
+.tm-chart-dot {
+  stroke: var(--text);
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
+.tm-tip {
+  z-index: 3;
+  pointer-events: none;
+  position: absolute;
+  top: 34px;
+  padding: 3px 1ch;
+  border: 1px solid var(--border-focus);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.tm-tip div {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 2ch;
+}
+
+.tm-tip-k {
+  color: var(--dim);
+}
+
+.tm-detail-end {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2ch;
+  color: var(--dim);
+  font-size: 0.92em;
 }
 
 @media (max-width: 640px) {
@@ -451,9 +574,15 @@
     flex-direction: column;
     align-items: flex-start;
   }
-  .tm-detail {
-    min-width: 0;
-    width: 100%;
+  .tm-route {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tm-mid-arrow {
+    transform: rotate(90deg);
+  }
+  .tm-detail-stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 2ch;
   }
   .tm-graph-stage {
     min-height: 200px;

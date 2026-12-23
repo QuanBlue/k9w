@@ -235,7 +235,7 @@ Available per cluster when enabled in **Admin > Clusters > Edit > General > Traf
 | `v` | Switch between table and left-to-right graph (table only above 150 nodes or 400 edges) |
 | `t` | Cycle time window (`15m`, `1h`, `24h`, `7d`) |
 | `e` | Toggle failing edges only |
-| `Enter` | Table: open edge detail (`p50`, `p95`, 60-point sparkline). Graph: focus on the selected object |
+| `Enter` | Table: open the detail (`p50`, `p95`, and a trend: point at it, or `←` `→` on it, for the time and values). Graph: focus on the selected object |
 | `f` | Focus on the selected row's Kubernetes object |
 | `h` | Focus mode: toggle 1 hop / 2 hops |
 | `d` | Describe the Kubernetes object (not offered for `Other namespaces`, `External`, `Untraced caller`, or `Unresolved service`) |
@@ -244,7 +244,23 @@ Available per cluster when enabled in **Admin > Clusters > Edit > General > Traf
 | `r` | Read again |
 | `Esc` | Close edge detail, clear filter, or go back |
 
-In the graph view, `j`/`k`/arrow keys move between nodes, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Workloads with no edge in the window are listed under the graph. Untraced targets are dimmed and marked `not traced`; undirected links show `<->` in the table and have no arrow head in the graph. Absent figures are `-`, never `0`. When deleting or scaling a Service, Deployment, StatefulSet or DaemonSet to `0`, k9w shows callers seen in the last 24 h without blocking the dialog. No arrow means not seen, not unused.
+In the graph view, `j`/`k`/arrow keys move between nodes, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Workloads with no edge in the window are listed under the graph. The table opens with failing calls first, then calls by rate, then network links by bytes. Untraced workloads have a dotted line under their name (`not traced` in the graph); undirected links show `<->` in the table and have no arrow head in the graph. Absent figures are `-`, never `0`. When deleting or scaling a Service, Deployment, StatefulSet or DaemonSet to `0`, k9w shows callers seen in the last 24 h without blocking the dialog. No arrow means not seen, not unused.
+
+### Alerts view (`:alerts`)
+
+The alerts of the cluster, from k9w's own rules and from Prometheus or vmalert, limited to the namespaces you may read. Absent in dev mode.
+
+| Key | Action |
+|---|---|
+| `Enter` `d` | Details: labels, annotations, receivers, what silences or inhibits the alert |
+| `s` | Silence the alert: a new silence with its labels |
+| `a` | Ask the assistant about it |
+| `o` | Describe the object of the alert |
+| `m` | Alerts, or alert groups |
+| `v` | Filter by severity (cycles) |
+| `t` | Filter by state: active, silenced, inhibited (cycles) |
+| `/` | Filter rows |
+| `r` | Read again |
 
 ### Namespace shortcuts
 
@@ -495,6 +511,8 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:overview` `:ov` `:home` | The [cluster overview](#cluster-overview-overview), the page k9w opens on |
 | `:pulses [namespace\|all]` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
 | `:bm` `:bookmarks` | The [bookmarks](#bookmarks-bm) of this browser |
+| `:alerts` `:alert` | The [alerts](#alerts-view-alerts) of this cluster |
+| `:term` `:terms` `:terminals` | The [terminal tabs](#terminal-tabs) |
 | `:help` `:h` `:?` | Help overlay |
 | `:guide` `:manual` `:tutorial` `:docs` | User guide (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |

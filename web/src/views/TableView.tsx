@@ -194,6 +194,7 @@ export function TableFrame(props: {
    *  below the rows, so they never move. */
   foot?: JSX.Element;
   cellClass?: (col: string, text: string, key: string) => string | undefined;
+  cellView?: (col: string, key: string) => JSX.Element | undefined;
   rowState?: (key: string) => RowState | undefined;
   /** Buttons on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
@@ -327,6 +328,7 @@ export function TableFrame(props: {
           id={GRID_ID}
           label={props.label}
           cellClass={props.cellClass}
+          cellView={props.cellView}
           rowState={props.rowState}
           rowActions={props.rowActions}
           markable={props.markable}

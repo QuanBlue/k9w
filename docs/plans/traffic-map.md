@@ -300,6 +300,7 @@ must be measured on staging: no reliable figure was found. It gives no errors or
 default; sample calls `report -> api`, `web -> api -> cache`):
 
 - Every sample call appeared, with the right workload names and direction, with `CAP_BPF` and `CAP_NET_RAW` only.
+  Correction, 2026-12-23: that kernel was 6.18 (WSL). Kernel 6.8 refuses the program without `CAP_PERFMON`, so the chart grants it.
 - About 5 s of CPU in 2 h 46 min and 71 MB resident, 43 series. The traffic was very light, so this says nothing about a busy node.
 - **Double count:** the same bytes appear once for the Service and once for the workload. The adapter drops the
   rows where either owner type is `Service`.

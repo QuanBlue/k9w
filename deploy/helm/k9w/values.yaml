@@ -200,7 +200,7 @@ trafficMap:
   enabled: false           # true enables the traffic map on every cluster (locks the switch in the console)
   source: auto             # auto | otel | obi; auto uses OTel first and lets OBI fill gaps (non-auto locks source in the console)
   # Installs OpenTelemetry eBPF Instrumentation in this cluster only: a DaemonSet on the host
-  # network with CAP_BPF and CAP_NET_RAW, not privileged. Prometheus must scrape its pods.
+  # network with CAP_BPF, CAP_NET_RAW and CAP_PERFMON, not privileged. Prometheus must scrape its pods.
   obi:
     enabled: false
     image:

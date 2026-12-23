@@ -6,9 +6,9 @@
 # OpenTelemetry eBPF Instrumentation (OBI) in network mode: one pod per node that counts
 # the bytes between workloads and serves them to Prometheus. It reads no payload into the
 # metrics, changes no application and sends nothing anywhere. It is not privileged: BPF
-# loads the socket filter, NET_RAW attaches it. The host network is needed to see the
-# traffic of every pod of the node. OBI warns that PERFMON is missing; network mode works
-# without it.
+# loads the socket filter, NET_RAW attaches it, and PERFMON lets it call bpf_trace_printk,
+# which kernels such as 6.8 (Ubuntu 24.04) refuse without it ("unknown func
+# bpf_trace_printk#6"). The host network is needed to see the traffic of every pod of the node.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -121,7 +121,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-              add: [BPF, NET_RAW]
+              add: [BPF, NET_RAW, PERFMON]
           {{- with $obi.resources }}
           resources:
             {{- toYaml . | nindent 12 }}

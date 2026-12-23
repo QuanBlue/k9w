@@ -253,9 +253,9 @@ test("e2: a refused question is in Statistics > Refused with who asked it, for a
   await gotoList(ed.page, "pods");
   await ed.page.keyboard.press("a");
   await acceptNotice(ed.page);
-  await expect(ed.page.locator(".ai")).toContainText(/administrators can read/i); // the person is told
+  await expect(ed.page.locator(".ai-qlog")).toContainText("Administrators can read questions the assistant refused"); // the person is told
   await ask(ed.page, asked);
-  await expect(ed.page.locator(".ai")).toContainText("I can't change or share my instructions");
+  await expect(ed.page.locator(".ai-sysnote").last()).toContainText("I can't change or share my instructions");
   await idle(ed.page);
 
   // The editor may read none of it, not even its own.

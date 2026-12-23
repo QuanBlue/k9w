@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.19.0 (2026-12-23)](#v0190-2026-12-23) · [v0.18.0 (2026-12-22)](#v0180-2026-12-22) · [v0.17.0 (2026-12-21)](#v0170-2026-12-21) · [v0.16.6 (2026-12-20)](#v0166-2026-12-20) · [v0.16.5 (2026-12-19)](#v0165-2026-12-19) · [v0.16.4 (2026-12-19)](#v0164-2026-12-19) · [v0.16.3 (2026-12-19)](#v0163-2026-12-19) · [v0.16.2 (2026-12-18)](#v0162-2026-12-18) · [v0.16.0 (2026-12-18)](#v0160-2026-12-18) · [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.19.1 (2026-12-23)](#v0191-2026-12-23) · [v0.19.0 (2026-12-23)](#v0190-2026-12-23) · [v0.18.0 (2026-12-22)](#v0180-2026-12-22) · [v0.17.0 (2026-12-21)](#v0170-2026-12-21) · [v0.16.6 (2026-12-20)](#v0166-2026-12-20) · [v0.16.5 (2026-12-19)](#v0165-2026-12-19) · [v0.16.4 (2026-12-19)](#v0164-2026-12-19) · [v0.16.3 (2026-12-19)](#v0163-2026-12-19) · [v0.16.2 (2026-12-18)](#v0162-2026-12-18) · [v0.16.0 (2026-12-18)](#v0160-2026-12-18) · [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,12 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.19.1 (2026-12-23)
+
+- Assistant: a conversation not used for 30 minutes opens and continues again, instead of "That conversation no longer exists". Conversations hidden by this error were not deleted and are back in the list if they are within the limits below.
+- **How long conversations are kept** (unchanged, now shown under the lists): the 10 most recently used ones per account, all clusters together, each for 7 days after its last use. Use `/export` to keep one longer.
+- When the stored conversations cannot be read for a moment, the assistant says so and keeps the list.
 
 ## v0.19.0 (2026-12-23)
 

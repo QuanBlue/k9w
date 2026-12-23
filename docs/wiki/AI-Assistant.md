@@ -128,7 +128,7 @@ When per-cluster chat alerts are configured in Admin > Clusters (`n`) or Helm, t
 | <kbd>Ctrl-l</kbd> | New conversation |
 | `/help`, `/history`, `/compact`, `/ns`, `/export` | Slash commands |
 
-Conversations are stored encrypted: only their owner reads them, 10 per user, deleted after 7 days without use or on sign out everywhere (dev mode keeps them in memory).
+Conversations are stored encrypted: only their owner reads them. k9w keeps the 10 most recently used ones per account (all clusters together), each for 7 days after its last use; `/export` saves one as a file. Sign out everywhere deletes them (dev mode keeps them in memory).
 
 In **Profile > AI** (`:profile ai`), you can choose your default model (`k9w.ai.model`), your **Answer language** (`k9w.ai.language` — **Same as the question** (the default), **English**, **Vietnamese** or about 90 other common languages, filtered by typing. Kubernetes terms, object names, commands and code stay in English. The web assistant uses your preference, and chat apps use it when the asker has a paired account), manage personal API keys (`:aikeys`, shown only when at least one provider enables `allowUserKeys`), and delete all saved conversations.
 

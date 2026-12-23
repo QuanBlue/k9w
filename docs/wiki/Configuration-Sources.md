@@ -157,6 +157,18 @@ See [Alertmanager](Alertmanager).
 
 ---
 
+## Traffic map
+
+| Setting | Where it lives |
+|---|---|
+| `trafficMap.enabled`, `trafficMap.source` | Helm sets the default; a super-admin changes it per cluster in **Admin > Clusters > Edit > General** (kept in `k9w-clusters`). `enabled: true` or a source other than `auto` in Helm locks that field |
+| `trafficMap.obi.*` | Helm only |
+| Layout and hidden namespaces of the graph | The browser |
+
+See [Traffic Map](Traffic-Map).
+
+---
+
 ## Statistics
 
 | Setting | Helm value | Console place | Category (A–E) | On helm upgrade | Notes |

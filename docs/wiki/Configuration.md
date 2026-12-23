@@ -2,7 +2,7 @@
 
 > The chart values, flags and environment variables that people change most.
 
-**On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Debug containers (debug)](#debug-containers-debug) · [Terminal limits](#terminal-limits) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Right-sizing (rightsizing)](#right-sizing-rightsizing) · [Object change history (history)](#object-change-history-history) · [Chat alerts (alerts)](#chat-alerts-alerts) · [NetworkPolicy](#networkpolicy) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
+**On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Debug containers (debug)](#debug-containers-debug) · [Terminal limits](#terminal-limits) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Right-sizing (rightsizing)](#right-sizing-rightsizing) · [Traffic map (trafficMap)](#traffic-map-trafficmap) · [Object change history (history)](#object-change-history-history) · [Chat alerts (alerts)](#chat-alerts-alerts) · [NetworkPolicy](#networkpolicy) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
 
 This page lists the settings people change most. The full lists are the [chart README](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/README.md), [values.yaml](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/values.yaml), the [values table](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values) and `k9w serve -h`. To see which settings live in Helm versus the Admin Console, which ones lock or override each other, and what `helm upgrade` changes, see [Where each setting lives](Configuration-Sources).
 
@@ -121,6 +121,16 @@ Off by default. A super-admin can switch right-sizing on or off per cluster at r
 | `rightsizing.retentionDays` | `30` | `--rightsizing-retention-days` | Days of metrics-server samples kept in `k9w-rightsizing` (`1` to `30`) |
 
 Configure a per-cluster Prometheus or VictoriaMetrics source declaratively in Helm (`metrics.clusters`, rendered to ConfigMap/Secret and loaded with `--metrics-config` / `K9W_METRICS_CONFIG`, with tokens/passwords in `auth.secret`, `metrics.secrets`, `metrics.existingSecrets` or `auth.existingSecret`) or live in Admin > Clusters (`p`); if `networkPolicy.enabled` is true, allow egress with `networkPolicy.metrics`. Legacy `ai.metrics.prometheus` and `networkPolicy.prometheus` remain supported for the primary cluster with deprecation notices until migrated.
+
+## Traffic map (`trafficMap`)
+
+Off by default; a super-admin can also switch it per cluster in **Admin > Clusters > Edit > General**. It needs a metrics source. Full guide: [Traffic Map](Traffic-Map).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `trafficMap.enabled` | `false` | Turns the map on for every cluster (`--traffic-map`, `K9W_TRAFFIC_MAP`); `true` locks the switch in the console |
+| `trafficMap.source` | `auto` | `auto`, `otel` or `obi` (`--traffic-map-source`, `K9W_TRAFFIC_MAP_SOURCE`) |
+| `trafficMap.obi.enabled` | `false` | Installs OBI (eBPF), one pod per node; read the [security notes](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#traffic-map) first |
 
 ## Object change history (`history`)
 

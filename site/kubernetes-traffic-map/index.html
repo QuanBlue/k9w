@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubernetes Traffic Map: Service Dependency Graph | k9w</title>
+<meta name="description" content="See which Kubernetes workloads call which, with request rates, failures and latency, from OpenTelemetry or eBPF metrics you already have in Prometheus.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/kubernetes-traffic-map/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Kubernetes Traffic Map: Service Dependency Graph | k9w">
+<meta property="og:description" content="Which workloads call which, with requests per second, failures and latency, as a table or a graph per namespace. k9w reads metrics your Prometheus or VictoriaMetrics already holds and captures no traffic itself.">
+<meta property="og:url" content="https://k9w.dev/kubernetes-traffic-map/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w Kubernetes web UI">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kubernetes Traffic Map: Service Dependency Graph | k9w">
+<meta name="twitter:description" content="Which workloads call which, with requests per second, failures and latency, as a table or a graph per namespace. k9w reads metrics your Prometheus or VictoriaMetrics already holds and captures no traffic itself.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w Kubernetes web UI">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Features",
+      "item": "https://k9w.dev/#features"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Traffic map",
+      "item": "https://k9w.dev/kubernetes-traffic-map/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/kubernetes-traffic-map/",
+  "description": "Self-hosted Kubernetes web UI with a traffic map: which workloads call which, with rates, failures and latency, read from OpenTelemetry Collector service graph or OBI metrics in Prometheus or VictoriaMetrics.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.19.1",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "featureList": [
+    "Service dependency graph with one panel per namespace, or a table",
+    "Requests per second, failure share and latency per arrow, with a trend",
+    "Callers and callees of one workload, one or two hops away",
+    "Reads OpenTelemetry Collector service graph and OBI eBPF flow metrics; captures nothing itself",
+    "Per-user filter: people see only the namespaces they can list",
+    "Callers of the last 24 hours in the Delete and Scale to 0 dialogs"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does k9w capture network traffic?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. k9w only reads metrics that your Prometheus or VictoriaMetrics already holds. They come from the service graph of an OpenTelemetry Collector, from OBI (OpenTelemetry eBPF Instrumentation), or from both. The Helm chart can install OBI for you; that is off by default."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need a service mesh or tracing?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No service mesh is needed. With tracing you get requests per second, failures and latency. Without tracing, OBI shows which workloads exchange data and how many bytes per second, but no request counts, errors or latency."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does no arrow mean that a service is unused?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. It means that no call was seen in the chosen window. A caller without traces or OBI, or one whose spans were sampled away, does not appear. Check a longer window (up to 7 days) before you delete anything."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Who can see the traffic map?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Everyone who may use the cluster, once a super-admin turned the map on for it. Each person sees only the namespaces they can list; other callers and targets appear as Other namespaces, without a name or a count."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#features" class="nav-dd-link active">Features</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-features-menu" aria-label="Features menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-features-menu">
+          <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+          <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+          <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+          <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+          <a href="../helm-releases-web-ui/">Helm releases</a>
+          <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+          <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+          <a href="../kubernetes-web-ui-themes/">45 themes</a>
+          <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+          <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+          <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+          <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+          <a href="../kubectl-debug-in-browser/">Debug containers</a>
+          <a href="../kubernetes-multi-terminal/">Multi-terminal</a>
+          <a href="../prometheus-alertmanager-web-ui/">Alertmanager</a>
+          <a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a>
+        </div>
+      </div>
+      <a href="../#security">Security</a>
+      <div class="nav-dd" data-nav-dd>
+        <a href="../#compare" class="nav-dd-link">Compare</a>
+        <button type="button" class="nav-dd-btn" aria-expanded="false" aria-controls="nav-compare-menu" aria-label="Compare menu"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-dd-menu" id="nav-compare-menu">
+          <a href="../k9s-in-browser/">k9w vs k9s</a>
+          <a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a>
+          <a href="../lens-alternative/">vs Lens &amp; OpenLens</a>
+          <a href="../headlamp-alternative/">vs Headlamp</a>
+        </div>
+      </div>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+    <div class="nav-mob" data-nav-mob>
+      <button type="button" class="nav-mob-btn" aria-expanded="false" aria-controls="nav-mobile-menu" aria-label="Open menu">
+        <svg class="nav-mob-ico nav-mob-ico-open" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><svg class="nav-mob-ico nav-mob-ico-close" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <details class="nav-mob-fallback">
+        <summary class="nav-mob-toggle" aria-label="Menu">
+          <svg class="nav-mob-ico nav-mob-ico-open" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5h13M2.5 9h13M2.5 13h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><svg class="nav-mob-ico nav-mob-ico-close" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </summary>
+        <nav class="nav-mob-panel" id="nav-mobile-menu" aria-label="Mobile">
+          <a href="../#tour">Tour</a>
+          <details class="nav-mob-group">
+            <summary class="nav-mob-group-btn active">Features<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <div class="nav-mob-sub">
+              <a class="nav-mob-all" href="../#features">All features</a>
+              <div class="nav-mob-features" id="nav-mobile-features">
+              <a href="../kubernetes-live-resource-usage/">Live usage columns</a>
+              <a href="../kubernetes-command-bar-aliases/">Aliases and completion</a>
+              <a href="../kubernetes-drill-down-navigation/">Drill down and back</a>
+              <a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a>
+              <a href="../helm-releases-web-ui/">Helm releases</a>
+              <a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a>
+              <a href="../kubernetes-ai-assistant/">Ask what is wrong</a>
+              <a href="../kubernetes-web-ui-themes/">45 themes</a>
+              <a href="../kubernetes-deep-links-urls/">URLs for everything</a>
+              <a href="../kubernetes-xray-dependency-tree/">XRay</a>
+              <a href="../kubernetes-bulk-actions/">Bulk actions</a>
+              <a href="../kubernetes-regex-filter/">Regular expression filter</a>
+              <a href="../kubectl-debug-in-browser/">Debug containers</a>
+              <a href="../kubernetes-multi-terminal/">Multi-terminal</a>
+              <a href="../prometheus-alertmanager-web-ui/">Alertmanager</a>
+              <a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a>
+              </div>
+            </div>
+          </details>
+          <a href="../#security">Security</a>
+          <a href="../#compare">Compare</a>
+          <a href="../#install">Install</a>
+          <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+          <div class="nav-mob-foot">
+            <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+            <a class="btn solid sm" href="../#install">Get k9w</a>
+          </div>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li class="crumb-dd"><a href="../#features">Features</a>
+          <ul class="crumb-menu" aria-label="All features">
+            <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+            <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+            <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+            <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+            <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+            <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+            <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+            <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+            <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+            <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+            <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+            <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+            <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+            <li><a href="../kubernetes-multi-terminal/">Multi-terminal</a></li>
+            <li><a href="../prometheus-alertmanager-web-ui/">Alertmanager</a></li>
+            <li><a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a></li>
+          </ul>
+        </li>
+        <li aria-current="page">Traffic map</li>
+      </ol>
+    </nav>
+    <h1>Traffic map: which workloads call which</h1>
+    <p class="lede">Type <code>:traffic</code> and see the calls between your workloads as a table or a graph, with requests per second, failures and latency. k9w builds it from metrics your Prometheus or VictoriaMetrics already holds, and shows each person only the namespaces they can list.</p>
+    <div class="cta">
+      <a class="btn solid" href="#setup">Turn it on</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w/wiki/Traffic-Map"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>Read wiki guide</a>
+    </div>
+  </div>
+</section>
+
+<div class="wrap feature-shell line">
+  <aside class="feature-aside" aria-label="Feature guides">
+    <nav class="feature-menu" aria-label="All features">
+      <p class="feature-menu-title">Features</p>
+      <ul>
+        <li><a href="../kubernetes-live-resource-usage/">Live usage columns</a></li>
+        <li><a href="../kubernetes-command-bar-aliases/">Aliases and completion</a></li>
+        <li><a href="../kubernetes-drill-down-navigation/">Drill down and back</a></li>
+        <li><a href="../kubernetes-yaml-server-side-apply/">Server-side apply</a></li>
+        <li><a href="../helm-releases-web-ui/">Helm releases</a></li>
+        <li><a href="../kubernetes-multi-cluster-web-ui/">Several clusters</a></li>
+        <li><a href="../kubernetes-ai-assistant/">Ask what is wrong</a></li>
+        <li><a href="../kubernetes-web-ui-themes/">45 themes</a></li>
+        <li><a href="../kubernetes-deep-links-urls/">URLs for everything</a></li>
+        <li><a href="../kubernetes-xray-dependency-tree/">XRay</a></li>
+        <li><a href="../kubernetes-bulk-actions/">Bulk actions</a></li>
+        <li><a href="../kubernetes-regex-filter/">Regular expression filter</a></li>
+        <li><a href="../kubectl-debug-in-browser/">Debug containers</a></li>
+        <li><a href="../kubernetes-multi-terminal/">Multi-terminal</a></li>
+        <li><a href="../prometheus-alertmanager-web-ui/">Alertmanager</a></li>
+        <li><a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <div class="feature-main">
+    <nav class="pager pager-top" aria-label="Feature pagination (top)">
+      <a class="pager-btn pager-prev" href="../prometheus-alertmanager-web-ui/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Alertmanager</span></span>
+      </a>
+      <span></span>
+    </nav>
+
+<section class="block">
+  <div class="head2">
+    <h2>A graph you can read, one panel per namespace</h2>
+      <p>Callers are on the left, callees on the right. Drag panels and cards, hide the namespaces you do not need, and k9w remembers the layout in your browser. A failing callee is marked, and pointing at a card lights up its arrows.</p>
+    </div>
+    <figure class="shot"><img src="../img/traffic-map.webp" width="1920" height="1140" alt="k9w traffic map with sample data: workloads of the edge, shop, billing and media namespaces as cards in panels, with arrows showing requests per second and failures"></figure>
+    <div class="points">
+      <article><h3>Table or graph</h3><p>The table lists failing calls first, then the busiest. <kbd>v</kbd> switches to the graph, <kbd>e</kbd> keeps only what fails, <kbd>t</kbd> goes from 15 minutes to 7 days.</p></article>
+      <article><h3>Details beside the map</h3><p>Click a card for its failed calls, callers and callees, with links to its pods and logs. Click an arrow for p50, p95 and a trend.</p></article>
+      <article><h3>Around one workload</h3><p><kbd>Shift-v</kbd> on a Service, Deployment, StatefulSet or DaemonSet opens the map around it, one or two hops wide.</p></article>
+    </div>
+</section>
+
+<section class="block line">
+  <div class="head2">
+    <h2>Find what fails, and who depends on it</h2>
+      <p>The details of a workload open on the right, next to the graph. When the <a href="../kubernetes-ai-assistant/">AI assistant</a> is on, ready-made questions carry the figures of the panel into it; nothing is sent until you press <kbd>Enter</kbd>.</p>
+    </div>
+    <figure class="shot"><img src="../img/traffic-details.webp" width="1920" height="1140" loading="lazy" alt="k9w traffic map with the details of the payments deployment open: share of failed calls, its callers and what it calls (sample data)"></figure>
+    <p class="note">With the map on, the Delete and Scale to 0 dialogs also list the workloads that called the target in the last 24 hours.</p>
+</section>
+
+<section class="block line" id="setup">
+  <div class="head2">
+    <h2>Turn it on with the metrics you have</h2>
+      <p>The map is off by default. Connect a metrics source for the cluster, then a super-admin switches it on in <strong>Admin &gt; Clusters &gt; Edit &gt; General &gt; Traffic map</strong>, or for every cluster with Helm.</p>
+    </div>
+    <div class="two-col">
+      <div class="panel-box accent">
+        <h3>OpenTelemetry Collector</h3>
+        <ul>
+          <li>For applications that already send traces.</li>
+          <li>Shows requests per second, failures and latency.</li>
+          <li>Needs the <code>service_graph</code> connector in a small extra Collector. Your existing trace pipeline stays as it is.</li>
+        </ul>
+      </div>
+      <div class="panel-box">
+        <h3>OBI (eBPF)</h3>
+        <ul>
+          <li>For applications without tracing; no restart and no code change.</li>
+          <li>Shows bytes per second between workloads, without request counts, errors or latency.</li>
+          <li>One pod per node, which the chart can install. Read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md#traffic-map">security notes</a> first.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="code">
+<pre><code><span class="c"># The map on every cluster of this k9w</span>
+helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w -n k9w --reuse-values \
+  --set trafficMap.enabled=true
+
+<span class="c"># Optional: also install OBI in the cluster k9w runs in</span>
+  --set trafficMap.obi.enabled=true</code></pre>
+    </div>
+    <p class="note">With both sources, OpenTelemetry figures win and OBI only adds the missing arrows. Collector configuration: <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#traffic-map">deploy reference</a>. Design: <a href="https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0030-traffic-map.md">ADR 0030</a>.</p>
+</section>
+
+<section class="block line">
+  <div class="wrap narrow" style="width:100%">
+    <h2 class="center">Frequently asked questions about the traffic map</h2>
+    <details><summary>Does k9w capture network traffic?</summary><p>No. k9w only reads metrics that your Prometheus or VictoriaMetrics already holds. They come from the service graph of an OpenTelemetry Collector, from OBI (OpenTelemetry eBPF Instrumentation), or from both. The Helm chart can install OBI for you; that is off by default.</p></details>
+    <details><summary>Do I need a service mesh or tracing?</summary><p>No service mesh is needed. With tracing you get requests per second, failures and latency. Without tracing, OBI shows which workloads exchange data and how many bytes per second, but no request counts, errors or latency.</p></details>
+    <details><summary>Does no arrow mean that a service is unused?</summary><p>No. It means that no call was seen in the chosen window. A caller without traces or OBI, or one whose spans were sampled away, does not appear. Check a longer window (up to 7 days) before you delete anything.</p></details>
+    <details><summary>Who can see the traffic map?</summary><p>Everyone who may use the cluster, once a super-admin turned the map on for it. Each person sees only the namespaces they can list; other callers and targets appear as Other namespaces, without a name or a count.</p></details>
+  </div>
+</section>
+
+    <nav class="pager pager-bottom line" aria-label="Feature pagination (bottom)">
+      <a class="pager-btn pager-prev" href="../prometheus-alertmanager-web-ui/">
+        <span class="pager-lbl">Previous feature</span>
+        <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Alertmanager</span></span>
+      </a>
+      <span></span>
+    </nav>
+  </div>
+</div>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>Compare k9w with other Kubernetes UIs</h2>
+    <div class="compare-links">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h3>Product</h3><a href="../#tour">Tour</a><a href="../#features">All features</a><a href="../kubectl-debug-in-browser/">Debug containers</a><a href="../kubernetes-ai-assistant/">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h3>Compare</h3><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 > The keys and commands of k9w, in the k9s style. In the app, `?` shows the keys of the current view.
 
-**On this page:** [Move and navigate](#move-and-navigate) · [Resource lists](#resource-lists) · [Filters](#filters) · [Write actions](#write-actions) · [Right-sizing (:rightsizing, :rsz)](#right-sizing-rightsizing-rsz) · [Logs](#logs) · [Shell](#shell) · [Helm releases (:helm)](#helm-releases-helm) · [Admin console (:admin)](#admin-console-admin) · [Command bar](#command-bar) · [Differences from k9s](#differences-from-k9s)
+**On this page:** [Move and navigate](#move-and-navigate) · [Resource lists](#resource-lists) · [Filters](#filters) · [Write actions](#write-actions) · [Right-sizing (:rightsizing, :rsz)](#right-sizing-rightsizing-rsz) · [Logs](#logs) · [Shell](#shell) · [Helm releases (:helm)](#helm-releases-helm) · [Traffic map (:traffic, :tm)](#traffic-map-traffic-tm) · [Admin console (:admin)](#admin-console-admin) · [Command bar](#command-bar) · [Differences from k9s](#differences-from-k9s)
 
 k9w brings the keyboard-first k9s navigation model (`j`/`k`, `/`, `:`, `Enter`, `?`) to a Kubernetes web UI, covering resource lists, filters, logs, exec shells, Helm releases, right-sizing and the admin console. This page is a summary; the full reference is [docs/keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md). See [Features](Features) for an overview and [Comparison](Comparison) for how k9w compares with k9s and other Kubernetes UIs.
 
@@ -190,6 +190,23 @@ Upload and Download open below their toolbar buttons. Click back into the shell 
 
 See [Alertmanager](Alertmanager).
 
+## Traffic map (`:traffic`, `:tm`)
+
+| Key | Action |
+|---|---|
+| <kbd>Shift</kbd>+<kbd>v</kbd> | On a Service, Deployment, StatefulSet or DaemonSet in its list: the map around it |
+| <kbd>v</kbd> | Table or graph |
+| <kbd>t</kbd> | Time window: 15m, 1h, 24h, 7d |
+| <kbd>e</kbd> | Only failing calls, or all |
+| <kbd>Enter</kbd> | Details of the arrow or the card |
+| <kbd>f</kbd> / <kbd>h</kbd> | Map around the selected object / 1 or 2 hops |
+| <kbd>n</kbd> | Show or hide namespaces |
+| <kbd>b</kbd> | Graph by namespace or by role |
+| <kbd>i</kbd> / <kbd>c</kbd> | Save the graph as a PNG / copy it |
+| <kbd>u</kbd> | Put moved panels and cards back |
+
+See [Traffic Map](Traffic-Map).
+
 ## Admin console (`:admin`)
 
 | Key | Where | Action |
@@ -216,6 +233,7 @@ See [Alertmanager](Alertmanager).
 | `:rightsizing [ns\|all]` `:rsz` | Right-sizing and sizing report (when on) |
 | `:helm` `:xray <resource>` `:rbac` `:can-i` | Helm, XRay, RBAC rules, your rights |
 | `:alerts` | Alerts of the cluster (Alertmanager API v2) |
+| `:traffic`, `:tm` | Traffic map of all namespaces; `:traffic <namespace>` for one |
 | `:pf` `:bm` | Port forwards, bookmarks |
 | `:ai` `:aikeys` | Assistant, your API keys |
 | `:admin [section]` `:users` `:stats` `:audit` `:backup` | Admin console (e.g. `:admin alerts`, `:admin clusters`) |

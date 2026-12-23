@@ -4,7 +4,7 @@
 
 ## Overview & Status
 
-- **Current status:** Early development (v0.19.0). In-cluster installs are tested on kind behind Envoy Gateway; k9w has not yet had an independent security review or penetration test.
+- **Current status:** Early development (v0.19.1). In-cluster installs are tested on kind behind Envoy Gateway; k9w has not yet had an independent security review or penetration test.
 - **Footprint (v0.16.3):** 75.3 MB static Linux/amd64 binary with embedded UI, 26.4 MB compressed image layers on amd64 and 24.1 MB on arm64. Initial JavaScript is 146.9 KiB gzipped. Median idle RSS was 59.9 MiB in a synthetic KWOK benchmark. [Measurements and limits](https://github.com/QuanBlue/k9w/wiki/Performance).
 - **Storage:** No external database. In-cluster state (accounts, keys, assistant settings, remote clusters) is stored in Kubernetes Secrets; local mode uses files.
 
@@ -21,6 +21,7 @@
 - **Optional read-only AI assistant (`--feature-ai`):** Off by default. Uses a read-only cluster client (`GET` only, no shell) with the user's own permissions, and proposes fixes as YAML diffs that require explicit user confirmation (and step-up 2FA outside dev mode). Supports Anthropic, OpenAI, and OpenAI-compatible servers (e.g., Ollama, vLLM).
 - **Per-cluster chat alerts & ChatOps (`--alerts`, Admin > Clusters > Edit > Alerts):** Configure many Telegram and Mattermost-compatible channels per cluster (including several of the same type) with per-channel on/off, test, and remove; every alert fans out to every enabled channel without one failure blocking others, and Deliveries show each channel. Outbound-only connections also run the read-only AI assistant in groups/channels or TOTP-unlocked direct messages.
 - **Alertmanager-compatible alert hub (`alerts.receiver.enabled`, `:alerts`):** Receives Prometheus and vmalert alerts at `/alertmanager/<cluster>` with per-cluster ingest tokens (or pulls them from the metrics source), routes them with an Alertmanager route tree to k9w channels and webhooks, supports silences, inhibit rules and a 7 day history, and serves API v2 for amtool, Grafana and Karma. Uses the upstream Alertmanager packages; no gossip clustering.
+- **Traffic map (`:traffic`, `trafficMap.enabled`):** Off by default, per cluster. Table or graph of the calls between workloads with requests per second, failures, latency and bytes per second, one panel per namespace. k9w reads existing metrics and captures no traffic; everyone sees only the namespaces they can list.
 - **45 built-in themes & deep links:** Every cluster, namespace, resource, and view has a shareable URL.
 
 ## Security Model
@@ -46,6 +47,7 @@
 - [Debug containers](https://k9w.dev/kubectl-debug-in-browser/): `kubectl debug` in the browser (`Shift-d`) for ephemeral containers, copy pods, and admin-only node debugging.
 - [Multi-terminal](https://k9w.dev/kubernetes-multi-terminal/): Tabbed pod shells and debug sessions across clusters (`:term`), side-by-side split panes (`Alt-\`), and drag-and-drop file upload and download.
 - [Alertmanager](https://k9w.dev/prometheus-alertmanager-web-ui/): Prometheus and vmalert push or pull alerts into k9w, with an Alertmanager-compatible routing tree, silences, inhibit rules, history and API v2 for amtool, Grafana and Karma.
+- [Traffic map](https://k9w.dev/kubernetes-traffic-map/): Which workloads call which (`:traffic`), with request rates, failures and latency, from OpenTelemetry Collector service graph or OBI eBPF metrics in Prometheus or VictoriaMetrics.
 
 ## Comparisons & Positioning
 

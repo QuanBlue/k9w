@@ -30,6 +30,7 @@ CANONICAL_FEATURES: list[tuple[str, str]] = [
     ("kubectl-debug-in-browser", "Debug containers"),
     ("kubernetes-multi-terminal", "Multi-terminal"),
     ("prometheus-alertmanager-web-ui", "Alertmanager"),
+    ("kubernetes-traffic-map", "Traffic map"),
 ]
 
 

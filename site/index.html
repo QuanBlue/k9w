@@ -45,7 +45,7 @@
   "description": "Keyboard-first, self-hosted Kubernetes web UI inspired by k9s. Single static binary with cluster overview, live logs, YAML editing, Helm release management, multi-cluster RBAC impersonation, an optional read-only AI assistant, and Kubernetes alerts to Telegram and Mattermost-compatible chat channels.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "0.19.0",
+  "softwareVersion": "0.19.1",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -58,6 +58,7 @@
     "Multi-cluster management with per-cluster RBAC impersonation and mandatory 2FA",
     "Optional read-only Kubernetes AI assistant (Anthropic, OpenAI, Ollama, vLLM) with confirmed proposals",
     "Multi-terminal tabs across clusters, split panes and file transfers",
+    "Traffic map of the calls between workloads, from OpenTelemetry service graph or OBI eBPF metrics",
     "Many Telegram and Mattermost-compatible alert channels per cluster with outbound-only connections",
     "Alertmanager-compatible alert hub: Prometheus and vmalert alerts, routing, silences, inhibition and API v2",
     "Read-only Kubernetes AI assistant in Telegram groups, Mattermost channels, and TOTP-unlocked direct messages",
@@ -97,7 +98,7 @@
       "name": "Is it ready for production?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Not yet claimed. v0.19.0 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test."
+        "text": "Not yet claimed. v0.19.1 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test."
       }
     },
     {
@@ -227,6 +228,7 @@
           <a href="kubectl-debug-in-browser/">Debug containers</a>
           <a href="kubernetes-multi-terminal/">Multi-terminal</a>
           <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
+          <a href="kubernetes-traffic-map/">Traffic map</a>
         </div>
       </div>
       <a href="#ai">AI</a>
@@ -280,6 +282,7 @@
               <a href="kubectl-debug-in-browser/">Debug containers</a>
               <a href="kubernetes-multi-terminal/">Multi-terminal</a>
               <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
+              <a href="kubernetes-traffic-map/">Traffic map</a>
               </div>
             </div>
           </details>
@@ -440,6 +443,7 @@
       <article><img src="img/card-debug.webp" width="960" height="600" loading="lazy" alt="k9w kubectl debug dialog attaching an ephemeral busybox container to a distroless Kubernetes pod"><h3>Debug containers</h3><p><kbd>Shift-d</kbd> runs <code>kubectl debug</code> in the browser: ephemeral containers for distroless pods, copy pods, or admin-only node debug with allowlisted images.</p><a class="card-go" href="kubectl-debug-in-browser/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-terminals.webp" width="960" height="600" loading="lazy" alt="k9w multi-terminal view with Teleport-style tabs across prod and staging clusters and side-by-side split panes"><h3>Multi-terminal</h3><p><code>:term</code> keeps pod shells and debug sessions in tabs across clusters, splits two panes side by side, and uploads or downloads files in place.</p><a class="card-go" href="kubernetes-multi-terminal/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-alerts.webp" width="960" height="600" loading="lazy" alt="k9w alerts table listing active, inhibited and silenced alerts from Prometheus, vmalert and built-in checks"><h3>Alertmanager</h3><p>Prometheus and vmalert send alerts to k9w as to an Alertmanager. Routing, silences, inhibit rules and history cover them and the built-in checks; amtool, Grafana and Karma keep working.</p><a class="card-go" href="prometheus-alertmanager-web-ui/">How it works <span aria-hidden="true">→</span></a></article>
+      <article><img src="img/card-traffic.webp" width="960" height="600" loading="lazy" alt="k9w Kubernetes traffic map with workloads in namespace panels and arrows for the calls between them"><h3>Traffic map</h3><p><code>:traffic</code> shows which workloads call which, with rates, failures and latency, from OpenTelemetry or eBPF metrics your Prometheus already holds. Off by default.</p><a class="card-go" href="kubernetes-traffic-map/">How it works <span aria-hidden="true">→</span></a></article>
     </div>
   </div>
 </section>
@@ -671,7 +675,7 @@
         <span class="go">Read comparison →</span>
       </a>
     </div>
-    <p class="note">k9w (v0.19.0) is in early development and does not yet include OIDC or a plugin system. Read each comparison page for an honest look at when to pick the other tool.</p>
+    <p class="note">k9w (v0.19.1) is in early development and does not yet include OIDC or a plugin system. Read each comparison page for an honest look at when to pick the other tool.</p>
   </div>
 </section>
 
@@ -679,7 +683,7 @@
   <div class="wrap install" data-tabs>
     <div>
       <h2>Install it where it runs best</h2>
-      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.19.0).</p>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.19.1).</p>
       <div class="tabs stack" role="tablist" aria-label="Install method">
         <button role="tab" aria-selected="true" aria-controls="i-local">On your laptop</button>
         <button role="tab" aria-selected="false" aria-controls="i-helm">In your cluster with Helm</button>
@@ -740,7 +744,7 @@ kubectl -n k9w exec deploy/k9w -- \
     <h2 class="center">Frequently asked questions</h2>
     <details><summary>What is k9w?</summary><p>k9s for the web: a web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary.</p></details>
     <details><summary>Is it part of the k9s project?</summary><p>No. k9w is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s.</p></details>
-    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.19.0 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.19.1 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
     <details><summary>How are permissions handled?</summary><p>Each cluster's access table says who may use it, as which role and in which namespaces. k9w sends each request to the API server impersonating the logged-in user as <code>k9w:&lt;name&gt;</code> with the groups of that role, so Kubernetes RBAC enforces it, and k9w only restricts further, for example with protected namespaces. On an added cluster whose credential may not impersonate, k9w enforces the role itself.</p></details>
     <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files.</p></details>
     <details><summary>Can one instance manage several clusters?</summary><p>Yes. A super-admin adds remote clusters in the console, and users switch with <code>:ctx</code> among those they were given. Users are impersonated there, so that cluster's RBAC applies; with a credential that may not impersonate, the cluster runs with a shared identity and k9w enforces the roles.</p></details>
@@ -774,7 +778,7 @@ kubectl -n k9w exec deploy/k9w -- \
       <a class="brand" href="#top"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
       <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
     </div>
-    <div><h3>Product</h3><a href="#tour">Tour</a><a href="#features">All features</a><a href="kubernetes-live-resource-usage/">Live usage columns</a><a href="helm-releases-web-ui/">Helm releases</a><a href="kubernetes-multi-cluster-web-ui/">Multi-cluster RBAC</a><a href="kubernetes-xray-dependency-tree/">XRay tree</a><a href="kubectl-debug-in-browser/">Debug containers</a><a href="kubernetes-multi-terminal/">Multi-terminal</a><a href="prometheus-alertmanager-web-ui/">Alertmanager</a><a href="kubernetes-ai-assistant/">AI assistant</a><a href="#alerts">Chat alerts</a><a href="#admin">Admin console</a><a href="#security">Security</a><a href="#install">Install</a></div>
+    <div><h3>Product</h3><a href="#tour">Tour</a><a href="#features">All features</a><a href="kubernetes-live-resource-usage/">Live usage columns</a><a href="helm-releases-web-ui/">Helm releases</a><a href="kubernetes-multi-cluster-web-ui/">Multi-cluster RBAC</a><a href="kubernetes-xray-dependency-tree/">XRay tree</a><a href="kubernetes-traffic-map/">Traffic map</a><a href="kubectl-debug-in-browser/">Debug containers</a><a href="kubernetes-multi-terminal/">Multi-terminal</a><a href="prometheus-alertmanager-web-ui/">Alertmanager</a><a href="kubernetes-ai-assistant/">AI assistant</a><a href="#alerts">Chat alerts</a><a href="#admin">Admin console</a><a href="#security">Security</a><a href="#install">Install</a></div>
     <div><h3>Compare</h3><a href="k9s-in-browser/">k9s in browser</a><a href="kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="lens-alternative/">vs Lens &amp; OpenLens</a><a href="headlamp-alternative/">vs Headlamp</a></div>
     <div><h3>Docs</h3><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup">Chat alerts setup</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
     <div><h3>Project</h3><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>

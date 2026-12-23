@@ -2,12 +2,12 @@
 
 > Everything k9w does: a keyboard-first Kubernetes web UI to browse, operate and secure multiple clusters from a browser tab.
 
-**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Chat alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
+**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Traffic map](#traffic-map) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Chat alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 
 k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go backend and an embedded SolidJS frontend. It follows the k9s keyboard workflow while keeping every action clickable, runs read-only by default, and enforces per-cluster permissions through Kubernetes RBAC impersonation. See [Comparison](Comparison) for how k9w compares with k9s, Kubernetes Dashboard, Lens and Headlamp, [Installation](Installation) to deploy with Helm, and [Security](Security) for the threat model.
 
 > [!NOTE]
-> Writes, shell, debug containers, Secret reveal, port forwarding, right-sizing, chat alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
+> Writes, shell, debug containers, Secret reveal, port forwarding, right-sizing, chat alerts, Secret change history, the traffic map and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
 
 ## Feature map
 
@@ -16,6 +16,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 | [Browse](#browse) | Any resource with live updates, filters, XRay, change history, logs, YAML | [Keybindings](Keybindings) · [Filters](https://k9w.dev/kubernetes-regex-filter/) · [XRay](https://k9w.dev/kubernetes-xray-dependency-tree/) · [Deep links](https://k9w.dev/kubernetes-deep-links-urls/) |
 | [Operate](#operate) | Shell, debug containers (`Shift-d`), edit, scale, drain, port forwarding, Helm, restore (opt-in) | [Debug Containers](Debug-Containers) · [YAML &amp; apply](https://k9w.dev/kubernetes-yaml-server-side-apply/) · [Helm](https://k9w.dev/helm-releases-web-ui/) · [Bulk](https://k9w.dev/kubernetes-bulk-actions/) |
 | [Overview](#overview) | What needs attention, nodes, events, Pulses, diagnostic | [Keybindings](Keybindings) · [Live usage](https://k9w.dev/kubernetes-live-resource-usage/) |
+| [Traffic map](#traffic-map) | Which workloads call which, with rates, failures and latency (opt-in) | [Traffic Map](Traffic-Map) · [Traffic map guide](https://k9w.dev/kubernetes-traffic-map/) |
 | [Right-sizing](#rightsizing) | Sizing report (workloads, volumes, nodes, projection), XLSX/CSV export | [Configuration](Configuration) |
 | [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) · [Multi-cluster guide](https://k9w.dev/kubernetes-multi-cluster-web-ui/) |
 | [Access control](#access) | Users, groups, roles per cluster and namespace | [Users, Roles and Access](Users-Roles-and-Access) |
@@ -117,6 +118,23 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 </td>
 </tr>
 </table>
+
+<a name="traffic-map"></a>
+
+## <img src="images/icon-gauge.svg" alt="" width="22"> Traffic map (opt-in)
+
+- **Who calls whom** (`:traffic`, `:tm`): the calls between workloads as a table or a graph, with requests per second, failures, latency or bytes per second.
+- **From metrics you have:** the service graph of an OpenTelemetry Collector, OBI (eBPF) network flows, or both, in Prometheus or VictoriaMetrics. k9w captures no traffic itself.
+- **One panel per namespace** that you can drag and hide, details of a workload beside the graph, and the graph as a PNG.
+- **Around one object** with <kbd>Shift</kbd>+<kbd>v</kbd>, and its callers of the last 24 hours in the Delete and Scale to 0 dialogs.
+- **Your own rights apply:** callers in namespaces you cannot list appear as "Other namespaces", without a name.
+
+Setup, keys and limits: [Traffic Map](Traffic-Map).
+
+<p align="center">
+<img src="images/traffic-map.webp" alt="Traffic map with one panel per namespace (sample data)" width="800"><br>
+<em>Traffic map (sample data).</em>
+</p>
 
 <a name="rightsizing"></a>
 

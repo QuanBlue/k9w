@@ -2,7 +2,7 @@
 
 > Common errors by area, and short answers to common questions.
 
-**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [Shell and debug](#shell-and-debug) · [AI assistant](#ai-assistant) · [Chat alerts (Telegram and Mattermost-compatible)](#chat-alerts-telegram-and-mattermost-compatible) · [FAQ](#faq)
+**On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [Shell and debug](#shell-and-debug) · [AI assistant](#ai-assistant) · [Chat alerts (Telegram and Mattermost-compatible)](#chat-alerts-telegram-and-mattermost-compatible) · [Traffic map](#traffic-map) · [FAQ](#faq)
 
 Use this guide to diagnose common k9w issues across sign-in, TLS certificates, `metrics-server`, Kubernetes RBAC permissions, Helm deployment and the AI assistant. For setup details see [Installation](Installation), [Configuration](Configuration) and [Security](Security).
 
@@ -125,6 +125,10 @@ See the full symptom → cause → fix table in [Chat Alerts Setup — Troublesh
 | Webhook fails | Check the outbound address rules and the chart’s `networkPolicy.alertWebhooks` egress. |
 
 Full table: [Alertmanager — Troubleshooting](Alertmanager#troubleshooting).
+
+## Traffic map
+
+An empty map, a missing caller or "no traffic series" usually means that the metrics do not reach Prometheus. See [Traffic Map — Troubleshooting](Traffic-Map#troubleshooting).
 
 ## FAQ
 

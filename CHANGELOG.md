@@ -7,6 +7,13 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-23
+
+### Changed
+
+- **Assistant:** the conversation lists say how long conversations are kept: the 10 most recently used ones per account (all clusters together), each for 7 days after its last use. The limits themselves did not change. `/export` saves a conversation as a file.
+- **Documentation:** the wiki and k9w.dev have a page for the traffic map (setup, keys, who sees what, troubleshooting).
+
 ### Fixed
 
 - **Assistant:** a conversation not used for 30 minutes could not be opened or continued ("That conversation no longer exists") although it is kept for 7 days. When the stored conversations cannot be read for a moment, the assistant now says so instead of taking the conversation off the list.
@@ -2055,7 +2062,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/QuanBlue/k9w/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/QuanBlue/k9w/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/QuanBlue/k9w/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/QuanBlue/k9w/compare/v0.16.6...v0.17.0

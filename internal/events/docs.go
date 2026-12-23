@@ -39,16 +39,23 @@ const (
 	// maxStored is the largest shard written, well below the 1 MiB a Secret
 	// may have.
 	maxStored = 900 << 10
-	// maxRefusals and maxQuestions are the records kept per user, and maxValue
-	// the bytes either may take: one user never fills a shard.
+	// The records kept per user of each part, and maxValue the bytes a part may
+	// take: one user never fills a shard.
 	maxRefusals  = 1000
+	maxAI        = 1000
+	maxSignIns   = 300
 	maxQuestions = 1000
 	maxValue     = 160 << 10
 	// maxDecoded bounds what a stored value may expand to.
 	maxDecoded = 32 << 20
 
-	metaKey      = "meta"
+	metaKey = "meta"
+	// The parts of a user, each with limits of its own: nobody pushes the
+	// questions the assistant refused out of the log with cheap refusals, and
+	// nobody else does with sign-ins in the user's name.
 	refusalsPart = ".r"
+	aiPart       = ".a"
+	signInPart   = ".l"
 	questionPart = ".q"
 	// sweepEvery is how often a write also drops the expired records of the
 	// users it does not touch.
@@ -142,9 +149,26 @@ func (d *docs) shard(user string) int {
 // key is the name of the value of user, without its part.
 func (d *docs) key(user string) string { return hex.EncodeToString(derive(d.names, user)[:16]) }
 
-func partOf(question bool) string {
-	if question {
+// partLimit is every part and the records of a user it keeps.
+var partLimit = map[string]int{questionPart: maxQuestions, signInPart: maxSignIns, refusalsPart: maxRefusals, aiPart: maxAI}
+
+// reasonCooldown is the reason of a message refused unread during a cooldown:
+// as cheap to repeat as any request.
+const reasonCooldown = "cooldown"
+
+func partOf(e *Event) string {
+	switch e.Type {
+	case TypeAIQuestion:
 		return questionPart
+	case TypeAIBlocked:
+		if e.Reason == reasonCooldown {
+			return refusalsPart
+		}
+		return aiPart
+	case TypeAIPolicy, TypeAILeak, TypeAIRefused:
+		return aiPart
+	case TypeFailedLogin, TypeFailedTOTP, TypeLockout:
+		return signInPart
 	}
 	return refusalsPart
 }
@@ -209,11 +233,11 @@ func (d *docs) commit(ctx context.Context, i int, b *batch) error {
 		}
 		groups := map[quota][]*queued{}
 		for _, e := range b.events {
-			k := quota{e.User, e.question}
+			k := quota{e.User, e.part}
 			groups[k] = append(groups[k], e)
 		}
 		for k, add := range groups {
-			name := d.key(k.user) + partOf(k.question)
+			name := d.key(k.user) + k.part
 			v, err := w.value(name)
 			if err != nil {
 				return false, err
@@ -222,7 +246,7 @@ func (d *docs) commit(ctx context.Context, i int, b *batch) error {
 				v = &value{User: k.user}
 			}
 			for _, e := range add {
-				v.add(&e.Event, !k.question)
+				v.add(&e.Event, k.part != questionPart)
 			}
 			if err := w.put(name, v); err != nil {
 				return false, err
@@ -239,12 +263,14 @@ func (d *docs) commit(ctx context.Context, i int, b *batch) error {
 
 func (d *docs) deleteUser(ctx context.Context, i int, user string) error {
 	return d.change(ctx, i, func(w *write) (bool, error) {
-		k := d.key(user)
-		_, r := w.data[k+refusalsPart]
-		_, q := w.data[k+questionPart]
-		delete(w.data, k+refusalsPart)
-		delete(w.data, k+questionPart)
-		return r || q, nil
+		found := false
+		for part := range partLimit {
+			name := d.key(user) + part
+			_, ok := w.data[name]
+			found = found || ok
+			delete(w.data, name)
+		}
+		return found, nil
 	})
 }
 
@@ -333,12 +359,8 @@ func (w *write) value(name string) (*value, error) {
 
 // put stores v within the limits of one user, the oldest records dropped.
 func (w *write) put(name string, v *value) error {
-	limit := maxRefusals
-	if strings.HasSuffix(name, questionPart) {
-		limit = maxQuestions
-	}
 	v.expire(w.d.now())
-	if n := len(v.Records) - limit; n > 0 {
+	if n := len(v.Records) - partLimit[name[strings.LastIndexByte(name, '.'):]]; n > 0 {
 		v.Records = v.Records[n:]
 	}
 	v.Version = Schema
@@ -392,7 +414,7 @@ func (w *write) sweep() error {
 }
 
 // fit makes the shard fit: ordinary questions go before any refusal, and always
-// from the user who takes the most, the oldest first.
+// from the largest value, the oldest first.
 func (w *write) fit() error {
 	for {
 		total, questions := 0, false

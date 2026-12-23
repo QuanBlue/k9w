@@ -51,8 +51,8 @@ type statsAPI struct {
 	svc   *auth.Service
 	log   *slog.Logger
 	// searches bounds the searches at a time, reads the audit lines of reads.
-	searches chan struct{}
-	reads    readAudits
+	searches, scopedSearches chan struct{}
+	reads                    readAudits
 }
 
 func (a *statsAPI) mount(mux *http.ServeMux, svc *auth.Service) {

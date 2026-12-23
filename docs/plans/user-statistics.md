@@ -245,7 +245,7 @@ An unknown user is `404 not_found`.
 `type=refusals` is every type but `ai_question`; `limit` is 50 by default and 200 at most.
 
 ```json
-{"available":true,"questionLog":"refused","retentionDays":30,"more":false,
+{"available":true,"questionLog":"refused","retentionDays":30,"more":false,"stale":false,
  "events":[{"id":"...","t":0,"user":"alice","ip":"10.0.0.8","channel":"web","sender":"","type":"ai_blocked",
   "reason":"harmful","cluster":"prod","namespace":"shop","resource":"secrets","name":"db","verb":"delete",
   "question":"...","questionHidden":false,"hash":"...","model":"p/m","tokensIn":0,"tokensOut":0,"ms":0,"outcome":"blocked",

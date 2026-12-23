@@ -32,7 +32,7 @@ const (
 )
 
 func (a *statsAPI) mountUsers(mux *http.ServeMux, svc *auth.Service) {
-	a.searches = make(chan struct{}, eventSearches)
+	a.searches, a.scopedSearches = make(chan struct{}, eventSearches), make(chan struct{}, eventSearches)
 	mux.Handle("GET /api/admin/stats/users", svc.Scoped(false, a.users))
 	mux.Handle("GET /api/admin/stats/users/{user}", svc.Scoped(false, a.user))
 	mux.Handle("GET /api/admin/stats/events", svc.Scoped(false, a.listEvents))
@@ -206,6 +206,7 @@ type eventsView struct {
 	QuestionLog   string      `json:"questionLog"`
 	RetentionDays int         `json:"retentionDays"`
 	More          bool        `json:"more"`
+	Stale         bool        `json:"stale,omitempty"` // some records could not be written yet
 	Events        []eventView `json:"events"`
 }
 
@@ -241,14 +242,18 @@ func (a *statsAPI) listEvents(w http.ResponseWriter, r *http.Request, sess auth.
 	if err != nil {
 		return err
 	}
+	sc := auth.ScopeOf(r)
+	places := a.searches
+	if !sc.Super {
+		places = a.scopedSearches // cluster admins do not keep a super-admin waiting
+	}
 	select {
-	case a.searches <- struct{}{}:
-		defer func() { <-a.searches }()
+	case places <- struct{}{}:
+		defer func() { <-places }()
 	default:
 		return errSearchBusy
 	}
 	out := eventsView{QuestionLog: a.level(), RetentionDays: int(events.Retention / (24 * time.Hour)), Events: []eventView{}}
-	sc := auth.ScopeOf(r)
 	var list []events.Event
 	if sc.Super {
 		if !a.events.Available() {
@@ -259,6 +264,7 @@ func (a *statsAPI) listEvents(w http.ResponseWriter, r *http.Request, sess auth.
 			a.log.Warn("events: cannot search the event log", "err", err)
 			return errEventStore
 		}
+		out.Stale = a.events.Behind()
 	} else if list, out.More, err = a.scopedEvents(q, sc.Clusters); err != nil {
 		return err
 	}

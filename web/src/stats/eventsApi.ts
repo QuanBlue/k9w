@@ -40,6 +40,8 @@ export interface EventPage {
   questionLog: QuestionLog;
   retentionDays: number;
   more: boolean;
+  /** Some records could not be written yet and are missing. */
+  stale: boolean;
   events: StatEvent[];
 }
 
@@ -89,6 +91,7 @@ export function normalizeEvents(raw: unknown): EventPage {
     questionLog: level === "off" || level === "all" ? level : "refused",
     retentionDays: num(o.retentionDays),
     more: o.more === true,
+    stale: o.stale === true,
     events: (Array.isArray(o.events) ? o.events : [])
       .filter((e): e is Obj => !!e && typeof e === "object")
       .map((e) => ({

@@ -135,11 +135,23 @@ func (c *Collector) SecurityIn(kind, user, ip, cluster string) {
 	}
 	c.mu.Lock()
 	c.securityLocked(c.hourLocked(), kind, user, user, ip, cluster)
+	c.refusedLocked(user, kind)
 	line := c.secLog != nil && c.secLineLocked(kind, user, ip)
 	log, now := c.secLog, c.now()
 	c.mu.Unlock()
 	if line {
 		log.Record(securityLine(now, kind, user, ip, cluster))
+	}
+}
+
+// refusedLocked counts a security event without an audit line of its own as a
+// refusal of the user, if it is one: Record counts those with a line.
+func (c *Collector) refusedLocked(user, kind string) {
+	switch kind {
+	case SecForbidden, SecProtected:
+		inc(&c.userLocked(user).Refused, kind, 1)
+	case SecFeature:
+		inc(&c.userLocked(user).Refused, "feature_disabled", 1)
 	}
 }
 

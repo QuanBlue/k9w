@@ -295,10 +295,17 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear
 	if err != nil {
 		return nil, nil, err
 	}
-	eff := c.Doc()
-	ov := DiffConfig(eff, a.baseDoc())
 	var clears []KeyClear
 	err = a.write(ctx, func(st *state) error {
+		if d.QuestionLog == "" && st != nil {
+			// A client that does not know the field never turns the log on.
+			d.QuestionLog = st.cfg.QuestionLogLevel()
+			if c, err = d.Config(a.groups()); err != nil {
+				return err
+			}
+		}
+		eff := c.Doc()
+		ov := DiffConfig(eff, a.baseDoc())
 		if err := a.checkFileFields(ov, eff, st); err != nil {
 			return err
 		}

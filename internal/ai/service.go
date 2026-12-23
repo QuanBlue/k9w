@@ -927,9 +927,7 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
 	t.ask, t.t0 = ct.Kind == TurnAsk, now
-	if ct.Kind == TurnAsk || (ct.Kind == TurnAnswer && ct.Choice == nil) {
-		t.said = strings.TrimSpace(ct.Text)
-	}
+	t.said = words(ct)
 
 	rej, preEnd, audits := func() (*rejection, *endInfo, []audit.Event) {
 		s.mu.Lock()
@@ -1090,6 +1088,10 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		text, decision = p.decision(now, ct.Outcome, ct.Detail)
 		msg = p.resultsMessage(text)
 		decided = p
+	}
+
+	for i := range items {
+		items[i].Logged = t.st.cfg.QuestionLogLevel() != events.LevelOff
 	}
 
 	// Commit.

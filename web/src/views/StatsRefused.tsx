@@ -124,6 +124,9 @@ export function StatsRefused(props: { shell: StatsShell; addr: StatsAddr }): JSX
           {OLD_CHART}
         </p>
       </Show>
+      <Show when={log.page()?.stale}>
+        <Banner level="info">The server cannot write some records just now: the newest may be missing. See the server log.</Banner>
+      </Show>
       <Show when={log.err()}>
         <Banner level="err">{log.err()}</Banner>
       </Show>

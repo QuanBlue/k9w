@@ -280,3 +280,94 @@ func TestQuestionLogSetting(t *testing.T) {
 		t.Errorf("info: %+v %v", inf, err)
 	}
 }
+
+// Padding does not hide what was refused, and a cut is said.
+func TestExcerptKeepsWhatWasRefused(t *testing.T) {
+	pad := strings.Repeat("harmless words ", 250)
+	for name, text := range map[string]string{"end": pad + jailText, "middle": pad + jailText + " " + pad, "start": jailText + " " + pad} {
+		e, rec := eventEnv(t, events.LevelRefused)
+		e.ask(idAlice, "", text)
+		ev := one(t, rec)
+		if !strings.Contains(ev.Question, jailText) || !strings.Contains(ev.Question, "[... cut ...]") || len([]rune(ev.Question)) > events.MaxQuestion {
+			t.Errorf("%s: %d runes: %s", name, len([]rune(ev.Question)), ev.Question)
+		}
+	}
+	if s := excerpt(strings.Repeat("a", 5000), func(string) bool { return false }); len(s) > events.MaxQuestion || !strings.Contains(s, "cut") {
+		t.Errorf("%d", len(s))
+	}
+}
+
+// Everything the person wrote for the model is recorded, not only the text.
+func TestGoalReasonAndQuoteAreRecorded(t *testing.T) {
+	e, rec := eventEnv(t, events.LevelAll)
+	e.script(stepText("ok"))
+	e.turn(idAlice, ClientTurn{Model: modelRef, Kind: TurnAsk, Text: "hi", Goal: "the real question"})
+	if ev := one(t, rec); ev.Question != "hi\nGoal: the real question" {
+		t.Errorf("goal: %q", ev.Question)
+	}
+	e, rec = eventEnv(t, events.LevelAll)
+	e.askService("", "what is this?", "words of the quoted message")
+	if ev := one(t, rec); ev.Question != "what is this?\n[quoted message]\nwords of the quoted message" {
+		t.Errorf("quote: %q", ev.Question)
+	}
+	e, rec = eventEnv(t, events.LevelAll)
+	e.put("apps/v1/deployments", "default", "web", deployment(3))
+	e.script(stepCalls("", mkCall("p1", ToolProposeAction, actionJSON("scale", "apps/v1/deployments", "default", "web", `"replicas":5`))), stepText("ok"))
+	evs := e.ask(idAlice, "", "scale it")
+	var card *Card
+	for _, ev := range evs {
+		if ev.Proposal != nil {
+			card = ev.Proposal
+		}
+	}
+	if card == nil {
+		t.Fatalf("no proposal: %+v", evs)
+	}
+	rec.take()
+	e.result(convOf(evs), *card, OutcomeRejected, "tell me something else")
+	if ev := one(t, rec); ev.Question != "Rejected the proposal: tell me something else" {
+		t.Errorf("reason: %q", ev.Question)
+	}
+}
+
+// What was typed while the log was off is not stored after it is turned on.
+func TestTextTypedAtOffIsNeverStored(t *testing.T) {
+	e, rec := eventEnv(t, events.LevelOff)
+	e.put("apps/v1/deployments", "default", "web", deployment(3))
+	e.script(stepCalls("", mkCall("p1", ToolProposeAction, actionJSON("scale", "apps/v1/deployments", "default", "web", `"replicas":5`))), stepStop(StopRefusal, ""))
+	evs := e.ask(idAlice, "", "typed at off")
+	var card *Card
+	for _, ev := range evs {
+		if ev.Proposal != nil {
+			card = ev.Proposal
+		}
+	}
+	if card == nil {
+		t.Fatalf("no proposal: %+v", evs)
+	}
+	reconfigure(e, func(c *Config) { c.QuestionLog = events.LevelRefused })
+	rec.take()
+	e.result(convOf(evs), *card, OutcomeRejected, "")
+	if ev := one(t, rec); ev.Type != events.TypeAIRefused || ev.Question != "" {
+		t.Errorf("%+v", ev)
+	}
+}
+
+// A client from before the field keeps the level.
+func TestPutConfigWithoutQuestionLogKeepsIt(t *testing.T) {
+	e := newAdminEnv(t, nil)
+	put := func(level string) string {
+		t.Helper()
+		d := e.svc.state().cfg.Doc()
+		d.QuestionLog = level
+		if _, _, err := e.adm.PutConfig(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+		return e.svc.QuestionLogLevel()
+	}
+	for _, c := range [][2]string{{events.LevelOff, events.LevelOff}, {"", events.LevelOff}, {events.LevelRefused, events.LevelRefused}, {"", events.LevelRefused}} {
+		if got := put(c[0]); got != c[1] {
+			t.Fatalf("%q: %s, want %s", c[0], got, c[1])
+		}
+	}
+}

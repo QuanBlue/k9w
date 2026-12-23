@@ -118,7 +118,7 @@ func usersMatchTotals(t *testing.T, c *Collector) {
 	}
 	w := all.Totals
 	if got.Questions != w.Questions || got.Turns != w.Turns || got.TokensIn != w.TokensIn || got.LoginsOK != w.LoginsOK ||
-		got.LoginsFailed != w.LoginsFailed || got.Actions != w.Actions || got.Refused != w.Refused || got.Security != all.Security.Total {
+		got.LoginsFailed != w.LoginsFailed || got.Actions != w.Actions || got.Security != all.Security.Total {
 		t.Fatalf("the users do not add up to the totals:\n%+v\n%+v security %d", got, w, all.Security.Total)
 	}
 	want := map[string]map[string]int{"out": w.Outcomes, "act": {}, "ref": {}, "sec": {}, "prop": {}, "tools": {}}
@@ -127,6 +127,17 @@ func usersMatchTotals(t *testing.T, c *Collector) {
 	addAll(want["sec"], all.Security.Kinds)
 	addAll(want["prop"], all.Top.Proposals)
 	addAll(want["tools"], all.Top.Tools)
+	// The refusals of a user hold more than those of the Overview: what the
+	// assistant refused, and the requests that are security events only.
+	ref, tot := sums["ref"], want["ref"]
+	if ref["ai_blocked"] != w.Outcomes[OutBlocked] || ref["ai_policy"] != w.Outcomes[OutPolicy] ||
+		ref["forbidden"] < tot["forbidden"] || ref["forbidden"] > tot["forbidden"]+want["sec"][SecForbidden] || got.Refused != sum(ref) {
+		t.Fatalf("refused: users %v, totals %v", ref, tot)
+	}
+	for _, k := range []string{"ai_blocked", "ai_policy", "forbidden"} {
+		delete(ref, k)
+		delete(tot, k)
+	}
 	for k := range want {
 		if !maps.Equal(want[k], sums[k]) {
 			t.Fatalf("%s: users %v, totals %v", k, sums[k], want[k])
@@ -251,7 +262,7 @@ func TestUserDetail(t *testing.T) {
 	}
 	u := d.User
 	if u.Questions != 1 || u.Turns != 2 || u.TokensIn != 1e6 || u.Cost == 0 || u.ErrorRate != 0.5 || u.UseSeconds != 120 ||
-		u.LastSeen != ck.t.Unix() || u.LastIP != "10.0.0.8" || u.Refused != 1 {
+		u.LastSeen != ck.t.Unix() || u.LastIP != "10.0.0.8" || u.Refused != 2 { // the lockout and the blocked question
 		t.Fatalf("%+v", u)
 	}
 	if d.SignIns != (SignIns{OK: 1, Failed: 1, Failed2FA: 1, Lockout: 1}) || d.Outcomes[OutBlocked] != 1 || d.P95 < 1000 ||
@@ -313,6 +324,9 @@ func TestUserFlags(t *testing.T) {
 	}
 	if f := userRow(t, c, "bob").Flags; len(f) != 1 || f[0] != SignalOverreach {
 		t.Fatalf("bob: %v", f)
+	}
+	if n := userRow(t, c, "bob").Refused; n != OverThreshold {
+		t.Fatalf("bob was refused %d times", n)
 	}
 	if u := userRow(t, c, "eve"); len(u.Flags) != 1 || u.Flags[0] != SignalDestructive || u.Security != 1 {
 		t.Fatalf("eve: %+v", u)

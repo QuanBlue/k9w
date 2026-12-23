@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -30,11 +31,13 @@ const (
 	MaxPage     = 200
 	defaultPage = 50
 
-	// The queue: records, records of one user (refusals and questions apart),
+	// The queue: records, records of one user and part (see partLimit),
 	// and bytes of questions. More identical refusals only raise a count.
 	maxQueue      = 4000
 	maxQueueUser  = 200
 	maxQueueBytes = 8 << 20
+	// maxWaiting bounds what waits for a shard that cannot be written.
+	maxWaiting = 1000
 	// maxRaw bounds the text of one question before it is redacted.
 	maxRaw = 64 << 10
 
@@ -59,7 +62,7 @@ type Options struct {
 
 type queued struct {
 	Event
-	question bool // counts against the questions, not the refusals
+	part string
 }
 
 // identity is what makes two refusals the same.
@@ -72,8 +75,7 @@ func identityOf(e *Event) identity {
 }
 
 type quota struct {
-	user     string
-	question bool
+	user, part string
 }
 
 type batch struct {
@@ -103,8 +105,11 @@ type Log struct {
 
 	// writing serialises the flushes and guards pending and seq.
 	writing sync.Mutex
-	pending []*batch // by shard; stays until its write is confirmed
+	pending []*batch    // by shard; stays as it is until its write is confirmed
+	waiting [][]*queued // by shard, redacted: what comes after pending
 	seq     []uint64
+
+	behind atomic.Bool
 }
 
 // New returns a log that queues what it is given.
@@ -135,7 +140,7 @@ func (l *Log) Open(shards []store.Backend, key []byte) error {
 	}
 	l.writing.Lock()
 	defer l.writing.Unlock()
-	l.pending, l.seq = make([]*batch, len(shards)), make([]uint64, len(shards))
+	l.pending, l.waiting, l.seq = make([]*batch, len(shards)), make([][]*queued, len(shards)), make([]uint64, len(shards))
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.docs = newDocs(shards, key, l.writer, l.now, l.log)
@@ -169,8 +174,30 @@ func (l *Log) clearLocked() {
 	l.queue, l.last, l.perUser, l.bytes = nil, map[identity]*queued{}, map[quota]int{}, 0
 }
 
+// Behind reports whether the last write left records in memory: another
+// replica, and a search, does not see them yet.
+func (l *Log) Behind() bool { return l != nil && l.behind.Load() }
+
+// evictLocked drops the oldest record that is not of the assistant.
+func (l *Log) evictLocked() bool {
+	i := slices.IndexFunc(l.queue, func(q *queued) bool { return q.part != aiPart })
+	if i < 0 {
+		return false
+	}
+	q := l.queue[i]
+	l.queue = slices.Delete(l.queue, i, i+1)
+	l.perUser[quota{q.User, q.part}]--
+	l.bytes -= len(q.Question)
+	if id := identityOf(&q.Event); l.last[id] == q {
+		delete(l.last, id)
+	}
+	l.dropped++
+	return true
+}
+
 // Add implements Sink: it only touches memory. What does not fit in the queue
-// is dropped and counted.
+// is dropped and counted; a question the assistant refused takes the place of
+// something else.
 func (l *Log) Add(e Event) {
 	if l == nil {
 		return
@@ -185,7 +212,7 @@ func (l *Log) Add(e Event) {
 		*s = field(*s)
 	}
 	e.Question = clipRaw(e.Question)
-	q := quota{e.User, e.Type == TypeAIQuestion}
+	q := quota{e.User, partOf(&e)}
 	id := identityOf(&e)
 
 	l.mu.Lock()
@@ -193,22 +220,28 @@ func (l *Log) Add(e Event) {
 	if l.off {
 		return
 	}
-	if !q.question {
+	if q.part != questionPart {
 		if old := l.last[id]; old != nil && near(old.Time, e.Time) {
 			old.Count += e.Count
 			return
 		}
 	}
-	if len(l.queue) >= maxQueue || l.perUser[q] >= maxQueueUser || l.bytes+len(e.Question) > maxQueueBytes {
+	if l.perUser[q] >= maxQueueUser {
 		l.dropped++
 		return
 	}
+	for len(l.queue) >= maxQueue || l.bytes+len(e.Question) > maxQueueBytes {
+		if q.part != aiPart || !l.evictLocked() {
+			l.dropped++
+			return
+		}
+	}
 	e.ID = newID()
-	x := &queued{e, q.question}
+	x := &queued{e, q.part}
 	l.queue = append(l.queue, x)
 	l.perUser[q]++
 	l.bytes += len(e.Question)
-	if !q.question {
+	if q.part != questionPart {
 		l.last[id] = x
 	}
 }
@@ -320,15 +353,31 @@ func (l *Log) Flush(ctx context.Context) error {
 	defer cancel()
 	l.writing.Lock()
 	defer l.writing.Unlock()
-	// What an earlier try left, then what came after it.
-	if err := l.writePending(ctx, d); err != nil {
-		return err
-	}
 	l.take(d)
-	return l.writePending(ctx, d)
+	l.nextBatches()
+	err := l.writePending(ctx, d)
+	// A shard that had an earlier batch to write can take what came after it.
+	if l.nextBatches() {
+		err = l.writePending(ctx, d)
+	}
+	l.behind.Store(err != nil)
+	return err
 }
 
-// take moves the queue into the batches of the shards, redacted.
+// nextBatches makes a batch of what waits for each shard without one. A batch
+// never grows: its write may have been done although it was not confirmed.
+func (l *Log) nextBatches() (made bool) {
+	for i, w := range l.waiting {
+		if len(w) == 0 || l.pending[i] != nil {
+			continue
+		}
+		l.seq[i]++
+		l.pending[i], l.waiting[i], made = &batch{l.seq[i], w}, nil, true
+	}
+	return made
+}
+
+// take moves the queue to what waits for the shards, redacted.
 func (l *Log) take(d *docs) {
 	l.mu.Lock()
 	queue, dropped := l.queue, l.dropped
@@ -341,11 +390,21 @@ func (l *Log) take(d *docs) {
 	for _, q := range queue {
 		q.Question = l.text(q.Question)
 		i := d.shard(q.User)
+		l.waiting[i] = append(l.waiting[i], q)
+	}
+	lost := 0
+	for i, w := range l.waiting {
 		if l.pending[i] == nil {
-			l.seq[i]++
-			l.pending[i] = &batch{seq: l.seq[i]}
+			continue // written now
 		}
-		l.pending[i].events = append(l.pending[i].events, q)
+		for ; len(w) > maxWaiting; lost++ {
+			at := max(slices.IndexFunc(w, func(q *queued) bool { return q.part != aiPart }), 0)
+			w = slices.Delete(w, at, at+1)
+		}
+		l.waiting[i] = w
+	}
+	if lost > 0 {
+		l.log.Warn("events: the event log cannot be written for too long; some records are lost", "dropped", lost)
 	}
 }
 
@@ -383,9 +442,9 @@ func (l *Log) DeleteUser(ctx context.Context, user string) error {
 	l.clearLocked()
 	for _, q := range rest {
 		l.queue = append(l.queue, q)
-		l.perUser[quota{q.User, q.question}]++
+		l.perUser[quota{q.User, q.part}]++
 		l.bytes += len(q.Question)
-		if !q.question {
+		if q.part != questionPart {
 			l.last[identityOf(&q.Event)] = q
 		}
 	}
@@ -394,6 +453,7 @@ func (l *Log) DeleteUser(ctx context.Context, user string) error {
 	if b := l.pending[i]; b != nil {
 		b.events = slices.DeleteFunc(b.events, mine)
 	}
+	l.waiting[i] = slices.DeleteFunc(l.waiting[i], mine)
 	return d.deleteUser(ctx, i, user)
 }
 

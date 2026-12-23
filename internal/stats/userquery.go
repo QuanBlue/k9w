@@ -259,7 +259,7 @@ func (v *userView) row(name string, prices PriceFunc) (UserRow, *UserCounts) {
 		r.ErrorRate = float64(n.Outcomes[OutFailed]) / float64(t)
 	}
 	r.LoginsOK, r.LoginsFailed = n.LoginOK, n.LoginFail
-	r.Actions, r.Refused, r.Security = sum(n.Actions), sum(n.Refused), sum(n.Sec)
+	r.Actions, r.Refused, r.Security = sum(n.Actions), sum(refusals(n)), sum(n.Sec)
 	if len(n.Flags) > 0 {
 		r.Flags = slices.Sorted(maps.Keys(n.Flags))
 	} else if marked {
@@ -267,6 +267,19 @@ func (v *userView) row(name string, prices PriceFunc) (UserRow, *UserCounts) {
 		r.Flags = append(r.Flags, "flagged")
 	}
 	return r, n
+}
+
+// refusals is everything the user was refused, by kind: the requests, and what
+// the assistant refused, which the counters keep as outcomes of turns.
+func refusals(u *UserCounts) map[string]int {
+	out := map[string]int{}
+	mergeMap(&out, u.Refused)
+	for o, kind := range map[string]string{OutBlocked: "ai_blocked", OutPolicy: "ai_policy"} {
+		if n := u.Outcomes[o]; n > 0 {
+			out[kind] = n
+		}
+	}
+	return out
 }
 
 // Users lists the users with anything in the range, in the days of loc (nil:
@@ -329,7 +342,7 @@ func (c *Collector) User(ctx context.Context, name, rng string, loc *time.Locati
 		Outcomes: filled(n.Outcomes), Proposals: filled(n.Proposals),
 		SignIns: SignIns{OK: n.LoginOK, Failed: n.LoginFail, Failed2FA: n.Sec[SecFailed2FA], Lockout: n.Sec[SecLockout]},
 		Tools:   counts(n.Tools, len(n.Tools)), Actions: counts(n.Actions, len(n.Actions)),
-		Refused: counts(n.Refused, len(n.Refused)), Security: counts(n.Sec, len(n.Sec)),
+		Refused: counts(refusals(n), len(refusals(n))), Security: counts(n.Sec, len(n.Sec)),
 	}
 	models := map[string]*Row{}
 	for i, b := range v.totals {
@@ -339,7 +352,7 @@ func (c *Collector) User(ctx context.Context, name, rng string, loc *time.Locati
 		}
 		s := UserStep{
 			T: b.T, UseSeconds: max(b.Use[name].S, 0), P95: quantile(u.Dur, 0.95), Outcomes: filled(u.Outcomes),
-			LoginsOK: u.LoginOK, LoginsFailed: u.LoginFail, Actions: sum(u.Actions), Refused: sum(u.Refused),
+			LoginsOK: u.LoginOK, LoginsFailed: u.LoginFail, Actions: sum(u.Actions), Refused: sum(refusals(u)),
 		}
 		for _, p := range b.Pairs {
 			if p.U != name {
@@ -397,6 +410,7 @@ func ByUserFromEntries(entries []audit.Entry, now time.Time) *Collector {
 			// leaves it to who wrote it.
 			if kind := detailValue(e.Detail, "kind"); overreach[kind] || abnormal[kind] {
 				inc(&c.userLocked(e.User).Sec, kind, 1)
+				c.refusedLocked(e.User, kind)
 			}
 		case audit.SuspectedAttack.String():
 			if signal := detailValue(e.Detail, "signal"); e.User != "" && signal != "" {

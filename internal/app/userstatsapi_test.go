@@ -213,9 +213,10 @@ func TestStatsEventsDelete(t *testing.T) {
 func TestStatsEventsBusy(t *testing.T) {
 	e := newClusterEnv(t)
 	c := adminClient(t, e)
-	a := &statsAPI{searches: make(chan struct{}, eventSearches)}
+	a := &statsAPI{searches: make(chan struct{}, eventSearches), scopedSearches: make(chan struct{}, eventSearches)}
 	for range eventSearches {
 		a.searches <- struct{}{}
+		a.scopedSearches <- struct{}{}
 	}
 	r, _ := http.NewRequest("GET", eventsPath, nil)
 	if err := a.listEvents(nil, r, auth.Session{Username: "root"}); err != errSearchBusy {
@@ -264,7 +265,7 @@ func TestStatsOfAClusterAdminAreScoped(t *testing.T) {
 			t.Fatalf("usage of the whole installation: %+v", u)
 		}
 	}
-	if !res.Scoped || !res.Available || bob.Actions != 1 || bob.Refused != 1 || bob.Security != 3 {
+	if !res.Scoped || !res.Available || bob.Actions != 1 || bob.Refused != 3 || bob.Security != 3 {
 		t.Fatalf("%+v %+v", res.UsersEnvelope, bob)
 	}
 	d := decodeAs[stats.UserDetail](t, pat.do("GET", usersPath+"/bob", ""))

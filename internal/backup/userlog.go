@@ -42,18 +42,24 @@ func absent(p part, err error) bool {
 	return errors.Is(err, store.ErrNotFound) || (p.name == PartUserStats || isEvents(p.name)) && errors.Is(err, store.ErrForbidden)
 }
 
-// keepsEvents reports whether a restore of b leaves the event log as it is: b
-// was made without it and brings no other key, so what is stored stays
-// readable. With another key it is cleared, as the conversations are.
-func keepsEvents(b *Bundle, keys map[string][]byte) bool {
-	if b.Manifest.Conversations {
+// keepsUserLog reports whether a restore of b leaves the part name as it is:
+// the event log or the statistics per user, when b was made without them (also
+// by an older k9w) and is of this installation, so what is stored stays
+// readable. With another key they are cleared, as the conversations are.
+func keepsUserLog(b *Bundle, keys map[string][]byte, name string) bool {
+	if name != PartUserStats && !isEvents(name) {
 		return false
+	}
+	for n := range b.Parts {
+		if n == name || isEvents(n) && isEvents(name) {
+			return false
+		}
 	}
 	k := store.KeyOf(keys, store.DataKeyConv)
 	return len(k) > 0 && bytes.Equal(k, store.KeyOf(b.Parts[PartKeys], store.DataKeyConv))
 }
 
-const keptEventsNote = "the backup has none: the event log here stays"
+const keptUserLogNote = "the backup has none: what is here stays"
 
 // checkEvents checks one shard of the event log. The records are sealed with a
 // key derived from convKey.

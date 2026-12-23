@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -409,8 +410,8 @@ func TestQueueIsBounded(t *testing.T) {
 			l.Add(denied(fmt.Sprint("u", u), fmt.Sprint(i)))
 		}
 	}
-	if len(l.queue) != maxQueue || l.perUser[quota{"mallory", false}] != maxQueueUser || l.perUser[quota{"ann", false}] != 1 {
-		t.Fatalf("%d queued, %d of mallory", len(l.queue), l.perUser[quota{"mallory", false}])
+	if len(l.queue) != maxQueue || l.perUser[quota{"mallory", refusalsPart}] != maxQueueUser || l.perUser[quota{"ann", refusalsPart}] != 1 {
+		t.Fatalf("%d queued, %d of mallory", len(l.queue), l.perUser[quota{"mallory", refusalsPart}])
 	}
 	if err := l.Open(memory(8), testKey); err != nil {
 		t.Fatal(err)
@@ -690,7 +691,94 @@ func TestEventLogMeasured(t *testing.T) {
 
 func TestQueryRefusals(t *testing.T) {
 	q := Query{Type: TypeRefusals}
-	if !q.Match(&Event{Type: TypeForbidden}) || q.Match(&Event{Type: TypeAIQuestion}) {
+	if !q.Match(&Event{Time: t0, Type: TypeForbidden}) || q.Match(&Event{Time: t0, Type: TypeAIQuestion}) {
 		t.Fatal("refusals are every type but the ordinary questions")
+	}
+}
+
+// Neither the user nor somebody who signs in under the name pushes a question
+// the assistant refused out of the log, or keeps it from getting there.
+func TestFloodKeepsRefusedQuestions(t *testing.T) {
+	ck := &clock{t: t0}
+	l := newLog(t, memory(1), ck)
+	ask := func(q string) { l.Add(Event{User: "ann", Type: TypeAIBlocked, Reason: "harmful", Question: q}) }
+	ask("first")
+	for i := range maxRefusals + 100 {
+		l.Add(denied("ann", fmt.Sprint("x", i)))
+		l.Add(Event{User: "ann", Type: TypeLockout, IP: fmt.Sprint("ip", i)})
+		l.Add(Event{User: "ann", Type: TypeAIBlocked, Reason: reasonCooldown, Question: fmt.Sprint("again ", i)})
+		if i%(maxQueueUser/2) == 0 {
+			flush(t, l)
+		}
+	}
+	// The queue of the user is full, then the queue of all.
+	for i := range 2 * maxQueueUser {
+		l.Add(denied("ann", fmt.Sprint("y", i)))
+	}
+	ask("second")
+	for u := range maxQueue / maxQueueUser {
+		for i := range maxQueueUser {
+			l.Add(denied(fmt.Sprint("u", u), fmt.Sprint(i)))
+		}
+	}
+	if len(l.queue) != maxQueue {
+		t.Fatalf("%d queued", len(l.queue))
+	}
+	ask("third")
+	if len(l.queue) != maxQueue {
+		t.Fatalf("%d queued after the third", len(l.queue))
+	}
+	flush(t, l)
+	var got []string
+	for _, e := range search(t, l, Query{User: "ann", Type: TypeAIBlocked, Limit: MaxPage}) {
+		if e.Reason != reasonCooldown {
+			got = append(got, e.Question)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"first", "second", "third"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+type brokenStore struct {
+	store.Backend
+	broken bool
+}
+
+func (b *brokenStore) Save(ctx context.Context, s store.Snapshot, d map[string][]byte) error {
+	if b.broken {
+		return errors.New("no")
+	}
+	return b.Backend.Save(ctx, s, d)
+}
+
+func TestOneShardThatFails(t *testing.T) {
+	ck, shards := &clock{t: t0}, memory(2)
+	bad := &brokenStore{shards[0], true}
+	shards[0] = bad
+	l := newLog(t, shards, ck)
+	in := [2]string{}
+	for i := 0; in[0] == "" || in[1] == ""; i++ {
+		u := fmt.Sprint("u", i)
+		in[l.docs.shard(u)] = u
+	}
+	for round := range 3 {
+		for i := range maxQueueUser {
+			l.Add(denied(in[0], fmt.Sprint(round, "-", i)))
+		}
+		l.Add(denied(in[1], fmt.Sprint(round)))
+		if l.Flush(t.Context()) == nil || !l.Behind() {
+			t.Fatal("the failure is not said")
+		}
+		if n := len(search(t, l, Query{User: in[1]})); n != round+1 {
+			t.Fatalf("round %d: %d records of the other shard", round, n)
+		}
+	}
+	bad.broken = false
+	flush(t, l)
+	if n := len(search(t, l, Query{User: in[0], Limit: MaxPage})); n != 3*maxQueueUser || // one millisecond
+		l.Behind() {
+		t.Fatalf("%d records after the repair", n)
 	}
 }

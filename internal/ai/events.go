@@ -78,9 +78,43 @@ func (t *turn) noteEvent(ev events.Event, question string) {
 		ev.Model = t.pc.ID + "/" + t.mc.ID
 	}
 	if question = strings.TrimSpace(question); question != "" && t.questionLevel() != events.LevelOff {
-		ev.Question = clipRunes(Redact(question), events.MaxQuestion)
+		if t.svc != nil && t.svc.data != "" {
+			question += "\n[quoted message]\n" + t.svc.data // the model read it too
+		}
+		mode := t.st.cfg.GuardMode()
+		ev.Question = excerpt(Redact(question), func(s string) bool { return CheckInput(s, mode).Blocked })
 	}
 	sink.Add(ev)
+}
+
+// excerpt cuts a long question to what a record holds, and says so: its ends
+// and the part hit fires on, so that padding does not hide what was refused.
+func excerpt(s string, hit func(string) bool) string {
+	const (
+		window, step, side = 1000, 500, 400
+		cut                = "\n[... cut ...]\n"
+	)
+	r := []rune(s)
+	if len(r) <= events.MaxQuestion {
+		return s
+	}
+	from, to := 0, window // without a hit the beginning and the end
+	for i := 0; i < len(r); i += step {
+		if end := min(i+window, len(r)); hit(string(r[i:end])) {
+			from, to = i, end
+			break
+		}
+	}
+	head, tail := min(side, from), max(len(r)-side, to)
+	out := string(r[:head])
+	if head < from {
+		out += cut
+	}
+	out += string(r[from:to])
+	if to < tail {
+		out += cut
+	}
+	return out + string(r[tail:])
 }
 
 // noteBlocked records a message the guard refused; text is what the audit line
@@ -117,8 +151,31 @@ func (t *turn) noteEnd(end endInfo, now time.Time) {
 	t.noteEvent(ev, t.said)
 }
 
+// words is what the person wrote with ct: the question and the pinned goal, a
+// typed answer, or why they rejected a proposal.
+func words(ct ClientTurn) string {
+	text := strings.TrimSpace(ct.Text)
+	switch {
+	case ct.Kind == TurnAsk:
+		return withGoal(text, ct.Goal)
+	case ct.Kind == TurnAnswer && ct.Choice == nil:
+		return text
+	case ct.Kind == TurnResult && ct.Outcome == OutcomeRejected && strings.TrimSpace(ct.Detail) != "":
+		return "Rejected the proposal: " + strings.TrimSpace(ct.Detail)
+	}
+	return ""
+}
+
+func withGoal(text, goal string) string {
+	if text == "" || goal == "" {
+		return text
+	}
+	return text + "\nGoal: " + goal
+}
+
 // asked is what the person wrote since their last question, that included: the
-// text that led to what the model does now.
+// text that led to what the model does now. What they wrote while the question
+// log was off stays out, whatever the level is now.
 func (t *turn) asked() string {
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
@@ -131,12 +188,18 @@ func (t *turn) asked() string {
 		if it.Kind != ItemUser && it.Kind != ItemAnswer {
 			continue
 		}
-		parts = append([]string{it.Text}, parts...)
+		if it.Logged {
+			parts = append([]string{it.Text}, parts...)
+		}
 		if it.Kind == ItemUser {
 			break
 		}
 	}
-	return strings.Join(parts, "\n")
+	text := withGoal(strings.Join(parts, "\n"), t.c.goal)
+	if t.kind == TurnResult {
+		text = strings.TrimSpace(text + "\n" + t.said)
+	}
+	return text
 }
 
 // policyObject is the object of act as the audit log names it.

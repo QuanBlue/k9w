@@ -257,8 +257,8 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 			skipped = append(skipped, p.name+": the backup has none; what is set here stays")
 			continue
 		}
-		if _, ok := b.Parts[p.name]; !ok && isEvents(p.name) && keepsEvents(b, cur.Parts[PartKeys]) {
-			skipped = append(skipped, p.name+": "+keptEventsNote)
+		if keepsUserLog(b, cur.Parts[PartKeys], p.name) {
+			skipped = append(skipped, p.name+": "+keptUserLogNote)
 			continue
 		}
 		data := maps.Clone(b.Parts[p.name])

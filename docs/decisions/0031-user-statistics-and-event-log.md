@@ -14,11 +14,15 @@ lives in the memory of one replica, so it cannot answer such a question later.
 1. **Counters per user** in one more central document (`k9w-user-stats`), with the buckets and the 90 days of
    the statistics. They hold counts and names only.
 2. **An event log** of what k9w refused (`k9w-events-0` to `-7`): time, account, address or chat, object,
-   reason. Sealed with a key derived from `conv-key`, kept 30 days, at most 1000 refusals and 1000 questions
-   per user, so nobody fills the log of the others.
+   reason. Sealed with a key derived from `conv-key`, kept 30 days, per user at most 1000 refusals of
+   the assistant, 1000 other refusals, 300 sign-in failures and 1000 ordinary questions. The limits are apart,
+   so a flood of cheap refusals, or of sign-ins in a user's name, does not push out a refused question.
 3. **The text of a question is stored here, as far as the setting `questionLog` allows:** `refused` (the
-   default), `all` or `off`. It is redacted first, then cut to 2000 characters. The answer is never stored.
-   A turn uses the lower of the level it began with and the one in effect. The file lock and the change audit
+   default), `all` or `off`. It holds what the model gets from the person: the question, the pinned goal, the
+   reason of a rejection, a quoted chat message. It is redacted first, then cut to 2000 characters around what
+   the guard matched, with a mark. The answer is never stored.
+   A turn uses the lower of the level it began with and the one in effect, and what was
+   typed at `off` is never stored later. A configuration saved without the field keeps the level. The file lock and the change audit
    of the assistant's settings apply.
 4. **Only a super-admin reads the text.** A cluster admin sees that there was a question, for its clusters.
    Reading is audited (`ai_questions_read`, once per reader and target in 10 minutes per replica), and so is

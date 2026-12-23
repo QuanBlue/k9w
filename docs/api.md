@@ -615,7 +615,7 @@ the sessions of every replica.
 |---|---|---|
 | GET | `/api/admin/stats/users?range&tz` | One row per user: last seen, use, questions, tokens, cost, sign-ins, actions, refusals, flags |
 | GET | `/api/admin/stats/users/{user}?range&tz` | The row, `points` over time and the breakdowns of one user; `404 not_found` |
-| GET | `/api/admin/stats/events?user&type&cluster&channel&q&after&before&limit` | What was refused, newest first. `before` (milliseconds) is the paging cursor; `limit` is 50, at most 200; `type=refusals` is all but ordinary questions. `429 busy` while two searches run |
+| GET | `/api/admin/stats/events?user&type&cluster&channel&q&after&before&limit` | What was refused, newest first. `before` (milliseconds) is the paging cursor; `limit` is 50, at most 200; `type=refusals` is all but ordinary questions. `stale: true`: some records could not be written yet. `429 busy` while two searches run |
 | DELETE | `/api/admin/stats/events/{user}` | `204`; super-admin, CSRF and step-up |
 
 The fields are in [section 10 of the plan](plans/user-statistics.md#10-contract). `question` is filled for a

@@ -137,6 +137,23 @@ func TestUserStatsAlwaysAndEventsWithConversations(t *testing.T) {
 	}
 }
 
+// A backup of a k9w before the event log, conversations included.
+func TestRestoreOfAnOlderBackupKeepsTheUserLog(t *testing.T) {
+	ctx := context.Background()
+	src := clusterEnv("a")
+	seed(t, src, "a")
+	seedUserLog(t, src, "a")
+	file, _ := export(t, src, ExportOptions{Conversations: true})
+	b := open(t, file)
+	maps.DeleteFunc(b.Parts, func(n string, _ map[string][]byte) bool { return n == PartUserStats || isEvents(n) })
+	if _, err := Restore(ctx, b, src, restoreOpts(t, &memSafety{}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if c, l := userLog(t, src); c != "a" || l != "question of a" {
+		t.Fatalf("%q %q", c, l)
+	}
+}
+
 // refusing answers as the API server does for a Secret the Role does not name.
 type refusing struct{ err error }
 

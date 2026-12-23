@@ -121,7 +121,10 @@ Built on the Settings layout (matching Security): uppercase sections (`BACKUP`, 
 
 ## 7. Statistics
 
-Charts for 24 hours (<kbd>d</kbd>), 7 days (<kbd>w</kbd>) or 30 days (<kbd>m</kbd>), with <kbd>r</kbd> to refresh (timestamps follow the configured `timezone` with a UTC toggle): assistant questions, tokens and estimated cost, turn times and errors, logins, active sessions, audited actions, refused requests and time of use per user. Only counts and durations are kept, never text, for 90 days.
+Charts for 24 hours (<kbd>d</kbd>), 7 days (<kbd>w</kbd>) or 30 days (<kbd>m</kbd>), with <kbd>r</kbd> to refresh (timestamps follow the configured `timezone` with a UTC toggle): assistant questions, tokens and estimated cost, turn times and errors, logins, active sessions, audited actions, refused requests and time of use per user. Only counts and durations are kept here, for 90 days.
+
+- **Users**: one row per account with use, tokens, sign-ins, actions and refusals; <kbd>Enter</kbd> opens its page with charts and a timeline.
+- **Refused**: what k9w refused in the last 30 days, with user, time, address or chat, object and reason. A super-admin also reads the refused question; **Admin > AI > Guardrails > Question log** sets which are kept (`refused only`, `all questions`, `off`). Reads are audited, and users are told in the assistant.
 
 - **Security events** (super-admin): counts likely attacks and deliberate sabotage — failed sign-ins and 2FA, lockouts, overreach and refusals (excluding ordinary cluster read refusals), abnormal requests (CSRF, bad origin, dead session, refused WebSocket, malformed body), bursts of deletes and refused assistant requests — over time, by kind, top suspicious IPs and top suspicious users.
 - An IP or user crossing a threshold (in 10 minutes, or 10 destructive actions in 5 minutes) is highlighted in red and writes one `suspected_attack` audit line (and notifies a linked Telegram group or configured Mattermost-compatible channel if its Suspected attack rule is enabled). Nothing is automatically blocked. Clicking an IP or user row opens the Audit log filtered to it.

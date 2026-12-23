@@ -1159,7 +1159,7 @@ export const en: Section[] = [
               "Ask, e.g. why a pod keeps restarting. On a new conversation `alt-1` to `alt-6` fill a suggestion.",
             ],
           },
-          { warn: "The secret filter is best effort. Do not paste secrets into a question." },
+          { warn: "The secret filter is best effort. Do not paste secrets into a question. A line under the input says when administrators can read questions." },
           {
             keys: [
               ["enter", "Send (`shift-enter`: new line; or click `<Send>`)"],
@@ -1673,14 +1673,21 @@ export const en: Section[] = [
           {
             keys: [
               ["d w m", "24 hours, 7 days, 30 days"],
+              ["[ / ]", "Overview, Users, Refused"],
+              ["Enter", "Users: the page of a user. Refused: the whole record"],
+              ["s / Shift-s", "Users: sort, reverse"],
+              ["/", "Filter the users, or search the refusals"],
+              ["o", "Load older refusals"],
               ["r", "Read again"],
               ["j k", "Scroll"],
               ["Esc", "Back"],
             ],
           },
-          { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). `Avg use / user` and `Time of use by user` count the time people are active in k9w: requests at most 5 minutes apart are one stretch, background refreshes do not count. Only counts and names are kept, never messages or secrets, for 90 days; without a volume or cluster they are lost at restart." },
+          { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). `Avg use / user` and `Time of use by user` count the time people are active in k9w: requests at most 5 minutes apart are one stretch, background refreshes do not count. Here only counts and names are kept, for 90 days; without a volume or cluster they are lost at restart." },
+          { text: "`Users` lists what each account used and was refused; its page has charts and a timeline. `Refused` lists what k9w refused in the last 30 days: who, when, from which address or chat, on which object and why." },
+          { text: "For the assistant you also read the refused question. `Question log` in [[ai]] > Guardrails says which are kept: `refused only` (the default), `all questions` or `off`. People are told in the assistant, each read is in the audit log, and answers are never kept. When the model itself declines in its answer, only `all questions` shows it. `ctrl-d` on a user's page deletes the user's records.", need: "super-admin" },
           { text: "`Security events` counts likely attacks and sabotage: failed sign-ins and 2FA, requests refused by protection or roles, changes, shells and log reads the cluster refused (not reads of lists and objects), forged or dead sessions and other abnormal requests, bursts of deletes and refused assistant requests. An address or user is red when it crossed a threshold in 10 minutes (or deleted 10 things in 5); k9w then writes one `suspected_attack` line to the audit log. Click a row to see its events there. Nothing is blocked because of a mark; with Telegram alerts on (Admin > Clusters, `n`), the linked group is told.", need: "super-admin" },
-          { text: "A k9w cluster admin sees the statistics of its clusters only.", need: "!super-admin" },
+          { text: "A k9w cluster admin sees the statistics and refusals of its clusters only, and that there was a question, not its text.", need: "!super-admin" },
         ],
       },
       {

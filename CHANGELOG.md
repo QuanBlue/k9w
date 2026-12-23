@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-23
+
 ### Changed
 
 - **Right-sizing:** when the Prometheus answers but holds no container metrics, or none with the labels k9w needs, the page says so, with the way to fix it, instead of "collecting data (0h of 24h)" and "0h of 30d". The Volumes tab does the same for volume statistics, and the assistant's right-sizing tool reports it.
@@ -2084,7 +2086,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.2...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.3...HEAD
+[0.19.3]: https://github.com/QuanBlue/k9w/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/QuanBlue/k9w/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/QuanBlue/k9w/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/QuanBlue/k9w/compare/v0.18.0...v0.19.0

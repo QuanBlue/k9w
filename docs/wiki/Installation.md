@@ -19,7 +19,7 @@ Deploy k9w in a Kubernetes cluster using the signed OCI Helm chart behind TLS (I
 ## Helm
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.19.2 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.19.3 \
   -n k9w --create-namespace -f values.yaml
 ```
 
@@ -43,7 +43,7 @@ See [Performance](Performance) for the compressed layers by architecture, execut
 
 | Tag | Meaning |
 |---|---|
-| `ghcr.io/quanblue/k9w:0.19.2` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
+| `ghcr.io/quanblue/k9w:0.19.3` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
 | `ghcr.io/quanblue/k9w:edge` | Follows `master`. It moves: pin it with `image.digest`, or set `image.pullPolicy=Always` |
 
 Images are signed with cosign: [verify the image](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image).

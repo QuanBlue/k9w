@@ -61,7 +61,12 @@ import { visible } from "./text/visible";
 
 // Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
 // first paint of a table never waits for them and they cost nothing until they are opened.
-const Help = lazyDialog(() => import("./components/Help").then((m) => ({ default: m.Help })), "the help", (p) => p.onClose());
+const Help = lazyDialog(
+  () => import("./components/Help").then((m) => ({ default: m.Help })),
+  "the help",
+  (p) => p.onClose(),
+  true, // "g", "?", "q" and Esc of the help are handled below, also while it loads
+);
 const EditView = lazyView(() => import("./views/EditView").then((m) => ({ default: m.EditView })), "Edit", "the YAML editor");
 const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ default: m.AdminView })), "Admin", "the admin console");
 const ProfileView = lazyView(() => import("./views/ProfileView"), "Profile", "the profile page");

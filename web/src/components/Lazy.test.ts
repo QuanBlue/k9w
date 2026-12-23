@@ -160,6 +160,23 @@ describe("lazyDialog", () => {
     t.dispose();
   });
 
+  it("leaves the keys to the app when the app handles the dialog's keys, and shows the dialog", async () => {
+    const d = deferred();
+    const onClose = vi.fn();
+    const t = mount(lazyDialog(d.load, "the help", (p: Props) => p.onClose(), true), { name: "help", onClose });
+    const backdrop = find(t.root, (n) => String(n.props.class).includes("menu-backdrop"))!;
+    // Not held, and no [data-modal]: App.tsx would leave the keys of a modal alone.
+    expect(held.size).toBe(0);
+    expect(backdrop.props["data-modal"]).toBeUndefined();
+    expect(backdrop.props.tabindex).toBe("-1");
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop, preventDefault() {} });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    d.resolve();
+    await flush();
+    expect(textOf(t.root)).toBe("content of help");
+    t.dispose();
+  });
+
   it("replaces the backdrop with the dialog and drops its key listener", async () => {
     const d = deferred();
     const onClose = vi.fn();

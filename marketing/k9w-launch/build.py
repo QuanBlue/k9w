@@ -9,7 +9,7 @@ from pathlib import Path
 import score
 dur = lambda f: float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]))
 L = json.loads(Path("lines.json").read_text()); V, t, prev = {}, 0.0, None
-MIN = {"d1": 3.2, "d2": 2.7, "e1": 2.2, "t1": 4.0, "f1": 2.6, "f1b": 1.6, "g1": 1.6, "g2": 2.8, "g2c": 2.9, "g3": 2.0, "g3b": 3.0, "h1": 1.4, "i1": 1.6, "i1b": 1.8, "i1c": 2.7, "i2": 3.9, "i3": 1.4, "i4": 1.3, "i5": 1.4, "i6": 1.4, "i7": 1.4, "i8": 1.6, "j1": 4.1}
+MIN = {"d1": 3.2, "d2": 2.7, "e1": 2.2, "t1": 3.8, "f1": 2.6, "f1b": 1.6, "g1": 1.6, "g2": 2.8, "g2c": 2.9, "g3": 2.0, "g3b": 3.0, "h1": 1.9, "i1": 1.6, "i1b": 1.8, "i1c": 2.7, "i2": 4.7, "i3": 1.6, "i4": 1.5, "i5": 1.5, "i6": 1.6, "i7": 1.5, "j1": 4.1}
 for i, text, vi, _sp, gap, _say in L:
     s = t + gap
     if prev in MIN: s = max(s, V[prev]["s"] + MIN[prev])
@@ -23,11 +23,31 @@ fx = [("notification", S("a2") - .45, .5), ("error", S("b1") - .1, .28), ("error
 fx += [("notification", S("a2") + .62, .5)]
 fx += [("notification", S("b5") + k * .42, .24) for k in range(4)]
 fx += [("pop", S("c2") + .1, .5), ("impact-bass-1", drop, .6), ("whoosh", S("d2") - .35, .4), ("whoosh-short", S("e1") - .35, .35), ("whoosh-short", S("t1") - .2, .35), ("error", S("t1") + 1.95, .3), ("whoosh-short", S("f1") - .2, .35), ("typing", S("g1"), .28), ("click-soft", S("g3b") + 2.0, .9), ("chime", S("h1") - .2, .5), ("typing", S("i2") + 1.4, .28), ("typing", S("i2") + 2.7, .28)]
-fx += [("whoosh-short", S(f"i{k}") - .12, .34) for k in range(1, 9)] + [("impact-bass-2", S("j1") + x, .34) for x in (-.1, 1.2, 2.5)] + [("chime", S("l1") - .25, .4)]
+fx += [("whoosh-short", S(f"i{k}") - .12, .34) for k in range(1, 8)] + [("impact-bass-2", S("j1") + x, .34) for x in (-.1, 1.2, 2.5)] + [("chime", S("l1") - .25, .4)]
 A += [(f"sx{n}", f"assets/sfx/{f}.mp3", at, min(dur(f"assets/sfx/{f}.mp3"), 1.1 if f == "typing" else 9), round(v * (.22 if "impact" in f else .45), 3)) for n, (f, at, v) in enumerate(fx)]
 A += [(f"vo_{i}", f"assets/vo/{i}.mp3", S(i), E(i) - S(i), 1) for i in V]
 audio = "\n".join(f'<audio id="{i}" src="{f}" data-start="{round(max(0, a), 3)}" data-duration="{round(min(d, TOT - a), 3)}" data-volume="{round(v * .87, 3)}"></audio>' for i, f, a, d, v in A)
-h = Path("film.html").read_text().replace("__TOT__", str(TOT)).replace("__V__", json.dumps(V)).replace("__DROP__", str(round(drop, 3))).replace("<!--AUDIO-->", audio)
+# The app on screen is always a recording of the real thing (capture/README.md). Each scene takes parts of a
+# recording, [from, to, seconds on screen], so that what happens lands on the words.
+def parts(i, end, *p):
+    left = end - (S(i) - .15) - sum(x[2] for x in p if x[2]); return [(a, b, d or max(.2, left)) for a, b, d in p]
+CLIPS = {"tm": ("tm", "t1", parts("t1", S("f1") + .12, (.3, 1.25, 1.55), (1.25, 3.0, .75), (3.0, 4.2, 0))),
+         "xray": ("xray", "f1", parts("f1", S("g1") + .02, (.75, 1.35, .6), (1.35, 3.6, 0))),
+         "ai": ("ai", "g1", parts("g1", S("h1") + .02, (.3, 2.0, S("g2") - S("g1")), (2.0, 4.6, S("g2c") - S("g2") + .1), (4.65, 7.4, S("g3") - S("g2c") - .1), (7.44, 9.2, S("g3b") - S("g3") + 1.9), (9.85, 11.6, 0))),
+         "back": ("back", "h1", parts("h1", S("i1") + .12, (.3, 3.3, 0))),
+         "rs": ("rs", "i1", parts("i1", S("i2") + .12, (.9, 1.95, S("i1c") - S("i1") + .75), (1.95, 4.4, 0))),
+         "dbg": ("dbg", "i2", parts("i2", S("i3") + .12, (.3, 1.7, 1.2), (2.9, 6.3, 1.9), (6.4, 9.6, 0))),
+         "term": ("term", "i3", parts("i3", S("i4") + .12, (.7, 4.9, 0))), "helm": ("helm", "i4", parts("i4", S("i5") + .12, (.9, 3.2, 0))),
+         "al": ("al", "i5", parts("i5", S("i6") + .12, (.5, 2.1, 0))), "hist": ("hist", "i6", parts("i6", S("i7") + .12, (.3, 2.9, 0))),
+         "logs": ("logs", "i7", parts("i7", S("j1") + .12, (.2, 3.8, 0)))}
+Path("assets/clips").mkdir(exist_ok=True); vid = {}
+for n, (src, i, ps) in CLIPS.items():
+    f = "".join(f"[0:v]trim={a}:{b},setpts=(PTS-STARTPTS)*{d / (b - a):.5f}[v{k}];" for k, (a, b, d) in enumerate(ps)); d = sum(p[2] for p in ps)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"capture/raw/{src}.mp4", "-filter_complex", f + "".join(f"[v{k}]" for k in range(len(ps))) + f"concat=n={len(ps)}:v=1,fps=30,tpad=stop_mode=clone:stop_duration=0.4[o]", "-map", "[o]", "-t", f"{d + .2:.3f}", "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "15", f"assets/clips/{n}.mp4"], check=True)
+    vid[n] = f'<video id="v-{n}" class="clip" src="assets/clips/{n}.mp4" data-start="{S(i) - .15:.3f}" data-duration="{d:.3f}" data-media-start="0" muted playsinline style="display:block;width:100%"></video>'
+h = Path("film.html").read_text()
+for n, v in vid.items(): h = h.replace(f"<!--V:{n}-->", v)
+h = h.replace("__TOT__", str(TOT)).replace("__V__", json.dumps(V)).replace("__DROP__", str(round(drop, 3))).replace("<!--AUDIO-->", audio)
 Path("index.html").write_text(h)
 def ts(x): return f"{int(x//3600):02}:{int(x//60%60):02}:{int(x%60):02},{int(x*1000%1000):03}"
 Path("subs").mkdir(exist_ok=True)

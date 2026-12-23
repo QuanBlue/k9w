@@ -48,7 +48,7 @@ Flow, 6 giây
 Medium close-up. The engineer looks down at the phone held low, face lit softly by its light, calm and focused, taps once with a thumb, then a small satisfied half smile. The phone screen is never visible to camera. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: vẫn còn nóng (1:10 đến 1:13)
+### Cảnh D: vẫn còn nóng (1:11 đến 1:13)
 
 Flow, 8 giây, giữ 4 giây
 
@@ -75,7 +75,7 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 0:21 | On your PC, or right on your phone. |
 | 0:23 | What's broken is already on top. |
 | 0:26 | The traffic map shows who calls who, and where it breaks. |
-| 0:30 | XRay it, and see everything it touches. |
+| 0:29 | XRay it, and see everything it touches. |
 | 0:32 | There. That one config. |
 | 0:34 | Ask the AI what went wrong. |
 | 0:35 | It digs through the logs, the config, the services. |
@@ -87,14 +87,13 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 0:49 | You actually use this much. |
 | 0:51 | k9w shows you the right size. |
 | 0:54 | No tools in the pod? Drop some in. |
-| 0:58 | Split your terminals. |
-| 0:59 | Roll back Helm. |
-| 1:00 | Route every alert. |
-| 1:02 | See who changed what. |
-| 1:03 | Follow every log. |
-| 1:04 | Switch clusters. |
+| 0:59 | Split your terminals. |
+| 1:00 | Roll back Helm. |
+| 1:02 | Route every alert. |
+| 1:03 | See who changed what. |
+| 1:05 | Follow every log. |
 | 1:06 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 1:10 | And your noodles? |
+| 1:11 | And your noodles? |
 | 1:12 | Still hot. |
 | 1:13 | k9w.dev. Free, and open source. |
 
@@ -102,4 +101,4 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 
 - AI, debug container và thao tác ghi đều phải bật mới có. Giữ dòng ghi chú ở cảnh AI: UI chụp với model giả lập.
 - Không nói production-ready hay đã kiểm toán bảo mật. Giữ dòng "Not affiliated with k9s" và "Pre-1.0".
-- Không để AI vẽ giao diện app: mọi màn hình trong phim là ảnh chụp k9w, hoặc dựng lại theo UI với dữ liệu mẫu. Traffic map, AI, debug container và Right-size đều phải bật mới có. Số liệu ở cảnh Traffic map, Right-size, log, danh sách cụm và Change history là mẫu.
+- Không để AI vẽ giao diện app: mọi màn hình trong phim là quay từ k9w thật trên cụm thật (`capture/README.md`). Số liệu của Traffic map và Right-size là mẫu, model của AI là kịch bản.

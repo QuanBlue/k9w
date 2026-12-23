@@ -1,0 +1,8 @@
+import {chromium,page,sleep,cmd,rec} from "./lib.mjs";import {createHmac} from "node:crypto";import {readFileSync} from "node:fs";
+const b32=s=>{let v=0,n=0;const o=[];for(const c of s){v=(v<<5)|"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);n+=5;if(n>=8){o.push((v>>>(n-8))&255);n-=8;v&=(1<<n)-1}}return Buffer.from(o)};
+const code=(s,k=0)=>{const m=Buffer.alloc(8);m.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)+k));const h=createHmac("sha1",b32(s)).update(m).digest(),a=h[19]&15;return String((h.readUInt32BE(a)&0x7fffffff)%1e6).padStart(6,"0")};
+const b=await chromium.launch(),p=await page(b,{url:"http://127.0.0.1:18210/"});p.setDefaultTimeout(6000);
+await p.fill("#login-user","alice");await p.fill("#login-pass",readFileSync("loc/pw","utf8").trim());await p.press("#login-pass","Enter");await p.locator("#totp-code").waitFor();await p.fill("#totp-code",code(readFileSync("loc/seed","utf8"))).catch(()=>{});await p.press("#totp-code","Enter",{timeout:1500}).catch(()=>{});await sleep(2200);
+for(const e of await p.getByText("×",{exact:true}).all())await e.click({timeout:300}).catch(()=>{});
+await cmd(p,"pods shop",900);await rec(p,"al",async m=>{await p.keyboard.type(":alerts",{delay:45});await p.keyboard.press("Enter");m("go");await sleep(1300);await p.keyboard.press("j");await sleep(300);m("open");await p.keyboard.press("Enter");await sleep(1200)});await p.screenshot({path:"e-al2.png"});await p.keyboard.press("Escape");await sleep(300);await p.screenshot({path:"e-al.png"});
+await p.setViewportSize({width:372,height:760});await sleep(1200);await p.screenshot({path:"e-alm.png"});await cmd(p,"overview",1800);await p.screenshot({path:"e-ovm.png"});await b.close()

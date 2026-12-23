@@ -31,8 +31,6 @@ def make(T, out):
     drone = flt((2 * (ph % 1) - 1) + (2 * (ph * 1.4142 % 1) - 1) * .7, 700) * (.12 + .5 * u ** 1.5)
     put(drone, a, .42, rev=.2)
     nz = rng.normal(size=len(t)); put(flt(nz, [1500, 6000], "band") * u ** 3 * .5, a, .30)
-    for k in range(int((p - T["call"]) / .11)):   # the call: a small marimba ringtone
-        if k % 8 < 6: put(pluck([88, 83, 88, 91, 88, 83][k % 8], .3), T["call"] + k * .11, .55, .2, .3)
     x = a
     while x < z - .05:
         q = (x - a) / (z - a); put(kick(1, 50), x, .55 + .4 * q); put(kick(.6, 44), x + .13, .5 + .3 * q); x += .62 - .33 * q

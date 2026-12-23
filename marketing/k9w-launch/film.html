@@ -178,7 +178,7 @@ tl.to(["#al1","#al2"],{y:-700,opacity:0,duration:.28,ease:"power3.in",stagger:.0
 tl.fromTo(".ring",{scale:1,opacity:.9},{scale:1.900,opacity:0,duration:.75,repeat:1,ease:"power2.out"},call+.05);tl.fromTo("#bs",{x:0},{x:0,duration:.01},near);
 tl.fromTo("#b3d",{x:0},{x:5,duration:.05,repeat:Math.floor((panic-call-.35)/.05)|1,yoyo:true,ease:"none"},call);
 tl.to("#call",{opacity:0,duration:.24,ease:"sine.inOut"},panic-.2);tl.set("#dot",{autoAlpha:0},panic+.02);
-tl.fromTo("#ic0",{rotation:-14,transformOrigin:"50% 50%"},{rotation:14,duration:.09,repeat:13,yoyo:true,ease:"sine.inOut"},call+.05);
+tl.fromTo("#ic0",{rotation:-14,transformOrigin:"50% 50%"},{rotation:14,duration:.09,repeat:19,yoyo:true,ease:"sine.inOut"},call+.05);
 // ---------- 2. panic: hard cuts, shake, heartbeat, counters
 // 1. bolt upright. 2. the laptop, the VPN and every file on that one screen. 3. an hour of logs
 const b1=s("b1")-.12,b2=s("b2")-.12,b5=s("b5")-.12;show("#b2",b2,b5);show("#b5",b5,stop);
@@ -238,19 +238,19 @@ tl.fromTo("#pc",{x:-260,scale:.86,opacity:0},{x:0,scale:1,opacity:1,duration:.6,
 // ---------- 5. the app. Every screen below is a recording of k9w on a live cluster; only the camera is ours.
 // view(scene, at, [x0,y0,x1,y1], seconds): show exactly that part of the recording (its own pixels). The frame takes the
 // shape of the part, so nothing around it gets in.
-const view=(i,at,[x0,y0,x1,y1],d=0)=>{const g=22,k=Math.min((1800-2*g)/(x1-x0),(690-2*g)/(y1-y0)),w=(x1-x0)*k+2*g,H=(y1-y0)*k+2*g,b={left:960-w/2,top:545-H/2,width:w,height:H},c={x:g-4-x0*k,y:g-4-y0*k,scale:k,clipPath:`inset(${y0}px calc(100% - ${x1}px) calc(100% - ${y1}px) ${x0}px)`},o={duration:d,ease:"power2.inOut"};
+const view=(i,at,[x0,y0,x1,y1],d=0)=>{const g=18,k=Math.min((1868-2*g)/(x1-x0),(704-2*g)/(y1-y0)),w=(x1-x0)*k+2*g,H=(y1-y0)*k+2*g,b={left:960-w/2,top:545-H/2,width:w,height:H},c={x:g-4-x0*k,y:g-4-y0*k,scale:k,clipPath:`inset(${y0}px calc(100% - ${x1}px) calc(100% - ${y1}px) ${x0}px)`},o={duration:d,ease:"power2.inOut"};
 d?(tl.to("#vp-"+i,{...b,...o},at),tl.to("#cam-"+i,{...c,...o},at)):(tl.set("#vp-"+i,b,at),tl.set("#cam-"+i,c,at))};
 // ring(scene, at, [x0, x1, y]): a box around the text from x0 to x1, centred on y (pixels of the recording)
 const ring=(i,at,r)=>{const e="#rg-"+i;tl.set(e,{left:r[0]-15,top:r[2]-22,width:r[1]-r[0]+30,height:44},at);tl.fromTo(e,{opacity:0,scale:1.12},{opacity:1,scale:1,duration:.22,ease:"power3.out",immediateRender:false},at)};
 document.querySelectorAll(".rg").forEach(e=>tl.set(e,{opacity:0},0));
 const enter=(i,at,b,t)=>{show("#"+i,at-.2,b+.25);tl.fromTo("#"+i,{opacity:0},{opacity:1,duration:.4,ease:"sine.inOut"},at-.2);if(t)say("#t-"+i,t,at-.05,{st:.06,d:.4});tl.fromTo("#vp-"+i,{y:36},{y:0,duration:.6,ease:"power2.out"},at-.2)};
 enter("ov",s("e1"),s("t1"),"See it *first.");view("ov",0,[14,286,2226,1202]);view("ov",s("e1")+.6,[34,374,1224,762],.9);ring("ov",s("e1")+1.55,[60,1199,578]);
-enter("tm",s("t1"),s("f1"),"Traffic map");view("tm",0,[50,490,2032,902]);view("tm",s("t1")+2.2,[733,387,2046,873],1.1);
-enter("xr",s("f1"),s("i1"),"XRay");view("xr",0,[24,326,2056,696]);view("xr",s("f1")+.9,[24,326,1600,696],1);ring("xr",s("f1")+2.1,[174,760,636]);
-enter("f1",s("i1"),s("i2"),"Right-size");view("f1",0,[24,326,2012,584]);view("f1",s("i1")+.35,[1072,498,1548,584],.8);ring("f1",s("i1")+1.1,[1092,1166,556]);ring("f1",s("i1b")+.15,[1342,1401,556]);ring("f1",s("i1c")+.1,[1459,1518,556]);tl.to("#rg-f1",{opacity:0,duration:.15},s("i1c")+.6);view("f1",s("i1c")+.74,[480,356,1602,814]);tl.fromTo("#vp-f1",{opacity:.0},{opacity:1,duration:.35,immediateRender:false},s("i1c")+.74);
+enter("tm",s("t1"),s("f1"),"Traffic map");view("tm",0,[486,508,1581,888]);view("tm",s("t1")+2.2,[733,387,2046,873],1.1);
+enter("xr",s("f1"),s("i1"),"XRay");view("xr",0,[24,326,1600,696]);view("xr",s("f1")+.8,[24,326,850,696],1.1);ring("xr",s("f1")+2.1,[174,760,636]);
+enter("f1",s("i1"),s("i2"),"Right-size");view("f1",0,[1064,498,1550,584]);ring("f1",s("i1")+.7,[1092,1166,556]);ring("f1",s("i1b")+.15,[1342,1401,556]);ring("f1",s("i1c")+.1,[1459,1518,556]);tl.to("#rg-f1",{opacity:0,duration:.15},s("i1c")+.6);view("f1",s("i1c")+.74,[480,356,1602,814]);tl.fromTo("#vp-f1",{opacity:.0},{opacity:1,duration:.35,immediateRender:false},s("i1c")+.74);
 enter("f2",s("i2"),s("i3"),"No tools in the pod? *Drop *some *in.");tl.set("#t-f2",{fontSize:104,top:52},0);view("f2",0,[460,188,1618,548]);view("f2",s("i2")+1.5,[36,394,1200,644]);tl.fromTo("#vp-f2",{opacity:0},{opacity:1,duration:.35,immediateRender:false},s("i2")+1.5);
-// the quick ones: one still frame each, no more zooms
-[["f3","i3","i4","Split terminals",[32,324,2050,620]],["f4","i4","i5","Helm rollback",[478,396,1606,774]],["f5","i5","i6","Every alert",[24,328,1748,658]],["f6","i6","j1","Change history",[24,392,2046,904]]].forEach(([f,i,n,t,a])=>{enter(f,s(i),s(n),t);view(f,0,a)});
+// the quick ones: no more zooms
+[["f3","i3","i4","Split terminals",[28,396,1034,616],[1042,396,2048,616]],["f4","i4","i5","Helm rollback",[478,396,1606,774]],["f5","i5","i6","Every alert",[344,328,1410,658]],["f6","i6","j1","Change history",[526,392,2046,582]]].forEach(([f,i,n,t,a,b])=>{enter(f,s(i),s(n),t);view(f,0,a);if(b)view(f,s(i)+.9,b,1.2)}); // the two terminals: a slow pan
 // safety stamps
 show("#sf",s("j1")-.12,soft+.02);wipe("#sf",s("j1")-.12,0);const J=e("j1")-s("j1");[["Read-only",0],["Two-factor",.33],["Your RBAC",.68]].forEach(([t,o],i)=>slam("#s"+(i+1),t,s("j1")+J*o-.04));
 tl.set("#dot",{backgroundColor:"#140d14",x:960,y:540,scale:0,autoAlpha:1},soft-.4);dot(soft-.36,{scale:27},.36,"power3.in");

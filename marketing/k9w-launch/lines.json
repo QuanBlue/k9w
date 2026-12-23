@@ -1,7 +1,7 @@
 [
  ["a1", "3:07 AM. You're finally asleep.", "3:07 sáng. Bạn vừa mới ngủ được.", 0.98, 0.3, "Three oh seven A M. You're finally asleep."],
  ["a2", "Then your phone goes off.", "Rồi điện thoại reo.", 1.08, 0.5, ""],
- ["b1", "Get up.", "Bật dậy.", 1.2, 1.55, "Get up!"],
+ ["b1", "Get up.", "Bật dậy.", 1.2, 2.15, "Get up!"],
  ["b2", "Find the laptop.", "Tìm laptop.", 1.25, 0.05, ""],
  ["b3", "Wait for the VPN.", "Chờ VPN.", 1.25, 0.05, "Wait for the V P N."],
  ["b4", "Which cluster? Which kubeconfig? Who has access?", "Cụm nào? Kubeconfig nào? Ai có quyền?", 1.36, 0.05, "Which cluster? Which kube config? Who has access?"],

@@ -839,7 +839,7 @@ An admin can make k9w connect to another cluster by giving it an API server URL.
   8. Metric labels are untrusted: length-limited, validated, and rendered as plain text only.
   9. Shared-identity clusters follow the same path, enforced by k9w's per-namespace grants.
 - **OBI privileges (`trafficMap.obi.enabled`, off by default).** When enabled, the chart installs OpenTelemetry eBPF Instrumentation as a DaemonSet on the primary cluster only:
-  - Runs as root (`runAsUser: 0`) on `hostNetwork: true` with `privileged: false`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`, `capabilities.drop: [ALL]`, and `capabilities.add: [BPF, NET_RAW]` (the minimum capabilities to load and attach eBPF socket filters; `CAP_PERFMON` is not granted). Namespaces enforcing the `baseline` or `restricted` Pod Security Standard refuse these pods.
+  - Runs as root (`runAsUser: 0`) on `hostNetwork: true` with `privileged: false`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`, `capabilities.drop: [ALL]`, and `capabilities.add: [BPF, NET_RAW, PERFMON]` (`BPF` loads the socket filter, `NET_RAW` attaches it, `PERFMON` is needed for a helper the filter calls: kernels such as 6.8 refuse to load it otherwise). `BPF` with `PERFMON` lets the container load programs that read kernel memory, so treat the image as trusted node software and pin it by digest where that matters. Namespaces enforcing the `baseline` or `restricted` Pod Security Standard refuse these pods.
   - Uses a dedicated ServiceAccount (`<fullname>-obi`) bound to a read-only ClusterRole (`get, list, watch` on `pods`, `services`, `nodes`; `list, watch` on `apps/replicasets`) to map addresses to workload names. It has no access to Secrets and no write verbs.
   - Network mode counts flow bytes only and reads no application payloads into metrics.
   - Its unauthenticated Prometheus metrics port (`trafficMap.obi.port`, default `8999`) binds on every node's host network, where Kubernetes NetworkPolicies usually do not apply; restrict that port to Prometheus in the node firewall.
@@ -1185,8 +1185,8 @@ Every image that [image.yml](../.github/workflows/image.yml) pushes (`:edge`, `:
 
 ```sh
 # A release: the identity names the tag.
-cosign verify ghcr.io/quanblue/k9w:0.19.1 \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.19.1 \
+cosign verify ghcr.io/quanblue/k9w:0.19.2 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.19.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # edge: built from the default branch. The identity ends in the branch's name:
@@ -1201,10 +1201,10 @@ The output names the digest that was verified (`docker-manifest-digest`). Deploy
 Each platform image also has its SPDX SBOM as a signed attestation, attached to the digest of the platform (not of the multi-arch index):
 
 ```sh
-digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.19.1 |
+digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.19.2 |
   jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest')
 cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.19.1 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.19.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >attestation.json
 ```
 

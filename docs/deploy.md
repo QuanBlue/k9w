@@ -22,7 +22,7 @@ render it with `helm template`.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.19.1`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.19.2`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
@@ -1418,8 +1418,7 @@ When both OTel and OBI metrics are present and `trafficMap.source` is `auto`, `o
 - **Double counting and directions.** A call through a Service is reported twice, once for the Service and once for the workload behind it (k9w drops rows where either owner type is `Service`). `direction="response"` runs from the callee back to the caller (k9w swaps it rather than drawing a second arrow). `direction="unknown"` covers UDP such as DNS and connections that were already open when OBI started (shown without an arrow head).
 - **DNS and nodes.** Lookups to CoreDNS are drawn only in the map of `kube-system` and around CoreDNS itself, because every workload makes them. Traffic of a node (kubelet probes, `hostNetwork` pods) appears as External, and does not count as a caller in the Delete and Scale to 0 dialogs.
 - **Multi-node lower bound.** A call between two nodes is reported by the agents on both nodes with the same bytes, while a call inside a node is reported once. k9w takes the maximum over agents (`instance`), never the sum; for workloads spread across several nodes, the reported bytes per second are therefore a **lower bound**.
-- **Log.** OBI warns at start that `CAP_PERFMON` is missing. The network metrics work without it.
-- **Rights.** Not privileged: `CAP_BPF` and `CAP_NET_RAW`, as root, on the host network. Its own ServiceAccount reads pods, services, nodes and replicasets. A namespace that enforces the `baseline` or `restricted` Pod Security Standard refuses these pods. See [security.md](security.md#traffic-map).
+- **Rights.** Not privileged: `CAP_BPF`, `CAP_NET_RAW` and `CAP_PERFMON`, as root, on the host network. Its own ServiceAccount reads pods, services, nodes and replicasets. A namespace that enforces the `baseline` or `restricted` Pod Security Standard refuses these pods. See [security.md](security.md#traffic-map).
 - **Firewall warning.** The metrics port (`trafficMap.obi.port`, default `8999`) is open on the address of every node without authentication, and NetworkPolicies usually do not apply to `hostNetwork` pods. Limit port `8999` to Prometheus in your node firewall.
 - **Nodes.** Linux 5.8 or later with BTF (RHEL family from 4.18).
 - **This cluster only.** Remote clusters need their own OBI install.

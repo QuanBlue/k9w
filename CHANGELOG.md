@@ -7,6 +7,19 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-23
+
+### Changed
+
+- **Terminal upload:** the directory comes first, above the file, and is ready to type in when the form opens.
+- **Assistant:** when an answer ends with a question, the choices open as a menu to pick from instead of plain text (one more, short model call).
+- **Assistant:** stricter rules on facts: it must not state versions, release changes or Helm keys it did not read in the cluster, and must call a cause it did not verify a possible cause.
+
+### Fixed
+
+- **Traffic map (OBI):** the OBI pods crashed on kernels such as 6.8 (Ubuntu 24.04) with "unknown func bpf_trace_printk#6". The chart now grants `CAP_PERFMON`. This lets the pod load eBPF programs that read kernel memory; see the security notes.
+- **Assistant:** the text of a read starts in the same column as the "└" line below it, and that line no longer repeats a word ("events events in ...").
+
 ## [0.19.1] - 2026-12-23
 
 ### Changed
@@ -2062,7 +2075,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.2...HEAD
+[0.19.2]: https://github.com/QuanBlue/k9w/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/QuanBlue/k9w/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/QuanBlue/k9w/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/QuanBlue/k9w/compare/v0.17.0...v0.18.0

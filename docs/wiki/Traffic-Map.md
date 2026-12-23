@@ -40,7 +40,7 @@ With Helm, for every cluster:
 |---|---|---|
 | For | Applications that send traces | Applications without tracing |
 | Shows | Requests per second, failures, latency | Bytes per second |
-| Needs | The `service_graph` connector in a separate Collector per cluster | One pod per node with `CAP_BPF` and `CAP_NET_RAW`; Linux 5.8 or later |
+| Needs | The `service_graph` connector in a separate Collector per cluster | One pod per node with `CAP_BPF`, `CAP_NET_RAW` and `CAP_PERFMON`; Linux 5.8 or later |
 | Metric | `traces_service_graph_*` | `obi_network_flow_bytes_total` |
 
 With `auto` and both sources, OpenTelemetry figures win and OBI only adds the arrows that are missing. The two are never added up.
@@ -91,6 +91,7 @@ Other special names: **External** (outside the cluster, no address shown), **Unt
 |---|---|
 | `:traffic` is not offered | The map is off for this cluster |
 | No metrics source | Set one in **Admin > Clusters > Edit > Metrics source** |
+| The OBI pod restarts with `unknown func bpf_trace_printk#6` | The pod lacks `CAP_PERFMON`: chart versions up to 0.19.1 did not grant it, and kernels such as 6.8 (Ubuntu 24.04) need it. Upgrade the chart; a newer OBI image or another kernel is not needed |
 | No traffic series | The source holds neither metric: check that Prometheus scrapes the graph Collector (`8889`) or OBI (`8999`) |
 | Missing Kubernetes labels | Add the `k8s.*` names to `dimensions` of the connector, and run `k8s_attributes` in the first Collector |
 | The map is empty | Nothing was seen in this window: try all namespaces, or a longer window (<kbd>t</kbd>) |

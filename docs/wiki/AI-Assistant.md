@@ -83,6 +83,8 @@ Check the keys with `k9w ai check`.
 - No writes and no exec. Its Kubernetes client refuses every request that is not a `GET`.
 - No fetching of URLs; answers render no HTML, images or links.
 - Secret values stay masked. Text that looks like a credential is redacted (**best effort**; do not paste secrets).
+- The assistant cannot look anything up on the internet. It is told not to state versions or release changes it did not read in the cluster, but a model can still be wrong: check important conclusions.
+- When it needs a choice from you, it opens a menu; you can always type another answer.
 
 ## Security policy
 

@@ -21,6 +21,14 @@ export interface TrafficNodePanelProps {
   onClose: () => void;
 }
 
+/** What a card without a Kubernetes object stands for. */
+const WHAT: Partial<Record<TrafficNode["kind"], string>> = {
+  External: "outside the cluster",
+  UntracedCaller: "callers that send no traces",
+  OtherNamespaces: "namespaces you cannot list",
+  Unresolved: "no workload or Service found for this name",
+};
+
 export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
   const env = useEnv();
   const [question, setQuestion] = createSignal("");
@@ -34,6 +42,7 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
   const verdict = () => {
     const f = t().in.failed;
     if (!t().callers.length) return "No call to it seen in this window.";
+    if (!hasNumber(t().in.rps)) return "Traffic reaches it; only its bytes are measured, not calls or failures.";
     if (!hasNumber(f)) return "Calls reach it; the source does not tell whether they fail.";
     return f > 0 ? `${formatFailed(f, false)} of the calls to it fail.` : "No call to it failed.";
   };
@@ -95,7 +104,7 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
           </button>
         </div>
         <div class="tm-end-sub">
-          {[n().namespace, real() ? n().kind : "outside the cluster's workloads"].filter(Boolean).join(" · ")}
+          {[n().namespace, real() ? n().kind : WHAT[n().kind]].filter(Boolean).join(" · ")}
           <Show when={hasNumber(n().ready) && hasNumber(n().desired)}>
             {" · "}
             <span classList={{ "tm-side-err": notReady(n()) }}>

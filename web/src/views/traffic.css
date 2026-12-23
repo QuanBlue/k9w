@@ -155,8 +155,28 @@
   min-height: 0;
   padding: 10px 1.5ch;
   overflow-y: auto;
-  border-top: 1px solid var(--sep);
-  border-left: 1px solid var(--sep);
+  /* The colour of the chosen card, so the two belong together and stand out from the map. */
+  border: 1px solid color-mix(in srgb, var(--cursor-bg) 60%, var(--bg));
+  border-left: 3px solid var(--cursor-bg);
+  background: color-mix(in srgb, var(--cursor-bg) 13%, var(--bg));
+}
+
+/* What is in it lies on the page's own colour. */
+.tm-side .tm-stat,
+.tm-side .tm-side-list,
+.tm-side .tm-side-q,
+.tm-side .tm-side-form input,
+.tm-side .adm-tb {
+  background: var(--bg);
+}
+
+/* Dimmed and title colours are too weak on this background in the light themes. */
+.tm-side .tm-end-sub,
+.tm-side .tm-stat-k,
+.tm-side .tm-side-h,
+.tm-side .tm-side-h span,
+.tm-side .tm-side-note {
+  color: var(--text);
 }
 
 .tm-side > * {
@@ -173,7 +193,8 @@
   .tm-side {
     flex: 0 1 auto;
     max-height: 58%;
-    border-left: 0;
+    border-top: 3px solid var(--cursor-bg);
+    border-left-width: 1px;
   }
 }
 
@@ -228,6 +249,9 @@
 .tm-side-list {
   margin: 0;
   padding: 0;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+  overflow: hidden;
   list-style: none;
 }
 
@@ -246,9 +270,13 @@
   cursor: pointer;
 }
 
+.tm-side-list li:last-child .tm-side-row {
+  border-bottom: 0;
+}
+
 .tm-side-row:hover,
 .tm-side-row:focus-visible {
-  background: var(--input-bg);
+  background: color-mix(in srgb, var(--cursor-bg) 22%, var(--bg));
   color: var(--title);
 }
 

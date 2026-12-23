@@ -78,6 +78,30 @@ func queries(window time.Duration) promQueries {
 	}
 }
 
+// Why a Prometheus that answers has nothing to say: waiting does not help, so
+// the report says what to do instead of "collecting data".
+const (
+	NoContainerMetrics = "no usage data: this Prometheus holds no container metrics (container_memory_working_set_bytes), and waiting will not change that. " +
+		"Let it scrape /metrics/cadvisor of the kubelet on every node (kube-prometheus-stack: kubelet.enabled=true). If it serves several clusters, check the PromQL filter of the metrics source"
+	NoContainerLabels = "no usage data: this Prometheus holds container metrics, but none with the labels namespace, pod and container that k9w needs. " +
+		"Check the relabelling of the kubelet (cAdvisor) scrape job: the labels may be dropped or renamed (exported_namespace, pod_name)"
+	NoVolumeMetrics = "no volume usage: this Prometheus holds no volume statistics (kubelet_volume_stats_used_bytes). " +
+		"Let it scrape /metrics of the kubelet on every node; some storage drivers (hostPath, local-path) report none"
+)
+
+// missingUsage says why the usage of a whole cluster is empty; "" when the
+// reason cannot be asked.
+func missingUsage(ctx context.Context, q Query) string {
+	s, err := q(ctx, "count(container_memory_working_set_bytes)")
+	switch {
+	case err != nil:
+		return ""
+	case len(s) > 0 && s[0].Value > 0:
+		return NoContainerLabels
+	}
+	return NoContainerMetrics
+}
+
 type promKey struct{ ns, workload, container string }
 
 // promUsage reads the window from Prometheus.

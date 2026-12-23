@@ -142,6 +142,15 @@ func MemText(v int64) string {
 }
 
 // Describe writes the rows of one workload as text, for the assistant.
+func (u Usages) Describe(rows []Row) string {
+	s := Describe(u.Source, rows)
+	if u.Missing != "" {
+		s += "Note: " + u.Missing + ".\n"
+	}
+	return s
+}
+
+// Describe is the text of rows for the assistant.
 func Describe(source string, rows []Row) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Right-sizing from %s (p95 and peak of the busiest pod). Rule: CPU request = p95 x %.2f rounded up to 5m (min 10m); memory request = max(p95 x %.2f, peak x 1.05) rounded up to 1Mi (min 16Mi); a memory limit is at least the request x 1.5; a CPU limit changes only when it is below the p95. A suggestion needs %dh of data.\n", source, 1+DefaultHeadroom, 1+DefaultHeadroom, MinHours)

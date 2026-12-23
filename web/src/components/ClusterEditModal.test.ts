@@ -895,8 +895,8 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     // Test ok, Error, non-Error
     // The results are one-shot messages: they go to the toast, not into the form.
     await m.btn("Test")!.props.onClick();
-    expect(m.props.onFlash).toHaveBeenLastCalledWith(expect.stringMatching(/^metrics source ok 2\.0 in 10 ms.*Everything k9w reads is there$/), "ok");
-    expect(textOf(m.root)).not.toContain("Everything k9w reads");
+    expect(m.props.onFlash).toHaveBeenLastCalledWith(expect.stringMatching(/^metrics source ok \(version 2\.0, .*10 ms\): everything k9w reads is there$/), "ok");
+    expect(textOf(m.root)).not.toContain("everything k9w reads");
     (m.props.onTestMetrics as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("429 slow down")).mockRejectedValueOnce("raw");
     await m.btn("Test")!.props.onClick();
     expect(m.props.onFlash).toHaveBeenLastCalledWith("metrics source test failed: slow down", "err");

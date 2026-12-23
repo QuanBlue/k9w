@@ -290,9 +290,10 @@ type promCacheKey struct {
 
 // promAnswer is the answer of Prometheus for one window.
 type promAnswer struct {
-	usage map[promKey]Usage
-	at    time.Time
-	err   error
+	usage   map[promKey]Usage
+	missing string
+	at      time.Time
+	err     error
 }
 
 // Source is where usage comes from now: the Prometheus when there is one, else
@@ -308,7 +309,9 @@ func (e *Engine) Source() string {
 type Usages struct {
 	Source string
 	Period Period
-	get    func(Key) (Usage, bool)
+	// Missing says why the source has no usage of any container, and what to do.
+	Missing string
+	get     func(Key) (Usage, bool)
 }
 
 // Get returns the usage of one container; false when nothing is known of it.
@@ -363,23 +366,24 @@ func (e *Engine) Usage(ctx context.Context, p Period) (Usages, error) {
 // UsageFrom reads the period from the Prometheus q, the one of the primary
 // cluster or of another cluster; scope names the source for the cache.
 func (e *Engine) UsageFrom(ctx context.Context, scope string, q Query, p Period) (Usages, error) {
-	m, err := e.fromProm(ctx, scope, q, p.Window())
+	m, missing, err := e.fromProm(ctx, scope, q, p.Window())
 	if err != nil {
 		return Usages{Source: SourcePrometheus, Period: p}, err
 	}
-	return Usages{Source: SourcePrometheus, Period: p, get: func(k Key) (Usage, bool) {
+	return Usages{Source: SourcePrometheus, Period: p, Missing: missing, get: func(k Key) (Usage, bool) {
 		u, ok := m[promKey{k.Namespace, k.Name, k.Container}]
 		return u, ok
 	}}, nil
 }
 
 type promCall struct {
-	done  chan struct{}
-	usage map[promKey]Usage
-	err   error
+	done    chan struct{}
+	usage   map[promKey]Usage
+	missing string
+	err     error
 }
 
-func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window time.Duration) (map[promKey]Usage, error) {
+func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window time.Duration) (map[promKey]Usage, string, error) {
 	now := e.o.Now()
 	key := promCacheKey{scope, window}
 
@@ -392,12 +396,12 @@ func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window tim
 	}
 	a, ok := e.prom[key]
 	ttl := promFresh
-	if a.err != nil {
+	if a.err != nil || a.missing != "" {
 		ttl = promFailed
 	}
 	if ok && now.Sub(a.at) < ttl {
 		e.promMu.Unlock()
-		return a.usage, a.err
+		return a.usage, a.missing, a.err
 	}
 	if e.promCalls == nil {
 		e.promCalls = map[promCacheKey]*promCall{}
@@ -411,12 +415,16 @@ func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window tim
 			pctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 			defer cancel()
 			usage, err := promUsage(pctx, q, window)
+			missing := ""
+			if err == nil && len(usage) == 0 {
+				missing = missingUsage(pctx, q)
+			}
 			e.promMu.Lock()
 			if e.prom == nil {
 				e.prom = map[promCacheKey]promAnswer{}
 			}
-			e.prom[key] = promAnswer{usage: usage, err: err, at: now}
-			call.usage, call.err = usage, err
+			e.prom[key] = promAnswer{usage: usage, missing: missing, err: err, at: now}
+			call.usage, call.missing, call.err = usage, missing, err
 			if e.promCalls[key] == call {
 				delete(e.promCalls, key)
 			}
@@ -428,8 +436,8 @@ func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window tim
 
 	select {
 	case <-call.done:
-		return call.usage, call.err
+		return call.usage, call.missing, call.err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, "", ctx.Err()
 	}
 }

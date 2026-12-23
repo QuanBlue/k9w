@@ -151,6 +151,8 @@ type PVCSection struct {
 	// their capacity but nothing is suggested.
 	Available bool   `json:"available"`
 	Message   string `json:"message,omitempty"`
+	// NoData says why no volume has usage although the source answers.
+	NoData string `json:"noData,omitempty"`
 	// ListError says why the volumes could not be listed (the person's rights).
 	ListError   string     `json:"listError,omitempty"`
 	HorizonDays int        `json:"horizonDays"`
@@ -221,6 +223,8 @@ func BuildPVCs(ctx context.Context, col *Collector, scope string, q Query, infos
 		if now == nil {
 			// Without the current use nothing can be said.
 			sec.Available, sec.Message = false, "the metrics source did not answer for the volumes"
+		} else if len(now) == 0 && len(infos) > 0 {
+			sec.NoData = NoVolumeMetrics
 		}
 	}
 	for _, in := range infos {

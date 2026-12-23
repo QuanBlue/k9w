@@ -368,6 +368,7 @@ describe("the lines under the tables", () => {
   const total: NsTotals = { namespace: "", containers: 3, collecting: 1, cpuRequest: 3000, cpuLimit: 0, cpuP95: 300, cpuSuggested: 1000, memRequest: 3 * GI, memLimit: 0, memP95: GI, memSuggested: 2 * GI };
 
   it("add up the workloads and the volumes", () => {
+    expect(workloadsFoot(total, true)).toBe("Total 3 containers (no usage data) · CPU request 3.00 cores · MEM request 3.0 GiB (all replicas)");
     expect(workloadsFoot(total)).toBe("Total 3 containers (1 collecting) · CPU request 3.00 · p95 0.30 · suggested 1.00 cores · MEM request 3.0 · p95 1.0 · suggested 2.0 GiB (all replicas)");
     expect(workloadsFoot({ ...total, cpuRequest: -1, memRequest: -1 })).toContain("CPU request - ·");
     const v = { key: "", count: 2, noData: 1, beforeBytes: 100 * GI, afterBytes: 60 * GI, usedBytes: 20 * GI };

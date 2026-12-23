@@ -133,7 +133,7 @@ func (a *App) rightSizingForCluster(cfg *config.Config) func(string) ai.RightSiz
 			if err != nil {
 				return "", err
 			}
-			return rightsizing.Describe(u.Source, rightsizing.Rows(kind.Name, obj, u)), nil
+			return u.Describe(rightsizing.Rows(kind.Name, obj, u)), nil
 		}
 	}
 }
@@ -228,6 +228,6 @@ func rightSizingText(e *rightsizing.Engine) func(context.Context, kube.GVR, kube
 		if err != nil {
 			return "", err
 		}
-		return rightsizing.Describe(u.Source, rightsizing.Rows(kind.Name, obj, u)), nil
+		return u.Describe(rightsizing.Rows(kind.Name, obj, u)), nil
 	}
 }

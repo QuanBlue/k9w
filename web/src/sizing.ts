@@ -38,6 +38,8 @@ export interface NsTotals {
 export interface WorkloadsSection {
   available: boolean;
   message?: string;
+  /** Why no container has usage although the source answers, and what to do. */
+  noData?: string;
   minHours: number;
   coveredHours: number;
   rows: SizingRow[];
@@ -74,6 +76,7 @@ export interface PvcTotal {
 export interface PvcSection {
   available: boolean;
   message?: string;
+  noData?: string;
   listError?: string;
   horizonDays: number;
   rows: PvcRow[];
@@ -485,7 +488,8 @@ export function nodeRows(list: readonly NodeRow[]): Row[] {
 
 // ---- the lines under the tables ----
 
-export function workloadsFoot(t: NsTotals): string {
+export function workloadsFoot(t: NsTotals, noData = false): string {
+  if (noData) return `Total ${t.containers} containers (no usage data) · CPU request ${setCores(t.cpuRequest)} cores · MEM request ${setGiB(t.memRequest)} GiB (all replicas)`;
   return `Total ${t.containers} containers (${t.collecting} collecting) · CPU request ${setCores(t.cpuRequest)} · p95 ${setCores(t.cpuP95)} · suggested ${setCores(t.cpuSuggested)} cores · MEM request ${setGiB(t.memRequest)} · p95 ${setGiB(t.memP95)} · suggested ${setGiB(t.memSuggested)} GiB (all replicas)`;
 }
 

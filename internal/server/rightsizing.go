@@ -210,6 +210,9 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 	if err != nil {
 		out.Errors = append(out.Errors, "usage: "+err.Error())
 	}
+	if usage.Missing != "" {
+		out.Errors = append(out.Errors, usage.Missing)
+	}
 	rows, truncated, errs, err := s.workloadRows(r.Context(), c, id, scopes, usage, headroom)
 	if err != nil {
 		s.kubeError(w, r, err)

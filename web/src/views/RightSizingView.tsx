@@ -148,7 +148,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     let list = null as ReturnType<typeof nodeRows> | null;
     if (t === "workloads" && d.workloads) {
       cols = g === "namespace" ? GROUP_WL_COLS : SIZING_COLS;
-      list = g === "namespace" ? nsRows(d.workloads.byNamespace) : sizingRows(d.workloads.rows, d.workloads.minHours);
+      list = g === "namespace" ? nsRows(d.workloads.byNamespace) : sizingRows(d.workloads.rows, d.workloads.minHours, !!d.workloads.noData);
     } else if (t === "volumes" && d.pvcs) {
       cols = g === "rows" ? VOL_COLS : VOL_GROUP_COLS;
       list = g === "rows" ? volumeRows(d.pvcs.rows) : volumeGroupRows(g === "namespace" ? d.pvcs.byNamespace : d.pvcs.byStorageClass);
@@ -255,7 +255,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     const why = refusal(r.namespace);
     if (why) return env.flash(why, "warn");
     const flagged = flaggedOf(rows(), r);
-    if (!flagged.length) return env.flash(r.status === "collecting" ? `${r.name}: still collecting data` : `${r.name}: nothing to change`, "warn");
+    if (!flagged.length) return env.flash(data().workloads?.noData ? `${r.name}: no usage data, see the message above the table` : r.status === "collecting" ? `${r.name}: still collecting data` : `${r.name}: nothing to change`, "warn");
     setAsking(flagged);
   }
 
@@ -422,7 +422,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     const o = opts();
     const t = tab();
     const w = d.workloads;
-    const when = t === "workloads" && w?.available ? periodText({ period: period(), coveredHours: w.coveredHours }) : period();
+    const when = t === "workloads" && w?.available && !w.noData ? periodText({ period: period(), coveredHours: w.coveredHours }) : period();
     const head = d.meta ? `${d.meta.params.headroomPercent}%` : o.headroom ? `${o.headroom}%` : "";
     const grp = groupText(group());
     const horizon = t === "volumes" && d.pvcs?.available ? `${d.pvcs.horizonDays}d` : "";
@@ -450,6 +450,8 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     const d = data();
     const t = tab();
     const parts = [...(d.meta?.errors ?? [])];
+    if (t === "workloads" && d.workloads?.noData) parts.push(d.workloads.noData);
+    if (t === "volumes" && d.pvcs?.noData) parts.push(d.pvcs.noData);
     if (t === "workloads" && d.workloads?.truncated) parts.push("the list is cut short: choose a namespace to see all of it");
     if (t === "volumes" && d.pvcs) {
       if (d.pvcs.truncated) parts.push("the list of volumes is cut short: choose a namespace to see all of it");
@@ -468,7 +470,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     const d = data();
     const t = tab();
     const lines: string[] = [];
-    if (t === "workloads" && d.workloads?.available) lines.push(workloadsFoot(d.workloads.total));
+    if (t === "workloads" && d.workloads?.available) lines.push(workloadsFoot(d.workloads.total, !!d.workloads.noData));
     if (t === "volumes" && d.pvcs) lines.push(volumesFoot(d.pvcs.total));
     if (t === "nodes" && d.nodes?.available) lines.push(nodesFoot(d.nodes), workersLine(d.workers, vmOf(opts())));
     return lines.filter(Boolean);

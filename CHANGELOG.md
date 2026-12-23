@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Right-sizing:** when the Prometheus answers but holds no container metrics, or none with the labels k9w needs, the page says so, with the way to fix it, instead of "collecting data (0h of 24h)" and "0h of 30d". The Volumes tab does the same for volume statistics, and the assistant's right-sizing tool reports it.
+- **Metrics source test:** the result names each missing kind of metrics, what stays empty without it and what to scrape, one per line.
+
 ## [0.19.2] - 2026-12-23
 
 ### Changed

@@ -104,13 +104,16 @@ describe("metrics source form", () => {
   it("summarises a test and the source in use", () => {
     const t: MetricsTest = { ok: true, tookMs: 12, version: "v2.50", targets: 14, has: { volumes: true, nodeExporter: false, containers: true }, source: "override" };
     expect(metricsTestSummary(t)).toBe(
-      "ok v2.50 in 12 ms, 14 targets; containers (cAdvisor) yes, nodes (node-exporter) no, volumes (kubelet) yes. Missing, so no nodes: node CPU/memory/disk",
+      "connected, but metrics are missing (version v2.50, 14 targets, 12 ms)\nMissing nodes (node-exporter): no node CPU, memory or disk\nFound: containers (cAdvisor), volumes (kubelet)\nTo fix: scrape node-exporter",
     );
-    expect(metricsTestSummary({ ...t, has: { ...t.has, nodeExporter: true, kubeState: true } })).toBe(
-      "ok v2.50 in 12 ms, 14 targets; containers (cAdvisor) yes, pod state (kube-state-metrics) yes, nodes (node-exporter) yes, volumes (kubelet) yes. Everything k9w reads is there",
-    );
-    expect(metricsTestSummary({ ...t, has: { ...t.has, kubeState: false } })).toContain("pod state: restarts, OOM kills");
-    expect(metricsTestSummary({ ...t, version: undefined })).toContain("ok in 12 ms");
+    expect(metricsTestSummary({ ...t, has: { ...t.has, nodeExporter: true, kubeState: true } })).toBe("ok (version v2.50, 14 targets, 12 ms): everything k9w reads is there");
+    // The kubelet is not scraped: both of its endpoints are named, and what stays empty.
+    const kubelet = metricsTestSummary({ ...t, has: { containers: false, volumes: false, nodeExporter: true, kubeState: true } });
+    expect(kubelet).toContain("Missing containers (cAdvisor): Right-sizing and pod CPU/memory stay empty\n");
+    expect(kubelet).toContain("To fix: let it scrape /metrics and /metrics/cadvisor of the kubelet on every node");
+    expect(metricsTestSummary({ ...t, has: { containers: false, volumes: false, nodeExporter: false, kubeState: false } })).not.toContain("Found");
+    expect(metricsTestSummary({ ...t, has: { ...t.has, kubeState: false } })).toContain("scrape kube-state-metrics; scrape node-exporter");
+    expect(metricsTestSummary({ ...t, version: undefined })).toContain("(14 targets, 12 ms)");
     expect(metricsTestSummary({ ...t, ok: false, error: "401" })).toBe("failed: 401");
     expect(metricsTestSummary({ ...t, ok: false })).toBe("failed: no answer");
     // The toast level: something missing is a warning, a failure an error.

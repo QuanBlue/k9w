@@ -131,28 +131,39 @@ export function metricsBody(f: MetricsForm): MetricsBody {
   return b;
 }
 
-/** One line: whether the server answered, which exporters' metrics it holds, and what the missing ones cost. */
+/** Whether the server answered, which metrics it lacks, what that costs and how to fix it: one fact per line. */
 export function metricsTestSummary(t: MetricsTest): string {
   if (!t.ok) return `failed: ${t.error || "no answer"}`;
-  const yes = (b: boolean) => (b ? "yes" : "no");
-  const v = t.version ? ` ${t.version}` : "";
-  const checks: [string, boolean | undefined, string][] = [
-    ["containers (cAdvisor)", t.has.containers, "pod CPU/memory"],
-    ["pod state (kube-state-metrics)", t.has.kubeState, "restarts, OOM kills"],
-    ["nodes (node-exporter)", t.has.nodeExporter, "node CPU/memory/disk"],
-    ["volumes (kubelet)", t.has.volumes, "PVC usage"],
+  const all: [string, boolean | undefined, string][] = [
+    ["containers (cAdvisor)", t.has.containers, "Right-sizing and pod CPU/memory stay empty"],
+    ["pod state (kube-state-metrics)", t.has.kubeState, "no restarts or OOM kills"],
+    ["nodes (node-exporter)", t.has.nodeExporter, "no node CPU, memory or disk"],
+    ["volumes (kubelet)", t.has.volumes, "PVC usage stays empty"],
   ];
   // An older server does not report kube-state-metrics: leave it out.
-  const shown = checks.filter(([, has]) => has !== undefined);
-  const missing = shown.filter(([, has]) => !has).map(([name, , needs]) => `${name.replace(/ \(.*/, "")}: ${needs}`);
-  const tail = missing.length > 0 ? `. Missing, so no ${missing.join("; ")}` : ". Everything k9w reads is there";
-  return `ok${v} in ${t.tookMs} ms, ${t.targets} targets; ${shown.map(([name, has]) => `${name} ${yes(!!has)}`).join(", ")}${tail}`;
+  const checks = all.filter(([, has]) => has !== undefined);
+  const about = `${t.version ? `version ${t.version}, ` : ""}${t.targets} targets, ${t.tookMs} ms`;
+  const missing = checks.filter(([, has]) => !has);
+  if (!missing.length) return `ok (${about}): everything k9w reads is there`;
+  const found = checks.filter(([, has]) => has).map(([name]) => name);
+  const kubelet = [t.has.volumes ? "" : "/metrics", t.has.containers ? "" : "/metrics/cadvisor"].filter(Boolean).join(" and ");
+  const fixes = [
+    kubelet ? `let it scrape ${kubelet} of the kubelet on every node (kube-prometheus-stack: kubelet.enabled=true)` : "",
+    t.has.kubeState === false ? "scrape kube-state-metrics" : "",
+    t.has.nodeExporter ? "" : "scrape node-exporter",
+  ].filter(Boolean);
+  return [
+    `connected, but metrics are missing (${about})`,
+    ...missing.map(([name, , cost]) => `Missing ${name}: ${cost}`),
+    ...(found.length ? [`Found: ${found.join(", ")}`] : []),
+    `To fix: ${fixes.join("; ")}`,
+  ].join("\n");
 }
 
 /** The toast level of a test: "ok" with everything there, "warn" with something missing, "err" on a failure. */
 export function metricsTestLevel(t: MetricsTest): "ok" | "warn" | "err" {
   if (!t.ok) return "err";
-  return metricsTestSummary(t).includes(". Missing, so no") ? "warn" : "ok";
+  return metricsTestSummary(t).startsWith("ok") ? "ok" : "warn";
 }
 
 /** The one-line description of where the cluster's metrics come from. */

@@ -2551,7 +2551,7 @@ A section that needs Prometheus or VictoriaMetrics and has none is `"available":
   "sections": ["workloads","pvcs","nodes"],
   "errors": [],                                 // what could not be read, by name
   "workloads": {
-    "available": true, "minHours": 24, "coveredHours": 720,   // "available": false with "message" when no usage is known
+    "available": true, "minHours": 24, "coveredHours": 720,   // "available": false with "message" when no usage is known; "noData": why the source has no usage of any container, and what to do
     "rows": [ /* the rows of N.1 */ ],
     "byNamespace": [{"namespace":"shop","containers":3,"collecting":0,"cpuRequest":2000,"cpuLimit":-1,"cpuP95":600,"cpuSuggested":720,
                      "memRequest":4294967296,"memLimit":-1,"memP95":1073741824,"memSuggested":1288490189}],

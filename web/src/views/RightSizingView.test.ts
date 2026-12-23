@@ -555,6 +555,16 @@ describe("RightSizingView", () => {
     t.dispose();
   });
 
+  it("says that the Prometheus has no container metrics instead of waiting for data", async () => {
+    const noData = "no usage data: this Prometheus holds no container metrics";
+    h.request.mockResolvedValue({ ...reportFor("?sections=workloads"), workloads: { ...workloads, noData, coveredHours: 0, rows: [young] } });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.notice).toBe(noData);
+    expect(renderBar().meta).not.toContain("0h of");
+    t.dispose();
+  });
+
   it("hides the action on a read-only server and says why a cluster has no data", async () => {
     h.request.mockResolvedValue({ ...reportFor("?sections=workloads"), source: "none", workloads: { available: false, message: "needs Prometheus: right-sizing for this cluster", minHours: 24, coveredHours: 0, rows: [], byNamespace: [], total } });
     const t = setup({ features: { ...features, readOnly: true } });

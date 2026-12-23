@@ -47,6 +47,8 @@ kubectl -n k9w logs deploy/k9w
 
 CPU and memory need metrics-server to be installed and ready, and the identity k9w uses must be allowed to read node metrics (`metrics.k8s.io`). Hover the `(?)` in the header for the reason.
 
+**Right-sizing says `no usage data`:** the Prometheus answers but holds no container metrics. Let it scrape `/metrics/cadvisor` (and `/metrics` for volumes) of the kubelet on every node; with kube-prometheus-stack set `kubelet.enabled=true`. Check with **Admin > Clusters > Edit > Metrics source > Test**.
+
 ## Permissions
 
 | Symptom | Cause and fix |

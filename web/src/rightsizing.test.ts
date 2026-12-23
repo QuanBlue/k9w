@@ -73,6 +73,8 @@ describe("rightsizing formatting and rows", () => {
       cells: ["web", "Deployment", "app", "over", "500m", "1000m", "120m", "200m", "512Mi", "1024Mi", "200Mi", "256Mi", "256Mi", "600m", "512Mi"],
     });
     expect(rows[1]!.cells.slice(3)).toEqual(["collecting data (0h of 24h)", "500m", "1000m", "-", "-", "512Mi", "1024Mi", "-", "-", "-", "-", "-"]);
+    // A source without container metrics: waiting does not help, so it does not say "collecting".
+    expect(sizingRows([collecting], 24, true)[0]!.cells[3]).toBe("no usage data");
 
     expect(totalSaving([over, collecting])).toEqual({ cpu: 600, mem: 512 * MI });
   });

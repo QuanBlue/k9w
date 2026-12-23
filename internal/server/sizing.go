@@ -87,6 +87,7 @@ type workloadsSection struct {
 	// Available is false when no usage is known (no source for the cluster).
 	Available    bool                   `json:"available"`
 	Message      string                 `json:"message,omitempty"`
+	NoData       string                 `json:"noData,omitempty"` // why no container has usage although the source answers
 	MinHours     int                    `json:"minHours"`
 	CoveredHours float64                `json:"coveredHours"`
 	Rows         []rightsizing.Row      `json:"rows"`
@@ -411,7 +412,7 @@ func (s *Server) buildSizing(ctx context.Context, r *http.Request, c *kube.Clien
 			addErr(errs...)
 			mu.Lock()
 			rows = list
-			sec := &workloadsSection{Available: query != nil || primary, MinHours: rightsizing.MinHours, Rows: list, Truncated: truncated}
+			sec := &workloadsSection{Available: query != nil || primary, NoData: usage.Missing, MinHours: rightsizing.MinHours, Rows: list, Truncated: truncated}
 			if !sec.Available {
 				sec.Message = rightsizing.NeedsPrometheus
 			}

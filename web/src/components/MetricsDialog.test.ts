@@ -132,7 +132,7 @@ describe("MetricsDialog", () => {
     expect(onSave).not.toHaveBeenCalled();
     resolveTest({ ok: true, tookMs: 12, version: "1.99.0", targets: 4, has: { volumes: true, nodeExporter: true, containers: true }, source: "override" });
     await testPromise;
-    expect(onFlash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source ok 1.99.0"), "ok");
+    expect(onFlash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source ok (version 1.99.0"), "ok");
     expect(textOf(root)).not.toContain("1.99.0");
     expect(textOf(btn("Test"))).not.toContain("Testing…");
 
@@ -286,7 +286,7 @@ describe("MetricsDialog", () => {
     byId("ms-secret").props.onInput({ currentTarget: { value: "tok" } });
     await findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     // Volumes missing: the test passes with a warning toast.
-    expect(onFlash).toHaveBeenLastCalledWith(expect.stringContaining(". Missing, so no volumes"), "warn");
+    expect(onFlash).toHaveBeenLastCalledWith(expect.stringContaining("Missing volumes (kubelet): PVC usage stays empty"), "warn");
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ url: "http://prometheus.monitoring.svc:9090", direct: true, authType: "bearer", secret: "tok" }));
     dispose();
   });

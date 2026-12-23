@@ -86,7 +86,8 @@ export const memText = (bytes: number) => (bytes < 0 ? "-" : `${Math.ceil(bytes 
 export const sizingId = (r: SizingRow) => `${r.namespace}/${r.kind}/${r.name}/${r.container}`;
 
 /** over, under (with why), ok, or how much data there is so far. */
-export function statusText(r: SizingRow, minHours: number): string {
+export function statusText(r: SizingRow, minHours: number, noData = false): string {
+  if (noData) return "no usage data";
   if (r.status === "collecting") return `collecting data (${Math.floor(r.usage.hours)}h of ${minHours}h)`;
   const why = [r.oomRisk ? "OOM risk" : "", r.throttle ? "throttling" : ""].filter(Boolean).join(", ");
   return why ? `${r.status} (${why})` : r.status;
@@ -98,7 +99,7 @@ const COL_NAMES = ["NAME", "KIND", "CONTAINER", "STATUS", "CPU/R", "CPU/L", "CPU
 
 export const SIZING_COLS: Col[] = COL_NAMES.map((name) => ({ name, type: "string", priority: 0 }));
 
-export function sizingRows(rows: readonly SizingRow[], minHours: number): Row[] {
+export function sizingRows(rows: readonly SizingRow[], minHours: number, noData = false): Row[] {
   return rows.map((r) => {
     const data = r.status !== "collecting";
     const used = (text: string) => (r.usage.hours > 0 ? text : "-");
@@ -110,7 +111,7 @@ export function sizingRows(rows: readonly SizingRow[], minHours: number): Row[] 
         r.name,
         r.kind,
         r.container,
-        statusText(r, minHours),
+        statusText(r, minHours, noData),
         cpuText(r.current.cpuRequest),
         cpuText(r.current.cpuLimit),
         used(cpuText(r.usage.cpuP95)),

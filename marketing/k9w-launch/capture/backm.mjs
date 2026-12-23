@@ -1,0 +1,2 @@
+import {chromium,page,cmd,sleep,rec} from "./lib.mjs";import {execSync} from "node:child_process";const b=await chromium.launch();const p=await page(b,{w:372,h:806,m:true});await cmd(p,"pods shop",1200);setTimeout(()=>execSync("kubectl -n shop delete pod -l app=payments-sync --wait=false"),700);
+await rec(p,"backm",async m=>{await sleep(900);await p.waitForFunction(()=>/payments[^\n]*\s+1\/1\s+Running/.test(document.body.innerText),null,{timeout:9000}).catch(()=>{});m("up");await sleep(1500)});await p.screenshot({path:"e-backm.png"});await b.close();

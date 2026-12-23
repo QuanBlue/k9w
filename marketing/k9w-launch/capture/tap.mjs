@@ -1,0 +1,4 @@
+import {readFileSync} from "node:fs";const L=JSON.parse(readFileSync("tg-log.json"));const a=L.findLast(x=>x.op=="send"&&/Crash loop/.test(x.p.text));if(!a){console.log("no crash alert",L.map(x=>x.p.text.split("\n")[0]));process.exit()}
+const d=a.p.reply_markup.inline_keyboard[0][0].callback_data;const n=L.length;await fetch("http://127.0.0.1:18260/bot/_tap",{method:"POST",body:JSON.stringify({data:d,message_id:a.id})});
+let last=0;for(let i=0;i<45;i++){await new Promise(r=>setTimeout(r,1000));const M=JSON.parse(readFileSync("tg-log.json"));if(M.length>n&&/Cause/.test(M.at(-1).p.text)){if(last++>2)break}}
+console.log(a.p.text,"\n=====");const M=JSON.parse(readFileSync("tg-log.json")).slice(n);for(const x of M)console.log(((x.t-M[0].t)/1000).toFixed(1),x.op,x.id,JSON.stringify(x.p.reply_markup?.inline_keyboard?.flat().map(b=>b.text)),"\n"+x.p.text+"\n---")

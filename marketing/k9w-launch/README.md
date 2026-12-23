@@ -1,8 +1,8 @@
-# k9w launch film: "Still hot"
+# k9w launch film: "Back asleep by 3:12"
 
-1 phút 19 giây, 1920x1080, HyperFrames và GSAP. Cảnh tô phở đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+1 phút 22 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
-Ý tưởng: nửa đêm, tô phở vừa ra thì pod chết. Sửa xong bằng k9w, phở vẫn nóng. Trước khi có k9w: cắt dồn, nhịp tim nhanh dần, không nhấp nháy, rồi im bặt. Có k9w: nhạc bung, mỗi câu một tính năng.
+Ý tưởng: 3:07 sáng, vừa ngủ thì pod chết. Cách thông thường mất cả tiếng. Với k9w: bấm Ask AI trong Telegram, duyệt cách sửa trên điện thoại, 3:12 ngủ tiếp.
 
 ## Dựng và render
 
@@ -21,81 +21,79 @@ Sửa `film.html` và `lines.json`, không sửa `index.html`. `build.py` (cần
 Gemini, tạo ảnh 16:9
 
 ```text
-Photorealistic film still, 16:9. A Vietnamese engineer in their early 30s in a dark hoodie sits alone at a low metal table at a night street noodle stall. A steaming white bowl with blue rings, beef noodle soup, herbs and chopsticks sits on the right third of the frame. A phone lies face up with its screen off on the table at center left. Left third is dark and empty for a title. One warm red-shaded lamp overhead, teal and red bokeh, shallow depth of field, 35mm film look. No text, no logos.
+Photorealistic film still, 16:9. 3 AM in a small city apartment bedroom. A Vietnamese engineer in their early 30s sleeps on their side under a burnt-orange blanket on the right half of the frame. A phone lies on a wooden nightstand at lower left. A window at upper left shows a dark skyline with a few lit windows and a thin moon. Warm orange city light falls across the room, everything else is near black. Empty dark wall at the top right for a title. Shallow depth of field, 35mm film look. No text, no logos.
 ```
 
-### Cảnh A: tô phở vừa ra (0:00 đến 0:04)
+### Cảnh A: vừa ngủ (0:00 đến 0:03)
 
-Flow, 8 giây, giữ 4 giây đẹp nhất
+Flow, 8 giây, giữ 3 giây đẹp nhất
 
 ```text
-Slow push-in. A hand sets the steaming bowl on the table, the engineer picks up chopsticks, relaxed, about to take the first bite. Steam curls through the lamp light. Sound: quiet street at night, sizzling wok, bowl touching metal. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
+Very slow push-in. The engineer breathes slowly, fast asleep. A car's light slides across the ceiling. Sound: quiet room, distant city, slow breathing. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh B: điện thoại rung (0:04 đến 0:05)
+### Cảnh B: điện thoại reo (0:03 đến 0:04)
 
 Flow, 4 đến 6 giây
 
 ```text
-Extreme close-up at table height. The phone lies face up, screen turned away from camera, lights up and starts vibrating, sliding a little; warm orange light spills onto the table. Ripples tremble across the broth in the foreground. The chopsticks freeze mid-air, out of focus. Sound: phone buzzing hard on metal. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
+Close-up of the nightstand. The phone lights up and vibrates, sliding a little on the wood; warm orange light spills over the blanket and the sleeping face behind it, out of focus. The eyes open. Sound: phone buzzing hard on wood. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh C: bình tĩnh xử lý (chèn quanh 0:43 nếu muốn)
+### Cảnh C: duyệt trên gối (chèn quanh 0:30 nếu muốn)
 
 Flow, 6 giây
 
 ```text
-Medium close-up. The engineer looks down at the phone held low, face lit softly by its light, calm and focused, taps once with a thumb, then a small satisfied half smile. The phone screen is never visible to camera. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
+Close-up. Still lying on the pillow, the engineer holds the phone above their face, lit softly by it, calm, taps once with a thumb, then a small relieved smile. The phone screen is never visible to camera. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: vẫn còn nóng (1:11 đến 1:13)
+### Cảnh D: ngủ lại (1:13 đến 1:16)
 
-Flow, 8 giây, giữ 4 giây
+Flow, 8 giây, giữ 3 giây
 
 ```text
-The engineer puts the phone face down, pulls the bowl closer and takes a big happy slurp of noodles, steam still rising strongly. They close their eyes, content. Slow pull-back. Sound: a long slurp, street ambience. Same location, same bowl, same person as the reference image. Night street noodle stall in Vietnam, one warm red-shaded lamp overhead, soft teal and red bokeh behind, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
+The engineer puts the phone face down on the nightstand, pulls the blanket up and is asleep again within seconds. Slow pull-back. Sound: a long exhale, quiet room. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
 ## Lời đọc
 
-Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a story. Calm for the first line, then faster and more breathless until 'getting cold!'. Whisper 'Breathe.' After that relaxed, confident, smiling, quick. Never sound like an advert. Say k9w as 'kay nine double-u'.
+Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a story. Calm for the first line, then faster and more breathless until 'still digging.' Whisper 'Or. Stay in bed.' After that relaxed, confident, smiling, quick. Never sound like an advert. Say k9w as 'kay nine double-u'.
 
 | Lúc | Câu |
 |---|---|
-| 0:00 | 11:47 PM. Your noodles just arrived. |
-| 0:04 | Then your phone goes off. |
-| 0:07 | Payments are down. |
-| 0:08 | Your laptop is at home. |
-| 0:09 | The VPN won't connect. |
-| 0:10 | Which cluster? Which kubeconfig? Who has access? |
-| 0:12 | Everyone is asking. And your noodles are getting cold! |
-| 0:15 | Breathe. |
-| 0:16 | Open a tab. |
-| 0:17 | This is k9w. Your cluster, in a browser tab. |
-| 0:21 | On your PC, or right on your phone. |
-| 0:23 | What's broken is already on top. |
-| 0:26 | The traffic map shows who calls who, and where it breaks. |
-| 0:29 | XRay it, and see everything it touches. |
-| 0:32 | There. That one config. |
-| 0:34 | Ask the AI what went wrong. |
-| 0:35 | It digs through the logs, the config, the services. |
-| 0:38 | It finds the root cause: one wrong address. |
-| 0:41 | It even writes the fix. |
-| 0:43 | But nothing changes until you say yes. |
-| 0:46 | And, we're back. |
-| 0:48 | You reserve this much CPU. |
-| 0:49 | You actually use this much. |
-| 0:51 | k9w shows you the right size. |
-| 0:54 | No tools in the pod? Drop some in. |
-| 0:59 | Split your terminals. |
-| 1:00 | Roll back Helm. |
-| 1:02 | Route every alert. |
-| 1:03 | See who changed what. |
-| 1:05 | Follow every log. |
-| 1:06 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 1:11 | And your noodles? |
-| 1:12 | Still hot. |
-| 1:13 | k9w.dev. Free, and open source. |
+| 0:00 | 3:07 AM. You're finally asleep. |
+| 0:03 | Then your phone goes off. |
+| 0:06 | Get up. |
+| 0:07 | Find the laptop. |
+| 0:08 | Wait for the VPN. |
+| 0:09 | Which cluster? Which kubeconfig? Who has access? |
+| 0:11 | An hour later, you're still digging. |
+| 0:14 | Or. |
+| 0:15 | Stay in bed. |
+| 0:16 | This is k9w. Your cluster, in a browser tab. |
+| 0:20 | The alert is already in Telegram. Tap, Ask AI. |
+| 0:23 | It reads the logs, the config, the services. |
+| 0:27 | And tells you exactly what broke. |
+| 0:30 | The fix is ready. You approve it, from your pillow. |
+| 0:35 | Fixed. It's 3:11. |
+| 0:38 | On your phone tonight. On your PC tomorrow. |
+| 0:41 | What's broken is already on top. |
+| 0:43 | The traffic map shows who calls who, and where it breaks. |
+| 0:47 | XRay it, and see everything it touches. |
+| 0:50 | You reserve this much CPU. |
+| 0:52 | You actually use this much. |
+| 0:54 | k9w shows you the right size. |
+| 0:56 | No tools in the pod? Drop some in. |
+| 1:01 | Split your terminals. |
+| 1:02 | Roll back Helm. |
+| 1:04 | Route every alert. |
+| 1:05 | See who changed what. |
+| 1:07 | Follow every log. |
+| 1:08 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 1:13 | And you? |
+| 1:14 | Back asleep by 3:12. |
+| 1:16 | k9w.dev. Free, and open source. |
 
 ## Không được nói sai
 

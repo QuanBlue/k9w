@@ -9,20 +9,19 @@ from pathlib import Path
 import score
 dur = lambda f: float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]))
 L = json.loads(Path("lines.json").read_text()); V, t, prev = {}, 0.0, None
-MIN = {"d1": 3.2, "d2": 2.7, "e1": 2.2, "t1": 3.8, "f1": 2.6, "f1b": 1.6, "g1": 1.6, "g2": 2.8, "g2c": 2.9, "g3": 2.0, "g3b": 3.0, "h1": 1.9, "i1": 1.6, "i1b": 1.8, "i1c": 2.7, "i2": 4.7, "i3": 1.6, "i4": 1.5, "i5": 1.5, "i6": 1.6, "i7": 1.5, "j1": 4.1}
+MIN = {"b1": .85, "b2": 1.05, "b3": 1.15, "b5": 2.3, "d1": 3.3, "m1": 3.9, "m2": 3.3, "m3": 3.7, "p1": 4.9, "h1": 2.5, "d2": 3.0, "e1": 2.2, "t1": 3.8, "f1": 3.4, "i1": 1.6, "i1b": 1.8, "i1c": 2.7, "i2": 4.4, "i3": 1.6, "i4": 1.5, "i5": 1.5, "i6": 1.6, "i7": 1.5, "j1": 4.1}
 for i, text, vi, _sp, gap, _say in L:
     s = t + gap
     if prev in MIN: s = max(s, V[prev]["s"] + MIN[prev])
     d = dur(f"assets/vo/{i}.mp3"); V[i] = {"s": round(s, 3), "e": round(s + d, 3), "t": text}; t = s + d; prev = i
 TOT = round(t + 2.0, 2); S = lambda i: V[i]["s"]; E = lambda i: V[i]["e"]
 drop = S("d1") - .3
-score.make(dict(total=TOT, buzz=S("a2") - .45, panic=S("b1") - .12, call=E("a2") + .45, stop=E("b5") + .12, breathe=S("c1") - .15, drop=drop, hits=[S(x) - .12 for x in ("b1", "b2", "b3", "b4", "b5")],
-                back=S("h1") - .2, feat=S("i1") - .1, stamp=S("j1") - .1, soft=S("k1") - .45, end=S("l1") - .25, vo=[(v["s"], v["e"]) for v in V.values()]), "assets/bgm/track.wav")
+score.make(dict(total=TOT, buzz=S("a2") - .45, panic=S("b1") - .12, call=E("a2") + .45, stop=E("b5") + .6, breathe=S("c1") - .15, drop=drop, hits=[S(x) - .12 for x in ("b1", "b2", "b3", "b4", "b5")],
+                back=S("h1") - .2, feat=S("e1") - .1, stamp=S("j1") - .1, soft=S("k1") - .45, end=S("l1") - .25, vo=[(v["s"], v["e"]) for v in V.values()]), "assets/bgm/track.wav")
 A = [("bgm", "assets/bgm/track.wav", 0, TOT, .26)]
-fx = [("notification", S("a2") - .45, .5), ("error", S("b1") - .1, .28), ("error", S("b3") + .35, .26), ("typing", S("b4"), .3), ("error", S("b4") + 1.5, .26)]
+fx = [("notification", S("a2") - .45, .5), ("error", S("b1") - .1, .28), ("error", S("b3") + .35, .26), ("typing", S("b4"), .3), ("error", S("b4") + 1.5, .26), ("typing", S("b5") + .1, .3)]
 fx += [("notification", S("a2") + .62, .5)]
-fx += [("notification", S("b5") + k * .42, .24) for k in range(4)]
-fx += [("pop", S("c2") + .1, .5), ("impact-bass-1", drop, .6), ("whoosh", S("d2") - .35, .4), ("whoosh-short", S("e1") - .35, .35), ("whoosh-short", S("t1") - .2, .35), ("error", S("t1") + 1.95, .3), ("whoosh-short", S("f1") - .2, .35), ("typing", S("g1"), .28), ("click-soft", S("g3b") + 2.0, .9), ("chime", S("h1") - .2, .5), ("typing", S("i2") + 1.4, .28), ("typing", S("i2") + 2.7, .28)]
+fx += [("pop", S("c2") + .1, .5), ("impact-bass-1", drop, .6), ("whoosh", S("m1") - .35, .4), ("notification", S("m1") + .15, .45), ("click-soft", S("m1") + 2.9, .9), ("pop", S("m3") - .05, .5), ("whoosh-short", S("p1") - .2, .35), ("click-soft", S("p1") + 3.1, .9), ("whoosh-short", S("d2") - .35, .35), ("whoosh-short", S("e1") - .2, .35), ("whoosh-short", S("t1") - .2, .35), ("error", S("t1") + 1.95, .3), ("whoosh-short", S("f1") - .2, .35), ("chime", S("h1") - .2, .5), ("typing", S("i2") + 1.4, .28), ("typing", S("i2") + 2.7, .28)]
 fx += [("whoosh-short", S(f"i{k}") - .12, .34) for k in range(1, 8)] + [("impact-bass-2", S("j1") + x, .34) for x in (-.1, 1.2, 2.5)] + [("chime", S("l1") - .25, .4)]
 A += [(f"sx{n}", f"assets/sfx/{f}.mp3", at, min(dur(f"assets/sfx/{f}.mp3"), 1.1 if f == "typing" else 9), round(v * (.22 if "impact" in f else .45), 3)) for n, (f, at, v) in enumerate(fx)]
 A += [(f"vo_{i}", f"assets/vo/{i}.mp3", S(i), E(i) - S(i), 1) for i in V]
@@ -32,9 +31,9 @@ audio = "\n".join(f'<audio id="{i}" src="{f}" data-start="{round(max(0, a), 3)}"
 def parts(i, end, *p):
     left = end - (S(i) - .15) - sum(x[2] for x in p if x[2]); return [(a, b, d or max(.2, left)) for a, b, d in p]
 CLIPS = {"tm": ("tm", "t1", parts("t1", S("f1") + .12, (.3, 1.25, 1.55), (1.25, 3.0, .75), (3.0, 4.2, 0))),
-         "xray": ("xray", "f1", parts("f1", S("g1") + .02, (.75, 1.35, .6), (1.35, 3.6, 0))),
-         "ai": ("ai", "g1", parts("g1", S("h1") + .02, (.3, 2.0, S("g2") - S("g1")), (2.0, 4.6, S("g2c") - S("g2") + .1), (4.65, 7.4, S("g3") - S("g2c") - .1), (7.44, 9.2, S("g3b") - S("g3") + 1.9), (9.85, 11.6, 0))),
-         "back": ("back", "h1", parts("h1", S("i1") + .12, (.3, 3.3, 0))),
+         "xray": ("xray", "f1", parts("f1", S("i1") + .12, (.75, 1.35, .6), (1.35, 3.6, 0))),
+         "aim": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.4, 2.55), (9.4, 11.6, 0))),
+         "backm": ("backm", "h1", parts("h1", S("d2") + .12, (.9, 3.9, 0))),
          "rs": ("rs", "i1", parts("i1", S("i2") + .12, (.9, 1.95, S("i1c") - S("i1") + .75), (1.95, 4.4, 0))),
          "dbg": ("dbg", "i2", parts("i2", S("i3") + .12, (.3, 1.7, 1.2), (2.9, 6.3, 1.9), (6.4, 9.6, 0))),
          "term": ("term", "i3", parts("i3", S("i4") + .12, (.7, 4.9, 0))), "helm": ("helm", "i4", parts("i4", S("i5") + .12, (.9, 3.2, 0))),
@@ -46,6 +45,10 @@ for n, (src, i, ps) in CLIPS.items():
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"capture/raw/{src}.mp4", "-filter_complex", f + "".join(f"[v{k}]" for k in range(len(ps))) + f"concat=n={len(ps)}:v=1,fps=30,tpad=stop_mode=clone:stop_duration=0.4[o]", "-map", "[o]", "-t", f"{d + .2:.3f}", "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "15", f"assets/clips/{n}.mp4"], check=True)
     vid[n] = f'<video id="v-{n}" class="clip" src="assets/clips/{n}.mp4" data-start="{S(i) - .15:.3f}" data-duration="{d:.3f}" data-media-start="0" muted playsinline style="display:block;width:100%"></video>'
 h = Path("film.html").read_text()
+log = json.loads(Path("capture/telegram.json").read_text()); k = next(n for n, m in enumerate(log) if "Thinking" in m["p"]["text"] and any("Cause" in x["p"]["text"] for x in log if x["id"] == m["id"]))
+tidy = lambda t: t.replace("[default] ", "").replace("127.0.0.1:18210", "k9w.example.com").replace("11 restarts", "3 restarts")
+tg = {"alert": tidy(next(m["p"]["text"] for m in log if "Crash loop" in m["p"]["text"])), "steps": [tidy(m["p"]["text"]) for m in log if m["id"] == log[k]["id"]]}
+h = h.replace("__TG__", json.dumps(tg, ensure_ascii=False))
 for n, v in vid.items(): h = h.replace(f"<!--V:{n}-->", v)
 h = h.replace("__TOT__", str(TOT)).replace("__V__", json.dumps(V)).replace("__DROP__", str(round(drop, 3))).replace("<!--AUDIO-->", audio)
 Path("index.html").write_text(h)

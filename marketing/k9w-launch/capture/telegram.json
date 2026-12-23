@@ -1,0 +1,320 @@
+[
+ {
+  "t": 1798016452040,
+  "op": "send",
+  "id": 100,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "Ask AI",
+       "callback_data": "ask:txtnosgj2ozvm"
+      }
+     ],
+     [
+      {
+       "text": "Mute 1h",
+       "callback_data": "mute:1h:txtnosgj2ozvm"
+      },
+      {
+       "text": "Mute 1d",
+       "callback_data": "mute:1d:txtnosgj2ozvm"
+      },
+      {
+       "text": "Mute until resolved",
+       "callback_data": "mute:resolved:txtnosgj2ozvm"
+      }
+     ]
+    ]
+   },
+   "text": "🔴 <b>[default] Pod failed</b> · <code>2</code>\n\n• <b>media/thumbnail-backfill-27qsw</b>\n  <i>phase Failed</i>\n• <b>media/thumbnail-backfill-f9twt</b>\n  <i>phase Failed</i>\n\n<i>prod-eu-1 (default) · <a href=\"http://127.0.0.1:18210/\">127.0.0.1:18210</a></i>"
+  }
+ },
+ {
+  "t": 1798016452043,
+  "op": "send",
+  "id": 101,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "Ask AI",
+       "callback_data": "ask:2tvnlpjonu2gs"
+      }
+     ],
+     [
+      {
+       "text": "Mute 1h",
+       "callback_data": "mute:1h:2tvnlpjonu2gs"
+      },
+      {
+       "text": "Mute 1d",
+       "callback_data": "mute:1d:2tvnlpjonu2gs"
+      },
+      {
+       "text": "Mute until resolved",
+       "callback_data": "mute:resolved:2tvnlpjonu2gs"
+      }
+     ]
+    ]
+   },
+   "text": "🔴 <b>[default] Workload unavailable</b>\n\n• <b>billing/reports (deployment)</b>\n  <i>0/1 ready</i>\n\n<i>prod-eu-1 (default) · <a href=\"http://127.0.0.1:18210/\">127.0.0.1:18210</a></i>"
+  }
+ },
+ {
+  "t": 1798016452046,
+  "op": "send",
+  "id": 102,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "Ask AI",
+       "callback_data": "ask:hh7l23q3ebv2a"
+      }
+     ],
+     [
+      {
+       "text": "Mute 1h",
+       "callback_data": "mute:1h:hh7l23q3ebv2a"
+      },
+      {
+       "text": "Mute 1d",
+       "callback_data": "mute:1d:hh7l23q3ebv2a"
+      },
+      {
+       "text": "Mute until resolved",
+       "callback_data": "mute:resolved:hh7l23q3ebv2a"
+      }
+     ]
+    ]
+   },
+   "text": "🔴 <b>[default] Job failed</b> · <code>2</code>\n\n• <b>media/catalog-sync-29966940</b>\n  <i>CronJob catalog-sync: BackoffLimitExceeded: Job has reached the specified backoff limit</i>\n• <b>media/thumbnail-backfill</b>\n  <i>BackoffLimitExceeded: Job has reached the specified backoff limit</i>\n\n<i>prod-eu-1 (default) · <a href=\"http://127.0.0.1:18210/\">127.0.0.1:18210</a></i>"
+  }
+ },
+ {
+  "t": 1798016452049,
+  "op": "send",
+  "id": 103,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "Ask AI",
+       "callback_data": "ask:kqqkcu64vsrje"
+      }
+     ],
+     [
+      {
+       "text": "Mute 1h",
+       "callback_data": "mute:1h:kqqkcu64vsrje"
+      },
+      {
+       "text": "Mute 1d",
+       "callback_data": "mute:1d:kqqkcu64vsrje"
+      },
+      {
+       "text": "Mute until resolved",
+       "callback_data": "mute:resolved:kqqkcu64vsrje"
+      }
+     ]
+    ]
+   },
+   "text": "🔴 <b>[default] Volume claim pending</b>\n\n• <b>media/originals</b>\n  <i>phase Pending</i>\n\n<i>prod-eu-1 (default) · <a href=\"http://127.0.0.1:18210/\">127.0.0.1:18210</a></i>"
+  }
+ },
+ {
+  "t": 1798016452054,
+  "op": "send",
+  "id": 104,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "Ask AI",
+       "callback_data": "ask:oukqifpcpmip6"
+      }
+     ],
+     [
+      {
+       "text": "Mute 1h",
+       "callback_data": "mute:1h:oukqifpcpmip6"
+      },
+      {
+       "text": "Mute 1d",
+       "callback_data": "mute:1d:oukqifpcpmip6"
+      },
+      {
+       "text": "Mute until resolved",
+       "callback_data": "mute:resolved:oukqifpcpmip6"
+      }
+     ]
+    ]
+   },
+   "text": "🔴 <b>[default] Rollout stuck</b>\n\n• <b>billing/reports</b>\n  <i>ReplicaSet &#34;reports-775cd96788&#34; has timed out progressing.</i>\n\n<i>prod-eu-1 (default) · <a href=\"http://127.0.0.1:18210/\">127.0.0.1:18210</a></i>"
+  }
+ },
+ {
+  "t": 1798016512039,
+  "op": "send",
+  "id": 105,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "Ask AI",
+       "callback_data": "ask:enhyf2adllgm6"
+      }
+     ],
+     [
+      {
+       "text": "Mute 1h",
+       "callback_data": "mute:1h:enhyf2adllgm6"
+      },
+      {
+       "text": "Mute 1d",
+       "callback_data": "mute:1d:enhyf2adllgm6"
+      },
+      {
+       "text": "Mute until resolved",
+       "callback_data": "mute:resolved:enhyf2adllgm6"
+      }
+     ]
+    ]
+   },
+   "text": "🔴 <b>[default] Crash loop</b>\n\n• <b>shop/payments-sync-5c9d985c78-vb4bj</b>\n  <i>container sync restarts in a loop</i> (<code>11 restarts</code>)\n\n<i>prod-eu-1 (default) · <a href=\"http://127.0.0.1:18210/\">127.0.0.1:18210</a></i>"
+  }
+ },
+ {
+  "t": 1798016514176,
+  "op": "send",
+  "id": 106,
+  "p": {
+   "allow_sending_without_reply": true,
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_to_message_id": 105,
+   "text": "⏳ <b>Thinking…</b>"
+  }
+ },
+ {
+  "t": 1798016514849,
+  "op": "edit",
+  "id": 106,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 106,
+   "parse_mode": "HTML",
+   "text": "⏳ <b>Investigating…</b> · 1 step\n\n▸ <b>list</b> <code>pods in shop</code>…"
+  }
+ },
+ {
+  "t": 1798016514862,
+  "op": "edit",
+  "id": 106,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 106,
+   "parse_mode": "HTML",
+   "text": "⚠️ <b>Could not answer</b>\n\nThe model provider reported a problem. bad_request (HTTP 400 Bad Request): the provider refused the request (model id, effort or max tokens)\n\n<i>k9w AI · prod-eu-1 (default)</i>"
+  }
+ },
+ {
+  "t": 1798016565729,
+  "op": "send",
+  "id": 107,
+  "p": {
+   "allow_sending_without_reply": true,
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_to_message_id": 105,
+   "text": "⏳ <b>Thinking…</b>"
+  }
+ },
+ {
+  "t": 1798016566388,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "text": "⏳ <b>Investigating…</b> · 1 step\n\n▸ <b>list</b> <code>pods in shop</code>…"
+  }
+ },
+ {
+  "t": 1798016567896,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "text": "⏳ <b>Investigating…</b> · 3 steps · 2s\n\n✓ list <code>pods in shop</code> <i>(1 row)</i>\n✓ describe <code>shop/payments-sync</code> <i>(75 lines)</i>\n✓ logs <code>payments-sync/sync</code> <i>(4 lines)</i>"
+  }
+ },
+ {
+  "t": 1798016569407,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "text": "⏳ <b>Investigating…</b> · 5 steps · 3s\n\n✓ list <code>pods in shop</code> <i>(1 row)</i>\n✓ describe <code>shop/payments-sync</code> <i>(75 lines)</i>\n✓ logs <code>payments-sync/sync</code> <i>(4 lines)</i>\n✓ yaml <code>shop/payments-sync-config</code> <i>(11 lines)</i>\n✓ list <code>services in shop</code> <i>(2 rows)</i>"
+  }
+ },
+ {
+  "t": 1798016570987,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "New chat",
+       "callback_data": "new:default"
+      }
+     ]
+    ]
+   },
+   "text": "Cause: <code>payments-sync</code> is configured with a host name that has no Service.\n\n• The container exited with code 1; restart count 3.\n• Previous log: <code>wget: bad address &#39;ledger-api:8080&#39;</code>.\n• ConfigMap <code>payments-sync-config</code> sets <code>LEDGER_URL: http://ledger-api:8080</code>.\n• <code>shop</code> has no <code>ledger-api</code> Service. It has <code>ledger</code> on port 8080.\n\nFix: set <code>LEDGER_URL</code> to <code>http://ledger:8080</code>. Open k9w to review and apply it.\n\n<i>k9w AI · prod-eu-1 (default)</i>"
+  }
+ }
+]

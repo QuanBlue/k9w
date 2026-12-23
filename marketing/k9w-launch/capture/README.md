@@ -15,3 +15,9 @@ start `prom.mjs`, `model.mjs` and
 
 then `node r1.mjs tm xray rs`, `node r2.mjs ai back dbg logs`, `node r3.mjs hist helm term`, `node dev.mjs` (the PC and
 phone pictures). `al.mjs` needs a second server with accounts and `--alerts`. `build.py` cuts `clips/` from `raw/`.
+
+`telegram.json` is the log of `tg.mjs`, a stand-in for the Telegram Bot API: the alert, the edits while the assistant
+works and its answer are k9w's own text and buttons. The film draws the chat around them. Changed there: the address
+(k9w.example.com), the cluster prefix, and the restart count of the alert, which came from an older pod than the answer.
+(k9w has no switch for the Bot API address: the recording used a local build with one line changed.) `aim.mjs` and
+`backm.mjs` record the approval and the recovery at phone size.

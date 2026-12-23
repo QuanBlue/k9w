@@ -26,14 +26,15 @@ func jitter(d time.Duration) time.Duration {
 }
 
 // retryableErr reports a transport error that a second attempt may not meet:
-// a connection reset or cut short, or a timeout. A refused certificate, an
+// a connection reset or cut short (net.ErrClosed: the storage closed an idle
+// connection just as the request went out), or a timeout. A refused certificate, an
 // address the policy refuses, or the end of ctx are not.
 func retryableErr(ctx context.Context, err error) bool {
 	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.EPIPE) ||
-		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 	var ne net.Error

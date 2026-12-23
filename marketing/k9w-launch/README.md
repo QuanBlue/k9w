@@ -1,6 +1,6 @@
 # k9w launch film: "Back asleep by 3:12"
 
-1 phút 34 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+1 phút 40 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
 Ý tưởng: 3:07 sáng, vừa ngủ thì pod chết. Cách thông thường mất cả tiếng. Với k9w: bấm Ask AI trong Telegram, duyệt cách sửa trên điện thoại, 3:12 ngủ tiếp.
 
@@ -21,7 +21,7 @@ Sửa `film.html` và `lines.json`, không sửa `index.html`. `build.py` (cần
 Gemini, tạo ảnh 16:9
 
 ```text
-Photorealistic film still, 16:9. 3 AM in a small city apartment bedroom. A Vietnamese engineer in their early 30s sleeps on their side under a burnt-orange blanket on the right half of the frame. A phone lies on a wooden nightstand at lower left. A window at upper left shows a dark skyline with a few lit windows and a thin moon. Warm orange city light falls across the room, everything else is near black. Empty dark wall at the top right for a title. Shallow depth of field, 35mm film look. No text, no logos.
+Photorealistic film still, 16:9. 3 AM in a small city apartment bedroom. A Vietnamese man in his early 30s, an engineer with a round friendly face and short wavy black hair, sleeps on his side under a burnt-orange blanket on the right half of the frame. A phone lies on a wooden nightstand at lower left. A window at upper left shows a dark skyline with a few lit windows and a thin moon. Warm orange city light falls across the room, everything else is near black. Empty dark wall at the top right for a title. Shallow depth of field, 35mm film look. No text, no logos.
 ```
 
 ### Cảnh A: vừa ngủ (0:00 đến 0:03)
@@ -45,10 +45,10 @@ Close-up of the nightstand. The phone lights up and vibrates, sliding a little o
 Flow, 6 giây
 
 ```text
-Close-up. Still lying on the pillow, the engineer holds the phone above their face, lit softly by it, calm, taps once with a thumb, then a small relieved smile. The phone screen is never visible to camera. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
+Close-up. Still lying on the pillow, the engineer holds the phone above his face, lit softly by it, calm, taps once with a thumb, then a small relieved smile. The phone screen is never visible to camera. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: ngủ lại (1:25 đến 1:28)
+### Cảnh D: ngủ lại (1:31 đến 1:34)
 
 Flow, 8 giây, giữ 3 giây
 
@@ -79,20 +79,22 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 0:38 | Fixed. It's 3:11. |
 | 0:40 | On your phone tonight. On your PC tomorrow. |
 | 0:44 | What's broken is already on top. |
-| 0:47 | The traffic map shows who calls who, and where it breaks. |
-| 0:52 | XRay it, and see everything it touches. |
-| 0:56 | You reserve this much CPU. |
-| 0:58 | You actually use this much. |
-| 1:00 | k9w shows you the right size. |
-| 1:04 | No tools in the pod? Drop some in. |
-| 1:09 | Split your terminals. |
-| 1:12 | Roll back Helm. |
-| 1:15 | Route every alert. |
-| 1:18 | See who changed what. |
-| 1:20 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 1:25 | And you? |
-| 1:26 | Back asleep by 3:12. |
-| 1:28 | k9w.dev. Free, and open source. |
+| 0:47 | From OpenTelemetry and eBPF, |
+| 0:50 | the traffic map shows who calls who, and where it breaks. |
+| 0:54 | XRay it, and see everything it touches. |
+| 0:58 | From Prometheus, VictoriaMetrics, or just metrics-server, |
+| 1:02 | k9w sees what you reserve. |
+| 1:04 | What you actually use. |
+| 1:06 | And the right size. |
+| 1:10 | No tools in the pod? Drop some in. |
+| 1:15 | Split your terminals. |
+| 1:18 | Roll back Helm. |
+| 1:21 | Route every alert. |
+| 1:24 | See who changed what. |
+| 1:26 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 1:31 | And you? |
+| 1:32 | Back asleep by 3:12. |
+| 1:34 | k9w.dev. Free, and open source. |
 
 ## Không được nói sai
 

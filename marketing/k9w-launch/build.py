@@ -9,7 +9,7 @@ from pathlib import Path
 import score, phone
 dur = lambda f: float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]))
 L = json.loads(Path("lines.json").read_text()); V, t, prev = {}, 0.0, None
-MIN = {"b1": 1.15, "b2": 1.3, "b3": 1.6, "b5": 3.7, "d1": 3.3, "m1": 3.9, "m2": 3.3, "m3": 3.7, "p1": 4.9, "h1": 2.5, "d2": 3.4, "e1": 3.0, "t1": 4.7, "f1": 4.0, "i1": 2.2, "i1b": 2.0, "i1c": 3.8, "i2": 5.8, "i3": 3.1, "i4": 2.6, "i5": 2.6, "i6": 2.8, "j1": 4.1}
+MIN = {"b1": 1.15, "b2": 1.3, "b3": 1.6, "b5": 3.7, "d1": 3.3, "m1": 3.9, "m2": 3.3, "m3": 3.7, "p1": 4.9, "h1": 2.5, "d2": 3.4, "e1": 3.0, "t0": 2.7, "t1": 4.4, "f1": 4.0, "i0": 3.9, "i1": 2.1, "i1b": 2.0, "i1c": 3.4, "i2": 5.8, "i3": 3.1, "i4": 2.6, "i5": 2.6, "i6": 2.8, "j1": 4.1}
 for i, text, vi, _sp, gap, _say in L:
     s = t + gap
     if prev in MIN: s = max(s, V[prev]["s"] + MIN[prev])
@@ -20,7 +20,7 @@ score.make(dict(total=TOT, buzz=S("a2") - .45, panic=S("b1") - .12, call=E("a2")
                 back=S("h1") - .2, feat=S("e1") - .1, stamp=S("j1") - .1, soft=S("k1") - .45, end=S("l1") - .25, vo=[(v["s"], v["e"]) for v in V.values()]), "assets/bgm/track.wav")
 A = [("bgm", "assets/bgm/track.wav", 0, TOT, .26)]
 fx = [("whoosh-short", S("b1") - .12, .4), ("error", S("b3") + 1.25, .28), ("typing", S("b4"), .3), ("error", S("b4") + 1.5, .26), ("typing", S("b5") + .1, .3), ("typing", S("b5") + 1.5, .26)]
-fx += [("pop", S("c2") + .1, .5), ("impact-bass-1", drop, .6), ("whoosh", S("m1") - .35, .4), ("click-soft", S("m1") + 2.9, .9), ("pop", S("m3") - .05, .5), ("whoosh-short", S("p1") - .2, .35), ("click-soft", S("p1") + 3.02, .9), ("whoosh-short", S("d2") - .35, .35), ("whoosh-short", S("e1") - .2, .35), ("whoosh-short", S("t1") - .2, .35), ("error", S("t1") + 2.5, .3), ("whoosh-short", S("f1") - .2, .35), ("chime", S("h1") - .2, .5), ("typing", S("i2") + 1.8, .28), ("typing", S("i2") + 3.3, .28)]
+fx += [("pop", S("c2") + .1, .5), ("impact-bass-1", drop, .6), ("whoosh", S("m1") - .35, .4), ("click-soft", S("m1") + 2.9, .9), ("pop", S("m3") - .05, .5), ("whoosh-short", S("p1") - .2, .35), ("click-soft", S("p1") + 3.02, .9), ("whoosh-short", S("d2") - .35, .35), ("whoosh-short", S("e1") - .2, .35), ("whoosh-short", S("t0") - .2, .35), ("error", S("t1") + 2.5, .3), ("whoosh-short", S("f1") - .2, .35), ("chime", S("h1") - .2, .5), ("typing", S("i2") + 1.8, .28), ("typing", S("i2") + 3.3, .28)]
 fx += [("whoosh-short", S(f"i{k}") - .15, .18) for k in range(1, 7)] + [("impact-bass-2", S("j1") + x, .34) for x in (-.1, 1.2, 2.5)] + [("chime", S("l1") - .25, .4)]
 # the phone: the first alert, the second, the call that goes on while they sit up, and the message in Telegram
 call = E("a2") + .45; phone.ring(S("b1") - .12 - call, 1.1, "assets/bgm/ring.wav"); phone.alert("assets/bgm/alert.wav")
@@ -33,7 +33,7 @@ audio = "\n".join(f'<audio id="{i}" src="{f}" data-start="{round(max(0, a), 3)}"
 def parts(i, end, *p):
     left = end - (S(i) - .15) - sum(x[2] for x in p if x[2]); return [(a, b, d or max(.2, left)) for a, b, d in p]
 CLIPS = {"tm": ("tm", "t1", parts("t1", S("f1") + .32, (.3, 1.25, 2.0), (1.25, 3.0, 1.1), (3.0, 4.2, 0))),
-         "xray": ("xray", "f1", parts("f1", S("i1") + .32, (.75, 1.35, .6), (1.35, 3.6, 0))),
+         "xray": ("xray", "f1", parts("f1", S("i0") + .32, (.75, 1.35, .6), (1.35, 3.6, 0))),
          "aim": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.4, 2.55), (9.4, 11.6, 0))),
          "aim2": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.4, 2.55), (9.4, 11.6, 0))),
          "backm": ("backm", "h1", parts("h1", S("d2") + .12, (.9, 3.9, 0))),

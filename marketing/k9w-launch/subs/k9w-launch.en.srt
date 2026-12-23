@@ -67,57 +67,65 @@ On your phone tonight. On your PC tomorrow.
 What's broken is already on top.
 
 18
-00:00:47,310 --> 00:00:50,177
-The traffic map shows who calls who, and where it breaks.
+00:00:47,310 --> 00:00:49,785
+From OpenTelemetry and eBPF,
 
 19
-00:00:52,010 --> 00:00:54,224
-XRay it, and see everything it touches.
+00:00:50,010 --> 00:00:52,876
+the traffic map shows who calls who, and where it breaks.
 
 20
-00:00:56,010 --> 00:00:57,675
-You reserve this much CPU.
+00:00:54,410 --> 00:00:56,623
+XRay it, and see everything it touches.
 
 21
-00:00:58,210 --> 00:00:59,692
-You actually use this much.
+00:00:58,410 --> 00:01:01,721
+From Prometheus, VictoriaMetrics, or just metrics-server,
 
 22
-00:01:00,210 --> 00:01:02,607
-k9w shows you the right size.
+00:01:02,310 --> 00:01:04,593
+k9w sees what you reserve.
 
 23
-00:01:04,010 --> 00:01:06,145
-No tools in the pod? Drop some in.
+00:01:04,604 --> 00:01:05,878
+What you actually use.
 
 24
-00:01:09,810 --> 00:01:11,031
-Split your terminals.
+00:01:06,604 --> 00:01:07,773
+And the right size.
 
 25
-00:01:12,910 --> 00:01:14,027
-Roll back Helm.
+00:01:10,004 --> 00:01:12,139
+No tools in the pod? Drop some in.
 
 26
-00:01:15,510 --> 00:01:16,757
-Route every alert.
+00:01:15,804 --> 00:01:17,025
+Split your terminals.
 
 27
-00:01:18,110 --> 00:01:19,383
-See who changed what.
+00:01:18,904 --> 00:01:20,021
+Roll back Helm.
 
 28
-00:01:20,910 --> 00:01:24,952
-Read-only by default. Two-factor built in. Your RBAC decides.
+00:01:21,504 --> 00:01:22,751
+Route every alert.
 
 29
-00:01:25,252 --> 00:01:26,152
-And you?
+00:01:24,104 --> 00:01:25,377
+See who changed what.
 
 30
-00:01:26,381 --> 00:01:28,308
-Back asleep by 3:12.
+00:01:26,904 --> 00:01:30,946
+Read-only by default. Two-factor built in. Your RBAC decides.
 
 31
-00:01:28,608 --> 00:01:32,154
+00:01:31,246 --> 00:01:32,146
+And you?
+
+32
+00:01:32,375 --> 00:01:34,302
+Back asleep by 3:12.
+
+33
+00:01:34,602 --> 00:01:38,148
 k9w.dev. Free, and open source.

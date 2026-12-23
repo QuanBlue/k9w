@@ -118,40 +118,71 @@ func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, 
 // last HourlyKeep are placed exactly; an older day is kept as a UTC day, which
 // goes to the local day that holds its middle (UTC noon).
 func (c *Collector) SnapshotIn(ctx context.Context, rng string, loc *time.Location, prices PriceFunc, active int) (Result, error) {
-	spec, ok := ranges[rng]
-	if !ok {
-		return Result{}, fmt.Errorf("range: want 24h, 7d or 30d")
+	res, acc, err := c.points(ctx, rng, loc)
+	if err != nil {
+		return Result{}, err
 	}
 	if prices == nil {
-		prices = func(string) (float64, float64, bool) { return 0, 0, false }
+		prices = noPrices
+	}
+	total := &Bucket{}
+	for i, b := range acc {
+		merge(total, b)
+		res.Points[i] = point(b, prices)
+	}
+	res.Totals = Totals{Point: point(total, prices), ActiveSessions: active}
+	res.Totals.T = res.From
+	if t := res.Totals.Turns; t > 0 {
+		res.Totals.ErrorRate = float64(res.Totals.Outcomes[OutFailed]) / float64(t)
+	}
+	res.Top, res.Priced, res.UnpricedTokens = top(total, prices)
+	res.Use = useStats(acc)
+	res.Security = securityStats(acc, total)
+	return res, nil
+}
+
+func noPrices(string) (float64, float64, bool) { return 0, 0, false }
+
+// series are the points of a range: starts holds the start of each and the end
+// of the last.
+type series struct {
+	starts []int64
+	step   time.Duration
+}
+
+// at is the point of a bucket that starts at t, -1 outside the range; a day
+// bucket counts at its middle when the step is a day.
+func (s series) at(t int64, day bool) int {
+	if day && s.step != time.Hour {
+		t += 12 * 3600
+	}
+	n := len(s.starts) - 1
+	if t < s.starts[0] || t >= s.starts[n] {
+		return -1
+	}
+	return sort.Search(n, func(i int) bool { return s.starts[i+1] > t })
+}
+
+// points sums the buckets of the range into its points; the result has the
+// range and the state of the store only.
+func (c *Collector) points(ctx context.Context, rng string, loc *time.Location) (Result, []*Bucket, error) {
+	spec, ok := ranges[rng]
+	if !ok {
+		return Result{}, nil, fmt.Errorf("range: want 24h, 7d or 30d")
 	}
 	now := time.Now()
 	if c != nil {
 		now = c.now()
 	}
-	starts := pointStarts(spec.n, spec.step, now, loc)
-	first, last := starts[0], starts[spec.n]
+	sr := series{pointStarts(spec.n, spec.step, now, loc), spec.step}
 	acc := make([]*Bucket, spec.n)
 	for i := range acc {
-		acc[i] = &Bucket{T: starts[i]}
+		acc[i] = &Bucket{T: sr.starts[i]}
 	}
-	res := Result{Range: rng, Step: spec.name, From: first, To: last, Now: now.Unix(), Points: make([]Point, spec.n)}
-	// at is the point of a moment, -1 outside the range.
-	at := func(t int64) int {
-		if t < first || t >= last {
-			return -1
-		}
-		return sort.Search(spec.n, func(i int) bool { return starts[i+1] > t })
-	}
-	// add merges the buckets that are inside the range into their points; a
-	// day bucket counts at its middle when the step is a day.
+	res := Result{Range: rng, Step: spec.name, From: sr.starts[0], To: sr.starts[spec.n], Now: now.Unix(), Points: make([]Point, spec.n)}
 	add := func(into []*Bucket, buckets iter.Seq[*Bucket], day bool) {
 		for b := range buckets {
-			t := b.T
-			if day && spec.step != time.Hour {
-				t += 12 * 3600
-			}
-			if i := at(t); i >= 0 {
+			if i := sr.at(b.T, day); i >= 0 {
 				merge(into[i], b)
 			}
 		}
@@ -181,20 +212,7 @@ func (c *Collector) SnapshotIn(ctx context.Context, rng string, loc *time.Locati
 		add(acc, slices.Values(c.unwrittenUse(written)), false)
 		c.mu.Unlock()
 	}
-	total := &Bucket{}
-	for i, b := range acc {
-		merge(total, b)
-		res.Points[i] = point(b, prices)
-	}
-	res.Totals = Totals{Point: point(total, prices), ActiveSessions: active}
-	res.Totals.T = first
-	if t := res.Totals.Turns; t > 0 {
-		res.Totals.ErrorRate = float64(res.Totals.Outcomes[OutFailed]) / float64(t)
-	}
-	res.Top, res.Priced, res.UnpricedTokens = top(total, prices)
-	res.Use = useStats(acc)
-	res.Security = securityStats(acc, total)
-	return res, nil
+	return res, acc, nil
 }
 
 // pointStarts are the starts of the n points of a range ending with the one

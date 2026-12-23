@@ -329,7 +329,8 @@
             "ownKeyLimits": {"type": "object"},
             "groupLimits": {"type": "object"},
             "userLimits": {"type": "object"},
-            "guard": {"description": "Filter of jailbreak and harmful messages; strict also refuses off-topic ones.", "enum": ["", "standard", "strict", "off"]}
+            "guard": {"description": "Filter of jailbreak and harmful messages; strict also refuses off-topic ones.", "enum": ["", "standard", "strict", "off"]},
+            "questionLog": {"description": "Questions super-admins can read in Statistics: refused (also when empty), all or off.", "enum": ["", "refused", "all", "off"]}
           },
           "additionalProperties": false
         },

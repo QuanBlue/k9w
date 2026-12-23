@@ -54,6 +54,8 @@ func TestObjectsModeNames(t *testing.T) {
 		{secrets, "k9w-users", true},
 		{secrets, "k9w-keys", true},
 		{secrets, "k9w-conv-15", true},
+		{secrets, "k9w-events-7", true},
+		{secrets, "k9w-user-stats", true},
 		{secrets, "k9w-backup-s3", true},
 		{eventsGVR, "k9w-users.17a8f3c2b1d4e5f6", true},
 		{secrets, "sh.helm.release.v1.prom-stack.v3", true},

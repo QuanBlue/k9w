@@ -16,6 +16,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/roles"
 )
 
@@ -38,6 +39,10 @@ type Config struct {
 	// model, "strict" also blocks obviously off-topic ones, "off" turns the
 	// guard off.
 	Guard string `json:"guard"`
+	// QuestionLog says which questions admins can read in the event log
+	// (internal/events): "refused" (also when empty) those that were refused,
+	// "all" every one, "off" none.
+	QuestionLog string `json:"questionLog"`
 	// Metrics is the metrics source the assistant may query (prom_config.go).
 	Metrics MetricsConfig `json:"metrics"`
 	// FileFields lists the fields the file sets, named as ConfigOverride.Fields
@@ -74,6 +79,7 @@ func fileFields(data []byte) []string {
 	has("groupLimits")
 	has("userLimits")
 	has("guard")
+	has("questionLog")
 	has("metrics")
 	return out
 }
@@ -314,6 +320,9 @@ func (c *Config) GuardMode() string {
 func (c *Config) validateGuard() error {
 	if !ValidGuard(c.Guard) {
 		return fmt.Errorf("ai config: guard: must be %q, %q or %q", GuardStrict, GuardStandard, GuardOff)
+	}
+	if !ValidQuestionLog(c.QuestionLog) {
+		return fmt.Errorf("ai config: questionLog: must be %q, %q or %q", events.LevelOff, events.LevelRefused, events.LevelAll)
 	}
 	return nil
 }

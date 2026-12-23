@@ -21,3 +21,10 @@ export function pickUsable(models: readonly ModelInfo[], saved: string | null | 
 
 /** Next index in a direction that lands on a usable model (the cursor may rest on a greyed one too, to read why). */
 export const firstUsable = (models: readonly ModelInfo[]): number => Math.max(0, models.findIndex(usable));
+
+/** The notice of what admins can read of the questions; "" when none is kept. */
+export function questionLogNote(level: string | undefined): string {
+  if (level === "all") return "Administrators can read the questions you ask the assistant.";
+  if (level === "refused") return "Administrators can read questions the assistant refused.";
+  return "";
+}

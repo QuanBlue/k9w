@@ -599,7 +599,7 @@ off turn, `blocked` for the input guard, `policy` for a proposal refused by k9w'
 (`done` is confirmed, `rejected`, `expired`, `failed`), logins by outcome, the sessions in use,
 audited actions by kind (apply, delete, scale, restart, exec_start, logs, secret_reveal, helm_rollback,
 and the console's own changes), and refused requests (`forbidden`, `protected`, `rate_limited`,
-`feature_disabled`). Never collected: message text, prompts, object names, secrets, request bodies. Bounds: 200 users, 50
+`feature_disabled`). Never collected here (the event log below is apart): message text, prompts, object names, secrets, request bodies. Bounds: 200 users, 50
 models and 40 tools (the rest is counted as `other`). `cost` is an estimate from the USD per 1M
 input and output tokens the admin set per model (`priceIn`, `priceOut` of `AIConfigDoc`).
 Buckets are hourly for the last 48 hours and daily before, for 90 days. In a cluster they are in
@@ -608,6 +608,20 @@ to the users file; else in memory. The answer is the stored totals (read at most
 before) plus what the answering process has not written yet; another replica's counts arrive
 within about 30 seconds ([ADR 0015](decisions/0015-central-state.md)). `activeSessions` counts
 the sessions of every replica.
+
+#### Statistics per user and the event log
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/admin/stats/users?range&tz` | One row per user: last seen, use, questions, tokens, cost, sign-ins, actions, refusals, flags |
+| GET | `/api/admin/stats/users/{user}?range&tz` | The row, `points` over time and the breakdowns of one user; `404 not_found` |
+| GET | `/api/admin/stats/events?user&type&cluster&channel&q&after&before&limit` | What was refused, newest first. `before` (milliseconds) is the paging cursor; `limit` is 50, at most 200; `type=refusals` is all but ordinary questions. `stale: true`: some records could not be written yet. `429 busy` while two searches run |
+| DELETE | `/api/admin/stats/events/{user}` | `204`; super-admin, CSRF and step-up |
+
+The fields are in [section 10 of the plan](plans/user-statistics.md#10-contract). `question` is filled for a
+super-admin only; a cluster admin gets `questionHidden: true`, and records of its clusters only.
+`available: false` means the chart does not have the Secrets yet
+([ADR 0031](decisions/0031-user-statistics-and-event-log.md)).
 
 `security` counts likely attacks and deliberate sabotage, in the same buckets and the same
 store. Of each event only the kind, the user name (if known) and the client address (the one of
@@ -1312,7 +1326,7 @@ hexadecimal characters; anything else is `404 not_found`.
 
 | Request | Answer |
 |---|---|
-| `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
+| `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool,"questionLog":"off\|refused\|all"}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7). `questionLog` says which questions administrators can read; the UI shows a notice unless it is `off` |
 | `GET /api/ai/conversations` (also `GET`/`PATCH`/`DELETE` of one) | These four take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
 | `GET /api/ai/conversations/{id}` | `{"id","model","rev","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; `"ctx"?` (`{"used","max"}`); each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`, `sys`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
@@ -1433,7 +1447,8 @@ fields are refused, and so is a body above 64 KiB:
   "ownKeyLimits": {"requestsPerMinute": 0, "tokensPerDay": 0},
   "groupLimits": {"k9w:viewer": {"requestsPerMinute": 5, "tokensPerDay": 200000}},
   "userLimits": {"alice": {"requestsPerMinute": 0, "tokensPerDay": 0}},
-  "guard": "standard"
+  "guard": "standard",
+  "questionLog": "refused"
 }
 ```
 
@@ -1468,6 +1483,10 @@ fields are refused, and so is a body above 64 KiB:
 - `guard` is the input guard (see Guard below): `"standard"` (also when the field is missing
   or empty), `"strict"` or `"off"`. Any other value is refused. `GET /api/admin/ai` always
   shows the effective value.
+- `questionLog` says which questions are kept for the administrators: `"refused"` (also when the
+  field is missing or empty) those the guard, policy or the provider refused, `"all"` every one,
+  `"off"` none (that something was refused is still recorded, without its text). Any other value is
+  refused. The audit detail of a configuration change ends with it (`questionLog=all`).
 - `PUT .../config` **replaces** the file configuration completely. Keys stored for a
   provider that the new document does not have are deleted, shared and personal.
   `DELETE .../config` drops the web configuration, so the `--ai-config` file applies again

@@ -774,7 +774,7 @@ func TestDebugFlowsAndCleanup(t *testing.T) {
 		ds := newFakeDebugStreamer()
 		ds.addErr = &kube.StatusError{Code: 403, Reason: "Forbidden", Message: "pods/ephemeralcontainers forbidden"}
 		c, _, aud := debugServer(t, ds, func(h *Handler) {
-			h.Refused = func(*http.Request, bool, string) { refused.Add(1) }
+			h.Refused = func(*http.Request, bool, string, AuditEvent) { refused.Add(1) }
 		})
 		write(t, c, `{"op":"debug","id":"r1","mode":"ephemeral","ns":"default","pod":"web-0","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
 		_ = readDebugFrame(t, c) // debugStatus

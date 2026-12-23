@@ -162,7 +162,7 @@ type Handler struct {
 	// Refused, when set, is told of a refusal that has no audit line to count
 	// it from: an upgrade refused for its origin or its session (upgrade
 	// true), or a shell the cluster refused (false). It must not block.
-	Refused func(r *http.Request, upgrade bool, user string)
+	Refused func(r *http.Request, upgrade bool, user string, what AuditEvent)
 
 	mu      sync.Mutex
 	live    map[uint64]liveConn
@@ -331,7 +331,7 @@ type codedError interface {
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	refused := func() {
 		if h.Refused != nil {
-			h.Refused(r, true, "")
+			h.Refused(r, true, "", AuditEvent{})
 		}
 	}
 	if !CheckOrigin(r.Header.Get("Origin"), h.Origin) {

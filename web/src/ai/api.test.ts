@@ -24,17 +24,19 @@ describe("ai/api", () => {
       readOnly: false,
       toolCallsPerTurn: 0,
       userKeys: false,
+      questionLog: "off",
     });
   });
 
   it("getAiInfo preserves provided values", async () => {
     const models = [{ ref: "p/m", label: "M" }];
-    mockFetch(() => new Response(JSON.stringify({ models, readOnly: true, toolCallsPerTurn: 5, userKeys: true }), { status: 200 }));
+    mockFetch(() => new Response(JSON.stringify({ models, readOnly: true, toolCallsPerTurn: 5, userKeys: true, questionLog: "all" }), { status: 200 }));
     await expect(getAiInfo()).resolves.toEqual({
       models,
       readOnly: true,
       toolCallsPerTurn: 5,
       userKeys: true,
+      questionLog: "all",
     });
   });
 

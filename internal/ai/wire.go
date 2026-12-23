@@ -135,6 +135,9 @@ type Info struct {
 	// UserKeys is true when at least one provider accepts a personal API key
 	// (GET/PUT/DELETE /api/ai/keys).
 	UserKeys bool `json:"userKeys,omitempty"`
+	// QuestionLog says which questions admins can read: "off", "refused" or
+	// "all". The UI tells the person.
+	QuestionLog string `json:"questionLog"`
 }
 
 // Item kinds of a Snapshot.
@@ -158,6 +161,8 @@ type Item struct {
 	Proposal *Card      `json:"proposal,omitempty"`
 	// Outcome of a decided proposal: "done", "failed", "rejected", "expired".
 	Outcome string `json:"outcome,omitempty"`
+	// Logged: the person wrote it while the question log was on, and was told so.
+	Logged bool `json:"logged,omitempty"`
 }
 
 // Snapshot is a conversation as the browser redraws it after a reload

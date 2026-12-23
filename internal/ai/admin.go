@@ -295,10 +295,17 @@ func (a *Admin) PutConfig(ctx context.Context, d ConfigDoc) (*Config, []KeyClear
 	if err != nil {
 		return nil, nil, err
 	}
-	eff := c.Doc()
-	ov := DiffConfig(eff, a.baseDoc())
 	var clears []KeyClear
 	err = a.write(ctx, func(st *state) error {
+		if d.QuestionLog == "" && st != nil {
+			// A client that does not know the field never turns the log on.
+			d.QuestionLog = st.cfg.QuestionLogLevel()
+			if c, err = d.Config(a.groups()); err != nil {
+				return err
+			}
+		}
+		eff := c.Doc()
+		ov := DiffConfig(eff, a.baseDoc())
 		if err := a.checkFileFields(ov, eff, st); err != nil {
 			return err
 		}
@@ -800,7 +807,8 @@ func (a *Admin) CheckDraft(ctx context.Context, q DraftCheck) (CheckResult, erro
 }
 
 // ConfigSummary is the audit detail of a configuration: "providers=2 models=5
-// groups=k9w:super-admin,k9w:editor", without the groups when they do not fit.
+// groups=k9w:super-admin,k9w:editor questionLog=refused", without the groups when
+// they do not fit.
 func ConfigSummary(c *Config) string {
 	models := 0
 	for _, p := range c.Providers {
@@ -808,8 +816,9 @@ func ConfigSummary(c *Config) string {
 	}
 	s := fmt.Sprintf("providers=%d models=%d", len(c.Providers), models)
 	g := strings.Join(c.AllowedGroups, ",")
-	if len(s)+len(" groups=")+len(g) <= 160 {
+	ql := " questionLog=" + c.QuestionLogLevel()
+	if len(s)+len(" groups=")+len(g)+len(ql) <= 160 {
 		s += " groups=" + g
 	}
-	return s
+	return s + ql
 }

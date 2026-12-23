@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import { BASE, command, loaded, NS, title } from "./lib.mjs";
 
 /** Chunks that must not be fetched to show a table. */
-const LAZY = /\/assets\/(AdminView|AdminAI|PulsesView|RulesView|HelmHistory|DiagPanel|ThemePicker|ClusterPicker|ChangePasswordDialog|About|Guide|Host|KeysDialog|RolloutHistory|MultiLogsView|BookmarksView|PortForwardsView|CanIView)-[\w-]+\.js$/;
+const LAZY = /\/assets\/(AdminView|AdminAI|PulsesView|RulesView|HelmHistory|DiagPanel|ThemePicker|ClusterPicker|ChangePasswordDialog|About|Guide|Help|Host|KeysDialog|RolloutHistory|MultiLogsView|BookmarksView|PortForwardsView|CanIView)-[\w-]+\.js$/;
 const chunk = (name) => new RegExp(`/assets/${name}-[\\w-]+\\.js$`);
 
 /** A fresh page (no chunk cached) on the pods of the e2e namespace, with the chunks it asks for. */
@@ -72,6 +72,43 @@ test("a slow chunk: the view says it is loading and Esc goes back; a dialog dims
   await expect(title(page)).toContainText(`Pods(${NS})`);
   await command(page, "theme");
   await expect(page.locator(".theme-picker")).toBeVisible();
+  await page.close();
+});
+
+test("the help's keys work while its chunk loads: g opens the guide, ? and Esc close, others do nothing", async ({ browser }) => {
+  let release;
+  const held = new Promise((r) => (release = r));
+  const { page } = await pods(browser, (p) =>
+    p.route(chunk("Help"), async (route) => {
+      await held;
+      await route.continue();
+    }),
+  );
+  const url = page.url();
+  const loading = page.locator(".menu-backdrop[data-loading]");
+  for (const close of ["?", "q", "Escape"]) {
+    await page.keyboard.press("?");
+    await expect(loading).toBeFocused();
+    // Describe, delete and Enter would act on the pod behind.
+    for (const key of ["d", "Control+d", "Enter"]) await page.keyboard.press(key);
+    await expect(loading).toHaveCount(1);
+    expect(page.url()).toBe(url);
+    await page.keyboard.press(close);
+    await expect(page.locator(".overlay")).toHaveCount(0);
+    await expect(page.locator("#main-grid")).toBeFocused();
+  }
+  await page.keyboard.press("?");
+  await page.keyboard.press("g");
+  await expect(page.locator("#guide-h")).toHaveText("3. Resource lists");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".overlay")).toHaveCount(0);
+
+  await page.keyboard.press("?");
+  await expect(loading).toBeFocused();
+  release();
+  await expect(page.locator(".dialog-help")).toContainText("NAVIGATION");
+  await page.keyboard.press("?");
+  await expect(page.locator(".overlay")).toHaveCount(0);
   await page.close();
 });
 

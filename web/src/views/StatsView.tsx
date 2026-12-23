@@ -1,6 +1,7 @@
 // Admin > Statistics: what the assistant, the logins, the audited actions and the security events did over the last
-// 24 hours, 7 or 30 days, as tiles and charts. The numbers come from GET /api/admin/stats (counts
-// and durations only, kept by the server in hourly buckets). Keys: d 24h, w 7d, m 30d, r read again.
+// 24 hours, 7 or 30 days. Three tabs, each with its own address: Overview (tiles and charts for all of k9w, from
+// GET /api/admin/stats: counts and durations only, kept by the server in hourly buckets), Users and Refused.
+// The range and the timezone are shared. Keys: d 24h, w 7d, m 30d, r read again, [ ] the tabs.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText, isSuperAdmin } from "../api";
@@ -10,11 +11,16 @@ import { adminRoute } from "../admin";
 import { auditWindow, presetAuditFilter, type AuditPreset } from "../adminAudit";
 import { presetSettingFocus } from "../adminSettings";
 import { profileRoute } from "../profile";
+import { parseStatsAddr, statsRoute, type StatsAddr, type StatsTab } from "../statsAddr";
 import { chartZone, fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
 import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
+import { OUTCOMES, Panel, PROPOSALS, REFUSED, SEC_GROUPS, secLabel, Tile, typeOfKind, type StatsReturn, type StatsShell, type TabKeys } from "../stats/parts";
 import { currentTimezone, isUtcOverride, timezoneBadgeLabel, timezoneOffsetLabel, toggleUtcOverride } from "../timezone";
 import { useEnv } from "./env";
+import { StatsRefused } from "./StatsRefused";
+import { StatsUser } from "./StatsUser";
+import { StatsUsers } from "./StatsUsers";
 import "../stats/stats.css";
 
 const REFRESH_MS = 30_000;
@@ -24,47 +30,6 @@ const RANGE_META: Record<Range, { key: string; title: string }> = {
   "7d": { key: "w", title: "Last 7 days (w)" },
   "30d": { key: "m", title: "Last 30 days (m)" },
 };
-
-/** The colours of the outcomes of a turn, in the order of the bar. */
-const OUTCOMES: { key: string; label: string; color: string }[] = [
-  { key: "done", label: "done", color: "var(--on)" },
-  { key: "stopped", label: "stopped", color: "var(--dim)" },
-  { key: "limit", label: "cut off at the limit", color: "var(--pending)" },
-  { key: "blocked", label: "blocked by the guard", color: "var(--kill)" },
-  { key: "policy", label: "refused by policy", color: "var(--filter)" },
-  { key: "failed", label: "failed", color: "var(--error)" },
-];
-
-const PROPOSALS: { key: string; label: string; color: string }[] = [
-  { key: "done", label: "confirmed", color: "var(--on)" },
-  { key: "rejected", label: "rejected", color: "var(--dim)" },
-  { key: "expired", label: "expired", color: "var(--pending)" },
-  { key: "failed", label: "failed", color: "var(--error)" },
-];
-
-const REFUSED: Record<string, string> = { forbidden: "forbidden", protected: "protected namespace", rate_limited: "rate limited", feature_disabled: "feature off" };
-
-/** The kinds of security events, in the order of the groups of the chart. */
-const SEC_GROUPS: { key: string; label: string; color: string; kinds: Record<string, string> }[] = [
-  { key: "guess", label: "credential guessing", color: "var(--error)", kinds: { failed_login: "failed login", failed_2fa: "failed 2FA", lockout: "lockout or limit" } },
-  { key: "reach", label: "overreach", color: "var(--pending)", kinds: { protected: "protected namespace", forbidden: "forbidden", feature_denied: "feature off" } },
-  { key: "odd", label: "abnormal requests", color: "var(--filter)", kinds: { csrf: "bad CSRF token", bad_origin: "foreign origin", bad_session: "dead session", ws_refused: "WebSocket refused", bad_body: "malformed body" } },
-  { key: "harm", label: "sabotage and AI", color: "var(--kill)", kinds: { mass_destructive: "mass destructive", ai_misuse: "AI misuse" } },
-];
-
-/**
- * Where the page was when a row opened the audit log: back (Esc or the browser) comes to the
- * same range, numbers, scroll position and row instead of the top of a page that loads again.
- */
-interface StatsReturn {
-  range: Range;
-  zone: string;
-  view: StatsView | null;
-  scroll: number;
-  /** The row clicked: "<list label>\u0000<name>". */
-  picked: string;
-  at: number;
-}
 
 let saved: StatsReturn | null = null;
 /** A return older than this opens the page fresh. */
@@ -79,105 +44,63 @@ export function takeStatsReturn(now = Date.now()): StatsReturn | null {
 
 export const pickedKey = (list: string, name: string) => `${list}\u0000${name}`;
 
-const secLabel = (kind: string) => SEC_GROUPS.map((g) => g.kinds[kind]).find(Boolean) ?? kind;
-
-function Tile(props: { label: string; value: string; sub?: string; tone?: "ok" | "warn" | "err"; note?: string; id?: string }): JSX.Element {
-  return (
-    <div class="st-tile" classList={{ [`st-${props.tone}`]: !!props.tone }} id={props.id}>
-      <div class="st-tile-label">{props.label}</div>
-      <div class="st-tile-value">{props.value}</div>
-      <Show when={props.sub}>
-        <div class="st-tile-sub">{props.sub}</div>
-      </Show>
-      <Show when={props.note}>
-        <div class="st-tile-note">{props.note}</div>
-      </Show>
-    </div>
-  );
-}
-
-function Panel(props: { title: string; sub?: string; wide?: boolean; children: JSX.Element }): JSX.Element {
-  return (
-    <section class="st-panel" classList={{ "st-wide": props.wide }} aria-label={props.title}>
-      <h3 class="st-panel-title">
-        {props.title}
-        <Show when={props.sub}>
-          <span class="st-panel-sub"> {props.sub}</span>
-        </Show>
-      </h3>
-      {props.children}
-    </section>
-  );
-}
+const TABS: { id: StatsTab; title: string }[] = [
+  { id: "overview", title: "Overview" },
+  { id: "users", title: "Users" },
+  { id: "refused", title: "Refused" },
+];
 
 export function StatsSection(): JSX.Element {
   const env = useEnv();
-  const back = takeStatsReturn();
-  const [range, setRange] = createSignal<Range>(back?.range ?? DEFAULT_RANGE);
-  const [view, setView] = createSignal<StatsView | null>(back?.view ?? null);
-  /** The row that opened the audit log, marked when the page comes back. */
-  const [picked, setPicked] = createSignal(back?.picked ?? "");
-  const [err, setErr] = createSignal("");
+  let place = takeStatsReturn();
+  const [range, setRange] = createSignal<Range>(place?.range ?? DEFAULT_RANGE);
+  const [tick, setTick] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
+  const [keys, setKeys] = createSignal<TabKeys | null>(null);
   let root!: HTMLDivElement;
-  let seq = 0;
+  // The address of the tab. A route that left the section keeps the last one: the page is about to go.
+  const query = createMemo<string>((prev) => {
+    const r = env.router?.route?.();
+    return r?.resource === "admin" && r.name === "stats" ? (r.stats ?? "") : prev;
+  }, "");
+  const addr = createMemo<StatsAddr | undefined>(() => parseStatsAddr(query()));
+  const tab = (): StatsTab => addr()?.tab ?? "overview";
+  const userPage = () => (addr()?.tab === "users" ? addr()?.user : undefined);
+  const zone = createMemo(chartZone);
 
-  async function load(r: Range, background = false) {
-    const mine = ++seq;
-    if (!background) setBusy(true);
-    try {
-      const v = await getStats(r, { background });
-      if (mine !== seq) return;
-      setView(v);
-      setErr("");
-    } catch (e) {
-      if (mine === seq) setErr(errorText(e));
-    } finally {
-      if (mine === seq) setBusy(false);
-    }
-  }
+  const shell: StatsShell = {
+    range,
+    tick,
+    zone,
+    root: () => root,
+    setBusy,
+    use(k) {
+      setKeys(() => k);
+      onCleanup(() => setKeys((cur) => (cur === k ? null : cur)));
+    },
+    go(to, how) {
+      env.router.navigate(statsRoute(to), how === "tab" ? { keepStack: true } : how === "open" ? { child: true } : { replace: true });
+    },
+    keep: (p) => (place = p),
+    take() {
+      const p = place;
+      place = null;
+      return p;
+    },
+  };
 
   function pick(r: Range) {
-    if (r === range() && view()) return;
     setRange(r);
-    setView(null);
-    void load(r);
   }
-
-  onMount(() => {
-    // Coming back from the audit log: the numbers shown before stay while they are read again.
-    void load(range(), !!back?.view);
-    const t = setInterval(() => void load(range(), true), REFRESH_MS);
-    onCleanup(() => clearInterval(t));
-    if (back) restoreScroll(back);
-  });
-
-  /** Scrolls to where the page was and puts the focus on the row clicked. */
-  function restoreScroll(b: StatsReturn) {
-    const go = () => {
-      if (!root) return;
-      root.scrollTop = b.scroll;
-      const row = typeof root.querySelector === "function" ? root.querySelector<HTMLElement>("[data-picked]") : null;
-      row?.focus?.({ preventScroll: true });
-    };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
-    else queueMicrotask(go);
+  const refresh = () => setTick((n) => n + 1);
+  function openTab(t: StatsTab) {
+    if (t === tab() && !userPage()) return;
+    shell.go(t === "overview" ? undefined : { tab: t }, "tab");
   }
+  createEffect(on(() => `${tab()} ${userPage() ?? ""}`, () => root && (root.scrollTop = 0), { defer: true }));
 
-  // A day of the series is a day of the timezone picked in k9w: another one reads again.
-  const zone = createMemo(chartZone);
-  createEffect(
-    on(
-      zone,
-      () => {
-        setView(null);
-        void load(range());
-      },
-      { defer: true },
-    ),
-  );
-
-  function act(b: Binding) {
+  function act(b: Binding, e: KeyboardEvent) {
+    if (keys()?.act(b, e)) return;
     switch (b.action) {
       case "statsDay":
         return pick("24h");
@@ -186,7 +109,11 @@ export function StatsSection(): JSX.Element {
       case "statsMonth":
         return pick("30d");
       case "statsRefresh":
-        return void load(range());
+        return refresh();
+      case "statsTab": {
+        const i = TABS.findIndex((t) => t.id === tab()) + (e.key === "[" ? -1 : 1);
+        return openTab(TABS[(i + TABS.length) % TABS.length]!.id);
+      }
       case "escape":
         return env.back();
       case "down":
@@ -204,46 +131,30 @@ export function StatsSection(): JSX.Element {
     }
   }
 
-  createEffect(() => env.setView({ ctxs: ["global", "nav", "stats"], labels: {}, helpTitle: "Statistics", act }));
+  createEffect(() =>
+    env.setView({ ctxs: ["global", "nav", "stats", "statsTabs", ...(keys()?.ctxs ?? [])], labels: {}, helpTitle: "Statistics", act, filter: keys()?.filter }),
+  );
 
-  const v = () => view();
-  const times = () => v()?.points.map((p) => p.t) ?? [];
-  const step = () => v()?.step ?? "day";
-  const series = (f: (p: StatsView["points"][number]) => number) => v()?.points.map(f) ?? [];
-  const o = (k: string) => v()?.totals.outcomes[k] ?? 0;
-  const sec = () => v()!.security;
-  const flagged = () => sec().ips.filter((r) => r.flagged).length + sec().users.filter((r) => r.flagged).length;
-  const secRows = (rows: StatsView["security"]["ips"]) => rows.map((r) => ({ name: r.name, value: r.count, text: String(r.count), flagged: r.flagged, sub: r.flagged ? "flagged" : undefined }));
-  /** Opens the audit log on the events a card counted: the same name and the same window. */
-  function openAudit(list: string, filter: AuditPreset) {
-    const x = v();
-    const key = pickedKey(list, filter.ip ?? filter.user ?? "");
-    setPicked(key);
-    saved = { range: range(), zone: chartZone(), view: x, scroll: root?.scrollTop ?? 0, picked: key, at: Date.now() };
-    presetAuditFilter({ ...filter, ...(x ? auditWindow(x.from, x.to) : {}) });
-    env.router.navigate(adminRoute("audit"));
-  }
-  const pickedName = (list: string) => {
-    const [l, name] = picked().split("\u0000");
-    return l === list ? name : undefined;
-  };
-  const t = () => v()!.totals;
   const tzNote = () =>
     isUtcOverride()
       ? "times are UTC (override)"
       : currentTimezone()
         ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})`
-        : step() === "day"
+        : range() !== "24h"
           ? "times are UTC (daily buckets)"
           : "times are UTC";
-  const costNote = () => {
-    const x = v()!;
-    if (!x.priced) return "no price set";
-    return x.unpricedTokens > 0 ? `${fmtCount(x.unpricedTokens)} tokens without a price left out` : "estimate";
-  };
 
   return (
     <Frame title={{ name: "Statistics", scope: range() }} class="st-frame">
+      <div class="st-tabs" role="tablist" aria-label="Statistics tabs">
+        <For each={TABS}>
+          {(t) => (
+            <button type="button" role="tab" class="tool st-tab" classList={{ active: tab() === t.id }} aria-selected={tab() === t.id} onMouseDown={(e) => e.preventDefault()} onClick={() => openTab(t.id)}>
+              {t.title}
+            </button>
+          )}
+        </For>
+      </div>
       <div class="st-bar" role="group" aria-label="Range">
         <For each={RANGES}>
           {(r) => (
@@ -252,7 +163,7 @@ export function StatsSection(): JSX.Element {
             </button>
           )}
         </For>
-        <button type="button" class="tool st-refresh" onMouseDown={(e) => e.preventDefault()} onClick={() => void load(range())} disabled={busy()} title="Read the numbers again (r)">
+        <button type="button" class="tool st-refresh" onMouseDown={(e) => e.preventDefault()} onClick={refresh} disabled={busy()} title="Read the numbers again (r)">
           refresh (r)
         </button>
         <button
@@ -284,6 +195,134 @@ export function StatsSection(): JSX.Element {
           queueMicrotask(() => !document.querySelector("[data-modal]") && !document.activeElement?.closest(".admin-side") && el.focus({ preventScroll: true }));
         }}
         class="st" tabindex="0" role="region" aria-label="Statistics" aria-busy={busy()}>
+        <Show when={tab() === "overview"}>
+          <StatsOverview shell={shell} />
+        </Show>
+        <Show when={tab() === "users" && !userPage()}>
+          <StatsUsers shell={shell} />
+        </Show>
+        <Show when={userPage()} keyed>
+          {(u) => <StatsUser shell={shell} user={u} />}
+        </Show>
+        <Show when={tab() === "refused"}>
+          <StatsRefused shell={shell} addr={addr()!} />
+        </Show>
+      </div>
+    </Frame>
+  );
+}
+
+function StatsOverview(props: { shell: StatsShell }): JSX.Element {
+  const env = useEnv();
+  const shell = props.shell;
+  const range = shell.range;
+  const root = () => shell.root();
+  const taken = shell.take();
+  const back = taken && taken.range === range() ? taken : null;
+  const [view, setView] = createSignal<StatsView | null>(back?.view ?? null);
+  /** The row that left the page, marked when it comes back. */
+  const [picked, setPicked] = createSignal(back?.picked ?? "");
+  const [err, setErr] = createSignal("");
+  let seq = 0;
+
+  async function load(r: Range, background = false) {
+    const mine = ++seq;
+    if (!background) shell.setBusy(true);
+    try {
+      const v = await getStats(r, { background });
+      if (mine !== seq) return;
+      setView(v);
+      setErr("");
+    } catch (e) {
+      if (mine === seq) setErr(errorText(e));
+    } finally {
+      if (mine === seq) shell.setBusy(false);
+    }
+  }
+
+  onMount(() => {
+    // Coming back: the numbers shown before stay while they are read again.
+    void load(range(), !!back?.view);
+    const t = setInterval(() => void load(range(), true), REFRESH_MS);
+    onCleanup(() => {
+      clearInterval(t);
+      seq++;
+      shell.setBusy(false);
+    });
+    if (back) restoreScroll(back);
+  });
+
+  /** Scrolls to where the page was and puts the focus on the row clicked. */
+  function restoreScroll(b: StatsReturn) {
+    const go = () => {
+      const el = root();
+      if (!el) return;
+      el.scrollTop = b.scroll;
+      const row = typeof el.querySelector === "function" ? el.querySelector<HTMLElement>("[data-picked]") : null;
+      row?.focus?.({ preventScroll: true });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
+    else queueMicrotask(go);
+  }
+
+  // Another range, or another timezone (a day of the series is a day of the one picked in k9w), reads again.
+  createEffect(
+    on(
+      [range, shell.zone],
+      () => {
+        setView(null);
+        void load(range());
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(on(shell.tick, () => void load(range()), { defer: true }));
+
+  const v = () => view();
+  const times = () => v()?.points.map((p) => p.t) ?? [];
+  const step = () => v()?.step ?? "day";
+  const series = (f: (p: StatsView["points"][number]) => number) => v()?.points.map(f) ?? [];
+  const o = (k: string) => v()?.totals.outcomes[k] ?? 0;
+  const sec = () => v()!.security;
+  const flagged = () => sec().ips.filter((r) => r.flagged).length + sec().users.filter((r) => r.flagged).length;
+  const secRows = (rows: StatsView["security"]["ips"]) => rows.map((r) => ({ name: r.name, value: r.count, text: String(r.count), flagged: r.flagged, sub: r.flagged ? "flagged" : undefined }));
+  /** Marks the row followed and returns the place to come back to. */
+  function leave(list: string, name: string): StatsReturn {
+    const key = pickedKey(list, name);
+    setPicked(key);
+    return { range: range(), zone: chartZone(), view: v(), scroll: root()?.scrollTop ?? 0, picked: key, at: Date.now() };
+  }
+  /** Opens the audit log on the events a card counted: the same name and the same window. */
+  function openAudit(list: string, filter: AuditPreset) {
+    const x = v();
+    saved = leave(list, filter.ip ?? filter.user ?? "");
+    presetAuditFilter({ ...filter, ...(x ? auditWindow(x.from, x.to) : {}) });
+    env.router.navigate(adminRoute("audit"));
+  }
+  function openUser(list: string, user: string) {
+    shell.keep(leave(list, user));
+    shell.go({ tab: "users", user }, "open");
+  }
+  /** Opens Refused on the kind behind a row, named as the list shows it. */
+  function openRefused(list: string, label: string, kind: string) {
+    shell.keep(leave(list, label));
+    shell.go({ tab: "refused", type: typeOfKind(kind) }, "open");
+  }
+  const refusedRows = () => v()!.top.refused.map((x) => ({ name: REFUSED[x.name] ?? x.name, value: x.count, text: String(x.count) }));
+  const secKindRows = () => sec().kinds.map((x) => ({ name: secLabel(x.name), value: x.count, text: String(x.count) }));
+  const pickedName = (list: string) => {
+    const [l, name] = picked().split("\u0000");
+    return l === list ? name : undefined;
+  };
+  const t = () => v()!.totals;
+  const costNote = () => {
+    const x = v()!;
+    if (!x.priced) return "no price set";
+    return x.unpricedTokens > 0 ? `${fmtCount(x.unpricedTokens)} tokens without a price left out` : "estimate";
+  };
+
+  return (
+    <>
         <Show when={err()}>
           <Banner level="err">{err()}</Banner>
         </Show>
@@ -367,6 +406,8 @@ export function StatsSection(): JSX.Element {
                 label="Top users"
                 color="var(--title)"
                 rows={v()!.top.users.map((u) => ({ name: u.name, value: u.tokensIn + u.tokensOut, text: fmtCount(u.tokensIn + u.tokensOut), sub: `${u.questions} q${v()!.priced ? ` · ${fmtCost(u.cost)}` : ""}` }))}
+                picked={pickedName("Top users")}
+                onPick={(u) => openUser("Top users", u)}
               />
             </Panel>
             <Panel title="Models" sub="by tokens">
@@ -452,6 +493,8 @@ export function StatsSection(): JSX.Element {
                   label="Time of use by user"
                   color="var(--on)"
                   empty="no use yet"
+                  picked={pickedName("Time of use by user")}
+                  onPick={(u) => openUser("Time of use by user", u)}
                   rows={v()!.use.users.map((u) => ({ name: u.name, value: u.seconds, text: fmtDuration(u.perDay), sub: `${fmtDuration(u.seconds)} · ${u.sessions} ${u.sessions === 1 ? "session" : "sessions"}` }))}
                 />
               </Panel>
@@ -460,7 +503,14 @@ export function StatsSection(): JSX.Element {
               <BarList label="Audited actions" color="var(--pending)" rows={v()!.top.actions.map((x) => ({ name: x.name, value: x.count, text: String(x.count) }))} />
             </Panel>
             <Panel title="Refused requests">
-              <BarList label="Refused requests" color="var(--error)" rows={v()!.top.refused.map((x) => ({ name: REFUSED[x.name] ?? x.name, value: x.count, text: String(x.count) }))} empty="nothing was refused" />
+              <BarList
+                label="Refused requests"
+                color="var(--error)"
+                rows={refusedRows()}
+                empty="nothing was refused"
+                picked={pickedName("Refused requests")}
+                onPick={(label) => openRefused("Refused requests", label, v()!.top.refused.find((x) => (REFUSED[x.name] ?? x.name) === label)?.name ?? label)}
+              />
             </Panel>
           </div>
 
@@ -477,7 +527,14 @@ export function StatsSection(): JSX.Element {
                 />
               </Panel>
               <Panel title="Security events by kind">
-                <BarList label="Security events by kind" color="var(--pending)" empty="no security event" rows={sec().kinds.map((x) => ({ name: secLabel(x.name), value: x.count, text: String(x.count) }))} />
+                <BarList
+                  label="Security events by kind"
+                  color="var(--pending)"
+                  empty="no security event"
+                  rows={secKindRows()}
+                  picked={pickedName("Security events by kind")}
+                  onPick={(label) => openRefused("Security events by kind", label, sec().kinds.find((x) => secLabel(x.name) === label)?.name ?? label)}
+                />
               </Panel>
               <Panel title="Top suspicious IPs" sub="click for the audit log">
                 <BarList
@@ -489,20 +546,19 @@ export function StatsSection(): JSX.Element {
                   onPick={(ip) => openAudit("Top suspicious IPs", { ip })}
                 />
               </Panel>
-              <Panel title="Top suspicious users" sub="click for the audit log">
+              <Panel title="Top suspicious users" sub="click for the user">
                 <BarList
                   label="Top suspicious users"
                   color="var(--pending)"
                   empty="no user to show"
                   rows={secRows(sec().users)}
                   picked={pickedName("Top suspicious users")}
-                  onPick={(user) => openAudit("Top suspicious users", { user })}
+                  onPick={(user) => openUser("Top suspicious users", user)}
                 />
               </Panel>
             </div>
           </Show>
         </Show>
-      </div>
-    </Frame>
+    </>
   );
 }

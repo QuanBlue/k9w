@@ -280,7 +280,7 @@ export default function BackupSection(): JSX.Element {
             {
               id: "bk-export",
               name: "Export backup",
-              tip: "A backup holds every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305). It also holds object change history (k9w-history-*) and right-sizing samples (k9w-rightsizing).",
+              tip: "A backup holds every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations and the log of refused questions only when you include conversations, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305). It also holds object change history (k9w-history-*) and right-sizing samples (k9w-rightsizing).",
               meta: `passphrase ${MIN_PASSPHRASE}+ characters, never stored`,
               actions: [
                 {

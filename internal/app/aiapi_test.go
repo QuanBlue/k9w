@@ -220,7 +220,7 @@ func TestAIAdminConsole(t *testing.T) {
 
 	lines := e.audit.String()
 	for _, want := range []string{
-		`"user":"root","sourceIP":"127.0.0.1","action":"ai_config_change","resource":"ai","namespace":"","name":"","outcome":"success","detail":"providers=2 models=2 groups=k9w:editor,k9w:super-admin"`,
+		`"user":"root","sourceIP":"127.0.0.1","action":"ai_config_change","resource":"ai","namespace":"","name":"","outcome":"success","detail":"providers=2 models=2 groups=k9w:editor,k9w:super-admin questionLog=refused"`,
 		`"user":"root","sourceIP":"127.0.0.1","action":"ai_key_set","resource":"ai","namespace":"","name":"claude","outcome":"success","detail":"scope=shared"`,
 		`"user":"bob","sourceIP":"127.0.0.1","action":"ai_key_set","resource":"ai","namespace":"","name":"claude","outcome":"success","detail":"scope=user"`,
 		`"action":"ai_config_reset"`,

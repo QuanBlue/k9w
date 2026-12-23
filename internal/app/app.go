@@ -35,6 +35,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/metricsrc"
@@ -63,6 +64,10 @@ type Deps struct {
 	Version string
 	// Audit receives the audit log (JSON lines). Default os.Stdout.
 	Audit io.Writer
+	// Events takes what k9w refused, and the questions behind it: every source
+	// (the assistant, the API, the bot, the audit log) gets this one sink. Nil
+	// is the event log of the App; tests give their own.
+	Events events.Sink
 
 	// For tests: a ready factory and store backends instead of the ones the
 	// mode implies, a clock, cheap password hashing and a short WebSocket
@@ -97,8 +102,13 @@ type Deps struct {
 	AlertmanagerBackend store.Backend
 	// AlertsQuerier replaces what API v2 (/alertmanager/<cluster>/api/v2/) reads:
 	// by default the alerts service, when it implements am.Querier.
-	AlertsQuerier     am.Querier
-	StatsBackend      store.Backend
+	AlertsQuerier am.Querier
+	StatsBackend  store.Backend
+	// UserStatsBackend and EventsBackends replace the stores of the statistics
+	// per user (Secret k9w-user-stats) and of the event log (Secrets
+	// k9w-events-*). With UsersBackend set, each that is nil is in memory.
+	UserStatsBackend  store.Backend
+	EventsBackends    []store.Backend
 	AIUsageBackend    store.Backend
 	ForwardsBackend   store.Backend
 	ChallengesBackend store.Backend
@@ -226,6 +236,10 @@ type App struct {
 	convRetry convRetry
 	sinks     *auditSinks
 	stats     *stats.Collector
+	// events is the log of what was refused and the questions behind it. It is
+	// built before the assistant and the server, which add to it (events.Sink);
+	// it is never nil after New, and drops everything without a store.
+	events *events.Log
 	// history records object changes; nil when off.
 	history *history.Recorder
 	// debugSweeper deletes finished/expired k9w.io/debug pods when enabled.
@@ -278,6 +292,9 @@ func (a *App) Flush() {
 		a.ai.FlushConversations()
 	}
 	_ = a.stats.Flush()
+	if err := a.events.Flush(context.Background()); err != nil {
+		a.logger().Warn("events: cannot write the event log", "err", err)
+	}
 	if a.rightSizing != nil {
 		if err := a.rightSizing.Flush(context.Background()); err != nil {
 			a.logger().Warn("rightsizing: cannot write the samples", "err", err)
@@ -400,6 +417,7 @@ func (a *App) closeSteps(at func(step string)) {
 		run("alerts pull", a.stopPull)
 	}
 	run("stats", func() { _ = a.stats.Close() })
+	run("event log", a.events.Close)
 	// Last: everything above may still write an audit line.
 	run("audit sinks", a.sinks.close)
 }
@@ -489,8 +507,13 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	coll.WrapBackend(d.guard.wrap)
 	a.stats = coll
+	trackUsers(ctx, coll, cfg, d, statDir, log)
+	a.events = events.New(events.Options{Redact: ai.Redact, Now: now, Logger: log})
+	if d.Events == nil {
+		d.Events = a.events
+	}
 	rawLog := audit.New(sinks.out)
-	tee := &alertTee{next: coll.Tee(rawLog)}
+	tee := &alertTee{next: events.Audited(coll.Tee(rawLog), d.Events)}
 	var auditLog audit.Auditor = tee
 	// A security threshold crossed is one audit line, which the alerts follow.
 	coll.SetAlert(func(al stats.Alert) { timedAuditor{auditLog, now}.Record(suspectedAttack(al)) })
@@ -509,6 +532,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		WSRecheckInterval: d.RecheckInterval,
 		Security:          coll.Security,
 		SecurityCluster:   coll.SecurityIn,
+		Events:            d.Events,
 	}
 	if cfg.Shared() {
 		opts.WSRecheckFresh = sharedRecheckFresh
@@ -594,6 +618,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	if cfg.Dev {
 		opts.Auth, _ = server.NewDevAuth()
+		a.events.Disable() // no accounts, and nobody to read it
 	} else {
 		a.convShards = func() ([]store.Backend, error) {
 			s, err := conversationShards(cfg, d, central.conv)
@@ -630,6 +655,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
+		a.openEvents(ctx, cfg, d, log)
 		svc.WarnOrphanedPasskeys(ctx)
 		// A restore pauses this server, cuts what runs, fences its writes, then
 		// makes it reload (ADR 0016).
@@ -842,7 +868,16 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			return out
 		}
 		auditRead, _ := auditReader(cfg, sinks)
-		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil, read: auditRead, now: now}
+		sa := &statsAPI{
+			c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil, read: auditRead, now: now,
+			events: a.events, level: a.questionLevel, accounts: a.users.List, audit: opts.Audit, svc: svc, log: log,
+			role: func(u store.User) string {
+				if kube.IsSuperAdmin(u.Groups) {
+					return "super-admin"
+				}
+				return reg.TopRole(u.Username, u.Groups)
+			},
+		}
 		if a.ai != nil {
 			sa.prices = a.ai.ModelPrice
 		}
@@ -850,6 +885,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// a.history is built further down: the routes read it per request.
 		(&historyAPI{rec: func() *history.Recorder { return a.history }, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
 		a.stats.Start(svc.ActiveSessions)
+		a.events.Start()
 		if a.aiAdmin, err = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now, anp); err != nil {
 			return fail(err)
 		}
@@ -1230,6 +1266,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		},
 		Audit:       al,
 		Stats:       sc,
+		Events:      d.Events,
 		Logger:      log,
 		Now:         now,
 		NewProvider: d.AIProvider,
@@ -1393,6 +1430,16 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 				addr = ip.String()
 			}
 			a.stats.Security(stats.SecSession, user, addr)
+			if d.Events != nil {
+				ev := events.Event{
+					Time: now(), User: user, IP: addr, Channel: events.ChannelWeb,
+					Type: events.TypeAbnormal, Reason: stats.SecSession, Outcome: "denied",
+				}
+				if user == "" {
+					ev.User = events.UnknownUser
+				}
+				d.Events.Add(ev)
+			}
 		},
 	})
 }

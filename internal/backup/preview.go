@@ -141,6 +141,8 @@ func MakePreview(ctx context.Context, b *Bundle, env *Env, opts PreviewOptions) 
 		case !kept:
 		case inBackup:
 			pv.Parts = append(pv.Parts, PartPlan{Name: p.name, Action: "replace"})
+		case keepsUserLog(b, cur[PartKeys], p.name):
+			pv.Parts = append(pv.Parts, PartPlan{p.name, "skip", keptUserLogNote})
 		case p.cluster:
 			pv.Parts = append(pv.Parts, PartPlan{p.name, "skip", "the backup has none: what is set here stays"})
 		default:

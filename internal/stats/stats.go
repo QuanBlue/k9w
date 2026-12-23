@@ -135,6 +135,9 @@ type Collector struct {
 	users  map[string]struct{}
 	models map[string]struct{}
 	tools  map[string]struct{}
+	// per counts by user into a document of its own; nil without a store
+	// (peruser.go).
+	per *perUser
 	// use holds the stretches of use of this process not yet in a batch.
 	use map[string][]span
 	// sec holds the recent security counts by "<class> <name>" and minute not
@@ -287,7 +290,14 @@ func (c *Collector) Turn(r TurnRec) {
 	if b.Dur == nil {
 		b.Dur = make([]int, nDur)
 	}
-	b.Dur[durIndex(r.Dur.Milliseconds())]++
+	d := durIndex(r.Dur.Milliseconds())
+	b.Dur[d]++
+	uc := c.userLocked(r.User)
+	inc(&uc.Outcomes, r.Outcome, 1)
+	if uc.Dur == nil {
+		uc.Dur = make([]int, nDur)
+	}
+	uc.Dur[d]++
 }
 
 func durIndex(ms int64) int {
@@ -299,19 +309,22 @@ func durIndex(ms int64) int {
 	return nDur - 1
 }
 
-// Tool records one tool call.
-func (c *Collector) Tool(name string) {
+// Tool records one tool call made for user.
+func (c *Collector) Tool(user, name string) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	b := c.hourLocked()
-	inc(&b.Tools, fold(c.tools, MaxTools, name), 1)
+	name = fold(c.tools, MaxTools, name)
+	inc(&b.Tools, name, 1)
+	inc(&c.userLocked(user).Tools, name, 1)
 }
 
-// Proposal records a decision on a proposal: done, failed, rejected or expired.
-func (c *Collector) Proposal(outcome string) {
+// Proposal records a decision of user on a proposal: done, failed, rejected or
+// expired.
+func (c *Collector) Proposal(user, outcome string) {
 	if c == nil {
 		return
 	}
@@ -324,16 +337,19 @@ func (c *Collector) Proposal(outcome string) {
 		outcome = Other
 	}
 	inc(&b.Proposals, outcome, 1)
+	inc(&c.userLocked(user).Proposals, outcome, 1)
 }
 
-// Refuse records a refused request: forbidden, protected, rate_limited, feature_disabled.
-func (c *Collector) Refuse(kind string) {
+// Refuse records a refused request of user: forbidden, protected, rate_limited, feature_disabled.
+func (c *Collector) Refuse(user, kind string) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	inc(&c.hourLocked().Refused, clean(kind), 1)
+	kind = clean(kind)
+	inc(&c.hourLocked().Refused, kind, 1)
+	inc(&c.userLocked(user).Refused, kind, 1)
 }
 
 // Sample records the number of active sessions now.
@@ -373,28 +389,45 @@ func (c *Collector) Record(e audit.Event) {
 	defer c.mu.Unlock()
 	b := c.hourLocked()
 	c.auditSecurityLocked(b, e)
+	who := cmp.Or(e.Account, e.User)
+	// An address counts as the user's own only when what they did succeeded:
+	// anyone may try a sign-in in their name.
+	if e.Outcome == audit.Success && e.SourceIP.IsValid() {
+		c.per.from(who, e.SourceIP.String())
+	}
+	refuse := func(kind string) {
+		inc(&b.Refused, kind, 1)
+		inc(&c.userLocked(who).Refused, kind, 1)
+	}
+	outcome := func(kind string) {
+		inc(&b.Outcomes, kind, 1)
+		inc(&c.userLocked(who).Outcomes, kind, 1)
+	}
 	switch {
 	case e.Action == audit.Login:
 		if e.Outcome == audit.Success {
 			b.LoginOK++
+			c.userLocked(who).LoginOK++
 		} else {
 			b.LoginFail++
+			c.userLocked(who).LoginFail++
 		}
 	case e.Action == audit.AIBlocked, e.Action == audit.AILeakBlocked:
-		inc(&b.Outcomes, OutBlocked, 1)
+		outcome(OutBlocked)
 	case e.Action == audit.AIPolicyRefused:
-		inc(&b.Outcomes, OutPolicy, 1)
+		outcome(OutPolicy)
 	case e.Action == audit.Lockout:
-		inc(&b.Refused, "rate_limited", 1)
+		refuse("rate_limited")
 	case e.Action == audit.ProtectedNamespaceDenied:
-		inc(&b.Refused, "protected", 1)
+		refuse("protected")
 	case e.Action == audit.FeatureDenied:
-		inc(&b.Refused, "feature_disabled", 1)
+		refuse("feature_disabled")
 	case e.Outcome == audit.Denied && e.Action != audit.AIProposal && e.Action != audit.AIMetricsRaw:
-		inc(&b.Refused, "forbidden", 1)
+		refuse("forbidden")
 	case quiet[act], e.Outcome == audit.Denied:
 	default:
 		inc(&b.Actions, act, 1)
+		inc(&c.userLocked(who).Actions, act, 1)
 	}
 }
 

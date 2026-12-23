@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -1615,6 +1616,55 @@ func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason st
 	})
 }
 
+// senderID is the chat user's ID.
+func (q ask) senderID() string {
+	if q.isMM() {
+		return q.mmUserID
+	}
+	return strconv.FormatInt(q.user.ID, 10)
+}
+
+// pairedWith is the k9w account the writer of q is paired with, "" for none;
+// verified is the same name when that account still is the one that was paired
+// (it was not deleted and made again, and is active).
+func (s *Service) pairedWith(ctx context.Context, q ask) (name, verified string) {
+	var p Pairing
+	var ok bool
+	var err error
+	if q.isMM() {
+		p, ok, err = s.PairingByMM(ctx, q.mmUserID)
+	} else {
+		p, ok, err = s.PairingByTG(ctx, q.user.ID)
+	}
+	if err != nil || !ok {
+		return "", ""
+	}
+	if s.o.Auth != nil {
+		if acct, err := s.o.Auth.Account(ctx, p.Username); err == nil && matchesUserID(p.UserID, acct.ID) {
+			verified = p.Username
+		}
+	}
+	return p.Username, verified
+}
+
+// noteLimited records for the event log that q was over a limit of the bot.
+func (s *Service) noteLimited(ctx context.Context, q ask, group GroupIdentity) {
+	if s.o.Events == nil {
+		return
+	}
+	ev := events.Event{
+		Time: s.now(), User: group.KubeFor(q.cluster).Username, Channel: events.ChannelTelegram, Sender: q.senderID(),
+		Type: events.TypeRateLimited, Reason: "chat", Cluster: q.cluster, Outcome: audit.Denied.String(),
+	}
+	if q.isMM() {
+		ev.Channel = events.ChannelMattermost
+	}
+	if _, name := s.pairedWith(ctx, q); name != "" {
+		ev.User = name
+	}
+	s.o.Events.Add(ev)
+}
+
 // clusterAssistant is optionally implemented by Assistant when AI availability
 // and models vary per cluster.
 type clusterAssistant interface {
@@ -1686,6 +1736,7 @@ func (s *Service) enqueue(ctx context.Context, m messenger, q ask) {
 	if ok, first, why := s.limiterFor(q.cluster).allow(q.limiterUser(), s.now()); !ok {
 		s.record(q, audit.Denied, nil, "rate_limited")
 		if first {
+			s.noteLimited(ctx, q, st.Identity)
 			s.replyMsg(ctx, m, q.chat, q.replyTo, formatRateLimited(why))
 		}
 		return
@@ -2275,17 +2326,13 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	if prog != nil {
 		aiQ.OnTool = prog.onTool
 	}
+	aiQ.Sender = q.senderID()
 	if !q.private {
-		if q.isMM() {
-			if p, ok, err := s.PairingByMM(actx, q.mmUserID); err == nil && ok {
-				aiQ.LanguageUser = p.Username
-			}
-		} else if p, ok, err := s.PairingByTG(actx, q.user.ID); err == nil && ok {
-			aiQ.LanguageUser = p.Username
-		}
+		aiQ.LanguageUser, aiQ.Account = s.pairedWith(actx, q)
 	}
 	if q.private {
 		kid := privAcct.Identity()
+		aiQ.Account = privAcct.Username
 		aiQ.PrivateUser = &kid
 		if q.isMM() {
 			aiQ.Asker = "mattermost-user-" + privAcct.Username

@@ -26,6 +26,15 @@ function labels(r: Route, prev: Route | null): string[] {
   if (r.resource === PROFILE_RES && r.ns === "_" && !r.view) return r.name === undefined ? ["profile"] : ["profile", r.name];
   const res = r.resource.split(".")[0]!;
   if (r.name === undefined) return [res];
+  // A tab or user page of Statistics: "admin › stats › users › alice", the first two once.
+  if (r.resource === "admin" && r.name === "stats" && r.ns === "_" && !r.view) {
+    // A deep link derives "admin" as its parent: that word is not repeated either.
+    const head = prev?.resource !== "admin" ? [res, r.name] : prev.name === "stats" ? [] : prev.name === undefined ? [r.name] : [res, r.name];
+    const q = new URLSearchParams(r.stats);
+    const tab = q.get("tab");
+    const tail = tab ? [(tab === "users" && q.get("user")) || tab] : [];
+    return head.length + tail.length > 0 ? [...head, ...tail] : ["overview"];
+  }
   // The admin console: "admin › audit", not an object with a view.
   if (r.resource === "admin" && r.ns === "_" && !r.view) return [res, r.name];
   let view = r.view === "logs" && r.previous ? "logs(previous)" : (r.view ?? "describe");

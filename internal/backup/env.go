@@ -14,6 +14,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/filelock"
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/prefs"
@@ -75,6 +76,7 @@ func parts() []part {
 		{name: PartAI, required: true, schema: ai.StoreSchema, secret: store.AISecretName},
 		{name: PartClusters, required: true, schema: clusters.StoreSchema, secret: store.ClustersSecretName},
 		{name: PartStats, schema: stats.Schema, secret: store.StatsSecretName},
+		{name: PartUserStats, schema: stats.UserSchema, secret: store.UserStatsSecretName},
 		{name: PartAIUsage, schema: ai.UsageSchema, secret: store.AIUsageSecretName},
 		{name: PartPrefs, schema: prefs.Schema, secret: store.PrefsSecretName},
 		{name: PartAlerts, schema: alerts.Schema, secret: store.AlertsSecretName},
@@ -84,6 +86,9 @@ func parts() []part {
 	out = append(out, part{name: PartRuntime, schema: settings.Version, secret: store.SettingsSecretName, cluster: true})
 	for i, n := range store.HistorySecretNames() {
 		out = append(out, part{name: historyPrefix + strconv.Itoa(i), schema: history.Schema, secret: n})
+	}
+	for i, n := range store.EventsSecretNames() {
+		out = append(out, part{name: eventsPrefix + strconv.Itoa(i), schema: events.Schema, secret: n})
 	}
 	for i, n := range store.ConvSecretNames() {
 		out = append(out, part{name: convPrefix + strconv.Itoa(i), schema: ai.ConvSchema, secret: n})
@@ -146,8 +151,8 @@ func (e *Env) ConfirmWord() string {
 
 // LocalEnv is the installation of a local-mode users file: everything next to
 // it (users.keys.json, ai.json, clusters.json, ai-usage.json, prefs.json, alerts.json,
-// stats.json,
-// settings.json, conversations/).
+// stats.json, user-stats.json,
+// settings.json, history/, events/, conversations/).
 func LocalEnv(usersFile string) (*Env, error) {
 	if usersFile == "" {
 		return nil, errors.New("backup: no users file")
@@ -172,11 +177,16 @@ func LocalEnv(usersFile string) (*Env, error) {
 		PartRightSizing:  store.NewFileBackend(filepath.Join(dir, "rightsizing.json")),
 		PartAlertmanager: store.NewFileBackend(filepath.Join(dir, "alertmanager.json")),
 		PartStats:        &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
+		PartUserStats:    &rawFile{path: filepath.Join(dir, stats.UserFileName), key: stats.DataKey},
 		PartSettings:     &rawFile{path: settings.Path(usersFile), key: settingsKey, lock: settings.LockPath(settings.Path(usersFile))},
 	}
 	histDir := filepath.Join(dir, "history")
 	for i := range store.HistoryShards {
 		b[historyPrefix+strconv.Itoa(i)] = &lazyDir{dir: histDir, b: store.NewFileBackend(filepath.Join(histDir, "history-"+strconv.Itoa(i)+".json"))}
+	}
+	evDir := filepath.Join(dir, eventsDir)
+	for i := range store.EventsShards {
+		b[eventsPrefix+strconv.Itoa(i)] = &lazyDir{dir: evDir, b: store.NewFileBackend(filepath.Join(evDir, "events-"+strconv.Itoa(i)+".json"))}
 	}
 	convDir := store.DefaultConvDir(usersFile)
 	for i := range store.ConvShards {

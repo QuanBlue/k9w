@@ -1198,6 +1198,16 @@ func TestMMChannelAndDirectLanguageUserParity(t *testing.T) {
 	if qs[1].LanguageUser != "" || qs[1].PrivateUser != nil || qs[1].Channel != ChannelMattermost {
 		t.Fatalf("unpaired channel question: %+v", qs[1])
 	}
+	// Who wrote it: the chat user's ID always, the paired account when there is one.
+	for i, q := range qs {
+		wantSender, wantAccount := testMMUserID, "alice"
+		if i == 1 || i == 3 {
+			wantSender, wantAccount = unpairedMMUser, ""
+		}
+		if q.Sender != wantSender || q.Account != wantAccount {
+			t.Errorf("question %d: sender %q account %q, want %q %q", i, q.Sender, q.Account, wantSender, wantAccount)
+		}
+	}
 	if qs[2].LanguageUser != "alice" || qs[3].LanguageUser != "" {
 		t.Fatalf("alert ask LanguageUser: paired=%q unpaired=%q", qs[2].LanguageUser, qs[3].LanguageUser)
 	}

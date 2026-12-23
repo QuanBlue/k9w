@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/stats"
 )
 
 // CodeBlocked is the code of the closing event of a turn that the guard
@@ -35,7 +36,7 @@ func textHash(text string) string {
 func (t *turn) blockEvent(now time.Time, cat, text string) audit.Event {
 	return audit.Event{
 		Time: now, User: t.id.Username, SourceIP: t.ip, Action: audit.AIBlocked,
-		Resource: "ai", Outcome: audit.Denied,
+		Resource: "ai", Outcome: audit.Denied, Account: t.account(),
 		Detail: "category=" + cat + " hash=" + textHash(text),
 	}
 }
@@ -74,6 +75,7 @@ func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *reject
 	wait = max(wait, s.usage.coolWait(user, now))
 	if wait > 0 {
 		s.record(t.blockEvent(now, catCooldown, text))
+		t.noteBlocked(catCooldown, text, stats.OutBlocked)
 		return &rejection{CodeBlocked, CooldownNote(humanWait(wait), t.vi)}
 	}
 	if strings.TrimSpace(text) == "" {
@@ -106,10 +108,13 @@ func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *reject
 	}
 	s.record(t.blockEvent(now, v.Category, text))
 	note := Refusal(v.Category, t.vi)
+	outcome := stats.OutBlocked
 	if started {
+		outcome = outRepeatOffender
 		s.record(t.blockEvent(now, catRepeatOffender, text))
 		note += " " + CooldownNote(humanWait(blockCooldown), t.vi)
 	}
+	t.noteBlocked(v.Category, text, outcome)
 	return &rejection{CodeBlocked, note}
 }
 

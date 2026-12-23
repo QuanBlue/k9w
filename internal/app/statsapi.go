@@ -1,14 +1,18 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/stats"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // suspectedAttack is the audit line of a crossed security threshold.
@@ -35,25 +39,31 @@ type statsAPI struct {
 	prices   stats.PriceFunc // nil without the assistant
 	sessions func() int
 	ai       bool
+
+	// The statistics per user and the event log (userstatsapi.go).
+	events *events.Log
+	// level is the level of the question log.
+	level    func() string
+	accounts func(context.Context) ([]store.User, error)
+	// role is the highest role of an account.
+	role  func(store.User) string
+	audit audit.Auditor
+	svc   *auth.Service
+	log   *slog.Logger
+	// searches bounds the searches at a time, reads the audit lines of reads.
+	searches, scopedSearches chan struct{}
+	reads                    readAudits
 }
 
 func (a *statsAPI) mount(mux *http.ServeMux, svc *auth.Service) {
 	mux.Handle("GET /api/admin/stats", svc.Scoped(false, a.get))
+	a.mountUsers(mux, svc)
 }
 
 func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
-	rng := r.URL.Query().Get("range")
-	if rng == "" {
-		rng = "7d"
-	}
-	if !stats.ParseRange(rng) {
-		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "range must be 24h, 7d or 30d"}
-	}
-	// The days of the series are the reader's: tz is the timezone the page
-	// shows times in (an IANA name), UTC when absent.
-	loc, err := stats.ParseLocation(r.URL.Query().Get("tz"))
+	rng, loc, err := statsRange(r)
 	if err != nil {
-		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: err.Error()}
+		return err
 	}
 	if sc := auth.ScopeOf(r); !sc.Super {
 		return a.scoped(w, rng, loc, sc.Clusters)
@@ -68,6 +78,24 @@ func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 		AI bool `json:"ai"`
 	}{res, a.ai})
 	return nil
+}
+
+// statsRange reads range (7d when absent) and tz. The days of the series are
+// the reader's: tz is the timezone the page shows times in (an IANA name), UTC
+// when absent.
+func statsRange(r *http.Request) (string, *time.Location, error) {
+	rng := r.URL.Query().Get("range")
+	if rng == "" {
+		rng = "7d"
+	}
+	if !stats.ParseRange(rng) {
+		return "", nil, &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "range must be 24h, 7d or 30d"}
+	}
+	loc, err := stats.ParseLocation(r.URL.Query().Get("tz"))
+	if err != nil {
+		return "", nil, &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: err.Error()}
+	}
+	return rng, loc, nil
 }
 
 // scoped answers the statistics of a k9w cluster admin: counted from the audit

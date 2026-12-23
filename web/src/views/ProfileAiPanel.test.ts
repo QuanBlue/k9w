@@ -263,6 +263,25 @@ describe("ProfileAiPanel", () => {
     dispose();
   });
 
+  it("says which questions administrators can read, and nothing at off", async () => {
+    setupStorage();
+    h.listConversations.mockResolvedValue({ conversations: [] });
+    for (const [questionLog, want] of [
+      ["refused", "Administrators can read questions the assistant refused."],
+      ["all", "Administrators can read the questions you ask the assistant."],
+      ["off", ""],
+    ] as const) {
+      h.getAiInfo.mockResolvedValue({ models: [], readOnly: false, toolCallsPerTurn: 0, userKeys: false, questionLog });
+      const root = createNode("root");
+      const dispose = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn(), keysVersion: () => 0 }) as any, root);
+      await flush();
+      await flush();
+      if (want) expect(textOf(root)).toContain(want);
+      else expect(textOf(root)).not.toContain("Administrators can read");
+      dispose();
+    }
+  });
+
   it("hides personal API keys when no provider allows them or on fetch error, and keeps 3-item focus indices", async () => {
     setupStorage();
     const onFocusIndex = vi.fn();

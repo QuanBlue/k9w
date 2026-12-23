@@ -24,6 +24,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/prefs"
@@ -221,10 +222,14 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 			return alerts.Answer{End: ai.EndError, Code: "cluster_unreachable", Note: msg, Text: msg}
 		}
 	}
+	channel := q.Channel
+	if channel == "" {
+		channel = events.ChannelTelegram
+	}
 	a := g.ai.AskService(ctx, ai.ServiceQuestion{
 		Identity: kid, Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
 		Cards: cards, NodeMetrics: q.PrivateUser == nil && len(q.Identity.Namespaces) == 0,
-		OnTool: q.OnTool, Language: lang,
+		OnTool: q.OnTool, Language: lang, Channel: channel, Sender: q.Sender, Account: q.Account,
 	})
 	mu.Lock()
 	ref := refused
@@ -307,7 +312,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	prot := protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome)
 	o := alerts.Options{
-		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, SendResolved: cfg.Alerts.SendResolved, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, ConfigFile: cfg.Alerts.ConfigFile, TokenKey: a.keys.AI,
+		Backend: d.guard.wrap(b), Events: d.Events, Enabled: cfg.Alerts.Enabled, SendResolved: cfg.Alerts.SendResolved, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, ConfigFile: cfg.Alerts.ConfigFile, TokenKey: a.keys.AI,
 		SourceFile: srcFile, BackupFile: bakFile,
 		APIBase: d.TelegramAPI, Net: np, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,

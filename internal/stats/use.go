@@ -60,6 +60,7 @@ func (c *Collector) Active(user string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t := c.now().Unix()
+	c.per.saw(user, t)
 	s := c.use[user]
 	if n := len(s); n > 0 && t >= s[n-1][0] && t-s[n-1][1] <= gapSec {
 		s[n-1][1] = max(s[n-1][1], t)

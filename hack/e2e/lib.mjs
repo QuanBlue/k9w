@@ -416,6 +416,8 @@ export async function expectTabKeepsSection(page, id, { assistant = false } = {}
     expect(page.url()).toBe(url);
   }
   const w = await page.evaluate(() => window.__tabWatch);
+  // Released before the route goes: without one the browser may let them go by itself first.
+  for (const route of held.splice(0)) await route.continue();
   await page.unroute(periodic, hold);
   // On a slow machine a held read may be over by now (given up by the page): nothing is left to continue.
   for (const route of held) await route.continue().catch((e) => { if (!/already handled/.test(String(e))) throw e; });

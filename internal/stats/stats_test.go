@@ -40,10 +40,10 @@ func TestAggregation(t *testing.T) {
 	c.Turn(TurnRec{User: "ann", Model: "p/m", Ask: true, In: 1000, Out: 500, Dur: 2 * time.Second, Outcome: OutDone})
 	c.Turn(TurnRec{User: "ann", Model: "p/m", In: 2000, Out: 100, Dur: 4 * time.Second, Outcome: OutFailed})
 	c.Turn(TurnRec{User: "bob", Model: "p/x", Ask: true, In: 10, Out: 10, Dur: time.Second, Outcome: OutLimit})
-	c.Tool("get_resource")
-	c.Tool("get_resource")
-	c.Proposal("done")
-	c.Proposal("weird")
+	c.Tool("ann", "get_resource")
+	c.Tool("ann", "get_resource")
+	c.Proposal("ann", "done")
+	c.Proposal("ann", "weird")
 	c.Sample(3)
 	c.Sample(2)
 	r, err := c.Snapshot(t.Context(), "24h", price, 4)
@@ -135,9 +135,9 @@ func TestTeeAndNil(t *testing.T) {
 	}
 	var n *Collector
 	n.Turn(TurnRec{})
-	n.Tool("x")
-	n.Proposal("done")
-	n.Refuse("x")
+	n.Tool("ann", "x")
+	n.Proposal("ann", "done")
+	n.Refuse("ann", "x")
 	n.Sample(1)
 	n.Record(audit.Event{})
 	if n.Flush() != nil || n.Close() != nil || n.Persisted() {
@@ -193,7 +193,7 @@ func TestRetention(t *testing.T) {
 	ck.t = t0.Add(-60 * 24 * time.Hour)
 	c.Turn(TurnRec{User: "mid", Model: "p/m", Ask: true, Outcome: OutDone})
 	ck.t = t0
-	c.Tool("x") // creates the current bucket and rolls up
+	c.Tool("ann", "x") // creates the current bucket and rolls up
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var users []string
@@ -214,7 +214,7 @@ func TestPersistenceRoundTrip(t *testing.T) {
 		t.Fatal("not persisted")
 	}
 	c.Turn(TurnRec{User: "ann", Model: "p/m", Ask: true, In: 5, Out: 6, Dur: time.Second, Outcome: OutDone})
-	c.Tool("get_resource")
+	c.Tool("ann", "get_resource")
 	c.Record(audit.Event{Action: audit.Login, Outcome: audit.Success})
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestDamagedFile(t *testing.T) {
 	if _, serr := os.Stat(filepath.Join(dir, FileName+".bad")); serr != nil {
 		t.Fatal("not moved aside")
 	}
-	c.Tool("x")
+	c.Tool("ann", "x")
 	if err := c.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestDamagedFile(t *testing.T) {
 func TestStartLoop(t *testing.T) {
 	dir := t.TempDir()
 	c, _ := newC(t, dir, time.Now())
-	c.Tool("x")
+	c.Tool("ann", "x")
 	c.Start(func() int { return 7 })
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ func TestCardinalityCaps(t *testing.T) {
 		c.Turn(TurnRec{User: "ann", Model: fmt.Sprintf("p/m%02d", i), Ask: true, In: 1, Outcome: OutDone})
 	}
 	for i := 0; i < MaxTools+10; i++ {
-		c.Tool(fmt.Sprintf("tool%02d", i))
+		c.Tool("ann", fmt.Sprintf("tool%02d", i))
 	}
 	c.mu.Lock()
 	b := c.hours[hourOf(t0)]
@@ -326,7 +326,7 @@ func TestPairCap(t *testing.T) {
 
 func TestNamesAreBounded(t *testing.T) {
 	c, _ := newC(t, "", t0)
-	c.Tool(strings.Repeat("x", 500) + "\x00\n")
+	c.Tool("ann", strings.Repeat("x", 500)+"\x00\n")
 	c.Turn(TurnRec{User: "a\nb", Model: "\xff", Outcome: OutDone})
 	raw, _ := json.Marshal(c.hours)
 	if strings.ContainsAny(string(raw), "\n\x00") || len(raw) > 2000 {

@@ -374,3 +374,19 @@ func TestChatRulesSteerToQueryMetrics(t *testing.T) {
 		t.Fatalf("chatRules investigation paragraph does not mention %s: %q", ToolQueryMetrics, para)
 	}
 }
+
+// The statistics count a turn from a chat for the account the person paired
+// with, when it is known; the audit line keeps the identity of the chat.
+func TestTurnCountsForThePairedAccount(t *testing.T) {
+	tr := &turn{id: kube.Identity{Username: "_telegram"}, svc: &serviceTurn{}}
+	if got := tr.account(); got != "_telegram" {
+		t.Fatal(got)
+	}
+	tr.svc.account = "alice"
+	if ev := tr.blockEvent(time.Now(), "harmful", "x"); ev.User != "_telegram" || ev.Account != "alice" {
+		t.Fatalf("%+v", ev)
+	}
+	if got := (&turn{id: kube.Identity{Username: "bob"}}).account(); got != "bob" {
+		t.Fatal(got)
+	}
+}

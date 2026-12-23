@@ -276,7 +276,7 @@ func TestCentralNameBounds(t *testing.T) {
 			ask(c, fmt.Sprintf("p%d-u%03d", p, i))
 		}
 		for i := range MaxTools {
-			c.Tool(fmt.Sprintf("p%d-t%02d", p, i))
+			c.Tool("ann", fmt.Sprintf("p%d-t%02d", p, i))
 		}
 		if err := c.Flush(); err != nil {
 			t.Fatal(err)

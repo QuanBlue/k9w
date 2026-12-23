@@ -447,7 +447,7 @@ func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request, id kube.I
 	}
 	if ns != "" {
 		if msg, denied := s.protect.Denied(id, ns); denied {
-			s.auditProtected(id, s.clientIP(r), svcGVR.String(), ns, "")
+			s.auditProtected(id, s.clientIP(r), "read", svcGVR.String(), ns, "")
 			writeError(w, http.StatusForbidden, "namespace_protected", msg)
 			return
 		}
@@ -535,7 +535,7 @@ func (s *Server) handleTrafficFocus(w http.ResponseWriter, r *http.Request, id k
 		return
 	}
 	if msg, denied := s.protect.Denied(id, ns); denied {
-		s.auditProtected(id, s.clientIP(r), gvrForNodeKind(kind).String(), ns, name)
+		s.auditProtected(id, s.clientIP(r), "read", gvrForNodeKind(kind).String(), ns, name)
 		writeError(w, http.StatusForbidden, "namespace_protected", msg)
 		return
 	}
@@ -613,7 +613,7 @@ func (s *Server) handleTrafficEdge(w http.ResponseWriter, r *http.Request, id ku
 	for _, end := range []traffic.ParsedNodeID{fromParsed, toParsed} {
 		if end.Kind.IsK8s() {
 			if msg, denied := s.protect.Denied(id, end.Namespace); denied {
-				s.auditProtected(id, s.clientIP(r), gvrForNodeKind(end.Kind).String(), end.Namespace, end.Name)
+				s.auditProtected(id, s.clientIP(r), "read", gvrForNodeKind(end.Kind).String(), end.Namespace, end.Name)
 				writeError(w, http.StatusForbidden, "namespace_protected", msg)
 				return
 			}
@@ -688,7 +688,7 @@ func (s *Server) handleTrafficCallers(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	if msg, denied := s.protect.Denied(id, ns); denied {
-		s.auditProtected(id, s.clientIP(r), gvrForNodeKind(kind).String(), ns, name)
+		s.auditProtected(id, s.clientIP(r), "read", gvrForNodeKind(kind).String(), ns, name)
 		writeError(w, http.StatusForbidden, "namespace_protected", msg)
 		return
 	}

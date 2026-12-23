@@ -36,7 +36,7 @@ func snapshot(ctx context.Context, env *Env, include func(string) bool) (map[str
 				continue
 			}
 			s, err := b.Load(ctx)
-			if errors.Is(err, store.ErrNotFound) && !p.required {
+			if absent(p, err) {
 				continue
 			}
 			if err != nil {
@@ -71,7 +71,8 @@ func snapshot(ctx context.Context, env *Env, include func(string) bool) (map[str
 
 // ExportOptions are the choices of an export.
 type ExportOptions struct {
-	// Conversations includes the stored assistant conversations. They are
+	// Conversations includes the stored assistant conversations and the event
+	// log, which holds questions of the users. They are
 	// left out unless an admin asks for them: the file then gives whoever
 	// holds it and its passphrase every user's conversations.
 	Conversations bool
@@ -136,7 +137,7 @@ func Collect(ctx context.Context, env *Env, opts ExportOptions) (*Bundle, error)
 		now = opts.Now
 	}
 	snaps, err := snapshot(ctx, env, func(name string) bool {
-		return opts.Conversations || !isConv(name)
+		return opts.Conversations || !private(name)
 	})
 	if err != nil {
 		return nil, err

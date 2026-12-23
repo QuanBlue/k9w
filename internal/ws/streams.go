@@ -143,10 +143,10 @@ func (c *conn) endStream(st *ioStream) {
 }
 
 // refusedByCluster tells Handler.Refused of a log read or shell the cluster
-// refused.
-func (c *conn) refusedByCluster() {
+// refused; ev is its audit record.
+func (c *conn) refusedByCluster(ev AuditEvent) {
 	if c.h != nil && c.h.Refused != nil {
-		c.h.Refused(c.req, false, c.id.Username)
+		c.h.Refused(c.req, false, c.id.Username, ev)
 	}
 }
 
@@ -311,7 +311,7 @@ func (c *conn) auditLogs(st *ioStream, opts kube.LogOptions, err error) {
 		return
 	}
 	if ev.Outcome == "denied: rbac" {
-		c.refusedByCluster()
+		c.refusedByCluster(ev)
 	}
 	c.audit(ev)
 }
@@ -613,7 +613,7 @@ func (c *conn) runExec(st *ioStream, src Streamer, m ClientMsg, ev AuditEvent) {
 		ev.Outcome = "error"
 		if forbidden(err) {
 			ev.Outcome = "denied: rbac"
-			c.refusedByCluster()
+			c.refusedByCluster(ev)
 		}
 		once.Do(func() { c.audit(ev) })
 		return

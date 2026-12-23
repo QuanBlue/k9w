@@ -134,12 +134,24 @@ func (c *Collector) SecurityIn(kind, user, ip, cluster string) {
 		return
 	}
 	c.mu.Lock()
-	c.securityLocked(c.hourLocked(), kind, user, ip, cluster)
+	c.securityLocked(c.hourLocked(), kind, user, user, ip, cluster)
+	c.refusedLocked(user, kind)
 	line := c.secLog != nil && c.secLineLocked(kind, user, ip)
 	log, now := c.secLog, c.now()
 	c.mu.Unlock()
 	if line {
 		log.Record(securityLine(now, kind, user, ip, cluster))
+	}
+}
+
+// refusedLocked counts a security event without an audit line of its own as a
+// refusal of the user, if it is one: Record counts those with a line.
+func (c *Collector) refusedLocked(user, kind string) {
+	switch kind {
+	case SecForbidden, SecProtected:
+		inc(&c.userLocked(user).Refused, kind, 1)
+	case SecFeature:
+		inc(&c.userLocked(user).Refused, "feature_disabled", 1)
 	}
 }
 
@@ -200,9 +212,11 @@ func trackKey(class, cluster, name string) string {
 	return class + " " + clean(name)
 }
 
-// securityLocked counts one event and what the thresholds need of it.
-func (c *Collector) securityLocked(b *Bucket, kind, user, ip, cluster string) {
+// securityLocked counts one event and what the thresholds need of it. who is
+// the account it counts for in the statistics per user.
+func (c *Collector) securityLocked(b *Bucket, kind, user, who, ip, cluster string) {
 	inc(&b.Sec, kind, 1)
+	inc(&c.userLocked(who).Sec, kind, 1)
 	addName(&b.SecUsers, user, 1)
 	addName(&b.SecIPs, ip, 1)
 	if overreach[kind] || abnormal[kind] {
@@ -244,9 +258,10 @@ func (c *Collector) auditSecurityLocked(b *Bucket, e audit.Event) {
 	if cluster == "" && e.Resource == "clusters" {
 		cluster = e.Name
 	}
-	event := func(kind string) { c.securityLocked(b, kind, e.User, ip, cluster) }
+	who := cmp.Or(e.Account, e.User)
+	event := func(kind string) { c.securityLocked(b, kind, e.User, who, ip, cluster) }
 	guess := func(kind string) {
-		c.securityLocked(b, kind, e.User, ip, "")
+		c.securityLocked(b, kind, e.User, who, ip, "")
 		c.trackLocked(classGuess, "", ip)
 	}
 	destructive := func() {
@@ -275,6 +290,7 @@ func (c *Collector) auditSecurityLocked(b *Bucket, e audit.Event) {
 			// Refusals not written one by one: no name and no address.
 			if n, err := strconv.Atoi(s); err == nil && n > 0 {
 				inc(&b.Sec, SecLockout, min(n, maxSuppressed))
+				inc(&c.userLocked("").Sec, SecLockout, min(n, maxSuppressed))
 			}
 		} else if detailValue(e.Detail, "reason") != "busy" {
 			guess(SecLockout)

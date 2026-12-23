@@ -194,7 +194,7 @@ func Restore(ctx context.Context, b *Bundle, env *Env, opts RestoreOptions) (*Re
 		} else {
 			err = writePart(ctx, env.Backends[w.name], w.data)
 		}
-		if errors.Is(err, store.ErrNotFound) && !w.required {
+		if p, _ := partByName(w.name); absent(p, err) {
 			res.Skipped = append(res.Skipped, w.name+": the Secret does not exist here (an older chart); upgrade the chart and restore again to include it")
 			continue
 		}
@@ -238,9 +238,8 @@ func envName(env *Env) string {
 }
 
 type partWrite struct {
-	name     string
-	required bool
-	data     map[string][]byte
+	name string
+	data map[string][]byte
 }
 
 // prepare computes what is written to every part, before anything is.
@@ -256,6 +255,10 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 		}
 		if _, ok := b.Parts[p.name]; !ok && p.cluster {
 			skipped = append(skipped, p.name+": the backup has none; what is set here stays")
+			continue
+		}
+		if keepsUserLog(b, cur.Parts[PartKeys], p.name) {
+			skipped = append(skipped, p.name+": "+keptUserLogNote)
 			continue
 		}
 		data := maps.Clone(b.Parts[p.name])
@@ -299,6 +302,14 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 				}
 				data[stats.DataKey] = s
 			}
+		case PartUserStats:
+			if raw := data[stats.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
+				s, err := stats.UsersForSecret(raw)
+				if err != nil {
+					return nil, nil, fmt.Errorf("statistics per user: %w", err)
+				}
+				data[stats.DataKey] = s
+			}
 		case PartRightSizing:
 			if raw := data[rightsizing.DataKey]; env.Mode == ModeCluster && len(raw) > 0 {
 				s, err := rightsizing.ForSecret(raw)
@@ -325,7 +336,7 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 				data[store.KeyInstallation] = id
 			}
 		}
-		out = append(out, partWrite{name: p.name, required: p.required, data: data})
+		out = append(out, partWrite{name: p.name, data: data})
 	}
 	return out, skipped, nil
 }

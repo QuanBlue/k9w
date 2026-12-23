@@ -36,3 +36,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0028](0028-apiserver-isolation-and-error-contract.md) | API server fault isolation and timeout/unavailability error contract | Accepted |
 | [0029](0029-alertmanager.md) | k9w as an Alertmanager for Prometheus and VictoriaMetrics | Accepted |
 | [0030](0030-traffic-map.md) | Traffic map from existing metrics | Accepted |
+| [0031](0031-user-statistics-and-event-log.md) | Statistics per user and an event log with refused questions (extends 0008, 0014) | Accepted |

@@ -8,8 +8,10 @@ import {
   changeSummary,
   editGuard,
   editProvider,
+  editQuestionLog,
   fromDoc,
   guardOf,
+  questionLogOf,
   toDoc,
   validate,
   type AiProviderDoc,
@@ -79,6 +81,21 @@ describe("guard in the document", () => {
     st.edit((f) => ({ ...f, allowedGroups: ["k9w:super-admin"] }));
     await st.save();
     expect(sent).toMatchObject({ guard: "strict" });
+  });
+});
+
+describe("the question log in the document", () => {
+  it("round-trips, and a document without it is refused", () => {
+    expect(fromDoc({}).questionLog).toBe("refused");
+    expect(questionLogOf("weird")).toBe("refused");
+    for (const l of ["refused", "all", "off"] as const) expect(toDoc(fromDoc({ questionLog: l })).questionLog).toBe(l);
+  });
+  it("is part of the changes and of what is saved", () => {
+    const a = fromDoc({});
+    const b = editQuestionLog(a, "off");
+    expect(changeSummary(a, b)).toEqual(["set the question log to off"]);
+    expect(changeSummary(a, a)).toEqual([]);
+    expect(toDoc(b).questionLog).toBe("off");
   });
 });
 

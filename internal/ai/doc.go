@@ -26,6 +26,8 @@ type ConfigDoc struct {
 	UserLimits    map[string]RateLimits `json:"userLimits"`
 	// Guard is "strict", "standard" or "off"; missing or empty means standard.
 	Guard string `json:"guard"`
+	// QuestionLog is "off", "refused" or "all"; missing or empty means refused.
+	QuestionLog string `json:"questionLog"`
 	// Metrics is the metrics source; its secret is stored apart (Store).
 	Metrics MetricsDoc `json:"metrics"`
 }
@@ -43,6 +45,7 @@ type ConfigOverride struct {
 	GroupLimits   *map[string]RateLimits `json:"groupLimits,omitempty"`
 	UserLimits    *map[string]RateLimits `json:"userLimits,omitempty"`
 	Guard         *string                `json:"guard,omitempty"`
+	QuestionLog   *string                `json:"questionLog,omitempty"`
 	Metrics       *MetricsDoc            `json:"metrics,omitempty"`
 }
 
@@ -164,6 +167,7 @@ func (d ConfigDoc) Config(allowlist []string) (*Config, error) {
 		GroupLimits:   cloneLimits(d.GroupLimits),
 		UserLimits:    cloneLimits(d.UserLimits),
 		Guard:         d.Guard,
+		QuestionLog:   d.QuestionLog,
 	}
 	prom, perr := d.Metrics.Prometheus.config()
 	if perr != nil {
@@ -265,6 +269,7 @@ func (c *Config) Doc() ConfigDoc {
 		GroupLimits:   cloneLimits(c.GroupLimits),
 		UserLimits:    cloneLimits(c.UserLimits),
 		Guard:         c.GuardMode(),
+		QuestionLog:   c.QuestionLogLevel(),
 		Metrics:       MetricsDoc{Prometheus: c.Prom().Doc()},
 	}
 	if len(d.AllowedGroups) == 0 {
@@ -353,6 +358,10 @@ func fullDocOverride(d ConfigDoc) ConfigOverride {
 	m := cloneMetricsDoc(d.Metrics)
 	rpm, tpd, tct, ca, ktr := d.Limits.RequestsPerMinute, d.Limits.TokensPerDay, d.Limits.ToolCallsPerTurn, d.Limits.CompactAt, d.Limits.KeepToolResults
 	orpm, otpd := d.OwnKeyLimits.RequestsPerMinute, d.OwnKeyLimits.TokensPerDay
+	var ql *string
+	if d.QuestionLog != "" { // older documents do not have it: the file's applies
+		ql = &d.QuestionLog
+	}
 	return ConfigOverride{
 		Partial:       false,
 		Providers:     &provs,
@@ -371,6 +380,7 @@ func fullDocOverride(d ConfigDoc) ConfigOverride {
 		GroupLimits: &gl,
 		UserLimits:  &ul,
 		Guard:       &g,
+		QuestionLog: ql,
 		Metrics:     &m,
 	}
 }
@@ -385,6 +395,7 @@ func (o ConfigOverride) Apply(base ConfigDoc) ConfigDoc {
 		GroupLimits:   cloneLimits(base.GroupLimits),
 		UserLimits:    cloneLimits(base.UserLimits),
 		Guard:         base.Guard,
+		QuestionLog:   base.QuestionLog,
 		Metrics:       cloneMetricsDoc(base.Metrics),
 	}
 	if o.Providers != nil {
@@ -426,6 +437,9 @@ func (o ConfigOverride) Apply(base ConfigDoc) ConfigDoc {
 	}
 	if o.Guard != nil {
 		out.Guard = *o.Guard
+	}
+	if o.QuestionLog != nil {
+		out.QuestionLog = *o.QuestionLog
 	}
 	if o.Metrics != nil {
 		out.Metrics = cloneMetricsDoc(*o.Metrics)
@@ -502,6 +516,10 @@ func DiffConfig(next, base ConfigDoc) ConfigOverride {
 		g := next.Guard
 		ov.Guard = &g
 	}
+	if next.QuestionLog != base.QuestionLog {
+		q := next.QuestionLog
+		ov.QuestionLog = &q
+	}
 	if !equalMetricsDoc(next.Metrics, base.Metrics) {
 		m := cloneMetricsDoc(next.Metrics)
 		ov.Metrics = &m
@@ -518,6 +536,7 @@ func (o ConfigOverride) Empty() bool {
 		o.GroupLimits == nil &&
 		o.UserLimits == nil &&
 		o.Guard == nil &&
+		o.QuestionLog == nil &&
 		o.Metrics == nil
 }
 
@@ -563,6 +582,9 @@ func (o ConfigOverride) Fields() []string {
 	}
 	if o.Guard != nil {
 		out = append(out, "guard")
+	}
+	if o.QuestionLog != nil {
+		out = append(out, "questionLog")
 	}
 	if o.Metrics != nil {
 		out = append(out, "metrics")

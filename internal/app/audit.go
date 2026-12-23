@@ -28,7 +28,7 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 	if b.Auditor == nil {
 		return
 	}
-	ev := audit.Event{User: e.User, Resource: e.Resource, Namespace: e.Namespace, Name: e.Name, Detail: wsDetail(e)}
+	ev := audit.Event{User: e.User, Resource: e.Resource, Namespace: e.Namespace, Name: e.Name, Detail: wsDetail(e), Cluster: e.Cluster}
 	if b.Now != nil {
 		ev.Time = b.Now()
 	}
@@ -63,6 +63,7 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 	}
 	switch {
 	case e.Outcome == "denied: feature_disabled":
+		ev.Verb, _, _ = strings.Cut(e.Action, ".")
 		ev.Action, ev.Outcome = audit.FeatureDenied, audit.Denied
 	case strings.HasPrefix(e.Outcome, "denied"):
 		ev.Outcome = audit.Denied

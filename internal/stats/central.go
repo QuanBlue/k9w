@@ -162,6 +162,12 @@ func (c *Collector) Flush() error {
 	defer cancel()
 	c.writing.Lock()
 	defer c.writing.Unlock()
+	err := c.flushTotals(ctx)
+	// After the totals: a threshold they crossed is counted for its user.
+	return errors.Join(err, c.flushUsers(ctx))
+}
+
+func (c *Collector) flushTotals(ctx context.Context) error {
 	// Twice: a batch left from a failed try, then what came after it.
 	for range 2 {
 		b := c.take()
@@ -291,6 +297,15 @@ func (c *Collector) commit(ctx context.Context, b *batch) (*document, error) {
 	}
 	c.mu.Lock()
 	tell := c.alert
+	for _, a := range alerts {
+		if a.User != "" {
+			uc := c.userLocked(a.User)
+			inc(&uc.Flags, a.Signal, 1)
+			if a.Signal == SignalDestructive {
+				inc(&uc.Sec, SecMassDestructive, 1)
+			}
+		}
+	}
 	c.mu.Unlock()
 	if tell != nil {
 		for _, a := range alerts {
@@ -399,13 +414,15 @@ func (d *document) add(b *batch, now time.Time) []Alert {
 	return alerts
 }
 
-func (d *document) pruneApplied(now time.Time) {
+func (d *document) pruneApplied(now time.Time) { pruneApplied(d.Applied, now) }
+
+func pruneApplied(m map[string]applied, now time.Time) {
 	old := now.Add(-appliedKeep).Unix()
-	maps.DeleteFunc(d.Applied, func(_ string, a applied) bool { return a.At < old })
-	if over := len(d.Applied) - maxApplied; over > 0 {
-		ids := slices.SortedFunc(maps.Keys(d.Applied), func(x, y string) int { return cmp.Compare(d.Applied[x].At, d.Applied[y].At) })
+	maps.DeleteFunc(m, func(_ string, a applied) bool { return a.At < old })
+	if over := len(m) - maxApplied; over > 0 {
+		ids := slices.SortedFunc(maps.Keys(m), func(x, y string) int { return cmp.Compare(m[x].At, m[y].At) })
 		for _, id := range ids[:over] {
-			delete(d.Applied, id)
+			delete(m, id)
 		}
 	}
 }
@@ -463,17 +480,51 @@ func encode(d *document, limit int) ([]byte, error) {
 		if err != nil || limit <= 0 {
 			return raw, err
 		}
-		var out bytes.Buffer
-		zw := gzip.NewWriter(&out)
-		_, _ = zw.Write(raw)
-		_ = zw.Close()
-		if out.Len() <= limit {
-			return out.Bytes(), nil
+		if out := deflate(raw); len(out) <= limit {
+			return out, nil
 		}
 		if !d.shrink() {
 			return nil, errors.New("stats: the statistics do not fit in their store")
 		}
 	}
+}
+
+func deflate(raw []byte) []byte {
+	var out bytes.Buffer
+	zw := gzip.NewWriter(&out)
+	_, _ = zw.Write(raw)
+	_ = zw.Close()
+	return out.Bytes()
+}
+
+// inflate returns the JSON of a stored document, compressed or not, after a
+// check of its version: errNewer for one of a newer k9w.
+func inflate(raw []byte, version int) ([]byte, error) {
+	if len(raw) > 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		if raw, err = io.ReadAll(io.LimitReader(zr, maxDecoded+1)); err != nil {
+			return nil, err
+		}
+	}
+	if len(raw) > maxDecoded {
+		return nil, errors.New("stats: the stored statistics are too large")
+	}
+	var v struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
+	switch {
+	case v.Version > version:
+		return nil, errNewer
+	case v.Version != version:
+		return nil, errors.New("unknown version")
+	}
+	return raw, nil
 }
 
 // shrink drops detail, the oldest first: days are merged into later days, then
@@ -527,29 +578,9 @@ func decode(raw []byte) (*document, error) {
 	if len(raw) == 0 {
 		return &document{Version: fileVersion}, nil
 	}
-	if len(raw) > 2 && raw[0] == 0x1f && raw[1] == 0x8b {
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
-		if err != nil {
-			return nil, err
-		}
-		if raw, err = io.ReadAll(io.LimitReader(zr, maxDecoded+1)); err != nil {
-			return nil, err
-		}
-	}
-	if len(raw) > maxDecoded {
-		return nil, errors.New("stats: the stored statistics are too large")
-	}
-	var v struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal(raw, &v); err != nil {
+	raw, err := inflate(raw, fileVersion)
+	if err != nil {
 		return nil, err
-	}
-	switch {
-	case v.Version > fileVersion:
-		return nil, errNewer
-	case v.Version != fileVersion:
-		return nil, errors.New("unknown version")
 	}
 	d := &document{}
 	if err := json.Unmarshal(raw, d); err != nil {

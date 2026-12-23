@@ -185,7 +185,7 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 	}
 	if ns != "" {
 		if msg, denied := s.protect.Denied(id, ns); denied {
-			s.auditProtected(id, s.clientIP(r), "apps/v1/deployments", ns, "")
+			s.auditProtected(id, s.clientIP(r), "read", "apps/v1/deployments", ns, "")
 			writeError(w, http.StatusForbidden, "namespace_protected", msg)
 			return
 		}

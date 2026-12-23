@@ -38,6 +38,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/alerts/am"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
@@ -109,6 +110,10 @@ type Question struct {
 	Asker string
 	// Channel is "" / "telegram" or "mattermost".
 	Channel string
+	// Sender is the chat user's ID, and Account the k9w account paired with
+	// them ("" for none): who wrote the message, for the event log. They never
+	// decide what the question may read; Identity and PrivateUser do.
+	Sender, Account string
 	// LanguageUser, in a group or channel, is the k9w account the asker paired
 	// with in private chat: the answer follows that account's answer language
 	// (an "Ask AI" button or alert "ask" reply sends a question the bot wrote in
@@ -232,8 +237,10 @@ type Options struct {
 	AMBackend store.Backend
 	AIOn      func() bool
 	Audit     audit.Auditor
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// Events takes the refusals of the bot for the event log; nil keeps nothing.
+	Events events.Sink
+	Logger *slog.Logger
+	Now    func() time.Time
 	// Replica names this process in the claim.
 	Replica string
 	// Paused stops the leader's work (a restore is running); nil never does.

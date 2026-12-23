@@ -75,7 +75,7 @@ describe("the Prometheus part of the form", () => {
 
   it("has a row for the keys j and k", () => {
     const ids = cursorRows(fromDoc(doc(null))).map((r) => r.id);
-    expect(ids.indexOf("aia-row-metrics")).toBe(ids.indexOf("aia-row-guard") + 1);
+    expect(ids.indexOf("aia-row-metrics")).toBe(ids.indexOf("aia-row-qlog") + 1);
   });
 });
 

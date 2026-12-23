@@ -265,6 +265,8 @@ func TestOwnAndNoiseAreNotRecorded(t *testing.T) {
 	for i, o := range []string{
 		`{"type":"Opaque","metadata":{"name":"k9w-users","namespace":"k9w"},"data":{"a":"%d"}}`,
 		`{"type":"Opaque","metadata":{"name":"k9w-history-0","namespace":"default"},"data":{"a":"%d"}}`,
+		`{"type":"Opaque","metadata":{"name":"k9w-events-0","namespace":"default"},"data":{"a":"%d"}}`,
+		`{"type":"Opaque","metadata":{"name":"k9w-user-stats","namespace":"default"},"data":{"a":"%d"}}`,
 		`{"type":"helm.sh/release.v1","metadata":{"name":"sh.helm.release.v1.x.v1","namespace":"default"},"data":{"a":"%d"}}`,
 	} {
 		for n := range 2 {

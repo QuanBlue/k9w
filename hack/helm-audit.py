@@ -513,10 +513,13 @@ def main() -> int:
     go_secrets = set(re.findall(r'SecretName\s*=\s*"(k9w-[a-z0-9-]+)"', secret_go))
     conv_m = re.search(r'ConvShards\s*=\s*(\d+)', secret_go)
     hist_m = re.search(r'HistoryShards\s*=\s*(\d+)', secret_go)
+    events_m = re.search(r'EventsShards\s*=\s*(\d+)', secret_go)
     if conv_m:
         go_secrets |= {f"k9w-conv-{i}" for i in range(int(conv_m.group(1)))}
     if hist_m:
         go_secrets |= {f"k9w-history-{i}" for i in range(int(hist_m.group(1)))}
+    if events_m:
+        go_secrets |= {f"k9w-events-{i}" for i in range(int(events_m.group(1)))}
 
     helpers_txt = tpl_texts["_helpers.tpl"]
     sn_m = re.search(r'define "k9w\.secretNames" -\}\}\n([^\n]+)', helpers_txt)

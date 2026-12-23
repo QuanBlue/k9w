@@ -1,6 +1,6 @@
 # k9w launch film: "Back asleep by 3:12"
 
-1 phút 22 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+1 phút 33 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
 Ý tưởng: 3:07 sáng, vừa ngủ thì pod chết. Cách thông thường mất cả tiếng. Với k9w: bấm Ask AI trong Telegram, duyệt cách sửa trên điện thoại, 3:12 ngủ tiếp.
 
@@ -40,7 +40,7 @@ Flow, 4 đến 6 giây
 Close-up of the nightstand. The phone lights up and vibrates, sliding a little on the wood; warm orange light spills over the blanket and the sleeping face behind it, out of focus. The eyes open. Sound: phone buzzing hard on wood. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh C: duyệt trên gối (chèn quanh 0:30 nếu muốn)
+### Cảnh C: duyệt trên gối (chèn quanh 0:32 nếu muốn)
 
 Flow, 6 giây
 
@@ -48,7 +48,7 @@ Flow, 6 giây
 Close-up. Still lying on the pillow, the engineer holds the phone above their face, lit softly by it, calm, taps once with a thumb, then a small relieved smile. The phone screen is never visible to camera. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: ngủ lại (1:13 đến 1:16)
+### Cảnh D: ngủ lại (1:24 đến 1:27)
 
 Flow, 8 giây, giữ 3 giây
 
@@ -67,33 +67,32 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 0:06 | Get up. |
 | 0:07 | Find the laptop. |
 | 0:08 | Wait for the VPN. |
-| 0:09 | Which cluster? Which kubeconfig? Who has access? |
-| 0:11 | An hour later, you're still digging. |
-| 0:14 | Or. |
-| 0:15 | Stay in bed. |
-| 0:16 | This is k9w. Your cluster, in a browser tab. |
-| 0:20 | The alert is already in Telegram. Tap, Ask AI. |
-| 0:23 | It reads the logs, the config, the services. |
-| 0:27 | And tells you exactly what broke. |
-| 0:30 | The fix is ready. You approve it, from your pillow. |
-| 0:35 | Fixed. It's 3:11. |
-| 0:38 | On your phone tonight. On your PC tomorrow. |
-| 0:41 | What's broken is already on top. |
-| 0:43 | The traffic map shows who calls who, and where it breaks. |
-| 0:47 | XRay it, and see everything it touches. |
-| 0:50 | You reserve this much CPU. |
-| 0:52 | You actually use this much. |
-| 0:54 | k9w shows you the right size. |
-| 0:56 | No tools in the pod? Drop some in. |
-| 1:01 | Split your terminals. |
-| 1:02 | Roll back Helm. |
-| 1:04 | Route every alert. |
-| 1:05 | See who changed what. |
-| 1:07 | Follow every log. |
-| 1:08 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 1:13 | And you? |
-| 1:14 | Back asleep by 3:12. |
-| 1:16 | k9w.dev. Free, and open source. |
+| 0:10 | Which cluster? Which kubeconfig? Who has access? |
+| 0:12 | An hour later, you're still digging. |
+| 0:16 | Or. |
+| 0:17 | Stay in bed. |
+| 0:18 | This is k9w. Your cluster, in a browser tab. |
+| 0:22 | The alert is already in Telegram. Tap, Ask AI. |
+| 0:25 | It reads the logs, the config, the services. |
+| 0:29 | And tells you exactly what broke. |
+| 0:32 | The fix is ready. You approve it, from your pillow. |
+| 0:37 | Fixed. It's 3:11. |
+| 0:40 | On your phone tonight. On your PC tomorrow. |
+| 0:43 | What's broken is already on top. |
+| 0:46 | The traffic map shows who calls who, and where it breaks. |
+| 0:51 | XRay it, and see everything it touches. |
+| 0:55 | You reserve this much CPU. |
+| 0:57 | You actually use this much. |
+| 0:59 | k9w shows you the right size. |
+| 1:03 | No tools in the pod? Drop some in. |
+| 1:09 | Split your terminals. |
+| 1:11 | Roll back Helm. |
+| 1:14 | Route every alert. |
+| 1:17 | See who changed what. |
+| 1:19 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 1:24 | And you? |
+| 1:25 | Back asleep by 3:12. |
+| 1:27 | k9w.dev. Free, and open source. |
 
 ## Không được nói sai
 

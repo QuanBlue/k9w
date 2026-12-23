@@ -26,7 +26,6 @@
  ["i4", "Roll back Helm.", "Rollback Helm.", 1.14, 0.08, ""],
  ["i5", "Route every alert.", "Định tuyến mọi cảnh báo.", 1.14, 0.08, ""],
  ["i6", "See who changed what.", "Xem ai đã đổi gì.", 1.14, 0.08, ""],
- ["i7", "Follow every log.", "Theo dõi mọi log.", 1.14, 0.08, ""],
  ["j1", "Read-only by default. Two-factor built in. Your RBAC decides.", "Mặc định chỉ đọc. Có sẵn xác thực hai lớp. RBAC của bạn quyết định.", 1.16, 0.12, "Read-only by default. Two-factor built in. Your R-back decides."],
  ["k1", "And you?", "Còn bạn?", 0.98, 0.45, ""],
  ["k2", "Back asleep by 3:12.", "3:12 đã ngủ lại rồi.", 0.92, 0.45, "Back asleep, by three twelve."],

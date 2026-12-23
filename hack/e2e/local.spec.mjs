@@ -641,12 +641,12 @@ test("admin: a k9w cluster admin creates an editor of one namespace on its clust
     for (const s of ["security", "server", "ai", "backup"]) await expect(page.locator(`#side-${s}`)).toHaveCount(0);
     await expect(row(page, admin.name)).toHaveCount(0);
     await shot(page, "users-cluster-admin");
-    // Her guide: the console with her four sections, none of the super-admin's.
+    // Her guide: the console with her five sections, none of the super-admin's.
     expect(me.topRole).toBe("cluster-admin");
     await command(page, "guide");
     const guide = page.locator(".dialog-guide");
     await guide.locator(".guide-toc-item", { hasText: "Admin console" }).click();
-    await expect(guide.locator(".guide-toc-child")).toHaveText([/Users/, /Clusters/, /Statistics/, /Audit log/]);
+    await expect(guide.locator(".guide-toc-child")).toHaveText([/Users/, /Clusters/, /Alerts of a cluster/, /Statistics/, /Audit log/]);
     await expect(guide.locator(".guide-hidden")).toContainText("(k9w cluster admin)");
     await expect(guide.locator(".guide-body")).not.toContainText("k9w:app-admin");
     await page.emulateMedia({ colorScheme: "dark" });

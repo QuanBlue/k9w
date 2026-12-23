@@ -153,6 +153,8 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   await expect(detail).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(side).toHaveCount(0);
+  // The panel covered a card: with the pointer still there, that card would light up and dim others.
+  await page.mouse.move(2, 2);
   await expect(page.locator(".tm-node-away")).toHaveCount(0);
 
   // Hide a namespace, take the picture, and show it again.

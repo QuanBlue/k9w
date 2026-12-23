@@ -165,7 +165,7 @@ tl.set("#room",{autoAlpha:1},0);tl.set("#room",{autoAlpha:0},s("b2")-.12);
 tl.fromTo("#cam",{scale:1,transformOrigin:"40% 68%"},{scale:1.08,duration:buzz,ease:"none"},0);tl.to("#cam",{scale:1.9,transformOrigin:"13% 62%",duration:panic-buzz,ease:"power2.in"},buzz);
 const sleepy=(T,n)=>{tl.fromTo("#quilt1",{scaleY:1,transformOrigin:"50% 100%"},{scaleY:1.022,duration:1.5,ease:"sine.inOut",repeat:n,yoyo:true,immediateRender:T==0},T);document.querySelectorAll(".z").forEach((z,k)=>tl.fromTo(z,{opacity:0,y:26,rotation:-8},{opacity:.95,y:-16,rotation:8,duration:.95,ease:"sine.inOut",repeat:n,yoyo:true,immediateRender:T==0},T+.25+k*.3))};sleepy(0,3);tl.set("#zz",{autoAlpha:0},buzz);tl.set("#zz",{autoAlpha:1},soft);
 say("#ti1","3:07 AM",.35,{st:.2,d:.6});tl.to("#ti1",{opacity:0,duration:.25},buzz+.35);tl.set("#ti2",{opacity:0},0);tl.to("#face",{opacity:1,duration:.4},buzz+.1);tl.set("#face",{opacity:0},s("b2")-.1);tl.to("#head",{y:-7,duration:.12,ease:"power2.out"},buzz+.38);tl.set("#eyc",{opacity:0},buzz+.38);tl.set("#eyo",{opacity:1},buzz+.38);tl.set("#eyc",{opacity:1},s("b2")-.1);tl.set("#eyo",{opacity:0},s("b2")-.1);tl.set("#head",{y:0},s("b2")-.1);
-tl.set("#dot",{x:852,y:795,scale:0,backgroundColor:"#ff6b55",autoAlpha:0},0);tl.set("#dot",{autoAlpha:1},panic-.32);
+tl.set("#dot",{x:852,y:795,scale:0,backgroundColor:"#ff6b55",autoAlpha:0},0);
 tl.to("#scr",{opacity:1,duration:.3},buzz);tl.set("#scr",{opacity:0},s("b2")-.1);tl.to("#spill",{opacity:.6,duration:.5,ease:"sine.out"},buzz);tl.set("#spill",{opacity:0},s("b2")-.1);
 tl.fromTo("#p3d",{x:0,y:0},{x:2.5,y:-1.5,duration:.05,repeat:Math.floor((panic-buzz)/.05)|1,yoyo:true,ease:"none"},buzz);
 const near=buzz+.72,call=e("a2")+.45;show("#call",near,panic+.02);
@@ -175,7 +175,7 @@ tl.fromTo("#al1",{y:-420,opacity:0,scale:.7},{y:0,opacity:1,scale:1,duration:.42
 tl.to(["#al1","#al2"],{y:-700,opacity:0,duration:.28,ease:"power3.in",stagger:.04},call-.24);tl.fromTo("#cl",{opacity:0},{opacity:1,duration:.22},call-.04);
 tl.fromTo(".ring",{scale:1,opacity:.9},{scale:1.900,opacity:0,duration:.75,repeat:1,ease:"power2.out"},call+.05);tl.fromTo("#bs",{x:0},{x:0,duration:.01},near);
 tl.fromTo("#b3d",{x:0},{x:5,duration:.05,repeat:Math.floor((panic-call-.35)/.05)|1,yoyo:true,ease:"none"},call);
-dot(panic-.32,{x:960,y:540,scale:27,backgroundColor:"#120b08"},.32,"power3.in");tl.set("#dot",{autoAlpha:0},panic+.02);
+tl.to("#call",{opacity:0,duration:.24,ease:"sine.inOut"},panic-.2);tl.set("#dot",{autoAlpha:0},panic+.02);
 tl.fromTo("#ic0",{rotation:-14,transformOrigin:"50% 50%"},{rotation:14,duration:.09,repeat:13,yoyo:true,ease:"sine.inOut"},call+.05);
 // ---------- 2. panic: hard cuts, shake, heartbeat, counters
 // 1. bolt upright. 2. the laptop, the VPN and every file on that one screen. 3. an hour of logs
@@ -221,7 +221,7 @@ at.slice(0,-1).forEach((x,i)=>tl.set("#bt",{left:66,top:()=>465+$("#q"+i).offset
 document.querySelectorAll("q").forEach(d=>[...d.children].forEach((u,k)=>tl.fromTo(u,{opacity:.25,y:0},{opacity:1,y:-5,duration:.28,repeat:Math.ceil((t1-t0)/.28),yoyo:true,ease:"sine.inOut"},t0+k*.12)));
 tl.fromTo("#q0",{x:-300,scale:.5},{x:0,scale:1,duration:.3,ease:"power3.out"},at[0]);tl.fromTo("#q"+(L-1),{scale:.94},{scale:1,duration:.35,ease:"back.out(2)"},at[L-1]);}
 // approve it on the phone, and see it come back (recordings at phone size)
-{const P=s("p1"),H=s("h1"),tp=P+3.1;show("#fx",P-.12,H+.05);wipe("#fx",P-.12,1);tl.fromTo("#ph-fx",{y:260},{y:0,duration:.45,ease:"power3.out"},P-.14);
+{const P=s("p1"),H=s("h1"),tp=P+3.02;show("#fx",P-.12,H+.05);wipe("#fx",P-.12,1);tl.fromTo("#ph-fx",{y:260},{y:0,duration:.45,ease:"power3.out"},P-.14);
 tl.fromTo("#lens",{x:-460,scale:.35,opacity:0,transformOrigin:"0% 60%"},{x:0,scale:1,opacity:1,duration:.45,ease:"back.out(1.200)"},P+.55);tl.to("#lens",{x:-460,scale:.35,opacity:0,duration:.35,ease:"power3.in"},tp+.55);tl.to("#ph-fx",{x:350,duration:.5,ease:"power3.inOut"},tp+.6);
 tl.fromTo("#tap2",{opacity:0,scale:1.6},{opacity:1,scale:.8,duration:.22,ease:"power3.out"},tp-.2);tl.to("#tap2",{opacity:0,scale:1.4,duration:.3},tp+.08);
 show("#up",H-.12,s("d2")-.02);wipe("#up",H-.12,1);tl.fromTo("#ph-up",{y:500},{y:0,duration:.5,ease:"power3.out"},H-.14);slam("#tu1","3:11",H+.35);say("#tu2","Not 4:08.",H+.95);}

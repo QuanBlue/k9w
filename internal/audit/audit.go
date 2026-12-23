@@ -138,6 +138,13 @@ var (
 	// conversations of an account (Name the account). What they said is never
 	// logged.
 	AIConvDelete = Action{"ai_conversations_delete"}
+	// AIQuestionsRead is an administrator reading stored questions to the
+	// assistant (Name the account looked at, or "*" for a list of everyone),
+	// written once per administrator and account in 10 minutes.
+	// AIQuestionsDelete is one deleting the event records of an account. What a
+	// question said is never logged.
+	AIQuestionsRead   = Action{"ai_questions_read"}
+	AIQuestionsDelete = Action{"ai_questions_delete"}
 	// ClusterAdd, ClusterUpdate and ClusterRemove are a remote cluster added,
 	// changed or removed in the admin console (Resource "clusters", Name the
 	// cluster id). Its credentials are never logged.
@@ -319,7 +326,7 @@ func Actions() []string {
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, DebugStart, DebugEnd, TerminalFile, LogRead, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, ObjectRestore, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, ObjectResources, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
-		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
+		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, AIQuestionsRead, AIQuestionsDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
@@ -383,6 +390,10 @@ type Event struct {
 	// carried for in-process listeners such as account security notices. It is
 	// never written to the audit log.
 	Agent string
+	// Account is the k9w account behind a chat identity (User), when it is
+	// known. Like Agent it is for in-process listeners (the statistics per
+	// user) and never written to the audit log.
+	Account string
 }
 
 // Auditor records events. Implementations must be safe for concurrent use.

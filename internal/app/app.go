@@ -35,6 +35,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/events"
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/metricsrc"
@@ -99,6 +100,11 @@ type Deps struct {
 	// by default the alerts service, when it implements am.Querier.
 	AlertsQuerier     am.Querier
 	StatsBackend      store.Backend
+	// UserStatsBackend and EventsBackends replace the stores of the statistics
+	// per user (Secret k9w-user-stats) and of the event log (Secrets
+	// k9w-events-*). With UsersBackend set, each that is nil is in memory.
+	UserStatsBackend store.Backend
+	EventsBackends   []store.Backend
 	AIUsageBackend    store.Backend
 	ForwardsBackend   store.Backend
 	ChallengesBackend store.Backend
@@ -226,6 +232,10 @@ type App struct {
 	convRetry convRetry
 	sinks     *auditSinks
 	stats     *stats.Collector
+	// events is the log of what was refused and the questions behind it. It is
+	// built before the assistant and the server, which add to it (events.Sink);
+	// it is never nil after New, and drops everything without a store.
+	events *events.Log
 	// history records object changes; nil when off.
 	history *history.Recorder
 	// debugSweeper deletes finished/expired k9w.io/debug pods when enabled.
@@ -278,6 +288,9 @@ func (a *App) Flush() {
 		a.ai.FlushConversations()
 	}
 	_ = a.stats.Flush()
+	if err := a.events.Flush(context.Background()); err != nil {
+		a.logger().Warn("events: cannot write the event log", "err", err)
+	}
 	if a.rightSizing != nil {
 		if err := a.rightSizing.Flush(context.Background()); err != nil {
 			a.logger().Warn("rightsizing: cannot write the samples", "err", err)
@@ -400,6 +413,7 @@ func (a *App) closeSteps(at func(step string)) {
 		run("alerts pull", a.stopPull)
 	}
 	run("stats", func() { _ = a.stats.Close() })
+	run("event log", a.events.Close)
 	// Last: everything above may still write an audit line.
 	run("audit sinks", a.sinks.close)
 }
@@ -489,6 +503,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	coll.WrapBackend(d.guard.wrap)
 	a.stats = coll
+	trackUsers(ctx, coll, cfg, d, statDir, log)
+	a.events = events.New(events.Options{Redact: ai.Redact, Now: now, Logger: log})
 	rawLog := audit.New(sinks.out)
 	tee := &alertTee{next: coll.Tee(rawLog)}
 	var auditLog audit.Auditor = tee
@@ -594,6 +610,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	if cfg.Dev {
 		opts.Auth, _ = server.NewDevAuth()
+		a.events.Disable() // no accounts, and nobody to read it
 	} else {
 		a.convShards = func() ([]store.Backend, error) {
 			s, err := conversationShards(cfg, d, central.conv)
@@ -630,6 +647,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
+		a.openEvents(ctx, cfg, d, log)
 		svc.WarnOrphanedPasskeys(ctx)
 		// A restore pauses this server, cuts what runs, fences its writes, then
 		// makes it reload (ADR 0016).
@@ -842,7 +860,16 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			return out
 		}
 		auditRead, _ := auditReader(cfg, sinks)
-		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil, read: auditRead, now: now}
+		sa := &statsAPI{
+			c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil, read: auditRead, now: now,
+			events: a.events, level: a.questionLevel, accounts: a.users.List, audit: opts.Audit, svc: svc, log: log,
+			role: func(u store.User) string {
+				if kube.IsSuperAdmin(u.Groups) {
+					return "super-admin"
+				}
+				return reg.TopRole(u.Username, u.Groups)
+			},
+		}
 		if a.ai != nil {
 			sa.prices = a.ai.ModelPrice
 		}
@@ -850,6 +877,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// a.history is built further down: the routes read it per request.
 		(&historyAPI{rec: func() *history.Recorder { return a.history }, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
 		a.stats.Start(svc.ActiveSessions)
+		a.events.Start()
 		if a.aiAdmin, err = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now, anp); err != nil {
 			return fail(err)
 		}

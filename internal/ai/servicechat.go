@@ -40,6 +40,9 @@ type ServiceQuestion struct {
 	// Asker keys the cooldown after blocked messages, so that one member of a
 	// chat does not stop the others.
 	Asker string
+	// Account is the k9w account the person who asks paired with, "" when it is
+	// not known: the statistics per user count the turn for it.
+	Account string
 	// Cards, when not nil, offers propose_action to the person Identity is: it
 	// reads what a card shows. The card never reaches the model or the chat.
 	Cards Reader
@@ -72,7 +75,17 @@ type ServiceAnswer struct {
 type serviceTurn struct {
 	reader, cards     Reader
 	asker, data, lang string
+	account           string
 	nodeMetrics       bool
+}
+
+// account is the user the statistics count the turn for: the paired account of
+// a person in a chat when it is known, else the identity of the turn.
+func (t *turn) account() string {
+	if t.svc != nil && t.svc.account != "" {
+		return t.svc.account
+	}
+	return t.id.Username
 }
 
 // may reports whether the model may call the tool name in this turn.
@@ -226,7 +239,7 @@ func (s *Service) serviceTurnOnce(ctx context.Context, q ServiceQuestion, model 
 		return true
 	}
 	em := &emitter{emit: emit}
-	t := &turn{s: s, id: q.Identity, ip: netip.Addr{}, em: em, svc: &serviceTurn{reader: q.Reader, cards: q.Cards, asker: q.Asker, data: q.Data, lang: q.Language, nodeMetrics: q.NodeMetrics}}
+	t := &turn{s: s, id: q.Identity, ip: netip.Addr{}, em: em, svc: &serviceTurn{reader: q.Reader, cards: q.Cards, asker: q.Asker, account: q.Account, data: q.Data, lang: q.Language, nodeMetrics: q.NodeMetrics}}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {

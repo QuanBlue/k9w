@@ -222,7 +222,7 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 		}
 	}
 	a := g.ai.AskService(ctx, ai.ServiceQuestion{
-		Identity: kid, Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
+		Identity: kid, Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker, Account: q.LanguageUser,
 		Cards: cards, NodeMetrics: q.PrivateUser == nil && len(q.Identity.Namespaces) == 0,
 		OnTool: q.OnTool, Language: lang,
 	})

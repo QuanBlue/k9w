@@ -6,13 +6,13 @@ import { edgeRowId, formatBytesPerSec, formatFailed, formatRps, hasNumber, isDes
 
 export const NODE_WIDTH = 176;
 export const NODE_HEIGHT = 46;
-const ROW = NODE_HEIGHT + 20;
+export const ROW = NODE_HEIGHT + 20;
 /** Between two columns of one zone, and between two zones: the room the arrows bend in. */
-const COL_GAP = 92;
-const ZONE_GAP = 72;
-const ZONE_PAD = 14;
+export const COL_GAP = 92;
+export const ZONE_GAP = 72;
+export const ZONE_PAD = 14;
 const ZONE_HEAD = 50;
-const MARGIN = 16;
+export const MARGIN = 16;
 /** A map of three workloads still gets panels, not a strip. */
 const MIN_ROWS = 4;
 const MAX_LAYERS = 4;
@@ -27,6 +27,11 @@ const ZONES: readonly { id: ZoneId; title: string; hint: string }[] = [
   { id: "external", title: "Dependencies", hint: "outside this view" },
   { id: "platform", title: "Platform", hint: "system and monitoring namespaces" },
 ];
+
+export const zoneText = (id: ZoneId): { title: string; hint: string } => {
+  const { title, hint } = ZONES.find((z) => z.id === id)!;
+  return { title: title.toUpperCase(), hint };
+};
 
 export interface LayoutNode {
   id: string;
@@ -54,7 +59,10 @@ export interface LayoutEdge {
 }
 
 export interface LayoutZone {
-  id: ZoneId;
+  id: string;
+  /** Set on the panel of a namespace. */
+  ns?: string;
+  platform: boolean;
   title: string;
   hint: string;
   count: number;
@@ -64,7 +72,7 @@ export interface LayoutZone {
   height: number;
 }
 
-interface Slot {
+export interface Slot {
   zone: ZoneId;
   col: number;
   row: number;
@@ -76,6 +84,9 @@ export interface TrafficLayout {
   nodes: LayoutNode[];
   edges: LayoutEdge[];
   zones: LayoutZone[];
+  /** The top left corner of the map. */
+  x0: number;
+  y0: number;
   width: number;
   height: number;
   slots: Map<string, Slot>;
@@ -145,7 +156,7 @@ export function classifyZones(nodes: readonly TrafficNode[], edges: readonly Tra
 }
 
 /** Depth of each service in the call chain (0 = called by no other service); a cycle is cut where it closes. */
-function serviceLayers(ids: readonly string[], edges: readonly TrafficEdge[]): Map<string, number> {
+export function serviceLayers(ids: readonly string[], edges: readonly Pick<TrafficEdge, "from" | "to" | "directed">[]): Map<string, number> {
   const next = new Map<string, string[]>(ids.map((id) => [id, []]));
   for (const e of edges) if (e.directed && e.from !== e.to && next.has(e.from) && next.has(e.to)) next.get(e.from)!.push(e.to);
   const state = new Map<string, 1 | 2>();
@@ -172,11 +183,13 @@ function serviceLayers(ids: readonly string[], edges: readonly TrafficEdge[]): M
   return depth;
 }
 
+export const isPlatformNs = (ns: string): boolean => PLATFORM_NS.test(ns);
+
 // ---- Slots: zone, column, row ----
 
 const maxRowsFor = (count: number) => Math.min(16, Math.max(8, Math.ceil(Math.sqrt(count * 1.5))));
 
-function freshSlots(ids: readonly string[], zoneOf: Map<string, ZoneId>, layers: Map<string, number>, edges: readonly TrafficEdge[]): Map<string, Slot> {
+export function freshSlots(ids: readonly string[], zoneOf: Map<string, ZoneId>, layers: Map<string, number>, edges: readonly TrafficEdge[]): Map<string, Slot> {
   const maxRows = maxRowsFor(ids.length);
   const slots = new Map<string, Slot>();
   const cols: { zone: ZoneId; col: number; layer: number; ids: string[] }[] = [];
@@ -226,7 +239,7 @@ function freshSlots(ids: readonly string[], zoneOf: Map<string, ZoneId>, layers:
  * Keeps every known slot (also of a node that is gone, it may come back). A new node goes below a
  * column of its own call depth, else below the shortest one, else into a new column.
  */
-function keptSlots(prev: Map<string, Slot>, ids: readonly string[], zoneOf: Map<string, ZoneId>, layers: Map<string, number>): Map<string, Slot> {
+export function keptSlots(prev: Map<string, Slot>, ids: readonly string[], zoneOf: Map<string, ZoneId>, layers: Map<string, number>): Map<string, Slot> {
   const slots = new Map(prev);
   const maxRows = maxRowsFor(ids.length);
   for (const id of ids) {
@@ -253,7 +266,7 @@ function sidesOf(from: LayoutNode, to: LayoutNode, fromPlatform: boolean, toPlat
   if (fromPlatform && toPlatform) return ["top", "top"];
   if (toPlatform) return ["bottom", "top"];
   if (fromPlatform) return ["top", "bottom"];
-  if (from.x === to.x) return ["right", "right"];
+  if (Math.abs(from.x - to.x) < NODE_WIDTH) return ["right", "right"];
   return from.x < to.x ? ["right", "left"] : ["left", "right"];
 }
 
@@ -270,14 +283,14 @@ function curveAt(chain: readonly LayoutPoint[], at: number): LayoutPoint {
   return { x: w.reduce((s, k, i) => s + k * p[i]!.x, 0), y: w.reduce((s, k, i) => s + k * p[i]!.y, 0) };
 }
 
-function routeEdges(edges: readonly TrafficEdge[], nodeMap: Map<string, LayoutNode>, slots: Map<string, Slot>): LayoutEdge[] {
+export function routeEdges(edges: readonly TrafficEdge[], nodeMap: Map<string, LayoutNode>, isPlatform: (id: string) => boolean): LayoutEdge[] {
   const drawn = edges.filter((e) => nodeMap.has(e.from) && nodeMap.has(e.to));
   // Arrows on one side of a card start apart, in the order of where they go.
   const ports = new Map<string, { key: string; at: number }[]>();
   const sides = drawn.map((e) => {
     const from = nodeMap.get(e.from)!;
     const to = nodeMap.get(e.to)!;
-    const s = sidesOf(from, to, slots.get(e.from)!.zone === "platform", slots.get(e.to)!.zone === "platform");
+    const s = sidesOf(from, to, isPlatform(e.from), isPlatform(e.to));
     if (e.from !== e.to) {
       const add = (id: string, side: Side, other: LayoutNode, end: string) => {
         const k = `${id}\0${side}`;
@@ -304,13 +317,22 @@ function routeEdges(edges: readonly TrafficEdge[], nodeMap: Map<string, LayoutNo
   };
 
   // An arrow that would run behind a card reads as an arrow of that card: it takes the gaps instead.
-  const columns = new Map<number, LayoutNode[]>();
-  for (const n of nodeMap.values()) if (slots.get(n.id)!.zone !== "platform") columns.set(n.x, [...(columns.get(n.x) ?? []), n]);
+  const cards = [...nodeMap.values()].filter((n) => !isPlatform(n.id)).sort((p, q) => p.x - q.x);
   const lanes = new Map<string, number>();
   const around = (a: LayoutPoint, b: LayoutPoint, direct: LayoutPoint[]): LayoutPoint[] => {
     const dir = Math.sign(b.x - a.x);
-    const between = [...columns].filter(([x]) => (x - a.x) * dir > NODE_WIDTH / 2 && (b.x - x) * dir > NODE_WIDTH / 2).sort((p, q) => (p[0] - q[0]) * dir);
-    const behind = (p: LayoutPoint) => between.some(([, col]) => col.some((n) => Math.abs(p.x - n.x) < n.width / 2 && Math.abs(p.y - n.y) < n.height / 2));
+    // The cards on the way, those that lie over each other sideways as one column.
+    const between: { x0: number; x1: number; col: LayoutNode[] }[] = [];
+    for (const n of cards) {
+      if ((n.x - a.x) * dir <= n.width / 2 || (b.x - n.x) * dir <= n.width / 2) continue;
+      const last = between[between.length - 1];
+      if (last && n.x - n.width / 2 < last.x1) {
+        last.x1 = n.x + n.width / 2;
+        last.col.push(n);
+      } else between.push({ x0: n.x - n.width / 2, x1: n.x + n.width / 2, col: [n] });
+    }
+    if (dir < 0) between.reverse();
+    const behind = (p: LayoutPoint) => between.some(({ col }) => col.some((n) => Math.abs(p.x - n.x) < n.width / 2 && Math.abs(p.y - n.y) < n.height / 2));
     if (!Array.from({ length: 48 }, (_, i) => curveAt(direct, i / 48)).some(behind)) return direct;
     const out = [a];
     const curveTo = (to: LayoutPoint) => {
@@ -318,18 +340,19 @@ function routeEdges(edges: readonly TrafficEdge[], nodeMap: Map<string, LayoutNo
       const mid = (to.x - from.x) / 2;
       out.push({ x: from.x + mid, y: from.y }, { x: to.x - mid, y: to.y }, to);
     };
-    for (const [x, col] of between) {
+    for (const { x0, x1, col } of between) {
+      const x = (x0 + x1) / 2;
       const from = out[out.length - 1]!;
       const want = from.y + ((b.y - from.y) * (x - from.x)) / (b.x - from.x);
       const free = (y: number) => !col.some((n) => Math.abs(y - n.y) < n.height / 2 + 3);
       const half = ROW / 2;
-      const lane = [want, ...col.flatMap((n) => [n.y - half, n.y + half])].filter(free).sort((p, q) => Math.abs(p - want) - Math.abs(q - want))[0] ?? want;
+      const lane = [want, ...col.flatMap((n) => [n.y - half, n.y + half])].sort((p, q) => Math.abs(p - want) - Math.abs(q - want)).find(free) ?? want;
       const key = `${x}\0${Math.round(lane)}`;
       const used = lanes.get(key) ?? 0;
       lanes.set(key, used + 1);
       const y = lane + [0, 4, -4, 7, -7][used % 5]!;
-      curveTo({ x: x - (dir * NODE_WIDTH) / 2, y });
-      curveTo({ x: x + (dir * NODE_WIDTH) / 2, y });
+      curveTo({ x: dir > 0 ? x0 : x1, y });
+      curveTo({ x: dir > 0 ? x1 : x0, y });
     }
     curveTo(b);
     return out;
@@ -386,7 +409,7 @@ export function layoutTrafficGraph(
   edges: readonly TrafficEdge[],
   opts: { previous?: TrafficLayout } = {},
 ): TrafficLayout {
-  if (nodes.length === 0) return { nodes: [], edges: [], zones: [], width: 0, height: 0, slots: new Map(), perRow: 1 };
+  if (nodes.length === 0) return { nodes: [], edges: [], zones: [], x0: 0, y0: 0, width: 0, height: 0, slots: new Map(), perRow: 1 };
 
   // Deterministic ordering so identical inputs always yield identical layouts.
   const sorted = [...nodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -411,7 +434,7 @@ export function layoutTrafficGraph(
     if (!mine.length) continue;
     const n = Math.max(...mine.map((s) => s.col)) + 1;
     const width = n * NODE_WIDTH + (n - 1) * COL_GAP + 2 * ZONE_PAD;
-    zones.push({ ...z, count: count(z.id), x, y: MARGIN, width, height: panelHeight });
+    zones.push({ id: z.id, ...zoneText(z.id), platform: false, count: count(z.id), x, y: MARGIN, width, height: panelHeight });
     x += width + ZONE_GAP;
   }
   let bottom = upper.length ? MARGIN + panelHeight : 0;
@@ -427,7 +450,7 @@ export function layoutTrafficGraph(
     const lines = Math.floor(Math.max(...platform.map((s) => s.row)) / perRow) + 1;
     const y = bottom + (upper.length ? 44 : MARGIN);
     const height = ZONE_HEAD + lines * ROW - (ROW - NODE_HEIGHT) + ZONE_PAD;
-    zones.push({ ...ZONES.find((z) => z.id === "platform")!, count: count("platform"), x: MARGIN, y, width, height });
+    zones.push({ id: "platform", ...zoneText("platform"), platform: true, count: count("platform"), x: MARGIN, y, width, height });
     bottom = y + height;
     right = Math.max(right, MARGIN + width);
   }
@@ -454,8 +477,10 @@ export function layoutTrafficGraph(
 
   return {
     nodes: placed,
-    edges: routeEdges(sortedEdges, new Map(placed.map((n) => [n.id, n])), slots),
+    edges: routeEdges(sortedEdges, new Map(placed.map((n) => [n.id, n])), (id) => slots.get(id)!.zone === "platform"),
     zones,
+    x0: 0,
+    y0: 0,
     width: right + MARGIN,
     height: bottom + MARGIN,
     slots,

@@ -80,7 +80,12 @@ vi.mock("./components/Lazy", () => ({
   lazyDialog: (loader: any, label: string, close?: (p: any) => void) => {
     captured.loaders.push({ name: label, load: loader });
     close?.({ onClose() {}, onCancel() {}, onDone() {} });
-    return makeStub(captured.dialogs, label);
+    const Stub = makeStub(captured.dialogs, label) as any;
+    if (label !== "the help") return Stub;
+    return (props: any) => {
+      captured.helpProps = props;
+      return Stub(props);
+    };
   },
   lazyOverlay: (loader: any, close?: (p: any) => void, fallback?: () => any) => {
     captured.loaders.push({ name: "AiHost", load: loader });
@@ -112,14 +117,6 @@ vi.mock("./components/Header", async (orig) => {
     },
   };
 });
-vi.mock("./components/Help", () => ({
-  Help: (props: any) => {
-    captured.helpProps = props;
-    const el = createNode("div");
-    el.props["data-stub"] = "Help";
-    return el;
-  },
-}));
 vi.mock("./components/Prompt", () => ({
   Prompt: (props: any) => {
     captured.promptProps = props;

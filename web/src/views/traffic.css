@@ -160,11 +160,39 @@
   right: 8px;
   z-index: 2;
   display: flex;
-  gap: 4px;
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  padding: 2px;
+  overflow: hidden;
   border: 1px solid var(--sep);
-  border-radius: 4px;
+  border-radius: 5px;
+  background: var(--bg);
+}
+
+.tm-zoom {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tm-zoom + .tm-zoom {
+  border-left: 1px solid var(--sep);
+}
+
+.tm-zoom:hover {
+  background: var(--input-bg);
+  color: var(--title);
+}
+
+@media (pointer: coarse) {
+  .tm-zoom {
+    min-width: 40px;
+    height: 36px;
+  }
 }
 
 .tm-svg {
@@ -189,11 +217,70 @@
   pointer-events: none;
 }
 
+.tm-zone-grip {
+  fill: transparent;
+  rx: 7px;
+}
+
+.tm-zone-head {
+  cursor: move;
+  outline: none;
+}
+
+.tm-zone-head:hover .tm-zone-grip,
+.tm-zone-held .tm-zone-grip {
+  fill: color-mix(in srgb, var(--title) 14%, transparent);
+}
+
+.tm-zone-head:focus-visible .tm-zone-grip {
+  stroke: var(--cursor-bg);
+  stroke-width: 2;
+}
+
+.tm-zone-held .tm-zone-box {
+  stroke: var(--border-focus);
+}
+
+.tm-zone-btn {
+  cursor: pointer;
+}
+
+.tm-zone-btn rect {
+  fill: transparent;
+  rx: 4px;
+}
+
+.tm-zone-btn path {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.tm-zone-btn:hover rect {
+  fill: var(--input-bg);
+}
+
+.tm-zone-btn:hover path {
+  stroke: var(--title);
+}
+
+.tm-moving,
+.tm-moving * {
+  cursor: grabbing;
+}
+
 .tm-zone-title {
   fill: var(--title);
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
+}
+
+/* A namespace keeps its own spelling. */
+.tm-zone-ns {
+  font-size: 12.5px;
+  letter-spacing: 0;
 }
 
 .tm-zone-count,
@@ -264,8 +351,12 @@
 
 .tm-edge-hot .tm-edge-line,
 .tm-edge:hover .tm-edge-line {
-  stroke-width: 2;
+  stroke-width: 2.4;
   opacity: 1;
+}
+
+.tm-edge-dim.tm-edge-hot .tm-edge-line {
+  stroke: var(--std);
 }
 
 .tm-edge-flow {
@@ -333,7 +424,7 @@
 }
 
 .tm-node-away {
-  opacity: 0.35;
+  opacity: 0.3;
 }
 
 .tm-node-box {
@@ -357,11 +448,27 @@
   stroke-width: 2.4;
 }
 
+/* What the chosen card talks to stays clear, the card itself is filled and glows. */
+.tm-node-linked .tm-node-box {
+  stroke: var(--title);
+  stroke-width: 1.8;
+}
+
 .tm-node-selected .tm-node-box,
 .tm-node:focus-visible .tm-node-box {
+  fill: color-mix(in srgb, var(--cursor-bg) 26%, var(--input-bg));
   stroke: var(--cursor-bg);
-  stroke-width: 2.4;
+  stroke-width: 3;
   stroke-dasharray: none;
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--cursor-bg) 75%, transparent));
+}
+
+.tm-node-selected .tm-node-title {
+  font-weight: 800;
+}
+
+.tm-node-selected .tm-node-sub {
+  fill: var(--text);
 }
 
 .tm-node-dot {
@@ -659,6 +766,15 @@
 }
 
 @media (max-width: 640px) {
+  .tm-bar-top,
+  .tm-bar-lead,
+  .tm-legend {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tm-bar .adm-toolbar-acts {
+    flex-wrap: wrap;
+  }
   .tm-bar-top {
     flex-direction: column;
     align-items: flex-start;

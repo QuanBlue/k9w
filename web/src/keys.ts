@@ -91,6 +91,11 @@ export type Action =
   | "tmFailing"
   | "tmFocus"
   | "tmHops"
+  | "tmGroup"
+  | "tmNs"
+  | "tmImage"
+  | "tmCopy"
+  | "tmReset"
   | "tmRefresh"
   | "userAdd"
   | "roleInfo"
@@ -452,6 +457,11 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["e"], action: "tmFailing", help: "Only failing", hintLabel: "Failing", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["f"], action: "tmFocus", help: "Focus object", hintLabel: "Focus", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["h"], action: "tmHops", help: "Hops (1 / 2)", hintLabel: "Hops", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["n"], action: "tmNs", help: "Show / hide namespaces", hintLabel: "Namespaces", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["b"], action: "tmGroup", help: "Graph by namespace / by role", hintLabel: "Group by", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["i"], action: "tmImage", help: "Save the graph as an image", hintLabel: "Image", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["c"], action: "tmCopy", help: "Copy the graph as an image", hintLabel: "Copy image", ctx: "trafficview", group: "resource" },
+  { keys: ["u"], action: "tmReset", help: "Undo moved panels and cards", hintLabel: "Reset layout", ctx: "trafficview", group: "resource" },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["r"], action: "tmRefresh", help: "Read again", ctx: "trafficview", group: "general", hint: true },
   // account administration

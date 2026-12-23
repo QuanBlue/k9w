@@ -419,7 +419,8 @@ export async function expectTabKeepsSection(page, id, { assistant = false } = {}
   // Released before the route goes: without one the browser may let them go by itself first.
   for (const route of held.splice(0)) await route.continue();
   await page.unroute(periodic, hold);
-  for (const route of held) await route.continue().catch(() => {}); // held in between
+  // On a slow machine a held read may be over by now (given up by the page): nothing is left to continue.
+  for (const route of held) await route.continue().catch((e) => { if (!/already handled/.test(String(e))) throw e; });
   expect(w, `the sidebar of ${id} changed or navigated while Tab was pressed`).toEqual({ changes: 0, nav: 0, remounts: [] });
 }
 

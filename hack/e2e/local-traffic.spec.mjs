@@ -2,6 +2,7 @@
 // (FAKE_PROM_TRAFFIC=1). It is off until a super-admin turns it on in Admin > Clusters. The viewer
 // reads every namespace; the scoped account reads only k9w-e2e, and nothing it receives may name
 // what is in k9w-e2e-ops: that is checked on the raw answers, not only on the page.
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { api, BASE, command, enroll, expectClean, grid, kubectl, loaded, NS, selectRow, signIn, signOut, title, trackCsp, uiShot, watch } from "./lib.mjs";
 
@@ -110,6 +111,52 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   await page.mouse.move(2, 2);
   await expect(page.locator(".tm-node-away")).toHaveCount(0);
   await uiShot(page, "traffic-graph");
+
+  // One panel per namespace; a panel can be dragged, the others stay, and it is still there after a reload.
+  const panel = (ns) => page.locator(`.tm-zone[data-zone="ns:${ns}"]`);
+  const at = (ns) => panel(ns).locator(".tm-zone-box").evaluate((e) => [e.getAttribute("x"), e.getAttribute("y")].join());
+  const [web0, ops0] = [await at(NS), await at(OPS)];
+  const top = page.locator(`[data-zone-head="ns:${OPS}"]`);
+  const head = await top.locator(".tm-zone-head").boundingBox();
+  await page.mouse.move(head.x + 20, head.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(head.x + 40, head.y + 80, { steps: 5 });
+  await page.mouse.move(head.x + 50, head.y + 190, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => at(OPS)).not.toBe(ops0);
+  expect(await at(NS)).toBe(web0);
+  const ops1 = await at(OPS);
+  await page.reload();
+  await loaded(page);
+  await page.keyboard.press("v");
+  await expect(panel(OPS)).toBeVisible();
+  expect(await at(OPS)).toBe(ops1);
+  await page.locator("#main-grid").focus();
+  await page.keyboard.press("u");
+  await expect.poll(() => at(OPS)).toBe(ops0);
+
+  // A chosen card dims what it has no arrow with; Esc lets go of it and stays in the graph.
+  await card(`${NS}/chatter`).click();
+  await page.mouse.move(2, 2);
+  await expect(card(`${OPS}/ops-sts`)).toHaveClass(/tm-node-away/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".tm-node-away")).toHaveCount(0);
+
+  // Hide a namespace, take the picture, and show it again.
+  await top.locator(".tm-zone-btn").click();
+  await expect(panel(OPS)).toHaveCount(0);
+  await expect(card(`${OPS}/ops-web`)).toHaveCount(0);
+  const [png] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "image (i)" }).click()]);
+  expect(png.suggestedFilename()).toMatch(/^k9w-traffic-default-all-.*\.png$/);
+  expect(readFileSync(await png.path()).subarray(1, 4).toString()).toBe("PNG");
+  await page.locator("#main-grid").focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("a");
+  await page.keyboard.press("Escape");
+  await expect(panel(OPS)).toBeVisible();
+  await page.keyboard.press("b");
+  await expect(page.locator('.tm-zone[data-zone="services"]')).toBeVisible();
+  await page.keyboard.press("b");
   await page.keyboard.press("v");
   await expect(grid(page)).toBeVisible();
 

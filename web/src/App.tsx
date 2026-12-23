@@ -13,7 +13,6 @@ import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { convLinkError, linkedConv, setLinkedConv } from "./ai/convLink";
 import { Message } from "./components/Message";
 import { fromServer, loadHistory, push, saveHistory } from "./components/pulse";
-import { Help } from "./components/Help";
 import { Banner, Frame } from "./components/Frame";
 import { createDiag, scopeOf } from "./diag";
 import { prefillAssistant } from "./ai/prefill";
@@ -62,6 +61,7 @@ import { visible } from "./text/visible";
 
 // Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
 // first paint of a table never waits for them and they cost nothing until they are opened.
+const Help = lazyDialog(() => import("./components/Help").then((m) => ({ default: m.Help })), "the help", (p) => p.onClose());
 const EditView = lazyView(() => import("./views/EditView").then((m) => ({ default: m.EditView })), "Edit", "the YAML editor");
 const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ default: m.AdminView })), "Admin", "the admin console");
 const ProfileView = lazyView(() => import("./views/ProfileView"), "Profile", "the profile page");

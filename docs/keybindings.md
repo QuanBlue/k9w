@@ -238,15 +238,22 @@ Available per cluster when enabled in **Admin > Clusters > Edit > General > Traf
 | `Enter` | Table: open the detail (`p50`, `p95`, and a trend: point at it, or `←` `→` on it, for the time and values). Graph: focus on the selected object |
 | `f` | Focus on the selected row's Kubernetes object |
 | `h` | Focus mode: toggle 1 hop / 2 hops |
+| `n` | Show or hide namespaces: `space` toggles one, `o` keeps only that one, `a` shows all (not in the focus map) |
+| `b` | Graph: group by namespace or by role |
+| `i` `c` | Graph: save the whole graph as a PNG, or copy it (https or localhost) |
+| `u` | Graph: put moved panels and cards back |
+| `Shift` + arrows | Graph by namespace: move the selected card; on a focused panel title the arrows alone move the panel |
 | `d` | Describe the Kubernetes object (not offered for `Other namespaces`, `External`, `Untraced caller`, or `Unresolved service`) |
 | `0`-`9` | Namespace shortcuts in `:traffic` (`0` = all) |
 | `/` | Filter rows |
 | `r` | Read again |
 | `Esc` | Close edge detail, clear filter, or go back |
 
-In the graph view, `←`/`→` go to the nearest card in the neighbouring column, `j`/`k`/`↑`/`↓` step through the cards, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Pointing at a card dims what it has no arrow with; its arrows, or those of the selected card, light up with dots running from caller to callee. With more than 14 arrows, only failing ones and those of the current card show figures.
+In the graph view, `←`/`→` go to the nearest card in the neighbouring column, `j`/`k`/`↑`/`↓` step through the cards, `+`/`-`/`z` zoom and reset view, dragging pans, and clicking an edge opens its detail modal. Pointing at a card or clicking it dims what it has no arrow with (`Esc` or a click beside the cards ends it); its arrows light up with dots running from caller to callee. With more than 14 arrows, only failing ones and those of the current card show figures.
 
-The cards are in zones: `Callers`, `Entry` (ingress, gateways), `Services` (callers left, callees right), `Data` and `Dependencies`, with `Platform` (system and monitoring namespaces) underneath. The zone is a guess, from the calls first and usual names second. A card has a dot for pod readiness, the count (`2/2 ready`), and a diamond when callers see failures.
+The cards are in one panel per namespace, system and monitoring namespaces underneath. Panels are dragged by their title, cards inside their panel, and the `✕` of a panel hides its namespace. Positions, hidden namespaces and the grouping are kept in this browser per account and cluster.
+
+Grouped by role (`b`), the cards are in zones: `Callers`, `Entry` (ingress, gateways), `Services` (callers left, callees right), `Data` and `Dependencies`, with `Platform` (system and monitoring namespaces) underneath. The zone is a guess, from the calls first and usual names second. A card has a dot for pod readiness, the count (`2/2 ready`), and a diamond when callers see failures.
 
 Workloads with no edge in the window are folded under the table and the graph. The table opens with failing calls first, then calls by rate, then network links by bytes. Untraced workloads have a dotted line under their name in the table and a dashed border in the graph (`not traced`); undirected links show `<->` in the table and have no arrow head in the graph. Absent figures are `-`, never `0`. When deleting or scaling a Service, Deployment, StatefulSet or DaemonSet to `0`, k9w shows callers seen in the last 24 h without blocking the dialog. No arrow means not seen, not unused.
 
@@ -549,7 +556,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
 | `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `[` `]` switch tabs (Workloads, Volumes, Nodes, Projection), `0`-`9` switch namespaces, `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `v` groups, `o` options, `x` exports, `r` reads again (only when the server has right-sizing on) |
-| `:traffic [ns\|all]` `:tm` | Service traffic map: table first, `v` table/graph, `t` window (`15m`, `1h`, `24h`, `7d`), `e` only failing, `Enter` edge detail or focus, `f` focus object, `h` 1/2 hops in focus mode, `d` describe, `0`-`9` namespaces, `/` filter, `r` read again (only when enabled for this cluster) |
+| `:traffic [ns\|all]` `:tm` | Service traffic map: table first, `v` table/graph, `t` window (`15m`, `1h`, `24h`, `7d`), `e` only failing, `Enter` edge detail or focus, `f` focus object, `h` 1/2 hops in focus mode, `n` hide namespaces, `b` group by namespace / role, `i` save image, `d` describe, `0`-`9` namespaces, `/` filter, `r` read again (only when enabled for this cluster) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.

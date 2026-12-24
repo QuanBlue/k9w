@@ -28,7 +28,7 @@ html,body,#root{width:1080px;height:1920px}
 {
 const V=@@V@@,TOT=@@TOT@@,DROP=@@DROP@@,TG=@@TG@@,$=s=>document.querySelector(s),tl=gsap.timeline({paused:true}),s=i=>V[i].s,e=i=>V[i].e;
 @@HELPERS@@
-Object.keys(V).forEach((i,n,ids)=>{const d=document.createElement("div");d.className="cap";d.id="cap_"+i;const top={a1:1590,k2:1590,b5:1590,d1:1330,m1:1440,m3:1440,p1:1450,h1:1450,l1:1330,a2:1500}[i];if(top)d.style.top=top+"px";if(i=="d1")d.classList.add("ink");
+Object.keys(V).forEach((i,n,ids)=>{const d=document.createElement("div");d.className="cap";d.id="cap_"+i;const top={a1:1590,k2:1590,b5:1590,d1:1330,m1:1440,m3:1440,p1:1450,h1:1450,l1:1330,a2:1665}[i];if(top)d.style.top=top+"px";if(i=="d1")d.classList.add("ink");
  const ws=V[i].t.split(" ");d.innerHTML=`<span>${ws.map(w=>`<i style="font-style:normal;display:inline-block">${w}</i>`).join(" ")}</span>`;$("#caps").append(d);
  const cut={c2:DROP-.12,d1:s("m1")-.35}[i]??(ids[n+1]?s(ids[n+1])-.14:TOT);show("#cap_"+i,Math.max(.01,s(i)-.04),Math.max(Math.min(cut,e(i)+.45),s(i)+.3));
  const L=V[i].t.length;let k=0;[...d.querySelectorAll("i")].forEach((x,j)=>{tl.fromTo(x,{opacity:0,y:14},{opacity:1,y:0,duration:.1,ease:"power2.out"},s(i)+(e(i)-s(i))*.94*k/L);k+=ws[j].length+1})});

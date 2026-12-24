@@ -25,6 +25,7 @@ import type { DebugTarget } from "./DebugDialog";
 import { useEnv } from "./env";
 import { TermPane } from "./TermPane";
 import { DownloadDialog, UploadDialog } from "./TermFileDialogs";
+import { uploadsFor } from "../term/uploads";
 import { TermPicker, type PickSource } from "./TermPicker";
 import "./terminals.css";
 
@@ -39,7 +40,7 @@ type Dlg =
   | { kind: "pick" }
   | { kind: "containers"; cluster: string; ns: string; pod: string; items: PickItem[] }
   | { kind: "debug"; cluster: string; target: DebugTarget; features: DebugFeatures }
-  | { kind: "upload"; id: number; file?: File }
+  | { kind: "upload"; id: number }
   | { kind: "download"; id: number };
 
 const keyOf = (a: Action) => BINDINGS.find((b) => b.action === a && b.ctx === "term")!.keys[0]!;
@@ -280,10 +281,13 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
                       focused={m.focusPane() === i}
                       split={m.split()}
                       onFocus={() => m.setFocusPane(i)}
-                      onDropFile={(file) => {
-                        if (!fileTarget(s)) return env.flash(`cannot upload to ${s.label}: ${fileOff() || "file transfer is not ready"}`, "warn");
+                      onDropFiles={(files) => {
+                        const t = fileTarget(s);
+                        if (!t) return env.flash(`cannot upload to ${s.label}: ${fileOff() || "file transfer is not ready"}`, "warn");
                         m.select(s.id);
-                        setDlg({ kind: "upload", id: s.id, file });
+                        uploadsFor(t).add(files, m.fileMaxBytes());
+                        const d = dlg();
+                        if (d?.kind !== "upload" || d.id !== s.id) setDlg({ kind: "upload", id: s.id });
                       }}
                     />
                   )}
@@ -364,11 +368,12 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
           const s = m.byId(d.id);
           const t = fileTarget(s);
           if (!s || !t) return null;
+          const flash = (text: string, level: "ok" | "err") => env.flash(`${s.label}: ${text}`, level);
           const done = (text: string, level: "ok" | "err") => {
-            env.flash(`${s.label}: ${text}`, level);
+            flash(text, level);
             close();
           };
-          if (d.kind === "upload") return <UploadDialog label={s.label} target={t} maxBytes={m.fileMaxBytes()} isNode={s.target.mode === "node"} file={d.file} onClose={close} onDone={done} />;
+          if (d.kind === "upload") return <UploadDialog label={s.label} target={t} maxBytes={m.fileMaxBytes()} isNode={s.target.mode === "node"} onClose={close} onDone={flash} />;
           return <DownloadDialog label={s.label} target={t} maxBytes={m.fileMaxBytes()} isNode={s.target.mode === "node"} onClose={close} onDone={done} />;
         }}
       </Show>
@@ -467,7 +472,7 @@ function TabBar(props: {
           disabled={!!props.fileOff}
           aria-label="Upload file"
           aria-expanded={!!props.uploadOpen}
-          title={props.fileOff || "Upload a file into the container (or drop it on the terminal)"}
+          title={props.fileOff || "Upload files into the container (or drop them on the terminal)"}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => props.onUpload()}
         >

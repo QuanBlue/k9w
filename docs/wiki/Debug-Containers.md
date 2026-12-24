@@ -67,7 +67,7 @@ Each debug session opens in a new tab of the terminal area (`:term`), next to po
 
 ### Transfer files while debugging
 
-Select the target tab before opening **Upload** or **Download**. Drop a file into the upload area or click to choose it. The destination defaults to `/tmp`. For downloads, enter the absolute path in the container. In node debug, a host file at `/var/log/example.log` is available as `/host/var/log/example.log`, even if the interactive shell has entered a chroot. The file transfer runs separately from the shell.
+Select the target tab before opening **Upload** or **Download**. Set the upload destination first (`/tmp` by default), then drop files into the upload area or browse for them: they upload at once, and each shows its progress, a check mark or the reason it failed, with **Retry**. Files dropped on the terminal go to the same destination. Closing the form does not stop an upload. For downloads, enter the absolute path in the container. In node debug, a host file at `/var/log/example.log` is available as `/host/var/log/example.log`, even if the interactive shell has entered a chroot. The file transfer runs separately from the shell.
 
 The menu stays open while you inspect the terminal. A toast reports the result. See [transfer limits](Configuration#terminal-limits).
 

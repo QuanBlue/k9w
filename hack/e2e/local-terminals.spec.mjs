@@ -151,12 +151,24 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   await expect(up).toBeVisible();
   await expect(up.locator("#term-up-dir")).toHaveValue("/tmp");
   await up.locator("#term-up-file").setInputFiles({ name: "k9w-e2e.txt", mimeType: "text/plain", buffer: Buffer.from(body) });
-  await up.getByRole("button", { name: "<Upload>" }).click();
-  await expect(up).toBeHidden({ timeout: 30_000 });
-  const uploaded = page.locator(".toast-stack .flash-ok");
-  await expect(uploaded).toContainText("/tmp/k9w-e2e.txt");
-  await expect(uploaded).toBeVisible();
-  await expect(page.locator(".status-line")).not.toContainText("k9w-e2e.txt");
+  // It uploads at once; the row says so and the popover stays open.
+  await expect(up.locator('[data-term-upload-item="done"]')).toContainText("k9w-e2e.txt", { timeout: 30_000 });
+  // Files over 32 KiB arrive whole: runtimes cut them when stdin is closed too early.
+  const big = Buffer.alloc(300_001, "k9w zip ");
+  await up.locator("#term-up-file").setInputFiles([1, 2, 3, 4].map((i) => ({ name: `k9w-e2e-${i}.zip`, mimeType: "application/zip", buffer: big })));
+  await expect(up.locator('[data-term-upload-item="done"]')).toHaveCount(5, { timeout: 60_000 });
+  // A directory that does not exist: the row keeps the reason, and Retry sends it to the one set now.
+  await up.locator("#term-up-dir").fill("/tmp/k9w-e2e-missing");
+  await up.locator("#term-up-file").setInputFiles({ name: "k9w-e2e-retry.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await expect(up.locator('[data-term-upload-item="failed"]')).toContainText("does not exist", { timeout: 30_000 });
+  await up.locator("#term-up-dir").fill("/tmp");
+  await up.getByRole("button", { name: "Retry k9w-e2e-retry.txt" }).click();
+  await expect(up.locator('[data-term-upload-item="done"]')).toHaveCount(6, { timeout: 30_000 });
+  if (process.env.UPLOAD_SHOT) await page.screenshot({ path: process.env.UPLOAD_SHOT });
+  await page.locator("[data-term-file-close]").click();
+  await expect(up).toBeHidden();
+  await typeInTerm("cat /tmp/k9w-e2e-?.zip | wc -c\r");
+  await waitScreen(/1200004/);
   await typeInTerm("cat /tmp/k9w-e2e.txt\r");
   await waitScreen(/k9w terminal upload \d+/);
 

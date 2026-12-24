@@ -2988,8 +2988,11 @@ When a shell is accepted by the API server, or a debug container is attached (ri
 The body is the raw file. Same rules as every other `POST /api/...`: session cookie,
 same origin, `X-CSRF-Token`; outside dev mode a two-factor step-up as for opening a shell
 (`401 stepup_required`). The file is written in the session's container, as the session's
-identity (`pods/exec`), by `sh -c '[ -d "$1" ] || exit 3; cat > "$2"' sh <dir> <dir>/<name>`:
-the path is an argument, never part of the script. An existing file is replaced.
+identity (`pods/exec`), by a small `sh -c` script (`uploadScript` in `internal/ws/terminal.go`)
+that reads exactly `Content-Length` bytes with `head -c` and then prints the size of the file:
+the path is an argument, never part of the script. An existing file is replaced. Stdin stays open
+until the script ends, because container runtimes drop unread bytes when it is closed; an image
+without `head -c` uses `cat`. `200` is sent only when the file in the container has the full size.
 
 - `Content-Length` is required (`411 length_required`) and at most `terminal-file-max-bytes`
   (`413 file_too_large`, before anything is read). The generic 1 MiB body limit does not apply.
@@ -2997,7 +3000,8 @@ the path is an argument, never part of the script. An existing file is replaced.
   (`400 invalid_name`). `dir`: absolute, no NUL, at most 4096 bytes (`400 invalid_path`).
 - `200 {"path":"/tmp/notes.txt","size":13}` on success. The directory must exist
   (`404 not_found`); a write the container refuses (permissions, a full disk, a directory of that
-  name) is `422 write_failed` with the shell's error line; a body shorter than its
+  name) is `422 write_failed` with the shell's error line, and so is a file that arrived
+  incomplete (the message gives both sizes); a body shorter than its
   `Content-Length` is `400 incomplete_body`.
 
 ### Q.4 Download: `GET /api/terminal/{session}/download?path=<abs path>`

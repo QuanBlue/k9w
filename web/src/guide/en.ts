@@ -910,7 +910,7 @@ export const en: Section[] = [
           },
           {
             list: [
-              "`⬆` and `⬇` in the tab bar upload a file (default `/tmp`, or drop it on the terminal) and download one by its path.",
+              "`⬆` uploads files as soon as you drop or choose them: set the destination first (default `/tmp`). Files dropped on the terminal go there too. `⬇` downloads a file by its path.",
               "A file may be 20 MiB at most by default, and the container needs `sh` and `cat`.",
               "Dim suggestions appear as you type, from earlier commands: `Tab` or `→` accepts, `Esc` dismisses.",
               "Reloading the page clears the terminal tabs.",

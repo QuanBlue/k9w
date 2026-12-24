@@ -212,7 +212,7 @@ trafficMap:
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 512Mi}
-    nodeSelector: {}       # e.g. one node for a trial
+    nodeSelector: {}       # e.g. one node for a trial, or only the nodes with Linux 5.8 or later
     tolerations: []        # [{operator: Exists}] = tainted nodes too
 
 # Per-cluster alerts and read-only chat assistant (docs/deploy.md, "Telegram alerts" / "Mattermost-compatible alerts").

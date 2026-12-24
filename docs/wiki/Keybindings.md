@@ -148,7 +148,7 @@ Every shell and debug session (pod, copy pod, node) opens as a tab of the termin
 | <kbd>alt-w</kbd>, `×` | Close the tab (asks first while it runs) |
 | <kbd>alt-\\</kbd> | Split view: two panes |
 | <kbd>alt-Tab</kbd> or <kbd>alt-o</kbd>, click | Focus the other pane |
-| `⬆` `⬇` | Upload a file into the container (pick it or drop it on the terminal; directory `/tmp` by default) or download a file by its absolute path, with a progress bar |
+| `⬆` `⬇` | Upload files into the container (they start as soon as you drop or choose them; destination `/tmp` by default) or download a file by its absolute path, with a progress bar |
 
 Drag the divider to resize the panes. Double-click it or turn split off and on again to return to equal widths. The focused tab has a bold title. A tinted tab identifies the other visible session.
 

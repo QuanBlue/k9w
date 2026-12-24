@@ -23,6 +23,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -62,13 +64,27 @@ const (
 	exitNoExec      = 126
 )
 
-// uploadScript writes its stdin to $2 when the directory $1 exists. The
-// paths are arguments, never part of the script.
-const uploadScript = `[ -d "$1" ] || exit 3; cat > "$2"`
+// uploadScript writes the $3 bytes of its stdin to $2 when the directory $1
+// exists, and prints the size the file then has. The paths are arguments,
+// never part of the script.
+//
+// It counts the bytes instead of reading to the end of stdin: container
+// runtimes drop what the program has not read yet when stdin is closed, and
+// `cat` then ends well with half a file. So stdin stays open until the script
+// ends (uploadBody). An image without head -c says "cat" first, and gets the
+// end of its stdin a moment after the last byte.
+const uploadScript = `[ -d "$1" ] || exit 3; ` +
+	`if head -c 0 </dev/null >/dev/null 2>&1; then echo head; head -c "$3" > "$2" || exit; ` +
+	`else echo cat; cat > "$2" || exit; fi; ` +
+	`stat -L -c %s -- "$2" 2>/dev/null || wc -c < "$2"`
+
+// catEOFDelay is how long an image without head gets to read the last bytes
+// before its stdin is closed. The size check has the last word.
+const catEOFDelay = time.Second
 
 // statScript prints the size of the regular file $1, or exits with why not.
 const statScript = `[ -e "$1" ] || exit 3; [ -d "$1" ] && exit 4; [ -f "$1" ] || exit 5; [ -r "$1" ] || exit 6; ` +
-	`s=$(stat -c %s -- "$1" 2>/dev/null) || s=$(wc -c < "$1") || exit 127; echo "$s"`
+	`s=$(stat -L -c %s -- "$1" 2>/dev/null) || s=$(wc -c < "$1") || exit 127; echo "$s"`
 
 // termSession is one live terminal: whose it is, where it runs and as whom.
 type termSession struct {
@@ -454,10 +470,13 @@ func (t *transfer) execOpts(cmd []string, stdin io.Reader, stdout, stderr io.Wri
 
 func (t *transfer) upload(ctx context.Context, src Streamer, limit int64) {
 	want := t.r.ContentLength
-	body := &countingReader{r: io.LimitReader(http.MaxBytesReader(t.w, t.r.Body, limit), want)}
+	ended := make(chan struct{})
+	out := &uploadOut{cat: make(chan struct{})}
+	body := &uploadBody{r: io.LimitReader(http.MaxBytesReader(t.w, t.r.Body, limit), want), want: want, cat: out.cat, ended: ended}
 	var stderr limitedBuffer
 	dir := path.Dir(t.path)
-	code, err := src.Exec(ctx, t.sess.ns, t.sess.pod, t.execOpts([]string{"sh", "-c", uploadScript, "sh", dir, t.path}, body, io.Discard, &stderr))
+	code, err := src.Exec(ctx, t.sess.ns, t.sess.pod, t.execOpts([]string{"sh", "-c", uploadScript, "sh", dir, t.path, strconv.FormatInt(want, 10)}, body, out, &stderr))
+	close(ended)
 	if err != nil {
 		t.execFailed(ctx, err)
 		return
@@ -472,16 +491,23 @@ func (t *transfer) upload(ctx context.Context, src Streamer, limit int64) {
 	case code != 0:
 		t.refuse(http.StatusUnprocessableEntity, "write_failed", "cannot write the file"+stderr.tail())
 		return
-	case body.n != want:
+	case body.n.Load() != want:
 		t.refuse(http.StatusBadRequest, "incomplete_body", "the upload ended before the file did")
 		return
 	}
-	t.size = body.n
+	if got, ok := out.size(); !ok {
+		t.refuse(http.StatusUnprocessableEntity, "write_failed", "cannot tell whether the whole file arrived; check "+t.path+" before you use it")
+		return
+	} else if got != want {
+		t.refuse(http.StatusUnprocessableEntity, "write_failed", fmt.Sprintf("only %d of %d bytes arrived, so %s is incomplete; upload it again", got, want, t.path))
+		return
+	}
+	t.size = want
 	t.finish("success", "")
 	w := t.w
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{"path": t.path, "size": body.n})
+	_ = json.NewEncoder(w).Encode(map[string]any{"path": t.path, "size": want})
 }
 
 func (t *transfer) download(ctx context.Context, src Streamer, limit int64) {
@@ -611,15 +637,59 @@ func humanBytes(n int64) string {
 	return strconv.FormatInt(n, 10) + " bytes"
 }
 
-type countingReader struct {
-	r io.Reader
-	n int64
+// uploadBody is the stdin of uploadScript: the want bytes of r, then nothing,
+// without an end, until the script ended or said it reads with cat. A body that
+// ends early ends the stdin at once.
+type uploadBody struct {
+	r     io.Reader
+	want  int64
+	n     atomic.Int64 // read after Exec, while a copy of client-go may still run
+	cat   <-chan struct{}
+	ended <-chan struct{}
 }
 
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
+func (b *uploadBody) Read(p []byte) (int, error) {
+	if b.n.Load() < b.want {
+		n, err := b.r.Read(p)
+		if b.n.Add(int64(n)) >= b.want {
+			err = nil // the end comes from below
+		}
+		return n, err
+	}
+	select {
+	case <-b.ended:
+	case <-b.cat:
+		select {
+		case <-b.ended:
+		case <-time.After(catEOFDelay):
+		}
+	}
+	return 0, io.EOF
+}
+
+// uploadOut is the output of uploadScript: the program that reads, then the
+// size of the written file. cat is closed when that program is cat.
+type uploadOut struct {
+	limitedBuffer
+	cat  chan struct{}
+	once sync.Once
+}
+
+func (o *uploadOut) Write(p []byte) (int, error) {
+	n, err := o.limitedBuffer.Write(p)
+	if strings.HasPrefix(o.String(), "cat\n") {
+		o.once.Do(func() { close(o.cat) })
+	}
 	return n, err
+}
+
+func (o *uploadOut) size() (int64, bool) {
+	f := strings.Fields(o.String())
+	if len(f) != 2 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(f[1], 10, 64)
+	return n, err == nil
 }
 
 // limitedBuffer keeps the first maxStderr bytes written to it.

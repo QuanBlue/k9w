@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   download: undefined as any,
   confirm: undefined as any,
   getObjectJson: vi.fn(),
+  add: vi.fn(),
 }));
 
 vi.mock("../api", async (orig) => ({
@@ -35,6 +36,7 @@ vi.mock("../components/Frame", () => ({
 vi.mock("../components/Dialogs", () => ({ ConfirmDialog: (p: any) => ((h.confirm = p), null) }));
 vi.mock("../components/Splitter", () => ({ Splitter: () => null }));
 vi.mock("./TermPicker", () => ({ TermPicker: (p: any) => ((h.picker = p), null) }));
+vi.mock("../term/uploads", async (orig) => ({ ...(await orig<typeof import("../term/uploads")>()), uploadsFor: () => ({ add: h.add }) }));
 vi.mock("./TermFileDialogs", () => ({ UploadDialog: (p: any) => ((h.upload = p), null), DownloadDialog: (p: any) => ((h.download = p), null) }));
 
 type Stream = { cluster: string; open: any; h: StreamHandlers; handle: { close: ReturnType<typeof vi.fn> } };
@@ -280,7 +282,13 @@ describe("terminal area", () => {
     const pane = findAll(t.root, "div").find((d) => d.props["data-term-pane"] !== undefined)!;
     const f = { name: "x.txt" };
     pane.props.onDrop({ dataTransfer: { files: [f] }, preventDefault() {} });
-    expect(h.upload).toMatchObject({ file: f, target: { token: "tok" } });
+    expect(h.upload).toMatchObject({ target: { token: "tok" }, maxBytes: 4096 });
+    expect(h.add).toHaveBeenCalledWith([{ file: f }], 4096);
+    // A second drop goes to the popover that is open.
+    const open = h.upload;
+    pane.props.onDrop({ dataTransfer: { files: [f] }, preventDefault() {} });
+    expect(h.upload).toBe(open);
+    expect(h.add).toHaveBeenCalledTimes(2);
     t.dispose();
   });
 

@@ -2,6 +2,7 @@
 // The terminal (xterm in its host element) belongs to the session manager; the pane only shows it,
 // so switching tabs or leaving the area keeps it running.
 
+import { droppedFiles, type PickedFile } from "../term/uploads";
 import { createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Banner } from "../components/Frame";
 import { terminals, type TermSession } from "../term/sessions";
@@ -13,8 +14,8 @@ export interface TermPaneProps {
   focused: boolean;
   split: boolean;
   onFocus: () => void;
-  /** A file dropped on the terminal: the upload dialog takes it. */
-  onDropFile: (f: File) => void;
+  /** Files dropped on the terminal: they upload, and the upload popover shows them. */
+  onDropFiles: (f: PickedFile[]) => void;
 }
 
 export function TermPane(props: TermPaneProps): JSX.Element {
@@ -73,10 +74,10 @@ export function TermPane(props: TermPaneProps): JSX.Element {
       onDragLeave={() => setDragging(false)}
       onDrop={(e) => {
         setDragging(false);
-        const f = e.dataTransfer?.files?.[0];
-        if (!f) return;
+        const f = droppedFiles(e.dataTransfer);
+        if (!f.length) return;
         e.preventDefault();
-        props.onDropFile(f);
+        props.onDropFiles(f);
       }}
     >
       <Show when={s.debug && state() === "loading"}>

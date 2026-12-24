@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,9 @@ type fileStreamer struct {
 	dirs    map[string]bool
 	noTools bool // the image has no sh
 	noCat   bool // sh, but no cat
+	noHead  bool // sh and cat, but no head
+	lose    int  // how many of the last bytes the container runtime drops
+	noSize  bool // neither stat nor wc
 	raws    [][]string
 }
 
@@ -43,14 +47,14 @@ func (f *fileStreamer) Exec(ctx context.Context, ns, pod string, o kube.ExecOpti
 	}
 	f.fmu.Lock()
 	f.raws = append(f.raws, o.Command)
-	noTools, noCat := f.noTools, f.noCat
+	noTools, noCat, noHead, lose, noSize := f.noTools, f.noCat, f.noHead, f.lose, f.noSize
 	f.fmu.Unlock()
 	if noTools {
 		return -1, errors.New(`OCI runtime exec failed: exec failed: unable to start container process: exec: "` + o.Command[0] + `": executable file not found in $PATH`)
 	}
 	cmd := o.Command
 	switch {
-	case len(cmd) == 6 && cmd[0] == "sh" && cmd[2] == uploadScript:
+	case len(cmd) == 7 && cmd[0] == "sh" && cmd[2] == uploadScript:
 		if noCat {
 			return exitNoCommand, nil
 		}
@@ -61,9 +65,29 @@ func (f *fileStreamer) Exec(ctx context.Context, ns, pod string, o kube.ExecOpti
 		if !ok {
 			return exitNoDir, nil
 		}
-		b, err := io.ReadAll(o.Stdin)
+		var b []byte
+		var err error
+		if noHead {
+			fmt.Fprintln(o.Stdout, "cat")
+			b, err = io.ReadAll(o.Stdin)
+		} else {
+			// As head -c: it never reads to the end of stdin.
+			fmt.Fprintln(o.Stdout, "head")
+			want, _ := strconv.Atoi(cmd[6])
+			b = make([]byte, want)
+			var n int
+			n, err = io.ReadFull(o.Stdin, b)
+			b = b[:n]
+			if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+				err = nil
+			}
+		}
 		if err != nil {
 			return 1, nil
+		}
+		b = b[:max(len(b)-lose, 0)]
+		if !noSize {
+			fmt.Fprintln(o.Stdout, len(b))
 		}
 		f.fmu.Lock()
 		f.files[p] = b
@@ -333,7 +357,7 @@ func TestTerminalFileUploadDownload(t *testing.T) {
 	e.fs.fmu.Lock()
 	cmd := e.fs.raws[len(e.fs.raws)-1]
 	e.fs.fmu.Unlock()
-	if len(cmd) != 6 || cmd[2] != uploadScript || cmd[4] != "/tmp" || cmd[5] != "/tmp/notes.txt" {
+	if len(cmd) != 7 || cmd[2] != uploadScript || cmd[4] != "/tmp" || cmd[5] != "/tmp/notes.txt" || cmd[6] != "13" {
 		t.Fatalf("command %q", cmd)
 	}
 	ev := e.lastAudit(t)

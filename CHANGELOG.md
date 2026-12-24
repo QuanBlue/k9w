@@ -7,6 +7,14 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Terminal upload:** files upload as soon as you drop or choose them, several at once, each with its progress, a check mark or the reason it failed, and Retry. Set the destination first. Closing the form does not stop an upload. Files dropped on the terminal go to the destination set last in that tab (`/tmp` at first).
+
+### Fixed
+
+- **Terminal upload:** a file over about 32 KiB could arrive cut off while k9w reported success (for example a zip that `unzip` refuses with "End-of-central-directory signature not found"). k9w now keeps the stream open until the container has written every byte, and reports success only when the file there has its full size. Upload again any file sent with an earlier version, or compare its checksum.
+
 ## [0.19.3] - 2026-12-23
 
 ### Changed

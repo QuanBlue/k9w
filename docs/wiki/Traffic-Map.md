@@ -91,6 +91,7 @@ Other special names: **External** (outside the cluster, no address shown), **Unt
 |---|---|
 | `:traffic` is not offered | The map is off for this cluster |
 | No metrics source | Set one in **Admin > Clusters > Edit > Metrics source** |
+| Some OBI pods restart with `kernel version 5.4 not supported` | Those nodes run a kernel older than 5.8, which OBI cannot use. Upgrade their kernel, or label the other nodes (`kubectl label node <node> k9w.io/obi=true`) and set `trafficMap.obi.nodeSelector` to `{k9w.io/obi: "true"}`. Calls between two nodes without OBI are then missing from the map |
 | The OBI pod restarts with `unknown func bpf_trace_printk#6` | The pod lacks `CAP_PERFMON`: chart versions up to 0.19.1 did not grant it, and kernels such as 6.8 (Ubuntu 24.04) need it. Upgrade the chart; a newer OBI image or another kernel is not needed |
 | No traffic series | The source holds neither metric: check that Prometheus scrapes the graph Collector (`8889`) or OBI (`8999`) |
 | Missing Kubernetes labels | Add the `k8s.*` names to `dimensions` of the connector, and run `k8s_attributes` in the first Collector |

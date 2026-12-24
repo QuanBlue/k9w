@@ -2,9 +2,10 @@
 // Anchored directly beneath the toolbar buttons with no backdrop so the terminal stays visible
 // and usable (e.g. to inspect or copy file paths); stays open on unfocus until explicitly closed.
 
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { InfoTip } from "../components/InfoTip";
-import { baseName, DEFAULT_UPLOAD_DIR, downloadFile, fmtBytes, nameProblem, pathProblem, percent, saveBlob, transferErrorText, uploadFile, type Progress, type TransferTarget } from "../term/files";
+import { baseName, downloadFile, fmtBytes, pathProblem, percent, saveBlob, transferErrorText, type Progress, type TransferTarget } from "../term/files";
+import { droppedFiles, uploadsFor, type PickedFile, type UploadItem, type UploadQueue } from "../term/uploads";
 
 type Level = "ok" | "err";
 
@@ -66,81 +67,93 @@ function ProgressBar(props: { p: Progress | null }): JSX.Element {
   );
 }
 
-export function UploadDialog(props: FileDialogProps & { file?: File }): JSX.Element {
-  const [file, setFile] = createSignal<File | undefined>(props.file);
-  const [dir, setDir] = createSignal(DEFAULT_UPLOAD_DIR);
-  const [busy, setBusy] = createSignal(false);
+/** One file of the upload list: its name, then ✓, or its progress and what went wrong. */
+function UploadRow(props: { item: UploadItem; queue: UploadQueue }): JSX.Element {
+  const it = () => props.item;
+  const pct = () => percent(it().progress) ?? (it().progress ? 100 : 0);
+  return (
+    <li class="term-up-item" data-term-upload-item={it().state}>
+      <div class="term-up-line">
+        <span class="term-up-name" title={it().path || it().file.name}>
+          {it().file.name}
+        </span>
+        <Show when={it().state === "done"}>
+          <svg class="term-up-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="uploaded">
+            <circle cx="12" cy="12" r="9.5" />
+            <path d="M7.5 12.5L10.7 15.5L16.5 9" />
+          </svg>
+        </Show>
+        <span class="term-up-note" title={it().state === "done" ? it().path : undefined}>
+          {it().state === "waiting" ? "waiting" : it().state === "done" ? `${fmtBytes(it().file.size)} in ${it().dir}` : it().state === "sending" ? (pct() === 100 ? "writing in the container…" : `${fmtBytes(it().progress?.loaded ?? 0)} of ${fmtBytes(it().file.size)}`) : ""}
+        </span>
+        <Show when={it().state === "waiting" || it().state === "sending"}>
+          <button type="button" class="term-up-act" aria-label={`Cancel ${it().file.name}`} onClick={() => props.queue.cancel(it().id)}>
+            Cancel
+          </button>
+        </Show>
+        <Show when={it().state === "failed" && !it().folder}>
+          <button type="button" class="term-up-act" aria-label={`Retry ${it().file.name}`} title="Send it again, to the destination above" onClick={() => props.queue.retry(it().id)}>
+            Retry
+          </button>
+        </Show>
+      </div>
+      <Show when={it().state === "sending" || (it().state === "failed" && it().progress)}>
+        <div class="term-up-line" data-term-progress="">
+          <span class="term-up-pct">{pct()}%</span>
+          <div class="term-up-bar" role="progressbar" aria-label={it().file.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct()}>
+            <i style={{ width: `${pct()}%` }} />
+          </div>
+        </div>
+      </Show>
+      <Show when={it().state === "failed"}>
+        <div class="term-up-err" role="alert" data-term-file-error="">
+          ⚠ {it().error}
+        </div>
+      </Show>
+    </li>
+  );
+}
+
+/** Files upload as soon as they are dropped or picked (term/uploads.ts); closing does not stop them. */
+export function UploadDialog(props: FileDialogProps): JSX.Element {
+  const q = uploadsFor(props.target);
   const [dragOver, setDragOver] = createSignal(false);
-  const [progress, setProgress] = createSignal<Progress | null>(null);
-  const [error, setError] = createSignal("");
   let dragDepth = 0;
-  let ctrl: AbortController | undefined;
   let dirInput: HTMLInputElement | undefined;
   let fileInput: HTMLInputElement | undefined;
   onMount(() => {
     dirInput?.focus();
     dirInput?.select(); // typing replaces the default directory
   });
-  onCleanup(() => ctrl?.abort());
-  const pickFile = (f: File | undefined) => {
-    setFile(f);
-    setError("");
-  };
-  const tooBig = () => {
-    const f = file();
-    return f && f.size > props.maxBytes ? `${f.name} is ${fmtBytes(f.size)}: a terminal takes files up to ${fmtBytes(props.maxBytes)}` : "";
-  };
-  const problem = () => (!file() ? "choose a file" : tooBig() || nameProblem(file()!.name) || pathProblem(dir(), "directory"));
-  async function submit() {
-    const f = file();
-    if (!f || problem() || busy()) return;
-    setBusy(true);
-    setError("");
-    setProgress({ loaded: 0, total: f.size });
-    ctrl = new AbortController();
-    try {
-      const r = await uploadFile(props.target, { dir: dir(), file: f, name: f.name, maxBytes: props.maxBytes, onProgress: setProgress, signal: ctrl.signal });
-      props.onDone(`uploaded ${f.name} to ${r.path || `${dir().replace(/\/+$/, "")}/${f.name}`} (${fmtBytes(r.size)})`, "ok");
-    } catch (e) {
-      setBusy(false);
-      setError(transferErrorText(e, props.maxBytes));
-    }
-  }
+  onCleanup(q.watch(props.onDone));
+  const add = (files: PickedFile[]) => files.length && q.add(files, props.maxBytes);
   return (
-    <FilePopover title={`Upload to ${props.label}`} onClose={props.onClose}>
-      <form
-        class="auth-form term-file-form"
-        data-term-upload=""
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
+    <FilePopover title={`Upload files to ${props.label}`} onClose={props.onClose}>
+      <form class="auth-form term-file-form" data-term-upload="" onSubmit={(e) => e.preventDefault()}>
         <label for="term-up-dir">
-          Directory in the container{" "}
-          <InfoTip for="term-up-dir" text="An absolute path of a directory that exists in the container; the file keeps its name and replaces a file of the same name." />
+          Upload destination{" "}
+          <InfoTip for="term-up-dir" text="An absolute path of a directory that exists in the container. Set it first: files upload as soon as you drop or choose them, and replace files of the same name." />
         </label>
-        <input ref={dirInput} id="term-up-dir" value={dir()} autocomplete="off" spellcheck={false} disabled={busy()} onInput={(e) => setDir(e.currentTarget.value)} />
+        <input ref={dirInput} id="term-up-dir" value={q.dir()} autocomplete="off" spellcheck={false} onInput={(e) => q.setDir(e.currentTarget.value)} />
+        <Show when={pathProblem(q.dir(), "directory")}>
+          <div class="err" role="alert">
+            {pathProblem(q.dir(), "directory")}
+          </div>
+        </Show>
         <Show when={props.isNode}>
           <div class="term-file-hint">Node filesystem is mounted at <code>/host</code> (e.g. <code>/host/tmp</code>).</div>
         </Show>
-        <label for="term-up-file">
-          File{" "}
-          <InfoTip for="term-up-file" text={`A file of this computer, at most ${fmtBytes(props.maxBytes)}. Drop a file here or onto the terminal.`} />
-        </label>
         <div
           class="term-dropzone"
-          classList={{ "term-dropzone-active": dragOver(), "term-dropzone-has": !!file(), "term-dropzone-busy": busy() }}
+          classList={{ "term-dropzone-active": dragOver() }}
           data-term-dropzone=""
           onDragEnter={(e) => {
-            if (busy()) return;
             e.preventDefault();
             e.stopPropagation();
             dragDepth++;
             setDragOver(true);
           }}
           onDragOver={(e) => {
-            if (busy()) return;
             e.preventDefault();
             e.stopPropagation();
             if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
@@ -157,65 +170,36 @@ export function UploadDialog(props: FileDialogProps & { file?: File }): JSX.Elem
             e.stopPropagation();
             dragDepth = 0;
             setDragOver(false);
-            if (busy()) return;
-            const dropped = e.dataTransfer?.files?.[0];
-            if (dropped) pickFile(dropped);
+            add(droppedFiles(e.dataTransfer));
           }}
-          onClick={() => !busy() && fileInput?.click()}
+          onClick={() => fileInput?.click()}
         >
           <input
             ref={fileInput}
             id="term-up-file"
             class="term-dropzone-input"
             type="file"
-            disabled={busy()}
+            multiple
+            aria-label="Choose files to upload"
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) => pickFile(e.currentTarget.files?.[0] ?? undefined)}
+            onChange={(e) => {
+              add([...(e.currentTarget.files ?? [])].map((file) => ({ file })));
+              e.currentTarget.value = ""; // the same file can be picked again
+            }}
           />
-          <svg class="term-dropzone-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 16V4" />
-            <path d="M7.5 8.5L12 4L16.5 8.5" />
-            <path d="M4 16.5V18.5A1.5 1.5 0 0 0 5.5 20H18.5A1.5 1.5 0 0 0 20 18.5V16.5" />
+          <svg class="term-dropzone-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" fill-rule="evenodd" d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5zM11 11v3H8v2h3v3h2v-3h3v-2h-3v-3z" />
           </svg>
-          <Show
-            when={!dragOver()}
-            fallback={<span class="term-dropzone-label term-dropzone-ready">Release to drop file</span>}
-          >
-            <Show
-              when={file()}
-              fallback={
-                <span class="term-dropzone-label">
-                  Drop a file here, or <b>click to choose</b>
-                </span>
-              }
-            >
-              {(f) => (
-                <div class="term-dropzone-picked">
-                  <span class="term-file-name">
-                    {f().name} ({fmtBytes(f().size)})
-                  </span>
-                  <span class="term-dropzone-sub">Drop another file or click to replace</span>
-                </div>
-              )}
-            </Show>
-          </Show>
+          <span class="term-dropzone-label">{dragOver() ? "Release to upload" : "Drag your files here"}</span>
+          <span class="term-dropzone-sub">
+            or <b>browse your computer</b> to start uploading (up to {fmtBytes(props.maxBytes)} each)
+          </span>
         </div>
-        <Show when={busy() || progress()}>
-          <ProgressBar p={progress()} />
+        <Show when={q.items().length > 0}>
+          <ul class="term-up-list" aria-label="Uploads">
+            <Index each={q.items()}>{(it) => <UploadRow item={it()} queue={q} />}</Index>
+          </ul>
         </Show>
-        <Show when={error() || (file() && problem())}>
-          <div class="err" role="alert" data-term-file-error="">
-            {error() || problem()}
-          </div>
-        </Show>
-        <div class="row">
-          <button type="submit" class="btn btn-save" disabled={!!problem() || busy()}>
-            &lt;Upload&gt;
-          </button>
-          <button type="button" class="btn btn-dim" onClick={() => props.onClose()}>
-            &lt;Close&gt;
-          </button>
-        </div>
       </form>
     </FilePopover>
   );

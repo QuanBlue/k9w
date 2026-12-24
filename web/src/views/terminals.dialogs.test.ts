@@ -206,7 +206,13 @@ describe("terminal area: clusters, theme and focus", () => {
   it("describes the ended tab and closes it without asking", async () => {
     const t = setup();
     const [s] = await live(t, shell("a"));
-    expect(h.frame.title.hint).toBe("<ctrl-shift-x> back");
+    expect(h.frame.title.hint).toBe("<:> command  <esc> back to the terminal");
+    // The keyboard goes into the terminal (the fake document runs every listener).
+    active = xterm;
+    press({ type: "focusin" });
+    await tick();
+    expect(h.frame.title.hint).toBe("<esc> leave input  <ctrl-shift-x> back");
+    active = null;
     s!.setState("ended");
     expect(h.frame.title.hint).toBe("<esc>/<enter> back");
     expect(t.view().ctxs).toContain("ended");

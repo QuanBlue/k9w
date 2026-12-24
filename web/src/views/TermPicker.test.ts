@@ -206,6 +206,10 @@ describe("term picker", () => {
     const loader = vi.fn(async () => [{ name: "app" }]);
     const t = mount({ loader, clusters: [cluster("main")] });
     t.rows("main", "pod", Array.from({ length: 15 }, (_, i) => ({ ns: "shop", name: `web-${String(i).padStart(2, "0")}` })));
+    // The only cluster starts open.
+    expect(t.items()).toHaveLength(2);
+    t.press("ArrowLeft");
+    expect(t.items()).toHaveLength(1);
     t.press("ArrowDown");
     expect(t.sel()).toBe(0);
     t.press("ArrowRight");

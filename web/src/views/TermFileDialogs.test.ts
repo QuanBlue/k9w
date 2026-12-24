@@ -50,7 +50,7 @@ describe("upload popover", () => {
   it("keeps its keys to itself, closes with × and stops watching when gone", () => {
     const t = mount(UploadDialog);
     const dialog = walk(t.root).find((n) => n.props.role === "dialog")!;
-    expect(dialog.props["aria-label"]).toBe("Upload files to web/app");
+    expect(dialog.props["aria-label"]).toBe("Upload to web/app");
     const typed = ev({ key: "a" });
     dialog.props.onKeyDown(typed);
     expect(typed.stopPropagation).toHaveBeenCalled();
@@ -194,7 +194,7 @@ describe("download popover", () => {
     });
     const t = setup({ isNode: true });
     expect(t.input().props.placeholder).toBe("/host/path/to/file");
-    expect(textOf(t.root)).toContain("prepend /host");
+    expect(textOf(t.root)).toContain("put /host before the path it shows");
     t.type("/host/etc/hosts");
     await t.submit();
     await t.submit();

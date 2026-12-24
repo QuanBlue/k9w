@@ -107,21 +107,17 @@ And the right size.
 No tools in the pod? Drop some in.
 
 28
-00:01:26,004 --> 00:01:27,121
-Roll back Helm.
-
-29
-00:01:28,604 --> 00:01:32,646
+00:01:26,004 --> 00:01:30,046
 Read-only by default. Two-factor built in. Your RBAC decides.
 
-30
-00:01:32,946 --> 00:01:33,846
+29
+00:01:30,346 --> 00:01:31,246
 And you?
 
-31
-00:01:34,075 --> 00:01:36,002
+30
+00:01:31,475 --> 00:01:33,402
 Back asleep by 3:12.
 
-32
-00:01:36,302 --> 00:01:39,848
+31
+00:01:33,702 --> 00:01:37,248
 k9w.dev. Free, and open source.

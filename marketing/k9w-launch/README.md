@@ -1,6 +1,6 @@
 # k9w launch film: "Back asleep by 3:12"
 
-1 phút 42 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+1 phút 39 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
 Ý tưởng: 3:07 sáng, vừa ngủ thì pod chết. Cách thông thường mất cả tiếng. Với k9w: bấm Ask AI trong Telegram, duyệt cách sửa trên điện thoại, 3:12 ngủ tiếp.
 
@@ -48,7 +48,7 @@ Flow, 6 giây
 Close-up. Still lying on the pillow, the engineer holds the phone above his face, lit softly by it, calm, taps once with a thumb, then a small relieved smile. The phone screen is never visible to camera. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: ngủ lại (1:32 đến 1:36)
+### Cảnh D: ngủ lại (1:30 đến 1:33)
 
 Flow, 8 giây, giữ 3 giây
 
@@ -89,11 +89,10 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 1:14 | What you actually use. |
 | 1:16 | And the right size. |
 | 1:20 | No tools in the pod? Drop some in. |
-| 1:26 | Roll back Helm. |
-| 1:28 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 1:32 | And you? |
-| 1:34 | Back asleep by 3:12. |
-| 1:36 | k9w.dev. Free, and open source. |
+| 1:26 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 1:30 | And you? |
+| 1:31 | Back asleep by 3:12. |
+| 1:33 | k9w.dev. Free, and open source. |
 
 ## Không được nói sai
 

@@ -26,7 +26,6 @@
  ["i1b", "What you actually use.", "Thực tế dùng bao nhiêu.", 1.14, 0.1, ""],
  ["i1c", "And the right size.", "Và mức vừa đủ.", 1.14, 0.1, ""],
  ["i2", "No tools in the pod? Drop some in.", "Pod không có công cụ? Thả vào.", 1.1, 0.1, ""],
- ["i4", "Roll back Helm.", "Rollback Helm.", 1.14, 0.08, ""],
  ["j1", "Read-only by default. Two-factor built in. Your RBAC decides.", "Mặc định chỉ đọc. Có sẵn xác thực hai lớp. RBAC của bạn quyết định.", 1.16, 0.12, "Read-only by default. Two-factor built in. Your R-back decides."],
  ["k1", "And you?", "Còn bạn?", 0.98, 0.45, ""],
  ["k2", "Back asleep by 3:12.", "3:12 đã ngủ lại rồi.", 0.92, 0.45, "Back asleep, by three twelve."],

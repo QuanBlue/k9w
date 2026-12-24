@@ -30,7 +30,7 @@ const V=@@V@@,TOT=@@TOT@@,DROP=@@DROP@@,TG=@@TG@@,$=s=>document.querySelector(s)
 @@HELPERS@@
 Object.keys(V).forEach((i,n,ids)=>{const d=document.createElement("div");d.className="cap";d.id="cap_"+i;const top={a1:1590,k2:1590,b5:1590,d1:1330,m1:1440,m3:1440,p1:1450,h1:1450,l1:1330,a2:1665,m2:1440,q1:1470,q2:1470,b1:1590,b2:1500,b3:1500,b4:1500,k1:1590}[i];if(top)d.style.top=top+"px";if(i=="d1"||i=="j1")d.classList.add("ink");
  const ws=V[i].t.split(" ");d.innerHTML=`<span>${ws.map(w=>`<i style="font-style:normal;display:inline-block">${w}</i>`).join(" ")}</span>`;$("#caps").append(d);
- const cut={c2:DROP-.12,d1:s("m1")-.35,...(V.j1?{j1:s("k1")-.55}:{})}[i]??(ids[n+1]?s(ids[n+1])-.14:TOT);show("#cap_"+i,Math.max(.01,s(i)-.04),Math.max(Math.min(cut,e(i)+.45),s(i)+.3));
+ const cut={c2:DROP-.12,d1:s("m1")-.35,...(V.j1?{j1:s(V.k1?"k1":"k2")-.55}:{})}[i]??(ids[n+1]?s(ids[n+1])-.14:TOT);show("#cap_"+i,Math.max(.01,s(i)-.04),Math.max(Math.min(cut,e(i)+.45),s(i)+.3));
  const L=V[i].t.length;let k=0;[...d.querySelectorAll("i")].forEach((x,j)=>{tl.fromTo(x,{opacity:0,y:14},{opacity:1,y:0,duration:.1,ease:"power2.out"},s(i)+(e(i)-s(i))*.94*k/L);k+=ws[j].length+1})});
 @@SLABS@@
 const buzz=s("a2")-.45,near=buzz+.72,call=e("a2")+.3,up=V.b1?s("b1")-.12:s("b5")-.85,late=s("b5")-.12,stop=s("c1")-.55,soft=s(V.k1?"k1":"k2")-.35,out=V.b2?s("b2")-.12:late;
@@ -67,7 +67,7 @@ tl.set("#mem",{opacity:0},at[0]);tl.set("#typ",{opacity:1},at[0]);tl.set("#mem",
 // approve it, and it is back
 const P=s("p1"),H=s("h1");show("#fx",P-.15,H+.1);tl.fromTo("#fx",{opacity:0},{opacity:1,duration:.3},P-.15);$("#ph-fx .app").insertAdjacentHTML("beforeend",'<i id="tap2" class="tap" style="left:215px;top:1141px"></i><div id="rgc" style="left:86px;top:474px;width:640px;height:52px"></div>');tl.to("#ph-fx .app",{y:-330,duration:.8,ease:"power2.inOut"},P+.25);tl.fromTo("#rgc",{opacity:0,scale:1.08},{opacity:1,scale:1,duration:.3},P+1.05);tl.to("#rgc",{opacity:0,duration:.2},P+2.45);
 tl.fromTo("#tap2",{opacity:0,scale:1.6},{opacity:1,scale:.8,duration:.22,ease:"power3.out"},P+2.15);tl.to("#tap2",{opacity:0,scale:1.4,duration:.22},P+2.4);
-const hEnd=V.d2?s("d2")-.2:soft;show("#up",H-.12,hEnd+.3);tl.fromTo("#up",{opacity:0},{opacity:1,duration:.25},H-.12);tl.fromTo("#ph-up",{y:500},{y:0,duration:.5,ease:"power3.out"},H-.12);gsap.set("#ph-up .app",{y:-300});slam("#tu1","3:11",H+.35);say("#tu2","Not 4:08.",H+.9);tl.to("#up",{opacity:0,duration:.3},hEnd);
+const nx=i=>{const k=Object.keys(V);return k[k.indexOf(i)+1]},hEnd=nx("h1")[0]=="k"?soft:s(nx("h1"))-.2;show("#up",H-.12,hEnd+.3);tl.fromTo("#up",{opacity:0},{opacity:1,duration:.25},H-.12);tl.fromTo("#ph-up",{y:500},{y:0,duration:.5,ease:"power3.out"},H-.12);gsap.set("#ph-up .app",{y:-300});slam("#tu1","3:11",H+.35);say("#tu2","Not 4:08.",H+.9);tl.to("#up",{opacity:0,duration:.3},hEnd);
 @@EXTRA_JS@@
 // back to sleep
 tl.set("#rs",cam(545,1160,1.5),soft);tl.to("#rs",{...cam(545,1160,1.42),duration:s("l1")-soft,ease:"none"},soft+.01);sleepy(soft,2);say("#n2","Back|asleep.",s("k2"),{st:.16,d:.5});

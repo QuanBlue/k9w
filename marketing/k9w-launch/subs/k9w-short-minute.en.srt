@@ -1,0 +1,75 @@
+1
+00:00:00,300 --> 00:00:03,088
+3:07 AM. You're finally asleep.
+
+2
+00:00:03,288 --> 00:00:04,692
+Then your phone goes off.
+
+3
+00:00:06,692 --> 00:00:08,383
+An hour later, you're still digging.
+
+4
+00:00:09,433 --> 00:00:10,333
+Or.
+
+5
+00:00:10,408 --> 00:00:11,525
+Stay in bed.
+
+6
+00:00:11,825 --> 00:00:15,266
+This is k9w. Your cluster, in a browser tab.
+
+7
+00:00:15,216 --> 00:00:18,266
+The alert is already in Telegram. Tap, Ask AI.
+
+8
+00:00:19,916 --> 00:00:21,790
+And tells you exactly what broke.
+
+9
+00:00:23,016 --> 00:00:25,674
+The fix is ready. You approve it, from your pillow.
+
+10
+00:00:26,916 --> 00:00:28,450
+Fixed. It's 3:11.
+
+11
+00:00:29,216 --> 00:00:32,083
+The traffic map shows who calls who, and where it breaks.
+
+12
+00:00:33,516 --> 00:00:35,730
+XRay it, and see everything it touches.
+
+13
+00:00:37,016 --> 00:00:39,360
+k9w sees what you reserve.
+
+14
+00:00:39,310 --> 00:00:40,583
+What you actually use.
+
+15
+00:00:41,310 --> 00:00:42,479
+And the right size.
+
+16
+00:00:44,410 --> 00:00:46,546
+No tools in the pod? Drop some in.
+
+17
+00:00:50,010 --> 00:00:54,053
+Read-only by default. Two-factor built in. Your RBAC decides.
+
+18
+00:00:54,403 --> 00:00:56,329
+Back asleep by 3:12.
+
+19
+00:00:56,803 --> 00:01:00,349
+k9w.dev. Free, and open source.

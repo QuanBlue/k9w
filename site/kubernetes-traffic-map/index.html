@@ -62,7 +62,7 @@
   "description": "Self-hosted Kubernetes web UI with a traffic map: which workloads call which, with rates, failures and latency, read from OpenTelemetry Collector service graph or OBI metrics in Prometheus or VictoriaMetrics.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "0.19.4",
+  "softwareVersion": "0.19.5",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -352,7 +352,7 @@ helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w -n k9w --reuse-values \
 <span class="c"># Optional: also install OBI in the cluster k9w runs in</span>
   --set trafficMap.obi.enabled=true</code></pre>
     </div>
-    <p class="note">With both sources, OpenTelemetry figures win and OBI only adds the missing arrows. Collector configuration: <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#traffic-map">deploy reference</a>. Design: <a href="https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0030-traffic-map.md">ADR 0030</a>.</p>
+    <p class="note">With a Prometheus Operator, add <code>trafficMap.obi.serviceMonitor.enabled=true</code> and it scrapes OBI by itself. With both sources, OpenTelemetry figures win and OBI only adds the missing arrows. Collector configuration: <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#traffic-map">deploy reference</a>. Design: <a href="https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0030-traffic-map.md">ADR 0030</a>.</p>
 </section>
 
 <section class="block line">

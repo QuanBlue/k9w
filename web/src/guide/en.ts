@@ -919,7 +919,7 @@ export const en: Section[] = [
           },
           {
             list: [
-              "Every key goes to the container, `Esc` and `:` included, so vim and less work.",
+              "Every key goes to the container, `:` included. Only `Esc` at the prompt stays here: it leaves the input. vim and less get it; for any other program press `Ctrl-[`.",
               "A shell opened from a link or reload asks first.",
               "It closes after 15 minutes without input, after 4 hours at most, and soon after your access is removed.",
               "At most 8 terminals at once by default.",

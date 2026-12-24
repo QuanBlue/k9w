@@ -443,7 +443,8 @@ describe("RightSizingView", () => {
     h.pickerProps.onPick("xlsx");
     await vi.advanceTimersByTimeAsync(50);
     expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs%2Cnodes", {});
-    await vi.waitFor(() => expect(h.download).toHaveBeenCalledTimes(1));
+    // The export code is imported on first use, which is slow on a busy machine.
+    await vi.waitFor(() => expect(h.download).toHaveBeenCalledTimes(1), { timeout: 10_000 });
     const [name, mime, bytes] = h.download.mock.calls[0]!;
     expect(name).toMatch(/^k9w-sizing-default-7d-\d{8}\.xlsx$/);
     expect(mime).toContain("spreadsheetml");

@@ -7,13 +7,15 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-12-24
+
 ### Added
 
 - **Traffic map:** `trafficMap.obi.serviceMonitor.enabled` in Helm creates a ServiceMonitor for OBI, so a Prometheus Operator scrapes it without a change to Prometheus. Set `labels` to what your Prometheus selects.
 
 ### Changed
 
-- **Terminal:** `Esc` at the prompt leaves the terminal's input, so `:pods` or `:nodes` works from there; `Esc` again or a click goes back in. Full-screen programs such as vim and less still get `Esc`.
+- **Terminal:** `Esc` at the prompt leaves the terminal's input, so `:pods` or `:nodes` works from there; `Esc` again or a click goes back in. Full-screen programs such as vim and less still get `Esc`; for any other program, `Ctrl-[` sends it.
 - **User guide:** each section and subsection is a page of its own instead of one long scroll, `h` / `l` turn the pages, and the section names are short enough for one line.
 - **New terminal:** namespaces, pods, containers and nodes are indented as a tree with guide lines, in all three modes, and the cluster starts open when there is only one.
 - **Terminal upload and download:** narrower forms, with the Download and Close buttons on the right.
@@ -2108,7 +2110,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.4...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.5...HEAD
+[0.19.5]: https://github.com/QuanBlue/k9w/compare/v0.19.4...v0.19.5
 [0.19.4]: https://github.com/QuanBlue/k9w/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/QuanBlue/k9w/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/QuanBlue/k9w/compare/v0.19.1...v0.19.2

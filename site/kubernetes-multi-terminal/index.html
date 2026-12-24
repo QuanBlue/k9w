@@ -62,7 +62,7 @@
   "description": "Self-hosted Kubernetes web UI with tabbed multi-cluster shells and debug sessions, side-by-side split panes, and drag-and-drop file upload and download.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "0.19.4",
+  "softwareVersion": "0.19.5",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -308,7 +308,7 @@
     <figure class="shot"><img src="../img/terminals.webp" width="1920" height="1140" alt="k9w multi-terminal view with tabs across prod and staging clusters, side-by-side split shell panes, and upload and download buttons"></figure>
     <div class="points">
       <article><h3>Cross-cluster tab picker</h3><p>Click <code>+</code> or press <kbd>Alt-T</kbd> to open the grouped tree picker (cluster → namespace → pod → container) with separate modes for Pod shell, Debug a pod and Debug a node.</p></article>
-      <article><h3>Split panes side by side</h3><p>Press <kbd>Alt-\</kbd> to split two live sessions side by side, <kbd>Alt-O</kbd> to switch focus, and drag the divider to resize. Toggling split off and on resets both panes to 50/50.</p></article>
+      <article><h3>Split panes side by side</h3><p>Press <kbd>Alt-\</kbd> to split two live sessions side by side, <kbd>Alt-O</kbd> to switch focus, and drag the divider to resize. Toggling split off and on resets both panes to 50/50. <kbd>Esc</kbd> at the prompt leaves the terminal, so <code>:pods</code> works from there; vim and less still get <kbd>Esc</kbd>.</p></article>
       <article><h3>Drag-and-drop file transfer</h3><p>Open the anchored Upload or Download popover from the tab bar without hiding your terminal. Dropped files upload at once, with progress and a size check in the container. To download, enter an absolute container path (prefix <code>/host</code> inside node debug).</p></article>
     </div>
 </section>

@@ -782,7 +782,7 @@ test("container picker and help overlay: keys work even after a click elsewhere"
   await expect(page.locator(".dialog-help")).toHaveCount(0);
 });
 
-test("running shell: Esc reaches the program, Ctrl-Shift-X goes back and leaves it running, alt-w closes it; an ended tab goes back on Esc", async () => {
+test("running shell: Esc leaves the input, Ctrl-[ reaches the program, Ctrl-Shift-X goes back and leaves it running, alt-w closes it; an ended tab goes back on Esc", async () => {
   await openPods();
   const pod = (await names(page)).find((n) => n.startsWith("web-"));
   await gotoShell(pod);
@@ -791,10 +791,17 @@ test("running shell: Esc reaches the program, Ctrl-Shift-X goes back and leaves 
   await expect(title(page)).toContainText("Terminals(");
   await expect(title(page)).toContainText("<ctrl-shift-x> back");
   await expect(page.locator(".menu")).toContainText("Close tab");
-  // cat -v prints Esc as ^[ : the key went to the container and the view stayed.
+  // Esc leaves the terminal's input and the view stays; Esc again goes back in.
+  const input = page.locator(".term-slot .xterm-helper-textarea");
   await page.keyboard.type("cat -v");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
+  await expect(input).not.toBeFocused();
+  await expect(page).toHaveURL(TERMS);
+  await page.keyboard.press("Escape");
+  await expect(input).toBeFocused();
+  // cat -v prints Esc as ^[ : Ctrl-[ is how a program that is not full screen gets it.
+  await page.keyboard.press("Control+BracketLeft");
   await page.keyboard.press("Enter");
   await waitTerm(page, /\^\[/);
   await expect(page).toHaveURL(TERMS);

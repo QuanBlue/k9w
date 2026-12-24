@@ -30,6 +30,7 @@ const h = vi.hoisted(() => ({
   alerts: [] as unknown[],
   groups: [] as unknown[],
   error: null as Error | null,
+  gate: null as Promise<void> | null,
   reads: [] as string[],
   selected: undefined as { uid: string } | undefined,
   model: null as any,
@@ -44,7 +45,9 @@ vi.mock("./alerts/amApi", async (orig) => {
     ...real,
     listV2Alerts: async () => {
       h.reads.push("alerts");
-      if (h.error) throw h.error;
+      const error = h.error;
+      await h.gate;
+      if (error) throw error;
       return structuredClone(h.alerts);
     },
     listV2AlertGroups: async () => {
@@ -222,6 +225,7 @@ beforeEach(() => {
   h.alerts = structuredClone(all);
   h.groups = [];
   h.error = null;
+  h.gate = null;
   h.reads.length = 0;
   h.selected = undefined;
   h.silence = null;
@@ -347,6 +351,7 @@ describe("AlertsView", () => {
     expect(rowKeys()).toEqual([]);
     expect(h.frame.empty.text).toBe("No alerts");
     expect(h.frame.problem).toBeNull();
+    expect(h.frame.error).toBeNull();
     dispose();
     h.error = new ApiError(403, "forbidden", "not for you");
     const t2 = setup();
@@ -376,5 +381,205 @@ describe("AlertsView", () => {
     h.selected = { uid: "a1" };
     t.act("alSilence");
     expect(h.silence).toBeNull();
+  });
+});
+
+describe("AlertsView refresh and dialogs", () => {
+  const gate = () => {
+    let open!: () => void;
+    h.gate = new Promise<void>((r) => (open = r));
+    return () => {
+      h.gate = null;
+      open();
+    };
+  };
+
+  /** setup() with the page's visibility under the test's control. */
+  function visible() {
+    let listener = () => {};
+    const doc = document as unknown as { hidden: boolean; visibilityState: string; addEventListener: (t: string, f: () => void) => void };
+    doc.addEventListener = (type, f) => {
+      if (type === "visibilitychange") listener = f;
+    };
+    return (hidden: boolean) => {
+      doc.hidden = hidden;
+      doc.visibilityState = hidden ? "hidden" : "visible";
+      listener();
+    };
+  }
+
+  it("stops refreshing while the page is hidden and reads at once when it is back", async () => {
+    vi.useFakeTimers();
+    const show = visible();
+    setup();
+    await vi.advanceTimersByTimeAsync(10);
+    show(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.reads).toHaveLength(1);
+    show(false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.reads).toHaveLength(2);
+  });
+
+  it("does not schedule a refresh for a read that ends on a hidden page", async () => {
+    vi.useFakeTimers();
+    const show = visible();
+    show(false);
+    const open = gate();
+    setup();
+    (document as unknown as { hidden: boolean; visibilityState: string }).hidden = true;
+    (document as unknown as { visibilityState: string }).visibilityState = "hidden";
+    open();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.reads).toHaveLength(1);
+  });
+
+  it("drops an older answer, and an older failure, that arrive after a newer read", async () => {
+    for (const error of [null, new ApiError(500, "500", "old failure")]) {
+      h.error = error;
+      h.alerts = [];
+      const open = gate();
+      const t = setup();
+      h.error = null;
+      h.gate = null;
+      h.alerts = structuredClone(all);
+      t.act("alRefresh");
+      await tick();
+      expect(rowKeys()).toHaveLength(3);
+      open();
+      await tick();
+      expect(rowKeys()).toHaveLength(3);
+      expect(h.frame.problem).toBeNull();
+      dispose();
+    }
+  });
+
+  it("ignores a cancelled read", async () => {
+    h.error = new ApiError(0, "aborted", "cancelled");
+    setup();
+    await tick();
+    expect(h.frame.problem).toBeNull();
+  });
+
+  it("ignores answers that arrive after the view is closed", async () => {
+    for (const error of [null, new ApiError(500, "500", "late")]) {
+      h.error = error;
+      const open = gate();
+      setup();
+      const model = h.model;
+      dispose();
+      open();
+      await tick();
+      expect(model.keys()).toHaveLength(0);
+      expect(h.frame.problem).toBeNull();
+    }
+  });
+
+  it("keeps the rows it has when a later read fails", async () => {
+    setup();
+    await tick();
+    h.error = new ApiError(500, "500", "down");
+    h.frame.onRetry();
+    await tick();
+    expect(rowKeys()).toHaveLength(3);
+    expect(h.frame.problem.title).toContain("cannot read the alerts");
+    expect(h.frame.retryKey).toBe(true);
+    expect(h.frame.error).toContain("down");
+  });
+
+  it("goes back to alerts from the groups and filters by name", async () => {
+    const t = setup();
+    await tick();
+    t.act("alMode");
+    await tick();
+    t.act("alMode");
+    await tick();
+    expect(h.reads).toEqual(["alerts", "groups", "alerts"]);
+    t.view().filter!.set("crash");
+    expect(t.view().filter!.value()).toBe("crash");
+  });
+
+  it("does nothing on a row key when nothing is selected, and opens details by activating a row", async () => {
+    const t = setup();
+    await tick();
+    for (const a of ["describe", "alSilence", "alOpen"]) t.act(a);
+    h.selected = { uid: "gone" };
+    t.act("describe");
+    expect(plain(t.root)).not.toContain("Labels");
+    h.selected = { uid: "a1" };
+    h.frame.onActivate();
+    await tick();
+    expect(plain(t.root)).toContain("Labels");
+    walk(t.root, (n) => n.tag === "button" && plain(n).trim() === "<Open object>")[0]!.props.onClick();
+    expect(t.navigate).toHaveBeenCalledTimes(1);
+    expect(plain(t.root)).not.toContain("Labels");
+    t.act("describe");
+    walk(t.root, (n) => n.tag === "button" && plain(n).trim() === "<Close>")[0]!.props.onClick();
+    expect(plain(t.root)).not.toContain("Labels");
+  });
+
+  it("shows an alert with almost no data by its fingerprint", async () => {
+    h.alerts = [{ fingerprint: "bare", labels: {}, startsAt: "2026-12-18T08:00:00Z", endsAt: "", status: { state: "suppressed", inhibitedBy: ["i9"] } }];
+    const t = setup();
+    await tick();
+    h.selected = { uid: "bare" };
+    t.act("describe");
+    await tick();
+    const txt = plain(t.root);
+    expect(txt).toContain("Alert bare");
+    expect(txt).toContain("Receiversnone");
+    expect(txt).toContain("Inhibited byi9");
+    expect(txt).not.toContain("Labels");
+    expect(txt).not.toContain("<Open object>");
+  });
+
+  it("says when there is no assistant", async () => {
+    const flash = vi.fn();
+    let view!: ViewHandle;
+    const env = { setView: (v: ViewHandle) => (view = v), flash, me: {}, reg: { byGroupResource: () => undefined }, router: { navigate: vi.fn() } } as unknown as Env;
+    dispose = render(() => createComponent(EnvCtx.Provider as any, { value: env, get children() { return createComponent(AlertsView as any, {}); } }) as any, createNode("root"));
+    await tick();
+    h.selected = { uid: "a1" };
+    view.act({ action: "alAsk" } as Binding, { key: "" } as KeyboardEvent);
+    expect(flash).toHaveBeenLastCalledWith("the assistant is not available here", "warn");
+    view.act({ action: "alOpen" } as Binding, { key: "" } as KeyboardEvent);
+    expect(flash).toHaveBeenLastCalledWith("this alert names no object that k9w can open", "warn");
+  });
+
+  it("closes the silence dialog without reading again", async () => {
+    const t = setup();
+    await tick();
+    h.selected = { uid: "a1" };
+    t.act("alSilence");
+    h.silence.onClose();
+    expect(walk(t.root, (n) => n.tag === "silence-dialog")).toHaveLength(0);
+    expect(h.reads).toHaveLength(1);
+    expect(h.silence.flash).toBe(t.flash);
+    expect(h.silence.comment).toBeDefined();
+  });
+});
+
+describe("AlertsView details", () => {
+  it("closes with Escape, and lists nothing about inhibition when there is none", async () => {
+    const t = setup();
+    await tick();
+    h.selected = { uid: "a1" };
+    t.act("describe");
+    await tick();
+    expect(plain(t.root)).not.toContain("Inhibited by");
+    const dialog = walk(t.root, (n) => n.props["data-modal"] !== undefined)[0]!;
+    dialog.props.onKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+    expect(plain(t.root)).not.toContain("Labels");
+  });
+
+  it("lists who silenced an alert whose status has no inhibitors at all", async () => {
+    h.alerts = [alert({ fingerprint: "a1", labels: { alertname: "Quiet" }, status: { state: "suppressed", silencedBy: ["s7"] } as never })];
+    const t = setup();
+    await tick();
+    h.selected = { uid: "a1" };
+    t.act("describe");
+    await tick();
+    expect(plain(t.root)).toContain("s7");
+    expect(plain(t.root)).not.toContain("Inhibited by");
   });
 });

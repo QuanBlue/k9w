@@ -57,7 +57,7 @@ let moObserved: unknown[] = [];
 let moDisconnects = 0;
 let rafs: (() => void)[] = [];
 
-function stub(o: { querySelector?: boolean; resizeObserver?: boolean } = {}) {
+function stub(o: { querySelector?: boolean; resizeObserver?: boolean; getElementById?: boolean } = {}) {
   win.clear();
   observed = [];
   roCallback = undefined;
@@ -80,7 +80,7 @@ function stub(o: { querySelector?: boolean; resizeObserver?: boolean } = {}) {
     removeEventListener: (t: string, f: () => void) => win.get(t)?.delete(f),
   });
   const doc: Record<string, unknown> = {
-    getElementById: () => createNode("div"),
+    getElementById: o.getElementById === false ? undefined : () => createNode("div"),
     addEventListener: () => {},
     removeEventListener: () => {},
   };
@@ -204,4 +204,17 @@ it("works without ResizeObserver, and does nothing in a page that cannot be quer
   expect(rafs).toEqual([]);
   expect(win.get("resize")).toBeUndefined();
   expect(el2.style.bottom).toBeUndefined();
+});
+
+it("leaves the CSS position when no frame was ever there, watches one frame once, and needs no #root", async () => {
+  stub({ getElementById: false });
+  const el = await mountWarning();
+  rafs.forEach((f) => f());
+  expect(el.style.bottom).toBeUndefined();
+  expect(moObserved).toEqual([]);
+  frame = { getBoundingClientRect: () => ({ bottom: 700, right: 900, width: 600 }) };
+  win.get("resize")!.forEach((f) => f());
+  win.get("resize")!.forEach((f) => f());
+  expect(observed).toEqual([frame]);
+  expect(el.style.bottom).toBe("108px");
 });

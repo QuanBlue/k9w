@@ -170,3 +170,10 @@ describe("cellText", () => {
     expect(cellText({ a: 1 })).toBe('{"a":1}');
   });
 });
+
+describe("a stale frame with an empty reason", () => {
+  it("has no reason", () => {
+    expect(parseFrame('{"id":"1","t":"stale","code":503,"message":"lag","reason":""}')).toEqual({ id: "1", t: "stale", code: 503, message: "lag" });
+    expect(parseFrame('{"id":"1","t":"stale","code":503,"message":"lag","reason":"apiserver_unavailable"}')).toEqual({ id: "1", t: "stale", code: 503, message: "lag", reason: "apiserver_unavailable" });
+  });
+});

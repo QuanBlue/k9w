@@ -182,3 +182,25 @@ describe("RulesView", () => {
     await vi.advanceTimersByTimeAsync(10);
   });
 });
+
+describe("RulesView: retry", () => {
+  it("re-reads the role after a failed first read, from the key and from the problem panel", async () => {
+    h.getObjectJson.mockRejectedValueOnce(new Error("forbidden"));
+    const t = setup({ ns: "default", resource: "roles", name: "reader", view: "rules" }, roleRes);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.tableFrameProps.retryKey).toBe(true);
+    expect(h.tableFrameProps.problem?.title).toContain("forbidden");
+
+    h.getObjectJson.mockResolvedValue({ object: { rules: [{ apiGroups: [""], resources: ["pods"], verbs: ["get"] }] } });
+    t.view().act({ action: "retry" } as any, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getObjectJson).toHaveBeenCalledTimes(2);
+    expect(h.tableFrameProps.error).toBeNull();
+    expect(h.tableFrameProps.m.total()).toBe(1);
+
+    h.tableFrameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getObjectJson).toHaveBeenCalledTimes(3);
+    t.dispose();
+  });
+});

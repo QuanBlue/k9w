@@ -90,6 +90,8 @@ describe("overview charts", () => {
     z.dispose();
     const n = mount(Gauge, { label: "MEM", used: 1, alloc: 2, text: "1/2", level: "ok" });
     expect(findAll(n.root, "b")).toHaveLength(0);
+    findAll(n.root, "span")[0]!.props.onMouseEnter({ clientX: 1, clientY: 1 });
+    expect(textOf(findAll(n.root, "span").find((s) => s.props.class === "ov-chart-tip")!)).toBe("MEM: 1/2");
     n.dispose();
   });
 
@@ -262,6 +264,14 @@ describe("overview timeline", () => {
     box.props.onMouseMove({ clientX: 400, clientY: 300 });
     await flush();
     expect(tip.style).toEqual({ left: "414px", top: "238px" });
+    // A window that reports no size is taken as 1280×800: the tip still flips to the left of the pointer and drops below it.
+    vi.stubGlobal("window", { innerWidth: 0, innerHeight: 0 });
+    box.props.onMouseMove({ clientX: 1270, clientY: 10 });
+    await flush();
+    expect(tip.style).toEqual({ left: "1056px", top: "28px" });
+    vi.stubGlobal("window", { innerWidth: 1000, innerHeight: 800 });
+    box.props.onMouseMove({ clientX: 400, clientY: 300 });
+    await flush();
     expect(findAll(t.root, "g").find((g) => g.props["data-slot"] === 11)!.props.classList).toEqual({ hi: true, pinned: false });
     // A click picks the slot, not the card's click.
     const e = ev();

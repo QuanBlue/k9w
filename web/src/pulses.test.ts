@@ -228,3 +228,30 @@ describe("nsChoices", () => {
     expect(t.ok).toBe(0);
   });
 });
+
+describe("a tally keeps what it has through a slow API server", () => {
+  it("shows the data as stale with the reason, and reports other errors", () => {
+    const t = new Tally("pod");
+    t.apply({ id: "1", t: "cols", cols: cols("STATUS") });
+    t.apply({ id: "1", t: "rows", rows: [row("1", "Running")] });
+    t.apply({ id: "1", t: "stale", code: 503, message: "slow", reason: "apiserver_timeout" });
+    expect(t.stale).toEqual({ code: 503, message: "slow", reason: "apiserver_timeout" });
+    t.apply({ id: "1", t: "err", code: 504, message: "timeout", reason: "apiserver_timeout" });
+    expect(t.stale).toEqual({ code: 504, message: "timeout", reason: "apiserver_timeout" });
+    t.apply({ id: "1", t: "err", code: 500, message: "broken", reason: "internal" });
+    expect(t.stale).toBeNull();
+    expect(t.status).toBe("error");
+  });
+});
+
+describe("a tally with nothing loaded yet", () => {
+  it("shows no staleness, and keeps a stale reason only when given", () => {
+    const t = new Tally("pod");
+    t.apply({ id: "1", t: "stale", code: 503, message: "slow" });
+    expect(t.stale).toBeNull();
+    t.apply({ id: "1", t: "cols", cols: cols("STATUS") });
+    t.apply({ id: "1", t: "rows", rows: [row("1", "Running")] });
+    t.apply({ id: "1", t: "err", code: 503, message: "down" });
+    expect(t.stale).toEqual({ code: 503, message: "down" });
+  });
+});

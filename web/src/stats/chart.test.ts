@@ -79,6 +79,10 @@ describe("formats", () => {
       setPersonalTimezone("");
     }
     expect(chartZone()).toBe("UTC");
+    // The alias the server does not cut days in is asked as UTC.
+    setPersonalTimezone("Etc/UTC");
+    expect(chartZone()).toBe("UTC");
+    setPersonalTimezone("");
   });
 });
 

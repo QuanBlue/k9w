@@ -20,6 +20,14 @@ change flags, chart values or the API.
 - **New terminal:** namespaces, pods, containers and nodes are indented as a tree with guide lines, in all three modes, and the cluster starts open when there is only one.
 - **Terminal upload and download:** narrower forms, with the Download and Close buttons on the right.
 
+### Fixed
+
+- **Debug:** a session that the server ends while its pod is being created now tells you why, instead of waiting.
+- **Confirm it is you:** the dialog puts the focus on Cancel when the account has neither an authenticator app nor a passkey.
+- **Theme picker:** `a` does nothing when the filter matches no theme; it changed the automatic theme before.
+- **Terminal upload:** the message for a file just over the limit no longer shows the limit as the file's size.
+- **Backup:** the object storage prefix `/` counts as no prefix.
+
 ## [0.19.4] - 2026-12-24
 
 ### Changed

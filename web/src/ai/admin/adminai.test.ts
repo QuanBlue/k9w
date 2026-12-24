@@ -1782,3 +1782,628 @@ describe("AdminAI: fields the deployment sets are disabled, the others edit dire
     free.cleanup();
   });
 });
+
+describe("AdminAI: the switch, the change pills and the notices", () => {
+  const button = (m: ReturnType<typeof mountAdmin>, label: string) => find(m.root, (n) => n.tag === "button" && n.props["aria-label"] === label)!;
+  const click = (n: Node) => {
+    const e = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    n.props.onMouseDown?.(e);
+    n.props.onClick(e);
+    return e;
+  };
+  const jump = (m: ReturnType<typeof mountAdmin>, label: string) =>
+    click(find(m.root, (n) => n.tag === "a" && textOf(n) === label)!);
+  const scrolled = (id: string) => (document.getElementById(id) as any).scrollIntoView as ReturnType<typeof vi.fn>;
+  const feature = (over: Partial<SettingInfo>, state: Partial<SettingsState> = {}): SettingsApi => ({
+    get: vi.fn(async () => sampleSettingsState(state, over)),
+    put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+    managedText: "managed",
+  });
+
+  it("outside a cluster resets, undoes and removes the web value of the switch with its buttons", async () => {
+    const m = mountAdmin({ settingsApi: feature({ value: "true", default: "false", source: "web" }) });
+    await flush();
+    click(button(m, "Reset AI assistant switch to default"));
+    expect(textOf(m.root)).toContain("was on");
+    expect(textOf(m.root)).toContain("● edited");
+    jump(m, "feature-ai");
+    expect(scrolled("aia-row-enabled")).toHaveBeenCalled();
+    click(button(m, "Undo AI assistant switch change"));
+    expect(textOf(m.root)).not.toContain("● edited");
+    click(button(m, "Remove the web value of feature-ai"));
+    expect(textOf(m.root)).toContain("falls back to the flag, environment or default");
+    expect(m.sst!.edits()["feature-ai"]).toBeNull();
+    click(button(m, "Remove the web value of feature-ai"));
+    expect(m.sst!.edits()["feature-ai"]).toBeUndefined();
+    click(find(m.root, (n) => n.props.id === "aia-row-enabled")!);
+    m.cleanup();
+  });
+
+  it("in a cluster reverts the switch to Helm and undoes that", async () => {
+    const m = mountAdmin({ me: { inCluster: true }, settingsApi: feature({ value: "true", default: "false", source: "web" }) });
+    await flush();
+    click(button(m, "Revert feature-ai to Helm"));
+    expect(textOf(m.root)).toContain("will revert to Helm on Save");
+    click(button(m, "Undo AI assistant switch change"));
+    expect(m.sst!.edits()["feature-ai"]).toBeUndefined();
+    m.cleanup();
+  });
+
+  it("says why the switch cannot be changed when the settings cannot be read", async () => {
+    const api: SettingsApi = { ...feature({}), get: vi.fn(async () => Promise.reject(new Error("settings broke"))) };
+    const m = mountAdmin({ settingsApi: api });
+    await flush();
+    m.act("aiaEdit");
+    expect(m.flash).toHaveBeenCalledWith("cannot read the settings: settings broke", "warn");
+    m.cleanup();
+  });
+
+  it("jumps from a change pill to the provider, the typed key or the section it names", async () => {
+    const m = mountAdmin();
+    await flush();
+    m.keep.store!.edit((f) => ({ ...f, providers: [{ ...f.providers[0]!, label: "Renamed" }], allowedGroups: ["ops"], limits: { ...f.limits, requestsPerMinute: "3" }, guard: "off" }));
+    await flush();
+    const list = find(m.root, (n) => n.props.id === "aiadmin-list")! as any;
+    const section = { scrollIntoView: vi.fn() };
+    list.querySelector = vi.fn(() => section);
+    const labels = m.keep.store!.changes();
+    for (const label of labels) jump(m, label);
+    expect(scrolled("aia-row-p0")).toHaveBeenCalled();
+    expect(list.querySelector.mock.calls.map((c: string[]) => c[0])).toEqual(
+      expect.arrayContaining(['[aria-label="Access"]', '[aria-label="Limits"]', '[aria-label="Guardrails"]']),
+    );
+    expect(section.scrollIntoView).toHaveBeenCalled();
+
+    click(find(m.root, (n) => hasClass(n, "aia-key-edit"))!);
+    const input = find(m.root, (n) => hasClass(n, "aia-key-input"))!;
+    const el = decorateNode(input);
+    el.value = "sk-typed";
+    input.props.onInput({ currentTarget: el });
+    await flush();
+    jump(m, "shared key (claude)");
+    expect(el.scrollIntoView).toHaveBeenCalled();
+    expect(el.focus).toHaveBeenCalled();
+    m.cleanup();
+  });
+
+  it("acts on L and A from the list only where there is a provider", async () => {
+    const api = makeApi();
+    const m = mountAdmin({ api });
+    await flush();
+    const list = decorateNode(find(m.root, (n) => n.props.id === "aiadmin-list")!);
+    const key = (k: string) => {
+      const e = { key: k, target: list, ctrlKey: false, metaKey: false, altKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      list.props["on:keydown"](e);
+      return e;
+    };
+    expect(key("L").preventDefault).not.toHaveBeenCalled();
+    expect(m.flash).toHaveBeenCalledWith("move to a provider first", "warn");
+    m.act("down");
+    expect(key("L").preventDefault).toHaveBeenCalled();
+    await flush();
+    expect(api.models).toHaveBeenCalled();
+    key("A");
+    expect(m.flash).toHaveBeenCalledWith("1 model added");
+    m.cleanup();
+  });
+
+  it("warns of a stored configuration that fails validation or names unknown groups", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ file: "", configWarning: "bad limit", staleGroups: ["gone", "old"] })) });
+    await flush();
+    expect(textOf(m.root)).toContain("assistant access is disabled until fixed or reset: bad limit");
+    expect(textOf(m.root)).toContain("groups no longer in auth.groups (ignored): gone, old");
+    expect(textOf(m.root)).toContain("AI configuration is stored in the console.");
+    const clear = find(m.root, (n) => n.tag === "button" && hasClass(n, "aia-to-helm"))!;
+    click(clear);
+    expect(textOf(m.root)).toContain("Clear console AI configuration");
+    const box = find(m.root, (n) => n.props["aria-label"] === "Also delete API keys entered in the console")!;
+    box.props.onChange({ currentTarget: { checked: true } });
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.flash).toHaveBeenCalledWith("Cleared console AI configuration (console API keys deleted)");
+    m.cleanup();
+  });
+
+  it("changes the question log level", async () => {
+    const m = mountAdmin();
+    await flush();
+    const row = find(m.root, (n) => n.props.id === "aia-row-qlog")!;
+    click(row);
+    const before = m.keep.store!.form().questionLog;
+    selectOption(find(row, (n) => hasClass(n, "aia-qlog-select"))!, row, before === "off" ? 0 : 2);
+    expect(m.keep.store!.form().questionLog).not.toBe(before);
+    m.cleanup();
+  });
+});
+
+describe("AdminAI: handlers of controls that are off, and the enable-then-add path", () => {
+  const form = (m: ReturnType<typeof mountAdmin>) => find(m.root, (n) => n.tag === "form")!;
+  const tools = (m: ReturnType<typeof mountAdmin>, label: string) => find(m.root, (n) => n.tag === "button" && n.props["aria-label"] === label)!;
+  const api = (over: Partial<SettingInfo>, state: Partial<SettingsState> = {}): SettingsApi => ({
+    get: vi.fn(async () => sampleSettingsState(state, over)),
+    put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+    managedText: "managed",
+  });
+
+  it("leaves the switch alone when the deployment or the right forbids a change", async () => {
+    for (const opts of [{ settingsApi: api({ deploymentSet: true, source: "web" }) }, { settingsApi: api({ readOnly: true, readOnlyReason: "locked" }) }]) {
+      const m = mountAdmin(opts);
+      await flush();
+      const reset = tools(m, "Reset AI assistant switch to default");
+      if (reset) reset.props.onClick();
+      const undo = tools(m, "Undo AI assistant switch change");
+      if (undo) undo.props.onClick();
+      const remove = tools(m, "Remove the web value of feature-ai");
+      if (remove && !opts.settingsApi) remove.props.onClick();
+      expect(m.sst!.edits()).toEqual({});
+      m.cleanup();
+    }
+  });
+
+  it("refuses to save a switch edit that may no longer be changed", async () => {
+    let locked = false;
+    const settings: SettingsApi = { ...api({}), get: vi.fn(async () => sampleSettingsState({}, { readOnly: locked, readOnlyReason: "locked now" })) };
+    const m = mountAdmin({ settingsApi: settings });
+    await flush();
+    m.act("aiaEdit");
+    expect(m.sst!.edits()["feature-ai"]).toBe("false");
+    locked = true;
+    await m.sst!.reload();
+    await flush();
+    m.act("aiaSave");
+    if (m.sst!.edits()["feature-ai"] !== undefined) expect(m.flash).toHaveBeenCalledWith("locked now", "warn");
+    expect(settings.put).not.toHaveBeenCalled();
+    m.cleanup();
+  });
+
+  it("saves the pending switch before adding a provider", async () => {
+    const view = sampleView({ enabled: false, config: { ...sampleView().config, providers: [] } });
+    const settings = api({ value: "false" });
+    const m = mountAdmin({ api: makeApi(view), settingsApi: settings, initialEnabled: false, withOverlays: true });
+    await flush();
+    m.act("aiaEdit");
+    await flush();
+    m.act("aiaAdd");
+    await flush();
+    expect(textOf(m.root)).toContain("feature-ai");
+    expect(m.keep.store!.form().providers).toHaveLength(0);
+    m.cleanup();
+  });
+
+  it("edits nothing by metrics or check keys while the assistant is off or read-only", async () => {
+    const off = mountAdmin({ initialEnabled: false });
+    await flush();
+    off.act("aiaCheck");
+    expect(off.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
+    off.cleanup();
+
+    const ro = mountAdmin({ api: makeApi(sampleView({ writable: false, storeProblem: "full" })) });
+    await flush();
+    find(ro.root, (n) => n.props.id === "aia-row-metrics")!.props.onClick();
+    ro.act("aiaEdit");
+    expect(ro.flash).toHaveBeenCalledWith("read-only: full", "warn");
+    for (const n of all(ro.root, (x) => hasClass(x, "aia-key-set") || hasClass(x, "aia-add-model") || hasClass(x, "aia-show-add-model") || hasClass(x, "aia-key-test") || hasClass(x, "aia-key-edit"))) {
+      n.props.onClick?.({ currentTarget: decorateNode(n), preventDefault() {}, stopPropagation() {} });
+    }
+    await flush();
+    expect(ro.keep.store!.dirty()).toBe(false);
+    ro.cleanup();
+  });
+
+  it("resets console overrides of a Helm configuration from the notice", async () => {
+    const m = mountAdmin({ me: { inCluster: true }, api: makeApi(sampleView({ overriddenFields: ["limits"] })) });
+    await flush();
+    const btn = find(m.root, (n) => n.tag === "button" && hasClass(n, "aia-to-helm"))!;
+    expect(textOf(btn)).toBe("<Reset to Helm>");
+    btn.props.onClick();
+    expect(textOf(m.root)).toContain("Reset to Helm values");
+    form(m).props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.flash).toHaveBeenCalledWith("Reverted to Helm values");
+    m.cleanup();
+  });
+
+  it("says nobody used the assistant when there is no usage", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ usage: [] })) });
+    await flush();
+    expect(textOf(m.root)).toContain("Nobody has used the assistant today.");
+    m.cleanup();
+  });
+
+  it("leaving with a switch edit saves it first, then goes", async () => {
+    const settings = api({});
+    const m = mountAdmin({ settingsApi: settings, withOverlays: true });
+    await flush();
+    m.act("aiaEdit");
+    const go = vi.fn();
+    expect(m.getGuard()!("x", go)).toBe(false);
+    const save = all(m.root, (n) => n.tag === "button").filter((b) => textOf(b).includes("Save")).at(-1)!;
+    save.props.onClick?.({ preventDefault() {} });
+    all(m.root, (n) => n.tag === "form").at(-1)!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    for (const f of all(m.root, (n) => n.tag === "form")) f.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    await vi.waitFor(() => expect(settings.put).toHaveBeenCalled());
+    await flush();
+    await vi.waitFor(() => expect(go).toHaveBeenCalled());
+    m.cleanup();
+  });
+});
+
+describe("AdminAI: handlers that fire after their control went off", () => {
+  const byClass = (m: ReturnType<typeof mountAdmin>, cls: string) => find(m.root, (n) => hasClass(n, cls))!;
+  const click = (n: Node) => n.props.onClick({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+
+  it("turns the switch off with a click, and ignores a late remove once the settings are locked", async () => {
+    let locked = false;
+    const settings: SettingsApi = {
+      get: vi.fn(async () => sampleSettingsState({}, { value: "true", source: "web", readOnly: locked, readOnlyReason: "locked now" })),
+      put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+      managedText: "",
+    };
+    const m = mountAdmin({ settingsApi: settings });
+    await flush();
+    const sw = find(m.root, (n) => n.props.id === "aia-in-enabled")!;
+    const preventDefault = vi.fn();
+    sw.props.onMouseDown({ preventDefault }); // keeps the focus on the list
+    expect(preventDefault).toHaveBeenCalled();
+    click(sw);
+    expect(m.sst!.edits()["feature-ai"]).toBe("false");
+    click(find(m.root, (n) => n.props["aria-label"] === "Undo AI assistant switch change")!);
+    const remove = find(m.root, (n) => n.props["aria-label"] === "Remove the web value of feature-ai")!.props.onClick;
+    locked = true;
+    await m.sst!.reload();
+    await flush();
+    remove({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(m.sst!.edits()).toEqual({});
+    m.cleanup();
+  });
+
+  it("runs one key test at a time and saves no key once the file became read-only", async () => {
+    let done!: (v: { ok: true; latencyMs: number }) => void;
+    let writable = true;
+    const api = makeApi(sampleView(), {
+      get: vi.fn(async () => sampleView({ writable })),
+      checkDraft: vi.fn(() => new Promise<{ ok: true; latencyMs: number }>((r) => (done = r))),
+    });
+    const m = mountAdmin({ api });
+    await flush();
+    click(byClass(m, "aia-key-edit"));
+    const input = byClass(m, "aia-key-input");
+    const el = decorateNode(input);
+    el.value = "sk-new";
+    input.props.onInput({ currentTarget: el });
+    const test = byClass(m, "aia-key-test");
+    click(test);
+    click(test);
+    expect(api.checkDraft).toHaveBeenCalledTimes(1);
+    done({ ok: true, latencyMs: 5 });
+    await flush();
+    const save = byClass(m, "aia-key-set").props.onClick;
+    writable = false;
+    await m.keep.store!.reload();
+    await flush();
+    save({ preventDefault: vi.fn() });
+    await flush();
+    expect(api.setKey).not.toHaveBeenCalled();
+    m.cleanup();
+  });
+
+  it("adds a model once when Add is pressed again during its check", async () => {
+    let done!: (v: { ok: true; latencyMs: number }) => void;
+    const api = makeApi(sampleView({ config: { ...sampleView().config, providers: [{ ...sampleView().config.providers[0]!, models: [] }] } }), {
+      checkDraft: vi.fn(() => new Promise<{ ok: true; latencyMs: number }>((r) => (done = r))),
+    });
+    const m = mountAdmin({ api });
+    await flush();
+    const row = byClass(m, "aia-addmrow");
+    find(row, (n) => n.props.role === "combobox")!.props.onInput({ currentTarget: { value: "claude-opus" } });
+    const add = find(row, (n) => hasClass(n, "aia-add-model"))!;
+    click(add);
+    click(add);
+    expect(api.checkDraft).toHaveBeenCalledTimes(1);
+    done({ ok: true, latencyMs: 7 });
+    await flush();
+    expect(m.keep.store!.form().providers[0]!.models.map((x) => x.id)).toEqual(["claude-opus"]);
+    m.cleanup();
+  });
+
+  it("adds no listed model to providers the file sets", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ source: "file", fileFields: ["providers"] })) });
+    await flush();
+    m.act("top");
+    m.act("down"); // provider 0
+    m.act("aiaLoad");
+    await flush();
+    click(byClass(m, "aia-add-all"));
+    expect(m.flash).toHaveBeenLastCalledWith(expect.stringContaining("providers is set by the file"), "warn");
+    expect(m.keep.store!.dirty()).toBe(false);
+    m.cleanup();
+  });
+});
+
+describe("AdminAI: wording by deployment, counts and late answers", () => {
+  const settingsOf = (over: Partial<SettingInfo>, state: Partial<SettingsState> = {}): SettingsApi => ({
+    get: vi.fn(async () => sampleSettingsState(state, over)),
+    put: vi.fn(async () => ({ restarting: false, confirmBy: null, url: "" })),
+    managedText: "managed",
+  });
+  const byClass = (m: ReturnType<typeof mountAdmin>, cls: string) => find(m.root, (n) => hasClass(n, cls))!;
+  const byLabel = (m: ReturnType<typeof mountAdmin>, label: string) => find(m.root, (n) => n.props["aria-label"] === label)!;
+  const click = (n: Node) => n.props.onClick({ preventDefault: vi.fn(), stopPropagation: vi.fn(), currentTarget: decorateNode(n) });
+  const type = (n: Node, value: string) => {
+    const el = decorateNode(n);
+    el.value = value;
+    n.props.onInput({ currentTarget: el });
+    return el;
+  };
+  const provider = () => sampleView().config.providers[0]!;
+  const config = (over: Partial<AdminAIView["config"]>) => ({ ...sampleView().config, ...over });
+  const pill = (m: ReturnType<typeof mountAdmin>, label: string) => find(m.root, (n) => n.tag === "a" && textOf(n) === label)!;
+  const submitDialog = async (m: ReturnType<typeof mountAdmin>) => {
+    all(m.root, (n) => n.tag === "form").at(-1)!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+  };
+
+  it("names Helm or the config file for a field the file sets, and adds nothing with A", async () => {
+    for (const [inCluster, hint] of [
+      [false, "providers is set by the file of --ai-config: change it there"],
+      [true, "providers is set by Helm (ai.config.providers): change it with helm upgrade"],
+    ] as const) {
+      const m = mountAdmin({ me: { inCluster }, api: makeApi(sampleView({ source: "file", file: "", fileFields: ["providers"] })) });
+      await flush();
+      m.act("down"); // provider 0
+      const list = decorateNode(find(m.root, (n) => n.props.id === "aiadmin-list")!);
+      find(m.root, (n) => n.props.id === "aiadmin-list")!.props["on:keydown"]({ key: "A", target: list, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+      expect(m.flash).toHaveBeenLastCalledWith(hint, "warn");
+      expect(m.keep.store!.dirty()).toBe(false);
+      m.cleanup();
+    }
+  });
+
+  it("says in a cluster that Helm sets fields and that the console only stores the changed ones", async () => {
+    const m = mountAdmin({ me: { inCluster: true }, api: makeApi(sampleView({ source: "file", fileFields: ["guard"] })) });
+    await flush();
+    expect(textOf(m.root)).toContain("Set by ai.config in Helm values and disabled here: guard.");
+    m.keep.store!.edit((f) => ({ ...f, allowedGroups: ["ops"] }));
+    await flush();
+    expect(textOf(m.root)).toContain("Saving stores only the fields you change, in Secret k9w-ai; the fields ai.config sets stay as Helm has them.");
+    m.cleanup();
+
+    const stored = mountAdmin({ me: { inCluster: true }, api: makeApi(sampleView({ file: "" })) });
+    await flush();
+    expect(textOf(stored.root)).toContain("AI configuration is stored in the console (Secret k9w-ai).");
+    stored.cleanup();
+  });
+
+  it("names the config file for console overrides outside a cluster", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ overriddenFields: ["limits"] })) });
+    await flush();
+    expect(textOf(m.root)).toContain("Console overrides active over the config file (limits); unchanged fields still follow the file.");
+    m.cleanup();
+  });
+
+  it("counts providers and keys in the singular or plural in the reset dialog", async () => {
+    const two = config({ providers: [provider(), { ...provider(), id: "other" }] });
+    const cases = [
+      { keys: { claude: "web" } as Record<string, "web">, userKeys: { claude: 1 }, text: "(1 shared key, 1 personal key)" },
+      { keys: { claude: "web", other: "web" } as Record<string, "web">, userKeys: { claude: 2 }, text: "(2 shared keys, 2 personal keys)" },
+    ];
+    for (const c of cases) {
+      const m = mountAdmin({ api: makeApi(sampleView({ config: two, keys: c.keys, userKeys: c.userKeys })) });
+      await flush();
+      m.act("aiaReset");
+      expect(textOf(m.root)).toContain("overrides saved on this page (2 providers)");
+      expect(textOf(m.root)).toContain(c.text);
+      m.cleanup();
+    }
+  });
+
+  it("changes nothing when the provider to delete was already dropped by a reload", async () => {
+    let empty = false;
+    const api = makeApi(sampleView(), { get: vi.fn(async () => sampleView(empty ? { config: config({ providers: [] }) } : {})) });
+    const m = mountAdmin({ api });
+    await flush();
+    m.act("down");
+    m.act("aiaDelete");
+    empty = true;
+    await m.keep.store!.reload();
+    await flush();
+    await submitDialog(m);
+    expect(m.keep.store!.form().providers).toHaveLength(0);
+    expect(m.keep.store!.dirty()).toBe(false);
+    m.cleanup();
+  });
+
+  it("shows a default of on for the switch: baseline, reset and revert labels", async () => {
+    const out = mountAdmin({ settingsApi: settingsOf({ value: "false", default: "true", source: "web" }) });
+    await flush();
+    expect(byLabel(out, "Reset AI assistant switch to default").props.title).toBe("Reset to default (on)");
+    expect(textOf(out.root)).toContain("default on");
+    const badge = find(out.root, (n) => n.props["data-switch-source"] !== undefined)!;
+    expect(badge.props.title).toContain(": on)");
+    out.cleanup();
+
+    const inside = mountAdmin({ me: { inCluster: true }, settingsApi: settingsOf({ value: "false", default: "true", source: "web" }) });
+    await flush();
+    expect(byLabel(inside, "Revert feature-ai to Helm").props.title).toBe("Revert to Helm (on) — removes console override");
+    expect(textOf(inside.root)).toContain("Helm on");
+    inside.cleanup();
+  });
+
+  it("shows the server's own switch state while the settings are still loading", async () => {
+    const m = mountAdmin({ settingsApi: { ...settingsOf({}), get: vi.fn(() => new Promise<SettingsState>(() => {})) } });
+    await flush();
+    expect(textOf(find(m.root, (n) => n.props["data-switch-readonly"] !== undefined)!)).toBe("on");
+    m.act("aiaEdit");
+    expect(m.flash).toHaveBeenCalledWith("Loading settings…", "warn");
+    m.cleanup();
+  });
+
+  it("marks the switch as the default when web settings are disabled and the assistant is off", async () => {
+    const api: SettingsApi = { ...settingsOf({}), get: vi.fn(async () => Promise.reject(new Error("started with --ignore-settings"))) };
+    const m = mountAdmin({ api: makeApi(sampleView({ enabled: false })), settingsApi: api });
+    await flush();
+    expect(find(m.root, (n) => n.props["data-switch-source"] !== undefined)!.props["data-source-state"]).toBe("default");
+    m.cleanup();
+  });
+
+  it("tells a cluster admin that ai.enabled is set by Helm", async () => {
+    const m = mountAdmin({ me: { inCluster: true }, settingsApi: settingsOf({ deploymentSet: true }) });
+    await flush();
+    m.act("aiaEdit");
+    expect(m.flash).toHaveBeenCalledWith("feature-ai is set by Helm (ai.enabled): change it with helm upgrade --set ai.enabled=…", "warn");
+    expect(m.sst!.edits()).toEqual({});
+    m.cleanup();
+  });
+
+  it("ignores a late remove of the web value once the setting is no longer from the web", async () => {
+    let source: "web" | "flag" = "web";
+    const api: SettingsApi = { ...settingsOf({}), get: vi.fn(async () => sampleSettingsState({}, { value: "true", source })) };
+    const m = mountAdmin({ settingsApi: api });
+    await flush();
+    const remove = byLabel(m, "Remove the web value of feature-ai").props.onClick;
+    source = "flag";
+    await m.sst!.reload();
+    await flush();
+    remove({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(m.sst!.edits()).toEqual({});
+    m.cleanup();
+  });
+
+  it("asks to save the switch before limits can be added to an assistant that is not on yet", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ enabled: false })), settingsApi: settingsOf({ value: "false", source: "default" }) });
+    await flush();
+    m.act("aiaEdit");
+    m.act("aiaGroupRow");
+    expect(m.flash).toHaveBeenLastCalledWith("save the AI assistant switch first to enable editing (feature-ai)", "warn");
+    m.cleanup();
+  });
+
+  it("offers to save the switch from Add provider when the pending switch would turn it on", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ writable: false })), settingsApi: settingsOf({ value: "false", source: "default" }) });
+    await flush();
+    m.act("aiaEdit");
+    await flush();
+    const add = byClass(m, "aia-add-provider");
+    expect(add.props.title).toBe("Save the AI assistant switch, then add a provider (a)");
+    expect(add.props.disabled).toBe(false);
+    m.cleanup();
+  });
+
+  it("jumps from the pills of a new and of a since-removed provider", async () => {
+    const m = mountAdmin();
+    await flush();
+    m.act("aiaAdd");
+    await flush();
+    const row = document.getElementById("aia-row-p1") as any;
+    row.scrollIntoView = vi.fn();
+    click(pill(m, "add provider (new)"));
+    expect(row.scrollIntoView).toHaveBeenCalled();
+
+    const key = find(m.root, (n) => n.props.id === "aia-key-p1")!;
+    type(key, "sk-new");
+    await flush();
+    expect(pill(m, "shared key (#2)")).toBeDefined();
+
+    const stale = pill(m, "add provider (new)").props.onClick;
+    const list = find(m.root, (n) => n.props.id === "aiadmin-list") as any;
+    const section = { scrollIntoView: vi.fn() };
+    list.querySelector = vi.fn(() => section);
+    m.keep.store!.discard();
+    await flush();
+    stale({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(list.querySelector).toHaveBeenCalledWith('[aria-label="Providers"]');
+    expect(section.scrollIntoView).toHaveBeenCalled();
+    m.cleanup();
+  });
+
+  it("keeps the cursor when a change pill names a row the switched-off page no longer lists", async () => {
+    const m = mountAdmin();
+    await flush();
+    m.keep.store!.edit((f) => ({ ...f, providers: [{ ...f.providers[0]!, label: "Renamed" }] }));
+    await flush();
+    const jump = pill(m, "change provider claude").props.onClick;
+    m.act("aiaEdit"); // switch off
+    await flush();
+    jump({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(hasClass(find(m.root, (n) => n.props.id === "aia-row-enabled")!, "set-sel")).toBe(true);
+    m.cleanup();
+  });
+
+  it("saves a key that was tested already, and reports a key the server refuses", async () => {
+    const api = makeApi(sampleView(), { setKey: vi.fn(async () => Promise.reject(new Error("key refused"))) });
+    const m = mountAdmin({ api });
+    await flush();
+    click(byClass(m, "aia-key-edit"));
+    type(byClass(m, "aia-key-input"), "sk-new");
+    click(byClass(m, "aia-key-test"));
+    await flush();
+    m.act("aiaSave");
+    await flush();
+    expect(api.checkDraft).toHaveBeenCalledTimes(1);
+    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-new");
+    expect(m.flash).not.toHaveBeenCalledWith(expect.stringContaining("saved: it is never shown again"), "ok");
+    m.cleanup();
+  });
+
+  it("tests a key with one listed model and with an unknown effort", async () => {
+    const one = makeApi(sampleView({ config: config({ providers: [{ ...provider(), models: [] }] }) }), {
+      models: vi.fn(async () => [{ id: "m1", label: "M1" }]),
+    });
+    const m = mountAdmin({ api: one });
+    await flush();
+    click(byClass(m, "aia-key-edit"));
+    type(byClass(m, "aia-key-input"), "sk-new");
+    click(byClass(m, "aia-key-test"));
+    await flush();
+    expect(textOf(byClass(m, "aia-key-test-state"))).toBe("ok, 1 model");
+    m.cleanup();
+
+    const bogus = makeApi(sampleView({ config: config({ providers: [{ ...provider(), models: [{ id: "x", label: "X", effort: "bogus" as never, maxTokens: 0 }] }] }) }));
+    const n = mountAdmin({ api: bogus });
+    await flush();
+    click(byClass(n, "aia-key-edit"));
+    type(byClass(n, "aia-key-input"), "sk-new");
+    click(byClass(n, "aia-key-test"));
+    await flush();
+    expect(vi.mocked(bogus.checkDraft).mock.calls[0]![0]).not.toHaveProperty("effort");
+    n.cleanup();
+  });
+
+  it("puts the focus in the empty key field with w when no key is configured", async () => {
+    const m = mountAdmin({ api: makeApi(sampleView({ keys: {} })) });
+    await flush();
+    m.act("down");
+    const el = decorateNode(byClass(m, "aia-key-input"));
+    m.act("aiaKey");
+    expect(el.focus).toHaveBeenCalled();
+    m.cleanup();
+  });
+
+  it("works on an empty configuration: a new provider is checked live", async () => {
+    const api = makeApi(sampleView({ config: {} as AdminAIView["config"], keys: {}, userKeys: {} }));
+    const m = mountAdmin({ api });
+    await flush();
+    m.act("aiaAdd");
+    await flush();
+    type(byLabel(m, "Provider id"), "claude");
+    type(byClass(m, "aia-key-input"), "sk-live");
+    await flush();
+    const row = byClass(m, "aia-addmrow");
+    find(row, (n) => n.props.role === "combobox")!.props.onInput({ currentTarget: { value: "claude-opus" } });
+    click(find(row, (n) => hasClass(n, "aia-add-model"))!);
+    await flush();
+    expect(m.keep.store!.form().providers[0]!.models.map((x) => x.id)).toEqual(["claude-opus"]);
+    m.act("bottom");
+    m.act("top");
+    m.act("down");
+    m.act("down"); // the model
+    type(byClass(m, "aia-key-input"), "sk-live");
+    m.act("aiaCheck");
+    await flush();
+    expect(api.check).not.toHaveBeenCalled();
+    expect(api.checkDraft).toHaveBeenCalledTimes(2);
+    m.cleanup();
+  });
+});

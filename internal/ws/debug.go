@@ -562,7 +562,16 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 			if c.ctx.Err() != nil {
 				ev.Reason = endDisconnected
 			}
+			// Ended by the server (a switch turned off, access taken away) while
+			// the pod was being made: the client still waits to be told.
+			ex := st.expireErr.Load()
+			if r := st.reason(); ex != nil && r != "" {
+				ev.Reason = r
+			}
 			c.audit(ev)
+			if ex != nil {
+				c.sendDebugFinal(st, errReasonFrame(st.id, ex.code, ex.reason, ex.message))
+			}
 			return
 		}
 		if reason, statusCode, msg := classifyDebugCreateErr(kube.DebugMode(m.Mode), targetNS, createErr); reason != "" {

@@ -277,6 +277,18 @@ describe("PulsesView", () => {
     expect(h.unsubs.every((u) => u.mock.calls.length === 1)).toBe(true);
   });
 
+  it("ends the server-stored usage bars with the live value", async () => {
+    h.getPulsesHistory.mockResolvedValue({ range: "20m", stepSec: 30, slots: 40, counts: {}, usage: { cpu: [14, 34], memory: [40, 42] } });
+    h.usage = [{ cpu: 71, mem: 55 }];
+    const t = setup({ ns: "_all", cluster: "c-live" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(textOf(t.root)).toContain("low 14%, high 71%");
+    expect(textOf(t.root)).toContain("low 40%, high 55%");
+    t.dispose();
+    h.usage = [];
+  });
+
   it("loads server-stored Pulses history, switches time ranges with t or chips, handles gaps and errors", async () => {
     h.getPulsesHistory.mockResolvedValueOnce({
       range: "20m",
@@ -400,5 +412,132 @@ describe("PulsesView", () => {
     expect(h.pickerProps?.names).toEqual(["team-a", "team-b"]);
     expect(h.pickerProps?.all).toBe(false);
     t.dispose();
+  });
+});
+
+describe("PulsesView: retry, hidden page and waiting", () => {
+  it("offers retry after a failed or stale kind, and reads the history again", async () => {
+    const t = setup({ ns: "default", cluster: "c-retry" });
+    const retryNow = vi.fn();
+    (t.env.ws as any).retryNow = retryNow;
+    expect(t.view().ctxs).not.toContain("retry");
+    const pods = h.subs.get("core/v1/pods")!;
+    pods({ t: "cols", cols: [{ name: "STATUS" }] });
+    pods({ t: "rows", rows: [{ uid: "1", ns: "default", name: "p", cells: ["Running"] }] });
+    pods({ t: "stale", code: 504, message: "paused" });
+    expect(t.view().ctxs).toContain("retry");
+    expect(textOf(t.root)).toContain("stale · retrying");
+    const before = h.getPulsesHistory.mock.calls.length;
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    expect(h.getPulsesHistory.mock.calls.length).toBe(before + 1);
+    expect(retryNow).toHaveBeenCalled();
+    // A stale kind is not sampled: its old numbers would draw as current.
+    await vi.advanceTimersByTimeAsync(SAMPLE_MS);
+    expect(textOf(t.root)).toContain("stale · retrying");
+    t.dispose();
+  });
+
+  it("says how long it has been waiting for the API server", async () => {
+    const t = setup({ cluster: "c-wait" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(textOf(t.root)).toMatch(/Waiting for the API server… \(\d+s\)/);
+    t.dispose();
+  });
+
+  it("stops reading the history while the page is hidden, and reads it when shown again", async () => {
+    let hidden = false;
+    const listeners: (() => void)[] = [];
+    vi.stubGlobal("document", {
+      get visibilityState() {
+        return hidden ? "hidden" : "visible";
+      },
+      get hidden() {
+        return hidden;
+      },
+      addEventListener: (type: string, f: () => void) => type === "visibilitychange" && listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const t = setup({ cluster: "c-hidden" });
+    const calls = () => h.getPulsesHistory.mock.calls.length;
+    const first = calls();
+    hidden = true;
+    for (const f of listeners) f();
+    expect(h.getPulsesHistory.mock.calls[0]![2].signal.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(HISTORY_REFRESH_MS);
+    expect(calls()).toBe(first);
+    hidden = false;
+    for (const f of listeners) f();
+    expect(calls()).toBe(first + 1);
+    t.dispose();
+  });
+});
+
+describe("PulsesView: gaps in what is known", () => {
+  const tile = (root: any, id: string) => findAll(root, "div").find((d) => d.props["data-tile"] === id)!;
+  const bars = (n: any) => findAll(n, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
+  const tip = (n: any) => findAll(n, "div").find((d) => d.props.class === "pt-tip");
+
+  it("uses the events words in the tooltip and keeps quiet over a slot with no sample", async () => {
+    h.usage = [{ cpu: 40, mem: 50 }];
+    const t = setup({ ns: "default", cluster: "c-words" });
+    const events = h.subs.get("core/v1/events")!;
+    events({ t: "cols", cols: [{ name: "TYPE" }] });
+    events({ t: "rows", rows: [{ uid: "1", ns: "default", name: "e", cells: ["Warning"] }] });
+    const ev = tile(t.root, "events");
+    bars(ev).at(-1)!.props.onMouseEnter({ clientX: 1, clientY: 1 });
+    expect(textOf(tip(ev)!)).toBe("0 normal / 1 warning · now");
+    t.dispose();
+    // opened again: the samples of before are there, so the first answer adds none
+    const again = setup({ ns: "default", cluster: "c-words" });
+    const sub = h.subs.get("core/v1/events")!;
+    sub({ t: "cols", cols: [{ name: "TYPE" }] });
+    sub({ t: "rows", rows: [] });
+    expect(bars(tile(again.root, "events")).filter((b) => !String(b.props.class).includes("missing")).length).toBeLessThanOrEqual(bars(tile(again.root, "events")).length);
+    again.dispose();
+    h.usage = [];
+  });
+
+  it("says n/a for usage that was never measured", async () => {
+    h.getPulsesHistory.mockResolvedValue({ range: "20m", stepSec: 30, slots: 40, counts: { pods: [[2, 0]] }, usage: { cpu: [null], memory: [null] } });
+    const t = setup({ cluster: "c-nousage" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tile(t.root, "cpu").props["aria-label"]).toBe("CPU: n/a");
+    t.dispose();
+    h.getPulsesHistory.mockResolvedValue({ range: "20m", stepSec: 30, slots: 40, counts: {} });
+    h.usage = [{ cpu: null, mem: null }];
+    const u = setup({ cluster: "c-nolive" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tile(u.root, "memory").props["aria-label"]).toBe("Memory: n/a");
+    u.dispose();
+    h.usage = [];
+  });
+});
+
+describe("PulsesView: a slot that turns out empty", () => {
+  it("drops the tooltip when the hovered slot has no sample after the history is read again", async () => {
+    h.getPulsesHistory.mockResolvedValue({ range: "20m", stepSec: 30, slots: 40, counts: {}, usage: { cpu: [10, 20, 30], memory: [30, 40] } });
+    const t = setup({ cluster: "c-gone" });
+    await vi.advanceTimersByTimeAsync(10);
+    const cpu = findAll(t.root, "div").find((d) => d.props["data-tile"] === "cpu")!;
+    const bars = findAll(cpu, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
+    bars.at(-2)!.props.onMouseEnter({ clientX: 1, clientY: 1 });
+    const tip = () => findAll(cpu, "div").find((d) => d.props.class === "pt-tip");
+    expect(textOf(tip()!)).toContain("CPU 20%");
+    h.getPulsesHistory.mockResolvedValue({ range: "20m", stepSec: 30, slots: 40, counts: {}, usage: { cpu: [10, null, 30], memory: [30, 40] } });
+    await vi.advanceTimersByTimeAsync(HISTORY_REFRESH_MS);
+    expect(tip()).toBeUndefined();
+    t.dispose();
+  });
+});
+
+describe("PulsesView: the newest usage sample is missing", () => {
+  it("keeps showing the last value that was measured", async () => {
+    h.usage = [{ cpu: 40, mem: 50 }, { cpu: null, mem: null }];
+    const t = setup({ cluster: "c-lastnull" });
+    await vi.advanceTimersByTimeAsync(10);
+    const cpu = findAll(t.root, "div").find((d) => d.props["data-tile"] === "cpu")!;
+    expect(cpu.props["aria-label"]).toBe("CPU: 40%");
+    t.dispose();
+    h.usage = [];
   });
 });

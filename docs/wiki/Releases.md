@@ -19,6 +19,7 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 - **Terminal:** `Esc` at the prompt leaves the terminal's input, so `:pods` or `:nodes` works from there; `Esc` again or a click goes back in. Full-screen programs such as vim and less still get `Esc`; for any other program, `Ctrl-[` sends it.
 - New terminal: namespaces, pods, containers and nodes are indented as a tree, and the cluster starts open when there is only one. The upload and download forms are narrower.
 - User guide: each section is a page of its own, and `h` / `l` turn the pages.
+- Fixes: a debug session that the server ends while its pod is being created says why; the backup prefix `/` counts as no prefix; small fixes in the theme picker, the identity check and the upload size message.
 
 ## v0.19.4 (2026-12-24)
 

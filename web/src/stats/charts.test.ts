@@ -428,3 +428,39 @@ describe("BarList", () => {
     dispose();
   });
 });
+
+describe("charts with a custom format and pointer-less hovering", () => {
+  const times = [0, 3600];
+  const tip = (root: Node, cls: string) => findAll(root, "div").find((d) => String(d.props.class ?? "").includes(cls))!;
+
+  it("keeps fractional axis steps for durations, and whole ones for counts", () => {
+    const bars = mount(() => BarChart({ label: "Latency", times, step: "hour", series: [{ key: "a", label: "A", color: "red", values: [1, 0] }], fmt: fmtMs }));
+    const ticks = (r: Node) => findAll(r, "text").filter((t) => t.props["text-anchor"] === "end").map(textOf);
+    expect(ticks(bars.root).length).toBeGreaterThan(2);
+    bars.dispose();
+    const lines = mount(() => LineChart({ label: "Users", times, step: "hour", lines: [{ key: "a", label: "A", color: "red", values: [1, 1] }], fmt: fmtCount }));
+    expect(ticks(lines.root)).toEqual(["0", "1"]);
+    lines.dispose();
+  });
+
+  it("anchors the share tooltip to its segment on the side with room", () => {
+    const { root, dispose } = mount(() => ShareBar({ label: "Turns", parts: [{ key: "a", label: "A", color: "red", value: 1 }, { key: "b", label: "B", color: "blue", value: 8 }, { key: "c", label: "C", color: "gray", value: 1 }] }));
+    const seg = (i: number) => findAll(root, "rect")[i]!;
+    const at = (i: number) => (seg(i).props.onMouseEnter({}), tip(root, "sc-tip-share").props.style);
+    expect(at(0)).toEqual({ left: "5%", transform: "translateX(-12%)" });
+    expect(at(1)).toEqual({ left: "50%", transform: "translateX(-50%)" });
+    expect(at(2)).toEqual({ left: "95%", transform: "translateX(-88%)" });
+    dispose();
+  });
+
+  it("keeps the tooltip when another row loses focus, and shows no share of nothing", () => {
+    const { root, dispose } = mount(() => BarList({ label: "IPs", color: "green", rows: [{ name: "a", value: 0, text: "0", flagged: true }, { name: "b", value: 0, text: "0" }] }));
+    const items = findAll(root, "li");
+    items[0]!.props.onFocus();
+    items[1]!.props.onBlur();
+    const t = tip(root, "sc-tip-list");
+    expect(textOf(t).trim()).toBe("a: 0");
+    expect(findAll(t, "span")[0]!.props.style.background).toBe("var(--error)");
+    dispose();
+  });
+});

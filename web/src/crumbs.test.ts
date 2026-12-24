@@ -53,3 +53,17 @@ describe("crumbsFor", () => {
     ]);
   });
 });
+
+describe("statistics breadcrumbs under the admin pages", () => {
+  const stats = (prevName: string | undefined, q = "") => {
+    const prev = prevName === undefined ? "/ns/_/admin" : `/ns/_/admin/${prevName}`;
+    return crumbsFor({ route: { ns: "_", resource: "admin", name: "stats", ...(q ? { stats: q } : {}) }, stack: [prev] }).map((c) => c.label);
+  };
+
+  it("does not repeat the words the parent already shows", () => {
+    expect(stats(undefined)).toEqual(["admin", "stats"]);
+    expect(stats("audit").slice(-2)).toEqual(["admin", "stats"]);
+    expect(stats("stats")).toContain("overview");
+    expect(stats("stats", "tab=users").slice(-1)).toEqual(["users"]);
+  });
+});

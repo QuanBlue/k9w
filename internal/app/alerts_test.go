@@ -712,7 +712,7 @@ func TestAlertsWatchWithProtectionOffDeliversPodFinding(t *testing.T) {
 	// the Hidden callback when protection is off), then advance the fake clock past
 	// the grouping window so the alert is delivered.
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if open, _ := root.do("GET", defaultAlertsPath, "").json()["open"].([]any); len(open) > 0 {
+		if open, _ := root.do("GET", defaultAlertsPath, "").json()["open"].(float64); open > 0 {
 			break
 		}
 	}

@@ -73,3 +73,15 @@ describe("focusTrap", () => {
     expect(root.focus).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("focusTrap with nothing focused", () => {
+  it("starts at the first control", () => {
+    const a = mkEl();
+    const b = mkEl();
+    vi.stubGlobal("getComputedStyle", () => ({ position: "static" }));
+    vi.stubGlobal("document", { activeElement: null });
+    expect(trapTab({ querySelectorAll: () => [a, b] } as any, { key: "Tab", preventDefault: vi.fn(), stopPropagation: vi.fn() } as any)).toBe(true);
+    expect(a.focus).toHaveBeenCalledTimes(1);
+    expect(b.focus).not.toHaveBeenCalled();
+  });
+});

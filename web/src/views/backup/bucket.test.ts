@@ -569,6 +569,12 @@ describe("the panel", () => {
     expect(findAll(r.root, "button").find((b) => b.props["data-act"] === "run")!.props.disabled).toBe(true);
     expect(textOf(byAttr(r.root, "data-bucket-empty")!)).toContain("No backup in s3://k9w-backups/k9w/ yet");
     expect(textOf(byAttr(r.root, "data-bucket-last")!)).toBe("none yet");
+    // Enter on the status row starts nothing while a run is going on.
+    const onRun = vi.fn();
+    const again = renderSections({ m, now: Date.now(), onRestore() {}, onRun, onRefresh() {} });
+    again.sections[0]!.rows!.find((x) => x.actions?.some((a) => a.act === "run"))!.onActivate!();
+    expect(onRun).not.toHaveBeenCalled();
+    again.dispose();
     r.dispose();
     m.dispose();
   });

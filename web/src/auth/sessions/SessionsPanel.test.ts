@@ -150,6 +150,10 @@ describe("SessionsPanel", () => {
     await flush();
     expect(findAll(t.root, "div").filter((d) => d.props.role === "option")).toHaveLength(1);
     t.dispose();
+    // A focus request that arrives after the panel left does nothing.
+    listFocus.mockClear();
+    t.focusPanel();
+    expect(listFocus).not.toHaveBeenCalled();
 
     // Missing idleSeconds falls back to 0 min
     vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ sessions: [] })));
@@ -161,7 +165,7 @@ describe("SessionsPanel", () => {
 
   it("does not steal focus on load when autoFocus is false and focus is elsewhere", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ idleSeconds: 600, sessions: [session()] })));
-    (document as any).activeElement = { tagName: "DIV", closest: (s: string) => (s === ".passkeys" ? {} : null) };
+    (document as any).activeElement = { tagName: "DIV", closest: (s: string): object | null => (s === ".passkeys" ? {} : null) };
     const t = mount({ autoFocus: false });
     const bodyFocus = vi.spyOn(t.body, "focus");
     await flush();
@@ -365,4 +369,48 @@ describe("SessionsPanel", () => {
     resolveLate(jsonRes({ idleSeconds: 60, sessions: [] }));
     await flush();
   });
+  it.each([
+    ["the admin side menu", { tagName: "DIV", closest: (s: string): object | null => (s === ".admin-side" ? {} : null) }, false],
+    ["the other profile panel", { tagName: "DIV", closest: (s: string): object | null => (s === ".passkeys" ? {} : null) }, false],
+    ["a button elsewhere", { tagName: "BUTTON", closest: (): object | null => null }, false],
+    ["a field elsewhere", { tagName: "INPUT", closest: (): object | null => null }, false],
+    ["nothing in particular", { tagName: "DIV", closest: (): object | null => null }, true],
+    ["a button of its own", { tagName: "BUTTON", inside: true, closest: (): object | null => null }, true],
+  ] as const)("on load with the focus on %s, takes the focus: %#", async (_where, active, takes) => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ idleSeconds: 600, sessions: [session()] })));
+    (document as any).activeElement = active;
+    const t = mount();
+    const focus = vi.fn();
+    (t.body as any).contains = (el: { inside?: boolean }) => !!el.inside;
+    (t.body as any).querySelector = () => ({ focus });
+    await flush();
+    await flush();
+    expect(focus.mock.calls.length > 0).toBe(takes);
+    t.dispose();
+  });
+
+  it("counts a single other session in the singular when the others ended while the dialog was open", async () => {
+    let others = ["s2", "s3"];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        !init?.method || init.method === "GET"
+          ? jsonRes({ idleSeconds: 600, sessions: [session({ id: "cur", current: true }), ...others.map((id) => session({ id }))] })
+          : jsonRes({}),
+      ),
+    );
+    const onFlash = vi.fn();
+    const t = mount({ onFlash });
+    await flush();
+    findAll(t.root, "button").find((b) => textOf(b).includes("End other sessions"))!.props.onClick();
+    others = ["s2"];
+    t.reloadPanel();
+    await flush();
+    findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    await flush();
+    expect(onFlash).toHaveBeenCalledWith("ended 1 other session", "ok");
+    t.dispose();
+  });
+
 });

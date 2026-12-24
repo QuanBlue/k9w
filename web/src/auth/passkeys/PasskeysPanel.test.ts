@@ -76,6 +76,7 @@ describe("PasskeysPanel", () => {
   function mount(opts: { onFlash?: (m: string) => void; onChanged?: () => void; autoFocus?: boolean } = {}) {
     const root = createNode("root");
     let focusPanel: (() => void) | undefined;
+    let reloadPanel: (() => void) | undefined;
     const dispose = render(
       () =>
         createComponent(PasskeysPanel as any, {
@@ -83,6 +84,7 @@ describe("PasskeysPanel", () => {
           onChanged: opts.onChanged,
           autoFocus: opts.autoFocus ?? true,
           focusRef: (fn: () => void) => (focusPanel = fn),
+          reloadRef: (fn: () => void) => (reloadPanel = fn),
         }) as any,
       root,
     );
@@ -117,7 +119,7 @@ describe("PasskeysPanel", () => {
       body.props["on:keydown"](e);
       return e;
     };
-    return { root, body, key, scrollIntoView, focusPanel: () => focusPanel?.(), dispose };
+    return { root, body, key, scrollIntoView, focusPanel: () => focusPanel?.(), reloadPanel: () => reloadPanel?.(), dispose };
   }
 
   it("renders loading, unavailable, unsupported, empty, max, tags, and keyboard/mouse navigation", async () => {
@@ -192,12 +194,19 @@ describe("PasskeysPanel", () => {
     t.focusPanel();
     expect(t.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     expect(listFocus).toHaveBeenCalled();
+    t.reloadPanel();
+    await flush();
+    expect(vi.mocked(fetch).mock.calls.filter((c) => String(c[0]).endsWith("/credentials")).length).toBeGreaterThan(1);
     t.dispose();
+    // A focus request that arrives after the panel left does nothing.
+    listFocus.mockClear();
+    t.focusPanel();
+    expect(listFocus).not.toHaveBeenCalled();
   });
 
   it("does not steal focus on load when autoFocus is false and focus is elsewhere", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonRes(listPayload())));
-    const other = { tagName: "DIV", closest: (s: string) => (s === ".sessions" ? {} : null) };
+    const other = { tagName: "DIV", closest: (s: string): object | null => (s === ".sessions" ? {} : null) };
     (document as any).activeElement = other;
     const t = mount({ autoFocus: false });
     const bodyFocus = vi.spyOn(t.body, "focus");
@@ -533,4 +542,24 @@ describe("PasskeysPanel", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
     t.dispose();
   });
+  it.each([
+    ["the admin side menu", { tagName: "DIV", closest: (s: string): object | null => (s === ".admin-side" ? {} : null) }, false],
+    ["the other profile panel", { tagName: "DIV", closest: (s: string): object | null => (s === ".passkeys" ? {} : null) }, false],
+    ["a button elsewhere", { tagName: "BUTTON", closest: (): object | null => null }, false],
+    ["a field elsewhere", { tagName: "INPUT", closest: (): object | null => null }, false],
+    ["nothing in particular", { tagName: "DIV", closest: (): object | null => null }, true],
+    ["a button of its own", { tagName: "BUTTON", inside: true, closest: (): object | null => null }, true],
+  ] as const)("on load with the focus on %s, takes the focus: %#", async (_where, active, takes) => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes(listPayload())));
+    (document as any).activeElement = active;
+    const t = mount();
+    const focus = vi.fn();
+    (t.body as any).contains = (el: { inside?: boolean }) => !!el.inside;
+    (t.body as any).querySelector = () => ({ focus });
+    await flush();
+    await flush();
+    expect(focus.mock.calls.length > 0).toBe(takes);
+    t.dispose();
+  });
+
 });

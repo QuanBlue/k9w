@@ -252,4 +252,16 @@ describe("TgSecretScreen", () => {
     expect(textOf(t3.root)).toContain("no data keys");
     t3.dispose();
   });
+  it("shows an empty value for a key the Secret holds without one", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ cluster: "c", namespace: "n", name: "s", type: "Opaque", data: { blank: null } })));
+    const t = mount();
+    findAll(t.root, "button").find((b) => textOf(b).includes("Show Secret"))!.props.onClick();
+    await flush();
+    expect(textOf(t.root)).toContain("blank");
+    expect(textOf(t.root)).not.toContain("null");
+    expect(textOf(t.root)).toContain("Hiding in");
+    t.dispose();
+  });
+
+
 });

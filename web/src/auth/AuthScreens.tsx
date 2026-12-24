@@ -839,7 +839,7 @@ export function StepUpDialog(): JSX.Element {
         setMethods(m);
         // A passkey is the first choice, unless a code is being typed.
         if (code() === "") {
-          queueMicrotask(() => alive && code() === "" && (passkeyButton ?? input ?? cancelButton).focus());
+          queueMicrotask(() => alive && code() === "" && (passkeyButton ?? (hasCode() ? input! : cancelButton)).focus());
         }
       })
       .catch(() => {});

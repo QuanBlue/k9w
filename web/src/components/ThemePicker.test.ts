@@ -174,3 +174,32 @@ describe("ThemePicker", () => {
     expect(docKeys.size).toBe(0);
   });
 });
+
+describe("ThemePicker: keys with nothing left to choose", () => {
+  it("stages no Auto theme when the filter matches none", async () => {
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ThemePicker as any, { onClose: vi.fn() }) as any, root);
+    await Promise.resolve();
+    const input = findAll(root, "input")[0] as ExtraNode;
+    (input.props.onInput as (e: unknown) => void)({ currentTarget: { value: "no-such-theme" }, target: { value: "no-such-theme" } });
+    const before = textOf(root);
+    fireKey("a");
+    expect(textOf(root)).toBe(before);
+    expect(before).not.toContain("Auto dark set to");
+    dispose();
+  });
+});
+
+describe("ThemePicker: a row button that outlived the filter", () => {
+  it("sets no Auto theme", async () => {
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ThemePicker as any, { onClose: vi.fn() }) as any, root);
+    await Promise.resolve();
+    const auto = findAll(root, "button").find((b) => textOf(b) === "auto")!.props.onClick;
+    const input = findAll(root, "input")[0]!;
+    input.props.onInput({ currentTarget: { value: "no-such-theme" }, target: { value: "no-such-theme" } });
+    auto({ stopPropagation: vi.fn() });
+    expect(textOf(root)).not.toMatch(/Auto (dark|light) set to/);
+    dispose();
+  });
+});

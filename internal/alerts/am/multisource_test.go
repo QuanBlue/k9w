@@ -110,3 +110,17 @@ func TestClip(t *testing.T) {
 		t.Fatalf("Clip = %q", got)
 	}
 }
+
+func TestMultiSourceDropsChangesNobodyReads(t *testing.T) {
+	f := &fakeSource{ch: make(chan string)}
+	ch := MultiSource(f).Changed()
+	// The channel holds 64. An unbuffered send returns once it is taken, so
+	// after 66 more sends the 65th has been handled and dropped.
+	for range 67 {
+		f.ch <- "c"
+	}
+	close(f.ch)
+	if len(ch) != 64 {
+		t.Fatalf("buffered %d", len(ch))
+	}
+}

@@ -1,5 +1,7 @@
+import { terminals } from "./term/sessions";
 import { createSignal, useContext } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { linkedConv, setLinkedConv } from "./ai/convLink";
 import { keepRecentFailures, type Me } from "./api";
 import { openRowMenu } from "./components/ContextMenu";
 import { HELM_GROUP } from "./helm";
@@ -1765,5 +1767,451 @@ describe("App: less common routes, commands and keys", () => {
     await vi.waitFor(() => expect(captured.dialogs.get("the namespace picker")?.names).toBeNull());
     captured.dialogs.get("the namespace picker").onClose();
     m2.dispose();
+  });
+});
+
+describe("App shell: newer areas", () => {
+  const runCmd = (cmd: string) => {
+    press(":");
+    captured.promptProps.onSubmit(cmd);
+  };
+  const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status });
+  const ready = () => vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+  const flashes = (m: { root: any }) => textOf(findAll(m.root, "div").find((d) => d.props.class === "toast-stack")!);
+
+  it("opens the terminals, traffic map and alerts by command and keeps their addresses canonical", async () => {
+    const me: Me = { ...ADMIN_ME, clusterId: "tm", features: { ...ADMIN_ME.features, trafficmap: true } };
+    const m = mountApp({ me });
+    await ready();
+
+    runCmd("term");
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-terminals" });
+    expect(captured.views.has("Terminals")).toBe(true);
+    runCmd("term");
+    m.router.navigate({ ns: "shop", resource: "k9w-terminals" });
+    await Promise.resolve();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-terminals" });
+    m.router.navigate({ ns: "_", resource: "k9w-terminals", name: "t1" });
+    expect(textOf(m.root)).toContain("the terminals have no object views");
+
+    runCmd("traffic");
+    expect(m.router.route()).toMatchObject({ ns: "_all", resource: "traffic" });
+    expect(captured.views.has("Traffic")).toBe(true);
+    runCmd("traffic shop");
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "traffic" });
+    m.router.navigate({ ns: "_", resource: "traffic" });
+    await Promise.resolve();
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "traffic" });
+    m.router.navigate({ ns: "shop", resource: "traffic", name: "x" });
+    expect(textOf(m.root)).toContain("traffic map has no object views");
+    captured.views.delete("Traffic");
+    m.router.navigate({ ns: "shop", resource: "deployments", name: "web", view: "traffic" });
+    expect(captured.views.get("Traffic")?.focusRes?.resource).toBe("deployments");
+    m.router.navigate({ ns: "shop", resource: "pods", name: "p", view: "traffic" });
+    expect(textOf(m.root)).toContain("no traffic map focus for pods");
+
+    runCmd("alerts");
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-alerts" });
+    expect(captured.views.has("Alerts")).toBe(true);
+    m.router.navigate({ ns: "shop", resource: "k9w-alerts" });
+    await Promise.resolve();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-alerts" });
+    m.router.navigate({ ns: "_", resource: "k9w-alerts", name: "a" });
+    expect(textOf(m.root)).toContain("the alerts have no object views");
+
+    runCmd("activity");
+    expect(m.router.route()).toMatchObject({ resource: "k9w-profile", name: "activity" });
+    m.router.navigate({ ns: "default", resource: "pods", name: "p", view: "debug" });
+    expect(captured.views.has("ShellView")).toBe(true);
+    m.router.navigate({ ns: "default", resource: "deployments", name: "web", view: "debug" });
+    expect(textOf(m.root)).toContain("debug exists only for pods and nodes");
+    m.dispose();
+  });
+
+  it("says the traffic map is off, and refuses activity in dev mode and the assistant without the right", async () => {
+    const me: Me = { ...ADMIN_ME, mode: "dev", clusterId: "noai", features: { ...ADMIN_ME.features, ai: false } };
+    const m = mountApp({ me });
+    await ready();
+    m.router.navigate({ ns: "shop", resource: "traffic" });
+    expect(textOf(m.root)).toContain("traffic map is disabled");
+    m.router.navigate({ ns: "shop", resource: "deployments", name: "web", view: "traffic" });
+    expect(textOf(m.root)).toContain("traffic map is disabled");
+    m.router.navigate({ ns: "default", resource: "pods" });
+    runCmd("activity");
+    expect(flashes(m)).toContain("no account activity log");
+    captured.env!.askAi!("why is it down?");
+    expect(flashes(m)).toContain("the assistant is off for this account");
+    setLinkedConv("abc");
+    expect(flashes(m)).toContain("the link opens a conversation with the assistant");
+    expect(linkedConv()).toBe("");
+    m.dispose();
+  });
+
+  it("opens the assistant on a question, then focuses it", async () => {
+    const m = mountApp();
+    await ready();
+    captured.env!.askAi!("why is it down?");
+    await vi.waitFor(() => expect(captured.dialogs.has("AiHost")).toBe(true));
+    const focus = vi.fn();
+    (document as any).querySelector = (q: string) => (q.includes(".ai-input") ? { focus } : null);
+    captured.env!.askAi!("and now?");
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    m.dispose();
+  });
+
+  it("opens the conversation of a link, and says when it is gone", async () => {
+    const m = mountApp({ fetchOver: { "/api/ai/conversations/gone": json({ error: { code: "not_found", message: "no" } }, 404) } });
+    await ready();
+    setLinkedConv("gone");
+    await vi.waitFor(() => expect(flashes(m)).toContain("conversation not found"), { timeout: 10_000 });
+    m.dispose();
+  });
+
+  it("reads the clusters again when the tab returns and when an administrator changes them", async () => {
+    let calls = 0;
+    const m = mountApp({
+      fetchOver: {
+        "/api/clusters": () => {
+          calls++;
+          return new Response(JSON.stringify({ clusters: [] }), { status: 200 });
+        },
+      },
+    });
+    await ready();
+    const visible = () => [...(docListeners.get("visibilitychange") ?? [])].forEach((f) => f());
+    let before = calls;
+    for (const f of winListeners.get("k9w:clusters-changed") ?? []) f();
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(before));
+    before = calls;
+    (document as any).visibilityState = "hidden";
+    visible();
+    expect(calls).toBe(before);
+    (document as any).visibilityState = "visible";
+    visible();
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(before));
+    m.dispose();
+  });
+
+  it("fills the namespace picker with the list of the latest request", async () => {
+    let answer: (r: Response) => void = () => {};
+    const m = mountApp({ path: "/ns/_all/pods" });
+    await ready();
+    const inner = globalThis.fetch;
+    let asked = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!String(url).includes("/api/namespaces")) return inner(url, init);
+      asked++;
+      return new Promise<Response>((r) => (answer = r));
+    });
+    captured.env!.openNsPicker!();
+    captured.env!.openNsPicker!();
+    expect(asked).toBeGreaterThan(0);
+    answer(new Response(JSON.stringify({ namespaces: ["only-one"] }), { status: 200 }));
+    await vi.waitFor(() => expect(captured.dialogs.get("the namespace picker").names).toContain("only-one"));
+    m.dispose();
+  });
+
+  it("adds the view's own entries to the row menu, and runs them by their key", async () => {
+    const m = mountApp();
+    await ready();
+    const act = vi.fn();
+    (document as any).getElementById = () => null;
+    captured.env!.setView({
+      ctxs: ["global", "nav"],
+      helpTitle: "X",
+      act,
+      rowMenu: () => ({ hidden: [], labels: {}, title: "Own", extra: [{ label: "First", key: "x", press: "j", divider: true }, { label: "Second", press: "k" }] }),
+    });
+    openRowMenu({ x: 1, y: 1 });
+    expect(captured.ctxMenu!.title).toBe("Own");
+    const own = captured.ctxMenu!.items.slice(-2);
+    expect(own.map((i) => [i.label, i.key])).toEqual([["First", "x"], ["Second", undefined]]);
+    own[0]!.run();
+    await vi.waitFor(() => expect(act).toHaveBeenCalled());
+    m.dispose();
+  });
+
+  it("closes the command line before a header key, and starts a new conversation after they were deleted", async () => {
+    const m = mountApp({ path: "/ns/default/pods" });
+    await ready();
+    press(":");
+    captured.headerProps.onPress(":");
+    captured.headerProps.onOverview();
+    expect(m.router.route().resource).toBe("overview");
+    captured.headerProps.onTerminals();
+    expect(m.router.route().resource).toBe("k9w-terminals");
+    captured.headerProps.onProfile();
+    captured.views.get("Profile").onConversationsDeleted();
+    runCmd("ai");
+    const { aiStore } = await import("./ai/store");
+    const fresh = vi.spyOn(aiStore(m.ws), "newConversation");
+    captured.views.get("Profile").onConversationsDeleted();
+    await vi.waitFor(() => expect(fresh).toHaveBeenCalled());
+    m.dispose();
+  });
+
+  it("scrolls the toolbar with the wheel and collapses breadcrumbs that do not fit", async () => {
+    let observed: (() => void) | undefined;
+    const disconnect = vi.fn();
+    const widths = { nav: 100, row: 1000 };
+    const m = mountApp({ path: "/ns/default/pods" });
+    await ready();
+    const nav = findAll(m.root, "nav").find((n) => n.props.class === "crumbs") as any;
+    const row = {
+      get clientWidth() {
+        return widths.row;
+      },
+      querySelector: () => ({ getBoundingClientRect: () => ({ width: 700 }) }),
+    };
+    nav.parentElement = row;
+    Object.defineProperty(nav, "clientWidth", { get: () => widths.nav });
+    nav.querySelectorAll = () => [0, 1, 2].map((i) => ({ getBoundingClientRect: () => ({ width: i === 0 ? 0 : 150 }), offsetWidth: 150 }));
+    m.router.navigate({ ns: "default", resource: "deployments" });
+    m.router.navigate({ ns: "default", resource: "pods", name: "p1", view: "containers" }, { child: true });
+    await Promise.resolve();
+    const more = () => findAll(m.root, "button").find((b) => b.props.class === "crumb crumb-more");
+    expect(more()).toBeDefined();
+    expect(more()!.props.title).not.toBe("");
+    const md = { preventDefault: vi.fn() };
+    more()!.props.onMouseDown(md);
+    expect(md.preventDefault).toHaveBeenCalled();
+    const popTo = vi.spyOn(m.router, "popTo");
+    more()!.props.onClick();
+    expect(popTo).toHaveBeenCalled();
+    // Deeper down, the last folded crumb is a page of the history: it goes back to that entry.
+    nav.querySelectorAll = () => [0, 1, 2, 3].map(() => ({ getBoundingClientRect: () => ({ width: 150 }), offsetWidth: 150 }));
+    m.router.navigate({ ns: "default", resource: "pods" });
+    m.router.navigate({ ns: "default", resource: "pods", name: "p1", view: "containers" }, { child: true });
+    m.router.navigate({ ns: "default", resource: "pods", name: "p1", view: "describe" }, { child: true });
+    await Promise.resolve();
+    popTo.mockClear();
+    more()!.props.onClick();
+    expect(popTo).toHaveBeenCalledWith(1);
+
+    const toolbar = findAll(m.root, "nav").find((n) => n.props.class === "toolbar")!;
+    const target = { scrollLeft: 5 };
+    toolbar.props.onWheel({ currentTarget: target, deltaY: 20 });
+    expect(target.scrollLeft).toBe(25);
+    captured.env!.flash("note", "warn");
+    findAll(m.root, "button").find((b) => b.props.class === "flash-dismiss")!.props.onMouseDown(md);
+    expect(observed).toBeUndefined();
+    disconnect();
+    m.dispose();
+  });
+
+  it("measures the breadcrumbs again when the footer is resized", async () => {
+    let resized: (() => void) | undefined;
+    const disconnect = vi.fn();
+    const nodes: any[] = [];
+    let width = 100;
+    const m0 = mountApp();
+    m0.dispose();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized = cb;
+        }
+        observe(n: unknown) {
+          nodes.push(n);
+        }
+        disconnect() {
+          disconnect();
+        }
+      },
+    );
+    vi.stubGlobal("getComputedStyle", () => ({ columnGap: "4px" }));
+    stubFetch();
+    const { history } = makeHist("/ns/default/pods");
+    const router = createRouter(history, "/ns/default/pods", "", "");
+    const root = createNode("root");
+    const dispose = render(() => createComponent(App as any, { router, ws: makeWs().ws, me: ADMIN_ME, onLoggedOut() {}, onDenied() {} }) as any, root);
+    const nav = findAll(root, "nav").find((n) => n.props.class === "crumbs") as any;
+    nav.parentElement = undefined;
+    Object.defineProperty(nav, "clientWidth", { get: () => width });
+    nav.querySelectorAll = () => [{ getBoundingClientRect: () => ({ width: 80 }) }, { getBoundingClientRect: () => ({ width: 80 }) }];
+    resized!(); // before anything is measured: nothing is folded away
+    expect(findAll(root, "button").some((b) => b.props.class === "crumb crumb-more")).toBe(false);
+    router.navigate({ ns: "default", resource: "deployments", name: "web", view: "describe" });
+    await Promise.resolve();
+    const more = () => findAll(root, "button").find((b) => b.props.class === "crumb crumb-more");
+    expect(more()).toBeDefined();
+    expect(nodes).toHaveLength(1);
+    // Reached without history: the folded crumbs lead back to the first one.
+    const popTo = vi.spyOn(router, "popTo");
+    more()!.props.onClick();
+    expect(popTo).toHaveBeenCalledWith(0);
+    width = 500;
+    resized!();
+    expect(more()).toBeUndefined();
+    width = 0;
+    resized!();
+    expect(more()).toBeUndefined();
+    dispose();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("tells the terminal tabs where node debug pods run, per cluster", async () => {
+    const configure = vi.spyOn(terminals(), "configure");
+    const features = { ...ADMIN_ME.features, debug: { nodeNamespace: "k9w-debug" } } as Me["features"];
+    const m = mountApp({ me: { ...ADMIN_ME, clusterId: "c1", features } });
+    await ready();
+    const cfg = configure.mock.calls.at(-1)![0];
+    expect(cfg.nodeNamespace!("c1")).toBe("k9w-debug");
+    expect(cfg.nodeNamespace!("elsewhere")).toBeUndefined();
+    configure.mockRestore();
+    m.dispose();
+  });
+
+  it("adds no quick key for a namespace whose check ends after the app is gone", async () => {
+    const m = mountApp({ path: "/ns/default/pods" });
+    await ready();
+    let answer: ((r: Response) => void) | undefined;
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!String(url).includes("/api/namespaces")) return inner(url, init);
+      return new Promise<Response>((r) => (answer = r));
+    });
+    m.router.navigate({ ns: "latecomer", resource: "pods" });
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    const setItem = vi.spyOn(localStorage, "setItem");
+    m.dispose();
+    answer!(new Response(JSON.stringify({ namespaces: ["latecomer"] }), { status: 200 }));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(setItem.mock.calls.some((c) => String(c[1]).includes("latecomer"))).toBe(false);
+    setItem.mockRestore();
+  });
+});
+
+describe("App: background reads, menus and fallbacks", () => {
+  const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status });
+  const ready = () => vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+
+  it("merges the server's usage history, answers header keys with no command line open, and opens node debug", async () => {
+    const m = mountApp();
+    await ready();
+    m.emitStats({ t: "stats", cpu: 1, mem: 2, history: [{ cpu: 9, mem: 9 }, { cpu: 8, mem: 8 }, { cpu: 7, mem: 7 }] });
+    expect(captured.headerProps.usageHistory.length).toBeGreaterThan(1);
+    captured.headerProps.onPress("?");
+    expect(captured.promptProps).toBeNull();
+    captured.views.clear();
+    m.router.navigate({ ns: "_", resource: "nodes", name: "n1", view: "debug" });
+    expect(captured.views.has("ShellView")).toBe(true);
+    m.dispose();
+  });
+
+  it("goes up from a described object to its list when there is no history", async () => {
+    const m = mountApp({ path: "/ns/default/pods/p1/describe" });
+    await vi.waitFor(() => expect(captured.views.has("TextView")).toBe(true));
+    captured.env!.back();
+    expect(m.router.route()).toEqual({ ns: "default", resource: "pods" });
+    m.dispose();
+  });
+
+  it("goes to the list from the object's own crumb on a deep link", async () => {
+    const m = mountApp({ path: "/ns/default/pods/p1/describe" });
+    await vi.waitFor(() => expect(captured.views.has("TextView")).toBe(true));
+    m.router.navigate({ ns: "default", resource: "pods", name: "p1" });
+    const crumb = findAll(m.root, "button").find((b) => b.props.class === "crumb" && textOf(b).includes("p1"))!;
+    crumb.props.onClick();
+    expect(m.router.route()).toEqual({ ns: "default", resource: "pods" });
+    m.dispose();
+  });
+
+  it("does not recheck an unchecked cluster from a hidden tab", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const m = mountApp({ fetchOver: { "/api/clusters": () => (calls++, json({ clusters: [{ id: "default", displayName: "D", status: "unknown" }] })()) } });
+    (document as any).visibilityState = "hidden";
+    await vi.advanceTimersByTimeAsync(20);
+    const before = calls;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls).toBe(before);
+    m.dispose();
+  });
+
+  it("goes from a description to the list when there is no history", async () => {
+    const m = mountApp({ path: "/ns/default/pods/p1/describe" });
+    await vi.waitFor(() => expect(captured.views.has("TextView")).toBe(true));
+    vi.spyOn(m.router, "back").mockReturnValue(false);
+    captured.env!.back();
+    expect(m.router.route()).toEqual({ ns: "default", resource: "pods" });
+    m.dispose();
+  });
+
+  it("goes from another view of an object to the object when there is no history", async () => {
+    const m = mountApp({ path: "/ns/default/pods/p1/yaml" });
+    await vi.waitFor(() => expect(captured.views.has("TextView")).toBe(true));
+    // Nothing to go back to: the address was opened directly.
+    vi.spyOn(m.router, "back").mockReturnValue(false);
+    captured.env!.back();
+    expect(m.router.route()).toEqual({ ns: "default", resource: "pods", name: "p1" });
+    m.dispose();
+  });
+
+  it("reads the clusters on a timer only while the tab shows, faster for an unchecked or broken cluster", async () => {
+    for (const status of ["unknown", "error", "ok"]) {
+      vi.useFakeTimers();
+      let calls = 0;
+      const m = mountApp({ fetchOver: { "/api/clusters": () => (calls++, json({ clusters: [{ id: "default", displayName: "D", status }] })()) } });
+      await vi.advanceTimersByTimeAsync(20);
+      let before = calls;
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(calls).toBeGreaterThan(before);
+      (document as any).visibilityState = "hidden";
+      before = calls;
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(calls).toBe(before);
+      m.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores the namespace list of a superseded request, and keeps the open assistant for a conversation link", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    const m = mountApp({ path: "/ns/_all/pods", fetchOver: { "/api/ai/conversations/gone": json({ error: { code: "not_found", message: "no" } }, 404) } });
+    await ready();
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (String(url).includes("/api/namespaces") ? new Promise<Response>((r) => answers.push(r)) : inner(url, init)));
+    captured.env!.openNsPicker!();
+    captured.env!.openNsPicker!();
+    answers[1]!(json({ namespaces: ["new"] })());
+    await vi.waitFor(() => expect(captured.dialogs.get("the namespace picker").names).toContain("new"));
+    answers[0]?.(json({ namespaces: ["stale"] })());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(captured.dialogs.get("the namespace picker").names).not.toContain("stale");
+
+    press(":");
+    captured.promptProps.onSubmit("ai");
+    setLinkedConv("gone");
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("conversation not found"), { timeout: 10_000 });
+    m.dispose();
+  });
+
+  it("shows other keys and disabled entries in the row menu", async () => {
+    const m = mountApp();
+    await ready();
+    captured.env!.setView({ ctxs: ["global", "nav", "table", "res", "delete"], helpTitle: "Pods", act: () => {}, rowMenu: () => ({ hidden: [], labels: { describe: "Same", yaml: "Same" }, disabled: ["delete"] }) });
+    openRowMenu({ x: 1, y: 1 });
+    const items = captured.ctxMenu!.items as any[];
+    expect(items.filter((i) => i.disabled).map((i) => i.danger)).toEqual([true]);
+    expect(items.some((i) => i.alsoKeys?.length)).toBe(true);
+    m.dispose();
+  });
+
+  it("folds breadcrumbs with the default gaps when styles give none and there is no toolbar", async () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    const m = mountApp();
+    await ready();
+    vi.stubGlobal("getComputedStyle", () => ({ columnGap: "normal" }));
+    const nav = findAll(m.root, "nav").find((n) => n.props.class === "crumbs") as any;
+    nav.parentElement = { clientWidth: 1000, querySelector: () => null };
+    Object.defineProperty(nav, "clientWidth", { get: () => 900 });
+    nav.querySelectorAll = () => [0, 1, 2].map(() => ({ getBoundingClientRect: () => ({ width: 180 }), offsetWidth: 180 }));
+    m.router.navigate({ ns: "default", resource: "deployments", name: "web", view: "describe" });
+    await Promise.resolve();
+    // 40% of the row is 400px: three crumbs of 180px with 8px gaps do not fit.
+    expect(findAll(m.root, "button").some((b) => b.props.class === "crumb crumb-more")).toBe(true);
+    m.dispose();
   });
 });

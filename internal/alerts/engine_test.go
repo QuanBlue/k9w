@@ -151,7 +151,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	}
 
 	// "Ask AI" starts an analysis of that alert, as the group identity.
-	e.deliver(t, tgUpdate{UpdateID: 9001, Callback: &tgCallback{ID: "cb", From: tgUser{ID: 3, FirstName: "Bo"}, Data: m[0].Buttons[0].Data,
+	e.deliver(t, tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{ID: "cb", From: tgUser{ID: 3, FirstName: "Bo"}, Data: m[0].Buttons[0].Data,
 		Message: &tgMessage{MessageID: 1001, Chat: tgChat{ID: groupID}}}})
 	if len(e.ai.questions) != 1 || e.ai.questions[0].Cluster != primaryID || !strings.Contains(e.ai.questions[0].Data, "a/one") || e.ai.questions[0].Identity.Role != RoleViewer || len(e.tg.callbacks) != 1 {
 		t.Fatalf("ask ai: %+v %v", e.ai.questions, e.tg.callbacks)
@@ -161,7 +161,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 		t.Fatalf("answer buttons: %+v", ans.Buttons)
 	}
 	// From another chat the button does nothing.
-	e.deliver(t, tgUpdate{UpdateID: 9002, Callback: &tgCallback{ID: "cb2", From: tgUser{ID: 3}, Data: m[0].Buttons[0].Data,
+	e.deliver(t, tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{ID: "cb2", From: tgUser{ID: 3}, Data: m[0].Buttons[0].Data,
 		Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: -9}}}})
 	if len(e.ai.questions) != 1 || e.tg.callbacks[1] != notLinkedText {
 		t.Fatalf("foreign button: %v", e.tg.callbacks)

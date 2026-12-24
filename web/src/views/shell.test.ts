@@ -12,6 +12,7 @@ import { createTerminalManager, setTerminalsForTest, type TerminalManager } from
 const h = vi.hoisted(() => ({
   getObjectJson: vi.fn(),
   pickerProps: undefined as any,
+  title: undefined as any,
 }));
 
 vi.mock("../api", async (orig) => ({
@@ -29,7 +30,7 @@ vi.mock("../term/xterm", () => ({
   }),
 }));
 vi.mock("../components/Frame", () => ({
-  Frame: (p: { children: unknown }) => p.children,
+  Frame: (p: { title?: unknown; children: unknown }) => ((h.title = p.title), p.children),
   Banner: (p: { children: unknown }) => p.children,
 }));
 vi.mock("../components/Picker", () => ({
@@ -153,6 +154,12 @@ describe("ShellView (the shell and debug routes)", () => {
     expect(textOf(t2.root)).toContain("(default)");
     t2.dispose();
 
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "a" }], ephemeralContainers: [{ name: "dbg" }] } } });
+    const te = setup("/ns/default/pods/web-0/shell");
+    await tick();
+    expect(h.pickerProps.items).toContainEqual({ value: "dbg", label: "dbg", note: "(ephemeral)" });
+    te.dispose();
+
     h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "a" }, { name: "b" }] } } });
     const t3 = setup("/ns/default/pods/web-0/shell");
     await tick();
@@ -214,5 +221,35 @@ describe("ShellView (the shell and debug routes)", () => {
     expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("too many terminals: at most 1"), "warn");
     expect(t.back).toHaveBeenCalled();
     t.dispose();
+  });
+});
+
+describe("ShellView: the keys of an ended or refused start", () => {
+  it("goes back on Esc and on no other key", () => {
+    const t = setup("/ns/shop/pods/web-1/shell?container=app", { exec: false });
+    let view: { ctxs: readonly string[]; helpTitle: string; act: (b: unknown) => unknown } | undefined;
+    t.dispose();
+    const root = createNode("root");
+    const env = { ...t.env, setView: (v: typeof view) => (view = v) } as unknown as Env;
+    const router = createRouter({ state: null, pushState() {}, replaceState() {}, back() {}, go() {} }, "/ns/shop/pods/web-1/shell", "?container=app");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            return createComponent(ShellView as any, { route: router.route() });
+          },
+        }) as any,
+      root,
+    );
+    expect(view!.ctxs).toEqual(["global", "ended"]);
+    expect(view!.helpTitle).toBe("Shell");
+    expect(h.title).toMatchObject({ name: "Shell", scope: "shop/web-1" });
+    t.back.mockClear();
+    view!.act({ action: "select" });
+    expect(t.back).not.toHaveBeenCalled();
+    view!.act({ action: "escape" });
+    expect(t.back).toHaveBeenCalledTimes(1);
+    dispose();
   });
 });

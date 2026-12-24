@@ -308,7 +308,16 @@ func (f *Factory) RESTConfig() *rest.Config { return rest.CopyConfig(f.base) }
 // identity. It is for what k9w itself manages, such as the RBAC bindings of
 // groups.
 func (f *Factory) OwnClientset() (kubernetes.Interface, error) {
-	return NewClientset(rest.CopyConfig(f.base))
+	return asInterface(NewClientset(rest.CopyConfig(f.base)))
+}
+
+// asInterface keeps a failed build from becoming a nil pointer inside a
+// non-nil interface, which callers that test for nil would then use.
+func asInterface(cs *kubernetes.Clientset, err error) (kubernetes.Interface, error) {
+	if err != nil {
+		return nil, err
+	}
+	return cs, nil
 }
 
 // For returns a client acting as id. User identities are checked against

@@ -534,3 +534,94 @@ describe("TextView: the last paths", () => {
     tSec.dispose();
   });
 });
+
+describe("TextView: copy without text and retry buttons", () => {
+  const act = (t: { view: () => ViewHandle }, action: string) => t.view().act({ action, key: "", desc: "", ctx: "text" } as any, {} as KeyboardEvent);
+  const retryButton = (root: ReturnType<typeof createNode>) => findAll(root, "button").find((b) => /retry/i.test(textOf(b)))!;
+
+  it("does not copy or save before any text is there", async () => {
+    const writeText = vi.fn();
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    h.getDescribe.mockReturnValueOnce(new Promise(() => {}));
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "describe" }, podRes, "describe");
+    act(t, "copy");
+    act(t, "save");
+    expect(writeText).not.toHaveBeenCalled();
+    expect(t.flash).not.toHaveBeenCalled();
+    // A read that takes long says so.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(textOf(t.root)).toMatch(/\d+ ?s|still|slow/i);
+    t.dispose();
+  });
+
+  it("reads again from the error panel, and from the banner over text that went stale", async () => {
+    h.getDescribe.mockRejectedValueOnce(new Error("boom"));
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "describe" }, podRes, "describe");
+    await vi.advanceTimersByTimeAsync(10);
+    h.getDescribe.mockResolvedValueOnce({ text: "Name: web-0" });
+    retryButton(t.root).props.onClick({ preventDefault() {}, stopPropagation() {} });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getDescribe).toHaveBeenCalledTimes(2);
+    expect(textOf(t.root)).toContain("Name: web-0");
+
+    // A reload that fails keeps the text and says it is stale.
+    h.getDescribe.mockRejectedValueOnce(new Error("gone away"));
+    act(t, "retry");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t.root)).toContain("Name: web-0");
+    expect(textOf(t.root)).toContain("gone away");
+    h.getDescribe.mockResolvedValueOnce({ text: "Name: web-1" });
+    retryButton(t.root).props.onClick({ preventDefault() {}, stopPropagation() {} });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getDescribe).toHaveBeenCalledTimes(4);
+    expect(textOf(t.root)).toContain("Name: web-1");
+    t.dispose();
+  });
+});
+
+describe("TextView: file names, a retry that must not reveal, and the server's words", () => {
+  const act = (t: { view: () => ViewHandle }, action: string) => t.view().act({ action, key: "", desc: "", ctx: "text" } as any, {} as KeyboardEvent);
+  const stubSave = () => {
+    const anchor = { href: "", download: "", click: vi.fn() };
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
+    vi.stubGlobal("document", { createElement: () => anchor, dispatchEvent: vi.fn(), getSelection: () => null });
+    return anchor;
+  };
+
+  it("saves a manifest as yaml and a describe as txt", async () => {
+    const anchor = stubSave();
+    h.getHelmManifest.mockResolvedValueOnce({ yaml: "kind: Pod\n", revision: 1 });
+    const m = setup({ ns: "default", resource: "helm", name: "rel" }, helmRes, "manifest");
+    await vi.advanceTimersByTimeAsync(10);
+    act(m, "save");
+    expect(anchor.download).toBe("default-rel-manifest.yaml");
+    m.dispose();
+    h.getDescribe.mockResolvedValueOnce({ text: "Name: web-0" });
+    const d = setup({ ns: "default", resource: "pods", name: "web-0", view: "describe" }, podRes, "describe");
+    await vi.advanceTimersByTimeAsync(10);
+    act(d, "save");
+    expect(anchor.download).toBe("default-web-0-describe.txt");
+    d.dispose();
+  });
+
+  it("does not read a Secret on retry before the person agreed to reveal it", async () => {
+    const t = setup({ ns: "default", resource: "secrets", name: "other-sec", view: "decode" }, secretRes, "decode");
+    await vi.advanceTimersByTimeAsync(10);
+    act(t, "retry");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.revealSecretJson).not.toHaveBeenCalled();
+    t.dispose();
+  });
+
+  it("keeps the old text and names what the server said when a reload times out", async () => {
+    h.getDescribe.mockResolvedValueOnce({ text: "Name: web-0" });
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "describe" }, podRes, "describe");
+    await vi.advanceTimersByTimeAsync(10);
+    h.getDescribe.mockRejectedValueOnce(new ApiError(504, "apiserver_timeout", "504", undefined, { error: { message: "etcd is slow" } }));
+    act(t, "retry");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t.root)).toContain("(etcd is slow)");
+    expect(textOf(t.root)).toContain("Name: web-0");
+    t.dispose();
+  });
+});

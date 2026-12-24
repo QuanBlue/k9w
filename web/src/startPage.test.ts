@@ -199,3 +199,49 @@ describe("router start page behaviour", () => {
     expect(rDeep.route()).toEqual({ ns: "shop", resource: "pods" });
   });
 });
+
+describe("start pages of one cluster", () => {
+  it("are described with the cluster they belong to", () => {
+    expect(describeStartPath("/c/c-2/ns/_/overview")).toBe("Overview (@c-2)");
+    expect(describeStartPath("/c/c-2/ns/_all/pulses")).toBe("Pulses (all namespaces, @c-2)");
+    expect(describeStartPath("/c/c-2/ns/shop/pulses")).toBe("Pulses (shop, @c-2)");
+    expect(describeStartPath("/ns/shop/pulses")).toBe("Pulses (shop)");
+  });
+});
+
+describe("start page labels and records", () => {
+  it("names a cluster's overview and keeps the overview as no start page", () => {
+    expect(describeStartPath("/c/prod/ns/_/overview")).toBe("Overview (@prod)");
+    expect(describeStartPath("/ns/_/nodes")).toBe("nodes");
+    expect(describeStartPath("/ns/shop/overview")).toBe("Overview");
+    expect(readStartPath(memStore({ [START_KEY]: OVERVIEW_START }))).toBe("");
+  });
+
+  it("does not record a route too long to be a start page", () => {
+    clearLastViewedRoute();
+    noteLastViewedRoute({ ns: "default", resource: "pods", filter: "x".repeat(3000) });
+    expect(lastViewedStartPath()).toBeNull();
+  });
+
+  it("measures the length in characters where there is no TextEncoder", async () => {
+    vi.resetModules();
+    vi.stubGlobal("TextEncoder", undefined);
+    try {
+      const old = await import("./startPage");
+      expect(old.isValidStartPath("/ns/default/pods")).toBe(true);
+      expect(old.isValidStartPath(`/ns/default/pods?filter=${"x".repeat(3000)}`)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+});
+
+describe("a start page on another cluster", () => {
+  it("is applied with its cluster in the URL", () => {
+    const hist = fakeHistory();
+    const r = createRouter(hist.h, "/");
+    r.applyStart({ cluster: "prod", ns: "default", resource: "pods" });
+    expect(hist.url()).toBe("/c/prod/ns/default/pods");
+  });
+});

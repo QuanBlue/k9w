@@ -42,7 +42,7 @@ const download = (name: string, text: string) => {
 
 const LOCKED_NOTE = "Set by the deployment (Helm): change it there.";
 
-export function RoutingSection(props: { cluster: string; store: AlertsPanelStore; routing: RoutingStore }): JSX.Element {
+export function RoutingSection(props: { store: AlertsPanelStore; routing: RoutingStore }): JSX.Element {
   const r = () => props.routing;
   onMount(() => void r().load());
   let fileEl: HTMLInputElement | undefined;

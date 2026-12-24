@@ -308,3 +308,118 @@ func TestDebugConfigLoadAndValidation(t *testing.T) {
 		t.Fatalf("brand-new defaults = %+v fromDep=%v", defNew, fromDep)
 	}
 }
+
+func TestDebugClusterHelmFields(t *testing.T) {
+	yes := true
+	d := Debug{
+		NodeEnabled: true, NodeNamespace: "ops",
+		Clusters: map[string]ClusterDebugDefaults{
+			"prod":    {Enabled: &yes, Node: &ClusterDebugNodeDefaults{Enabled: &yes, Namespace: "dbg"}},
+			"staging": {Node: &ClusterDebugNodeDefaults{}},
+		},
+	}
+	for id, want := range map[string][]string{
+		"":        {DebugFieldNodeEnabled, DebugFieldNodeNamespace},
+		"prod":    {DebugFieldEnabled, DebugFieldNodeEnabled, DebugFieldNodeNamespace},
+		"staging": nil,
+		"other":   nil,
+	} {
+		if got := d.ClusterHelmFields(id); !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", id, got, want)
+		}
+	}
+	// The defaults the chart ships set nothing.
+	if got := (Debug{NodeNamespace: DefaultDebugNodeNamespace}).ClusterHelmFields("default"); got != nil {
+		t.Errorf("defaults: %v", got)
+	}
+	// "" is the primary cluster for the defaults too.
+	if s, from := d.ClusterDefaults("", false); !from || !s.NodeEnabled || s.NodeNamespace != "ops" {
+		t.Errorf("%+v %v", s, from)
+	}
+}
+
+func TestImageDomains(t *testing.T) {
+	for d, want := range map[string]bool{
+		"registry.example.com":           true,
+		"[::1]":                          true,
+		"":                               false,
+		strings.Repeat("a.", 127) + "a":  false,
+		"[]":                             false,
+		"[::1":                           false,
+		"[::1]5000":                      false,
+		"[::1]:x":                        false,
+		"[::g]":                          false,
+		"[1.2]":                          false,
+		":5000":                          false,
+		".example.com":                   false,
+		"example.com.":                   false,
+		"a..b":                           false,
+		strings.Repeat("a", 64) + ".com": false,
+		"-a.com":                         false,
+		"host:123456":                    false,
+	} {
+		if got := validImageDomain(d); got != want {
+			t.Errorf("validImageDomain(%q) = %v", d, got)
+		}
+	}
+}
+
+func TestDebugImageRowsThatAreRefused(t *testing.T) {
+	if _, err := ValidateDebugImageDescription("\xff"); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Errorf("not UTF-8: %v", err)
+	}
+	if got := MarshalDebugImages(nil); got != "[]" {
+		t.Errorf("no images: %q", got)
+	}
+	for in, want := range map[string]string{
+		`[{}`:            "invalid debug images JSON list",
+		`[] {}`:          "trailing data",
+		`["nope image"]`: `row 1: invalid image reference "nope image"`,
+		`[{"image":1}]`:  "row 1",
+		`[true]`:         "row 1: expected",
+	} {
+		if _, err := ParseDebugImages(in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+	if m, err := ParseDebugClusters("  "); err != nil || m != nil {
+		t.Errorf("no clusters: %v %v", m, err)
+	}
+	if m, err := ParseDebugClusters("{}"); err != nil || m != nil {
+		t.Errorf("empty clusters: %v %v", m, err)
+	}
+}
+
+func TestDebugValidateHandBuilt(t *testing.T) {
+	// A config with only a role left out gets the default role.
+	d := DefaultDebug()
+	d.NodeRole = ""
+	if err := d.validate(); err != nil || d.NodeRole != DefaultDebugNodeRole {
+		t.Fatalf("%q %v", d.NodeRole, err)
+	}
+	many := make([]DebugImage, MaxDebugImages+1)
+	for _, c := range []struct {
+		name, want string
+		change     func(*Debug)
+	}{
+		{"role", "--debug-node-role", func(d *Debug) { d.NodeRole = "viewer" }},
+		{"too many images", "at most 32", func(d *Debug) { d.Images = many }},
+		{"bad image", "invalid image reference", func(d *Debug) { d.Images = []DebugImage{{Image: "Bad"}} }},
+		{"cluster id", "invalid cluster id", func(d *Debug) { d.Clusters = map[string]ClusterDebugDefaults{"Bad_ID": {}} }},
+		{"cluster namespace", "node.namespace", func(d *Debug) {
+			d.Clusters = map[string]ClusterDebugDefaults{"prod": {Node: &ClusterDebugNodeDefaults{Namespace: "Bad_NS"}}}
+		}},
+	} {
+		d := DefaultDebug()
+		c.change(&d)
+		if err := d.validate(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// Namespaces of clusters are trimmed.
+	d = DefaultDebug()
+	d.Clusters = map[string]ClusterDebugDefaults{"prod": {Node: &ClusterDebugNodeDefaults{Namespace: " dbg "}}}
+	if err := d.validate(); err != nil || d.Clusters["prod"].Node.Namespace != "dbg" {
+		t.Fatalf("%+v %v", d.Clusters["prod"].Node, err)
+	}
+}

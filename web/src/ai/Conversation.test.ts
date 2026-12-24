@@ -2244,3 +2244,109 @@ describe("Conversation: less common turns", () => {
     m.dispose();
   });
 });
+
+describe("Conversation: the remaining buttons", () => {
+  const byClass = (root: Node, cls: string) => walk(root).filter((n) => hasClass(n, cls));
+  /** A mouse press: it must not take the focus from the input, then the click acts. */
+  const click = (n: Node) => {
+    const preventDefault = vi.fn();
+    (n.props.onMouseDown as ((e: unknown) => void) | undefined)?.({ preventDefault });
+    if (n.props.onMouseDown) expect(preventDefault).toHaveBeenCalled();
+    (n.props.onClick as () => void)();
+  };
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ conversations: [] }), { status: 200 }));
+  });
+  afterEach(() => {
+    apiHook.list = null;
+    vi.unstubAllGlobals();
+  });
+
+  it("sends from the Send button, stops from the Stop button and removes the namespace scope", () => {
+    const m = mountConv({ state: { ns: "shop" } });
+    m.type("why is web-1 failing?");
+    click(byClass(m.root, "ai-send-btn")[0]!);
+    expect(m.st.store.ask).toHaveBeenCalled();
+    click(byClass(m.root, "ai-ns")[0]!);
+    expect(m.st.store.scope).toHaveBeenCalledWith({ ns: "" });
+    m.st.setState((s) => ({ ...s, running: true }));
+    m.patch();
+    click(byClass(m.root, "ai-send-btn")[0]!);
+    expect(m.st.store.stop).toHaveBeenCalledTimes(1);
+    m.dispose();
+  });
+
+  it("reads the list beside the conversation again after a failure, and asks to stop a response before a new one", async () => {
+    let fail = true;
+    let reads = 0;
+    apiHook.list = async () => {
+      reads++;
+      if (fail) throw new Error("list is down");
+      return { conversations: [] };
+    };
+    const m = mountConv({ mode: "full" });
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("list is down"));
+    fail = false;
+    const before = reads;
+    click(byClass(byClass(m.root, "ai-side")[0]!, "ai-retry")[0]!);
+    await vi.waitFor(() => expect(textOf(m.root)).not.toContain("list is down"));
+    expect(reads).toBeGreaterThan(before);
+
+    m.st.setState((s) => ({ ...s, running: true }));
+    m.patch();
+    const fresh = byClass(m.root, "ai-side-new")[0]!;
+    (fresh.props.onMouseDown as (e: unknown) => void)({ preventDefault() {} });
+    (fresh.props.onClick as (() => void) | undefined)?.();
+    m.patch();
+    expect(m.st.store.newConversation).not.toHaveBeenCalled();
+    expect(textOf(m.root)).toContain("stop the current response first");
+    m.dispose();
+  });
+
+  it("drops the answer of a history read that a newer one replaced", async () => {
+    const waiting: ((v: { conversations: ConversationSummary[] }) => void)[] = [];
+    apiHook.list = () => new Promise((r) => waiting.push(r));
+    const m = mountConv({});
+    const open = () => click(findAll(m.root, "button").find((b) => String(b.props.title).startsWith("Conversation history"))!);
+    open();
+    open();
+    expect(waiting.length).toBeGreaterThanOrEqual(2);
+    const row = (title: string) => ({ conversations: [{ id: title, title, updated: new Date().toISOString(), model: "openai/gpt-4" }] });
+    waiting[waiting.length - 1]!(row("newer answer"));
+    waiting[waiting.length - 2]!(row("older answer"));
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    m.patch();
+    expect(textOf(m.root)).toContain("newer answer");
+    expect(textOf(m.root)).not.toContain("older answer");
+    m.dispose();
+  });
+});
+
+describe("Conversation: long model lists and odd failures", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ conversations: [] }), { status: 200 }));
+  });
+  afterEach(() => {
+    apiHook.list = null;
+    vi.unstubAllGlobals();
+  });
+
+  it("numbers the first nine models only", () => {
+    const models = Array.from({ length: 10 }, (_, i): ModelInfo => ({ ref: `p/m${i}`, label: `M${i}`, provider: "P", redact: true, key: "shared" }));
+    const m = mountConv({ info: { ...INFO, models } });
+    m.type("/model");
+    m.focusInside();
+    m.key("Enter", { target: m.textarea() });
+    const nums = walk(m.root).filter((n) => hasClass(n, "mk-num"));
+    expect(nums.map((n) => textOf(n))).toEqual([...Array.from({ length: 9 }, (_, i) => `<${i + 1}>`), ""]);
+    expect(nums.map((n) => n.props["aria-hidden"])).toEqual([...Array(9).fill(undefined), "true"]);
+    m.dispose();
+  });
+
+  it("shows a thrown value that is not an Error when the conversations cannot be read", async () => {
+    apiHook.list = () => Promise.reject("proxy said no");
+    const m = mountConv({ mode: "full" });
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("cannot load conversations: proxy said no"));
+    m.dispose();
+  });
+});

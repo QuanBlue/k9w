@@ -531,3 +531,25 @@ describe("the browser's storage", () => {
     expect(a.puts).toEqual([]);
   });
 });
+
+describe("a change made while a save is in flight", () => {
+  it("stays pending until it is sent too", async () => {
+    const store = memStore({ "k9w.theme": "a" });
+    const puts: PrefMap[] = [];
+    let release!: () => void;
+    const t: PrefsTransport = {
+      get: async () => ({ prefs: { "k9w.theme": "a" }, saved: true }),
+      put: (p) => (puts.push({ ...p }), new Promise<void>((r) => (release = r))),
+    };
+    await startPrefsSync({ transport: t, store });
+    store.setItem("k9w.theme", "b");
+    prefChanged();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(puts).toHaveLength(1);
+    store.setItem("k9w.theme", "c");
+    prefChanged();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.m.get(PENDING_KEY)).toContain("k9w.theme");
+  });
+});

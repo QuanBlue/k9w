@@ -205,8 +205,9 @@ func (o *ObjectBackup) resolveAWS() {
 	o.RoleARN = o.awsRoleARN
 }
 
-// validate checks the settings that do not need the backup packages.
-func (o ObjectBackup) validate(mode Mode) error {
+// validate checks the settings that do not need the backup packages, and turns
+// the prefix "/" into no prefix.
+func (o *ObjectBackup) validate(mode Mode) error {
 	if !o.Enabled() {
 		return nil
 	}

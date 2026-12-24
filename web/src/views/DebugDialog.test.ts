@@ -560,3 +560,152 @@ describe("DebugDialog", () => {
     disposeMissing();
   });
 });
+
+describe("DebugDialog: errors, missing data and edits", () => {
+  const mount = (props: Record<string, unknown>) => {
+    const root = createNode("root");
+    const onStart = vi.fn();
+    const onClose = vi.fn();
+    const dispose = render(() => createComponent(DebugDialog as any, { features: BASE_FEATURES, onStart, onClose, ...props }) as any, root);
+    const submit = () => findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    return { root, onStart, onClose, dispose, submit };
+  };
+  const pod = { kind: "pod", ns: "prod", name: "api-0" };
+  const errorText = (root: Node) => findAll(root, "p").filter((p) => p.props["data-dbg-error"] === "").map(textOf).join("");
+
+  it("says nothing can start without an allowed image, and does not submit", () => {
+    h.getObjectJson.mockReturnValueOnce(new Promise(() => {}));
+    const m = mount({ target: { kind: "pod", name: "bare" }, features: { ...BASE_FEATURES, images: [], profiles: [] }, cluster: "c2" });
+    expect(textOf(m.root)).toContain("No debug images configured");
+    expect(textOf(m.root)).toContain("reading pod containers…");
+    expect(textOf(m.root)).toContain("Debug pod bare");
+    expect(h.getObjectJson).toHaveBeenLastCalledWith(expect.stringContaining("/pods/_/bare"), { cluster: "c2" });
+    expect(findAll(m.root, "p").some((p) => p.props["data-dbg-problem"] === "")).toBe(true);
+    m.submit();
+    expect(m.onStart).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("still works when the pod cannot be read, and ignores an answer after closing", async () => {
+    h.getObjectJson.mockRejectedValueOnce(new Error("forbidden"));
+    const failed = mount({ target: pod, features: { ...BASE_FEATURES, profiles: ["baseline"] } });
+    await flush();
+    pickSelect(failed.root, "dbg-mode", "copy");
+    expect(textOf(failed.root)).not.toContain("Set image per container");
+    failed.submit();
+    expect(failed.onStart).toHaveBeenCalledWith(expect.objectContaining({ mode: "copy", profile: "baseline" }));
+    failed.dispose();
+
+    for (const settle of ["resolve", "reject"] as const) {
+      let done!: () => void;
+      h.getObjectJson.mockReturnValueOnce(new Promise((res, rej) => (done = () => (settle === "resolve" ? res({ object: {} }) : rej(new Error("late"))))));
+      const gone = mount({ target: pod });
+      gone.dispose();
+      done();
+      await flush();
+      expect(textOf(gone.root)).not.toContain("(none)");
+    }
+  });
+
+  it("keeps the target the user picked before the pod was read, and sends the typed command", async () => {
+    let answer!: (v: unknown) => void;
+    h.getObjectJson.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const m = mount({ target: pod });
+    answer({ object: { spec: { containers: [{ name: "a" }, { name: "b" }] }, status: {} } });
+    await flush();
+    pickSelect(m.root, "dbg-target", "b");
+    byId(m.root, "dbg-command")!.props.onInput({ currentTarget: { value: "bash -l" } });
+    m.submit();
+    expect(m.onStart).toHaveBeenCalledWith(expect.objectContaining({ target: "b", command: ["bash", "-l"] }));
+    m.dispose();
+  });
+
+  it("sends the edited container command, and attaches to the debug container again when the choice goes", async () => {
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "app" }, { name: "side" }] } } });
+    const m = mount({ target: pod });
+    await flush();
+    pickSelect(m.root, "dbg-mode", "copy");
+    byId(m.root, "dbg-share-proc")!.props.onChange({ currentTarget: { checked: false } });
+    byId(m.root, "dbg-img-app")!.props.onClick({ detail: 1 });
+    expect(findAll(m.root, "li").some((li) => textOf(li).includes("(keep current)"))).toBe(true);
+    byId(m.root, "dbg-img-app")!.props.onClick({ detail: 1 });
+    pickSelect(m.root, "dbg-replace-c", "app");
+    byId(m.root, "dbg-replace-cmd")!.props.onInput({ currentTarget: { value: "top" } });
+    pickSelect(m.root, "dbg-attach", "app");
+    // Another container: the old attach choice is not valid for it.
+    pickSelect(m.root, "dbg-replace-c", "side");
+    expect(byId(m.root, "dbg-attach")!.props["data-value"]).toBe("debug");
+    m.submit();
+    expect(m.onStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ copy: expect.objectContaining({ shareProcesses: false, replaceCommand: { container: "side", command: ["top"] }, attachTo: "debug" }) }),
+    );
+    pickSelect(m.root, "dbg-replace-c", "");
+    expect(byId(m.root, "dbg-replace-cmd")).toBeUndefined();
+    m.dispose();
+  });
+
+  it("closes on a click outside the dialog", () => {
+    h.getObjectJson.mockReturnValue(new Promise(() => {}));
+    const m = mount({ target: pod });
+    const overlay = findAll(m.root, "div").find((d) => d.props["data-modal"] === "")!;
+    (overlay.props.onMouseDown ?? overlay.props["on:mousedown"])({ target: overlay, preventDefault() {} });
+    expect(m.onClose).toHaveBeenCalledTimes(1);
+    m.dispose();
+  });
+
+  it("shows a refusal from the server, explaining node ones", () => {
+    h.getObjectJson.mockReturnValue(new Promise(() => {}));
+    for (const [error, want] of [
+      ["pods is forbidden", "pods is forbidden"],
+      [{ message: "denied by policy" }, "denied by policy"],
+    ] as const) {
+      const m = mount({ target: pod, error });
+      expect(errorText(m.root)).toBe(want);
+      m.dispose();
+    }
+    const node = { kind: "node", name: "n1" };
+    for (const error of ["violates PodSecurity", { message: "namespaces \"debug\" not found", code: 404 }]) {
+      const m = mount({ target: node, error, features: { ...BASE_FEATURES, node: true, nodeNamespace: "  debug  " } });
+      expect(errorText(m.root)).toContain("debug");
+      m.dispose();
+    }
+  });
+
+  it("offers no per-container choices before the containers arrived", async () => {
+    let answer!: (v: unknown) => void;
+    h.getObjectJson.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const m = mount({ target: pod, features: { ...BASE_FEATURES, profiles: ["baseline"] } });
+    pickSelect(m.root, "dbg-mode", "copy");
+    expect(textOf(m.root)).not.toContain("Set image per container");
+    pickSelect(m.root, "dbg-mode", "ephemeral");
+    answer({ object: { spec: { containers: [{ name: "a" }] } } });
+    await flush();
+    m.submit();
+    expect(m.onStart).toHaveBeenCalledWith(expect.objectContaining({ mode: "ephemeral" }));
+    m.dispose();
+  });
+});
+
+describe("debug requests from sparse input", () => {
+  it("sends no namespace, command or replacement it was not given", () => {
+    const msg = buildDebugMsg({
+      mode: "copy",
+      target: { kind: "pod", name: "p1" },
+      image: "busybox",
+      command: "",
+      profile: "general",
+      replaceContainer: "app",
+      replaceCommand: "",
+      attachTo: "app",
+      setImages: {},
+    } as never);
+    expect(msg.ns).toBe("");
+    expect(msg.command).toBeUndefined();
+    expect(msg.copy?.replaceCommand).toBeUndefined();
+    expect(msg.copy?.attachTo).toBe("app");
+  });
+
+  it("lists no containers for a pod without a spec", () => {
+    expect(podContainers({})).toEqual([]);
+  });
+});

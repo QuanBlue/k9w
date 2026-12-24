@@ -150,3 +150,25 @@ describe("buildSecurityChecklist", () => {
     expect(multi[0]!.status).not.toBe("warn");
   });
 });
+
+describe("passkey wording for more than one", () => {
+  it("counts the flagged and the foreign passkeys in the plural", () => {
+    const bad = (id: string, over: Record<string, unknown>) => ({ id, label: id, usable: true, ...over });
+    const items = buildSecurityChecklist({
+      factors: makeFactors({ credentials: [bad("a", { suspect: true }), bad("b", { suspect: true }), bad("c", { usable: false }), bad("d", { usable: false }), bad("e", {}), bad("f", {})] }),
+    });
+    const passkeys = items.find((i) => i.id === "passkeys")!;
+    expect(passkeys.detail).toContain("2 passkeys are flagged as possibly copied — remove and replace them");
+    expect(passkeys.detail).toContain("2 passkeys were registered for another address");
+    expect(items.find((i) => i.id === "factors")!.detail).toContain("2 passkeys ready at this address.");
+  });
+
+  it("names a chat account that sends no user name", () => {
+    const one = buildSecurityChecklist({ telegram: { available: true, paired: true, pairing: { tgName: "Alice" }, mattermost: { paired: true } } as unknown as TelegramPairingStatus });
+    expect(one.find((i) => i.id === "telegram")!.detail).toBe("Paired with Alice and Mattermost-compatible.");
+    const anon = buildSecurityChecklist({ telegram: { available: true, paired: true, mattermost: { paired: false } } as unknown as TelegramPairingStatus });
+    expect(anon.find((i) => i.id === "telegram")!.detail).toBe("Paired with your personal Telegram account.");
+    const mm = buildSecurityChecklist({ telegram: { available: true, paired: false, mattermost: { paired: true } } as unknown as TelegramPairingStatus });
+    expect(mm.find((i) => i.id === "telegram")!.detail).toContain("your Mattermost-compatible account");
+  });
+});

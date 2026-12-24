@@ -619,3 +619,13 @@ describe("export, import and preview: the remaining paths", () => {
     expect(errText(imp)).toContain("too large");
   });
 });
+
+describe("preview against a running Kubernetes install", () => {
+  it("names the settings object the cluster keeps", () => {
+    const a = answer();
+    a.preview.current = { ...a.preview.current, mode: "kubernetes", settings: true } as any;
+    const root = mount(PreviewDialog, { a, onGo() {}, onCancel() {} });
+    const rows = findAll(root, "tr").map(textOf).join("|");
+    expect(rows).toContain("Server settings (k9w-settings)");
+  });
+});

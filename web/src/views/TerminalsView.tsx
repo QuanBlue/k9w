@@ -239,7 +239,6 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
   return (
     <Frame title={title()} class="term-frame">
       <TabBar
-        clusters={clusters()}
         onClose={requestClose}
         onAdd={openPicker}
         onUpload={() => {
@@ -402,7 +401,6 @@ const STATE_TEXT: Record<TermState, string> = {
 };
 
 function TabBar(props: {
-  clusters: readonly ClusterInfo[] | null;
   look: (id: string) => ClusterInfo | undefined;
   onClose: (id: number) => void;
   onAdd: () => void;

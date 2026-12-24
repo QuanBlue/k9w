@@ -59,4 +59,10 @@ describe("session end", () => {
     expect(countdownText(T + 999, T)).toBe("0:00");
     expect(countdownText(T - 5000, T)).toBe("0:00");
   });
+  it("does not count a time it cannot read as an end that can be extended", () => {
+    noteSession({ expiresAt: "garbage", idleExpiresAt: "2026-03-04T10:30:00Z" });
+    expect(canExtend(T)).toBe(false);
+    expect(sessionEnd()).toBe(T + 30 * 60_000);
+  });
+
 });

@@ -259,6 +259,11 @@ describe("AdminView", () => {
     const t = setup({ me: { mode: "local", groups: [], clusterAdmin: true, adminClusters: ["c1"] }, initialSection: "security" });
     expect(h.store.reload).not.toHaveBeenCalled();
     expect(textOf(t.root)).toContain("this section is for members of k9w:super-admin");
+    // Enter opens things elsewhere: it must not leave this page.
+    t.view().act({ action: "escape" } as Binding, { key: "Enter" } as KeyboardEvent);
+    expect(t.back).not.toHaveBeenCalled();
+    t.view().act({ action: "escape" } as Binding, { key: "Escape" } as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(1);
     // Invoke child Hidden act (no-op)
     t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
     t.dispose();

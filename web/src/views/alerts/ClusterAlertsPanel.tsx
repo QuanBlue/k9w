@@ -297,7 +297,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                     <SourcesSection cluster={props.cluster.id} store={store} />
                   </Match>
                   <Match when={store.section() === "routing"}>
-                    <RoutingSection cluster={props.cluster.id} store={store} routing={store.routing} />
+                    <RoutingSection store={store} routing={store.routing} />
                   </Match>
                   <Match when={store.section() === "silences"}>
                     <SilencesSection cluster={props.cluster.id} store={store} />

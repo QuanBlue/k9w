@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, mergeProps } from "solid-js";
 import type { SettingInfo, SettingsState } from "../api";
-import { presetSettingFocus } from "../adminSettings";
+import { MANAGED_SETTINGS_TEXT, presetSettingFocus } from "../adminSettings";
 import type { Binding } from "../keys";
 import { createRouter } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
@@ -42,7 +42,7 @@ vi.mock("../components/Frame", () => ({
 }));
 
 vi.mock("../components/MenuBox", () => ({
-  Hints: () => null,
+  Hints: (p: { items: string[][] }) => p.items.map((i) => i.join(" ")).join(", "),
   MenuBox: (p: { title?: unknown; count?: unknown; titleId?: unknown; onClose?: unknown; foot?: unknown; children: unknown }) => {
     void p.title;
     void p.count;
@@ -51,10 +51,10 @@ vi.mock("../components/MenuBox", () => ({
     void p.foot;
     return p.children;
   },
-  DialogBox: (p: { title?: unknown; danger?: unknown; children: unknown }) => {
+  DialogBox: (p: { title?: unknown; danger?: unknown; foot?: unknown; children: unknown }) => {
     void p.title;
     void p.danger;
-    return p.children;
+    return [p.children, p.foot];
   },
 }));
 
@@ -2094,5 +2094,265 @@ describe("SettingsSection: rows the deployment sets are disabled", () => {
     m.act("settingEdit");
     expect(m.flash).toHaveBeenLastCalledWith("banner-text is set by a flag: change it there and restart k9w", "warn");
     m.dispose();
+  });
+});
+
+describe("SettingsSection: server warnings, row buttons and an odd sweeper time", () => {
+  async function mount(state: Record<string, unknown>) {
+    const { env } = makeEnv(["k9w:super-admin"]);
+    (env.me as { inCluster?: boolean }).inCluster = true;
+    h.getSettings.mockResolvedValue({ restartedAt: "t1", file: "/data/settings.json", pending: null, ...state });
+    let st!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "server" });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    return { root, dispose, store: () => st };
+  }
+  const button = (root: ReturnType<typeof createNode>, label: string) => findAll(root, "button").find((b) => String(b.props["aria-label"] ?? "").startsWith(label))!;
+  const press = (b: ReturnType<typeof createNode>) => {
+    (b.props.onMouseDown as (e: unknown) => void)({ preventDefault() {} });
+    (b.props.onClick as (e: unknown) => void)({ preventDefault() {}, stopPropagation() {} });
+  };
+
+  it("shows the server's warnings, stages a revert from the row button and drops it with undo", async () => {
+    const t = await mount({
+      warnings: ["settings file is read only"],
+      settings: [setting({ key: "feature-debug", group: "debug", kind: "bool", value: "true", default: "false", source: "web", help: "Debug." })],
+    });
+    expect(textOf(t.root)).toContain("settings file is read only");
+    press(button(t.root, "Revert feature-debug"));
+    expect(t.store().changes()).toHaveLength(1);
+    press(button(t.root, "Undo the edit of feature-debug"));
+    expect(t.store().changes()).toHaveLength(0);
+    t.dispose();
+  });
+
+  it("shows a sweeper time it cannot read as it came, and says when it has not run", async () => {
+    const base = { enabled: true, lastRemoved: 0, totalRemoved: 0 };
+    const odd = await mount({ settings: [setting({ key: "feature-debug", group: "debug", kind: "bool", value: "true" })], debugSweeper: { ...base, lastRun: "soon" } });
+    expect(textOf(odd.root)).toContain("Last run: soon");
+    odd.dispose();
+    const never = await mount({ settings: [setting({ key: "feature-debug", group: "debug", kind: "bool", value: "true" })], debugSweeper: base });
+    expect(textOf(never.root)).toContain("not run yet");
+    never.dispose();
+  });
+});
+
+describe("SettingsSection: wording, read-only rows and odd page states", () => {
+  async function mount(settings: SettingInfo[], opts: { state?: Partial<SettingsState>; props?: Record<string, unknown>; groups?: string[] } = {}) {
+    const { env, flash, view } = makeEnv(opts.groups);
+    h.getSettings.mockResolvedValue({ settings, restartedAt: "t1", file: "/data/settings.json", pending: null, ...opts.state });
+    let st!: ReturnType<typeof createSettingsStore>;
+    let api!: SettingsViewApi;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return [
+              createComponent(SettingsSection as any, mergeProps({ store: st, section: "server", api: (a: SettingsViewApi) => (api = a) }, opts.props ?? {})),
+              createComponent(SettingsOverlays as any, { store: st }),
+            ];
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    const act = (action: string) => view().act({ action } as Binding, {} as KeyboardEvent);
+    const row = (id: string) => findAll(root, "div").find((d) => d.props.id === `set-row-${id}`)!;
+    return { root, flash, act, row, st: () => st, api: () => api, dispose };
+  }
+
+  it("names what set a row: a Helm value without a known key, or the environment", async () => {
+    const odd = await mount([setting({ key: "made-up", group: "network", source: "helm", deploymentSet: true })], { state: { live: true } });
+    odd.api().focusRow("made-up");
+    odd.act("settingEdit");
+    expect(odd.flash).toHaveBeenLastCalledWith("made-up is set by Helm: change it with helm upgrade --set", "warn");
+    odd.dispose();
+    const env = await mount([setting({ key: "timezone", group: "network", source: "env", deploymentSet: true })]);
+    env.api().focusRow("timezone");
+    env.act("settingEdit");
+    expect(env.flash).toHaveBeenLastCalledWith("timezone is set by the environment: change it there and restart k9w", "warn");
+    env.dispose();
+  });
+
+  it("explains a locked row with the server's hint, or the standard text without one", async () => {
+    for (const [hint, text] of [
+      ["ask the platform team", "ask the platform team"],
+      [undefined, MANAGED_SETTINGS_TEXT],
+    ] as const) {
+      const m = await mount([setting({ key: "timezone", group: "network", readOnly: true })], { state: { hint } });
+      m.api().focusRow("timezone");
+      for (const action of ["settingEdit", "settingReset"]) {
+        m.flash.mockClear();
+        m.act(action);
+        expect(m.flash).toHaveBeenCalledWith(text, "warn");
+      }
+      m.dispose();
+    }
+  });
+
+  it("says in a cluster that a Helm value has no console override to remove", async () => {
+    const m = await mount([setting({ key: "timezone", group: "network", source: "helm" })], { state: { live: true } });
+    m.api().focusRow("timezone");
+    m.act("settingReset");
+    expect(m.flash).toHaveBeenLastCalledWith("timezone has no console override to remove: it comes from Helm values.", "warn");
+    m.dispose();
+  });
+
+  it("refuses to save a listen address without a port", async () => {
+    const s = setting({ key: "listen", group: "network", value: ":8080", source: "web" });
+    const m = await mount([s]);
+    m.st().edit(s, "nowhere");
+    m.act("settingSave");
+    expect(m.flash).toHaveBeenLastCalledWith("listen: Enter host:port or :port (1-65535).", "err");
+    expect(m.st().summary()).toBeNull();
+    m.dispose();
+  });
+
+  it("marks a read-only switch as on or off", async () => {
+    const m = await mount(
+      [
+        setting({ key: "feature-exec", group: "features", kind: "bool", value: "true", readOnly: true }),
+        setting({ key: "feature-debug", group: "debug", kind: "bool", value: "false", readOnly: true }),
+      ],
+      { state: { readOnly: true } },
+    );
+    const classes = (id: string) => findAll(m.row(id), "span").find((s) => String(s.props.class).includes("set-value"))!.props.classList;
+    expect(classes("feature-exec")).toEqual({ "set-val-on": true, "set-val-off": false });
+    expect(classes("feature-debug")).toEqual({ "set-val-on": false, "set-val-off": true });
+    m.dispose();
+  });
+
+  it("renders custom sections that have no rows of their own", async () => {
+    const m = await mount([], { props: { beforeSections: [{ title: "First", before: "text before" }], afterSections: [{ title: "Last", after: "text after" }] } });
+    expect(textOf(m.root)).toContain("text before");
+    expect(textOf(m.root)).toContain("text after");
+    m.dispose();
+  });
+
+  it("does not take the focus from an open dialog", async () => {
+    (document as unknown as { querySelector: () => unknown }).querySelector = () => ({});
+    const { env } = makeEnv();
+    h.getSettings.mockResolvedValue({ settings: [], restartedAt: "t1", file: "f", pending: null });
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            return createComponent(SettingsSection as any, { store: createSettingsStore(env), section: "server" });
+          },
+        }) as any,
+      root,
+    );
+    const focus = vi.fn();
+    findAll(root, "div").find((d) => d.props.id === "settings-list")!.focus = focus;
+    await vi.advanceTimersByTimeAsync(20);
+    expect(focus).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("leaves a click on a control of a custom row to the control, and ignores a removed row", async () => {
+    const [rows, setRows] = createSignal([{ id: "export", label: "Export", control: "btn" }]);
+    const m = await mount([setting({ key: "timezone", group: "network" })], {
+      props: {
+        get settingsAfterRows() {
+          return rows();
+        },
+      },
+    });
+    const focus = vi.fn();
+    findAll(m.root, "div").find((d) => d.props.id === "settings-list")!.focus = focus;
+    const click = m.row("export").props.onClick as (e: unknown) => void;
+    click({ target: { closest: () => ({}) } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(focus).not.toHaveBeenCalled();
+    expect(m.row("export").props.classList).toEqual({ "set-sel": true });
+    setRows([]);
+    click({ target: { closest: () => null } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(m.row("timezone").props.classList).toMatchObject({ "set-sel": true });
+    m.dispose();
+  });
+
+  it("disables the revert of the allowed groups for who is not an admin", async () => {
+    const m = await mount([setting({ key: "groups", group: "sessions", kind: "list", value: "a", source: "web" })], {
+      state: { live: true },
+      props: { section: "security" },
+      groups: ["k9w:viewer"],
+    });
+    const revert = findAll(m.row("groups"), "button").find((b) => b.props["aria-label"] === "Revert groups to Helm")!;
+    expect(revert.props.disabled).toBe(true);
+    expect(String(revert.props.title)).not.toContain("Revert to Helm");
+    m.dispose();
+  });
+
+  it("lists a removal as a revert to Helm, and shows no dialog keys while k9w restarts", async () => {
+    const s = setting({ key: "timezone", group: "network", value: "UTC", source: "web" });
+    const m = await mount([s], { state: { live: true } });
+    m.st().edit(s, null);
+    m.st().requestSave();
+    expect(textOf(m.root)).toContain("(remove console override: revert to Helm)");
+    m.st().cancelSummary();
+    m.dispose();
+
+    const r = await mount([s]);
+    h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local" });
+    r.st().edit(s, "Asia/Ho_Chi_Minh");
+    r.st().requestSave();
+    void r.st().applySummary();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(r.root)).toContain("k9w is restarting…");
+    expect(textOf(r.root)).not.toContain("esc close");
+    r.dispose();
+  });
+
+  it("keeps the move dialog open for a click inside it", async () => {
+    const s = setting({ key: "timezone", group: "network", value: "UTC", source: "web" });
+    const m = await mount([s]);
+    h.putSettings.mockResolvedValueOnce({ url: "https://other.example" });
+    m.st().edit(s, "Asia/Ho_Chi_Minh");
+    m.st().requestSave();
+    await m.st().applySummary();
+    const overlay = findAll(m.root, "div").find((d) => d.props["aria-labelledby"] === "restart-title")!;
+    expect(textOf(m.root)).toContain("esc close");
+    (overlay.props.onMouseDown as (e: unknown) => void)({ target: {}, preventDefault() {} });
+    expect(m.st().restart()).not.toBeNull();
+    (overlay.props.onMouseDown as (e: unknown) => void)({ target: overlay, preventDefault() {} });
+    expect(m.st().restart()).toBeNull();
+    m.dispose();
+  });
+});
+
+describe("settingsStore: a locked setting with no reason of its own", () => {
+  it("says the settings are managed elsewhere", async () => {
+    const { env, flash } = makeEnv();
+    const locked = setting({ key: "log-level", value: "info", default: "info", source: "default", readOnly: true });
+    const api = { get: async () => ({ settings: [locked], restartedAt: "t1", file: "/f", pending: null }), put: vi.fn(), managedText: "managed by helm" } as unknown as SettingsApi;
+    let store!: ReturnType<typeof createSettingsStore>;
+    const dispose = render(() => {
+      store = createSettingsStore(env, api);
+      return createNode("div");
+    }, createNode("root"));
+    await store.reload();
+    store.edit(locked, "debug");
+    expect(flash).toHaveBeenLastCalledWith("managed by helm", "warn");
+    expect(store.changes()).toEqual([]);
+    dispose();
   });
 });

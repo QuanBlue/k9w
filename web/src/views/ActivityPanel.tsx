@@ -91,10 +91,8 @@ export default function ActivityPanel(props: ActivityPanelProps): JSX.Element {
     props.onPaneCount?.(Math.max(1, paneList().length));
   });
 
-  function indexOfPane(kind: "filter0" | "filter1" | "filter2" | "list" | "more" | "refresh"): number {
-    if (kind === "filter0") return 0;
-    if (kind === "filter1") return 1;
-    if (kind === "filter2") return 2;
+  /** The pane number of a control after the three filter buttons. */
+  function indexOfPane(kind: "list" | "more" | "refresh"): number {
     let idx = 3;
     const hasRows = visibleEvents().length > 0;
     if (kind === "list") return hasRows ? idx : 0;

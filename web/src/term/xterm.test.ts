@@ -364,3 +364,111 @@ describe("createTerm", () => {
     expect(ghostEl.remove).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("createTerm: suggestion edges", () => {
+  const press = (key: string, type = "keydown", o: Record<string, unknown> = {}) => ({ key, type, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault: vi.fn(), ...o }) as any;
+
+  function setup(o: { ghost?: any; screen?: any; createElement?: boolean } = {}) {
+    const ghost = o.ghost ?? makeMockGhostEl();
+    const screen = o.screen === undefined ? { clientWidth: 800, clientHeight: 240, appendChild: vi.fn() } : o.screen;
+    vi.stubGlobal("document", { body: {}, ...(o.createElement === false ? {} : { createElement: (t: string) => (t === "span" && !made ? ((made = true), ghost) : { style: {} }) }) });
+    let made = false;
+    h.openSpy.mockImplementationOnce(() => {
+      h.lastTermInstance!.element = screen === null ? undefined : { querySelector: () => screen };
+    });
+    const sendData = vi.fn();
+    const handle = createTerm({} as HTMLElement, { context: "node", targetKey: "k", sendData });
+    const inst = h.lastTermInstance!;
+    const type = (line: string, typed: string) => {
+      inst.lineText = line;
+      inst.buffer.active.cursorX = line.length;
+      inst.dataCb!(typed);
+      inst.writeParsedCb!();
+    };
+    return { handle, inst, ghost, screen, sendData, type };
+  }
+
+  it("draws one cell-wide box per character where the element can hold children", () => {
+    const ghost = Object.assign(makeMockGhostEl(), { replaceChildren: vi.fn() });
+    const t = setup({ ghost });
+    delete t.inst.options.fontFamily;
+    delete t.inst.options.fontSize;
+    t.type("# chroot", "chroot");
+    const boxes = ghost.replaceChildren.mock.lastCall! as { textContent: string; style: Record<string, string> }[];
+    expect(boxes.map((b) => b.textContent).join("")).toBe(" /host");
+    expect(boxes[0]!.style.width).toBe("10px");
+    expect(ghost.style).toMatchObject({ fontFamily: "monospace", fontSize: "13px", display: "block" });
+    // Typing on along the suggestion keeps it; the echo then shortens it.
+    const n = ghost.replaceChildren.mock.calls.length;
+    t.inst.dataCb!(" ");
+    expect(ghost.replaceChildren).toHaveBeenCalledTimes(n);
+    t.inst.binaryCb!("x");
+    expect(ghost.style.display).toBe("none");
+    t.inst.cursorMoveCb!();
+    t.inst.scrollCb!();
+    t.inst.resizeCb!();
+    expect(ghost.style.display).toBe("none");
+  });
+
+  it("hides the ghost while the screen has no size or input is off", () => {
+    const t = setup({ screen: { clientWidth: 0, clientHeight: 0, appendChild: vi.fn() } });
+    t.type("# chroot", "chroot");
+    expect(t.ghost.style.display).toBe("none");
+    t.screen.clientWidth = 800;
+    t.screen.clientHeight = 240;
+    t.inst.options.disableStdin = true;
+    t.inst.writeParsedCb!();
+    expect(t.ghost.style.display).toBe("none");
+  });
+
+  it("still takes a suggestion with Tab or the arrow without a place to draw it", () => {
+    for (const o of [{ screen: null }, { createElement: false }]) {
+      clearShellHistory();
+      const t = setup(o);
+      t.type("# chroot", "chroot");
+      // Shift-Tab goes to the shell; the keyup of the arrow is swallowed, a later keypress is not.
+      const shiftTab = press("Tab", "keydown", { shiftKey: true });
+      expect(t.handle.handleKey(shiftTab)).toBe(true);
+      expect(shiftTab.preventDefault).toHaveBeenCalled();
+      const keypress = press("ArrowRight", "keypress");
+      expect(t.handle.handleKey(keypress)).toBe(false);
+      expect(t.sendData).not.toHaveBeenCalled();
+      expect(t.handle.handleKey(press("ArrowRight"))).toBe(false);
+      expect(t.sendData).toHaveBeenCalledWith(" /host");
+      expect(t.handle.handleKey(press("ArrowRight", "keypress"))).toBe(false);
+      expect(t.handle.handleKey(press("ArrowRight", "keyup"))).toBe(false);
+      expect(t.handle.handleKey(press("a"))).toBe(true);
+      expect(t.handle.handleKey(press("Tab", "keydown", { ctrlKey: true }))).toBe(true);
+    }
+  });
+
+  it("swallows the keypress of a held suggestion key", () => {
+    const t = setup();
+    t.type("# chroot", "chroot");
+    expect(t.handle.handleKey(press("ArrowRight", "keypress"))).toBe(false);
+    expect(t.handle.handleKey(press("Escape", "keypress"))).toBe(false);
+    expect(t.handle.handleKey(press("Escape", "keyup"))).toBe(false);
+    expect(t.sendData).not.toHaveBeenCalled();
+  });
+
+  it("waits while output prints, for text as for bytes, and keeps quiet without a typed line", () => {
+    const t = setup();
+    t.handle.write("plain\n");
+    expect(t.ghost.style.display).not.toBe("block");
+    t.type("# chroot", "chroot");
+    t.handle.write("x".repeat(40));
+    expect(t.ghost.style.display).toBe("none");
+    t.handle.write("y");
+    vi.advanceTimersByTime(200);
+    expect(t.ghost.style.display).toBe("block");
+    t.handle.write(new Uint8Array([1]));
+    expect(t.ghost.style.display).toBe("block");
+  });
+
+  it("a plain terminal passes every key through", () => {
+    const handle = createTerm({} as HTMLElement);
+    expect(handle.handleKey(press("Tab"))).toBe(true);
+    handle.write("x\n");
+    expect(h.writeSpy).toHaveBeenCalledWith("x\n");
+  });
+});

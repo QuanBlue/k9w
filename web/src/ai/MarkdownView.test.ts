@@ -89,11 +89,35 @@ describe("Markdown view", () => {
 
     const button = findAll(root, "button")[0]!;
     expect(textOf(button)).toContain("copy");
+    vi.useFakeTimers();
     button.props.onClick();
-    await vi.waitFor(() => expect(textOf(button)).toContain("copied"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(textOf(button)).toContain("copied");
     expect(writeText).toHaveBeenCalledWith("kubectl get pods\nkubectl get ns");
+    // The answer on the button goes back to "copy" after a moment.
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(textOf(button)).not.toContain("copied");
+    expect(textOf(button)).toContain("copy");
 
     dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("Markdown view: a copy the browser refuses", () => {
+  it("says failed on the button", async () => {
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
+    vi.stubGlobal("document", { createElement: () => ({ style: {}, select() {}, remove() {} }), body: { appendChild() {} }, execCommand: () => false });
+    vi.useFakeTimers();
+    const root = createNode("root");
+    const dispose = render(() => createComponent(Markdown as any, { text: "```\nls\n```" }) as any, root);
+    const button = findAll(root, "button")[0]!;
+    button.props.onClick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(textOf(button)).toContain("failed");
+    dispose();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 });

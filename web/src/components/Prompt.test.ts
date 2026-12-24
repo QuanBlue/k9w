@@ -159,3 +159,17 @@ describe("Prompt", () => {
     disposeCmd();
   });
 });
+
+describe("Prompt with one suggestion", () => {
+  it("offers Tab only, without the cycling keys", () => {
+    const root = createNode("root");
+    const noop = () => {};
+    const dispose = render(
+      () => createComponent(Prompt as any, { kind: ":", initial: "po", suggest: () => ["pods"], onInput: noop, onSubmit: noop, onCancel: noop, onLeave: noop }) as any,
+      root,
+    );
+    expect(textOf(root)).toContain("Tab accept");
+    expect(textOf(root)).not.toContain("↑/↓");
+    dispose();
+  });
+});

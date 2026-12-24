@@ -271,3 +271,139 @@ describe("AccessDialog: a known ceiling without details", () => {
     m.dispose();
   });
 });
+
+describe("AccessDialog: the Helm namespace limit", () => {
+  const flush = () => new Promise<void>((r) => setImmediate(r));
+  const limited = (accessNamespaces: string[], access: AdminCluster["access"] = [{ subject: "group", name: "k9w:super-admin", role: "admin", namespaces: [] }]): AdminCluster => ({
+    ...baseCluster,
+    primary: true,
+    accessNamespaces,
+    access,
+  });
+  const button = (root: Node, pred: (b: Node) => boolean) => findAll(root, "button").find(pred)!;
+  const byText = (root: Node, text: string) => button(root, (b) => textOf(b).includes(text));
+  const nsInput = (row: number) => combos.filter((c) => c["aria-label"] === `row ${row} add namespace`).at(-1)!;
+
+  async function withNewRow(cluster: AdminCluster) {
+    const m = mount({ cluster, onSave: vi.fn(async () => null), onCancel: vi.fn() });
+    await flush();
+    byText(m.root, "Add entry").props.onClick();
+    return m;
+  }
+
+  it("refuses a namespace Helm does not list, and offers the values to copy", async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const m = await withNewRow(limited(["dev"]));
+    expect(textOf(m.root)).not.toContain("cannot be added here");
+    nsInput(2).onInput("prod,");
+    expect(textOf(m.root)).toContain("Namespace prod is not in Helm rbac.accessNamespaces and cannot be added here.");
+    const copy = () => button(m.root, (b) => b.props["data-ac-picker-copy"] === "");
+    copy().props.onClick();
+    await flush();
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("prod"));
+    expect(textOf(copy())).toContain("Copied");
+    // A new wanted name: the button says Copy again, and a refused clipboard leaves it so.
+    nsInput(2).onInput("qa");
+    expect(textOf(copy())).not.toContain("Copied");
+    copy().props.onClick();
+    await flush();
+    expect(textOf(copy())).not.toContain("Copied");
+    nsInput(2).onInput("");
+    expect(textOf(m.root)).not.toContain("cannot be added here");
+    m.dispose();
+  });
+
+  it("says when a listed namespace does not exist in the cluster, typed or entered", async () => {
+    const m = await withNewRow(limited(["dev", "ghost"]));
+    nsInput(2).onInput("ghost");
+    expect(textOf(m.root)).toContain("Namespace ghost is in rbac.accessNamespaces, but does not exist in this cluster.");
+    nsInput(2).onChange();
+    nsInput(2).onInput("");
+    expect(textOf(m.root)).not.toContain("does not exist in this cluster");
+    m.dispose();
+  });
+
+  it("names a half-typed namespace Helm does not list once it is entered", async () => {
+    const m = await withNewRow(limited(["dev"]));
+    // "de" could still become "dev": nothing is said until the box is left.
+    nsInput(2).onInput("de");
+    expect(textOf(m.root)).not.toContain("cannot be added here");
+    nsInput(2).onChange();
+    expect(textOf(m.root)).toContain("Namespace de is not in Helm rbac.accessNamespaces and cannot be added here.");
+    m.dispose();
+  });
+
+  it("saves a namespace that was typed but not entered", async () => {
+    const onSave = vi.fn(async (_e: unknown) => null);
+    const m = mount({ cluster: limited(["dev"]), onSave, onCancel: vi.fn() });
+    await flush();
+    byText(m.root, "Add entry").props.onClick();
+    combos.filter((c) => c["aria-label"] === "row 2 name").at(-1)!.onInput("amy");
+    nsInput(2).onInput("dev");
+    await findAll(m.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(onSave).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ name: "amy", namespaces: ["dev"] })]));
+    m.dispose();
+  });
+
+  it("ignores a late change from the namespace box of a removed row", async () => {
+    const m = await withNewRow(limited(["dev"]));
+    const late = nsInput(2).onChange;
+    button(m.root, (b) => b.props["aria-label"] === "remove row 2").props.onClick();
+    late();
+    expect(findAll(m.root, "fieldset")).toHaveLength(1);
+    expect(textOf(m.root)).not.toContain("cannot be added here");
+    m.dispose();
+  });
+
+  it("lists stored namespaces missing from Helm, with the values to add", async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const onSave = vi.fn(async () => null);
+    const m = mount({
+      cluster: limited(["dev"], [{ subject: "user", name: "amy", role: "editor", namespaces: ["dev", "old"] }]),
+      onSave,
+      onCancel: vi.fn(),
+    });
+    await flush();
+    expect(textOf(m.root)).toContain("Namespace(s) not in Helm rbac.accessNamespaces: old.");
+    const copy = () => button(m.root, (b) => b.props["data-ac-ns-copy"] === "");
+    copy().props.onClick();
+    await flush();
+    expect(textOf(copy())).not.toContain("Copied");
+    copy().props.onClick();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("old"));
+    expect(textOf(copy())).toContain("Copied");
+    // Changing that row would grant the unlisted namespace again: refused before the server is asked.
+    selects.filter((x) => x["aria-label"] === "row 2 role").at(-1)!.onChange("viewer");
+    await findAll(m.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(findAll(m.root, "div").filter((d) => d.props.class === "cl-err").map(textOf).join()).toContain("old");
+    // The row goes away: nothing is missing any more, and a late click on the old button copies nothing.
+    const late = copy().props.onClick;
+    button(m.root, (b) => b.props["aria-label"] === "remove namespace old").props.onClick();
+    expect(findAll(m.root, "button").some((b) => b.props["data-ac-ns-copy"] === "")).toBe(false);
+    writeText.mockClear();
+    late();
+    expect(writeText).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("offers no namespaces when Helm lists none, and a restricted admin cannot add rows then", async () => {
+    vi.stubGlobal("navigator", {});
+    const m = await withNewRow(limited([]));
+    expect(nsInput(2).disabled).toBe(true);
+    expect(nsInput(2).placeholder).toBe("none in Helm");
+    button(m.root, (b) => b.props["data-ac-picker-copy"] === "").props.onClick();
+    m.dispose();
+
+    const r = mount({ cluster: limited([]), restricted: true, onSave: vi.fn(async () => null), onCancel: vi.fn() });
+    const add = byText(r.root, "Add entry");
+    expect(add.props.disabled).toBe(true);
+    const before = findAll(r.root, "fieldset").length;
+    add.props.onClick();
+    expect(findAll(r.root, "fieldset")).toHaveLength(before);
+    r.dispose();
+  });
+});

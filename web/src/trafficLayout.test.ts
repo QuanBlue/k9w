@@ -151,3 +151,17 @@ describe("traffic layout", () => {
     expect(nodeBeside(l, null, 1)).toBeUndefined();
   });
 });
+
+describe("maps the server describes sparsely", () => {
+  it("zones nodes that have no name or namespace", () => {
+    const nameless: TrafficNode = { id: "Deployment//x", kind: "Deployment", traced: true };
+    const l = layoutTrafficGraph([nameless, web], [call(nameless, web)]);
+    expect(l.nodes).toHaveLength(2);
+  });
+
+  it("keeps the platform panel's row length only while most nodes are known", () => {
+    const before = layoutTrafficGraph([web], []);
+    const next = layoutTrafficGraph(NODES, EDGES, { previous: before });
+    expect(spots(next)).toEqual(spots(layoutTrafficGraph(NODES, EDGES)));
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MetricsStored, MetricsTest, MetricsView } from "./api";
-import { emptyMetricsForm, isInClusterSvcUrl, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestLevel, metricsTestSummary } from "./metrics";
+import { emptyMetricsForm, isInClusterSvcUrl, metricsBody, metricsForm, metricsViewForm, metricsProblem, metricsSourceText, metricsTestLevel, metricsTestSummary } from "./metrics";
 
 const stored: MetricsStored = { url: "http://prom:9090", authType: "bearer", insecureSkipTLSVerify: false, secret: "set" };
 
@@ -128,5 +128,12 @@ describe("metrics source form", () => {
     expect(metricsSourceText(v({ source: "default", default: { url: "http://vm:8481", filter: 'cluster="prod"', authType: "none" } }))).toContain('filter cluster="prod"');
     expect(metricsSourceText(v({}))).toContain("metrics-server");
     expect(metricsSourceText(v({ source: "override" }))).toContain("metrics-server");
+  });
+});
+
+describe("stored metrics sources with blank fields", () => {
+  it("fills the default tenant and auth type", () => {
+    expect(metricsForm({ kind: "victoriametrics-cluster", url: "http://vm/", authType: "none" } as never).url).toBe("http://vm/select/0/prometheus");
+    expect(metricsViewForm({ default: { kind: "prometheus", url: "http://p", authType: "" } } as never).authType).toBe("none");
   });
 });

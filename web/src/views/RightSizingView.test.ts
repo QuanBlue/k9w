@@ -272,6 +272,22 @@ describe("RightSizingView", () => {
     t.dispose();
   });
 
+  it("reads no list after an apply that ends while the projection is open", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    let done!: (v: unknown) => void;
+    h.objectAction.mockReturnValueOnce(new Promise((r) => (done = r)));
+    t.act("rightsize");
+    h.confirmProps.onConfirm();
+    t.act("rsTab", "[");
+    const reads = h.request.mock.calls.length;
+    done({ containers: 2 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("applied the suggested resources to Deployment shop/web", "ok");
+    expect(h.request.mock.calls.length).toBe(reads);
+    t.dispose();
+  });
+
   it("shows the saving, confirms the change of every flagged container and applies it", async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
@@ -919,5 +935,164 @@ describe("RightSizingView: tabs in detail", () => {
     expect(tProm.navigate).toHaveBeenCalledWith(adminRoute("clusters"));
     dProm();
     tProm.dispose();
+  });
+
+  it("notes on the nodes tab what is missing or cut, and offers no grouping there", async () => {
+    h.request.mockImplementation((path: string) => {
+      const r = reportFor(path);
+      return Promise.resolve({ ...r, ...("nodes" in r ? { nodes: { ...nodes, truncated: true, podsKnown: false, podsMessage: "pods are not readable", usageAvailable: false, usageMessage: "no node metrics" } } : {}) });
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "]");
+    t.act("rsTab", "]");
+    await vi.advanceTimersByTimeAsync(10);
+    const bar = renderBar();
+    expect(bar.all).not.toContain("Cycle grouping");
+    expect(h.frameProps.notice).toBe("the list of nodes is cut short; pods are not readable; no node metrics");
+    t.dispose();
+    h.request.mockImplementation((path: string) => Promise.resolve(reportFor(path)));
+    const u = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    u.act("rsTab", "]");
+    u.act("rsTab", "]");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.notice).toBeNull();
+    u.dispose();
+    t.dispose();
+  });
+
+  it("says a workload has no usage data when the whole report has none", async () => {
+    h.request.mockImplementation((path: string) => Promise.resolve({ ...reportFor(path), workloads: { ...workloads, noData: true, rows: [young] } }));
+    h.selected = { uid: "shop/Deployment/new/app" };
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rightsize");
+    expect(t.flash).toHaveBeenLastCalledWith("new: no usage data, see the message above the table", "warn");
+    t.dispose();
+  });
+
+  it("leaves the table alone when a report arrives after the projection was opened, and has nothing to export from it alone", async () => {
+    let done!: (v: unknown) => void;
+    h.request.mockReturnValueOnce(new Promise((r) => (done = r)));
+    const t = setup();
+    t.act("rsTab", "[");
+    h.projProps.onResult({ input: {}, result: {} });
+    t.act("rsExport");
+    h.pickerProps.onPick("csv-tab");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("nothing to export without a report: open another tab first", "warn");
+    done(reportFor("/api/rightsizing/report?period=7d&sections=workloads"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.download).not.toHaveBeenCalled();
+    t.dispose();
+  });
+
+  it("does not schedule another read while the page is hidden", async () => {
+    let hidden = false;
+    vi.stubGlobal("document", { get hidden() { return hidden; }, get visibilityState() { return hidden ? "hidden" : "visible"; }, addEventListener() {}, removeEventListener() {} });
+    hidden = true;
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    const reads = h.request.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(h.request.mock.calls.length).toBe(reads);
+    t.dispose();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("RightSizingView: scrolling the projection and a hidden page", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    h.request.mockReset().mockResolvedValue(report());
+    h.tableKeys.mockReset().mockReturnValue(false);
+    h.projProps = null;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("scrolls the projection page with the movement keys", async () => {
+    const grid = { clientHeight: 100, scrollHeight: 900, scrollBy: vi.fn(), scrollTo: vi.fn(), focus: vi.fn() };
+    let el: unknown = grid;
+    vi.stubGlobal("document", { getElementById: () => el });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "[");
+    for (const a of ["down", "up", "pageDown", "pageUp"]) t.act(a);
+    expect(grid.scrollBy.mock.calls.map((c) => c[0].top)).toEqual([48, -48, 90, -90]);
+    t.act("top");
+    t.act("bottom");
+    expect(grid.scrollTo.mock.calls.map((c) => c[0].top)).toEqual([0, 900]);
+    el = null; // the page is not drawn yet
+    t.act("down");
+    expect(grid.scrollBy).toHaveBeenCalledTimes(4);
+    t.dispose();
+  });
+
+  it("stops reading while the page is hidden and reads again when it is shown, except on the projection", async () => {
+    let hidden = false;
+    const listeners: (() => void)[] = [];
+    vi.stubGlobal("document", {
+      get hidden() {
+        return hidden;
+      },
+      visibilityState: "visible",
+      getElementById: () => null,
+      addEventListener: (_: string, f: () => void) => listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const show = async (v: boolean) => {
+      hidden = !v;
+      for (const f of listeners) f();
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    const reads = () => h.request.mock.calls.length;
+    const first = reads();
+    await show(false);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(reads()).toBe(first);
+    await show(true);
+    expect(reads()).toBe(first + 1);
+    t.act("rsTab", "[");
+    const onProjection = reads();
+    await show(false);
+    await show(true);
+    expect(reads()).toBe(onProjection);
+    t.dispose();
+  });
+
+  it("says why there is no usage data on the volumes tab", async () => {
+    h.request.mockImplementation((path: string) => {
+      const r = reportFor(path) as any;
+      if (path.includes("sections=pvcs")) r.pvcs = { ...pvcs, noData: "no volume metrics in this Prometheus" };
+      return Promise.resolve(r);
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "]");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.notice).toBe("no volume metrics in this Prometheus");
+    t.dispose();
+  });
+
+  it("repeats what the server says when a volume list is kept although volumes are not available", async () => {
+    h.request.mockImplementation((path: string) => {
+      const r = reportFor(path) as any;
+      if (path.includes("sections=pvcs")) r.pvcs = { ...pvcs, available: false, message: "no volume statistics" };
+      return Promise.resolve(r);
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "]");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.notice).toBe("no volume statistics");
+    expect(h.frameProps.problem).toBeNull();
+    const before = h.request.mock.calls.length;
+    h.frameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request.mock.calls.length).toBe(before + 1);
+    t.dispose();
   });
 });

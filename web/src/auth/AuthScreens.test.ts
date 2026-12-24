@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
-import { requestStepUp, stepUpPending } from "./stepup";
+import { finishStepUp, requestStepUp, stepUpPending } from "./stepup";
 
 const autofill = vi.hoisted(() => ({ value: "" }));
 
@@ -818,7 +818,9 @@ describe("RecoveryScreen, ErrorScreen, DeniedScreen", () => {
     const signOutBtn = findAll(root2, "button").find((b) => textOf(b).includes("Sign out"))!;
     expect(signOutBtn).toBeDefined();
     signOutBtn.props.onClick();
+    signOutBtn.props.onClick(); // a second press while it runs is ignored
     await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({ method: "POST" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
     d2();
@@ -877,6 +879,12 @@ describe("StepUpDialog", () => {
     expect(focusSpy).not.toHaveBeenCalled();
     form.props.onKeyDown({ key: "5", target: pkBtn, ctrlKey: false, metaKey: false, altKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
     expect(focusSpy).toHaveBeenCalled();
+
+    // Tab stays inside the dialog.
+    const tab = { key: "Tab", target: pkBtn, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    findAll(root, "div").find((d) => d.props.onKeyDown)!.props.onKeyDown(tab);
+    expect(tab.preventDefault).toHaveBeenCalled();
+    expect(tab.stopPropagation).toHaveBeenCalled();
 
     // Partial (< 6) digits does not auto-submit
     const enterCode = (v: string) => {
@@ -1027,4 +1035,32 @@ describe("StepUpDialog", () => {
     rejectPk(new DOMException("aborted", "AbortError"));
     await flush();
   });
+  it("puts the focus in the code box when a code is the only factor", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ totp: true, passkey: false, recovery: false, enrolled: true, webauthn: { available: false, reason: "not this address" } })));
+    void requestStepUp();
+    const root = createNode("root");
+    const dispose = render(() => createComponent(StepUpDialog as any, {}) as any, root);
+    const focus = vi.spyOn(findAll(root, "input")[0]!, "focus");
+    await flush();
+    await flush();
+    // Once the server has said which factors there are, the box keeps the focus.
+    expect(focus).toHaveBeenCalled();
+    finishStepUp(false);
+    dispose();
+  });
+
+  it("puts the focus on Cancel when the account has no factor the dialog can take", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ totp: false, passkey: false, recovery: false, enrolled: false, webauthn: { available: false, reason: "not this address" } })));
+    void requestStepUp();
+    const root = createNode("root");
+    const dispose = render(() => createComponent(StepUpDialog as any, {}) as any, root);
+    const cancel = findAll(root, "button").find((b) => textOf(b).includes("Cancel"))!;
+    const focus = vi.spyOn(cancel, "focus");
+    await flush();
+    await flush();
+    expect(focus).toHaveBeenCalled();
+    finishStepUp(false);
+    dispose();
+  });
+
 });

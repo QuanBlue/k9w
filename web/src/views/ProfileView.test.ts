@@ -11,13 +11,21 @@ import { noteServerTimezone, personalTimezone, setPersonalTimezone } from "../ti
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import ProfileView, { type FocusRequest } from "./ProfileView";
 
+const frame = vi.hoisted(() => ({ title: (): { name: string; count?: string } | undefined => undefined, splitKey: (): string => "" }));
+
 vi.mock("../components/Frame", () => ({
-  Frame: (p: any) => [createNode("frame"), p.children],
+  Frame: (p: any) => {
+    frame.title = () => p.title;
+    return [createNode("frame"), p.children];
+  },
   Banner: (p: any) => [createNode("banner", p.level), p.children],
 }));
 
 vi.mock("../components/Splitter", () => ({
-  Splitter: () => createNode("splitter"),
+  Splitter: (p: any) => {
+    frame.splitKey = () => p.storeKey;
+    return createNode("splitter");
+  },
 }));
 
 const flush = () => new Promise<void>((r) => setImmediate(r));
@@ -61,6 +69,7 @@ function mountProfile(opts: {
   clusters?: () => readonly ClusterInfo[] | null;
   clustersError?: () => string | null;
   initialTarget?: FocusRequest;
+  setGuard?: (g: (to: unknown, go: () => void) => boolean) => () => void;
 } = {}) {
   const [section, setSection] = createSignal<ProfileSection>(opts.initialSection ?? "overview");
   const [focusTarget, setFocusTarget] = createSignal<FocusRequest | undefined>(opts.initialTarget);
@@ -76,7 +85,7 @@ function mountProfile(opts: {
 
   const env = {
     me: opts.me ?? VIEWER_ME,
-    router: { navigate },
+    router: { navigate, setGuard: opts.setGuard },
     setView: (v: ViewHandle | null) => {
       view = v;
     },
@@ -549,6 +558,15 @@ describe("ProfileView", () => {
 
     t.view().act({ action: "profileFocus" } as Binding, { shiftKey: false } as KeyboardEvent);
     await flush();
+    // Tab from the last block goes round to the side list; the width of the side is shared with Admin.
+    t.view().panes!.go(5);
+    await flush();
+    const side = findAll(t.root, "ul").find((u) => u.props.id === "profile-side") as any;
+    const sideFocus = vi.spyOn(side, "focus");
+    t.view().act({ action: "profileFocus" } as Binding, { shiftKey: false } as KeyboardEvent);
+    await flush();
+    expect(sideFocus).toHaveBeenCalled();
+    expect(frame.splitKey()).toBe("k9w.adminSideWidth");
     t.dispose();
   });
 
@@ -643,6 +661,339 @@ describe("ProfileView", () => {
       .props.onClick();
     await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await vi.waitFor(() => expect(t.flash).toHaveBeenCalledWith("Deleted 1 saved conversation.", "ok"));
+    t.dispose();
+  });
+});
+
+describe("ProfileView leaving with unsaved edits", () => {
+  function guarded(section: ProfileSection) {
+    let guard: ((to: unknown, go: () => void) => boolean) | undefined;
+    const off = vi.fn();
+    const win = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal("window", win);
+    const t = mountProfile({
+      initialSection: section,
+      clusters: () => [],
+      setGuard: (g) => {
+        guard = g;
+        return off;
+      },
+    });
+    const unload = () => {
+      const fn = win.addEventListener.mock.calls.find(([n]) => n === "beforeunload")![1];
+      const e = { preventDefault: vi.fn(), returnValue: "x" as string };
+      fn(e);
+      return e;
+    };
+    const button = (label: string) => findAll(t.root, "button").find((b) => textOf(b).includes(label))!;
+    const wrap = (on: boolean) => findAll(t.root, "input").find((i) => i.props.id === "profile-wrap")!.props.onChange({ currentTarget: { checked: on } });
+    const key = (action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+    return { t, off, win, unload, button, wrap, key, guard: (go: () => void) => guard!({}, go) };
+  }
+
+  it("Preferences holds the move and the page unload until the edits are saved, dropped or kept", () => {
+    writeWrap(true);
+    const g = guarded("preferences");
+    const go = vi.fn();
+    expect(g.guard(go)).toBe(true);
+    expect(g.unload().preventDefault).not.toHaveBeenCalled();
+    g.key("settingSave");
+    expect(g.t.flash).toHaveBeenLastCalledWith("no changes to save", "warn");
+    g.key("settingDiscard");
+    expect(g.t.flash).toHaveBeenLastCalledWith("no edits to discard", "warn");
+
+    g.wrap(false);
+    expect(g.guard(go)).toBe(false);
+    const e = g.unload();
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(e.returnValue).toBe("");
+    expect(textOf(g.t.root)).toContain("Leaving drops what you changed here: Wrap long lines.");
+    findAll(g.t.root, "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    expect(textOf(g.t.root)).not.toContain("Leaving drops");
+    expect(go).not.toHaveBeenCalled();
+
+    g.guard(go);
+    findAll(g.t.root, "button").filter((b) => textOf(b).includes("Discard")).at(-1)!.props.onClick();
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(readWrap()).toBe(true);
+
+    g.wrap(false);
+    g.guard(go);
+    findAll(g.t.root, "button").filter((b) => textOf(b).includes("Save")).at(-1)!.props.onClick();
+    expect(go).toHaveBeenCalledTimes(2);
+    expect(readWrap()).toBe(false);
+
+    g.wrap(true);
+    g.key("settingDiscard");
+    g.wrap(true);
+    g.key("settingSave");
+    expect(readWrap()).toBe(true);
+    g.t.dispose();
+    expect(g.off).toHaveBeenCalled();
+    expect(g.win.removeEventListener).toHaveBeenCalledWith("beforeunload", expect.any(Function));
+  });
+
+  it("Preferences lists each edited setting and jumps to it, unless a dialog is open", async () => {
+    setupStorage();
+    noteLastViewedRoute({ ns: "team-a", resource: "pods" });
+    noteServerTimezone("Asia/Tokyo");
+    const g = guarded("preferences");
+    const q = (id: string) => findAll(g.t.root, "button").concat(findAll(g.t.root, "input")).find((n) => n.props.id === id)!;
+    const pick = (id: string, value: string) => {
+      q(id).props.onClick({ detail: 1 });
+      findAll(g.t.root, "li").find((li) => li.props["data-value"] === value)!.props.onClick({ preventDefault: vi.fn() });
+    };
+    pick("profile-timezone", "browser");
+    pick("profile-start", PULSES_START);
+    g.wrap(!readWrap());
+    findAll(g.t.root, "input").find((i) => i.props.id === "profile-vim")!.props.onChange({ currentTarget: { checked: false } });
+    const pills = findAll(g.t.root, "a");
+    expect(pills.map(textOf)).toEqual(["Display timezone", "Start page", "Wrap long lines", "Vim keybindings"]);
+    expect(frame.title()).toEqual({ name: "Preferences", count: "4 edited" });
+    const ids = ["profile-timezone", "profile-start", "profile-wrap", "profile-vim"];
+    for (const [i, id] of ids.entries()) {
+      const target = q(id) as any;
+      target.scrollIntoView = vi.fn();
+      pills[i]!.props.onClick({ preventDefault: vi.fn() });
+      await flush();
+      expect(target.scrollIntoView).toHaveBeenCalled();
+    }
+    for (const [i, id] of [[0, "profile-theme-btn"], [5, "profile-reset-btn"]] as const) {
+      const target = q(id) as any;
+      const focus = vi.spyOn(target, "focus");
+      g.t.view().panes!.go(i + 1);
+      expect(g.t.view().panes!.current()).toBe(i + 1);
+      await flush();
+      expect(focus).toHaveBeenCalled();
+    }
+    (document as any).querySelector = () => ({});
+    const theme = vi.spyOn(q("profile-theme-btn") as any, "focus");
+    theme.mockClear();
+    g.t.view().panes!.go(1);
+    await flush();
+    expect(theme).not.toHaveBeenCalled();
+    (document as any).querySelector = () => null;
+
+    // Focusing a row makes it the current pane.
+    const rows = findAll(g.t.root, "div").filter((d) => d.props.onFocusIn && String(d.props.id ?? "").startsWith("profile-pref-"));
+    for (const row of rows) row.props.onFocusIn({});
+    expect(g.t.view().panes!.current()).toBe(6);
+
+    // Escape on a list leaves it for the page instead of leaving the view.
+    for (const id of ["profile-timezone", "profile-start"]) {
+      const e = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      q(id).props["on:keydown"]({ ...e, defaultPrevented: false });
+      expect(e.stopPropagation).toHaveBeenCalled();
+    }
+    g.key("down");
+    expect(g.t.back).not.toHaveBeenCalled();
+
+    // Settings synced from the account do not replace what is being edited.
+    notifyPrefsApplied();
+    expect(findAll(g.t.root, "a")).toHaveLength(4);
+    findAll(g.t.root, "form").length;
+    g.button("Reset to defaults").props.onClick();
+    findAll(g.t.root, "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    expect(textOf(g.t.root)).not.toContain("Reset preferences to defaults");
+    g.t.dispose();
+  });
+
+  it("AI answer language holds the move until saved, dropped or kept", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: false });
+        if (url.includes("/api/ai/keys")) return jsonRes({ providers: [] });
+        return jsonRes({ conversations: [] });
+      }),
+    );
+    const g = guarded("ai");
+    await vi.waitFor(() => expect(textOf(g.t.root)).toContain("Answer language"), { timeout: 5000 });
+    const go = vi.fn();
+    expect(g.guard(go)).toBe(true);
+    expect(g.unload().preventDefault).not.toHaveBeenCalled();
+    g.key("settingSave");
+    g.key("settingDiscard");
+    g.key("down");
+
+    const edit = () => {
+      findAll(g.t.root, "button").find((b) => b.props.id === "profile-ai-language-select")!.props.onClick({ detail: 1 });
+      findAll(g.t.root, "li").find((li) => li.props["data-value"] === "vi")!.props.onClick({ preventDefault: vi.fn() });
+    };
+    edit();
+    expect(textOf(g.t.root)).toContain("1 change");
+    expect(g.guard(go)).toBe(false);
+    expect(g.unload().preventDefault).toHaveBeenCalled();
+    expect(textOf(g.t.root)).toContain("Leaving drops what you changed here");
+    findAll(g.t.root, "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    expect(go).not.toHaveBeenCalled();
+    g.guard(go);
+    findAll(g.t.root, "button").filter((b) => textOf(b).includes("Discard")).at(-1)!.props.onClick();
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(textOf(g.t.root)).not.toContain("1 change");
+    edit();
+    g.guard(go);
+    findAll(g.t.root, "button").filter((b) => textOf(b).includes("Save")).at(-1)!.props.onClick();
+    await vi.waitFor(() => expect(go).toHaveBeenCalledTimes(2));
+    expect(localStorage.getItem("k9w.ai.language")).toBe("vi");
+
+    // The save bar and the keys do the same from the page itself.
+    edit2(g, "en");
+    findAll(g.t.root, "button").find((b) => String(b.props.class).includes("btn-discard"))!.props.onClick();
+    expect(textOf(g.t.root)).not.toContain("1 change");
+    edit2(g, "en");
+    findAll(g.t.root, "button").find((b) => String(b.props.class).includes("btn-save"))!.props.onClick();
+    await flush();
+    expect(localStorage.getItem("k9w.ai.language")).not.toBe("vi");
+    edit();
+    g.key("settingDiscard");
+    expect(textOf(g.t.root)).not.toContain("1 change");
+    edit();
+    g.key("settingSave");
+    await flush();
+    expect(localStorage.getItem("k9w.ai.language")).toBe("vi");
+    g.t.view().panes!.go(2);
+    await flush();
+    expect(g.t.view().panes!.current()).toBe(2);
+    g.t.dispose();
+    expect(g.off).toHaveBeenCalled();
+  });
+
+  it("counts two AI changes in the title and the save bar", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/api/ai/config")) return jsonRes({ models: [{ ref: "a/one", label: "", provider: "a" }], readOnly: true, toolCallsPerTurn: 1, userKeys: false });
+        if (url.includes("/api/ai/keys")) return jsonRes({ providers: [] });
+        return jsonRes({ conversations: [] });
+      }),
+    );
+    const g = guarded("ai");
+    await vi.waitFor(() => expect(textOf(g.t.root)).toContain("Answer language"), { timeout: 5000 });
+    edit2(g, "vi");
+    expect(frame.title()).toEqual({ name: "AI", count: "1 edited" });
+    const option = () => findAll(g.t.root, "li").find((li) => li.props["data-value"] === "a/one");
+    await vi.waitFor(() => {
+      if (!option()) findAll(g.t.root, "button").find((x) => x.props.id === "profile-ai-model-select")!.props.onClick({ detail: 1 });
+      expect(option()).toBeDefined();
+    });
+    option()!.props.onClick({ preventDefault: vi.fn() });
+    expect(textOf(g.t.root)).toContain("2 changes");
+    g.t.dispose();
+  });
+
+  function edit2(g: ReturnType<typeof guarded>, value: string) {
+    findAll(g.t.root, "button").find((b) => b.props.id === "profile-ai-language-select")!.props.onClick({ detail: 1 });
+    findAll(g.t.root, "li").find((li) => li.props["data-value"] === value)!.props.onClick({ preventDefault: vi.fn() });
+  }
+});
+
+describe("ProfileView focus targets", () => {
+  const data = () =>
+    vi.fn(async (url: string) => {
+      if (url.includes("/credentials")) return jsonRes({ available: true, reason: "", rpId: "x", max: 5, totp: true, recoveryCodes: 1, credentials: [] });
+      if (url.includes("/sessions")) return jsonRes({ idleSeconds: 1800, sessions: [] });
+      return jsonRes({ available: false, paired: false });
+    });
+
+  it.each(["authenticator", "recovery", "sessions"] as const)("opens Security on the %s block once it has loaded", async (block) => {
+    vi.stubGlobal("fetch", data());
+    const t = mountProfile({ initialSection: "security", initialTarget: { block, seq: 1 } });
+    const at = { authenticator: 1, recovery: 2, sessions: 4 }[block];
+    expect(t.view().panes!.current()).toBe(at + 1);
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Move to a new device"), { timeout: 5000 });
+    await flush();
+    // Every block can be reached by the pane keys; a dialog keeps the focus.
+    for (let i = 1; i <= 5; i++) {
+      t.view().panes!.go(i);
+      await flush();
+      expect(t.view().panes!.current()).toBe(i);
+    }
+    (document as any).querySelector = () => ({});
+    t.view().panes!.go(1);
+    await flush();
+    (document as any).querySelector = () => null;
+    for (const id of ["password", "passkeys", "sessions"]) {
+      findAll(t.root, "section").concat(findAll(t.root, "div")).find((d) => d.props.id === `profile-sec-${id}` && d.props.onFocusIn)!.props.onFocusIn({});
+    }
+    expect(t.view().panes!.current()).toBe(5);
+    await new Promise((r) => setTimeout(r, 50));
+    t.dispose();
+  });
+
+  it("moves to a block asked for again while Security is open, loaded or not yet", async () => {
+    vi.stubGlobal("fetch", data());
+    const t = mountProfile({ initialSection: "security" });
+    expect(t.view().panes!.current()).toBe(1);
+    t.setFocusTarget({ block: "recovery", seq: 1 });
+    expect(t.view().panes!.current()).toBe(3);
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Move to a new device"), { timeout: 5000 });
+    t.setFocusTarget({ block: "authenticator", seq: 2 });
+    expect(t.view().panes!.current()).toBe(2);
+    t.setFocusTarget({ block: "recovery", seq: 3 });
+    t.setFocusTarget({ block: "passkeys", seq: 3 });
+    expect(t.view().panes!.current()).toBe(3);
+    await new Promise((r) => setTimeout(r, 50));
+    t.dispose();
+  });
+
+  it("remembers a block asked for while another section is open and moves there once Security mounts", async () => {
+    vi.stubGlobal("fetch", data());
+    const t = mountProfile();
+    t.setFocusTarget({ block: "recovery", seq: 1 });
+    t.setSection("security");
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Move to a new device"), { timeout: 5000 });
+    await flush();
+    expect(t.view().panes!.current()).toBe(3);
+    t.dispose();
+  });
+
+  it("jumps from a checklist item to its block, and the pane keys walk the checklist", async () => {
+    vi.stubGlobal("fetch", data());
+    const t = mountProfile({ initialSection: "overview", clusters: () => [] });
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("recovery codes"), { timeout: 5000 });
+    const items = findAll(t.root, "button").filter((b) => String(b.props.class) === "btn" && b.props.onFocus);
+    const panes = t.view().panes!;
+    expect(panes.count).toBe(items.length + 1);
+    const scroll = vi.fn();
+    (items[1] as any).scrollIntoView = scroll;
+    panes.go(2);
+    await flush();
+    expect(scroll).toHaveBeenCalled();
+    expect(panes.current()).toBe(2);
+    (document as any).querySelector = () => ({});
+    panes.go(2);
+    await flush();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    (document as any).querySelector = () => null;
+    items[0]!.props.onFocus();
+    expect(panes.current()).toBe(1);
+    const recovery = findAll(t.root, "div").find((d) => d.props["data-check-id"] === "recovery")!;
+    findAll(recovery, "button")[0]!.props.onClick();
+    expect(t.section()).toBe("security");
+    expect(t.view().panes!.current()).toBe(3);
+    await new Promise((r) => setTimeout(r, 50));
+    t.dispose();
+  });
+});
+
+describe("ProfileView: quiet states", () => {
+  it("shows no edit count on a clean Preferences page and keeps focus in a list on other keys", () => {
+    const t = mountProfile({ initialSection: "preferences" });
+    expect(frame.title()).toEqual({ name: "Preferences", count: undefined });
+    for (const id of ["profile-timezone", "profile-start"]) {
+      const stop = vi.fn();
+      findAll(t.root, "button").find((b) => b.props.id === id)!.props["on:keydown"]({ key: "F5", stopPropagation: stop, preventDefault: vi.fn(), defaultPrevented: false });
+      expect(stop).not.toHaveBeenCalled();
+    }
+    t.dispose();
+  });
+
+  it("shows the cluster's own role when the namespace roles add up to nothing to say", async () => {
+    const me = { ...VIEWER_ME, clusterId: CLUSTERS[0]!.id, access: { role: "admin" as const, all: true, namespaces: [], nsRoles: { a: "admin" as const } } };
+    const t = mountProfile({ me, clusters: () => [{ ...CLUSTERS[0]!, role: "viewer", all: true, namespaces: [] }] });
+    await flush();
+    expect(textOf(t.root)).toContain("viewer");
     t.dispose();
   });
 });

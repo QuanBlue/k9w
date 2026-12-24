@@ -109,6 +109,11 @@ describe("CanIView", () => {
     const b = { action: "down" } as Binding;
     t.view().act(b, {} as KeyboardEvent);
     expect(h.tableKeys).toHaveBeenCalledWith(t.env, h.frameProps.m, b);
+    // A key the table used does nothing more.
+    h.tableKeys.mockReturnValueOnce(true);
+    vi.mocked(t.env.flash).mockClear();
+    t.view().act({ action: "nsFav" } as Binding, { key: "9" } as KeyboardEvent);
+    expect(t.env.flash).not.toHaveBeenCalled();
 
     // Namespace favourites: 0 warns (per-namespace only), 1 switches to default, unassigned warns.
     t.view().act({ action: "nsFav" } as Binding, { key: "0" } as KeyboardEvent);
@@ -182,5 +187,32 @@ describe("CanIView", () => {
     rejectSecond(new Error("late error"));
     await flush();
     expect(h.frameProps.error).toBeNull();
+  });
+});
+
+describe("CanIView: retry", () => {
+  it("asks for the rules again from the key and from the problem panel", async () => {
+    h.getCanIRules.mockRejectedValue(new Error("boom"));
+    const t = setup({ ns: "default", resource: "cani" });
+    await flush();
+    expect(h.frameProps.retryKey).toBe(true);
+    expect(h.frameProps.problem?.title).toContain("boom");
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(h.getCanIRules).toHaveBeenCalledTimes(2);
+    h.frameProps.onRetry();
+    await flush();
+    expect(h.getCanIRules).toHaveBeenCalledTimes(3);
+    t.dispose();
+  });
+});
+
+describe("Can I with a name in the address", () => {
+  it("keeps the name when the namespace is switched", async () => {
+    h.getCanIRules.mockReturnValue(new Promise(() => {}));
+    const t = setup({ ns: "default", resource: "cani", name: "bob" });
+    t.view().act({ action: "nsFav" } as Binding, { key: "1" } as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "can-i", name: "bob" });
+    t.dispose();
   });
 });

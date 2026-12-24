@@ -4,6 +4,8 @@
 // that land on a card or a tile a refresh just changed. Every element of the DOM-less renderer
 // gets listeners, a style and a classList here (the mock of ../test/renderer below).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api";
+import { TIMEOUT_TITLE } from "../apiProblem";
 import type { Binding } from "../keys";
 import { BINDINGS } from "../keys";
 import type { OverviewReport, SlotTop } from "../overview";
@@ -529,5 +531,54 @@ describe("overview view: clicks that land after a refresh changed the page", () 
     // The cursor is still on the first row: the late click picked nothing.
     expect(rowsOf(t2.root).filter((r) => r.props.role === "row")[0]!.props["aria-selected"]).toBe(true);
     t2.dispose();
+  });
+});
+
+describe("overview view: retry and keys that need an open card", () => {
+  const retry = (root: Node) => findAll(root, "button").find((b) => /retry/i.test(textOf(b)))!.props.onClick as () => void;
+
+  it("reads again from the problem panel, and from the banner over a page that went stale", async () => {
+    vi.useFakeTimers();
+    roomy();
+    h.report = new Error("boom");
+    const t = setup();
+    await tick();
+    expect(textOf(t.root)).toContain("boom");
+    h.report = REPORT;
+    retry(t.root)();
+    await tick();
+    expect(textOf(t.root)).not.toContain("boom");
+
+    t.act("filter");
+    expect(t.flash).toHaveBeenLastCalledWith("open a card first (Enter or 1-4) to filter it", "warn");
+
+    // A refresh of the timer fails: the page stays and is marked stale.
+    h.report = new Error("gone away");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(textOf(t.root)).toContain("gone away");
+    h.report = REPORT;
+    retry(t.root)();
+    await tick();
+    expect(textOf(t.root)).not.toContain("gone away");
+    t.dispose();
+  });
+});
+
+describe("overview view: a stale page and a window that reports no width", () => {
+  it("shows the server's own words after the problem, and takes a width of 0 for a wide screen", async () => {
+    roomy();
+    vi.stubGlobal("window", { innerWidth: 0 });
+    const t = setup();
+    await tick();
+    const wheel = ev({ deltaY: 100, deltaMode: 0, timeStamp: 1000, target: null });
+    grid(t.root);
+    const rootNode = findAll(t.root, "div").find((d) => (d as any).listeners?.wheel) as any;
+    rootNode.listeners.wheel(wheel);
+    expect(wheel.preventDefault).toHaveBeenCalled();
+
+    h.report = new ApiError(504, "apiserver_timeout", "504", undefined, { error: { message: "etcd is slow" } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(textOf(t.root)).toContain(`${TIMEOUT_TITLE} (etcd is slow)`);
+    t.dispose();
   });
 });

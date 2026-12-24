@@ -424,4 +424,22 @@ describe("ProjectionPage", () => {
     expect(back).toHaveBeenCalledWith({ preventScroll: true });
     p.dispose();
   });
+
+  it("edits one namespace and leaves the other, and keeps the table when the current users are cleared", async () => {
+    store.set(KEY, JSON.stringify({ c1: { current: "50", targets: [{ label: "A", users: "100" }], perNamespace: [{ namespace: "shop", current: "10", users: ["20"] }, { namespace: "pay", current: "5", users: ["8"] }] } }));
+    const p = open();
+    await wait();
+    type(byLabel(p.root, "shop: users now"), "11");
+    type(byLabel(p.root, "shop: users of A"), "22");
+    expect(saved().c1.perNamespace).toEqual([
+      { namespace: "shop", current: "11", users: ["22"] },
+      { namespace: "pay", current: "5", users: ["8"] },
+    ]);
+    await wait();
+    type(byLabel(p.root, "users now"), "");
+    await wait();
+    expect(textOf(p.root)).toContain("current users: a whole number above 0");
+    expect(findAll(p.root, "table").length).toBeGreaterThan(0);
+    p.dispose();
+  });
 });

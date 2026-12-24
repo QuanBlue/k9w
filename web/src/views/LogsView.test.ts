@@ -21,6 +21,15 @@ const h = vi.hoisted(() => ({
   winEl: null as any,
   logEl: null as any,
   probeWidth: 390,
+  exportProps: null as any,
+}));
+
+// The export popover has its own tests (logRange.test.ts); here: what the view gives it and does with its answer.
+vi.mock("./LogRange", () => ({
+  LogExportForm: (p: any) => {
+    h.exportProps = p;
+    return null;
+  },
 }));
 
 vi.mock("../test/renderer", async (orig) => {
@@ -374,6 +383,10 @@ describe("LogsView", () => {
     });
     const t2 = setup({ ns: "default", resource: "pods", name: "p2", view: "logs" });
     await vi.advanceTimersByTimeAsync(10);
+    // While the picker is up the view answers no key of its own.
+    expect(t2.view().ctxs).toEqual(["global"]);
+    t2.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    expect(t2.back).not.toHaveBeenCalled();
     expect(h.pickerProps.items).toEqual([
       { value: "init", label: "init", note: "(init)" },
       { value: "a", label: "a", note: undefined },
@@ -572,7 +585,7 @@ describe("LogsView: the last paths", () => {
     t.dispose();
   });
 
-  it("omits range hints and Autoscroll on previous logs, allows Esc while resolving, and honours saved Wrap pref", () => {
+  it("omits range hints and Autoscroll on previous logs, allows Esc while resolving, and honours saved Wrap pref", async () => {
     // Saved wrap preference is honoured on open and persisted on toggle
     const store = new Map<string, string>([[WRAP_KEY, "1"]]);
     vi.stubGlobal("localStorage", {
@@ -606,6 +619,139 @@ describe("LogsView: the last paths", () => {
     expect(tRes.view().ctxs).toContain("ended");
     tRes.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(tRes.back).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(textOf(tRes.root)).toContain("Waiting for the API server");
     tRes.dispose();
+  });
+});
+
+describe("LogsView export of the log", () => {
+  const route: Route = { ns: "default", resource: "pods", name: "web-0", view: "logs", container: "app" };
+  const open = () => {
+    const t = setup(route);
+    const main = t.cbs();
+    const frames: ((f: any) => void)[] = [];
+    const exportClose = vi.fn();
+    const msgs: any[] = [];
+    t.openStream.mockImplementation((m: any, cbs: any) => {
+      msgs.push(m);
+      frames.push(cbs.onFrame);
+      return { close: exportClose, sendData: vi.fn(), resize: vi.fn() };
+    });
+    const button = () => findAll(t.root, "button").find((b) => b.props["aria-label"] === "Download log")!;
+    const act = (action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+    return { t, main, frames, msgs, exportClose, button, act };
+  };
+
+  it("opens the popover with the times on the screen and saves what it asks for", async () => {
+    h.exportProps = null;
+    const x = open();
+    const md = { preventDefault: vi.fn() };
+    x.button().props.onMouseDown(md);
+    expect(md.preventDefault).toHaveBeenCalled();
+    x.button().props.onClick();
+    await vi.waitFor(() => expect(h.exportProps).not.toBeNull());
+    expect(h.exportProps.shown()).toBeNull();
+    x.main.onFrame({ t: "log", lines: ["no time here", "2026-12-05T10:00:00Z a", "2026-12-05T10:00:05Z b", "tail without time"] });
+    flushRaf();
+    expect(h.exportProps.shown()).toEqual({ from: Date.parse("2026-12-05T10:00:00Z"), to: Date.parse("2026-12-05T10:00:05Z") });
+    expect(h.exportProps.msg).toMatchObject({ follow: false, container: "app" });
+    expect(h.exportProps.ws).toBe(x.t.env.ws);
+    expect(h.exportProps.msg.tailLines).toBeUndefined();
+
+    h.exportProps.onExport("shown");
+    expect(x.t.flash).toHaveBeenLastCalledWith(expect.stringMatching(/^saved 4 lines as .*\.log$/));
+    expect(x.t.el.focus).toHaveBeenCalledWith({ preventScroll: true });
+
+    x.button().props.onClick();
+    x.button().props.onClick();
+    x.button().props.onClick();
+    h.exportProps.onClose();
+
+    vi.setSystemTime(new Date("2026-12-05T10:10:00Z"));
+    h.exportProps.onExport("all", { from: Date.parse("2026-12-05T10:00:00Z"), to: Date.parse("2026-12-05T10:05:00Z") });
+    expect(x.t.flash).toHaveBeenLastCalledWith("reading the log of that time…");
+    expect(x.msgs.at(-1)).toMatchObject({ timestamps: true, sinceSeconds: 601 });
+    x.frames.at(-1)!({ t: "end" });
+    expect(x.t.flash).toHaveBeenLastCalledWith("no lines logged in that time, nothing saved", "err");
+    x.t.dispose();
+  });
+
+  it("reads the whole log with S, shows the progress, cancels on a second press and reports how it ended", () => {
+    const x = open();
+    x.act("saveAll");
+    expect(x.t.flash).toHaveBeenLastCalledWith("reading the whole log…");
+    x.frames.at(-1)!({ t: "log", lines: ["one", "two"] });
+    expect(x.button().props.title).toBe("Cancel the download (S)");
+    expect(textOf(x.button())).toContain("MB, cancel");
+    x.button().props.onClick();
+    expect(x.t.flash).toHaveBeenLastCalledWith("log export cancelled");
+    expect(x.exportClose).toHaveBeenCalled();
+    expect(x.button().props.title).toBe("Download the log as a .log file");
+
+    x.act("saveAll");
+    x.frames.at(-1)!({ t: "log", lines: ["one", "two"] });
+    x.frames.at(-1)!({ t: "end" });
+    expect(x.t.flash).toHaveBeenLastCalledWith(expect.stringMatching(/^saved 2 lines as /));
+    expect(URL.createObjectURL).toHaveBeenCalled();
+
+    x.act("saveAll");
+    x.frames.at(-1)!({ t: "err", code: 500, message: "kubelet down" });
+    expect(x.t.flash).toHaveBeenLastCalledWith(expect.stringContaining("log export failed: "), "err");
+
+    x.act("saveAll");
+    x.frames.at(-1)!({ t: "log", lines: ["x".repeat(101 * 1024 * 1024)] });
+    expect(x.t.flash).toHaveBeenLastCalledWith(expect.stringContaining("log over 100 MB: saved the first 0 lines"), "err");
+    x.t.dispose();
+  });
+
+  it("starts the stream again with r, resolving the containers again when none is known", async () => {
+    const x = open();
+    x.act("retry");
+    expect(x.t.openStream).toHaveBeenCalledTimes(2);
+    x.t.dispose();
+
+    h.getObjectJson.mockRejectedValueOnce(new Error("pod gone")).mockResolvedValueOnce({ object: { spec: { containers: [{ name: "only" }] } } });
+    const t = setup({ ns: "default", resource: "pods", name: "p", view: "logs" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.openStream).not.toHaveBeenCalled();
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.openStream).toHaveBeenCalledWith(expect.objectContaining({ container: "only" }), expect.any(Object));
+    t.dispose();
+  });
+
+  it("saves the shown lines straight away for the logs of several pods, which have no export of the whole log", () => {
+    let sink!: FeedSink;
+    const source: LogFeed = { kind: "deployment", scope: "d/w", fileName: "deployment-web", start: (_p: unknown, s: FeedSink) => void (sink = s), info: () => ({ extra: "" }), dispose() {} } as unknown as LogFeed;
+    const t = setup({ ns: "default", resource: "deployments", name: "web", view: "logs" }, source);
+    sink.buf.push(["line"]);
+    sink.draw();
+    flushRaf();
+    findAll(t.root, "button").find((b) => b.props["aria-label"] === "Download log")!.props.onClick();
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringMatching(/^saved 1 line as deployment-web/));
+    t.view().act({ action: "saveAll" } as Binding, {} as KeyboardEvent);
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    expect(t.openStream).not.toHaveBeenCalled();
+    t.dispose();
+  });
+});
+
+describe("LogsView: ephemeral containers and the server's words", () => {
+  it("marks a debug container in the picker", async () => {
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "a" }], ephemeralContainers: [{ name: "dbg" }] } } });
+    const t = setup({ ns: "default", resource: "pods", name: "p", view: "logs" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.pickerProps.items).toContainEqual({ value: "dbg", label: "dbg", note: "(ephemeral)" });
+    t.dispose();
+  });
+
+  it("repeats what the API server said over the lines that are already there", () => {
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "app" });
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:00Z one"] });
+    t.cbs().onFrame({ t: "err", code: 504, reason: "apiserver_timeout", message: "etcd is slow" });
+    flushRaf();
+    expect(textOf(t.root)).toContain("(etcd is slow)");
+    t.dispose();
   });
 });

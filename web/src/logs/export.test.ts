@@ -73,4 +73,47 @@ describe("time window", () => {
     expect(close).toHaveBeenCalled();
     expect(done.mock.calls).toEqual([[Date.parse("2026-12-21T09:00:03.5Z")]]);
   });
+
+  it("waits past empty batches, answers null for an empty log or a line without a time, and words a failure", () => {
+    const probe = () => {
+      let on: (f: any) => void = () => {};
+      const close = vi.fn();
+      const ws = { openStream: (_m: any, h: any) => ((on = h.onFrame), { close } as any) };
+      const done = vi.fn();
+      const fail = vi.fn();
+      const job = probeLogTime(ws, {} as any, done, fail);
+      return { send: (f: any) => on(f), done, fail, close, job };
+    };
+    const empty = probe();
+    empty.send({ t: "log", lines: [] });
+    expect(empty.done).not.toHaveBeenCalled();
+    empty.send({ t: "end" });
+    expect(empty.done.mock.calls).toEqual([[null]]);
+
+    const untimed = probe();
+    untimed.send({ t: "log", lines: ["no time here"] });
+    expect(untimed.done.mock.calls).toEqual([[null]]);
+
+    const lost = probe();
+    lost.send({ t: "err", reason: "disconnected" });
+    expect(lost.fail).toHaveBeenCalledWith("connection lost");
+    const refused = probe();
+    refused.send({ t: "err", code: 403, message: "nope" });
+    expect(refused.fail).toHaveBeenCalledWith(expect.stringContaining("nope"));
+
+    const cancelled = probe();
+    cancelled.job.cancel();
+    cancelled.send({ t: "end" });
+    expect(cancelled.close).toHaveBeenCalled();
+    expect(cancelled.done).not.toHaveBeenCalled();
+  });
+
+  it("says the connection was lost while the whole log is read, and reports progress until then", () => {
+    const t = setup();
+    t.send({ t: "log", lines: [] });
+    t.send({ t: "other" });
+    expect(t.sink.progress).toHaveBeenCalledWith(0);
+    t.send({ t: "err", reason: "disconnected" });
+    expect(t.sink.fail).toHaveBeenCalledWith("connection lost");
+  });
 });

@@ -132,3 +132,13 @@ describe("ai/adminApi", () => {
     expect(calls[2]).toEqual({ url: expect.stringContaining("/api/admin/ai/conversations/alice%40example.com"), method: "DELETE", body: undefined });
   });
 });
+
+describe("ai/adminApi: reset with the keys", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks the server to delete the console keys too", async () => {
+    const calls = mockFetch();
+    await deleteAiConfig(true);
+    expect(calls[0]).toMatchObject({ url: expect.stringMatching(/\/api\/admin\/ai\/config\?resetKeys=true$/), method: "DELETE" });
+  });
+});

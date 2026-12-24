@@ -37,3 +37,9 @@ describe("alt chords", () => {
     for (const a of ["termTab", "termStep", "termNew", "termClose", "termSplit", "termPane"]) expect(term).toContain(a);
   });
 });
+
+describe("Alt chords in the key hints", () => {
+  it("shows both arrows", () => {
+    expect([displayKey("A-ArrowLeft"), displayKey("A-ArrowRight")]).toEqual(["alt-←", "alt-→"]);
+  });
+});

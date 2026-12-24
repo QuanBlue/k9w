@@ -9,7 +9,7 @@ from pathlib import Path
 import score, phone
 dur = lambda f: float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]))
 L = json.loads(Path("lines.json").read_text()); V, t, prev = {}, 0.0, None
-MIN = {"b1": 1.15, "b2": 1.3, "b3": 1.6, "b5": 3.7, "d1": 3.3, "m1": 3.9, "m2": 3.3, "m3": 3.7, "p1": 4.9, "h1": 2.5, "d2": 3.4, "e1": 3.0, "q1": 5.0, "q2": 5.2, "t0": 2.7, "t1": 4.4, "f1": 4.0, "i0": 3.9, "i1": 2.1, "i1b": 2.0, "i1c": 3.4, "i2": 5.8, "j1": 4.1}
+MIN = {"b1": 1.15, "b2": 1.3, "b3": 1.6, "b5": 3.7, "d1": 3.3, "m1": 3.9, "m2": 3.3, "m3": 3.7, "p1": 4.9, "h1": 2.5, "d2": 3.4, "e1": 3.0, "q1": 6.4, "q2": 5.2, "t0": 2.7, "t1": 4.4, "f1": 4.0, "i0": 3.9, "i1": 2.1, "i1b": 2.0, "i1c": 3.4, "i2": 5.8, "j1": 4.1}
 for i, text, vi, _sp, gap, _say in L:
     s = t + gap
     if prev in MIN: s = max(s, V[prev]["s"] + MIN[prev])
@@ -33,7 +33,7 @@ audio = "\n".join(f'<audio id="{i}" src="{f}" data-start="{round(max(0, a), 3)}"
 def parts(i, end, *p):
     left = end - (S(i) - .15) - sum(x[2] for x in p if x[2]); return [(a, b, d or max(.2, left)) for a, b, d in p]
 CLIPS = {"tm": ("tm", "t1", parts("t1", S("f1") + .32, (.2, 1.7, 2.15), (1.7, 3.2, 1.1), (3.2, 4.4, 0))),
-         "ai": ("ai", "q1", parts("q1", S("q2") + .32, (.25, 1.95, 1.75), (1.95, 4.4, 1.3), (5.8, 7.2, 0))),
+         "ai": ("ai", "q1", parts("q1", S("q2") + .32, (.25, 1.95, 1.7), (1.95, 5.9, 2.7), (5.9, 7.2, 0))),
          "aim": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.34, 2.55), (9.34, 11.6, 0))),
          "aim2": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.34, 2.55), (9.34, 11.6, 0))),
          "backm": ("backm", "h1", parts("h1", S("d2") + .12, (.9, 3.9, 0))),

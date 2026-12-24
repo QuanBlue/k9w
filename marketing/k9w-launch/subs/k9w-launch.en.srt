@@ -71,53 +71,53 @@ What's broken is already on top.
 Ask the AI anything, right in k9w,
 
 19
-00:00:52,310 --> 00:00:55,202
+00:00:53,710 --> 00:00:56,603
 or from Telegram. Same question, same answer.
 
 20
-00:00:57,510 --> 00:00:59,985
+00:00:58,910 --> 00:01:01,385
 From OpenTelemetry and eBPF,
 
 21
-00:01:00,210 --> 00:01:03,077
+00:01:01,610 --> 00:01:04,477
 the traffic map shows who calls who, and where it breaks.
 
 22
-00:01:04,610 --> 00:01:06,824
+00:01:06,010 --> 00:01:08,224
 XRay it, and see everything it touches.
 
 23
-00:01:08,610 --> 00:01:11,921
+00:01:10,010 --> 00:01:13,321
 From Prometheus, VictoriaMetrics, or just metrics-server,
 
 24
-00:01:12,510 --> 00:01:14,794
+00:01:13,910 --> 00:01:16,193
 k9w sees what you reserve.
 
 25
-00:01:14,804 --> 00:01:16,078
+00:01:16,204 --> 00:01:17,478
 What you actually use.
 
 26
-00:01:16,804 --> 00:01:17,973
+00:01:18,204 --> 00:01:19,373
 And the right size.
 
 27
-00:01:20,204 --> 00:01:22,339
+00:01:21,604 --> 00:01:23,739
 No tools in the pod? Drop some in.
 
 28
-00:01:26,004 --> 00:01:30,046
+00:01:27,404 --> 00:01:31,446
 Read-only by default. Two-factor built in. Your RBAC decides.
 
 29
-00:01:30,346 --> 00:01:31,246
+00:01:31,746 --> 00:01:32,646
 And you?
 
 30
-00:01:31,475 --> 00:01:33,402
+00:01:32,875 --> 00:01:34,802
 Back asleep by 3:12.
 
 31
-00:01:33,702 --> 00:01:37,248
+00:01:35,102 --> 00:01:38,648
 k9w.dev. Free, and open source.

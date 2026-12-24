@@ -59,6 +59,25 @@ Node pods are labelled `k9w.io/debug: node` and `app.kubernetes.io/managed-by: k
 
 Inside a node debug session, the shell runs in the debug image rather than directly on the host. Run `chroot /host` to use the node's own tools (`systemctl`, `journalctl`, `crictl`); on a control-plane node, `kubectl` needs `--kubeconfig /etc/kubernetes/admin.conf` (for example `kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes`). `exit` leaves the chroot. If the node's own shell setup prints errors at each prompt (such as `grep: tty: No such file or directory`: a prompt script that runs `tty`, which has no terminal inside the chroot), use `chroot /host bash --norc` to skip the node's bashrc.
 
+#### `chroot /host` is not the same as SSH
+
+After `chroot /host` the prompt, the files, and the root user look like an SSH (or Teleport) login on the node, and edits are saved to the node's real disk. The process still runs inside the debug pod, though, so the container's limits apply. `chroot` changes only the root directory. `kubectl debug node` behaves the same way.
+
+The most visible limit is device access. Under every profile except `sysadmin` the container runtime blocks host devices such as `/dev/fuse`, even for root and even when `ls -l` shows `crw-rw-rw-`. Programs packaged as an AppImage (often Neovim installed as `vi` or `nvim`) need that device and fail:
+
+```text
+fuse: failed to open /dev/fuse: Operation not permitted
+Cannot mount AppImage, please check your FUSE setup.
+```
+
+The same command works over SSH, and nothing is wrong with the node or the file. Use one of these instead:
+
+- Another editor on the node: `vim.basic`, `vim.tiny`, or `nano`.
+- The AppImage without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1 vi file.yaml`.
+- SSH to the node.
+
+The `sysadmin` profile lifts the device limit because its pod is privileged. It is off by default and applies to every cluster once allowed, so do not turn it on just to run an editor.
+
 Pod, debug, and node shells use an Ubuntu-style colored `user@host:path$` prompt (`#` for root) that stays active in any `bash` started later (including after `chroot /host`), add `ls` colors and `ll` when missing, and show ghost command suggestions from commands typed in the session plus built-ins (`Tab` or `→` accepts, `Esc` dismisses). Switch off input methods that compose characters while typing in the terminal, since composed keystrokes arrive as backspace plus replacement and can garble the line.
 
 ## Several sessions at once: terminal tabs

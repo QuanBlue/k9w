@@ -1,6 +1,6 @@
 # k9w launch film: "Back asleep by 3:12"
 
-1 phút 40 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+1 phút 50 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
 
 Ý tưởng: 3:07 sáng, vừa ngủ thì pod chết. Cách thông thường mất cả tiếng. Với k9w: bấm Ask AI trong Telegram, duyệt cách sửa trên điện thoại, 3:12 ngủ tiếp.
 
@@ -48,7 +48,7 @@ Flow, 6 giây
 Close-up. Still lying on the pillow, the engineer holds the phone above his face, lit softly by it, calm, taps once with a thumb, then a small relieved smile. The phone screen is never visible to camera. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
-### Cảnh D: ngủ lại (1:31 đến 1:34)
+### Cảnh D: ngủ lại (1:41 đến 1:44)
 
 Flow, 8 giây, giữ 3 giây
 
@@ -79,22 +79,24 @@ Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a sto
 | 0:38 | Fixed. It's 3:11. |
 | 0:40 | On your phone tonight. On your PC tomorrow. |
 | 0:44 | What's broken is already on top. |
-| 0:47 | From OpenTelemetry and eBPF, |
-| 0:50 | the traffic map shows who calls who, and where it breaks. |
-| 0:54 | XRay it, and see everything it touches. |
-| 0:58 | From Prometheus, VictoriaMetrics, or just metrics-server, |
-| 1:02 | k9w sees what you reserve. |
-| 1:04 | What you actually use. |
-| 1:06 | And the right size. |
-| 1:10 | No tools in the pod? Drop some in. |
-| 1:15 | Split your terminals. |
-| 1:18 | Roll back Helm. |
-| 1:21 | Route every alert. |
-| 1:24 | See who changed what. |
-| 1:26 | Read-only by default. Two-factor built in. Your RBAC decides. |
-| 1:31 | And you? |
-| 1:32 | Back asleep by 3:12. |
-| 1:34 | k9w.dev. Free, and open source. |
+| 0:47 | Ask the AI anything, right in k9w, |
+| 0:52 | or from Telegram. Same question, same answer. |
+| 0:57 | From OpenTelemetry and eBPF, |
+| 1:00 | the traffic map shows who calls who, and where it breaks. |
+| 1:04 | XRay it, and see everything it touches. |
+| 1:08 | From Prometheus, VictoriaMetrics, or just metrics-server, |
+| 1:12 | k9w sees what you reserve. |
+| 1:14 | What you actually use. |
+| 1:16 | And the right size. |
+| 1:20 | No tools in the pod? Drop some in. |
+| 1:26 | Split your terminals. |
+| 1:29 | Roll back Helm. |
+| 1:31 | Route every alert. |
+| 1:34 | See who changed what. |
+| 1:37 | Read-only by default. Two-factor built in. Your RBAC decides. |
+| 1:41 | And you? |
+| 1:42 | Back asleep by 3:12. |
+| 1:44 | k9w.dev. Free, and open source. |
 
 ## Không được nói sai
 

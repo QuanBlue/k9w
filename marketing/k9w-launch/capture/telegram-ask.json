@@ -1,0 +1,101 @@
+[
+ {
+  "t": 1798071550413,
+  "op": "user",
+  "id": 106,
+  "p": {
+   "text": "/ask why is payments-sync crashing?"
+  }
+ },
+ {
+  "t": 1798071550422,
+  "op": "send",
+  "id": 107,
+  "p": {
+   "allow_sending_without_reply": true,
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "parse_mode": "HTML",
+   "reply_to_message_id": 106,
+   "text": "⏳ <b>Thinking…</b>"
+  }
+ },
+ {
+  "t": 1798071550424,
+  "op": "typing",
+  "id": 0,
+  "p": {
+   "action": "typing",
+   "chat_id": -1001234567890,
+   "text": ""
+  }
+ },
+ {
+  "t": 1798071551101,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "text": "⏳ <b>Investigating…</b> · 1 step\n\n▸ <b>list</b> <code>pods in shop</code>…"
+  }
+ },
+ {
+  "t": 1798071552603,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "text": "⏳ <b>Investigating…</b> · 3 steps · 2s\n\n✓ list <code>pods in shop</code> <i>(1 row)</i>\n✓ describe <code>shop/payments-sync</code> <i>(75 lines)</i>\n✓ logs <code>payments-sync/sync</code> <i>(4 lines)</i>"
+  }
+ },
+ {
+  "t": 1798071554107,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "text": "⏳ <b>Investigating…</b> · 5 steps · 3s\n\n✓ list <code>pods in shop</code> <i>(1 row)</i>\n✓ describe <code>shop/payments-sync</code> <i>(75 lines)</i>\n✓ logs <code>payments-sync/sync</code> <i>(4 lines)</i>\n✓ yaml <code>shop/payments-sync-config</code> <i>(11 lines)</i>\n✓ list <code>services in shop</code> <i>(2 rows)</i>"
+  }
+ },
+ {
+  "t": 1798071554426,
+  "op": "typing",
+  "id": 0,
+  "p": {
+   "action": "typing",
+   "chat_id": -1001234567890,
+   "text": ""
+  }
+ },
+ {
+  "t": 1798071555648,
+  "op": "edit",
+  "id": 107,
+  "p": {
+   "chat_id": -1001234567890,
+   "disable_web_page_preview": true,
+   "message_id": 107,
+   "parse_mode": "HTML",
+   "reply_markup": {
+    "inline_keyboard": [
+     [
+      {
+       "text": "New chat",
+       "callback_data": "new:default"
+      }
+     ]
+    ]
+   },
+   "text": "Cause: <code>payments-sync</code> is configured with a host name that has no Service.\n\n• The container exited with code 1; restart count 2.\n• Previous log: <code>wget: bad address &#39;ledger-api:8080&#39;</code>.\n• ConfigMap <code>payments-sync-config</code> sets <code>LEDGER_URL: http://ledger-api:8080</code>.\n• <code>shop</code> has no <code>ledger-api</code> Service. It has <code>ledger</code> on port 8080.\n\nFix: set <code>LEDGER_URL</code> to <code>http://ledger:8080</code>. Open k9w to review and apply it.\n\n<i>k9w AI · prod-eu-1 (default)</i>"
+  }
+ }
+]

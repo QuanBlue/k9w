@@ -21,3 +21,5 @@ works and its answer are k9w's own text and buttons. The film draws the chat aro
 (k9w.example.com), the cluster prefix, and the restart count of the alert, which came from an older pod than the answer.
 (k9w has no switch for the Bot API address: the recording used a local build with one line changed.) `aim.mjs` and
 `backm.mjs` record the approval and the recovery at phone size.
+
+`telegram-ask.json` is the same bot answering a typed `/ask` in the group (`say.mjs` sends it through `tg.mjs`).

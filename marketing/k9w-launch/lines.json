@@ -16,6 +16,8 @@
  ["h1", "Fixed. It's 3:11.", "Xong. Mới 3:11.", 1.05, 0.3, "Fixed. It's three eleven."],
  ["d2", "On your phone tonight. On your PC tomorrow.", "Tối nay trên điện thoại. Sáng mai trên PC.", 1.1, 0.3, "On your phone tonight. On your P C tomorrow."],
  ["e1", "What's broken is already on top.", "Cái gì hỏng đã nằm sẵn trên cùng.", 1.14, 0.15, ""],
+ ["q1", "Ask the AI anything, right in k9w,", "Hỏi AI bất cứ gì, ngay trong k9w,", 1.12, 0.12, "Ask the A I anything, right in kay nine double-you,"],
+ ["q2", "or from Telegram. Same question, same answer.", "hoặc từ Telegram. Cùng câu hỏi, cùng câu trả lời.", 1.1, 0.1, ""],
  ["t0", "From OpenTelemetry and eBPF,", "Từ dữ liệu OpenTelemetry và eBPF,", 1.1, 0.12, "From open telemetry, and E B P F,"],
  ["t1", "the traffic map shows who calls who, and where it breaks.", "traffic map cho thấy ai gọi ai, và đứt ở đâu.", 1.1, 0.12, ""],
  ["f1", "XRay it, and see everything it touches.", "XRay là thấy hết những gì nó đụng tới.", 1.14, 0.1, "X-ray it, and see everything it touches."],

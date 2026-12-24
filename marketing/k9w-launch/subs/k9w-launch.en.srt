@@ -67,65 +67,73 @@ On your phone tonight. On your PC tomorrow.
 What's broken is already on top.
 
 18
-00:00:47,310 --> 00:00:49,785
-From OpenTelemetry and eBPF,
+00:00:47,310 --> 00:00:50,046
+Ask the AI anything, right in k9w,
 
 19
-00:00:50,010 --> 00:00:52,876
-the traffic map shows who calls who, and where it breaks.
+00:00:52,310 --> 00:00:55,202
+or from Telegram. Same question, same answer.
 
 20
-00:00:54,410 --> 00:00:56,623
-XRay it, and see everything it touches.
+00:00:57,510 --> 00:00:59,985
+From OpenTelemetry and eBPF,
 
 21
-00:00:58,410 --> 00:01:01,721
-From Prometheus, VictoriaMetrics, or just metrics-server,
+00:01:00,210 --> 00:01:03,077
+the traffic map shows who calls who, and where it breaks.
 
 22
-00:01:02,310 --> 00:01:04,593
-k9w sees what you reserve.
+00:01:04,610 --> 00:01:06,824
+XRay it, and see everything it touches.
 
 23
-00:01:04,604 --> 00:01:05,878
-What you actually use.
+00:01:08,610 --> 00:01:11,921
+From Prometheus, VictoriaMetrics, or just metrics-server,
 
 24
-00:01:06,604 --> 00:01:07,773
-And the right size.
+00:01:12,510 --> 00:01:14,794
+k9w sees what you reserve.
 
 25
-00:01:10,004 --> 00:01:12,139
-No tools in the pod? Drop some in.
+00:01:14,804 --> 00:01:16,078
+What you actually use.
 
 26
-00:01:15,804 --> 00:01:17,025
-Split your terminals.
+00:01:16,804 --> 00:01:17,973
+And the right size.
 
 27
-00:01:18,904 --> 00:01:20,021
-Roll back Helm.
+00:01:20,204 --> 00:01:22,339
+No tools in the pod? Drop some in.
 
 28
-00:01:21,504 --> 00:01:22,751
-Route every alert.
+00:01:26,004 --> 00:01:27,225
+Split your terminals.
 
 29
-00:01:24,104 --> 00:01:25,377
-See who changed what.
+00:01:29,104 --> 00:01:30,221
+Roll back Helm.
 
 30
-00:01:26,904 --> 00:01:30,946
-Read-only by default. Two-factor built in. Your RBAC decides.
+00:01:31,704 --> 00:01:32,951
+Route every alert.
 
 31
-00:01:31,246 --> 00:01:32,146
-And you?
+00:01:34,304 --> 00:01:35,577
+See who changed what.
 
 32
-00:01:32,375 --> 00:01:34,302
-Back asleep by 3:12.
+00:01:37,104 --> 00:01:41,146
+Read-only by default. Two-factor built in. Your RBAC decides.
 
 33
-00:01:34,602 --> 00:01:38,148
+00:01:41,446 --> 00:01:42,346
+And you?
+
+34
+00:01:42,575 --> 00:01:44,502
+Back asleep by 3:12.
+
+35
+00:01:44,802 --> 00:01:48,348
 k9w.dev. Free, and open source.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -528,9 +530,19 @@ func TestClusterEdgeCasesAndErrors(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	stop2()
 	podCreateMode.Store(2)
+	// A refused create is reported; wait for that rather than for a fixed time.
+	var logged lockedBuffer
+	prev := log.Writer()
+	log.SetOutput(&logged)
 	stop3 := cl.churn(ctx, p)
-	time.Sleep(30 * time.Millisecond)
+	for end := time.Now().Add(20 * time.Second); !strings.Contains(logged.String(), "churn create:") && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
 	stop3()
+	log.SetOutput(prev)
+	if !strings.Contains(logged.String(), "churn create:") {
+		t.Fatal("a refused create was not reported")
+	}
 
 	// probes: success, create error, ctx canceled
 	origProbe := probeEvery
@@ -986,4 +998,22 @@ func TestRunScenarioAndBrowserAndRunEndToEnd(t *testing.T) {
 	oFast.port = freePort(t)
 	oFast.duration = 5 * time.Second
 	_, _ = runScenario(cDur, oFast, cl, presets[0], 1)
+}
+
+// lockedBuffer collects the log of concurrent writers.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

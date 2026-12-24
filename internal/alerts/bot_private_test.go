@@ -1147,17 +1147,20 @@ func TestGroupQuestionLanguageUserForPairedAndUnpaired(t *testing.T) {
 		rt.Deliveries = append(rt.Deliveries, Delivery{ID: "d-lang", Kind: KindCrashLoop, Items: []string{"default/api"}})
 		return nil
 	})
-	e.deliver(t, tgUpdate{UpdateID: 910, Callback: &tgCallback{
+	e.deliver(t, tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{
 		ID: "cb-paired", From: tgUser{ID: 700, FirstName: "Alice"},
 		Message: &tgMessage{MessageID: 50, Chat: tgChat{ID: groupID, Type: "supergroup"}},
 		Data:    "ask:d-lang",
 	}})
-	e.deliver(t, tgUpdate{UpdateID: 911, Callback: &tgCallback{
+	e.deliver(t, tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{
 		ID: "cb-unpaired", From: tgUser{ID: 701, FirstName: "Bob"},
 		Message: &tgMessage{MessageID: 50, Chat: tgChat{ID: groupID, Type: "supergroup"}},
 		Data:    "ask:d-lang",
 	}})
-	if len(e.ai.questions) != 4 || e.ai.questions[2].LanguageUser != "alice" || e.ai.questions[3].LanguageUser != "" {
+	if len(e.ai.questions) != 4 {
+		t.Fatalf("the two buttons asked %d questions; answers %q", len(e.ai.questions)-2, e.tg.callbacks)
+	}
+	if e.ai.questions[2].LanguageUser != "alice" || e.ai.questions[3].LanguageUser != "" {
 		t.Fatalf("callback LanguageUser: paired=%q unpaired=%q", e.ai.questions[2].LanguageUser, e.ai.questions[3].LanguageUser)
 	}
 }

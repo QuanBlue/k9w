@@ -474,3 +474,11 @@ describe("router leave guard", () => {
   });
 });
 
+
+describe("a debug image list that is not valid JSON", () => {
+  it("reads as no images rather than as one image per comma", async () => {
+    const { parseDebugImages, showValue } = await import("./adminSettings");
+    expect(parseDebugImages('[{"image": "busybox"')).toEqual([]);
+    expect(showValue("json-list", "[{bad}]")).toBe("(empty)");
+  });
+});

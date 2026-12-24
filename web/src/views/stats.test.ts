@@ -304,6 +304,9 @@ describe("StatsSection", () => {
     // A kind of refusal or of security event opens Refused filtered on the type of its records.
     h.lists.get("Refused requests").onPick("forbidden");
     expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "refused", type: "forbidden" }), { child: true });
+    // A refusal kind this build has no words for is followed by its own code.
+    h.lists.get("Refused requests").onPick("custom_reason");
+    expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "refused", type: "custom_reason" }), { child: true });
     h.lists.get("Security events by kind").onPick("failed login");
     expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "refused", type: "failed_login" }), { child: true });
     h.lists.get("Top suspicious users").onPick("ann");
@@ -343,7 +346,10 @@ describe("StatsSection", () => {
     expect(h.getStats).toHaveBeenCalledWith("30d", { background: true });
     expect(h.lists.get("Top suspicious IPs").picked).toBe("172.22.2.0");
     expect(raf).toHaveLength(1);
+    const focus = vi.fn();
+    (findAll(t2.root, "div").find((d) => d.props.id === "stats-root") as any).querySelector = (sel: string) => (sel === "[data-picked]" ? { focus } : null);
     raf[0]!();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     release(makeStats({ range: "30d", security }));
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t2.root)).toContain("Security events");
@@ -459,5 +465,61 @@ describe("StatsSection", () => {
     tzJump.props.onClick();
     expect(t.navigate).toHaveBeenCalledWith(profileRoute("preferences"));
     t.dispose();
+  });
+});
+
+describe("Admin statistics: links, notes and the way back", () => {
+  const superAdmin = { username: "root", groups: ["k9w:super-admin"], mode: "local", inCluster: true } as unknown as Env["me"];
+  beforeEach(() => vi.stubGlobal("document", { querySelector: () => null, activeElement: null }));
+  afterEach(() => {
+    takeStatsReturn();
+    vi.unstubAllGlobals();
+  });
+  const mounted = async (t: ReturnType<typeof setup>) => vi.waitFor(() => expect(textOf(t.root)).toContain("AI usage"));
+
+  it("tells a super admin in a cluster how to turn the assistant on, and where prices are set", async () => {
+    h.getStats.mockResolvedValue(makeStats({ ai: false, priced: false }));
+    const t = setup(superAdmin);
+    await mounted(t);
+    expect(textOf(t.root)).toContain("in Helm values if not yet initialized");
+    findAll(t.root, "button").find((b) => textOf(b).includes("Open AI"))!.props.onClick();
+    expect(t.navigate).toHaveBeenLastCalledWith(adminRoute("ai"));
+    const tabs = findAll(t.root, "button").filter((b) => b.props.role === "tab");
+    const e = { preventDefault: vi.fn() };
+    tabs[0]!.props.onMouseDown(e);
+    tabs[0]!.props.onClick();
+    expect(t.navigate).toHaveBeenCalledTimes(1);
+    tabs[1]!.props.onClick();
+    expect(t.navigate).toHaveBeenCalledTimes(2);
+    t.dispose();
+  });
+
+  it("opens a user from the time-of-use list and marks the row on the way back, without a frame clock", async () => {
+    h.getStats.mockResolvedValue(makeStats());
+    const t = setup(superAdmin);
+    await mounted(t);
+    for (const name of ["Top users", "Time of use by user", "Refused requests", "Security events by kind", "Top suspicious IPs", "Top suspicious users"]) {
+      expect(h.lists.get(name).picked).toBeUndefined();
+    }
+    h.lists.get("Time of use by user").onPick("bob");
+    expect(t.navigate).toHaveBeenLastCalledWith(statsRoute({ tab: "users", user: "bob" }), { child: true });
+    expect(h.lists.get("Time of use by user").picked).toBe("bob");
+    t.dispose();
+  });
+
+  it("restores the scroll place through a microtask where there is no animation frame", async () => {
+    const security = { total: 1, flagged: false, points: [], kinds: [], ips: [{ name: "172.22.2.0", count: 1, flagged: false }], users: [] };
+    h.getStats.mockResolvedValue(makeStats({ security }));
+    const t = setup(superAdmin);
+    await mounted(t);
+    (findAll(t.root, "div").find((d) => d.props.id === "stats-root") as unknown as HTMLElement).scrollTop = 240;
+    h.lists.get("Top suspicious IPs").onPick("172.22.2.0");
+    t.dispose();
+
+    vi.stubGlobal("requestAnimationFrame", undefined);
+    const back = setup(superAdmin);
+    const scroller = findAll(back.root, "div").find((d) => d.props.id === "stats-root") as unknown as HTMLElement;
+    await vi.waitFor(() => expect(scroller.scrollTop).toBe(240));
+    back.dispose();
   });
 });

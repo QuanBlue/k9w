@@ -3,7 +3,7 @@ import { presetAuditFilter } from "../adminAudit";
 import type { AuditEvent } from "../api";
 import type { Binding } from "../keys";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
-import { setUtcOverrideMode } from "../timezone";
+import { noteServerTimezone, setUtcOverrideMode } from "../timezone";
 import { AuditView } from "./AuditView";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 
@@ -380,5 +380,42 @@ describe("AuditView", () => {
     expect(h.listAudit).toHaveBeenLastCalledWith(expect.objectContaining({ user: "tuannv112", after: "", before: undefined }), { background: false });
     expect(findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("audit-window"))).toBeUndefined();
     t.dispose();
+  });
+});
+
+describe("AuditView: one-sided window and the server's zone", () => {
+  const chip = (root: any) => findAll(root, "button").find((b) => String(b.props.class ?? "").includes("audit-window"))!;
+
+  it("names only the side of the window it has", async () => {
+    h.auditActions.mockResolvedValue({ actions: [], outcomes: [] });
+    h.listAudit.mockResolvedValue({ events: [ev1], more: false });
+    presetAuditFilter({ after: "2026-12-10T17:00:00.000Z" });
+    let t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(chip(t.root))).toContain("from ");
+    expect(textOf(chip(t.root))).not.toContain("to ");
+    t.dispose();
+
+    presetAuditFilter({ before: "2026-12-17T17:00:00.000Z" });
+    t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(chip(t.root))).toContain("to ");
+    expect(textOf(chip(t.root))).not.toContain("from ");
+    t.dispose();
+  });
+
+  it("names the configured zone next to the exact time of an event", async () => {
+    noteServerTimezone("Asia/Tokyo");
+    try {
+      h.auditActions.mockResolvedValue({ actions: [], outcomes: [] });
+      h.listAudit.mockResolvedValue({ events: [ev1], more: false });
+      const t = setup();
+      await vi.advanceTimersByTimeAsync(10);
+      h.frameProps.onActivate();
+      expect(textOf(t.root)).toContain(`Asia/Tokyo · ${ev1.time}`);
+      t.dispose();
+    } finally {
+      noteServerTimezone("");
+    }
   });
 });

@@ -4,6 +4,7 @@ import { ApiError } from "../api";
 import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import type { Route } from "../router";
+import { notifyPrefsApplied } from "../prefsBus";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EditView } from "./EditView";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
@@ -648,5 +649,96 @@ describe("EditView", () => {
     resolveOwUnmount({ yaml: "theirs-late" });
     await pOwUnmount;
     await flush();
+  });
+});
+
+describe("EditView: retry and account preferences", () => {
+  it("reads the object again from the key and from the error panel, and follows a synced Vim choice", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    h.getObjectYaml.mockRejectedValueOnce(new Error("boom")).mockRejectedValueOnce(new Error("still boom")).mockResolvedValue({ yaml: "kind: Pod\n" });
+    const t = setup();
+    await flush();
+    expect(textOf(t.root)).toContain("boom");
+
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(textOf(t.root)).toContain("still boom");
+    const retry = findAll(t.root, "button").find((b) => /retry/i.test(textOf(b)))!;
+    retry.props.onClick({ preventDefault() {}, stopPropagation() {} });
+    await flush();
+    expect(h.getObjectYaml).toHaveBeenCalledTimes(3);
+
+    // Vim switched off on another device: the open editor follows.
+    store.set("k9w.vim", "0");
+    notifyPrefsApplied();
+    expect(h.editorSetVim).toHaveBeenLastCalledWith(false);
+    expect(textOf(t.root)).toContain("-- STANDARD --");
+    store.set("k9w.vim", "1");
+    notifyPrefsApplied();
+    expect(h.editorSetVim).toHaveBeenLastCalledWith(true);
+    t.dispose();
+  });
+});
+
+describe("EditView: a slow read", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says how long it has been waiting", async () => {
+    vi.useFakeTimers();
+    h.getObjectYaml.mockReturnValueOnce(new Promise(() => {}));
+    const t = setup();
+    const before = textOf(t.root);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(textOf(t.root)).not.toBe(before);
+    expect(textOf(t.root)).toMatch(/\d+ ?s/);
+    t.dispose();
+  });
+});
+
+describe("EditView: Vim off, keys before the object is read, and leaving mid-overwrite", () => {
+  const storeWith = (vim: string) => vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "k9w.vim" ? vim : null), setItem() {}, removeItem() {} });
+  const act = (t: ReturnType<typeof setup>, action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+
+  it("starts with no Vim mode line and ignores save and retry until there is something to save", async () => {
+    storeWith("0");
+    h.getObjectYaml.mockReturnValueOnce(new Promise(() => {}));
+    const t = setup();
+    expect(textOf(t.root)).not.toContain("-- NORMAL --");
+    act(t, "exWrite");
+    act(t, "exWriteQuit");
+    act(t, "retry");
+    await flush();
+    expect(h.applyYaml).not.toHaveBeenCalled();
+    expect(h.getObjectYaml).toHaveBeenCalledTimes(1);
+    expect(t.back).not.toHaveBeenCalled();
+    t.dispose();
+  });
+
+  it("says nothing when the view closed while the overwrite read failed", async () => {
+    storeWith("1");
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "orig" });
+    const t = setup();
+    await flush();
+    h.editorText = "mine";
+    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "changed"));
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs" });
+    h.rebase.mockReturnValueOnce(null);
+    h.editorCallbacks.onWrite();
+    await flush();
+    let fail!: (e: unknown) => void;
+    h.getObjectYaml.mockReturnValueOnce(new Promise((_, r) => (fail = r)));
+    const done = h.conflictProps.onOverwrite();
+    await flush();
+    t.dispose();
+    fail(new Error("late"));
+    await done;
+    await flush();
+    expect(t.flash).not.toHaveBeenCalled();
+    expect(textOf(t.root)).not.toContain("late");
   });
 });

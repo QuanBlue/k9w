@@ -210,6 +210,10 @@ func TestTerminalLimitPerUserAcrossConnections(t *testing.T) {
 		}
 		openShell(t, c, fmt.Sprintf("lim-%d", i))
 	}
+	// A shell's output may reach the client before its session is registered
+	// (another of the exec's goroutines is still doing it): wait for all 8, so
+	// that none of them audits its start after the refusal below.
+	waitUntil(t, "8 live sessions", func() bool { return hd.TerminalSessions() == 8 })
 	write(t, c2, execMsg("lim-8"))
 	f := readFrame(t, c2)
 	if f.T != "err" || f.ID != "lim-8" || f.Code != 429 || f.Reason != "too_many_terminals" || f.Message != "at most 8 terminals at once; close one" {

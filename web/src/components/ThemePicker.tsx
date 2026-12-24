@@ -82,6 +82,7 @@ export function ThemePicker(props: { onClose: (kept: boolean) => void }): JSX.El
   });
 
   function setAuto(id: string) {
+    if (!ids().length) return;
     const t = themeById(id);
     if (!t) return;
     setPair((p) => ({ ...p, [t.scheme]: t.id }));

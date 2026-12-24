@@ -27,3 +27,9 @@ describe("splitMessage", () => {
     expect(join("one\ntwo\n").lines).toEqual(["one\n", "two\n"]);
   });
 });
+
+describe("splitMessage at the end of the text", () => {
+  it("does not split after a full stop with nothing following it", () => {
+    expect(join("saved. ").lines).toEqual(["saved. "]);
+  });
+});

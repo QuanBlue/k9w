@@ -479,3 +479,181 @@ describe("ProfileAiPanel", () => {
     dispose();
   });
 });
+
+describe("ProfileAiPanel: edits, jumps, escape and late answers", () => {
+  const conv = (id: string) => ({ id, title: id, updatedAt: "2026-03-01T10:00:00Z", model: "m", turns: 1 });
+  const info = { models: [{ ref: "a/one", label: "", provider: "a" }], readOnly: true, toolCallsPerTurn: 1, userKeys: false };
+
+  function mount(extra: Record<string, unknown> = {}) {
+    let form: any;
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn(), formRef: (f: any) => (form = f), ...extra }) as any, root);
+    const byId = (id: string) => findAll(root, "button").find((b) => b.props.id === id)!;
+    const pick = (id: string, value: string) => {
+      byId(id).props.onClick({ detail: 1 });
+      findAll(root, "li").find((li) => li.props["data-value"] === value)!.props.onClick({ preventDefault: vi.fn() });
+    };
+    const del = () => findAll(root, "button").find((b) => textOf(b).includes("Delete all my conversations") || textOf(b).includes("Deleting"))!;
+    return { root, dispose, byId, pick, del, form: () => form };
+  }
+
+  it("warns when there is nothing to save or discard, jumps to a changed field, and runs what comes after a save", async () => {
+    setupStorage();
+    h.getAiInfo.mockResolvedValue(info);
+    h.listConversations.mockResolvedValue({});
+    const onFlash = vi.fn();
+    const m = mount({ onFlash });
+    await flush();
+    expect(m.form().save()).toBe(false);
+    expect(m.form().discard()).toBe(false);
+    expect(onFlash.mock.calls).toEqual([
+      ["no changes to save", "warn"],
+      ["no edits to discard", "warn"],
+    ]);
+    m.pick("profile-ai-model-select", "a/one");
+    m.pick("profile-ai-language-select", "vi");
+    const spies = ["profile-ai-model-select", "profile-ai-language-select"].map((id) => {
+      const b = m.byId(id) as any;
+      b.scrollIntoView = vi.fn();
+      b.focus = vi.fn();
+      return b;
+    });
+    for (const c of m.form().changes()) c.onJump();
+    for (const b of spies) {
+      expect(b.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+      expect(b.focus).toHaveBeenCalledWith({ preventScroll: true });
+    }
+    const after = vi.fn();
+    expect(m.form().save(after)).toBe(true);
+    expect(after).toHaveBeenCalled();
+
+    // Settings synced from elsewhere do not overwrite an unsaved pick.
+    m.pick("profile-ai-model-select", "");
+    notifyPrefsApplied();
+    expect(m.byId("profile-ai-model-select").props["data-value"]).toBe("");
+    m.dispose();
+  });
+
+  it("leaves a field with Escape for the content area", async () => {
+    setupStorage();
+    h.getAiInfo.mockResolvedValue(info);
+    h.listConversations.mockResolvedValue({ conversations: [] });
+    const focus = vi.fn();
+    const m = mount();
+    await flush();
+    vi.stubGlobal("document", { ...document, getElementById: (id: string) => (id === "profile-content" ? { focus } : null) });
+    for (const id of ["profile-ai-model-select", "profile-ai-language-select"]) {
+      const b = m.byId(id);
+      const key = b.props.onKeyDown ?? b.props["on:keydown"];
+      const stopPropagation = vi.fn();
+      key({ key: "a", stopPropagation, preventDefault: vi.fn() });
+      expect(stopPropagation).not.toHaveBeenCalled();
+      key({ key: "Escape", stopPropagation, preventDefault: vi.fn() });
+      expect(stopPropagation).toHaveBeenCalled();
+    }
+    expect(focus).toHaveBeenCalledTimes(2);
+    m.dispose();
+  });
+
+  it.each([
+    ["all already gone", new ApiError(404, "not_found", "gone"), "All saved conversations were already gone.", "warn"],
+    ["a failure before any was deleted", new ApiError(500, "internal", "disk full"), "Stopped after error (500 disk full): 1 conversation left.", "err"],
+  ])("reports %s", async (_name, error, message, level) => {
+    setupStorage();
+    h.getAiInfo.mockResolvedValue(info);
+    h.listConversations.mockResolvedValue({ conversations: [conv("c1")] });
+    h.deleteConversation.mockRejectedValue(error);
+    for (const toast of [true, false]) {
+      const onFlash = vi.fn();
+      const m = mount(toast ? { onFlash } : {});
+      await flush();
+      m.del().props.onClick();
+      await findAll(m.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+      await flush();
+      if (toast) expect(onFlash).toHaveBeenLastCalledWith(message, level);
+      else expect(textOf(m.root)).toContain(message);
+      m.dispose();
+    }
+  });
+
+  it("drops answers that come after the panel is gone, but still says the conversations went", async () => {
+    setupStorage();
+    for (const ok of [true, false]) {
+      const settle: (() => void)[] = [];
+      const later = (value: unknown) => () => new Promise((res, rej) => settle.push(() => (ok ? res(value) : rej(new Error("late")))));
+      h.getAiInfo.mockImplementation(later(info));
+      h.getUserKeys.mockImplementation(later([{ allowUserKeys: true }]));
+      h.listConversations.mockImplementation(later({ conversations: [conv("c1")] }));
+      const m = mount();
+      m.dispose();
+      for (const f of settle) f();
+      await flush();
+      expect(textOf(m.root)).not.toContain("Personal API keys");
+    }
+
+    h.getAiInfo.mockResolvedValue(info);
+    h.getUserKeys.mockResolvedValue([]);
+    h.listConversations.mockResolvedValue({ conversations: [conv("c1")] });
+    let gone!: () => void;
+    h.deleteConversation.mockImplementation(() => new Promise<void>((r) => (gone = r)));
+    const onFlash = vi.fn();
+    const onConversationsDeleted = vi.fn();
+    const m = mount({ onFlash, onConversationsDeleted });
+    await flush();
+    m.del().props.onClick();
+    const form = findAll(m.root, "form")[0]!;
+    form.props.onSubmit({ preventDefault: vi.fn() });
+    // A second confirm while the first runs does nothing.
+    form.props.onSubmit({ preventDefault: vi.fn() });
+    expect(textOf(m.root)).toContain("<Deleting…>");
+    m.dispose();
+    gone();
+    await flush();
+    expect(h.deleteConversation).toHaveBeenCalledTimes(1);
+    expect(onConversationsDeleted).toHaveBeenCalled();
+    expect(onFlash).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProfileAiPanel: reports to the page's flash", () => {
+  const conv = (id: string) => ({ id, title: id, updatedAt: "2026-03-01T10:00:00Z", model: "m", turns: 1 });
+  const info = { models: [{ ref: "a/one", label: "", provider: "a" }], readOnly: true, toolCallsPerTurn: 1, userKeys: false };
+
+  const run = async (ids: string[], fail: string | undefined) => {
+    setupStorage();
+    h.getAiInfo.mockResolvedValue(info);
+    h.listConversations.mockResolvedValue({ conversations: ids.map(conv) });
+    h.deleteConversation.mockImplementation(async (id: string) => {
+      if (id === fail) throw new ApiError(500, "internal", "disk full");
+    });
+    const onFlash = vi.fn();
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn(), onFlash }) as any, root);
+    await flush();
+    findAll(root, "button").find((b) => textOf(b).includes("Delete all my conversations"))!.props.onClick();
+    await findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    dispose();
+    return onFlash;
+  };
+
+  it("says how many went, also when it stopped on an error", async () => {
+    expect((await run(["c1", "c2"], undefined)).mock.calls.at(-1)).toEqual(["Deleted 2 saved conversations.", "ok"]);
+    expect((await run(["c1", "c2"], "c2")).mock.calls.at(-1)).toEqual(["Stopped after error (500 disk full): 1 conversation left. Deleted 1 before stopping.", "err"]);
+  });
+
+  it("keeps an unsaved language pick when settings arrive from elsewhere", async () => {
+    setupStorage();
+    h.getAiInfo.mockResolvedValue(info);
+    h.listConversations.mockResolvedValue({ conversations: [] });
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ProfileAiPanel as any, { onApiKeys: vi.fn() }) as any, root);
+    await flush();
+    const select = () => findAll(root, "button").find((b) => b.props.id === "profile-ai-language-select")!;
+    select().props.onClick({ detail: 1 });
+    findAll(root, "li").find((li) => li.props["data-value"] === "vi")!.props.onClick({ preventDefault: vi.fn() });
+    notifyPrefsApplied();
+    expect(select().props["data-value"]).toBe("vi");
+    dispose();
+  });
+});

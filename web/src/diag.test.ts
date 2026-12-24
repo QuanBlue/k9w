@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { ago, askText, logoState, columnWidths, findingRows, listRoute, objectRoute, problemParts, scopeOf, summaryLine, summaryRows, type DiagReport, type DiagSection, type Sev } from "./diag";
+import { createRoot } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ago, askText, createDiag, logoState, columnWidths, POLL_MS, findingRows, listRoute, objectRoute, problemParts, scopeOf, summaryLine, summaryRows, type DiagReport, type DiagSection, type Sev } from "./diag";
 import type { ApiResource } from "./api";
 import { Registry } from "./resources";
 
@@ -151,6 +152,11 @@ describe("askText", () => {
     expect(t).toContain("- [warn] CrashLoopBackOff (Pod app/crashy)");
     expect(t).toContain("Warning events (last 15 min): no access");
     expect(t).toMatch(/what should I check first/);
+  });
+  it("leaves out the checks that passed", () => {
+    const t = askText(report({ severity: "warn", pods: sec("warn", { total: 2 }, [{ severity: "ok", kind: "Running", message: "all good" }, { severity: "warn", kind: "Pending", message: "no node fits" }]) }));
+    expect(t).toContain("- [warn] Pending: no node fits");
+    expect(t).not.toContain("all good");
   });
   it("caps the findings", () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ severity: "warn" as Sev, kind: "Pending", message: "m", object: { kind: "Pod", namespace: "a", name: `p${i}` } }));
@@ -416,5 +422,104 @@ describe("diag odds and ends", () => {
   it("sevIcon has an icon per severity", async () => {
     const { sevIcon } = await import("./diag");
     expect(["ok", "info", "warn", "crit"].map((s) => sevIcon(s as Sev))).toEqual(["●", "·", "▲", "✖"]);
+  });
+});
+
+describe("createDiag: a page that goes to the background", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("gives up the read in flight, and drops the answer of a replaced one", async () => {
+    vi.useFakeTimers();
+    let visibility = "visible";
+    const listeners: (() => void)[] = [];
+    vi.stubGlobal("document", {
+      get visibilityState() {
+        return visibility;
+      },
+      addEventListener: (_t: string, f: () => void) => listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const signals: AbortSignal[] = [];
+    const release: (() => void)[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      signals.push(init.signal!);
+      return new Promise<Response>((r) => release.push(() => r(new Response(JSON.stringify({ summary: {}, items: [] })))));
+    });
+    let store!: ReturnType<typeof createDiag>;
+    const dispose = createRoot((d) => {
+      store = createDiag(() => "");
+      return d;
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    visibility = "hidden";
+    listeners.forEach((f) => f());
+    expect(signals[0]!.aborted).toBe(true);
+    store.refresh();
+    release[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.report()).toBeNull();
+    dispose();
+  });
+});
+
+describe("createDiag: a page shown again", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("reads again only when the last report is older than half the poll time", async () => {
+    vi.useFakeTimers();
+    const listeners: (() => void)[] = [];
+    vi.stubGlobal("document", { visibilityState: "visible", addEventListener: (_t: string, f: () => void) => listeners.push(f), removeEventListener: () => {} });
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls++;
+      return new Response(JSON.stringify(report()));
+    });
+    const dispose = createRoot((d) => {
+      createDiag(() => "");
+      return d;
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(calls).toBe(1);
+    listeners.forEach((f) => f());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(POLL_MS / 2 + 1);
+    listeners.forEach((f) => f());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    dispose();
+  });
+});
+
+describe("a diagnostics answer that arrives after a newer read", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("is dropped", async () => {
+    const { createSignal } = await import("solid-js");
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} });
+    const pending: ((r: Response) => void)[] = [];
+    vi.stubGlobal("fetch", () => new Promise<Response>((r) => pending.push(r)));
+    const [scope, setScope] = createSignal("");
+    let store!: ReturnType<typeof createDiag>;
+    const dispose = createRoot((d) => ((store = createDiag(scope)), d));
+    await vi.advanceTimersByTimeAsync(300);
+    setScope("shop");
+    await vi.advanceTimersByTimeAsync(300);
+    const answer = (ns: string) => new Response(JSON.stringify(report({ namespace: ns })));
+    pending[1]!(answer("shop"));
+    pending[0]!(answer("old"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.report()?.namespace).toBe("shop");
+    dispose();
   });
 });

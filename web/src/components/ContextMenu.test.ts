@@ -366,3 +366,12 @@ describe("keysText", () => {
     expect(keysText({})).toBe("");
   });
 });
+
+describe("ContextMenu: an item that cannot run", () => {
+  it("tells assistive technology it is disabled, and only that one", () => {
+    const t = mount();
+    openContextMenu({ x: 10, y: 10, title: "m", items: [{ label: "Edit", run: vi.fn() }, { label: "Delete", disabled: true, run: vi.fn() }] });
+    expect(t.items().map((i) => i.props["aria-disabled"])).toEqual([undefined, "true"]);
+    t.dispose();
+  });
+});

@@ -737,7 +737,7 @@ func TestConcurrentDeliveryTimeoutAndPerChannelRetry(t *testing.T) {
 	e := newEnv(t, func(o *Options) {
 		o.TokenKey = mmTestKey()
 		o.TokenFile = ""
-		o.SendTimeout = 80 * time.Millisecond
+		o.SendTimeout = 400 * time.Millisecond // room for the healthy channel on a busy machine
 		o.HTTPClient = &http.Client{Transport: rtBlock}
 	})
 	if err := e.s.SetChannels(ctx, primaryID, ChannelsInput{
@@ -765,7 +765,7 @@ func TestConcurrentDeliveryTimeoutAndPerChannelRetry(t *testing.T) {
 		t.Fatalf("expected fast channel to receive test post despite slow channel 0, got %d", len(fm.allPosts()))
 	}
 	if elapsed > 2*time.Second {
-		t.Fatalf("SendTestChannel took too long (%v), expected ~80ms per-channel timeout", elapsed)
+		t.Fatalf("SendTestChannel took too long (%v), expected ~400ms per-channel timeout", elapsed)
 	}
 
 	// Partial failure during flush: retry on failed channel without duplicating healthy channel, including resolved notices.

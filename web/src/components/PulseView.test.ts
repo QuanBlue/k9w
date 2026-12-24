@@ -145,6 +145,12 @@ describe("Pulse", () => {
     const ptip = findAll(root, "span").find((s) => s.props.class === "pulse-tip")!;
     expect(ptip.props.style.position).toBe("fixed");
     expect(textOf(ptip)).toBe("CPU 95% · now");
+    // An event without a pointer position pins the tip to the side away from the hovered column.
+    cpuPlot.props.onMouseMove({ clientX: 398 });
+    expect(findAll(root, "span").find((s) => s.props.class === "pulse-tip")!.props.style).toEqual({ left: "4px" });
+    setHistory(Array.from({ length: 300 }, () => ({ cpu: 50, mem: 10 })));
+    cpuPlot.props.onMouseMove({ clientX: 0 });
+    expect(findAll(root, "span").find((s) => s.props.class === "pulse-tip")!.props.style).toEqual({ right: "4px" });
     cpuPlot.props.onMouseLeave();
     expect(findAll(root, "span").some((s) => s.props.class === "pulse-tip")).toBe(false);
 

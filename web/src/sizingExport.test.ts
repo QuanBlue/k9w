@@ -411,3 +411,29 @@ describe("the odd rows of a report", () => {
     expect(unzip(xlsxOf(none))["xl/workbook.xml"]).toContain("Workloads");
   });
 });
+
+describe("export of a report with nothing in it", () => {
+  it("has its columns and no total row", () => {
+    const d = data();
+    d.report.pvcs = { ...d.report.pvcs!, rows: [], byStorageClass: [] };
+    d.report.nodes = { ...d.report.nodes!, rows: [] };
+    const empty = tables(d).filter((t) => t.name === "Volumes" || t.name === "Volumes by class" || t.name === "Nodes");
+    expect(empty.map((t) => [t.rows.length, t.cols.length > 0])).toEqual([[0, true], [0, true], [0, true]]);
+  });
+
+  it("leaves out the workloads the source could not give", () => {
+    const d = data();
+    d.report.workloads = { ...d.report.workloads!, available: false, message: "no metrics source" };
+    expect(tables(d).map((t) => t.name)).not.toContain("Workloads");
+    expect(summary(d)).toContainEqual(["Workloads: not available", "no metrics source"]);
+    expect(summary(d).some(([k]) => k === "Workloads: containers")).toBe(false);
+  });
+});
+
+describe("row formulas over cells without a number", () => {
+  it("count them as zero", () => {
+    const formula = { 2: "A{r}-B{r}" };
+    const out = resolve({ name: "T", file: "t.csv", cols: [{ head: "A" }, { head: "B" }, { head: "D" }] as never, rows: [{ cells: ["-", 2], formula }, { cells: [5, null], formula }], widths: [5, 5, 5] });
+    expect(out.values.map((r) => r[2])).toEqual([-2, 5]);
+  });
+});

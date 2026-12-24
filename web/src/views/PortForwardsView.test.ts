@@ -207,3 +207,85 @@ describe("PortForwardsView", () => {
     expect(h.frameProps.error).toBeNull();
   });
 });
+
+describe("PortForwardsView: retry and hidden page", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("re-reads on retry, and pauses while the page is hidden", async () => {
+    let hidden = false;
+    const listeners: (() => void)[] = [];
+    vi.stubGlobal("document", {
+      get hidden() {
+        return hidden;
+      },
+      get visibilityState() {
+        return hidden ? "hidden" : "visible";
+      },
+      addEventListener: (type: string, f: () => void) => type === "visibilitychange" && listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const show = (v: boolean) => {
+      hidden = !v;
+      for (const f of listeners) f();
+    };
+    h.listPortForwards.mockRejectedValueOnce(new Error("offline"));
+    h.listPortForwards.mockResolvedValue({ forwards: [sampleForward], limit: 10 });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.view().ctxs.length).toBeGreaterThan(4);
+    expect(h.frameProps.problem?.title).toContain("offline");
+    expect(h.frameProps.retryKey).toBe(true);
+
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listPortForwards).toHaveBeenCalledTimes(2);
+    expect(h.frameProps.error).toBeNull();
+    h.frameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listPortForwards).toHaveBeenCalledTimes(3);
+
+    show(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.listPortForwards).toHaveBeenCalledTimes(3);
+    show(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listPortForwards).toHaveBeenLastCalledWith({ background: true, signal: expect.any(AbortSignal) });
+    expect(h.listPortForwards).toHaveBeenCalledTimes(4);
+    t.dispose();
+  });
+});
+
+describe("PortForwardsView: a retry while a read is out", () => {
+  it("drops the answer of the read it replaced", async () => {
+    vi.stubGlobal("document", { activeElement: null, hidden: false, visibilityState: "visible", getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+    const answers: ((v: unknown) => void)[] = [];
+    h.listPortForwards.mockReset().mockImplementation(() => new Promise((r) => answers.push(r)));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    h.frameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(answers).toHaveLength(2);
+    answers[0]!({ forwards: [sampleForward], limit: 10 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBe(0);
+    answers[1]!({ forwards: [sampleForward], limit: 10 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBeGreaterThan(0);
+    t.dispose();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("PortForwardsView: a read that ends while the page is hidden", () => {
+  it("does not schedule the next one", async () => {
+    vi.stubGlobal("document", { hidden: true, visibilityState: "hidden", addEventListener() {}, removeEventListener() {} });
+    h.listPortForwards.mockReset().mockResolvedValue({ forwards: [sampleForward], limit: 10 });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    const reads = h.listPortForwards.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.listPortForwards.mock.calls.length).toBe(reads);
+    t.dispose();
+    vi.unstubAllGlobals();
+  });
+});

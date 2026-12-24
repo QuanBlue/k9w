@@ -32,6 +32,10 @@ const h = vi.hoisted(() => ({
   getClusterDebug: vi.fn(),
   putClusterDebug: vi.fn(),
   testClusterDebug: vi.fn(),
+  resetClusterDebug: vi.fn(),
+  checkClusterAccess: vi.fn(),
+  getClusterTraffic: vi.fn(),
+  putClusterTraffic: vi.fn(),
   getMe: vi.fn(),
   listAlertsOverview: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
@@ -73,7 +77,15 @@ vi.mock("../api", async (orig) => ({
   getClusterDebug: (...a: unknown[]) => h.getClusterDebug(...a),
   putClusterDebug: (...a: unknown[]) => h.putClusterDebug(...a),
   testClusterDebug: (...a: unknown[]) => h.testClusterDebug(...a),
+  resetClusterDebug: (...a: unknown[]) => h.resetClusterDebug(...a),
+  checkClusterAccess: (...a: unknown[]) => h.checkClusterAccess(...a),
   getMe: (...a: unknown[]) => h.getMe(...a),
+}));
+
+vi.mock("../traffic", async (orig) => ({
+  ...(await orig<typeof import("../traffic")>()),
+  getClusterTraffic: (...a: unknown[]) => h.getClusterTraffic(...a),
+  putClusterTraffic: (...a: unknown[]) => h.putClusterTraffic(...a),
 }));
 
 vi.mock("./alerts/api", async (orig) => ({
@@ -533,6 +545,8 @@ describe("ClustersView", () => {
     expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, false)).toEqual({ field: "id", text: "a cluster with this id already exists" });
     h.addCluster.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
     expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, false)).toEqual({ text: "cancelled: saving needs a two-factor verification" });
+    h.addCluster.mockRejectedValueOnce(new ApiError(500, "internal", "disk full"));
+    expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, false)).toEqual({ text: "disk full" });
     h.addCluster.mockRejectedValueOnce(new Error("500 oops"));
     expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, false)).toEqual({ text: "oops" });
     h.addCluster.mockResolvedValueOnce({ cluster: makeCluster({ id: "stage" }) });
@@ -555,6 +569,8 @@ describe("ClustersView", () => {
 
     // Exercise every callback wired into ClusterEditModal
     const em = h.editModalProps;
+
+    expect(em.inCluster).toBe(false);
 
     // onTestCluster (null = stored, form = form body)
     h.testStoredCluster.mockResolvedValueOnce(okTest);
@@ -968,6 +984,130 @@ describe("ClustersView notices, glossary and read-only modal", () => {
     h.editModalProps.onOpenSetting("feature-debug");
     expect(takeSettingFocus()).toBe("feature-debug");
     expect(t.navigate).toHaveBeenCalledWith(adminRoute("server"));
+    t.dispose();
+  });
+});
+
+describe("ClustersView: traffic and debug settings of a cluster", () => {
+  const stepup = () => new ApiError(401, "stepup_required", "stepup");
+  const needs2fa = { error: "cancelled: saving needs a two-factor verification" };
+
+  async function openEdit() {
+    h.listAdminClusters.mockResolvedValue({ clusters: [makeCluster({ id: "prod" })], writable: true });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    return { ...t, em: h.editModalProps };
+  }
+
+  it("loads and saves traffic settings, saying why a save failed", async () => {
+    const t = await openEdit();
+    h.getClusterTraffic.mockResolvedValueOnce({ enabled: false });
+    await expect(t.em.onLoadTraffic()).resolves.toEqual({ enabled: false });
+    expect(h.getClusterTraffic).toHaveBeenCalledWith("prod");
+    h.putClusterTraffic.mockRejectedValueOnce(stepup()).mockRejectedValueOnce(new Error("500 source down")).mockResolvedValueOnce({ enabled: true });
+    expect(await t.em.onSaveTraffic({ enabled: true })).toEqual(needs2fa);
+    expect(await t.em.onSaveTraffic({ enabled: true })).toEqual({ error: "source down" });
+    expect(await t.em.onSaveTraffic({ enabled: true })).toEqual({ view: { enabled: true } });
+    expect(h.putClusterTraffic).toHaveBeenLastCalledWith("prod", { enabled: true });
+    t.dispose();
+  });
+
+  it("saves and resets debug settings, saying why it failed", async () => {
+    const t = await openEdit();
+    h.putClusterDebug.mockReset().mockRejectedValueOnce(stepup()).mockRejectedValueOnce(new Error("500 read-only"));
+    expect(await t.em.onSaveDebug({ enabled: true })).toEqual(needs2fa);
+    expect(await t.em.onSaveDebug({ enabled: true })).toEqual({ error: "read-only" });
+
+    h.resetClusterDebug.mockResolvedValueOnce({ source: "default" });
+    expect(await t.em.onResetDebug()).toEqual({ view: { source: "default" } });
+    // An empty answer: the settings are read again.
+    h.resetClusterDebug.mockResolvedValueOnce(null);
+    h.getClusterDebug.mockReset().mockResolvedValueOnce({ source: "helm" });
+    expect(await t.em.onResetDebug()).toEqual({ view: { source: "helm" } });
+    h.resetClusterDebug.mockRejectedValueOnce(stepup()).mockRejectedValueOnce(new Error("500 nope"));
+    expect(await t.em.onResetDebug()).toEqual(needs2fa);
+    expect(await t.em.onResetDebug()).toEqual({ error: "nope" });
+    t.dispose();
+  });
+
+  it("asks the server about the cluster's access rights", async () => {
+    const t = await openEdit();
+    h.checkClusterAccess.mockResolvedValueOnce({ checks: [] });
+    await t.em.onCheckAccess(true);
+    expect(h.checkClusterAccess).toHaveBeenCalledWith("prod", { refresh: true });
+    t.dispose();
+  });
+
+  it("tests the stored metrics source when the form is unchanged", async () => {
+    const t = await openEdit();
+    h.testMetricsSource.mockResolvedValueOnce({ ok: true });
+    await t.em.onTestMetrics(null);
+    expect(h.testMetricsSource).toHaveBeenCalledWith("prod");
+    t.dispose();
+  });
+
+  it("reads the cluster's features again after traffic settings change, and keeps quiet if that fails", async () => {
+    const t = await openEdit();
+    h.getMe.mockReset().mockRejectedValueOnce(new Error("offline"));
+    t.em.onSaved({ saved: ["traffic"], allDone: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getMe).toHaveBeenCalledWith({ background: true, cluster: "prod" });
+    expect(t.flash).not.toHaveBeenCalledWith(expect.stringContaining("offline"), expect.anything());
+    t.dispose();
+  });
+});
+
+describe("ClustersView: presets with nothing to match and failures without a code", () => {
+  const stepupNeeded = new ApiError(401, "stepup_required", "stepup");
+
+  it("opens the first cluster when the preset names none that is there, and nothing when there is none", async () => {
+    h.listAdminClusters.mockResolvedValue({ clusters: [makeCluster({ id: "a" }), makeCluster({ id: "b" })], writable: true });
+    presetClusterEdit({ clusterId: "gone", tab: "general" });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.editModalProps.cluster.id).toBe("a");
+    t.dispose();
+
+    h.editModalProps = null;
+    h.listAdminClusters.mockResolvedValue({ clusters: [], writable: true });
+    presetClusterEdit({ clusterId: "gone", tab: "general" });
+    const u = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.editModalProps).toBeNull();
+    u.dispose();
+  });
+
+  it("keeps the dialog's cluster after it left the list, and words a failed add or save", async () => {
+    h.listAdminClusters.mockResolvedValue({ clusters: [makeCluster({ id: "prod" })], writable: true });
+    presetClusterEdit({ clusterId: "prod", tab: "alerts" });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    const tab = createNode("tab");
+    const dt = render(() => h.editModalProps.extraTabs[0].render(), tab);
+    await vi.advanceTimersByTimeAsync(10);
+    h.listAdminClusters.mockResolvedValue({ clusters: [], writable: true });
+    h.alertsPanelProps.onChanged();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.alertsPanelProps.cluster.id).toBe("prod");
+    h.updateCluster.mockRejectedValueOnce(new Error("503 gone"));
+    expect(await h.editModalProps.onSaveGeneral(SAMPLE_FORM, false)).toEqual({ text: "gone" });
+    dt();
+    h.editModalProps.onClose();
+    t.view().act({ action: "clusterAdd" } as Binding, {} as KeyboardEvent);
+    h.addCluster.mockRejectedValueOnce(stepupNeeded);
+    expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, false)).toEqual({ text: "cancelled: saving needs a two-factor verification" });
+    h.addCluster.mockRejectedValueOnce(new ApiError(500, "internal", "disk full"));
+    expect(await h.clusterDlgProps.onSave(SAMPLE_FORM, false)).toEqual({ text: "disk full" });
+    t.dispose();
+  });
+
+  it("offers a cluster admin no way to the server settings", async () => {
+    h.listAdminClusters.mockResolvedValue({ clusters: [makeCluster({ id: "prod" })], writable: true });
+    presetClusterEdit({ clusterId: "prod", tab: "general" });
+    const t = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.editModalProps.onOpenSetting).toBeUndefined();
     t.dispose();
   });
 });

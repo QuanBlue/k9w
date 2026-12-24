@@ -85,6 +85,7 @@ describe("profile routes and sections", () => {
 
   it("formats cluster roles reusing access.ts role helpers", () => {
     expect(clusterRoleText({})).toBe("—");
+    expect(clusterRoleText({ role: "viewer" })).toBe("viewer");
     expect(clusterRoleText({ role: "admin", all: true, namespaces: [] })).toBe("admin");
     expect(clusterRoleText({ role: "cluster-admin", all: true })).toBe("k9w cluster admin");
     expect(clusterRoleText({ role: "viewer", all: false, namespaces: ["team-b", "team-a"] })).toBe("viewer in team-a, team-b");

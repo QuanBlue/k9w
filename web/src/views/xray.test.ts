@@ -366,3 +366,88 @@ describe("XRayView", () => {
     whole.dispose();
   });
 });
+
+describe("XRayView: retry, hidden page, favourites", () => {
+  const act = (t: ReturnType<typeof setup>, action: string, key = "") => t.view().act({ action } as any, { key } as KeyboardEvent);
+
+  it("reads the tree again on retry, and keeps the rows it has when a refresh fails", async () => {
+    h.getXRay.mockRejectedValueOnce(new Error("boom")).mockRejectedValueOnce(new Error("still")).mockResolvedValueOnce(sampleTree);
+    const t = setup({ ns: "default", resource: "deployments", name: "web", view: "xray" });
+    await vi.advanceTimersByTimeAsync(10);
+    act(t, "retry");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toContain("still");
+    expect(h.frameProps.retryKey).toBe(true);
+    expect(h.frameProps.problem?.title).toContain("still");
+    h.frameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toBeNull();
+    const rows = h.frameProps.m.total();
+    expect(rows).toBeGreaterThan(1);
+    expect(h.frameProps.rowState("nope")).toBeUndefined();
+
+    // Retry with rows on screen keeps them while reading.
+    h.getXRay.mockReturnValueOnce(new Promise(() => {}));
+    act(t, "retry");
+    expect(h.frameProps.m.total()).toBe(rows);
+    t.dispose();
+  });
+
+  it("aborts the read while the page is hidden and reads again when it is shown", async () => {
+    const listeners: (() => void)[] = [];
+    const doc = { hidden: false, addEventListener: (_: string, f: () => void) => listeners.push(f), removeEventListener: vi.fn() };
+    vi.stubGlobal("document", doc);
+    h.getXRay.mockReturnValue(new Promise(() => {}));
+    const t = setup({ ns: "default", resource: "deployments", name: "web", view: "xray" });
+    const signal = () => h.getXRay.mock.calls.at(-1)![3].signal as AbortSignal;
+    const first = signal();
+    doc.hidden = true;
+    for (const f of listeners) f();
+    expect(first.aborted).toBe(true);
+    doc.hidden = false;
+    for (const f of listeners) f();
+    expect(h.getXRay).toHaveBeenCalledTimes(2);
+    expect(signal().aborted).toBe(false);
+    t.dispose();
+  });
+
+  it("switches the namespace of a whole-resource xray with the number keys only", async () => {
+    h.getXRay.mockResolvedValue(sampleTree);
+    const one = setup({ ns: "default", resource: "deployments", name: "web", view: "xray" });
+    await vi.advanceTimersByTimeAsync(10);
+    act(one, "nsFav", "0");
+    expect(one.navigate).not.toHaveBeenCalled();
+    one.dispose();
+
+    const all = setup({ ns: "_all", resource: "k9w-xray", name: "deployments" });
+    await vi.advanceTimersByTimeAsync(10);
+    act(all, "nsFav", "0");
+    expect(all.navigate).toHaveBeenLastCalledWith({ ns: "_all", resource: "k9w-xray", name: "deployments" });
+    act(all, "nsFav", "9");
+    expect(all.flash).toHaveBeenLastCalledWith("no namespace on <9>", "warn");
+    act(all, "sortName");
+    expect(all.flash).toHaveBeenLastCalledWith("the xray keeps its tree order", "warn");
+    all.dispose();
+  });
+});
+
+describe("XRayView: a retry while a read is out", () => {
+  it("drops the answer of the read it replaced", async () => {
+    vi.stubGlobal("document", { activeElement: null, hidden: false, visibilityState: "visible", getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+    const answers: ((v: unknown) => void)[] = [];
+    h.getXRay.mockReset().mockImplementation(() => new Promise((r) => answers.push(r)));
+    const t = setup({ ns: "default", resource: "deployments", name: "web", view: "xray" });
+    await vi.advanceTimersByTimeAsync(10);
+    h.frameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(answers).toHaveLength(2);
+    answers[0]!(sampleTree);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBe(0);
+    answers[1]!(sampleTree);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBeGreaterThan(0);
+    t.dispose();
+    vi.unstubAllGlobals();
+  });
+});

@@ -122,7 +122,7 @@ func TestSeenChatsCapAndMerge(t *testing.T) {
 
 	// The poll itself records the groups of its updates in the bot state.
 	e := newEnv(t, nil)
-	cb := tgUpdate{UpdateID: 900001, Callback: &tgCallback{ID: "cb", Data: "new:default", Message: &tgMessage{MessageID: 5, Chat: tgChat{ID: groupID2, Type: "supergroup", Title: "Second"}}}}
+	cb := tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{ID: "cb", Data: "new:default", Message: &tgMessage{MessageID: 5, Chat: tgChat{ID: groupID2, Type: "supergroup", Title: "Second"}}}}
 	e.deliver(t, update(groupID, 7, "hello"), cb)
 	got := botStateOf(t, e, testToken).SeenChats
 	if len(got) != 2 || got[0].ID != groupID || got[0].Title != "Ops team" || got[1].ID != groupID2 || got[0].LastSeen.IsZero() {

@@ -76,6 +76,8 @@ func secretKubeServer(t *testing.T, tag string) (*httptest.Server, *sync.Mutex, 
 				"metadata":   map[string]any{"name": name, "namespace": ns},
 				"data":       map[string]any{"password": base64.StdEncoding.EncodeToString([]byte("pw-" + tag + "-" + ns + "-" + name))},
 			})
+		case "/api/v1/namespaces/app/secrets/bad-value":
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"bad-value","namespace":"app"},"data":{"password":"not base64!"}}`)
 		case "/api/v1/namespaces/app/pods":
 			_, _ = io.WriteString(w, `{"kind":"Table","apiVersion":"meta.k8s.io/v1","columnDefinitions":[{"name":"Name","type":"string"}],"rows":[{"cells":["api-0"],"object":{"metadata":{"name":"api-0","namespace":"app"}}}]}`)
 		default:
@@ -621,7 +623,21 @@ func TestTelegramSecretEndToEndAndSecurityMatrix(t *testing.T) {
 	if _, rerr := e.app.tgAPI.revealForChat(t.Context(), alerts.SecretTicket{Username: "alice", TGUserID: 800, Cluster: clusters.DefaultID, Namespace: "app", Name: "db-pass"}); rerr == nil {
 		t.Fatal("revealed without a valid window")
 	}
+	acct, err := alertsAuth{svc: e.app.Auth}.Account(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := alerts.SecretTicket{Username: "alice", TGUserID: 700, UserID: acct.ID, Epoch: acct.SessionEpoch, TOTPHash: acct.TOTPFingerprint, Cluster: clusters.DefaultID, Namespace: "app"}
+	// A value the cluster answers that is not base64 is not shown.
+	ticket.Name = "bad-value"
+	if data, rerr := e.app.tgAPI.revealForChat(t.Context(), ticket); rerr == nil || rerr.Error() != "the Secret could not be decoded" || data != nil {
+		t.Fatalf("a damaged value: %q %v", data, rerr)
+	}
 	expect(t, root.do(http.MethodPut, defaultAlertsPath+"/settings", `{"secretsInChat":false}`), http.StatusOK, "")
+	ticket.Name = "db-pass"
+	if data, rerr := e.app.tgAPI.revealForChat(t.Context(), ticket); rerr == nil || !strings.Contains(rerr.Error(), "disabled for this cluster") || data != nil {
+		t.Fatalf("values in the chat switched off: %q %v", data, rerr)
+	}
 
 	// 12. Window invalidated by password change (epoch bump), disabling, TOTP reset, and unpairing!
 	reopenAlice := func() {

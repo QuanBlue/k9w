@@ -122,6 +122,9 @@ func TestShellsPerUser(t *testing.T) {
 	}
 	t.Cleanup(func() { c2.CloseNow() })
 	openShell(t, c2, "b")
+	// Both shells have audited their start before the refusal below is read
+	// as the last audit line.
+	waitUntil(t, "2 live sessions", func() bool { return hd.TerminalSessions() == 2 })
 	c3, _, err := dial(t, url, url)
 	if err != nil {
 		t.Fatal(err)

@@ -384,7 +384,6 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     const cur = selId();
     return list.includes(cur) ? cur : (list[0] ?? "enabled");
   });
-  const sel = () => rows().indexOf(activeRowId());
   const isSel = (id: RowId) => activeRowId() === id;
   const setSelRow = (id: RowId) => setSelId(id);
 
@@ -979,7 +978,6 @@ export function createAlertsPanelStore(props: ClusterAlertsPanelProps) {
     showKeys,
     setShowKeys,
     saving,
-    sel,
     visibleKinds,
     visibleRows: rows,
     activeRowId,

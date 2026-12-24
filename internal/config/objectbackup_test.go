@@ -37,6 +37,10 @@ func TestObjectBackupConfig(t *testing.T) {
 	if c.Sources["backup-s3-bucket"] != "env" {
 		t.Errorf("source %q", c.Sources["backup-s3-bucket"])
 	}
+	// "/" is how the chart says "no prefix".
+	if c, err := load(map[string]string{"K9W_BACKUP_S3_PREFIX": "/"}); err != nil || c.ObjectBackup.Prefix != "" {
+		t.Fatalf("slash prefix: %v", err)
+	}
 	// Off without a bucket, whatever else is set.
 	if c, err := load(map[string]string{"K9W_BACKUP_S3_BUCKET": "", "K9W_BACKUP_RECIPIENTS": ""}); err != nil || c.ObjectBackup.Enabled() {
 		t.Fatalf("off: %v", err)

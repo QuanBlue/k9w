@@ -849,4 +849,92 @@ describe("TelegramPanel", () => {
     expect(textOf(sec4)).not.toContain("(Mattermost-compatible)");
     t4.dispose();
   });
+
+  const withNotices = () => pairedWith({ security: true, available: false });
+
+  it("writes results and failures in the panel when there is no toast", async () => {
+    h.getTelegramPairing.mockResolvedValue(pairedWith({ security: true, available: true }));
+    const root = createNode("root");
+    const dispose = render(() => createComponent(TelegramPanel as any, {}) as any, root);
+    await flush();
+    const btn = () => findAll(root, "button").find((b) => textOf(b).includes("Send a test message"))!;
+    const line = (cls: string) => findAll(root, "div").filter((d) => d.props.class === cls).map(textOf).join();
+    h.testTelegramNotice.mockResolvedValueOnce(undefined);
+    btn().props.onClick();
+    await flush();
+    expect(line("auth-notice")).toContain("Test message sent");
+    h.testTelegramNotice.mockRejectedValueOnce(new ApiError(500, "internal", "bot is down"));
+    btn().props.onClick();
+    await flush();
+    expect(line("auth-err")).toContain("bot is down");
+    dispose();
+  });
+
+  it("gives no reason of its own when nothing can be sent", async () => {
+    h.getTelegramPairing.mockResolvedValue(withNotices());
+    const t = mount();
+    await flush();
+    expect(textOf(t.root)).toContain("Nothing can be sent now: no chat bot is available.");
+    t.dispose();
+  });
+
+  it.each([
+    ["switching the messages off", () => h.setTelegramNotices, "Turn off"],
+    ["a test message", () => h.testTelegramNotice, "Send a test message"],
+  ])("says nothing about %s once the panel is gone", async (_name, call, label) => {
+    h.getTelegramPairing.mockResolvedValue(pairedWith({ security: true, available: true }));
+    const t = mount();
+    await flush();
+    let done!: (v: unknown) => void;
+    call().mockReturnValueOnce(new Promise((r) => (done = r)));
+    t.btn(label).props.onClick();
+    t.dispose();
+    done({ security: false, available: true });
+    await flush();
+    expect(t.onFlash).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the panel when the authenticator setup is cancelled", async () => {
+    h.getTelegramPairing.mockResolvedValue({ available: true, paired: false, totpEnabled: false, bots: ["k9w_bot"] });
+    h.beginTotpChange.mockReturnValue(new Promise(() => {}));
+    const t = mount();
+    await flush();
+    t.btn("Set up authenticator").props.onClick();
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Generating…"));
+    const overlay = findAll(t.root, "div").find((d) => d.props["data-modal"] === "")!;
+    (overlay.props.onMouseDown ?? overlay.props["on:mousedown"])({ target: overlay, preventDefault() {} });
+    expect(textOf(t.root)).not.toContain("Generating…");
+    t.dispose();
+  });
+  it("shows a dash when the server gives no time of pairing", async () => {
+    h.getTelegramPairing.mockResolvedValue({ ...pairedWith({ security: true, available: true }), pairing: { username: "alice", tgUserId: 700, tgName: "Alice" } });
+    const t = mount();
+    await flush();
+    const dts = findAll(t.root, "dt").map((n) => textOf(n));
+    expect(textOf(findAll(t.root, "dd")[dts.indexOf("Linked:")]!)).toBe("—");
+    t.dispose();
+  });
+
+  it.each([
+    ["takes the focus back", false],
+    ["leaves the focus to a dialog that is open", true],
+  ])("after the authenticator setup %s", async (_name, dialog) => {
+    h.getTelegramPairing.mockResolvedValue({ available: true, paired: false, totpEnabled: false, bots: ["k9w_bot"] });
+    h.beginTotpChange.mockResolvedValue({ secret: "KRSXG5CTMVRXEZLU", otpauthUrl: "otpauth://totp/k9w:alice?secret=KRSXG5CTMVRXEZLU", pending: "v1:p" });
+    h.finishTotpChange.mockResolvedValue({});
+    const t = mount();
+    await flush();
+    const body = findAll(t.root, "div").find((d) => d.props.id === "profile-telegram")!;
+    const focus = vi.spyOn(body, "focus");
+    t.btn("Set up authenticator").props.onClick();
+    await vi.waitFor(() => expect(textOf(t.root)).not.toContain("Generating…"));
+    if (dialog) (document as unknown as { querySelector: () => unknown }).querySelector = () => ({});
+    const code = findAll(t.root, "input").find((i) => i.props.autocomplete === "one-time-code")!;
+    (code.props.onInput as (e: unknown) => void)({ currentTarget: { value: "654321" } });
+    await vi.waitFor(() => expect(t.onFlash).toHaveBeenCalledWith("Authenticator app set up", "ok"));
+    await flush();
+    expect(focus.mock.calls.length > 0).toBe(!dialog);
+    t.dispose();
+  });
+
 });

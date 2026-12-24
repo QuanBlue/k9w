@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { alertCell, alertClass, ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorRecovered, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass, CLUSTERS_CHANGED, notifyClustersChanged } from "./clusters";
+import { alertCell, alertClass, ago, CLUSTER_COLS, clusterBody, clusterRows, ceilingText, emptyForm, errorDetail, errorRecovered, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass, CLUSTERS_CHANGED, notifyClustersChanged } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "", "server", "auth", "mode", status]);
 
@@ -374,5 +374,11 @@ describe("notifyClustersChanged", () => {
       else delete g.window;
     }
     expect(seen).toBe(1);
+  });
+});
+
+describe("a ceiling role this build does not know", () => {
+  it("does not hide the namespace roles under it", () => {
+    expect(ceilingText({ known: true, wide: "future" as never, listed: true, hidden: 0, namespaces: [{ name: "a", max: "viewer" }] })).toContain("viewer in a");
   });
 });

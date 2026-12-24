@@ -150,3 +150,14 @@ describe("TableModel", () => {
     });
   });
 });
+
+describe("a stale frame with a reason", () => {
+  it("keeps why the data is stale", () => {
+    createRoot((dispose) => {
+      const m = createTableModel();
+      m.apply({ id: "1", t: "stale", code: 503, message: "slow", reason: "apiserver_timeout" });
+      expect(m.stale()).toMatchObject({ code: 503, message: "slow", reason: "apiserver_timeout" });
+      dispose();
+    });
+  });
+});

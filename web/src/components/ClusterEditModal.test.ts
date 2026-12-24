@@ -2150,3 +2150,53 @@ describe("ClusterEditModal: General's section sidebar", () => {
     locked.dispose();
   });
 });
+
+describe("ClusterEditModal: an extra tab's keys", () => {
+  it("lists them in the shortcut help while that tab is open", () => {
+    const tab: ClusterEditExtraTab = {
+      id: "alerts",
+      label: "Alerts",
+      shortcuts: [["t", "Send a test alert"]],
+      dirty: () => false,
+      validate: () => null,
+      save: async () => null,
+      discard: () => {},
+      render: () => createNode("alerts-panel") as unknown as JSX.Element,
+    };
+    const m = mount({ extraTabs: [tab], initialTab: "alerts" });
+    m.fireKey("?");
+    expect(textOf(m.root)).toContain("Send a test alert");
+    m.dispose();
+  });
+});
+
+describe("ClusterEditModal: tab keys, deployment wording and source badges", () => {
+  it("still takes a number key on a focused tab, and scrolls the YAML from a key inside its box", () => {
+    const m = mount();
+    const tabTarget = { tagName: "BUTTON", getAttribute: (k: string) => (k === "role" ? "tab" : null) };
+    m.fireKey("2", { target: tabTarget });
+    expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
+
+    m.btn("RBAC YAML")!.props.onClick();
+    const line = { tagName: "SPAN", getAttribute: () => null };
+    rbacState.box.contains = (n: unknown) => n === line;
+    expect(m.fireKey("G", { target: line }).preventDefault).toHaveBeenCalled();
+    expect(rbacState.box.scrollTop).toBe(1000);
+    m.dispose();
+  });
+
+  it("gives a reason for read-only even when the server names none", () => {
+    const m = mount({ writable: false });
+    expect(textOf(m.root)).toContain("Read-only: the clusters cannot be saved here. Cluster store changes are disabled.");
+    m.dispose();
+  });
+
+  it("points at Helm values for a config-managed cluster in-cluster", () => {
+    const m = mount({ cluster: { ...remoteCluster, managed: true }, inCluster: true });
+    const text = textOf(m.root);
+    expect(text).toContain("Managed by Helm clusters.remote.");
+    expect(text).toContain("update them in your Helm values.");
+    expect(text).not.toContain("--clusters-config");
+    m.dispose();
+  });
+});

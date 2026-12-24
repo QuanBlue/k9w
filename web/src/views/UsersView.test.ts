@@ -1052,6 +1052,10 @@ describe("UsersView in a cluster: members are changed on the users", () => {
     const unpairBtn = h.editModalProps.items.find((i: any) => i.label === "unpair Telegram");
     expect(unpairBtn.hidden).toBe(false);
     unpairBtn.onClick();
+    // No Mattermost account is paired: its hidden entry asks nothing.
+    const asked = h.confirmDlgProps;
+    h.editModalProps.items.find((i: any) => i.label === "unpair Mattermost").onClick();
+    expect(h.confirmDlgProps).toBe(asked);
     expect(h.confirmDlgProps.title).toBe("Unpair Telegram");
 
     // Confirm unpair -> calls adminUnpairTelegram, next reload handles pairings fetch failure gracefully
@@ -1106,6 +1110,104 @@ describe("UsersView in a cluster: members are changed on the users", () => {
     expect(h.adminUnpairMattermost).toHaveBeenCalledWith("alice");
     expect(t.flash).toHaveBeenLastCalledWith("alice: Mattermost unpaired");
     d();
+    t.dispose();
+  });
+});
+
+describe("UsersView: sign-in warnings lead to the server settings", () => {
+  it("opens the Server section at the setting each warning is about", async () => {
+    h.listUsers.mockResolvedValue({ users: [], groups: [] });
+    h.signInStatus.mockResolvedValue({
+      delayed: [],
+      unknownNames: 0,
+      cap: 30,
+      capPer: "1h0m0s",
+      untrustedProxy: { peer: "10.0.0.9" },
+      passkeys: { orphaned: 2, rpId: "k9w.example", stranded: [] },
+    });
+    for (const inCluster of [false, true]) {
+      const t = setup({ inCluster });
+      await vi.advanceTimersByTimeAsync(10);
+      const jumps = findAll(t.root, "button").filter((b) => /Server →/.test(textOf(b)));
+      expect(jumps).toHaveLength(2);
+      for (const b of jumps) (b.props.onClick as () => void)();
+      expect(t.navigate).toHaveBeenCalledTimes(2);
+      expect(takeSettingFocus()).toBe("external-url");
+      t.dispose();
+    }
+  });
+});
+
+describe("UsersView: a group's menu in a cluster", () => {
+  it("has no Add group, since groups come from the deployment there", async () => {
+    const builtin = BUILTIN_GROUPS.map((name) => ({ name, builtin: true, members: [] }));
+    h.listUsers.mockResolvedValue({ users: [], groups: builtin });
+    h.listGroups.mockResolvedValue({ groups: builtin });
+    const t = setup({ inCluster: true });
+    await vi.advanceTimersByTimeAsync(10);
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "g:k9w:viewer");
+    const o = t.view().rowMenu!();
+    expect(o.hidden).toContain("groupAdd");
+    expect(o.hidden).toContain("groupDelete");
+    expect(o.labels.select).toBe("Fold group");
+    t.dispose();
+  });
+});
+
+describe("UsersView: sparse pairing answers", () => {
+  const open = (name: string) => {
+    const d = render(() => h.frameProps.rowActions(name), createNode("ra"));
+    h.rowActionsProps.items[0].onClick();
+    return d;
+  };
+  const ask = (label: string) => {
+    h.editModalProps.items.find((i: any) => i.label === label).onClick();
+    const text = textOf(render2(h.confirmDlgProps.message));
+    h.confirmDlgProps.onCancel();
+    return text;
+  };
+  const render2 = (message: unknown) => {
+    const root = createNode("msg");
+    render(() => message as any, root);
+    return root;
+  };
+
+  it("names a paired account by its id when the chat app gave no name, and says which pairing stays", async () => {
+    h.listUsers.mockResolvedValue({ users: [uSelf, uAlice, uBob], groups: [] });
+    h.listGroups.mockRejectedValue(new Error("no groups"));
+    h.listTelegramPairings.mockResolvedValue({
+      pairings: {
+        alice: { username: "alice", tgUserId: 700, mmUserId: "mm-u-1" },
+        bob: { username: "bob", tgUserId: 800, tgUsername: "bobby" },
+      },
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    let d = open("alice");
+    expect(textOf(t.root)).toContain("Telegram: paired (ID 700) · Mattermost: paired (ID mm-u-1)");
+    const tg = ask("unpair Telegram");
+    expect(tg).toContain("Unpair Telegram account 700 (ID 700)");
+    expect(tg).toContain("Their Mattermost pairing is kept.");
+    open("alice")();
+    h.rowActionsProps.items[0].onClick();
+    const mm = ask("unpair Mattermost");
+    expect(mm).toContain("Unpair Mattermost account mm-u-1");
+    expect(mm).toContain("Their Telegram pairing is kept.");
+    d();
+    d = open("bob");
+    expect(textOf(t.root)).toContain("Telegram: @bobby (ID 800)");
+    expect(ask("unpair Telegram")).toContain("Unpair Telegram account @bobby (ID 800)");
+    d();
+    t.dispose();
+  });
+
+  it("treats a pairing answer without a list as nobody paired, and ignores Enter on an empty list", async () => {
+    h.listUsers.mockResolvedValue({ users: [], groups: [] });
+    h.listTelegramPairings.mockResolvedValue({});
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
+    expect(h.editModalProps).toBeNull();
     t.dispose();
   });
 });

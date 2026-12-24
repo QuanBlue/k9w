@@ -334,3 +334,34 @@ describe("helpers", () => {
     expect(["forbidden", "feature_disabled", "csrf", "ai_misuse", "lockout"].map(typeOfKind)).toEqual(["forbidden", "feature_denied", "abnormal", "ai_blocked", "lockout"]);
   });
 });
+
+describe("users list and refused log: sparse answers", () => {
+  it("sorts by the first column for an unknown one", () => {
+    const rows = usersAnswer().users;
+    expect(sortUsers(rows, { id: "nope" as never, desc: false })).toEqual(sortUsers(rows, { id: "name", desc: false }));
+  });
+
+  it("counts one user as one, and says 30 days when the server names no retention", async () => {
+    h.getUsers.mockResolvedValue(usersAnswer({ users: [user({})] }));
+    const one = setup({ tab: "users" });
+    await tick();
+    expect(textOf(findAll(one.root, "span").find((s) => s.props.id === "stats-users-count")!)).toBe("1 user");
+    one.dispose();
+    h.getEvents.mockResolvedValue(eventsAnswer([], { retentionDays: 0 }));
+    const log = setup({ tab: "refused" });
+    await tick();
+    expect(textOf(log.root)).toContain("Records are kept for 30 days.");
+    log.dispose();
+  });
+});
+
+describe("refused log with nothing in it", () => {
+  it("opens no record on Enter", async () => {
+    h.getEvents.mockResolvedValue(eventsAnswer([]));
+    const t = setup({ tab: "refused" });
+    await tick();
+    t.press("select");
+    expect(findAll(t.root, "div").some((d) => d.props["data-modal"] !== undefined)).toBe(false);
+    t.dispose();
+  });
+});

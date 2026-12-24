@@ -2,7 +2,7 @@
 
 import type { JSX } from "solid-js";
 import { formatLocaleDateTime } from "../../timezone";
-import { defaultSeverity, KIND_INFO, KINDS, kindsForCluster, type Delivery, type Kind, type Rule } from "./api";
+import { defaultSeverity, KIND_INFO, kindsForCluster, type Delivery, type Kind, type Rule } from "./api";
 
 export const SUPER_ADMIN_ONLY = "Only members of k9w:super-admin can change this.";
 
@@ -29,21 +29,6 @@ export type RowId =
   | "role"
   | "namespaces"
   | "model";
-
-export const ROWS: readonly RowId[] = [
-  "enabled",
-  ...KINDS.map((k): RowId => `rule:${k}`),
-  "repeatHours",
-  "maxPerHour",
-  "sendResolved",
-  "chat",
-  "privateSecrets",
-  "secretsInChat",
-  "mmSecretsInChat",
-  "role",
-  "namespaces",
-  "model",
-];
 
 /** Returns only the rows currently visible in the panel for keyboard cursor navigation. */
 export function visibleRows(enabled: boolean, channelKeys: readonly string[] = [], primary = false): RowId[] {
@@ -122,7 +107,6 @@ export interface ClusterAlertsPanelProps {
   ref?: (api: ClusterAlertsPanelHandle) => void;
 }
 
-export const idxOf = (id: RowId) => ROWS.indexOf(id);
 export const when = (s?: string) => (s ? formatLocaleDateTime(s) : "never");
 export const kindTitle = (k: Delivery["kind"]) => (k === "test" ? "Test message" : KIND_INFO[k].title);
 export const noMouseFocus = (e: MouseEvent) => e.preventDefault();

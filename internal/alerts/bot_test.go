@@ -645,12 +645,12 @@ func TestConversationMemoryMenuAndNewChat(t *testing.T) {
 	}
 
 	// Callback new:<unlinked> answers notLinkedText.
-	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{UpdateID: 901, Callback: &tgCallback{
+	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{
 		ID: "cb-unlinked", From: tgUser{ID: 7}, Data: "new:staging",
 		Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID, Type: "supergroup"}},
 	}})
 	// Callback new:default when default runtime has no ActiveConv hits errKeep.
-	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{UpdateID: 902, Callback: &tgCallback{
+	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{
 		ID: "cb-empty-rt", From: tgUser{ID: 7}, Data: "new:" + primaryID,
 		Message: &tgMessage{MessageID: 2, Chat: tgChat{ID: groupID, Type: "supergroup"}},
 	}})

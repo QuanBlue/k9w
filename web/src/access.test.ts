@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccessEntry, AdminCluster } from "./api";
-import { accessCell, adminRows, allNamespacesRow, cleanTable, delegable, effective, grantsClusterAdmin, nameProblem, nsProblem, rbacCell, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
+import { accessCell, adminRows, allNamespacesRow, cleanTable, delegable, effective, grantsClusterAdmin, nameProblem, nsProblem, rbacCell, accessNamespacesSnippet, ADMIN_GROUP, canAdministerCluster, isClusterLevelAdmin, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
 
 const e = (subject: "user" | "group", name: string, role: AccessEntry["role"], namespaces: string[] = []): AccessEntry => ({ subject, name, role, namespaces });
 
@@ -225,5 +225,25 @@ describe("rows only a k9w:super-admin may change", () => {
     expect(canDebugNode({ features: feats, mode: "local", access: { role: "editor", all: true, namespaces: [] } })).toBe(false);
     expect(canDebugNode({ features: { ...feats, debug: { ...dbg, node: false } }, mode: "dev" })).toBe(false);
     expect(canDebugNode({ features: { ...feats, debug: { ...dbg, enabled: false } }, mode: "dev" })).toBe(false);
+  });
+});
+
+describe("an account the server describes without a cluster id or super-admin flag", () => {
+  it("is judged against the primary cluster", () => {
+    expect(isClusterLevelAdmin({ mode: "local", adminClusters: ["default"] })).toBe(true);
+    expect(isClusterLevelAdmin({ mode: "local", adminClusters: ["prod"] })).toBe(false);
+    expect(canAdministerCluster({ mode: "local", adminClusters: ["default"] })).toBe(true);
+    expect(canAdministerCluster({ mode: "local", adminClusters: ["prod"] })).toBe(false);
+  });
+
+  it("is a super-admin by its group", () => {
+    expect(isClusterLevelAdmin({ mode: "local", groups: [ADMIN_GROUP] })).toBe(true);
+    expect(canAdministerCluster({ mode: "local", groups: [ADMIN_GROUP] }, "prod")).toBe(true);
+  });
+
+  it("lists blank and repeated namespaces once in the Helm snippet", () => {
+    const yaml = accessNamespacesSnippet(["a", " a ", "  "], ["b", "a"]);
+    expect(yaml.match(/\ba\b/g)).toHaveLength(1);
+    expect(yaml.match(/\bb\b/g)).toHaveLength(1);
   });
 });

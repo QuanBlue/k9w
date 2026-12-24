@@ -434,3 +434,18 @@ describe("Per-view slow wait, problem panel, stale badge, recovery, and abort on
     m.dispose();
   });
 });
+
+describe("503 refusals that are not an outage", () => {
+  it("are reported as plain errors", () => {
+    for (const code of ["busy", "cluster_checking", "client_too_slow"]) expect(classifyApiError(new ApiError(503, code, "try later")).kind).toBe("error");
+    expect(classifyApiError(new ApiError(503, "other", "down")).kind).toBe("unavailable");
+  });
+
+  it("classifies a socket frame without a message", () => {
+    expect(classifyWsError({ code: 504 })).toMatchObject({ kind: "timeout", retrying: true });
+  });
+
+  it("keeps the caller's retrying choice", () => {
+    expect(classifyWsError({ code: 504 }, { retrying: false }).retrying).toBe(false);
+  });
+});

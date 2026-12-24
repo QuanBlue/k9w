@@ -233,3 +233,83 @@ describe("timezone helpers", () => {
     stop();
   });
 });
+
+describe("a browser that tells no timezone", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is offered as plain browser local", () => {
+    const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) {
+      return { ...real.call(this), timeZone: undefined as unknown as string };
+    });
+    expect(browserTimezone()).toBe("");
+    noteServerTimezone("");
+    const [auto, browser] = profileTimezoneOptions();
+    expect([auto!.label, auto!.note, auto!.keywords]).toEqual(["Auto (browser local)", undefined, undefined]);
+    expect([browser!.label, browser!.note]).toEqual(["Browser local", undefined]);
+    const server = timezoneOptions()[0]!;
+    expect([server.label, server.note, server.keywords]).toEqual(["Browser local", undefined, undefined]);
+  });
+});
+
+describe("an engine with a partial Intl", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    noteServerTimezone("");
+  });
+
+  it("offers zones without offset notes or search aliases when it cannot name offsets", () => {
+    const Real = Intl.DateTimeFormat;
+    const resolved = Real.prototype.resolvedOptions;
+    vi.spyOn(Real.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) {
+      return { ...resolved.call(this), timeZone: "Asia/Tokyo" };
+    });
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (locale?: Intl.LocalesArgument, o?: Intl.DateTimeFormatOptions) {
+      if (o?.timeZoneName === "shortOffset") throw new RangeError("shortOffset");
+      return new Real(locale, o);
+    } as typeof Intl.DateTimeFormat);
+    vi.spyOn(Intl as unknown as { supportedValuesOf: unknown }, "supportedValuesOf" as never, "get").mockReturnValue(undefined as never);
+    noteServerTimezone("Asia/Bangkok");
+
+    const zones = commonTimezones();
+    expect(zones[0]).toBe("UTC");
+    expect(zones).toContain("Pacific/Auckland");
+    const [server, browser, custom] = profileTimezoneOptions("Antarctica/Troll");
+    expect(custom).toEqual({ value: "Antarctica/Troll", label: "Antarctica/Troll", note: undefined });
+    expect([server!.label, server!.keywords]).toEqual(["Server default (Asia/Bangkok)", undefined]);
+    expect(browser!.keywords).toBeUndefined();
+    const admin = timezoneOptions("Antarctica/Troll");
+    expect(admin[0]!.keywords).toBeUndefined();
+    expect(admin[1]).toEqual({ value: "Antarctica/Troll", label: "Antarctica/Troll", note: undefined });
+    expect(admin.find((o) => o.value === "Pacific/Auckland")).toMatchObject({ note: undefined, keywords: undefined });
+  });
+
+  it("falls back to the zone name and local date fields when parts are missing", () => {
+    vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts").mockReturnValue([]);
+    const iso = "2026-11-30T14:05:09Z";
+    expect(timezoneOffsetLabel("Pacific/Chatham")).toBe("Pacific/Chatham");
+    expect(formatYMDHMS(iso, "Pacific/Chatham")).toBe(formatYMDHMS(iso, ""));
+  });
+
+  it("reads hour 24 as midnight", () => {
+    vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts").mockReturnValue([{ type: "hour", value: "24" }]);
+    expect(formatHM("2026-11-30T14:05:09Z", "Indian/Chagos").slice(0, 2)).toBe("00");
+  });
+
+  it("stamps invalid instants with the current time", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-04T05:06:07Z"));
+    expect(formatCompactYMD("bad", "UTC")).toBe("20260304");
+    expect(formatFileStamp("bad", "UTC")).toBe("20260304-050607");
+    expect(formatYMDHMS(NaN)).toBe("");
+  });
+
+  it("labels the badge as plain Local when the browser tells no timezone", () => {
+    const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) {
+      return { ...real.call(this), timeZone: "" };
+    });
+    expect(timezoneBadgeLabel()).toBe("Local");
+  });
+});

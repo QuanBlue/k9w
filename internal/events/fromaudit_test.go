@@ -69,3 +69,14 @@ func TestAuditedRefusals(t *testing.T) {
 		t.Error("nil sink")
 	}
 }
+
+func TestSuccessesAreNotRecorded(t *testing.T) {
+	for _, e := range []audit.Event{
+		{Action: audit.TOTPVerify, Outcome: audit.Success},
+		{Action: audit.TelegramOTP},
+	} {
+		if ev, ok := fromAudit(e); ok {
+			t.Errorf("%v: %+v", e.Action, ev)
+		}
+	}
+}

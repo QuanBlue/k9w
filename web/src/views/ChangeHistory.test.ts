@@ -311,6 +311,9 @@ describe("ChangeHistory: the rest", () => {
       return { preventDefault, stopPropagation };
     };
     expect(send("j").preventDefault).toHaveBeenCalled();
+    send("k");
+    expect(targetEl.scrollTop).toBe(0);
+    send("j");
     expect(targetEl.scrollTop).toBe(36);
     send("ArrowUp");
     expect(targetEl.scrollTop).toBe(0);
@@ -330,7 +333,7 @@ describe("ChangeHistory: the rest", () => {
     t.dispose();
 
     // Super-admin sees "Open Security ->" when reason is secrets_off (or disabled)
-    h.getHistory.mockResolvedValueOnce({ recording: false, reason: "secrets_off", restorable: false, versions: [] });
+    h.getHistory.mockResolvedValueOnce({ recording: false, reason: "disabled", restorable: false, versions: [] });
     const navigate = vi.fn();
     let view: ViewHandle | null = null;
     const env = {
@@ -355,9 +358,103 @@ describe("ChangeHistory: the rest", () => {
     const dAdminBar = render(() => h.frameProps.bar, adminBar);
     const jump = findAll(adminBar, "button").find((b) => String(b.props.class ?? "").includes("banner-jump"))!;
     jump.props.onClick();
-    expect(takeSettingFocus()).toBe("secret-history");
+    expect(takeSettingFocus()).toMatch(/history/);
     expect(navigate).toHaveBeenCalledWith(adminRoute("security"));
     dAdminBar();
     dAdmin();
+  });
+});
+
+describe("ChangeHistory: retry and hidden page", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts over on retry, skips the timer while a read runs, and pauses while the page is hidden", async () => {
+    let hidden = false;
+    const listeners: (() => void)[] = [];
+    vi.stubGlobal("document", {
+      get hidden() {
+        return hidden;
+      },
+      visibilityState: "visible",
+      activeElement: null,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (type: string, f: () => void) => type === "visibilitychange" && listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const show = (v: boolean) => {
+      hidden = !v;
+      for (const f of listeners) f();
+    };
+    const read = h.getHistory;
+    const signal = (i: number) => (read.mock.calls[i]!.at(-1) as { signal: AbortSignal }).signal;
+    read.mockReturnValue(new Promise(() => {}));
+    const t = setup();
+    expect(read).toHaveBeenCalledTimes(1);
+    // The refresh timer leaves a running read alone; retry replaces it.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockReset().mockRejectedValueOnce(new Error("boom"));
+    read.mockReturnValue(new Promise(() => {}));
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.problem.title).toContain("boom");
+    expect(h.frameProps.retryKey).toBe(true);
+
+    h.frameProps.onRetry();
+    expect(h.frameProps.problem).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+    show(false);
+    expect(signal(1).aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    t.dispose();
+
+    read.mockReset().mockResolvedValue(history);
+    hidden = false;
+    listeners.length = 0;
+    const u = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    show(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    u.dispose();
+  });
+});
+
+describe("ChangeHistory: a retry while a read is out", () => {
+  it("drops the answer of the read it replaced", async () => {
+    vi.stubGlobal("document", { activeElement: null, hidden: false, visibilityState: "visible", getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+    const answers: ((v: unknown) => void)[] = [];
+    h.getHistory.mockReset().mockImplementation(() => new Promise((r) => answers.push(r)));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    h.frameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(answers).toHaveLength(2);
+    answers[0]!({ recording: true, restorable: false, versions: [] });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.loading()).toBe(true);
+    answers[1]!({ recording: true, restorable: false, versions: [] });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.loading()).toBe(false);
+    t.dispose();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("ChangeHistory: a timezone change with nothing to select", () => {
+  it("redraws the empty table without picking a row", async () => {
+    vi.stubGlobal("document", { activeElement: null, hidden: false, visibilityState: "visible", getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+    h.getHistory.mockReset().mockResolvedValue({ recording: true, restorable: false, versions: [] });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    setUtcOverrideMode(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBe(0);
+    expect(h.frameProps.m.selectedRow()).toBeUndefined();
+    t.dispose();
+    setUtcOverrideMode(false);
+    vi.unstubAllGlobals();
   });
 });

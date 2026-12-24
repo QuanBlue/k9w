@@ -8,6 +8,7 @@ import {
   generalProblems,
   initialTabFor,
   partialSaveSummary,
+  resolveTabId,
   saveFlashText,
   saveOrderFor,
   stepTab,
@@ -174,5 +175,22 @@ describe("clusterEdit pure helpers", () => {
       text: "cluster prod saved (General, Right-sizing); right-sizing is off",
       kind: "ok",
     });
+  });
+});
+
+describe("cluster edit: tab fallbacks and the traffic flash", () => {
+  const only = [{ id: "metrics" as const, label: "Metrics", shortcut: "m" }];
+
+  it("lands on the first tab, or General when there is none, for a folded section without its tab", () => {
+    expect(resolveTabId(only, "look")).toBe("metrics");
+    expect(resolveTabId([], "traffic")).toBe("general");
+    expect(resolveTabId([], "rbac")).toBe("general");
+  });
+
+  it("says the traffic map is off after it was saved off", () => {
+    const flash = saveFlashText("prod", ["traffic", "metrics"], { traffic: "Traffic", metrics: "Metrics" }, { trafficEnabled: false });
+    expect(flash.text).toBe("cluster prod saved (Traffic, Metrics); traffic map is off");
+    const on = saveFlashText("prod", ["traffic", "metrics"], { traffic: "Traffic", metrics: "Metrics" }, { trafficEnabled: true });
+    expect(on.text).toBe("cluster prod saved (Traffic, Metrics); traffic map is on");
   });
 });

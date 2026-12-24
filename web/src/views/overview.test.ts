@@ -203,6 +203,10 @@ describe("overview view", () => {
     await tick();
     t.view().filter!.set("empty");
     await tick();
+    // Inside an open card the filter key has nothing to warn about.
+    t.flash.mockClear();
+    t.act("filter");
+    expect(t.flash).not.toHaveBeenCalled();
     expect(textOf(t.root)).not.toContain("1.5"); // the shop row's CPU is filtered out
     t.press("Enter");
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "empty", resource: "pods" }, { child: true });
@@ -270,6 +274,14 @@ describe("overview view: the rest of the page", () => {
   it("says it is reading before the first report", () => {
     const t = setup();
     expect(textOf(t.root)).toContain("Reading the cluster…");
+    t.dispose();
+  });
+
+  it("says the API server is slow when the first report takes long", async () => {
+    h.report = new Promise(() => {});
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(textOf(t.root)).toContain("Waiting for the API server… (5s)");
     t.dispose();
   });
 

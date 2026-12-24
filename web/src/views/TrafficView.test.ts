@@ -209,3 +209,53 @@ describe("TrafficView", () => {
     dispose();
   });
 });
+
+describe("TrafficView: first load failure, a fresh stale map, no edges", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.selected = undefined;
+    h.frameProps = null;
+  });
+
+  it("says the map cannot be read and leaves an empty table", async () => {
+    h.getMap.mockRejectedValue(new Error("boom"));
+    const m = mountView();
+    await flush();
+    expect(JSON.stringify(h.frameProps.problem ?? h.frameProps.error ?? "") + textOf(m.root)).toContain("cannot read traffic map");
+    expect(h.model.loading()).toBe(false);
+    m.dispose();
+  });
+
+  it("titles a fresh map with no source by its window, and words an empty one", async () => {
+    h.getMap.mockResolvedValue({ ...SAMPLE_MAP, stale: false, source: undefined, edges: [] });
+    const m = mountView();
+    await flush();
+    expect(h.frameProps.extra).toBe("15m");
+    m.getView()?.act?.({ action: "tmView" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(textOf(m.root)).not.toContain("[stale");
+    expect(h.frameProps.empty).toEqual({ text: "No traffic edges to show.", hint: TRAFFIC_DISCLAIMER });
+    m.dispose();
+  });
+});
+
+describe("TrafficView: a refresh that fails", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.selected = undefined;
+    h.frameProps = null;
+  });
+
+  it("keeps the rows of the last answer", async () => {
+    h.getMap.mockResolvedValueOnce(SAMPLE_MAP).mockRejectedValue(new Error("boom"));
+    const m = mountView();
+    await flush();
+    const rows = h.model.keys().length;
+    expect(rows).toBeGreaterThan(0);
+    m.getView()?.act?.({ action: "tmRefresh" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(h.getMap).toHaveBeenCalledTimes(2);
+    expect(h.model.keys()).toHaveLength(rows);
+    m.dispose();
+  });
+});

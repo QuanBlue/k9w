@@ -435,3 +435,11 @@ describe("downloadBytes", () => {
     expect(revoke).toHaveBeenCalledWith("blob:x");
   });
 });
+
+describe("projection rows without labels", () => {
+  it("numbers unnamed per-namespace targets and skips the empty ones", () => {
+    const p = { ...emptyProjection(), current: "10", targets: [{ label: " ", users: "20" }], perNamespace: [{ namespace: "a", current: "1", users: ["2"] }] };
+    const body = projectionBody(p, "", "7d", EMPTY_OPTS);
+    expect(body.perNamespace![0]!.targets).toEqual([{ label: "Row 1", users: 2 }]);
+  });
+});

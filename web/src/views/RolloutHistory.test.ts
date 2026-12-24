@@ -258,3 +258,81 @@ describe("RolloutHistory", () => {
     expect(h.frameProps.error).toBeNull();
   });
 });
+
+describe("RolloutHistory: retry and hidden page", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts over on retry, skips the timer while a read runs, and pauses while the page is hidden", async () => {
+    let hidden = false;
+    const listeners: (() => void)[] = [];
+    vi.stubGlobal("document", {
+      get hidden() {
+        return hidden;
+      },
+      visibilityState: "visible",
+      activeElement: null,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (type: string, f: () => void) => type === "visibilitychange" && listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const show = (v: boolean) => {
+      hidden = !v;
+      for (const f of listeners) f();
+    };
+    const read = h.getRollout;
+    const signal = (i: number) => (read.mock.calls[i]!.at(-1) as { signal: AbortSignal }).signal;
+    read.mockReturnValue(new Promise(() => {}));
+    const t = setup();
+    expect(read).toHaveBeenCalledTimes(1);
+    // The refresh timer leaves a running read alone; retry replaces it.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockReset().mockRejectedValueOnce(new Error("boom"));
+    read.mockReturnValue(new Promise(() => {}));
+    t.view().act({ action: "retry" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.problem.title).toContain("boom");
+    expect(h.frameProps.retryKey).toBe(true);
+
+    h.frameProps.onRetry();
+    expect(h.frameProps.problem).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+    show(false);
+    expect(signal(1).aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(read).toHaveBeenCalledTimes(2);
+    t.dispose();
+
+    read.mockReset().mockResolvedValue({ revisions });
+    hidden = false;
+    listeners.length = 0;
+    const u = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    show(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    u.dispose();
+  });
+});
+
+describe("RolloutHistory: a retry while a read is out", () => {
+  it("drops the answer of the read it replaced", async () => {
+    vi.stubGlobal("document", { activeElement: null, hidden: false, visibilityState: "visible", getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+    const answers: ((v: unknown) => void)[] = [];
+    h.getRollout.mockReset().mockImplementation(() => new Promise((r) => answers.push(r)));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    h.frameProps.onRetry();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(answers).toHaveLength(2);
+    answers[0]!({ revisions });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBe(0);
+    answers[1]!({ revisions });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBeGreaterThan(0);
+    t.dispose();
+    vi.unstubAllGlobals();
+  });
+});

@@ -248,3 +248,156 @@ describe("InfoTip", () => {
     t.dispose();
   });
 });
+
+describe("InfoTip: placement, pointer focus and pinning", () => {
+  const click = () => ({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+
+  it("moves the tip next to its button, and leaves it alone without layout", async () => {
+    const t = mountTip();
+    const style: Record<string, string> = {};
+    const tip = t.tip() as any;
+    tip.style = style;
+    t.btn().props.onMouseEnter();
+    await Promise.resolve();
+    expect(style).toEqual({});
+    t.btn().props.onMouseLeave();
+
+    Object.assign(t.btn(), { getBoundingClientRect: () => ({ left: 100, top: 700, bottom: 720 }) });
+    // The tip's containing block starts at (10, 20), as inside a dialog with a backdrop filter.
+    tip.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 100 });
+    t.btn().props.onMouseEnter();
+    await Promise.resolve();
+    expect(style).toEqual({ left: "90px", top: "574px" });
+    expect(t.tip().props["data-side"]).toBe("above");
+    t.dispose();
+  });
+
+  it("does not open for a focus that comes from a click, and keeps the focus on the field", () => {
+    vi.useFakeTimers();
+    try {
+      const t = mountTip({ for: "f" });
+      const ctl = { id: "f", getAttribute: () => null };
+      const preventDefault = vi.fn();
+      t.btn().props.onMouseDown({ preventDefault });
+      expect(preventDefault).toHaveBeenCalled();
+      for (const type of ["pointerdown", "mousedown"]) {
+        doc.emit(type, {});
+        doc.emit("focusin", { target: ctl });
+        t.btn().props.onFocus();
+        expect(t.isOpen()).toBe(false);
+        vi.advanceTimersByTime(60);
+      }
+      doc.emit("focusin", { target: ctl });
+      expect(t.isOpen()).toBe(true);
+      // Something that is not the control: nothing changes.
+      doc.emit("focusin", { target: null });
+      doc.emit("focusout", { target: null, relatedTarget: null });
+      expect(t.isOpen()).toBe(true);
+      t.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes once the field opens its own list", async () => {
+    const t = mountTip({ for: "f" });
+    let expanded = "false";
+    const ctl = { id: "f", getAttribute: (k: string) => (k === "aria-expanded" ? expanded : null) };
+    doc.emit("focusin", { target: ctl });
+    doc.emit("click", { target: ctl });
+    await Promise.resolve();
+    expect(t.isOpen()).toBe(true);
+    expanded = "true";
+    doc.emit("keydown", { target: { id: "other", getAttribute: () => "true" }, key: "a" });
+    await Promise.resolve();
+    expect(t.isOpen()).toBe(true);
+    doc.emit("click", { target: null });
+    doc.emit("click", { target: ctl });
+    await Promise.resolve();
+    expect(t.isOpen()).toBe(false);
+    t.dispose();
+  });
+
+  it("a mouse click pins the hovered tip, and a second click hides it until the pointer returns", () => {
+    const t = mountTip();
+    t.btn().props.onPointerEnter({ pointerType: "mouse" });
+    t.btn().props.onPointerEnter({ pointerType: "" });
+    t.btn().props.onPointerDown({});
+    t.btn().props.onMouseEnter();
+    t.btn().props.onClick(click());
+    t.btn().props.onMouseLeave();
+    t.btn().props.onMouseEnter();
+    expect(t.isOpen()).toBe(true);
+    // Escape and other keys: only Escape closes.
+    doc.emit("keydown", { key: "a", target: null });
+    expect(t.isOpen()).toBe(true);
+    t.btn().props.onClick(click());
+    expect(t.isOpen()).toBe(false);
+    t.btn().props.onMouseLeave();
+    t.btn().props.onMouseEnter();
+    expect(t.isOpen()).toBe(true);
+    t.dispose();
+  });
+
+  it("keeps a tip that is only hovered when something else is pressed", () => {
+    const t = mountTip();
+    t.btn().props.onMouseEnter();
+    expect(t.isOpen()).toBe(true);
+    doc.emit("pointerdown", { target: createNode("div") });
+    expect(t.isOpen()).toBe(true);
+    t.dispose();
+  });
+
+  it("stays pinned for a tap inside itself, and a touch leaving does not count as a hover", () => {
+    const t = mountTip();
+    t.btn().props.onPointerEnter({ pointerType: "touch" });
+    t.btn().props.onMouseEnter();
+    expect(t.isOpen()).toBe(false);
+    t.btn().props.onClick(click());
+    doc.emit("mousedown", { target: t.btn() });
+    doc.emit("pointerdown", { target: null });
+    expect(t.isOpen()).toBe(false);
+    t.btn().props.onClick(click());
+    const inside = t.btn().kids[0];
+    (t.btn() as any).contains = (n: unknown) => n === inside;
+    doc.emit("pointerdown", { target: inside });
+    t.btn().props.onMouseLeave();
+    expect(t.isOpen()).toBe(true);
+    t.btn().props.onMouseLeave();
+    t.btn().props.onMouseEnter();
+    expect(t.isOpen()).toBe(true);
+    t.dispose();
+  });
+
+  it("works without a window or a full document", () => {
+    vi.stubGlobal("window", undefined);
+    vi.stubGlobal("document", {});
+    const t = mountTip();
+    t.btn().props.onFocus();
+    expect(t.isOpen()).toBe(true);
+    t.btn().props.onBlur();
+    t.dispose();
+    vi.stubGlobal("document", undefined);
+    const bare = mountTip({ tabIndex: 3 });
+    bare.btn().props.onMouseEnter();
+    bare.btn().props.onFocus();
+    expect(bare.isOpen()).toBe(true);
+    expect(bare.btn().props.tabindex).toBe(3);
+    bare.dispose();
+  });
+});
+
+describe("InfoTip: several tips on one page", () => {
+  it("opens only the tip that describes the focused control, and keeps an extra class", () => {
+    const mine = mountTip({ for: "dir", class: "wide-tip" });
+    const other = mountTip({ for: "name" });
+    const ctl = createNode("input");
+    (ctl as any).id = "dir";
+    doc.emit("focusin", { target: ctl });
+    expect(mine.isOpen()).toBe(true);
+    expect(other.isOpen()).toBe(false);
+    expect(find(mine.root, (n) => n.props.class === "info-tip wide-tip")).toBeDefined();
+    mine.dispose();
+    other.dispose();
+  });
+});

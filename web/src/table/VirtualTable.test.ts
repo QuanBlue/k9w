@@ -531,3 +531,29 @@ describe("VirtualTable", () => {
     dispose();
   });
 });
+
+describe("VirtualTable: a cell cut by its column", () => {
+  it("shows the whole text on hover, also when it is short", () => {
+    const root = createNode("root");
+    const dispose = createRoot((d) => {
+      const m = createTableModel();
+      m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+      m.apply({ id: "1", t: "rows", rows: [{ uid: "p1", ns: "default", name: "web", cells: ["web"] }] });
+      const rDispose = render(() => createComponent(VirtualTable as any, { model: m, id: "x", label: "X" }) as any, root);
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+    const cell = allNodes(root, (n) => n.props.role === "gridcell")[0]!;
+    const hover = cell.props.onMouseEnter as (e: unknown) => void;
+    const fits = { scrollWidth: 30, clientWidth: 30, title: "" };
+    hover({ currentTarget: fits });
+    expect(fits.title).toBe("");
+    const cut = { scrollWidth: 60, clientWidth: 30, title: "" };
+    hover({ currentTarget: cut });
+    expect(cut.title).toBe("web");
+    dispose();
+  });
+});

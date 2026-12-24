@@ -81,3 +81,17 @@ describe("SourceBadge", () => {
     }
   });
 });
+
+describe("SourceBadge without a Secret or a local kind", () => {
+  it("leaves the Secret out of the override tip", () => {
+    const tip = sourceBadgeTip({ state: "override", inCluster: true });
+    expect(tip).toBe("Console override. Future helm upgrades will not change this until reset.");
+  });
+
+  it("calls a local baseline the file's", () => {
+    const root = createNode("root");
+    const dispose = render(() => createComponent(SourceBadge as any, { state: "override", inCluster: false, showBaseline: true, baselineValue: "on", showTip: false }) as any, root);
+    expect(textOf(findAll(root, "span").find((s) => s.props.class === "src-badge-base")!)).toBe("file: on");
+    dispose();
+  });
+});

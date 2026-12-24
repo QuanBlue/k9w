@@ -553,3 +553,19 @@ describe("RbacDialog", () => {
     expect(css).toMatch(/\.rbac-line\.rbac-hi\s*\{[^}]*padding-left:[^}]*text-indent:\s*calc\(-1\s*\*/s);
   });
 });
+
+describe("RbacBody inside another dialog", () => {
+  it("leaves the focus where it was when asked not to take it", () => {
+    h.getClusterRbacYaml.mockResolvedValue("kind: Role");
+    const focus = vi.fn();
+    for (const focusBox of [false, true]) {
+      const root = createNode("root");
+      const dispose = render(
+        () => createComponent(RbacBody as any, { cluster: "prod", focusBox, yamlBoxRef: (el: BaseNode) => void ((el as any).focus = focus) }) as any,
+        root,
+      );
+      expect(focus).toHaveBeenCalledTimes(focusBox ? 1 : 0);
+      dispose();
+    }
+  });
+});

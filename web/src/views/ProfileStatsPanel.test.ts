@@ -213,3 +213,20 @@ describe("ProfileStatsPanel", () => {
     dispose();
   });
 });
+
+describe("ProfileStatsPanel: how the server says it keeps none", () => {
+  it("takes the audit_unavailable code too, and says when the times are forced to UTC", async () => {
+    setUtcOverrideMode(true);
+    h.getUserStats.mockResolvedValueOnce(makeUserStats());
+    const [range, setRange] = createSignal<Range>("7d");
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ProfileStatsPanel as any, { range, onRange: setRange, onOpenPreferences: () => {} }) as any, root);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(root)).toContain("times are UTC (override)");
+    h.getUserStats.mockRejectedValueOnce(new ApiError(503, "audit_unavailable", "off"));
+    setRange("24h");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(root)).toContain("Activity statistics are not kept on this server.");
+    dispose();
+  });
+});

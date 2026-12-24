@@ -175,3 +175,209 @@ describe("ActivityPanel", () => {
     dispose();
   });
 });
+
+describe("ActivityPanel panes, keys and failures", () => {
+  const ev = (i: number, over: object = {}) => ({ time: `2026-06-15T10:00:${String(10 - i).padStart(2, "0")}Z`, user: "alice", sourceIP: "10.0.0.1", action: "apply", resource: "deployments", namespace: "n", name: `d${i}`, outcome: "success", ...over });
+  let dialog = false;
+
+  beforeEach(() => {
+    dialog = false;
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+    vi.stubGlobal("document", { activeElement: null, querySelector: () => (dialog ? {} : null), querySelectorAll: () => [], getElementById: () => null, addEventListener() {}, removeEventListener() {} });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function mount(activity: (url: string) => Response | Promise<Response>, passkeys: () => Response = () => jsonRes({ totp: false, credentials: [] })) {
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => (String(u).includes("/api/auth/activity") ? activity(String(u)) : passkeys())));
+    const flash = vi.fn();
+    const onIndex = vi.fn();
+    const onCount = vi.fn();
+    let focus!: (i: number) => void;
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ActivityPanel as any, { username: "alice", onFlash: flash, onFocusIndex: onIndex, onPaneCount: onCount, focusRef: (f: (i: number) => void) => (focus = f) }) as any, root);
+    const button = (label: string) => findAll(root, "button").find((b) => textOf(b).includes(label))!;
+    const list = () => findAll(root, "div").find((d) => d.props.class === "prof-act-list")!;
+    const rows = () => findAll(findAll(root, "tbody")[0]!, "tr");
+    const key = (k: string, mods: object = {}) => {
+      const e = { key: k, ctrlKey: false, metaKey: false, altKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...mods };
+      list().props["on:keydown"](e);
+      return e;
+    };
+    const selected = () => rows().findIndex((r) => r.props["aria-selected"]);
+    return { root, flash, onIndex, onCount, focus: (i: number) => focus(i), button, list, rows, key, selected, dispose };
+  }
+
+  const rowsReady = (t: ReturnType<typeof mount>) => vi.waitFor(() => expect(findAll(t.root, "tbody").length).toBe(1));
+
+  it("tells the profile page how many panes there are and focuses the one asked for", async () => {
+    const t = mount(() => jsonRes({ events: [ev(1), ev(2)], more: true }));
+    await rowsReady(t);
+    expect(t.onCount).toHaveBeenLastCalledWith(6);
+    const filters = ["All", "Sign-in", "Changes"].map(t.button);
+    filters.forEach((b, i) => {
+      b.props.onFocus();
+      expect(t.onIndex).toHaveBeenLastCalledWith(i);
+    });
+    t.list().props.onFocus();
+    expect(t.onIndex).toHaveBeenLastCalledWith(3);
+    t.button("Load more").props.onFocus();
+    expect(t.onIndex).toHaveBeenLastCalledWith(4);
+    t.button("Refresh").props.onFocus();
+    expect(t.onIndex).toHaveBeenLastCalledWith(5);
+    const spies = [...filters, t.list(), t.button("Load more"), t.button("Refresh")].map((n) => vi.spyOn(n, "focus"));
+    for (let i = 0; i < 6; i++) t.focus(i);
+    for (const s of spies) expect(s).toHaveBeenCalledTimes(1);
+    t.focus(99);
+    expect(spies[3]).toHaveBeenCalledTimes(2);
+    dialog = true;
+    t.focus(0);
+    expect(spies[0]).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("moves through the rows with the keys, opens one and closes it", async () => {
+    const t = mount(() => jsonRes({ events: [ev(1), ev(2), ev(3, { detail: "why" })], more: false }));
+    await rowsReady(t);
+    const scroll = vi.fn();
+    (t.list() as any).querySelector = () => ({ scrollIntoView: scroll });
+    for (const [k, at] of [["j", 1], ["ArrowDown", 2], ["j", 2], ["k", 1], ["ArrowUp", 0], ["End", 2], ["Home", 0], ["G", 2], ["g", 0]] as const) {
+      expect(t.key(k).preventDefault).toHaveBeenCalled();
+      expect(t.selected()).toBe(at);
+    }
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(t.key("j", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+    expect(t.key("x").preventDefault).not.toHaveBeenCalled();
+    t.rows()[2]!.props.onClick();
+    expect(t.selected()).toBe(2);
+    t.rows()[2]!.props.onDblClick();
+    expect(textOf(t.root)).toContain("Detail:why");
+    expect(t.key("k").preventDefault).not.toHaveBeenCalled();
+    const focus = vi.spyOn(t.list(), "focus");
+    t.button("Close").props.onClick();
+    await flush();
+    expect(focus).toHaveBeenCalled();
+    expect(textOf(t.root)).not.toContain("Activity details");
+    t.dispose();
+  });
+
+  it("says why the log or older events cannot be read, and reads again with Refresh", async () => {
+    let fail = true;
+    const t = mount((u) => (u.includes("before=") || fail ? jsonRes({ error: { code: "internal", message: "disk" } }, 500) : jsonRes({ events: [ev(1)], more: true })));
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("500 disk"));
+    fail = false;
+    t.button("Refresh").props.onClick();
+    await rowsReady(t);
+    expect(textOf(t.root)).toContain("1 event loaded (more available)");
+    t.button("Load more").props.onClick();
+    await vi.waitFor(() => expect(t.flash).toHaveBeenCalledWith("Cannot load older events: 500 disk", "err"));
+    t.button("Changes").props.onClick();
+    expect(textOf(t.root)).toContain("Showing 1 of 1 loaded (older events exist)");
+    const list = t.list();
+    t.button("Sign-in").props.onClick();
+    const e = { key: "j", preventDefault: vi.fn() };
+    list.props["on:keydown"](e);
+    expect(e.preventDefault).not.toHaveBeenCalled();
+    t.dispose();
+  });
+
+  it("ignores keys on an empty filtered list and answers that come after it closed", async () => {
+    const pending: ((r: Response) => void)[] = [];
+    const t = mount(() => new Promise<Response>((r) => pending.push(r)), () => jsonRes({ error: { code: "x", message: "no" } }, 500));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(t.onCount).toHaveBeenLastCalledWith(4);
+    t.dispose();
+    pending[0]!(jsonRes({ events: [ev(1)], more: false }));
+    await flush();
+
+    const closedOnError = mount(() => new Promise<Response>((r) => pending.push(r)));
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    closedOnError.dispose();
+    pending[1]!(jsonRes({ error: { code: "x", message: "late" } }, 500));
+    await flush();
+    expect(textOf(closedOnError.root)).not.toContain("late");
+
+    for (const [status, body] of [[200, { events: [ev(2)], more: false }], [500, { error: { code: "x", message: "late older" } }]] as const) {
+      const later: ((r: Response) => void)[] = [];
+      const u = mount((url) => (url.includes("before=") ? new Promise<Response>((r) => later.push(r)) : jsonRes({ events: [ev(1)], more: true })));
+      await rowsReady(u);
+      const more = u.button("Load more");
+      more.props.onClick();
+      more.props.onClick();
+      await vi.waitFor(() => expect(later).toHaveLength(1));
+      expect(textOf(u.root)).toContain("<Loading…>");
+      u.dispose();
+      later[0]!(jsonRes(body, status));
+      await flush();
+      expect(u.flash).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("ActivityPanel with nothing to list", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+    vi.stubGlobal("document", { activeElement: null, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, addEventListener() {}, removeEventListener() {} });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("numbers the panes without a list and takes answers that carry no events", async () => {
+    const pending: ((r: Response) => void)[] = [];
+    const later: ((r: Response) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((u: string) => {
+        const url = String(u);
+        if (!url.includes("/api/auth/activity")) return Promise.resolve(jsonRes({ totp: false, credentials: [] }));
+        return new Promise<Response>((r) => (url.includes("before=") ? later : pending).push(r));
+      }),
+    );
+    const onIndex = vi.fn();
+    let focus!: (i: number) => void;
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ActivityPanel as any, { username: "alice", onFocusIndex: onIndex, focusRef: (f: (i: number) => void) => (focus = f) }) as any, root);
+    const button = (label: string) => findAll(root, "button").find((b) => textOf(b).includes(label))!;
+    // still loading: there is no list yet, so an unknown pane falls back to the first filter
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    const first = vi.spyOn(button("All"), "focus");
+    focus(99);
+    expect(first).toHaveBeenCalledTimes(1);
+
+    pending[0]!(jsonRes({ more: false }));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(textOf(root)).toContain("No activity");
+    button("Refresh").props.onFocus();
+    expect(onIndex).toHaveBeenLastCalledWith(3);
+    dispose();
+  });
+
+  it("puts Load more and Refresh right after the filters while no row passes the filter", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string) => {
+        const url = String(u);
+        if (!url.includes("/api/auth/activity")) return jsonRes({ totp: false, credentials: [] });
+        if (url.includes("before=")) return jsonRes({ more: false });
+        return jsonRes({ more: true, events: [{ time: "2026-06-15T10:00:00Z", user: "alice", action: "apply", resource: "pods", outcome: "success" }] });
+      }),
+    );
+    const onIndex = vi.fn();
+    const root = createNode("root");
+    const dispose = render(() => createComponent(ActivityPanel as any, { username: "alice", onFocusIndex: onIndex }) as any, root);
+    const button = (label: string) => findAll(root, "button").find((b) => textOf(b).includes(label))!;
+    await vi.waitFor(() => expect(findAll(root, "tbody")).toHaveLength(1));
+    button("Sign-in").props.onClick();
+    button("Load more").props.onFocus();
+    expect(onIndex).toHaveBeenLastCalledWith(3);
+    button("Refresh").props.onFocus();
+    expect(onIndex).toHaveBeenLastCalledWith(4);
+    const list = findAll(root, "div").find((d) => d.props.class === "prof-act-list");
+    list?.props.onFocus?.();
+    if (list) expect(onIndex).toHaveBeenLastCalledWith(0);
+    button("All").props.onClick();
+    button("Load more").props.onClick();
+    for (let i = 0; i < 5; i++) await flush();
+    expect(button("Load more")).toBeUndefined();
+    expect(textOf(root)).toContain("1 event loaded");
+    dispose();
+  });
+});

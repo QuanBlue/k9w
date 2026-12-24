@@ -1468,8 +1468,8 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eCB := newEnv(t, nil)
 	eCB.linkGroup(t)
 	eCB.deliver(t,
-		tgUpdate{UpdateID: 6001, Callback: &tgCallback{ID: "c1", From: tgUser{ID: 1}, Data: "other", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}}},
-		tgUpdate{UpdateID: 6002, Callback: &tgCallback{ID: "c2", From: tgUser{ID: 1}, Data: "ask:missing", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}}},
+		tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{ID: "c1", From: tgUser{ID: 1}, Data: "other", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}}},
+		tgUpdate{UpdateID: nextUID(), Callback: &tgCallback{ID: "c2", From: tgUser{ID: 1}, Data: "ask:missing", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}}},
 	)
 	if len(eCB.tg.callbacks) != 2 || eCB.tg.callbacks[0] != "" || !strings.Contains(eCB.tg.callbacks[1], "too old") {
 		t.Fatalf("callbacks: %v", eCB.tg.callbacks)
@@ -1872,7 +1872,7 @@ func TestPerClusterCoverageEdges(t *testing.T) {
 		return nil
 	})
 	eCB2.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{
-		UpdateID: 7777,
+		UpdateID: nextUID(),
 		Callback: &tgCallback{ID: "cb-prod", From: tgUser{ID: 3, FirstName: "Bo"}, Data: "ask:del-prod", Message: &tgMessage{MessageID: 10, Chat: tgChat{ID: groupID}}},
 	})
 	if len(eCB2.ai.questions) != 1 || eCB2.ai.questions[0].Cluster != "prod" {

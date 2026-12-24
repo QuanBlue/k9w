@@ -81,3 +81,9 @@ describe("debug errors and cleanup messages", () => {
     expect(debugCleanupText(undefined)).toBe("");
   });
 });
+
+describe("a node debug error without a code", () => {
+  it("keeps the server's message", () => {
+    expect(mapNodeDebugError({ message: "image pull failed" })).toContain("image pull failed");
+  });
+});

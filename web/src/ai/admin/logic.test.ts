@@ -16,6 +16,7 @@ import {
   emptyModel,
   emptyProm,
   emptyProvider,
+  normalizeView,
   fromDoc,
   hasProblemUnder,
   keyStateText,
@@ -367,6 +368,11 @@ describe("store.ts edge cases", () => {
     await store.reload();
 
     // setKey when providers is undefined -> "not saved yet".
+    // A failed re-read keeps the form and says why.
+    (api.get as any).mockRejectedValueOnce(new Error("gone for now"));
+    await store.reload();
+    expect(store.error()).toContain("gone for now");
+    expect(store.view()).toBeDefined();
     expect(await store.setKey("p1", { value: "sk-123" })).toBe(false);
     expect(flash).toHaveBeenLastCalledWith(expect.stringContaining("not saved yet"), "warn");
 
@@ -477,5 +483,37 @@ describe("store.ts edge cases", () => {
     const res = addListedModels(withPriceOnly, 0, [{ id: "m2" }]);
     expect(res.added).toBe(1);
     expect(res.form.providers[0]!.models).toHaveLength(3);
+  });
+});
+
+describe("AI admin store before a page takes its messages", () => {
+  it("reports a failed delete by its result alone", async () => {
+    const st = createRoot(() => createAiAdminStore({ get: async () => baseView(), deleteKey: vi.fn(async () => Promise.reject(new Error("no"))) } as unknown as AiAdminApi));
+    await st.reload();
+    await expect(st.deleteKey("p1")).resolves.toBe(false);
+  });
+});
+
+describe("the answer of the server and the store before it", () => {
+  it("keeps the optional notices of a view and leaves out the ones the server did not send", () => {
+    const full = normalizeView({ overriddenFields: ["limits"], fileFields: ["guard"], staleGroups: ["gone"], configWarning: "bad limit" });
+    expect(full).toMatchObject({ overriddenFields: ["limits"], fileFields: ["guard"], staleGroups: ["gone"], configWarning: "bad limit" });
+    expect(Object.keys(normalizeView({}))).not.toEqual(expect.arrayContaining(["overriddenFields", "fileFields", "staleGroups", "configWarning"]));
+  });
+
+  it("disconnects the Prometheus with setMetricsOn(false)", () => {
+    const on = setMetricsOn(fromDoc(baseView().config), true);
+    expect(on.metrics).toEqual(emptyProm());
+    expect(setMetricsOn(on, false).metrics).toBeNull();
+  });
+
+  it("is read-only before the first load and names a provider without an id", async () => {
+    const flash = vi.fn();
+    const store = createRoot(() => createAiAdminStore(fakeApi({ get: vi.fn(async () => baseView()) })));
+    store.flashTo(flash);
+    expect(store.readOnly()).toBe(true);
+    await store.reload();
+    expect(await store.setKey("", { value: "sk-1" })).toBe(false);
+    expect(flash).toHaveBeenCalledWith("save the configuration first: the provider (no id) is not saved yet", "warn");
   });
 });

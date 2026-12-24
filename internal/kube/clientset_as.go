@@ -17,7 +17,7 @@ func (f *Factory) ClientsetFor(id Identity) (kubernetes.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewClientset(f.impersonatedConfig(user, id.Username, groups))
+	return asInterface(NewClientset(f.impersonatedConfig(user, id.Username, groups)))
 }
 
 // ImpersonatedClient returns a fresh, uncached raw Client that acts as id

@@ -7,7 +7,10 @@ import { createTableModel } from "../table/model";
 import { DISCOVERY } from "../test/fixtures";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
-import { ContainersList, openShell, ResourceList, TableFrame, tableKeys } from "./TableView";
+import { ContainersList, openDebug, openShell, ResourceList, TableFrame, tableKeys } from "./TableView";
+import { ApiError } from "../api";
+import { TIMEOUT_TITLE } from "../apiProblem";
+import { setRowMenuSource } from "../components/ContextMenu";
 
 const h = vi.hoisted(() => ({
   getObjectJson: vi.fn(),
@@ -51,6 +54,13 @@ vi.mock("../api", async (orig) => ({
 
 vi.mock("../auth/stepup", () => ({
   withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
+}));
+
+vi.mock("../components/TrafficCallers", () => ({
+  default: (p: { kind: string; namespace: string; name: string }) => {
+    if (p.name === "unreadable") throw new Error("no callers");
+    return `[callers of ${p.kind} ${p.namespace}/${p.name}]`;
+  },
 }));
 
 vi.mock("../favs", () => ({
@@ -469,6 +479,8 @@ describe("ResourceList", () => {
     h.getObjectJson.mockResolvedValueOnce({ object: { spec: { replicas: 3 } } });
     actD("scale");
     await vi.advanceTimersByTimeAsync(10);
+    findAll(td.root, "input").find((n) => n.props.id === "scale-replicas")!.props.onInput({ currentTarget: { value: "0" } });
+    expect(textOf(td.root)).toContain("Scaling to 0 stops all pods of this workload.");
     findAll(td.root, "form")[0]!.props.onSubmit({ preventDefault() {} });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.scaleObject).toHaveBeenCalled();
@@ -1422,5 +1434,284 @@ describe("Debug action wiring (pods, containers, nodes)", () => {
     );
     expect(h.frameTitle?.namespaced).toBe(false);
     dDrill();
+  });
+});
+
+describe("TableView: retry, debug refusals and traffic", () => {
+  const act = (t: ReturnType<typeof makeEnv>, action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+  const show = (t: ReturnType<typeof makeEnv>, component: unknown, props: Record<string, unknown>) => {
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t.env,
+          get children() {
+            return createComponent(component as any, props);
+          },
+        }) as any,
+      root,
+    );
+    return { root, dispose };
+  };
+  const rowsOf = (t: ReturnType<typeof makeEnv>, name: string) => {
+    t.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    t.frame({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "default", name, cells: [name] }] });
+  };
+
+  it("refuses to open a debug terminal when the feature is off", () => {
+    const t = makeEnv("/ns/default/pods", { exec: true });
+    openDebug(t.env, { ns: "default", resource: "pods", name: "web-0", view: "debug" }, { op: "debug", mode: "ephemeral", ns: "default", pod: "web-0", image: "busybox", profile: "general" });
+    expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("feature-debug"), "err");
+    expect(t.navigate).not.toHaveBeenCalled();
+  });
+
+  it("retries the list on the retry key and ignores debug keys without a row", () => {
+    const t = makeEnv("/ns/default/pods", { exec: true });
+    const retryNow = vi.fn();
+    (t.env.ws as any).retryNow = retryNow;
+    const m = show(t, ResourceList, { route: t.router.route(), res: reg.byGroupResource("", "pods")! });
+    t.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    t.frame({ id: "1", t: "rows", rows: [] });
+    for (const a of ["debug", "nodeDebug", "traffic"]) act(t, a);
+    expect(t.flash).not.toHaveBeenCalled();
+    expect(t.navigate).not.toHaveBeenCalled();
+    t.frame({ id: "1", t: "err", code: 503, message: "down" });
+    expect(t.view().ctxs).toContain("retry");
+    const before = t.subscribe.mock.calls.length;
+    act(t, "retry");
+    expect(retryNow.mock.calls.length + t.subscribe.mock.calls.length).toBeGreaterThan(before);
+    m.dispose();
+  });
+
+  it("names who calls a workload before deleting or stopping it, and opens its traffic view", async () => {
+    const t = makeEnv("/ns/default/deployments", { delete: true, scale: true, trafficmap: true });
+    h.getObjectJson.mockResolvedValue({ object: { spec: { replicas: 2 } } });
+    const m = show(t, ResourceList, { route: t.router.route(), res: reg.byGroupResource("apps", "deployments")! });
+    rowsOf(t, "api");
+    expect(t.view().ctxs).toContain("traffic");
+    act(t, "traffic");
+    expect(t.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ resource: "deployments", name: "api", view: "traffic" }), { child: true });
+
+    act(t, "delete");
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("[callers of Deployment default/api]"));
+    findAll(m.root, "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    expect(textOf(m.root)).not.toContain("[callers of");
+
+    act(t, "scale");
+    await vi.advanceTimersByTimeAsync(10);
+    const input = findAll(m.root, "input")[0]!;
+    input.props.onInput({ currentTarget: { value: "0" } });
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("[callers of Deployment default/api]"));
+    m.dispose();
+  });
+
+  it("reads the containers again on the retry key or button, and refuses debug when it is off", async () => {
+    h.getObjectJson.mockRejectedValueOnce(new Error("boom")).mockRejectedValueOnce(new Error("still"));
+    h.getObjectJson.mockResolvedValue({ object: { spec: { containers: [{ name: "app" }] } } });
+    const t = makeEnv("/ns/default/pods/web-0/containers", { exec: true });
+    const m = show(t, ContainersList, { route: t.router.route() });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(m.root)).toContain("boom");
+    act(t, "retry");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(m.root)).toContain("still");
+    findAll(m.root, "button").find((b) => textOf(b).includes("Retry"))!.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(m.root)).not.toContain("still");
+    expect(h.getObjectJson).toHaveBeenCalledTimes(3);
+    act(t, "debug");
+    expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("feature-debug"), "err");
+    m.dispose();
+  });
+
+  it("closes the container debug dialog without starting anything", async () => {
+    h.debugDlgProps = null;
+    h.getObjectJson.mockResolvedValue({ object: { spec: { containers: [{ name: "app" }] } } });
+    const t = makeEnv("/ns/default/pods/web-0/containers", { exec: true, debug: { enabled: true, images: [{ image: "busybox" }], profiles: ["general"] } });
+    const m = show(t, ContainersList, { route: t.router.route() });
+    await vi.advanceTimersByTimeAsync(10);
+    act(t, "debug");
+    h.debugDlgProps.onClose();
+    expect(t.navigate).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("keeps the delete dialog usable when the callers note cannot be drawn", async () => {
+    const t = makeEnv("/ns/default/deployments", { delete: true, trafficmap: true });
+    const m = show(t, ResourceList, { route: t.router.route(), res: reg.byGroupResource("apps", "deployments")! });
+    rowsOf(t, "unreadable");
+    act(t, "delete");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(m.root)).toContain("Delete Deployment default/unreadable");
+    expect(textOf(m.root)).not.toContain("[callers of");
+    m.dispose();
+  });
+
+  it("gives the r key to retry when the list failed before any row, instead of restart", () => {
+    const t = makeEnv("/ns/default/deployments", { restart: true });
+    const m = show(t, ResourceList, { route: t.router.route(), res: reg.byGroupResource("apps", "deployments")! });
+    expect(t.view().ctxs).toContain("restart");
+    t.frame({ id: "1", t: "err", code: 503, message: "down" });
+    expect(t.view().ctxs).toContain("retry");
+    expect(t.view().ctxs).not.toContain("restart");
+    m.dispose();
+  });
+
+  it("says node debug is off when the node list has no debug feature", () => {
+    const t = makeEnv("/ns/_/nodes", { exec: true });
+    const m = show(t, ResourceList, { route: t.router.route(), res: reg.byGroupResource("", "nodes")! });
+    t.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    t.frame({ id: "1", t: "rows", rows: [{ uid: "n1", ns: "", name: "worker-1", cells: ["worker-1"] }] });
+    act(t, "nodeDebug");
+    expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("debug"), "err");
+    m.dispose();
+  });
+});
+
+const DBG = { enabled: true, node: true, images: [{ image: "busybox", description: "" }], profiles: ["general" as const] };
+
+describe("TableView: less common states", () => {
+  const act = (t: ReturnType<typeof makeEnv>, action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+  const show = (t: ReturnType<typeof makeEnv>, component: unknown, props: Record<string, unknown>) => {
+    const root = createNode("root");
+    const dispose = render(
+      () => createComponent(EnvCtx.Provider as any, { value: t.env, get children() { return createComponent(component as any, props); } }) as any,
+      root,
+    );
+    return { root, dispose };
+  };
+  const rowsOf = (t: ReturnType<typeof makeEnv>, name: string) => {
+    t.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    t.frame({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "default", name, cells: [name] }] });
+  };
+  const aborted = () => Promise.reject(new ApiError(0, "aborted", "request cancelled"));
+
+  it("keeps the cluster of the current page when a debug terminal opens", () => {
+    const t = makeEnv("/c/prod/ns/default/pods", { exec: true, debug: DBG });
+    openDebug(t.env, { ns: "default", resource: "pods", name: "web-0", view: "debug" }, { op: "debug", mode: "ephemeral", ns: "default", pod: "web-0", image: "busybox", profile: "general" });
+    expect(t.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ cluster: "prod", view: "debug" }), { child: true });
+  });
+
+  it("shows the caller's empty message until a filter hides everything, and marks a problem that will not be retried", () => {
+    const t = makeEnv();
+    const m = createTableModel();
+    m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    m.apply({ id: "1", t: "rows", rows: [] });
+    const a = show(t, TableFrame, { m, title: "Pods", label: "Pods", empty: { text: "Nothing shared yet", hint: "Add one" } });
+    expect(textOf(a.root)).toContain("Nothing shared yet");
+    m.setFilter("zz");
+    expect(textOf(a.root)).not.toContain("Nothing shared yet");
+    a.dispose();
+
+    m.setFilter("");
+    m.apply({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "d", name: "a", cells: ["a"] }] });
+    const b = show(t, TableFrame, { m, title: "Pods", label: "Pods", problem: { kind: "error", title: "gone", retrying: false } });
+    expect(h.frameTitle.extra).toBe("[stale]");
+    b.dispose();
+    m.dispose();
+  });
+
+  it("names a slow API server without a detail, and offers no retry where there is none", () => {
+    const t = makeEnv();
+    const m = createTableModel();
+    m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    m.apply({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "d", name: "a", cells: ["a"] }] });
+    m.apply({ id: "1", t: "stale", code: 504, message: "" });
+    const a = show(t, TableFrame, { m, title: "Pods", label: "Pods" });
+    expect(textOf(a.root)).toContain(TIMEOUT_TITLE);
+    expect(findAll(a.root, "button").some((b) => textOf(b).includes("Retry"))).toBe(false);
+    a.dispose();
+
+    m.apply({ id: "1", t: "rows", rows: [] });
+    m.apply({ id: "1", t: "err", code: 500, message: "broken" });
+    const c = show(t, TableFrame, { m, title: "Pods", label: "Pods" });
+    expect(textOf(c.root)).toContain("broken");
+    expect(findAll(c.root, "button").some((b) => textOf(b).includes("Retry"))).toBe(false);
+    c.dispose();
+
+    m.apply({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "d", name: "a", cells: ["a"] }] });
+    m.setFilter("zz");
+    const d = show(t, TableFrame, { m, title: "Pods", label: "Pods" });
+    findAll(d.root, "button").find((b) => textOf(b).includes("Clear filter"))!.props.onClick();
+    expect(m.filter()).toBe("");
+    d.dispose();
+    m.dispose();
+  });
+
+  it("stays quiet when a lookup behind a key is cancelled", async () => {
+    for (const [url, res, action] of [
+      ["/ns/default/cronjobs", reg.byGroupResource("batch", "cronjobs")!, "suspend"],
+      ["/ns/default/pods", reg.byGroupResource("", "pods")!, "jumpOwner"],
+      ["/ns/default/rolebindings", reg.byGroupResource("rbac.authorization.k8s.io", "rolebindings")!, "rules"],
+    ] as const) {
+      const t = makeEnv(url);
+      const m = show(t, ResourceList, { route: t.router.route(), res });
+      rowsOf(t, "x");
+      h.getObjectJson.mockImplementationOnce(aborted);
+      act(t, action);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(h.getObjectJson).toHaveBeenCalled();
+      expect(t.flash).not.toHaveBeenCalled();
+      m.dispose();
+      h.getObjectJson.mockClear();
+    }
+  });
+
+  it("offers Uninstall for marked releases, and opens the row menu where the click was", () => {
+    const t = makeEnv("/ns/default/helm");
+    const m = show(t, ResourceList, { route: t.router.route(), res: helmRes });
+    rowsOf(t, "rel");
+    act(t, "markRow");
+    const menu = t.view().rowMenu!();
+    expect(menu.labels.delete).toMatch(/^Uninstall/);
+    const at: unknown[] = [];
+    setRowMenuSource((p) => at.push(p));
+    const row = createNode("root");
+    const done = render(() => h.vtProps.rowActions("u1"), row);
+    const button = findAll(row, "button")[0]!;
+    button.props.onClick({ stopPropagation() {}, currentTarget: {}, clientX: 7, clientY: 9 });
+    button.props.onClick({ stopPropagation() {}, currentTarget: {} });
+    expect(at).toEqual([{ x: 7, y: 9 }, { x: 0, y: 0 }]);
+    setRowMenuSource(undefined);
+    done();
+    m.dispose();
+  });
+
+  it("asks for a scale without a traffic note when the traffic map is off", () => {
+    const t = makeEnv("/ns/default/deployments");
+    const m = show(t, ResourceList, { route: t.router.route(), res: reg.byGroupResource("apps", "deployments")! });
+    rowsOf(t, "web");
+    h.getObjectJson.mockResolvedValue({ object: { spec: { replicas: 1 } } });
+    act(t, "scale");
+    expect(textOf(m.root)).toContain("Scale");
+    expect(textOf(m.root)).not.toContain("callers of");
+    m.dispose();
+  });
+
+  it("keeps the containers shown when retrying after a later failure, and remembers no cursor without a row", async () => {
+    h.getObjectJson
+      .mockResolvedValueOnce({ object: { spec: { containers: [{ name: "app" }] } } })
+      .mockRejectedValueOnce(new Error("later"))
+      .mockResolvedValue({ object: { spec: { containers: [{ name: "app" }] } } });
+    const t = makeEnv("/ns/default/pods/web-0/containers", { exec: true, debug: DBG });
+    const c = show(t, ContainersList, { route: t.router.route() });
+    await vi.advanceTimersByTimeAsync(10);
+    t.frame({ id: "1", t: "diff" });
+    await vi.advanceTimersByTimeAsync(1010);
+    expect(textOf(c.root)).toContain("later");
+    act(t, "retry");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(c.root)).not.toContain("later");
+
+    h.debugDlgProps = null;
+    act(t, "debug");
+    t.rememberCursor.mockClear();
+    h.getObjectJson.mockResolvedValue({ object: {} });
+    t.frame({ id: "1", t: "diff" });
+    await vi.advanceTimersByTimeAsync(1010);
+    h.debugDlgProps.onStart({ op: "debug", mode: "ephemeral", ns: "default", pod: "web-0", image: "busybox", profile: "general" });
+    expect(t.rememberCursor).not.toHaveBeenCalled();
+    expect(t.navigate).toHaveBeenCalled();
+    c.dispose();
   });
 });

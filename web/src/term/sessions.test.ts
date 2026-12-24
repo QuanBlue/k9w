@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { createTerminalManager, debugLaunchOf, isTermChord, shellEndText, tabLabel, targetOfDebug, type TermDeps, type TermTarget } from "./sessions";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTerminalManager, debugLaunchOf, isTermChord, setTerminalsForTest, shellEndText, tabLabel, targetOfDebug, TermSession, type TermDeps, type TermTarget } from "./sessions";
 import { storeKey } from "./persist";
 import type { StreamHandlers } from "../ws/client";
 
@@ -50,6 +50,7 @@ function harness(o: { max?: number; store?: ReturnType<typeof memStore>; user?: 
   const streams: { cluster: string; open: any; h: StreamHandlers; handle: { id: string; sendData: ReturnType<typeof vi.fn>; resize: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> } }[] = [];
   const clients: Record<string, { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; sessionReplaced: ReturnType<typeof vi.fn> }> = {};
   const terms: ReturnType<typeof fakeTerm>[] = [];
+  const suggest: any[] = [];
   const parked: unknown[] = [];
   const store = o.store ?? memStore();
   const deps: TermDeps = {
@@ -70,7 +71,8 @@ function harness(o: { max?: number; store?: ReturnType<typeof memStore>; user?: 
     loadXterm: async () => {
       if (o.xtermFails) throw new Error("chunk failed");
       return {
-        createTerm: () => {
+        createTerm: (_el, opts) => {
+          suggest.push(opts);
           const f = fakeTerm();
           terms.push(f);
           return f.term as any;
@@ -86,7 +88,7 @@ function harness(o: { max?: number; store?: ReturnType<typeof memStore>; user?: 
   const m = createTerminalManager(deps);
   const flash = vi.fn();
   m.configure({ username: o.user ?? "alice", maxSessions: o.max ?? 8, fileMaxBytes: 1024, flash, nodeNamespace: () => "k9w-debug" });
-  return { m, streams, clients, terms, flash, store, parked };
+  return { m, streams, clients, terms, flash, store, parked, suggest, harnessDeps: deps };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -407,5 +409,296 @@ describe("terminal session manager", () => {
     const d = { op: "debug" as const, mode: "ephemeral" as const, ns: "d", pod: "p", image: "i", profile: "general" as const, target: "app", command: ["sh"] };
     expect(debugLaunchOf(targetOfDebug("lab", d))).toEqual(d);
     expect(targetOfDebug("lab", d).cluster).toBe("lab");
+  });
+});
+
+describe("terminal session manager: edges", () => {
+  it("names tabs and launches for each kind of target", () => {
+    expect(tabLabel({ cluster: "c", mode: "shell" })).toBe("");
+    const copy = { replace: true } as never;
+    const launch = debugLaunchOf({ cluster: "c", mode: "shell", ns: "n", pod: "p", target: "app", command: ["sh"], copy });
+    expect(launch).toMatchObject({ op: "debug", mode: "ephemeral", image: "", profile: "general", target: "app", command: ["sh"], copy });
+    expect(targetOfDebug("c", launch)).toMatchObject({ mode: "ephemeral", target: "app", command: ["sh"], copy });
+    expect(targetOfDebug("c", { op: "debug", mode: "node", node: "n1", image: "i", profile: "general" })).toEqual({ cluster: "c", mode: "node", node: "n1", image: "i", profile: "general" });
+  });
+
+  it("ignores ids that are gone, refuses the right pane without a split and has nothing to step through", async () => {
+    const t = harness();
+    t.m.select(99);
+    t.m.close(99);
+    t.m.step(1);
+    t.m.selectIndex(3);
+    t.m.otherPane();
+    t.m.setFocusPane(1);
+    expect(t.m.focusPane()).toBe(0);
+    t.m.attach(99, {} as HTMLElement);
+    t.m.detach(99, {} as HTMLElement);
+    t.m.toggleSplit();
+    expect(t.m.panes()).toEqual([null, null]);
+    t.m.toggleSplit();
+    expect(t.m.split()).toBe(false);
+    await flush();
+  });
+
+  it("keeps the terminals of the same account, and falls back to the default limits", () => {
+    const t = harness();
+    t.m.open(shell());
+    t.m.configure({ maxSessions: 0, fileMaxBytes: 0 });
+    expect(t.m.tabs()).toHaveLength(1);
+    expect(t.m.maxSessions()).toBe(8);
+    expect(t.m.fileMaxBytes()).toBe(20 * 1024 * 1024);
+  });
+
+  it("works before it is configured", async () => {
+    const t = harness();
+    const bare = createTerminalManager({ ...t.harnessDeps, storage: () => null });
+    const s = bare.open(node())!;
+    await flush();
+    // No flash sink and no node namespace yet: an error still ends the tab.
+    t.streams[0]!.h.onFrame({ id: "1", t: "err", code: 500, message: "boom" });
+    expect(s.state()).toBe("ended");
+    expect(s.endText()).toContain("boom");
+  });
+
+  it("toggles the split off keeping the pane in focus", async () => {
+    const t = harness();
+    const a = t.m.open(shell("a"))!;
+    const b = t.m.open(shell("b"))!;
+    await flush();
+    t.m.toggleSplit();
+    t.m.otherPane();
+    t.m.toggleSplit();
+    expect(t.m.panes()).toEqual([a.id, null]);
+    expect(t.m.split()).toBe(false);
+    expect(b.running).toBe(true);
+  });
+
+  it("gives keys and suggestion input to the session's terminal", async () => {
+    const t = harness();
+    t.m.open({ cluster: "default", mode: "ephemeral", ns: "n", pod: "p" });
+    t.m.open({ cluster: "default", mode: "shell", ns: "n", pod: "p" });
+    await flush();
+    const ev = { key: "a", code: "KeyA", type: "keydown", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    expect(t.terms[0]!.t.keyHandler!(ev)).toBe(true);
+    delete (t.terms[0]!.term as any).handleKey;
+    expect(t.terms[0]!.t.keyHandler!(ev)).toBe(true);
+    t.suggest[0]!.sendData("x");
+    expect(t.streams[0]!.handle.sendData).toHaveBeenCalledWith("x");
+    expect(t.suggest.map((s) => [s.context, s.targetKey])).toEqual([
+      ["container", "alice:default:debug:ephemeral:n/p:"],
+      ["container", "alice:default:exec:n/p:"],
+    ]);
+  });
+
+  it("writes through the raw terminal without a suggestion writer, and ignores frames of a closed tab", async () => {
+    const t = harness();
+    const s = t.m.open(shell())!;
+    await flush();
+    const term = t.terms[0]!;
+    delete (term.term as any).write;
+    const { h } = t.streams[0]!;
+    h.onData!(new Uint8Array([7]));
+    expect(term.t.write).toHaveBeenCalledTimes(1);
+    t.m.close(s.id);
+    h.onData!(new Uint8Array([8]));
+    h.onTerm!({ id: "1", t: "term", session: "late", cluster: "default", ns: "n", pod: "p", container: "" });
+    h.onFrame({ id: "1", t: "exit", code: 0 });
+    expect(term.t.write).toHaveBeenCalledTimes(1);
+    expect(s.fileToken()).toBeNull();
+  });
+
+  it("forgets a terminal whose code loads after it was closed", async () => {
+    const t = harness({ xtermFails: true });
+    const s = t.m.open(shell())!;
+    t.m.close(s.id);
+    await flush();
+    expect(t.flash).not.toHaveBeenCalled();
+    const ok = harness();
+    const s2 = ok.m.open(shell())!;
+    ok.m.close(s2.id);
+    await flush();
+    expect(ok.terms).toHaveLength(0);
+  });
+
+  it("marks a debug session ready: input on, and focus only when it is shown", async () => {
+    const t = harness();
+    const a = t.m.open(node("n1"))!;
+    t.m.open(node("n2"));
+    await flush();
+    const ready = { id: "1", t: "debugReady", ns: "d", pod: "p", container: "c" } as const;
+    t.streams[0]!.h.onFrame(ready);
+    expect(a.state()).toBe("live");
+    expect(t.terms[0]!.t.options.disableStdin).toBe(false);
+    expect(t.terms[0]!.t.focus).not.toHaveBeenCalled();
+    t.streams[1]!.h.onFrame(ready);
+    expect(t.terms[1]!.t.focus).toHaveBeenCalled();
+    // A frame the tab has no use for changes nothing.
+    t.streams[1]!.h.onFrame({ id: "1", t: "other" } as never);
+    expect(t.m.tabs()).toHaveLength(2);
+    // A debug session that fails its cleanup says so.
+    t.streams[1]!.h.onFrame({ id: "1", t: "exit", code: 1, cleanup: "failed" });
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("Debug session ended (exit 1)."), "warn");
+  });
+
+  it("says the limit in its own words when the server gives none", async () => {
+    const t = harness();
+    t.m.open(shell());
+    await flush();
+    t.streams[0]!.h.onFrame({ id: "1", t: "err", code: 429, reason: "too_many_shells", message: "" });
+    expect(t.flash).toHaveBeenLastCalledWith("too many terminals: at most 8 may run at once", "warn");
+  });
+
+  it("after a step-up: ignored for a closed tab, else debug and running shells end with why", async () => {
+    let settle!: (ok: boolean) => void;
+    const t = harness({ stepUp: () => new Promise<boolean>((r) => (settle = r)) });
+    const gone = t.m.open(shell("gone"))!;
+    await flush();
+    const stepup = { id: "1", t: "err", code: 401, reason: "stepup_required", message: "verify" } as const;
+    t.streams[0]!.h.onFrame(stepup);
+    t.m.close(gone.id);
+    settle(true);
+    await flush();
+    expect(t.streams).toHaveLength(1);
+
+    const dbg = t.m.open(node())!;
+    await flush();
+    t.streams[1]!.h.onFrame(stepup);
+    settle(false);
+    await flush();
+    expect(dbg.state()).toBe("ended");
+
+    const live = t.m.open(shell("live"))!;
+    await flush();
+    t.streams[2]!.h.onData!(new Uint8Array([1]));
+    t.streams[2]!.h.onFrame(stepup);
+    settle(false);
+    await flush();
+    expect(live.endText()).toBe("shell needs a recent two-factor verification (step-up cancelled)");
+    expect(live.state()).toBe("ended");
+  });
+
+  it("tolerates a late error for a tab already removed, and a session never started", async () => {
+    const t = harness();
+    const s = new TermSession(1, shell(), "loading");
+    s.fit();
+    s.focus();
+    expect(s.running).toBe(true);
+    const real = t.m.open(shell())!;
+    await flush();
+    const late = t.streams[0]!.h;
+    t.m.closeAll();
+    late.onFrame({ id: "1", t: "err", code: 500, message: "late" });
+    expect(t.flash).not.toHaveBeenCalled();
+    expect(real.disposed).toBe(true);
+  });
+});
+
+describe("the page's terminal manager", () => {
+  afterEach(() => {
+    setTerminalsForTest(undefined);
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const el = () => {
+    const e: any = { children: [] as any[], parentNode: null, isConnected: true, className: "", setAttribute: vi.fn(), remove: vi.fn(), appendChild: (c: any) => (e.children.push(c), (c.parentNode = e)) };
+    return e;
+  };
+
+  async function load() {
+    const made: any[] = [];
+    vi.resetModules();
+    const clients: any[] = [];
+    vi.doMock("../ws/client", () => ({
+      wsURL: () => "ws://x",
+      WsClient: class {
+        constructor() {
+          clients.push(this);
+        }
+        start() {}
+        stop() {}
+        openStream = () => ({ close: vi.fn(), sendData: vi.fn(), resize: vi.fn() });
+      },
+    }));
+    vi.doMock("./xterm", () => ({ createTerm: () => fakeTerm().term }));
+    vi.doMock("../auth/stepup", () => ({ requestStepUp: async () => false }));
+    const mod = await import("./sessions");
+    return { mod, made, clients };
+  }
+
+  it("builds hosts in a parking spot of the page and stores per user", async () => {
+    const body = el();
+    vi.stubGlobal("window", { location: { protocol: "http:", host: "x" } });
+    vi.stubGlobal("document", { createElement: el, body });
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { removeItem });
+    const { mod, clients } = await load();
+    const m = mod.terminals();
+    expect(mod.terminals()).toBe(m);
+    m.configure({ username: "u" });
+    expect(removeItem).toHaveBeenCalledWith(storeKey("u", ""));
+    const s = m.open(shell())!;
+    await flush();
+    await flush();
+    expect(clients).toHaveLength(1);
+    const park = body.children[0];
+    expect(park.className).toBe("term-park");
+    expect(s.host!.parentNode).toBe(park);
+    const pane = el();
+    m.attach(s.id, pane);
+    expect(s.host!.parentNode).toBe(pane);
+    m.detach(s.id, pane);
+    expect(s.host!.parentNode).toBe(park);
+    // A parking spot that left the page is replaced.
+    park.isConnected = false;
+    m.open(shell("b"));
+    await flush();
+    expect(body.children).toHaveLength(2);
+    // Without a document any more, a terminal stays where it is.
+    m.attach(s.id, pane);
+    vi.stubGlobal("document", undefined);
+    m.detach(s.id, pane);
+    expect(s.host!.parentNode).toBe(pane);
+    expect(await mod.terminals().runningCount()).toBe(2);
+  });
+
+  it("works without a DOM or storage", async () => {
+    vi.stubGlobal("window", { location: { protocol: "http:", host: "x" } });
+    const { mod } = await load();
+    const m = mod.terminals();
+    m.configure({ username: "u" });
+    const s = m.open(shell())!;
+    await flush();
+    await flush();
+    expect(s.host).toBeNull();
+    m.attach(s.id, {} as HTMLElement);
+    m.detach(s.id, {} as HTMLElement);
+    vi.stubGlobal("localStorage", undefined);
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    m.configure({ username: "v" });
+    delete (globalThis as any).localStorage;
+    expect(m.tabs()).toHaveLength(0);
+  });
+
+  it("asks for a step-up through the page", async () => {
+    vi.stubGlobal("window", { location: { protocol: "http:", host: "x" } });
+    const { mod } = await load();
+    const m = mod.terminals();
+    let h: StreamHandlers | undefined;
+    const { WsClient } = await import("../ws/client");
+    vi.spyOn(WsClient.prototype as any, "start").mockImplementation(function (this: any) {
+      this.openStream = (_o: unknown, hd: StreamHandlers) => ((h = hd), { close() {}, sendData() {}, resize() {} });
+    });
+    m.open(shell());
+    await flush();
+    await flush();
+    h!.onFrame({ id: "1", t: "err", code: 401, reason: "stepup_required", message: "verify" });
+    await flush();
+    expect(m.tabs()).toHaveLength(0);
   });
 });

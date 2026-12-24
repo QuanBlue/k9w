@@ -51,7 +51,8 @@ const TOO_LARGE = "File too large";
 export function tooLargeText(maxBytes: number, size?: number): string {
   const max = fmtBytes(maxBytes);
   const own = size === undefined ? "" : fmtBytes(size);
-  const is = !own ? "" : own === max ? ` (just over ${max})` : ` (${own})`;
+  // fmtBytes writes 1.0 for a size that is not exactly 1: that too reads as the limit itself.
+  const is = !own ? "" : own.replace(".0 ", " ") === max ? ` (just over ${max})` : ` (${own})`;
   return `${TOO_LARGE}${is}. The limit is ${max} per file. Compress or split it, or ask an admin to raise the limit in Admin > Server.`;
 }
 

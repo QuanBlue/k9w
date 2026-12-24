@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   activity: undefined as (() => void) | undefined,
   dispatch: undefined as ((ev: any) => void) | undefined,
   clusterProps: undefined as any,
+  signOut: undefined as (() => void) | undefined,
   onRetry: undefined as (() => void) | undefined,
 }));
 
@@ -56,6 +57,7 @@ vi.mock("./auth/AuthScreens", () => {
   const screen = (name: string) => (props: any) => {
     if (props.dispatch) h.dispatch = props.dispatch;
     if (props.onRetry) h.onRetry = props.onRetry;
+    if (props.onSignOut) h.signOut = props.onSignOut;
     void props.notice;
     void props.user;
     void props.methods;
@@ -688,5 +690,187 @@ describe("main root", () => {
     resolvePrefs(jsonRes({ prefs: { "k9w.start": "/ns/_all/pulses" }, saved: true }));
     for (let i = 0; i < 20; i++) await Promise.resolve();
     expect(r3.route()).toEqual({ ns: "shop", resource: "deployments" });
+  });
+});
+
+describe("main root: late answers and the remaining screens", () => {
+  /** Mounts the app root at the stubbed address. */
+  const mount = async () => {
+    const { createRouter } = await import("./router");
+    const { Root } = await import("./main");
+    const router = createRouter(window.history as any, "/", "");
+    h.dispose?.();
+    h.clusterProps = undefined;
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, { router }) as any, h.root);
+    return router;
+  };
+  const screen = () => findAll(h.root!, "div").map((d) => d.props["data-screen"]).filter(Boolean)[0];
+  const settle = async () => {
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+  };
+  const me = { username: "alice", csrfToken: "t", mode: "local" };
+
+  it("takes the saved start page at once in dev mode", async () => {
+    const env = stubBrowser();
+    env.hist.state = null;
+    localStorage.setItem("k9w.start", "/ns/_all/pulses");
+    vi.stubGlobal("fetch", async (path: string) => jsonRes(String(path).endsWith("/api/session") ? { authenticated: true } : { ...me, mode: "dev" }));
+    const router = await mount();
+    await vi.waitFor(() => expect(router.route()).toEqual({ ns: "_all", resource: "pulses" }));
+  });
+
+  it("does not move a person who signed out before the preferences arrived", async () => {
+    stubBrowser();
+    let prefs: ((r: Response) => void) | undefined;
+    vi.stubGlobal("fetch", async (path: string) => {
+      const p = String(path);
+      if (p.endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if (p.endsWith("/api/me/prefs")) return new Promise<Response>((r) => (prefs = r));
+      return jsonRes(me);
+    });
+    const route = await mount();
+    await vi.waitFor(() => expect(prefs).toBeDefined());
+    // Any request of the app answering 401 reports the session as lost.
+    const { reportSessionLost } = await import("./api");
+    reportSessionLost("unauthenticated");
+    await vi.waitFor(() => expect(screen()).toBe("login"));
+    prefs!(jsonRes({ prefs: { "k9w.start": "/ns/_all/pulses" }, saved: true }));
+    await settle();
+    expect(route.route()).toEqual({ ns: "_", resource: "overview" });
+  });
+
+  it("drops an answer about the account that arrives after the app is gone", async () => {
+    stubBrowser();
+    for (const refuseFirst of [false, true]) {
+      let release: ((r: Response) => void) | undefined;
+      let meCalls = 0;
+      vi.stubGlobal("fetch", async (path: string) => {
+        if (String(path).endsWith("/api/session")) return jsonRes({ authenticated: true });
+        meCalls++;
+        if (refuseFirst && meCalls === 1) return jsonRes({ error: { code: "unknown_cluster", message: "no such cluster" } }, 404);
+        return new Promise<Response>((r) => (release = r));
+      });
+      await mount();
+      await vi.waitFor(() => expect(release).toBeDefined());
+      const root = h.root!;
+      release!(jsonRes(me));
+      h.dispose!();
+      h.dispose = null;
+      await settle();
+      expect(textOf(root)).not.toContain("alice");
+    }
+
+    // The same, with a second attempt that fails after the app is gone.
+    let fail: ((e: Error) => void) | undefined;
+    let calls = 0;
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (String(path).endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if (++calls === 1) return jsonRes({ error: { code: "unknown_cluster", message: "no such cluster" } }, 404);
+      return new Promise<Response>((_r, j) => (fail = j));
+    });
+    await mount();
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    h.dispose!();
+    h.dispose = null;
+    fail!(new Error("late"));
+    await settle();
+    expect(calls).toBe(2);
+
+    // And the first attempt itself failing after the app is gone: nothing is shown or retried.
+    let failFirst: ((e: Error) => void) | undefined;
+    let firsts = 0;
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (String(path).endsWith("/api/session")) return jsonRes({ authenticated: true });
+      firsts++;
+      return new Promise<Response>((_r, j) => (failFirst = j));
+    });
+    await mount();
+    await vi.waitFor(() => expect(failFirst).toBeDefined());
+    const root = h.root!;
+    h.dispose!();
+    h.dispose = null;
+    failFirst!(new Error("too late"));
+    await settle();
+    expect(firsts).toBe(1);
+    expect(textOf(root)).not.toContain("too late");
+  });
+
+  it("does not open another account's cached start page for someone new", async () => {
+    stubBrowser();
+    vi.stubGlobal("window", { ...(window as any), localStorage, sessionStorage });
+    localStorage.setItem("k9w.owner:/", "bob");
+    localStorage.setItem("k9w.start", "/ns/_all/pulses");
+    let asked = 0;
+    vi.stubGlobal("fetch", async (path: string) => {
+      const p = String(path);
+      if (p.endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if (p.endsWith("/api/me/prefs")) return (asked++, new Promise<Response>(() => {}));
+      return jsonRes(me);
+    });
+    const router = await mount();
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+    expect(localStorage.getItem("k9w.owner:/")).toBe("alice");
+    expect(router.route().resource).not.toBe("pulses");
+  });
+
+  it("shows no reconnect error when extending finds the session already over", async () => {
+    stubBrowser();
+    let over = false;
+    vi.stubGlobal("fetch", async (path: string) => {
+      const p = String(path);
+      if (p.endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if (p.endsWith("/api/me/prefs")) return jsonRes({ prefs: {}, saved: true });
+      if (over) return jsonRes({ error: { code: "unauthenticated", message: "gone" } }, 401);
+      return jsonRes({ ...me, expiresAt: new Date(Date.now() + 8 * 3600_000).toISOString(), idleExpiresAt: new Date(Date.now() + 4 * 60_000).toISOString() });
+    });
+    await mount();
+    const extend = () => findAll(h.root!, "button").find((b) => textOf(b).includes("Extend session"));
+    await vi.waitFor(() => expect(extend()).toBeDefined());
+    over = true;
+    extend()!.props.onClick();
+    await settle();
+    await vi.waitFor(() => expect(textOf(h.root!)).not.toContain("Extend session"));
+    expect(textOf(h.root!)).not.toContain("Could not reach the server");
+  });
+
+  it("tries again from the error screen, and signs out from the refusal screen", async () => {
+    stubBrowser();
+    let answer = () => jsonRes({ error: { code: "internal", message: "boom" } }, 500);
+    vi.stubGlobal("fetch", async (path: string) => (String(path).endsWith("/api/session") ? jsonRes({ authenticated: true }) : answer()));
+    await mount();
+    await vi.waitFor(() => expect(screen()).toBe("error"));
+    answer = () => jsonRes({ error: { code: "forbidden", message: "not for you" } }, 403);
+    h.onRetry!();
+    await vi.waitFor(() => expect(screen()).toBe("denied"));
+    h.signOut!();
+    await vi.waitFor(() => expect(screen()).toBe("login"));
+  });
+});
+
+describe("main root: a state poll that gets no answer", () => {
+  it("gives the request up after 15 seconds and asks again", async () => {
+    vi.useFakeTimers();
+    stubBrowser();
+    const polls: AbortSignal[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (String(path).endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if ((init?.headers as Record<string, string>)?.["X-K9w-Background"]) {
+        const signal = init!.signal!;
+        polls.push(signal);
+        return new Promise<Response>((_r, fail) => signal.addEventListener("abort", () => fail(new Error("aborted"))));
+      }
+      return jsonRes({ error: { code: "state_unreadable", message: "state_unreadable" } }, 503);
+    });
+    const { Root } = await import("./main");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, {}) as any, h.root);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(polls).toHaveLength(1);
+    expect(polls[0]!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(polls[0]!.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(polls).toHaveLength(2);
   });
 });

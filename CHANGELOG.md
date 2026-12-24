@@ -7,12 +7,15 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-24
+
 ### Changed
 
-- **Terminal upload:** files upload as soon as you drop or choose them, several at once, each with its progress, a check mark or the reason it failed, and Retry. Set the destination first. Closing the form does not stop an upload. Files dropped on the terminal go to the destination set last in that tab (`/tmp` at first).
+- **Terminal upload:** files upload as soon as you drop or choose them, one after another, each with its progress, a check mark or the reason it failed, and Retry. Set the destination first. Closing the form does not stop an upload. Files dropped on the terminal go to the destination set last in that tab (`/tmp` at first). A file over the limit is refused with its size, the limit and what to do.
 
 ### Fixed
 
+- Help tips of a field no longer open by themselves when you come back to the browser window or drag a file into it.
 - **Terminal upload:** a file over about 32 KiB could arrive cut off while k9w reported success (for example a zip that `unzip` refuses with "End-of-central-directory signature not found"). k9w now keeps the stream open until the container has written every byte, and reports success only when the file there has its full size. Upload again any file sent with an earlier version, or compare its checksum.
 
 ## [0.19.3] - 2026-12-23
@@ -2094,7 +2097,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.3...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.4...HEAD
+[0.19.4]: https://github.com/QuanBlue/k9w/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/QuanBlue/k9w/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/QuanBlue/k9w/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/QuanBlue/k9w/compare/v0.19.0...v0.19.1

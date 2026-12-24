@@ -56,7 +56,7 @@ describe("terminal file upload", () => {
     const e = await uploadFile({ token: "tok", cluster: "default" }, { dir: "/tmp", file: file(2048), name: "big.bin", maxBytes: 1024 }).catch((x) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect(e.code).toBe("file_too_large");
-    expect(transferErrorText(e, 1024)).toBe("big.bin is 2 KiB: a terminal takes files up to 1 KiB");
+    expect(transferErrorText(e, 1024)).toBe("File too large (2 KiB). The limit is 1 KiB per file. Compress or split it, or ask an admin to raise the limit in Admin > Server.");
     expect(FakeXhr.all).toHaveLength(0);
   });
 
@@ -96,7 +96,7 @@ describe("terminal file upload", () => {
 
   it("maps the server's error codes to clear texts", async () => {
     const cases: [number, string, string][] = [
-      [413, JSON.stringify({ code: "file_too_large", message: "too large" }), "the file is too large: a terminal takes files up to 100 B"],
+      [413, JSON.stringify({ code: "file_too_large", message: "too large" }), "File too large. The limit is 100 B per file. Compress or split it, or ask an admin to raise the limit in Admin > Server."],
       [404, JSON.stringify({ code: "unknown_session", message: "no such session" }), "the terminal session is gone (it ended, or the server restarted): open the terminal again"],
       [404, JSON.stringify({ error: { code: "not_found", message: "/tmp: no such directory" } }), "not found in the container: /tmp: no such directory"],
       [422, JSON.stringify({ code: "no_tools", message: "no sh" }), "the container image has no shell tools to copy files with (it needs sh and cat); use a debug container with a fuller image"],

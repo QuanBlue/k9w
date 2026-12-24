@@ -150,6 +150,8 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   const up = page.locator("[data-term-upload]");
   await expect(up).toBeVisible();
   await expect(up.locator("#term-up-dir")).toHaveValue("/tmp");
+  await expect(up.locator("#term-up-dir")).toBeFocused();
+  await expect(up.locator(".info-tip-open")).toHaveCount(0);
   await up.locator("#term-up-file").setInputFiles({ name: "k9w-e2e.txt", mimeType: "text/plain", buffer: Buffer.from(body) });
   // It uploads at once; the row says so and the popover stays open.
   await expect(up.locator('[data-term-upload-item="done"]')).toContainText("k9w-e2e.txt", { timeout: 30_000 });
@@ -164,6 +166,11 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   await up.locator("#term-up-dir").fill("/tmp");
   await up.getByRole("button", { name: "Retry k9w-e2e-retry.txt" }).click();
   await expect(up.locator('[data-term-upload-item="done"]')).toHaveCount(6, { timeout: 30_000 });
+  // A file over the limit is refused before it is sent, in the error color and without Retry.
+  await up.locator("#term-up-file").setInputFiles({ name: "k9w-e2e-big.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(fileMax + (1 << 20)) });
+  const big413 = up.locator('[data-term-upload-item="failed"]');
+  await expect(big413).toContainText("File too large");
+  await expect(big413.getByRole("button")).toHaveCount(0);
   if (process.env.UPLOAD_SHOT) await page.screenshot({ path: process.env.UPLOAD_SHOT });
   await page.locator("[data-term-file-close]").click();
   await expect(up).toBeHidden();

@@ -81,12 +81,15 @@ describe("upload queue", () => {
     expect(notify).toHaveBeenLastCalledWith("upload of c failed: server unreachable", "err");
   });
 
-  it("refuses a folder, and keeps one queue per terminal", () => {
+  it("refuses a folder and a file over the limit, and keeps one queue per terminal", () => {
     const { q, calls, states } = setup();
     q.add([{ file: file("dir"), folder: true }], 100);
     expect(states()).toEqual(["failed"]);
     q.retry(q.items()[0]!.id);
     expect(calls).toHaveLength(0);
+    q.add([{ file: file("big", 101) }, { file: file("ok", 100) }], 100);
+    expect(states()).toEqual(["failed", "failed", "sending"]);
+    expect(q.items()[1]!.error).toMatch(/^File too large \(101 B\)\. The limit is 100 B per file\./);
     expect(uploadsFor({ token: "x", cluster: "a" })).toBe(uploadsFor({ token: "x", cluster: "a" }));
     expect(uploadsFor({ token: "y", cluster: "a" })).not.toBe(uploadsFor({ token: "x", cluster: "a" }));
   });

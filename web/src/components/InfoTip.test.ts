@@ -172,6 +172,25 @@ describe("InfoTip", () => {
     t.dispose();
   });
 
+  it("stays closed when the browser window gets the focus back", () => {
+    const { isOpen } = mountTip({ for: "dir" });
+    const ctl = createNode("input");
+    (ctl as any).id = "dir";
+    let windowFocused = true;
+    (doc as any).hasFocus = () => windowFocused;
+    doc.emit("focusin", { target: ctl });
+    expect(isOpen()).toBe(true);
+    windowFocused = false;
+    doc.emit("focusout", { target: ctl, relatedTarget: null });
+    windowFocused = true;
+    doc.emit("focusin", { target: ctl });
+    expect(isOpen()).toBe(false);
+    // Going to the field again opens it.
+    doc.emit("focusout", { target: ctl, relatedTarget: null });
+    doc.emit("focusin", { target: ctl });
+    expect(isOpen()).toBe(true);
+  });
+
   it("hides on Escape and stops propagation only while open", () => {
     const t = mountTip();
     t.btn().props.onMouseEnter?.();

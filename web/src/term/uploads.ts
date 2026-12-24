@@ -3,7 +3,7 @@
 // of the upload popover. The queue outlives the popover: closing it does not stop an upload.
 
 import { createSignal } from "solid-js";
-import { DEFAULT_UPLOAD_DIR, fmtBytes, transferErrorText, uploadFile, type Progress, type TransferTarget } from "./files";
+import { DEFAULT_UPLOAD_DIR, fmtBytes, tooLargeText, transferErrorText, uploadFile, type Progress, type TransferTarget } from "./files";
 
 export interface PickedFile {
   file: File;
@@ -14,7 +14,8 @@ export interface PickedFile {
 export interface UploadItem {
   id: number;
   file: File;
-  folder: boolean;
+  /** Refused before it was sent, for good: a folder, or a file over the limit. */
+  refused: boolean;
   dir: string;
   state: "waiting" | "sending" | "done" | "failed";
   progress: Progress | null;
@@ -77,21 +78,15 @@ export function createUploadQueue(t: TransferTarget, send: typeof uploadFile = u
       max = maxBytes;
       setItems((l) => [
         ...l,
-        ...files.map(({ file, folder }): UploadItem => ({
-          id: nextId++,
-          file,
-          folder: !!folder,
-          dir: dir(),
-          state: folder ? "failed" : "waiting",
-          progress: null,
-          path: "",
-          error: folder ? "this is a folder: compress it and upload the archive" : "",
-        })),
+        ...files.map(({ file, folder }): UploadItem => {
+          const error = folder ? "This is a folder. Compress it and upload the archive." : file.size > maxBytes ? tooLargeText(maxBytes, file.size) : "";
+          return { id: nextId++, file, refused: !!error, dir: dir(), state: error ? "failed" : "waiting", progress: null, path: "", error };
+        }),
       ]);
       void run();
     },
     retry(id) {
-      if (!items().some((i) => i.id === id && i.state === "failed" && !i.folder)) return;
+      if (!items().some((i) => i.id === id && i.state === "failed" && !i.refused)) return;
       patch(id, { state: "waiting", dir: dir(), error: "", progress: null });
       void run();
     },

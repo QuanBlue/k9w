@@ -88,10 +88,16 @@ function ensureDocListeners(doc: Document): Set<TipEntry> {
   doc.addEventListener("pointerdown", markPointer, true);
   doc.addEventListener("mousedown", markPointer, true);
 
+  // The control that had the focus when the browser window lost it (another window was used, a file
+  // is dragged in). The browser gives it back on return, which is not the user going to the field.
+  let left: EventTarget | null = null;
+
   doc.addEventListener(
     "focusin",
     (e: FocusEvent) => {
-      if (focusSuppressed || st.recentPointer) return;
+      const restored = left !== null && left === e.target;
+      left = null;
+      if (restored || focusSuppressed || st.recentPointer) return;
       const t = e.target as { getAttribute?: (k: string) => string | null } | null;
       if (!t || t.getAttribute?.("aria-expanded") === "true") return;
       for (const entry of set!) {
@@ -106,6 +112,7 @@ function ensureDocListeners(doc: Document): Set<TipEntry> {
     (e: FocusEvent) => {
       const t = e.target;
       const next = e.relatedTarget;
+      left = doc.hasFocus?.() === false ? t : null;
       for (const entry of set!) {
         if (matchesControl(t, entry) && !matchesControl(next, entry)) {
           entry.onFocusOut();

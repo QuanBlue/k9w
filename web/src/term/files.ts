@@ -45,6 +45,16 @@ export function fmtBytes(n: number): string {
   return `${v >= 10 || Number.isInteger(v) ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
+const TOO_LARGE = "File too large";
+
+/** What a file over the limit is told, with the way out. */
+export function tooLargeText(maxBytes: number, size?: number): string {
+  const max = fmtBytes(maxBytes);
+  const own = size === undefined ? "" : fmtBytes(size);
+  const is = !own ? "" : own === max ? ` (just over ${max})` : ` (${own})`;
+  return `${TOO_LARGE}${is}. The limit is ${max} per file. Compress or split it, or ask an admin to raise the limit in Admin > Server.`;
+}
+
 /** Percent of a progress, or null when the total is not known. */
 export function percent(p: Progress | null | undefined): number | null {
   if (!p || !p.total) return null;
@@ -165,7 +175,7 @@ export async function uploadFile(
   o: { dir: string; file: Blob; name: string; maxBytes: number; onProgress?: (p: Progress) => void; signal?: AbortSignal },
 ): Promise<UploadResult> {
   if (o.file.size > o.maxBytes) {
-    throw new ApiError(413, "file_too_large", `${o.name} is ${fmtBytes(o.file.size)}: a terminal takes files up to ${fmtBytes(o.maxBytes)}`);
+    throw new ApiError(413, "file_too_large", tooLargeText(o.maxBytes, o.file.size));
   }
   const dirProblem = pathProblem(o.dir, "directory");
   if (dirProblem) throw new ApiError(400, "bad_path", dirProblem);
@@ -257,9 +267,7 @@ export function transferErrorText(e: unknown, maxBytes?: number): string {
   if (!(e instanceof ApiError)) return errorText(e);
   switch (e.code) {
     case "file_too_large":
-      return e.status === 413 && maxBytes !== undefined && !/takes files up to/.test(e.message)
-        ? `the file is too large: a terminal takes files up to ${fmtBytes(maxBytes)}`
-        : e.message;
+      return e.status === 413 && maxBytes !== undefined && !e.message.startsWith(TOO_LARGE) ? tooLargeText(maxBytes) : e.message;
     case "unknown_session":
       return "the terminal session is gone (it ended, or the server restarted): open the terminal again";
     case "not_found":

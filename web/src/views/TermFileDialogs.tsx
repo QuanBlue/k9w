@@ -3,7 +3,7 @@
 // and usable (e.g. to inspect or copy file paths); stays open on unfocus until explicitly closed.
 
 import { createSignal, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { InfoTip } from "../components/InfoTip";
+import { InfoTip, suppressFocusTip } from "../components/InfoTip";
 import { baseName, downloadFile, fmtBytes, pathProblem, percent, saveBlob, transferErrorText, type Progress, type TransferTarget } from "../term/files";
 import { droppedFiles, uploadsFor, type PickedFile, type UploadItem, type UploadQueue } from "../term/uploads";
 
@@ -91,7 +91,7 @@ function UploadRow(props: { item: UploadItem; queue: UploadQueue }): JSX.Element
             Cancel
           </button>
         </Show>
-        <Show when={it().state === "failed" && !it().folder}>
+        <Show when={it().state === "failed" && !it().refused}>
           <button type="button" class="term-up-act" aria-label={`Retry ${it().file.name}`} title="Send it again, to the destination above" onClick={() => props.queue.retry(it().id)}>
             Retry
           </button>
@@ -122,7 +122,7 @@ export function UploadDialog(props: FileDialogProps): JSX.Element {
   let dirInput: HTMLInputElement | undefined;
   let fileInput: HTMLInputElement | undefined;
   onMount(() => {
-    dirInput?.focus();
+    suppressFocusTip(() => dirInput?.focus());
     dirInput?.select(); // typing replaces the default directory
   });
   onCleanup(q.watch(props.onDone));
@@ -213,7 +213,7 @@ export function DownloadDialog(props: FileDialogProps): JSX.Element {
   const [touched, setTouched] = createSignal(false);
   let ctrl: AbortController | undefined;
   let first: HTMLInputElement | undefined;
-  onMount(() => first?.focus());
+  onMount(() => suppressFocusTip(() => first?.focus()));
   onCleanup(() => ctrl?.abort());
   const problem = () => pathProblem(path(), "file");
   async function submit() {

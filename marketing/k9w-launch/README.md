@@ -56,6 +56,10 @@ Flow, 8 giây, giữ 3 giây
 The engineer puts the phone face down on the nightstand, pulls the blanket up and is asleep again within seconds. Slow pull-back. Sound: a long exhale, quiet room. Same bedroom, same person as the reference image. 3 AM, dark, a little warm orange city light through the window, shallow depth of field, 35mm film look, natural handheld micro-movement. No text, no captions, no logos, no readable phone screen.
 ```
 
+## Bản dọc
+
+`short.py` và `short.html` dựng bản dọc 1080x1920 (37 giây) từ cùng hình, giọng và bản quay: `python short.py`, rồi `npx hyperframes@0.10.15 render short --output renders/k9w-short.mp4`. Phụ đề rời: `subs/k9w-short.*.srt`.
+
 ## Lời đọc
 
 Chỉ dẫn giọng: Read like a tired but funny engineer telling a friend a story. Calm for the first line, then faster and more breathless until 'still digging.' Whisper 'Or. Stay in bed.' After that relaxed, confident, smiling, quick. Never sound like an advert. Say k9w as 'kay nine double-u'.

@@ -1,0 +1,47 @@
+1
+00:00:00,300 --> 00:00:03,088
+3:07 AM. You're finally asleep.
+
+2
+00:00:03,288 --> 00:00:04,692
+Then your phone goes off.
+
+3
+00:00:06,692 --> 00:00:08,383
+An hour later, you're still digging.
+
+4
+00:00:09,592 --> 00:00:10,492
+Or.
+
+5
+00:00:10,567 --> 00:00:11,683
+Stay in bed.
+
+6
+00:00:11,983 --> 00:00:15,425
+This is k9w. Your cluster, in a browser tab.
+
+7
+00:00:15,375 --> 00:00:18,424
+The alert is already in Telegram. Tap, Ask AI.
+
+8
+00:00:20,275 --> 00:00:22,148
+And tells you exactly what broke.
+
+9
+00:00:23,575 --> 00:00:26,232
+The fix is ready. You approve it, from your pillow.
+
+10
+00:00:27,675 --> 00:00:29,209
+Fixed. It's 3:11.
+
+11
+00:00:29,875 --> 00:00:31,801
+Back asleep by 3:12.
+
+12
+00:00:32,375 --> 00:00:35,921
+k9w.dev. Free, and open source.

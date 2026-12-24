@@ -1,6 +1,6 @@
 # k9w launch film: "Back asleep by 3:12"
 
-1 phút 40 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng máy nháp.
+1 phút 40 giây, 1920x1080, HyperFrames và GSAP. Cảnh phòng ngủ đang là hình vẽ, chờ thay bằng clip Google Flow; giọng đọc là giọng Kokoro (af_heart).
 
 Ý tưởng: 3:07 sáng, vừa ngủ thì pod chết. Cách thông thường mất cả tiếng. Với k9w: bấm Ask AI trong Telegram, duyệt cách sửa trên điện thoại, 3:12 ngủ tiếp.
 
@@ -12,7 +12,7 @@ npm run check
 npm run render
 ```
 
-Sửa `film.html` và `lines.json`, không sửa `index.html`. `build.py` (cần numpy, scipy, soundfile, ffprobe) đặt lại mọi cảnh, nhạc và phụ đề theo độ dài giọng đọc. Muốn đổi giọng: thay các file trong `assets/vo/` (giữ tên) rồi chạy lại. `voice.py` tạo giọng nháp bằng Kokoro. Phụ đề rời: `subs/*.srt` (Anh, Việt). Chuông và tiếng rung điện thoại do `phone.py` tổng hợp.
+Sửa `film.html` và `lines.json`, không sửa `index.html`. `build.py` (cần numpy, scipy, soundfile, ffprobe) đặt lại mọi cảnh, nhạc và phụ đề theo độ dài giọng đọc. Muốn đổi giọng: thay các file trong `assets/vo/` (giữ tên) rồi chạy lại. `voice.py` tạo giọng đọc bằng Kokoro. Phụ đề rời: `subs/*.srt` (Anh, Việt). Chuông và tiếng rung điện thoại do `phone.py` tổng hợp.
 
 ## Prompt Google
 

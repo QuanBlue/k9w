@@ -1,0 +1,123 @@
+1
+00:00:00,300 --> 00:00:03,088
+3:07 AM. You're finally asleep.
+
+2
+00:00:03,438 --> 00:00:04,842
+Then your phone goes off.
+
+3
+00:00:06,842 --> 00:00:07,742
+Get up.
+
+4
+00:00:07,992 --> 00:00:09,083
+Find the laptop.
+
+5
+00:00:09,292 --> 00:00:10,592
+Wait for the VPN.
+
+6
+00:00:10,892 --> 00:00:13,028
+Which cluster? Which kubeconfig? Who has access?
+
+7
+00:00:12,978 --> 00:00:14,669
+An hour later, you're still digging.
+
+8
+00:00:16,678 --> 00:00:17,578
+Or.
+
+9
+00:00:17,702 --> 00:00:18,819
+Stay in bed.
+
+10
+00:00:19,119 --> 00:00:22,560
+This is k9w. Your cluster, in a browser tab.
+
+11
+00:00:22,610 --> 00:00:25,660
+The alert is already in Telegram. Tap, Ask AI.
+
+12
+00:00:26,510 --> 00:00:29,168
+It reads the logs, the config, the services.
+
+13
+00:00:29,810 --> 00:00:31,683
+And tells you exactly what broke.
+
+14
+00:00:33,510 --> 00:00:36,168
+The fix is ready. You approve it, from your pillow.
+
+15
+00:00:38,410 --> 00:00:39,945
+Fixed. It's 3:11.
+
+16
+00:00:40,910 --> 00:00:43,463
+On your phone tonight. On your PC tomorrow.
+
+17
+00:00:44,310 --> 00:00:46,106
+What's broken is already on top.
+
+18
+00:00:47,310 --> 00:00:50,046
+Ask the AI anything, right in k9w,
+
+19
+00:00:53,910 --> 00:00:56,803
+or from Telegram. Same question, same answer.
+
+20
+00:00:59,110 --> 00:01:01,585
+From OpenTelemetry and eBPF,
+
+21
+00:01:01,810 --> 00:01:04,677
+the traffic map shows who calls who, and where it breaks.
+
+22
+00:01:06,210 --> 00:01:08,424
+XRay it, and see everything it touches.
+
+23
+00:01:10,210 --> 00:01:13,521
+From Prometheus, VictoriaMetrics, or just metrics-server,
+
+24
+00:01:14,110 --> 00:01:16,454
+k9w sees what you reserve.
+
+25
+00:01:16,404 --> 00:01:17,678
+What you actually use.
+
+26
+00:01:18,404 --> 00:01:19,573
+And the right size.
+
+27
+00:01:21,804 --> 00:01:23,940
+No tools in the pod? Drop some in.
+
+28
+00:01:27,604 --> 00:01:31,647
+Read-only by default. Two-factor built in. Your RBAC decides.
+
+29
+00:01:31,947 --> 00:01:32,847
+And you?
+
+30
+00:01:33,076 --> 00:01:35,002
+Back asleep by 3:12.
+
+31
+00:01:35,302 --> 00:01:38,848
+k9w.dev. Free, and open source.

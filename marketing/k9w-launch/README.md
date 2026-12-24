@@ -58,7 +58,7 @@ The engineer puts the phone face down on the nightstand, pulls the blanket up an
 
 ## Bản dọc
 
-`short.py` và `short.html` dựng bản dọc 1080x1920 (37 giây) từ cùng hình, giọng và bản quay: `python short.py`, rồi `npx hyperframes@0.10.15 render short --output renders/k9w-short.mp4`. Phụ đề rời: `subs/k9w-short.*.srt`.
+`short.py` và `short.html` dựng bản dọc 1080x1920 (37 giây) từ cùng hình, giọng và bản quay: `python short.py`, rồi `npx hyperframes@0.10.15 render short --output renders/k9w-short.mp4`. Thêm `--full` (và `short-full.html`) thì ra bản dọc đủ tính năng, 1 phút 40 giây, trong `short-full/`. Phụ đề rời: `subs/k9w-short*.srt`.
 
 ## Lời đọc
 

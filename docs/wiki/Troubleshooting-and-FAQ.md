@@ -95,6 +95,7 @@ CPU and memory need metrics-server to be installed and ready, and the identity k
 | Node debug cannot find `systemctl`, `journalctl`, or `crictl` | The debug shell runs inside the debug container image, with the node's filesystem at `/host`. Run `chroot /host` to use the node's own tools (`exit` leaves the chroot) |
 | `kubectl` inside a control-plane node debug session refuses to connect | Pass the admin kubeconfig: `kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes` |
 | `grep: a: No such file or directory` and `grep: tty: No such file or directory` at each prompt after `chroot /host` | A prompt script in the node's bashrc runs `tty`, which prints `not a tty` inside the chroot (the debug terminal is not in the node's `/dev/pts`). Harmless; use `chroot /host bash --norc` to skip the node's bashrc, or guard the script on the node with `tty -s &&` |
+| `fuse: failed to open /dev/fuse: Operation not permitted` or `Cannot mount AppImage` after `chroot /host`, while the same command works over SSH | The program (often `vi` or `nvim`) is an AppImage, and the debug pod may not open host devices. Use `vim.basic`, `vim.tiny`, or `nano`, or run `APPIMAGE_EXTRACT_AND_RUN=1 vi file.yaml`. See [`chroot /host` is not the same as SSH](Debug-Containers#chroot-host-is-not-the-same-as-ssh) |
 
 ## AI assistant
 

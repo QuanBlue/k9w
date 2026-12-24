@@ -183,6 +183,10 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `trafficMap.obi.port` | `8999` | Metrics port, open on the address of every node |
 | `trafficMap.obi.resources` | requests 50m/128Mi, limit 512Mi | Per node |
 | `trafficMap.obi.nodeSelector` / `trafficMap.obi.tolerations` | `{}` / `[]` | Nodes OBI runs on; tainted nodes need a toleration |
+| `trafficMap.obi.serviceMonitor.enabled` | `false` | Create a ServiceMonitor and its headless Service, so a Prometheus Operator scrapes OBI by itself. Needs the CRD `monitoring.coreos.com/v1` |
+| `trafficMap.obi.serviceMonitor.labels` | `{}` | Extra labels of the ServiceMonitor: what `serviceMonitorSelector` of your Prometheus asks for, e.g. `{release: kube-prometheus-stack}` |
+| `trafficMap.obi.serviceMonitor.namespace` | `""` | Namespace of the ServiceMonitor; empty = the release's |
+| `trafficMap.obi.serviceMonitor.interval` | `""` | Scrape interval, e.g. `30s`; empty = the default of Prometheus |
 | `volumeStats.enabled` / `port` / `interval` / `insecureSkipTLSVerify` / `caConfigMap` | `false` / `10250` / `60s` / `false` / `""` | PVC/PV `USED` and `%USED` from kubelet `/stats/summary` via a dedicated minimal ServiceAccount; see [Volume statistics](#volume-statistics) |
 | `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and [Mattermost-compatible alerts](#mattermost-compatible-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`), which overrides it until it is set back to this value; remote clusters default to off |
 | `alerts.sendResolved` | `false` | Send the chat channels of every cluster a message when an alert resolves (`--alerts-send-resolved`). `true` locks **Resolved messages** in Admin > Clusters > Edit > Alerts > Limits; `false` leaves it to that switch, off by default. `sendResolved` of a channel (`alerts.telegram.clusters.<id>`, `alerts.mattermostCompatible.clusters.<id>`) wins. Webhooks follow their own `send_resolved` |
@@ -1413,7 +1417,18 @@ As an alternative to tracing — or to fill in edges for workloads that do not e
 
 When both OTel and OBI metrics are present and `trafficMap.source` is `auto`, `otel` figures win and `obi` only adds edges that `otel` does not have; the two are never summed. Set `trafficMap.source: obi` (or select OBI in the console) to read OBI alone.
 
-- **No database.** The figures are kept in Prometheus or VictoriaMetrics. It must scrape the pods: they carry the `prometheus.io/scrape`, `port` and `path` annotations; a Prometheus Operator install needs a PodMonitor for port `metrics`.
+- **No database.** The figures are kept in Prometheus or VictoriaMetrics. It must scrape the pods: they carry the `prometheus.io/scrape`, `port` and `path` annotations; with a Prometheus Operator, let the chart create a ServiceMonitor instead (no change to Prometheus itself):
+
+  ```yaml
+  trafficMap:
+    obi:
+      enabled: true
+      serviceMonitor:
+        enabled: true
+        labels: {release: kube-prometheus-stack}   # what serviceMonitorSelector of your Prometheus asks for
+  ```
+
+  Find the labels with `kubectl get prometheus -A -o yaml | grep -A4 serviceMonitorSelector`. The cluster needs the ServiceMonitor CRD, or the install fails with `no matches for kind "ServiceMonitor"`. `namespace` and `interval` are optional. A Prometheus with a hand-written `scrape_configs` and no Operator ignores ServiceMonitors: use the annotations there.
 - **Metric.** `obi_network_flow_bytes_total`, with namespace, name and type of both workloads and the `direction`. No pod names, addresses or ports. No request count, errors or latency.
 - **Double counting and directions.** A call through a Service is reported twice, once for the Service and once for the workload behind it (k9w drops rows where either owner type is `Service`). `direction="response"` runs from the callee back to the caller (k9w swaps it rather than drawing a second arrow). `direction="unknown"` covers UDP such as DNS and connections that were already open when OBI started (shown without an arrow head).
 - **DNS and nodes.** Lookups to CoreDNS are drawn only in the map of `kube-system` and around CoreDNS itself, because every workload makes them. Traffic of a node (kubelet probes, `hostNetwork` pods) appears as External, and does not count as a caller in the Delete and Scale to 0 dialogs.

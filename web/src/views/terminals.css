@@ -309,17 +309,32 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.term-pick-d0 {
-  padding-left: 0.8ch;
+/* Two classes: .picker-item in styles.css sets its own padding. */
+.picker-item.term-pick-row {
+  --depth: 0;
+  --step: 2.6ch;
+  position: relative;
+  padding-left: calc(0.8ch + var(--depth) * var(--step));
 }
-.term-pick-d1 {
-  padding-left: 2.8ch;
+.picker-item.term-pick-d1 {
+  --depth: 1;
 }
-.term-pick-d2 {
-  padding-left: 5ch;
+.picker-item.term-pick-d2 {
+  --depth: 2;
 }
-.term-pick-d3 {
-  padding-left: 7.4ch;
+.picker-item.term-pick-d3 {
+  --depth: 3;
+}
+/* One guide line per level, under the caret of the parent. */
+.term-pick-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1.4ch;
+  width: calc(var(--depth) * var(--step));
+  background: repeating-linear-gradient(to right, var(--sep) 0 1px, transparent 1px var(--step));
+  pointer-events: none;
 }
 .term-tree-caret {
   flex: none;
@@ -373,7 +388,7 @@
   top: 50px;
   right: 10px;
   z-index: 25;
-  width: min(68ch, calc(100% - 20px));
+  width: min(58ch, calc(100% - 20px));
   background: var(--bg);
   border: 1px solid var(--border-focus);
   border-radius: 6px;
@@ -423,6 +438,7 @@
   padding: 10px 12px 12px;
 }
 .term-file-form .row {
+  justify-content: flex-end;
   margin-top: 8px;
 }
 .term-dropzone {

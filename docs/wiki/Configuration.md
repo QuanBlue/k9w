@@ -131,6 +131,7 @@ Off by default; a super-admin can also switch it per cluster in **Admin > Cluste
 | `trafficMap.enabled` | `false` | Turns the map on for every cluster (`--traffic-map`, `K9W_TRAFFIC_MAP`); `true` locks the switch in the console |
 | `trafficMap.source` | `auto` | `auto`, `otel` or `obi` (`--traffic-map-source`, `K9W_TRAFFIC_MAP_SOURCE`) |
 | `trafficMap.obi.enabled` | `false` | Installs OBI (eBPF), one pod per node; read the [security notes](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#traffic-map) first |
+| `trafficMap.obi.serviceMonitor.enabled` | `false` | Creates a ServiceMonitor so that a Prometheus Operator scrapes OBI by itself. Set `.labels` to what your Prometheus selects |
 
 ## Object change history (`history`)
 

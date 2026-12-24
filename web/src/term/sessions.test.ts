@@ -12,6 +12,7 @@ function fakeTerm() {
     options: {} as Record<string, unknown>,
     focus: vi.fn(),
     blur: vi.fn(),
+    screen: "normal",
     reset: vi.fn(),
     write: vi.fn(),
     fit: vi.fn(),
@@ -25,6 +26,9 @@ function fakeTerm() {
       options: t.options,
       focus: t.focus,
       blur: t.blur,
+      get buffer() {
+        return { active: { type: t.screen } };
+      },
       reset: t.reset,
       write: t.write,
       attachCustomKeyEventHandler: (fn: (e: KeyboardEvent) => boolean) => (t.keyHandler = fn),
@@ -381,6 +385,23 @@ describe("terminal session manager", () => {
     expect(kh(ev({ key: "a" }))).toBe(true);
     expect(isTermChord(ev({ key: "\\", code: "Backslash", altKey: true }))).toBe(true);
     expect(isTermChord(ev({ key: "q", code: "KeyQ", altKey: true }))).toBe(false);
+  });
+
+  it("Esc at the prompt leaves the input; a full-screen program keeps it", async () => {
+    const t = harness();
+    t.m.open(shell());
+    await flush();
+    const f = t.terms[0]!.t;
+    const ev = (o: Partial<KeyboardEvent> = {}) => ({ key: "Escape", code: "Escape", ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, type: "keydown", preventDefault: vi.fn(), stopPropagation: vi.fn(), ...o }) as unknown as KeyboardEvent;
+    const down = ev();
+    expect(f.keyHandler!(down)).toBe(false);
+    expect(f.blur).toHaveBeenCalledTimes(1);
+    expect(down.stopPropagation).toHaveBeenCalled(); // else the page's Esc goes straight back in
+    expect(f.keyHandler!(ev({ type: "keyup" }))).toBe(false);
+    expect(f.keyHandler!(ev({ isComposing: true }))).toBe(true);
+    f.screen = "alternate"; // vim, less
+    expect(f.keyHandler!(ev())).toBe(true);
+    expect(f.blur).toHaveBeenCalledTimes(1);
   });
 
   it("says when the terminal code cannot load, re-themes, and passes a replaced session on", async () => {

@@ -706,10 +706,10 @@ export const BINDINGS: readonly Binding[] = [
   { keys: digits(0, 6), action: "tail", help: "Range: tail, head, 1m, 5m, 15m, 30m, 1h", ctx: "logs", group: "resource" },
   { keys: ["/"], action: "filter", help: "Filter", ctx: "logs", group: "general" },
   { keys: ["Escape"], action: "escape", help: "Back / leave full screen", ctx: "logs", group: "general" },
-  // shell: Esc belongs to the program in the terminal, so leaving needs a chord that
-  // terminal programs do not use and browsers do not reserve.
+  // shell: Esc at the prompt only hands the keyboard to the page, and a full-screen program keeps it
+  // (term/sessions.ts), so leaving needs a chord that terminal programs do not use and browsers do not reserve.
   { keys: [SHELL_EXIT], action: "leave", help: "Back to the view (the terminals keep running)", hintLabel: "Back", ctx: "shell", group: "general", hint: true },
-  { keys: ["Escape"], action: "escape", help: "Back to the terminal (focus outside it)", ctx: "shell", group: "general" },
+  { keys: ["Escape"], action: "escape", help: "Leave the terminal's input (':' works then), or go back into it", ctx: "shell", group: "general" },
   // YAML editor, focus outside CodeMirror (inside it is vim: :w applies and stays, :wq / :x apply and go back,
   // :q goes back, Ctrl-s applies and goes back; Esc is vim's alone and never leaves the editor. The ":" entries
   // only show the ex commands in the hints and help (no single key matches them).)

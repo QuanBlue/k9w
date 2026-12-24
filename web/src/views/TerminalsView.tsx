@@ -199,6 +199,16 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
     });
   });
 
+  // Whether the keyboard is in the terminal: the frame title says what Esc does.
+  const [typing, setTyping] = createSignal(false);
+  const readFocus = () => queueMicrotask(() => alive && setTyping(!!(document.activeElement as HTMLElement | null)?.closest?.(".xterm")));
+  document.addEventListener("focusin", readFocus);
+  document.addEventListener("focusout", readFocus);
+  onCleanup(() => {
+    document.removeEventListener("focusin", readFocus);
+    document.removeEventListener("focusout", readFocus);
+  });
+
   const title = () => {
     const s = m.active();
     const st = s?.state();
@@ -208,7 +218,9 @@ export function TerminalsView(props: { pickSource?: PickSource }): JSX.Element {
         ? "<esc>/<enter> back"
         : s.debug && st === "starting"
           ? "<esc>/<ctrl-c> cancel"
-          : `<${displayKey(SHELL_EXIT)}> back`;
+          : st === "live" && !typing()
+            ? "<:> command  <esc> back to the terminal"
+            : `<esc> leave input  <${displayKey(SHELL_EXIT)}> back`;
     return { name: "Terminals", count: String(m.tabs().length), scope: s ? visible(s.label) : undefined, hint };
   };
 

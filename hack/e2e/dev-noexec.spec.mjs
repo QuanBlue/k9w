@@ -244,7 +244,8 @@ test("user guide: :guide, sections, and back and forth with the key help", async
   await expect(guide).toBeVisible();
   await expect(heading).toHaveText("1. Getting started");
   await page.keyboard.press("l");
-  await expect(heading).toHaveText("2. Moving around");
+  await expect(heading).toHaveText("1.1 Common tasks"); // one page at a time
+  await expect(guide.locator(".guide-h")).toHaveCount(1);
   await page.keyboard.press("4");
   await expect(heading).toHaveText("4. Describe and YAML");
   await page.keyboard.press("j"); // scrolls the guide, does not move the table cursor
@@ -288,7 +289,8 @@ test("user guide contents: only the current section is expanded; jump, links and
   await expect(children).toHaveText([/Logs/]);
   await expect(guide.locator(".guide-hidden")).toHaveText(/hidden: .*off on this server/);
   await expect(guide.locator('.guide-toc-item[aria-expanded="true"]')).toHaveText(/Logs and shell/);
-  // The contents never scroll sideways: long titles wrap.
+  // The contents never scroll sideways, and every title fits on its line.
+  expect(await guide.locator(".guide-toc-title").evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth))).toBe(true);
   expect(await guide.locator(".guide-toc-scroll").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await children.filter({ hasText: "Logs" }).click();
   await expect(crumb).toContainText("5 Logs and shell");
@@ -301,6 +303,7 @@ test("user guide contents: only the current section is expanded; jump, links and
   await expect(guide.locator(".guide-ref:focus")).toHaveText("2.1 The command bar");
   await page.keyboard.press("Enter");
   await expect(crumb).toContainText("2.1 The command bar");
+  await page.screenshot({ path: `${SHOTS}/x-k9w-guide-page.png` });
   await page.keyboard.press("Backspace");
   await expect(crumb).not.toContainText("2.1");
   await page.keyboard.press("Escape");

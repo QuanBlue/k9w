@@ -128,12 +128,12 @@ Available when right-sizing is enabled (`rightsizing.enabled` or toggled in Admi
 
 ## Shell
 
-All keys go to the container except the shortcuts below when a ghost command suggestion is shown. Pod, debug and node shells start with an Ubuntu-style colored `user@host:path$` prompt (`#` for root) kept in any `bash` started later (such as `chroot /host`), plus `ls` colors and `ll` when missing. Turn off input methods that compose characters while typing in the terminal (composed keystrokes arrive as backspace plus replacement and can garble the line).
+All keys go to the container except the shortcuts below. Pod, debug and node shells start with an Ubuntu-style colored `user@host:path$` prompt (`#` for root) kept in any `bash` started later (such as `chroot /host`), plus `ls` colors and `ll` when missing. Turn off input methods that compose characters while typing in the terminal (composed keystrokes arrive as backspace plus replacement and can garble the line).
 
 | Key | Action |
 |---|---|
 | <kbd>Tab</kbd> or <kbd>→</kbd> | Accept the shown ghost command suggestion (from session history or built-ins) |
-| <kbd>Esc</kbd> | Dismiss the shown ghost command suggestion |
+| <kbd>Esc</kbd> | Dismiss the shown ghost command suggestion. Without one, leave the terminal's input, so that <kbd>:</kbd> opens a command; <kbd>Esc</kbd> again goes back in. Full-screen programs (vim, less) get it as usual |
 | <kbd>Ctrl-Shift-X</kbd> | Go back; the shell keeps running in its tab |
 
 ## Terminal tabs (`:term`)

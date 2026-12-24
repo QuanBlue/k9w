@@ -214,6 +214,13 @@ trafficMap:
       limits: {memory: 512Mi}
     nodeSelector: {}       # e.g. one node for a trial, or only the nodes with Linux 5.8 or later
     tolerations: []        # [{operator: Exists}] = tainted nodes too
+    # Lets a Prometheus Operator (or the VictoriaMetrics operator) scrape the pods without any
+    # change to Prometheus. Needs the ServiceMonitor CRD (monitoring.coreos.com/v1) in the cluster.
+    serviceMonitor:
+      enabled: false
+      labels: {}           # what your Prometheus selects, e.g. {release: kube-prometheus-stack}
+      namespace: ""        # empty = the release's namespace
+      interval: ""         # e.g. 30s; empty = Prometheus' default
 
 # Per-cluster alerts and read-only chat assistant (docs/deploy.md, "Telegram alerts" / "Mattermost-compatible alerts").
 # Keep inline tokens out of git or use existingSecrets / per-cluster existingSecret.

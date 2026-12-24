@@ -2313,7 +2313,7 @@ p.confirm-warn .btn,
   margin: 0;
   padding: 0;
 }
-/* A row of the contents: number, a title that wraps, and the marker or match count. */
+/* A row of the contents: number, a title on one line (content.test.ts keeps them short), and the marker or match count. */
 .guide-toc-item {
   display: flex;
   align-items: baseline;
@@ -2330,7 +2330,9 @@ p.confirm-warn .btn,
 .guide-toc-title {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .guide-toc-mark {
   color: var(--dim);
@@ -2388,7 +2390,7 @@ p.confirm-warn .btn,
 }
 /* A subsection: one step down, in the highlight colour, a dotted rule. */
 .guide-sub {
-  margin-top: 30px;
+  margin-top: 0;
   color: var(--title-hl);
   border-bottom: 1px dotted var(--sep);
 }

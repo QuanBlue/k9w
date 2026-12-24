@@ -334,7 +334,19 @@ export function createTerminalManager(deps: TermDeps): TerminalManager {
         return false;
       }
       if (isTermChord(e)) return false;
-      return s.term?.handleKey?.(e) ?? true;
+      if (!(s.term?.handleKey?.(e) ?? true)) return false;
+      // Esc at the prompt hands the keyboard to the page (":" then works). A full-screen program
+      // (vim, less, htop) draws on the alternate screen and keeps its Esc.
+      const esc = e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing;
+      if (esc && t.buffer?.active.type !== "alternate") {
+        if (e.type === "keydown") {
+          e.preventDefault();
+          e.stopPropagation(); // the page's own Esc would go straight back in
+          t.blur();
+        }
+        return false;
+      }
+      return true;
     });
     t.onData((d) => s.handle?.sendData(d));
     t.onBinary((d) => s.handle?.sendData(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff)));

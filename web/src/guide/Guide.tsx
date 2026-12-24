@@ -1,7 +1,7 @@
-// ":guide": the user guide, one section at a time with a contents tree and a search.
+// ":guide": the user guide, one section or subsection at a time with a contents tree and a search.
 // Loaded on first use (App imports it lazily), so it costs nothing until opened.
 
-import { createContext, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, useContext, type JSX } from "solid-js";
+import { batch, createContext, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, useContext, type JSX } from "solid-js";
 import { DialogBox } from "../components/MenuBox";
 import { GlossaryColumns } from "../components/GlossaryDialog";
 import { featuresOf, type Me } from "../api";
@@ -201,7 +201,7 @@ function SectionBody(props: { section: Section; num: string; sub?: boolean }): J
           </h2>
         }
       >
-        <h3 {...line(`${s.id}:title`)} class="guide-h guide-sub" data-sub={s.id}>
+        <h3 {...line(`${s.id}:title`)} class="guide-h guide-sub" id="guide-h" data-sub={s.id}>
           {props.num} <Text text={s.title} />
         </h3>
       </Show>
@@ -228,7 +228,7 @@ export function Guide(props: GuideProps): JSX.Element {
   let input: HTMLInputElement | undefined;
   let nav!: HTMLElement;
   const [at, setAt] = createSignal(0);
-  /** The subsection under the top of the body, "" while the section's own text is on top. */
+  /** The subsection shown, "" for the section's own text. */
   const [sub, setSub] = createSignal("");
   /** Which pane has the focus: the CONTENTS tree or the text. */
   const [pane, setPane] = createSignal<"toc" | "body">("body");
@@ -240,7 +240,7 @@ export function Guide(props: GuideProps): JSX.Element {
   /** The match n/N is on, -1 before the first jump. */
   const [hit, setHit] = createSignal(-1);
   /** Where links were followed from, for Backspace. */
-  const back: { sec: number; top: number }[] = [];
+  const back: { sec: number; sub: string; top: number }[] = [];
 
   // What this reader can do, read when the guide opens: it does not follow a cluster switch.
   const reader = readerOf(props.me, undefined, props.me && featuresOf(props.me));
@@ -266,37 +266,29 @@ export function Guide(props: GuideProps): JSX.Element {
     const max = body.scrollHeight - body.clientHeight;
     setRead(max <= 0 ? 100 : Math.round((Math.min(body.scrollTop, max) / max) * 100));
   }
-  /** The last subsection heading at or above the top of the body (with a little slack). */
-  function syncSub() {
-    measure();
-    const top = body.getBoundingClientRect().top + 8;
-    let id = "";
-    for (const el of body.querySelectorAll<HTMLElement>("[data-sub]")) {
-      if (el.getBoundingClientRect().top <= top) id = el.dataset.sub ?? "";
-    }
-    // At the very end the last subsection counts, even when it is too short to reach the top.
-    if (body.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 1) {
-      const all = body.querySelectorAll<HTMLElement>("[data-sub]");
-      id = all[all.length - 1]?.dataset.sub ?? id;
-    }
-    setSub(id);
-  }
-  function go(i: number) {
-    setAt(Math.max(0, Math.min(sections().length - 1, i)));
-    setSub("");
+  /** Shows one page: a section's own text, or one subsection. */
+  function go(i: number, subId = "") {
+    const sec = Math.max(0, Math.min(sections().length - 1, i));
+    batch(() => {
+      setAt(sec);
+      setSub(subId);
+    });
     body.scrollTop = 0;
     measure();
   }
-  /** Scrolls an element of the section to the top of the body, or a third down. */
-  function reveal(selector: string, lower = false) {
+  /** The pages in reading order: 1, 1.1, 1.2, 2, ... */
+  const pages = () => sections().flatMap((s, i) => [{ sec: i, sub: "" }, ...(s.children ?? []).map((c) => ({ sec: i, sub: c.id }))]);
+  const pageOf = (sec: number, subId: string) => pages().findIndex((p) => p.sec === sec && p.sub === subId);
+  function turn(step: 1 | -1) {
+    const to = pages()[pageOf(at(), sub()) + step];
+    if (to) go(to.sec, to.sub);
+  }
+  /** Scrolls an element of the page to a third down the body. */
+  function reveal(selector: string) {
     const el = body.querySelector<HTMLElement>(selector);
     if (!el) return;
-    body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - (lower ? body.clientHeight / 3 : 0);
-    syncSub();
-  }
-  function showAt(sec: number, subId: string) {
-    if (sec !== at() || !subId) go(sec);
-    if (subId) reveal(`[data-sub="${subId}"]`);
+    body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 3;
+    measure();
   }
   function focusBody() {
     setPane("body");
@@ -316,23 +308,23 @@ export function Guide(props: GuideProps): JSX.Element {
     setTc(Math.max(0, Math.min(entries().length - 1, to)));
     showCursor();
   }
-  /** Opens a CONTENTS row: shows its section, scrolls to its subsection, moves the focus to the text. */
+  /** Opens a CONTENTS row: shows its page, moves the focus to the text. */
   function open(sec: number, subId: string) {
     setPane("body"); // first: on a narrow screen the text is hidden behind the contents
-    showAt(sec, subId);
+    go(sec, subId);
     body.focus({ preventScroll: true });
   }
   function follow(id: string) {
     const to = placeOf(sections(), id)!;
-    back.push({ sec: at(), top: body.scrollTop });
+    back.push({ sec: at(), sub: sub(), top: body.scrollTop });
     open(to.sec, to.sub);
   }
   function goBack() {
     const to = back.pop();
     if (!to) return;
-    go(to.sec);
+    go(to.sec, to.sub);
     body.scrollTop = to.top;
-    syncSub();
+    measure();
   }
   /** f: the next link in view, Shift-f the one before. Enter follows it. */
   function nextLink(step: 1 | -1) {
@@ -355,13 +347,13 @@ export function Guide(props: GuideProps): JSX.Element {
     setHit(n);
     const m = all[n]!;
     setPane("body");
-    if (m.sec !== at()) go(m.sec);
-    reveal(`[data-u="${m.key}"]`, true);
+    if (m.sec !== at() || m.sub !== sub()) go(m.sec, m.sub);
+    reveal(`[data-u="${m.key}"]`);
     body.focus({ preventScroll: true });
   }
   function nextHit(step: 1 | -1) {
     if (hit() >= 0) return toHit(hit() + step);
-    const first = matches().findIndex((m) => m.sec >= at());
+    const first = matches().findIndex((m) => pageOf(m.sec, m.sub) >= pageOf(at(), sub()));
     toHit(first < 0 ? 0 : first);
   }
   function openSearch() {
@@ -385,7 +377,7 @@ export function Guide(props: GuideProps): JSX.Element {
 
   const hintAct: Record<HintId, (() => void) | null> = {
     scroll: () => scroll(18),
-    section: () => go(at() + 1),
+    section: () => turn(1),
     tab: togglePane,
     jump: null,
     search: openSearch,
@@ -441,8 +433,8 @@ export function Guide(props: GuideProps): JSX.Element {
     else if (e.key === "PageUp") scroll(-page);
     else if (e.key === "g" || e.key === "Home") scroll("top");
     else if (e.key === "G" || e.key === "End") scroll("end");
-    else if (e.key === "l" || e.key === "ArrowRight" || e.key === "]") go(at() + 1);
-    else if (e.key === "h" || e.key === "ArrowLeft" || e.key === "[") go(at() - 1);
+    else if (e.key === "l" || e.key === "ArrowRight" || e.key === "]") turn(1);
+    else if (e.key === "h" || e.key === "ArrowLeft" || e.key === "[") turn(-1);
     else if (/^[1-9]$/.test(e.key)) {
       if (Number(e.key) <= sections().length) {
         go(Number(e.key) - 1);
@@ -467,7 +459,7 @@ export function Guide(props: GuideProps): JSX.Element {
     queueMicrotask(() => {
       body.focus({ preventScroll: true }); // after the prompt hands focus back
       const to = props.from && placeOf(sections(), nearest(GUIDE, sections(), sectionFor(props.from)));
-      if (to) showAt(to.sec, to.sub);
+      if (to) go(to.sec, to.sub);
       else measure();
     });
   });
@@ -642,16 +634,11 @@ export function Guide(props: GuideProps): JSX.Element {
               tabindex="0"
               role="document"
               aria-labelledby="guide-h"
-              onScroll={syncSub}
+              onScroll={measure}
             >
-              {/* Keyed: a section is built anew, so its blocks never carry over. */}
-              <Show when={cur()} keyed>
-                {(s) => (
-                  <>
-                    <SectionBody section={s} num={`${at() + 1}`} />
-                    <For each={s.children}>{(c, k) => <SectionBody section={c} num={`${at() + 1}.${k() + 1}`} sub />}</For>
-                  </>
-                )}
+              {/* Keyed: a page is built anew, so its blocks never carry over. */}
+              <Show when={cur().children?.find((c) => c.id === sub()) ?? cur()} keyed>
+                {(s) => <SectionBody section={s} num={placeOf(sections(), s.id)!.num} sub={s.id !== cur().id} />}
               </Show>
             </div>
           </div>

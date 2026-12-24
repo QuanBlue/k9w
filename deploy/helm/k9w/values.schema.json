@@ -738,7 +738,18 @@
               }
             },
             "nodeSelector": {"type": "object"},
-            "tolerations": {"type": "array"}
+            "tolerations": {"type": "array"},
+            "serviceMonitor": {
+              "description": "A ServiceMonitor (and its headless Service) so that a Prometheus Operator scrapes OBI by itself.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+                "namespace": {"type": "string", "maxLength": 63, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
+                "interval": {"type": "string", "pattern": "^([1-9][0-9]*(ms|s|m|h))?$"}
+              }
+            }
           }
         }
       }

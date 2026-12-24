@@ -128,7 +128,7 @@ export function UploadDialog(props: FileDialogProps): JSX.Element {
   onCleanup(q.watch(props.onDone));
   const add = (files: PickedFile[]) => files.length && q.add(files, props.maxBytes);
   return (
-    <FilePopover title={`Upload files to ${props.label}`} onClose={props.onClose}>
+    <FilePopover title={`Upload to ${props.label}`} onClose={props.onClose}>
       <form class="auth-form term-file-form" data-term-upload="" onSubmit={(e) => e.preventDefault()}>
         <label for="term-up-dir">
           Upload destination{" "}
@@ -192,7 +192,7 @@ export function UploadDialog(props: FileDialogProps): JSX.Element {
           </svg>
           <span class="term-dropzone-label">{dragOver() ? "Release to upload" : "Drag your files here"}</span>
           <span class="term-dropzone-sub">
-            or <b>browse your computer</b> to start uploading (up to {fmtBytes(props.maxBytes)} each)
+            or <b>browse your computer</b> (up to {fmtBytes(props.maxBytes)} each)
           </span>
         </div>
         <Show when={q.items().length > 0}>
@@ -245,7 +245,7 @@ export function DownloadDialog(props: FileDialogProps): JSX.Element {
       >
         <label for="term-down-path">
           File in the container{" "}
-          <InfoTip for="term-down-path" text={`An absolute path, such as /var/log/app.log. Files up to ${fmtBytes(props.maxBytes)}; your browser saves it under its own name.`} />
+          <InfoTip for="term-down-path" text={`An absolute path, such as /var/log/app.log. Files up to ${fmtBytes(props.maxBytes)}; your browser saves it under its own name.${props.isNode ? " If your shell ran chroot /host, put /host before the path it shows." : ""}`} />
         </label>
         <input
           ref={first}
@@ -261,7 +261,7 @@ export function DownloadDialog(props: FileDialogProps): JSX.Element {
           }}
         />
         <Show when={props.isNode}>
-          <div class="term-file-hint">Node filesystem is mounted at <code>/host</code> (after <code>chroot /host</code>, prepend <code>/host</code>).</div>
+          <div class="term-file-hint">Node filesystem is mounted at <code>/host</code> (e.g. <code>/host/tmp/file</code>).</div>
         </Show>
         <Show when={busy() || progress()}>
           <ProgressBar p={progress()} />

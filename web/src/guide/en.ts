@@ -183,7 +183,7 @@ export const en: Section[] = [
       },
       {
         id: "security",
-        title: "Passkeys, sessions and lockout",
+        title: "Passkeys & sessions",
         summary: "How long you stay signed in, when k9w asks again, and what to do when it makes you wait.",
         need: "login",
         blocks: [
@@ -357,7 +357,7 @@ export const en: Section[] = [
       },
       {
         id: "health",
-        title: "Overview, Pulses and cluster health",
+        title: "Cluster health",
         summary: "The page k9w opens on, a dashboard of every kind, and a one-line diagnostic in the header.",
         blocks: [
           { h: "Cluster overview" },
@@ -581,7 +581,7 @@ export const en: Section[] = [
       },
       {
         id: "chatbot",
-        title: "Alerts and questions in chat",
+        title: "Alerts in chat",
         summary: "Get alerts in Telegram or a Mattermost-compatible chat, and ask the bot about them.",
         need: "login",
         blocks: [
@@ -679,7 +679,7 @@ export const en: Section[] = [
     children: [
       {
         id: "filters",
-        title: "Filter, sort and bookmark",
+        title: "Filters & bookmarks",
         summary: "Press `/` and type; the filter and the sort order stay in the address.",
         blocks: [
           {
@@ -715,7 +715,7 @@ export const en: Section[] = [
       },
       {
         id: "bulk",
-        title: "Mark rows and act on many",
+        title: "Bulk actions",
         summary: "Mark rows as in k9s, then one write key acts on all of them.",
         need: "write",
         blocks: [
@@ -759,7 +759,7 @@ export const en: Section[] = [
       },
       {
         id: "related",
-        title: "Related objects and rights",
+        title: "Related objects",
         summary: "Drill down, go to the owner, see the tree, and check what you may do.",
         blocks: [
           { h: "What Enter opens" },
@@ -893,6 +893,7 @@ export const en: Section[] = [
           {
             keys: [
               ["s", "Open the shell"],
+              ["Esc", "At the prompt: leave the input, so `:` opens a command; again: back in. vim and less keep it"],
               ["ctrl-shift-x", "Go back; it keeps running in its tab"],
               ["exit / ctrl-d", "End the session and close its tab"],
             ],
@@ -1104,7 +1105,7 @@ export const en: Section[] = [
       },
       {
         id: "operate",
-        title: "Nodes, rollouts and CronJobs",
+        title: "Nodes and rollouts",
         summary: "Extra keys that appear only in the list they act on.",
         blocks: [
           {
@@ -1225,7 +1226,7 @@ export const en: Section[] = [
       },
       {
         id: "aimore",
-        title: "Assistant: commands and history",
+        title: "Assistant commands",
         summary: "Slash commands, mentions, quotes, memory and your own API key.",
         need: "ai",
         blocks: [
@@ -1491,7 +1492,7 @@ export const en: Section[] = [
       },
       {
         id: "alertsadmin",
-        title: "Alerts of a cluster",
+        title: "Cluster alerts",
         summary: "Admin > Clusters, `n`: what raises an alert, where it is sent, and how often.",
         blocks: [
           { h: "How to turn alerts on", need: "super-admin" },

@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { api, BASE, enroll, kubectl, loaded, selectRow, signIn, signOut, title, trackCsp, watch, expectClean } from "./lib.mjs";
+import { api, BASE, command, enroll, kubectl, loaded, selectRow, signIn, signOut, title, trackCsp, watch, expectClean, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -113,6 +113,15 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   await page.keyboard.press("Alt+KeyT");
   const picker = page.locator(".term-picker");
   await expect(picker).toBeVisible();
+  // The only cluster starts open, and its namespaces are indented under it, in every mode.
+  const indent = (kind) => picker.locator(`.term-pick-t-${kind}`).first().evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
+  await expect(picker.locator(".term-pick-t-cluster")).toHaveAttribute("aria-expanded", "true", { timeout: 20_000 });
+  await expect(picker.locator(".term-pick-t-ns").first()).toBeVisible();
+  expect(await indent("ns")).toBeGreaterThan((await indent("cluster")) + 10);
+  await picker.locator(".term-pick-t-ns").last().click();
+  await expect(picker.locator(".term-pick-t-pod").first()).toBeVisible();
+  expect(await indent("pod")).toBeGreaterThan((await indent("ns")) + 10);
+  await xshot(page, "term-picker-tree");
   await page.keyboard.press("Tab");
   await expect(picker.getByRole("radio", { name: /Debug a pod/ })).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Tab");
@@ -127,6 +136,33 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   await expect(tabs().nth(1)).toContainText(`node/${nodeName}`);
   await expect(tabs().nth(1)).toHaveClass(/term-tab-active/);
   await expect.poll(() => debugPods("node").length, { timeout: 30_000 }).toBe(2);
+
+  // Esc at the prompt hands the keyboard to the page: ":" opens the prompt, and Esc goes back in.
+  const inTerm = () => page.evaluate(() => !!document.activeElement?.closest(".xterm"));
+  await expect.poll(inTerm).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect.poll(inTerm).toBe(false);
+  await expect(page.locator(".term-frame")).toContainText("back to the terminal");
+  await xshot(page, "term-escaped");
+  await page.keyboard.press("Escape");
+  await expect.poll(inTerm).toBe(true);
+  // vi keeps its Esc: it leaves insert mode, and :q! ends it.
+  await typeInTerm("vi /tmp/k9w-esc\r");
+  await waitScreen(/~/);
+  await page.keyboard.type("i");
+  await page.keyboard.type("hello-vi");
+  await waitScreen(/hello-vi/);
+  await page.keyboard.press("Escape");
+  expect(await inTerm()).toBe(true);
+  await waitScreen(/^- \/tmp\/k9w-esc/m); // command mode; typed at once, Esc and ":" would read as one key
+  await page.keyboard.type(":q!\r");
+  await typeInTerm("echo after-vi-$((40+3))\r");
+  await waitScreen(/after-vi-43/);
+  await page.keyboard.press("Escape");
+  await command(page, "nodes");
+  await expect(page).toHaveURL(/\/nodes/);
+  await page.locator("[data-hdr-terms]").click();
+  await expect(tabs()).toHaveCount(2);
 
   // Each tab has its own shell: a marker typed in one does not show in the other.
   await typeInTerm("echo tab-two-$((40+2))\r");
@@ -184,6 +220,7 @@ test("two node debug tabs: switch, type in each, upload and download a file", as
   const down = page.locator("[data-term-download]");
   await expect(down).toBeVisible();
   await down.locator("#term-down-path").fill("/tmp/k9w-e2e.txt");
+  await xshot(page, "term-download");
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), down.getByRole("button", { name: "<Download>" }).click()]);
   expect(dl.suggestedFilename()).toBe("k9w-e2e.txt");
   expect(readFileSync(await dl.path(), "utf8")).toBe(body);

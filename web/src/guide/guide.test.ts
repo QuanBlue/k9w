@@ -218,38 +218,27 @@ describe("Guide", () => {
     g.dispose();
   });
 
-  it("tracks subsection on scroll including bottom-of-section fallback", async () => {
-    let subTop = 50;
-    const g = mountGuide({
-      scrollHeight: 1000,
-      clientHeight: 200,
-      rectOf: (n) => (n.props["data-sub"] === "logs" ? { top: subTop, bottom: subTop + 20 } : { top: 400, bottom: 420 }),
-    });
+  it("shows one section or subsection at a time, and scrolling never leaves it", async () => {
+    const g = mountGuide({ scrollHeight: 1000, clientHeight: 200 });
     await flush();
+    const crumb = () => textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!);
+    const headings = () => ["h2", "h3"].flatMap((t) => findAll(g.body, t)).map(textOf);
 
-    // Go to section 5 (Logs, shell & port forwarding) which has subsections.
     key("5");
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).not.toContain("›");
-
-    // Scroll so "logs" heading is at or above body top + 8.
-    subTop = 5;
-    g.body.scrollTop = 400;
+    expect(headings()).toEqual(["5. Logs and shell"]);
+    expect(crumb()).not.toContain("›");
+    g.body.scrollTop = 800; // the very end
     g.body.props.onScroll();
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("5.1 Logs");
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-pct"))!)).toBe("50%");
+    expect(crumb()).not.toContain("›");
+    expect(textOf(find(g.root, (n) => hasClass(n, "guide-pct"))!)).toBe("100%");
 
-    // Scroll to the very bottom: last subsection ("debug") counts even if below top.
-    subTop = 300;
-    g.body.scrollTop = 800;
-    g.body.props.onScroll();
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("5.4 Debug containers");
-
-    // On a section with no subsections (section 8: Themes), scrolling to bottom keeps sub empty.
-    key("8");
-    g.body.scrollTop = 800;
-    g.body.props.onScroll();
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).not.toContain("›");
-
+    key("l"); // the next page, from its top
+    expect(headings()).toEqual(["5.1 Logs"]);
+    expect(crumb()).toContain("5.1 Logs");
+    expect(g.body.scrollTop).toBe(0);
+    key("h");
+    key("h"); // back over the start of a section: the page before it
+    expect(headings()).toEqual(["4. Describe and YAML"]);
     g.dispose();
   });
 
@@ -291,12 +280,12 @@ describe("Guide", () => {
     key("Home");
     expect(g.body.scrollTop).toBe(0);
 
-    // Section navigation keys.
+    // Page navigation keys.
     key("l");
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("2 ");
+    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("1.1 ");
     key("ArrowRight");
     key("]");
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("4 ");
+    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("1.3 ");
     key("h");
     key("ArrowLeft");
     key("[");

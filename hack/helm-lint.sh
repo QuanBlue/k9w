@@ -84,6 +84,10 @@ good clusters-netpol "${url[@]}" --set 'clusters.allowCidrs={10.96.0.0/12}' --se
 good ai-cidrs "${url[@]}" --set 'ai.allowCidrs={127.0.0.0/8}' --set 'ai.denyCidrs={10.244.0.0/16,10.96.0.0/12}'
 good obi "${url[@]}" --set trafficMap.obi.enabled=true
 good obi-options "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.port=9400 --set 'trafficMap.obi.tolerations[0].operator=Exists' --set 'trafficMap.obi.nodeSelector.trial=yes' --set "trafficMap.obi.image.digest=sha256:$(printf 'a%.0s' {1..64})"
+good obi-servicemonitor "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.serviceMonitor.enabled=true --set trafficMap.obi.serviceMonitor.labels.release=prom --set trafficMap.obi.serviceMonitor.namespace=monitoring --set trafficMap.obi.serviceMonitor.interval=30s
+good obi-older-values "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.serviceMonitor=null
+! grep -q 'kind: ServiceMonitor$' "$out/obi.yaml" "$out/obi-older-values.yaml" || { echo "FAIL  obi: a ServiceMonitor nobody asked for"; fail=1; }
+grep -A20 'kind: ServiceMonitor$' "$out/obi-servicemonitor.yaml" | grep -q 'release: prom$' || { echo "FAIL  obi-servicemonitor: labels missing"; fail=1; }
 good traffic-map "${url[@]}" --set trafficMap.enabled=true --set trafficMap.source=otel
 good traffic-map-obi "${url[@]}" --set trafficMap.enabled=true --set trafficMap.source=obi --set trafficMap.obi.enabled=true
 good traffic-map-older-values "${url[@]}" --set trafficMap=null
@@ -1509,6 +1513,7 @@ bad volstats-insecure-and-ca "exclude each other" "${url[@]}" --set volumeStats.
 bad volstats-strict-no-kubelet-cidrs "networkPolicy.kubelet.cidrs" "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 bad volstats-bad-interval "interval" "${url[@]}" --set volumeStats.interval=soon
 bad obi-bad-port "port" "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.port=0
+bad obi-servicemonitor-interval "interval" "${url[@]}" --set trafficMap.obi.serviceMonitor.interval=often
 bad obi-privileged "obi" "${url[@]}" --set trafficMap.obi.enabled=true --set trafficMap.obi.privileged=true
 bad traffic-map-bad-source "source" "${url[@]}" --set trafficMap.source=jaeger
 bad traffic-map-unknown-key "additional properties" "${url[@]}" --set trafficMap.unknownKey=true

@@ -7,6 +7,17 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Traffic map:** `trafficMap.obi.serviceMonitor.enabled` in Helm creates a ServiceMonitor for OBI, so a Prometheus Operator scrapes it without a change to Prometheus. Set `labels` to what your Prometheus selects.
+
+### Changed
+
+- **Terminal:** `Esc` at the prompt leaves the terminal's input, so `:pods` or `:nodes` works from there; `Esc` again or a click goes back in. Full-screen programs such as vim and less still get `Esc`.
+- **User guide:** each section and subsection is a page of its own instead of one long scroll, `h` / `l` turn the pages, and the section names are short enough for one line.
+- **New terminal:** namespaces, pods, containers and nodes are indented as a tree with guide lines, in all three modes, and the cluster starts open when there is only one.
+- **Terminal upload and download:** narrower forms, with the Download and Close buttons on the right.
+
 ## [0.19.4] - 2026-12-24
 
 ### Changed

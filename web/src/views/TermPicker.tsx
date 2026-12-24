@@ -1,8 +1,8 @@
 // The "+" of the terminal tabs: collapsible tree grouped by cluster -> namespace -> pod -> container
-// (all collapsed by default). Three distinct modes separate everyday pod shells, ephemeral pod debug
+// (collapsed by default, except the cluster when there is only one). Three distinct modes separate everyday pod shells, ephemeral pod debug
 // containers, and sensitive host-level node debug (which requires 2FA/OTP step-up).
 
-import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText, getObjectJson, objectPath, type ClusterInfo } from "../api";
 import { BASE } from "../base";
 import { lookClass } from "../clusters";
@@ -10,6 +10,7 @@ import { Hints, MenuBox } from "../components/MenuBox";
 import { containerRefs, type PodLike } from "../containers";
 import {
   buildPickTree,
+  clusterNodeKey,
   podNodeKey,
   rankCandidates,
   type PickCandidate,
@@ -77,6 +78,12 @@ export function TermPicker(props: {
   const [containers, setContainers] = createSignal<ReadonlyMap<string, PodContainersState>>(new Map());
   const [lists, setLists] = createSignal<ReadonlyMap<string, readonly PickCandidate[]>>(new Map());
   const [errors, setErrors] = createSignal<ReadonlyMap<string, string>>(new Map());
+  /** The only cluster starts open: folding it would hide nothing but the list itself. */
+  const onlyCluster = createMemo(() => (props.clusters?.length === 1 ? clusterNodeKey(props.clusters[0]!.id) : null));
+  const startOpen = (): ReadonlySet<string> => new Set(onlyCluster() ? [onlyCluster()!] : []);
+  createEffect(() => {
+    if (onlyCluster()) setExpanded(startOpen());
+  });
   const source = props.source ?? wsPickSource;
   const loadContainers = props.loadContainers ?? defaultLoadContainers;
   let input!: HTMLInputElement;
@@ -164,7 +171,7 @@ export function TermPicker(props: {
     if (next === mode()) return;
     setMode(next);
     setSel(0);
-    setExpanded(new Set<string>());
+    setExpanded(startOpen());
   }
 
   function stepMode(delta: number) {

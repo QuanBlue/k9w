@@ -4,7 +4,7 @@ k9w follows k9s conventions where a browser allows it. This page lists every key
 
 Inside the app, `?` opens a help overlay generated from the same key table the code uses, so it always matches the current view.
 
-`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English (`web/src/guide/en.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
+`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English (`web/src/guide/en.ts`). It has nine sections; the contents on the left show the subsections of the current one. Each section and subsection is a page of its own; a line at the top says where you are and how much of the page you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
 
 The guide shows only what the reader can do. Sections, paragraphs and single key rows that need a higher role, or a feature the server has off (writes, shell, port forwarding, Secret reveal, the assistant, passkeys at this address, sign-in in dev mode), are left out of the contents, the text and the search. A dim line under the contents then says that some parts are hidden, naming the reader's role or "off on this server". The role is the highest the account has anywhere, on any cluster or namespace, so the guide does not change on a cluster switch: viewer, editor, admin, k9w cluster admin (who sees the four admin sections of that role), `k9w:super-admin`. Dev mode counts as the server kubeconfig's role (usually admin), with no sign-in and no admin console. The sections are numbered in the order shown, so `1`-`9` always match the contents. A link to a hidden section is shown as its title, without a link, and `g` from the key help of a view whose section is hidden opens the nearest shown one. This is help text, not a security boundary: the server checks every request.
 
@@ -40,7 +40,7 @@ Keys are read on the whole page, so a mouse click (on a row, the header, the bre
 
 A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts a new stack, as in k9s. There `Esc` has nothing to go back to: the view stays and the status line says so. The browser's Back button still returns to the previous view.
 
-Inside a running shell `Esc` belongs to the program (vim, less, readline); see [Shell](#shell).
+In a running shell `Esc` leaves the terminal's input, except in a full-screen program (vim, less), which gets it; see [Shell](#shell).
 
 ## When the cluster stops answering
 
@@ -363,14 +363,14 @@ Needs `--feature-exec` on the server. Without it, pressing `s` shows a message a
 
 `s` and the container picker start the shell at once, in a new tab of the terminal area (see [Terminal tabs](#terminal-tabs)). A shell link reached any other way (a link, a reload, browser back or forward, a breadcrumb) first asks, naming the namespace, pod and container. `<Cancel>` has the focus: `Tab` or `Shift-Tab` to `<Open shell>` and press `Enter`; `Esc` goes back.
 
-While the terminal runs, every key goes to the container, including `Esc` (vim, less and readline need it) and `:`. The shell is `bash` if the image has it, otherwise `sh`. Interactive pod, debug and node shells start with an Ubuntu-style colored `user@host:path$` prompt (`#` for root) that stays active in any `bash` started later (such as after `chroot /host` in node debug), and add `ls` colors and `ll` when missing.
+While the terminal runs, every key goes to the container, including `:`. `Esc` at the prompt hands the keyboard to the page instead, so `:pods` or `:nodes` works as in any view; the shell keeps running, and `Esc` again or a click goes back into it. A full-screen program (vim, less, htop, tmux) gets `Esc` as usual. To send `Esc` to a shell in vi mode, press `Ctrl-[`. The shell is `bash` if the image has it, otherwise `sh`. Interactive pod, debug and node shells start with an Ubuntu-style colored `user@host:path$` prompt (`#` for root) that stays active in any `bash` started later (such as after `chroot /host` in node debug), and add `ls` colors and `ll` when missing.
 
-As you type on a normal prompt line, dim ghost command suggestions appear from commands typed earlier in this session plus built-in suggestions (`Tab` or `→` accepts the suggestion; `Esc` dismisses it). When no suggestion is shown, `Tab`, `→` and `Esc` go straight to the shell. Switch off input methods that compose characters while typing in the terminal (composed keystrokes arrive as backspace plus replacement and can garble the line).
+As you type on a normal prompt line, dim ghost command suggestions appear from commands typed earlier in this session plus built-in suggestions (`Tab` or `→` accepts the suggestion; `Esc` dismisses it). When no suggestion is shown, `Tab` and `→` go straight to the shell. Switch off input methods that compose characters while typing in the terminal (composed keystrokes arrive as backspace plus replacement and can garble the line).
 
 | Key | Action |
 |---|---|
 | `Tab` or `→` | Accept the shown ghost command suggestion (otherwise sent to the shell) |
-| `Esc` | Dismiss the shown ghost command suggestion (otherwise sent to the shell; with focus outside the terminal, puts focus back in the terminal) |
+| `Esc` | Dismiss the shown ghost command suggestion ; without one, leave the terminal's input (`:` works then), or go back into it. Full-screen programs such as vim get it |
 | `Ctrl-Shift-X` | Go back to the previous view; the terminal keeps running in its tab. Shown in the frame title and the header. Terminal programs see the same code as `Ctrl-x` (with or without Shift), so k9w takes only the Shift form. Browsers do not reserve it (Firefox uses it to flip text direction in text fields; k9w blocks that in the terminal) |
 | `:` `?` with focus outside the terminal | Command bar and help |
 
@@ -1000,7 +1000,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | Logs and describe are plain scrolling views, not a pager or terminal | They are virtualized lists, which keeps the page light. xterm.js is loaded only for the shell |
 | Describe is generic | k9w does not depend on `kubectl` code; see [ADR 0002](decisions/0002-m1-m3-contract.md) |
 | `Ctrl-f` and `Ctrl-b` page, and replace the browser's find shortcut while a view has focus | They are the k9s paging keys; `PageDown` and `PageUp` also work |
-| `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
+| `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach full-screen programs in the terminal. `exit` and `Ctrl-d` also work |
 | `Shift-f` makes a link, not a local port | A browser cannot listen on a port: in the browser only HTTP and WebSocket work, and a TCP forward needs the `k9w port-forward` command, see [Port forwarding](#port-forwarding) |
 | `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; k9w explains why it stays |
 | Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 45 themes, starts in the k9s skin, follows the OS with `:theme auto`, and previews before you keep one |

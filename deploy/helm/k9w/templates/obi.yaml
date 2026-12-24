@@ -134,4 +134,44 @@ spec:
         - name: config
           configMap:
             name: {{ $name }}
+{{- $sm := $obi.serviceMonitor | default dict }}
+{{- if $sm.enabled }}
+---
+# Headless: only gives the ServiceMonitor the address of each pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.obiLabels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "k9w.obiSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ $obi.port }}
+      targetPort: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sm.namespace | default .Release.Namespace }}
+  labels:
+    {{- merge (dict) ($sm.labels | default dict) (include "k9w.obiLabels" . | fromYaml) | toYaml | nindent 4 }}
+spec:
+  namespaceSelector:
+    matchNames: [{{ .Release.Namespace }}]
+  selector:
+    matchLabels:
+      {{- include "k9w.obiSelectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      {{- with $sm.interval }}
+      interval: {{ . }}
+      {{- end }}
+{{- end }}
 {{- end }}

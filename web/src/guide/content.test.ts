@@ -19,6 +19,10 @@ describe("guide content", () => {
     for (const s of GUIDE) for (const c of s.children ?? []) expect(c.children).toBeUndefined();
   });
 
+  it("keeps section names short enough for one line of the contents, with a match count beside them", () => {
+    for (const s of flatten(GUIDE)) expect(s.title.length, s.title).toBeLessThanOrEqual(20);
+  });
+
   it("links to sections that exist", () => {
     for (const [id, t] of all()) for (const r of refs(t)) expect(placeOf(GUIDE, r), `${id}: ${r}`).not.toBeNull();
   });

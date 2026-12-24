@@ -1,0 +1,21 @@
+import {chromium,page,cmd,sleep} from "./lib.mjs";import {mkdirSync,rmSync,writeFileSync} from "node:fs";import {execFileSync} from "node:child_process";
+mkdirSync("hi",{recursive:true});
+// R is a part of the recording in its 2080 px coordinates; s is how many pixels per CSS px
+const clip=([x0,y0,x1,y1],scale=1)=>({x:x0/2,y:y0/2,width:(x1-x0)/2,height:(y1-y0)/2,scale});
+const still=(p,name,R)=>p.screenshot({path:`hi/${name}.png`,clip:(({scale,...c})=>c)(clip(R))});
+async function rec(p,name,R,s,fn){const d=`frames/hi-${name}`;rmSync(d,{recursive:true,force:true});mkdirSync(d,{recursive:true});let on=true,n=0;const T=[],marks={},t0=Date.now(),cdp=await p.context().newCDPSession(p);
+ const loop=(async()=>{while(on){const t=Date.now()-t0,r=await cdp.send("Page.captureScreenshot",{format:"jpeg",quality:94,optimizeForSpeed:true,clip:clip(R,s)});writeFileSync(`${d}/${String(n).padStart(4,"0")}.jpg`,Buffer.from(r.data,"base64"));T.push(t);n++}})();
+ await fn(l=>marks[l]=(Date.now()-t0)/1000);await sleep(500);on=false;await loop;const end=Date.now()-t0;
+ writeFileSync(`${d}/list.txt`,T.map((t,i)=>`file '${String(i).padStart(4,"0")}.jpg'\nduration ${(((T[i+1]??end)-t)/1000).toFixed(3)}`).join("\n")+`\nfile '${String(n-1).padStart(4,"0")}.jpg'\n`);
+ execFileSync("ffmpeg",["-v","error","-y","-f","concat","-i",`${d}/list.txt`,"-vf","fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p","-c:v","libx264","-crf","17","-preset","fast","-g","15",`hi/${name}.mp4`]);
+ console.log(name,n,"frames",(end/1000).toFixed(1)+"s",JSON.stringify(marks))}
+const b=await chromium.launch(),J={
+ async rs(){let p=await page(b,{d:8});await cmd(p,"rightsizing shop",1800);await p.keyboard.type("/worker",{delay:40});await p.keyboard.press("Enter");await sleep(900);await still(p,"rs-table",[1064,498,1550,584]);await p.keyboard.press("u");await sleep(1500);await still(p,"rs-apply",[480,356,1602,814]);await p.close()},
+ async xray(){const p=await page(b,{d:4});await cmd(p,"deploy shop",1500);await p.keyboard.type("/payments",{delay:40});await p.keyboard.press("Enter");await sleep(500);await p.keyboard.press("Shift+X");await sleep(1800);await still(p,"xray",[24,326,1600,696])},
+ async ai(){const p=await page(b,{h:800,d:4});await cmd(p,"pods shop",1200);await p.keyboard.type("/payments",{delay:20});await p.keyboard.press("Enter");await sleep(400);await cmd(p,"ai",1500);await rec(p,"ai",[690,436,1800,1156],3,async m=>{await sleep(300);await p.keyboard.type("Why is payments-sync crashing?",{delay:38});await sleep(200);m("send");await p.keyboard.press("Enter");await p.getByText(/restart the deployment afterwards/).first().waitFor({timeout:20000});m("text");await sleep(900)})},
+ async ov(){const p=await page(b,{w:1120,h:640,d:4});await cmd(p,"overview",2600);await p.screenshot({path:"hi/ov.png"})},
+ async helm(){const p=await page(b,{d:4});await cmd(p,"helm shop",1300);await p.keyboard.press("r");await sleep(900);for(let i=0;i<3;i++){await p.keyboard.press("j");await sleep(180)}await p.keyboard.press("r");await sleep(1000);await still(p,"helm",[478,396,1606,774])},
+ async tm(){const p=await page(b,{d:4});await cmd(p,"traffic",1800);await p.keyboard.press("v");await sleep(1200);await p.mouse.move(5,300);await rec(p,"tm",[486,386,2046,888],3,async m=>{await sleep(1600);const q=await p.locator('.tm-node[aria-label*="payments-sync"]').first().boundingBox();await p.mouse.move(q.x+60,q.y+25,{steps:6});m("click");await p.mouse.click(q.x+60,q.y+25);await sleep(2000)})},
+ async dbg(){const p=await page(b,{d:4});await cmd(p,"pods edge",1300);await p.keyboard.press("Shift+D");await sleep(1300);await still(p,"dbg-form",[460,188,1618,548]);await p.getByRole("button",{name:"<OK>"}).click();await p.locator(".xterm-rows").first().waitFor();await sleep(3000);await rec(p,"dbg",[36,394,1200,680],4,async m=>{await sleep(400);await p.keyboard.type("wget -qO- ledger-api.shop:8080/healthz",{delay:30});await p.keyboard.press("Enter");await sleep(1200);m("two");await p.keyboard.type("wget -qO- ledger.shop:8080/healthz",{delay:30});await p.keyboard.press("Enter");await sleep(1500)})},
+};
+for(const k of process.argv.slice(2))try{await J[k]()}catch(e){console.log("FAIL",k,e.message.slice(0,200))}await b.close();

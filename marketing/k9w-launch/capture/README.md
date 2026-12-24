@@ -13,8 +13,8 @@ start `prom.mjs`, `model.mjs` and
     k9w serve --listen 127.0.0.1:18200 --dev-kubeconfig=$KUBECONFIG --read-only=false --feature-exec --feature-debug \
       --feature-ai --ai-config ai.yaml --rightsizing --traffic-map --metrics-config metrics.yaml --history
 
-then `node r1.mjs tm xray rs`, `node r2.mjs ai back dbg logs`, `node r3.mjs helm`, `node dev.mjs` (the PC and
-phone pictures). `al.mjs` needs a second server with accounts and `--alerts`. `build.py` cuts `clips/` from `raw/`.
+then `node hi.mjs rs xray helm ov tm dbg ai`, `node dev.mjs` (the PC and
+phone pictures). `build.py` cuts `clips/` from `raw/`.
 
 `telegram.json` is the log of `tg.mjs`, a stand-in for the Telegram Bot API: the alert, the edits while the assistant
 works and its answer are k9w's own text and buttons. The film draws the chat around them. Changed there: the address
@@ -23,3 +23,6 @@ works and its answer are k9w's own text and buttons. The film draws the chat aro
 `backm.mjs` record the approval and the recovery at phone size.
 
 `telegram-ask.json` is the same bot answering a typed `/ask` in the group (`say.mjs` sends it through `tg.mjs`).
+
+`hi.mjs` takes only the part of the page that the film shows, at 3 to 8 pixels per CSS pixel, so that it stays sharp
+when it fills the frame. What does not move is a still in `assets/ui/`.

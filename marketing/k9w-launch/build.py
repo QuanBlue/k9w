@@ -32,15 +32,13 @@ audio = "\n".join(f'<audio id="{i}" src="{f}" data-start="{round(max(0, a), 3)}"
 # recording, [from, to, seconds on screen], so that what happens lands on the words.
 def parts(i, end, *p):
     left = end - (S(i) - .15) - sum(x[2] for x in p if x[2]); return [(a, b, d or max(.2, left)) for a, b, d in p]
-CLIPS = {"tm": ("tm", "t1", parts("t1", S("f1") + .32, (.3, 1.25, 2.0), (1.25, 3.0, 1.1), (3.0, 4.2, 0))),
-         "ai": ("ai", "q1", parts("q1", S("q2") + .32, (.3, 2.15, 1.75), (2.15, 4.4, 1.3), (6.1, 7.3, 0))),
-         "xray": ("xray", "f1", parts("f1", S("i0") + .32, (1.4, 3.6, 0))),
-         "aim": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.4, 2.55), (9.4, 11.6, 0))),
-         "aim2": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.4, 2.55), (9.4, 11.6, 0))),
+CLIPS = {"tm": ("tm", "t1", parts("t1", S("f1") + .32, (.2, 1.7, 2.15), (1.7, 3.2, 1.1), (3.2, 4.4, 0))),
+         "ai": ("ai", "q1", parts("q1", S("q2") + .32, (.25, 1.95, 1.75), (1.95, 4.4, 1.3), (5.8, 7.2, 0))),
+         "aim": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.34, 2.55), (9.34, 11.6, 0))),
+         "aim2": ("aim", "p1", parts("p1", S("h1") + .05, (6.5, 7.2, .7), (7.2, 9.34, 2.55), (9.34, 11.6, 0))),
          "backm": ("backm", "h1", parts("h1", S("d2") + .12, (.9, 3.9, 0))),
-         "rs": ("rs", "i1", parts("i1", S("i2") + .32, (1.35, 1.95, S("i1c") - S("i1") + .74), (1.95, 4.4, 0))),
-         "dbg": ("dbg", "i2", parts("i2", S("i4") + .32, (.6, 1.7, 1.7), (2.9, 6.3, 2.1), (6.4, 9.6, 0))),
-         "helm": ("helm", "i4", parts("i4", S("j1") + .32, (1.9, 3.2, 0))),
+         "dbg": ("dbg", "i2", parts("i2", S("i4") + .32, (.05, .4, 1.65), (.4, 6.6, 0))),
+         
          }
 Path("assets/clips").mkdir(exist_ok=True); vid = {}
 for n, (src, i, ps) in CLIPS.items():

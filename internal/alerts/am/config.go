@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/prometheus/alertmanager/config"
 	"github.com/prometheus/alertmanager/dispatch"
+	"github.com/prometheus/alertmanager/pkg/labels"
+	commoncfg "github.com/prometheus/common/config"
 	"github.com/prometheus/common/model"
 	yaml "go.yaml.in/yaml/v3"
 )
@@ -83,6 +86,9 @@ type Checks struct {
 	Channel func(id string) bool
 	// URL checks a webhook address (netguard); nil accepts any http(s) URL.
 	URL func(u string) error
+	// Save also checks what a configuration in use is only checked for when
+	// it is sent: the templates of a payload.
+	Save bool
 }
 
 var allowedTop = []string{"global", "route", "receivers", "inhibit_rules", "time_intervals"}
@@ -117,8 +123,23 @@ func ParseConfig(text string, b Bindings, ck Checks) (*config.Config, error) {
 	if err != nil {
 		return nil, yamlErr(err)
 	}
+	guardInhibitRules(cfg)
 	for _, r := range cfg.Receivers {
 		for i, w := range r.WebhookConfigs {
+			// checkShape goes by the keys of the text, which can be written in
+			// other ways (an alias, a merge, a tag): what counts is what
+			// upstream read.
+			if w.URLFile != "" {
+				return nil, cfgErr(0, "receiver %q webhook %d: url_file is not supported", r.Name, i+1)
+			}
+			if err := checkHTTPConfig(w.HTTPConfig); err != nil {
+				return nil, cfgErr(0, "receiver %q webhook %d: %v", r.Name, i+1, err)
+			}
+			if ck.Save {
+				if err := checkPayload(w.Payload); err != nil {
+					return nil, cfgErr(0, "receiver %q webhook %d: payload: %v", r.Name, i+1, err)
+				}
+			}
 			u := string(w.URL)
 			if strings.Contains(u, "{{") {
 				return nil, cfgErr(0, "receiver %q webhook %d: the url cannot be a template", r.Name, i+1)
@@ -239,7 +260,7 @@ func checkHTTP(n *yaml.Node) error {
 	}
 	for j := 0; j+1 < len(n.Content); j += 2 {
 		k, v := n.Content[j], n.Content[j+1]
-		if strings.HasSuffix(k.Value, "_file") || slices.Contains(refusedHTTPKeys, k.Value) {
+		if k.Value == "files" || strings.HasSuffix(k.Value, "_file") || strings.HasSuffix(k.Value, "_ref") || slices.Contains(refusedHTTPKeys, k.Value) {
 			return cfgErr(k.Line, "http_config %s is not supported", k.Value)
 		}
 		if err := checkHTTP(v); err != nil {
@@ -248,6 +269,57 @@ func checkHTTP(n *yaml.Node) error {
 	}
 	return nil
 }
+
+// checkHTTPConfig refuses what reads a file, a secret store or the environment,
+// or leaves the guarded dialer. It compares with what is allowed, so that a
+// field that upstream adds is refused until it is listed here.
+func checkHTTPConfig(c *commoncfg.HTTPClientConfig) error {
+	if c == nil {
+		return nil
+	}
+	ok := commoncfg.HTTPClientConfig{BearerToken: c.BearerToken, FollowRedirects: c.FollowRedirects, EnableHTTP2: c.EnableHTTP2}
+	if a := c.BasicAuth; a != nil {
+		ok.BasicAuth = &commoncfg.BasicAuth{Username: a.Username, Password: a.Password}
+	}
+	if a := c.Authorization; a != nil {
+		ok.Authorization = &commoncfg.Authorization{Type: a.Type, Credentials: a.Credentials}
+	}
+	t := c.TLSConfig
+	ok.TLSConfig = commoncfg.TLSConfig{CA: t.CA, Cert: t.Cert, Key: t.Key, ServerName: t.ServerName, InsecureSkipVerify: t.InsecureSkipVerify, MinVersion: t.MinVersion, MaxVersion: t.MaxVersion}
+	if h := c.HTTPHeaders; h != nil {
+		ok.HTTPHeaders = &commoncfg.Headers{}
+		if h.Headers != nil {
+			ok.HTTPHeaders.Headers = make(map[string]commoncfg.Header, len(h.Headers))
+		}
+		for k, v := range h.Headers {
+			ok.HTTPHeaders.Headers[k] = commoncfg.Header{Values: v.Values, Secrets: v.Secrets}
+		}
+	}
+	if !reflect.DeepEqual(&ok, c) {
+		return errors.New("http_config may not name files, references or a proxy")
+	}
+	return nil
+}
+
+// guardInhibitRules makes a rule whose source is one of k9w's own alerts take
+// only the alerts that k9w raised. An alert from outside may have any name,
+// and one named K9wClusterUnreachable would silence its whole cluster. The
+// intake drops the k9w_ labels (ReservedLabel).
+func guardInhibitRules(cfg *config.Config) {
+	for i := range cfg.InhibitRules {
+		r := &cfg.InhibitRules[i]
+		for _, m := range r.SourceMatchers {
+			if m.Name == LabelAlertname && m.Type == labels.MatchEqual && strings.HasPrefix(m.Value, "K9w") {
+				own, _ := labels.NewMatcher(labels.MatchEqual, LabelSource, SourceBuiltin) // no expression, no error
+				r.SourceMatchers = append(r.SourceMatchers, own)
+				break
+			}
+		}
+	}
+}
+
+// ReservedLabel says whether only k9w sets a label of this name.
+func ReservedLabel(name string) bool { return strings.HasPrefix(name, "k9w_") }
 
 func checkBindings(cfg *config.Config, b Bindings, ck Checks) error {
 	names := map[string]bool{}
@@ -374,6 +446,7 @@ func DefaultConfig(t Timing) *config.Config {
 	if err != nil {
 		panic("am: the default configuration does not load: " + err.Error())
 	}
+	guardInhibitRules(cfg)
 	return cfg
 }
 

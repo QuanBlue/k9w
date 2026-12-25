@@ -169,6 +169,8 @@ The generated configuration has three built-in inhibit rules:
 - `K9wNodeNotReady` inhibits alerts with a nonempty `pod` label and the same `node`.
 - A `critical` alert inhibits a `warning` alert with the same `alertname` and `namespace`.
 
+A rule whose source is an alert named `K9w…` takes only the alerts that k9w itself raised. Labels that start with `k9w_` are dropped from alerts that come from outside.
+
 It also pairs these kube-prometheus alerts with built-in alerts:
 
 | Source | Target | Equal labels |

@@ -26,6 +26,17 @@ const (
 	SilenceRetention = 120 * time.Hour
 )
 
+const (
+	// maxSilenceStore bounds the silences of a cluster in bytes, and
+	// maxCreatorStore those of one creator: every cluster shares one Secret.
+	maxSilenceStore = 256 << 10
+	maxCreatorStore = 64 << 10
+)
+
+// ErrSilenceSpace is returned when the silences of a cluster, or those of
+// their creator, hold too much.
+var ErrSilenceSpace = errors.New("am: the silences hold too much: an expired one is kept for 5 days")
+
 // ErrSilenceLimit is returned when a cluster already has MaxSilences.
 var ErrSilenceLimit = errors.New("am: too many silences")
 
@@ -105,6 +116,30 @@ func (x *Silences) Add(sil *pb.Silence, now time.Time) (string, error) {
 	}
 	x.n++
 	return sil.Id, nil
+}
+
+// room says whether there is room for sil, which replaces the one of its ID.
+func (x *Silences) room(sil *pb.Silence) error {
+	all, err := x.All()
+	if err != nil {
+		return err
+	}
+	size := proto.Size(sil)
+	total, own := size, size
+	for _, s := range all {
+		if s.Id == sil.Id {
+			continue
+		}
+		n := proto.Size(s)
+		total += n
+		if s.CreatedBy == sil.CreatedBy {
+			own += n
+		}
+	}
+	if total > maxSilenceStore || own > maxCreatorStore {
+		return ErrSilenceSpace
+	}
+	return nil
 }
 
 // Expire ends the silence id at now. An expired one stays expired.
@@ -207,6 +242,9 @@ func (x *Silences) All() ([]*pb.Silence, error) {
 // start change, else the old one expires and a new one is made. It returns
 // the ID of the silence in force.
 func (x *Silences) Put(sil *pb.Silence, now time.Time) (string, error) {
+	if err := x.room(sil); err != nil {
+		return "", err
+	}
 	if sil.Id == "" {
 		return x.Add(sil, now)
 	}

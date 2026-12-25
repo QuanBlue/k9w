@@ -1114,3 +1114,11 @@ func TestIngestUpdateEnforcesMaxClusterBytes(t *testing.T) {
 		t.Errorf("resolving alert at byte cap failed: %d %s", r.Code, r.Body.String())
 	}
 }
+
+// Only k9w sets the labels that mark its own alerts.
+func TestNormalizeDropsReservedLabels(t *testing.T) {
+	e, err := normalize(raw{Labels: map[string]string{"alertname": "K9wClusterUnreachable", "k9w_source": "builtin", "k9w_cluster": "prod", "team": "a"}}, time.Unix(1000, 0), time.Minute)
+	if err != nil || len(e.Labels) != 2 || e.Labels["team"] != "a" {
+		t.Fatalf("%+v %v", e, err)
+	}
+}

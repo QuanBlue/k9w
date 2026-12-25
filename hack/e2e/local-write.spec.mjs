@@ -618,7 +618,13 @@ test("user guide by role: a viewer, an editor and a super-admin see different co
     // Signed in: the list need not load (the access-table test may have left the viewer no namespace).
     await expect(pg.locator(".auth-title")).toHaveCount(0);
     await expect(title(pg)).toBeVisible();
-    await command(pg, "guide");
+    // The page may still be settling after the sign-in and miss a key: ask again until the prompt opens.
+    await expect(async () => {
+      await pg.keyboard.press(":");
+      await expect(pg.locator(".prompt input")).toBeFocused({ timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
+    await pg.keyboard.type("guide");
+    await pg.keyboard.press("Enter");
     const guide = pg.locator(".dialog-guide");
     await expect(guide).toBeVisible();
     const titles = await guide.locator(".guide-toc-item:not(.guide-toc-child) .guide-toc-title").allInnerTexts();

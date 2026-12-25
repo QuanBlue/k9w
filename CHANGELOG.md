@@ -7,6 +7,8 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
 ### Fixed
 
 - **Namespaces page for an account limited to namespaces:** it showed `403: namespaces is forbidden`. It now lists the namespaces the account has a role in, read one by one as that user and refreshed every 10 seconds. No new RBAC is needed, and other namespaces stay hidden.
@@ -2172,7 +2174,9 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/QuanBlue/k9w/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/QuanBlue/k9w/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/QuanBlue/k9w/compare/v0.19.6...v1.0.0
 [0.19.6]: https://github.com/QuanBlue/k9w/compare/v0.19.5...v0.19.6
 [0.19.5]: https://github.com/QuanBlue/k9w/compare/v0.19.4...v0.19.5

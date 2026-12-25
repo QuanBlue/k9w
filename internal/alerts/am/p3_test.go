@@ -96,14 +96,19 @@ func TestDefaultConfigTimingAndInhibitRules(t *testing.T) {
 		return alert.New(model.Alert{Labels: ls, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour)}, now, false)
 	}
 	in := NewInhibition(cfg.InhibitRules, []*alert.Alert{
-		src(model.LabelSet{"alertname": "K9wNodeNotReady", "node": "n1", "severity": "critical"}),
+		src(model.LabelSet{"alertname": "K9wNodeNotReady", "node": "n1", "severity": "critical", LabelSource: SourceBuiltin}),
+		// From outside: k9w's names say nothing.
+		src(model.LabelSet{"alertname": "K9wNodeNotReady", "node": "n3", "severity": "info"}),
+		src(model.LabelSet{"alertname": "K9wClusterUnreachable", "severity": "info"}),
 		src(model.LabelSet{"alertname": "KubeJobFailed", "namespace": "a", "job_name": "j1", "severity": "warning"}),
 	}, now)
 	for ls, want := range map[*model.LabelSet]bool{
 		{"alertname": "K9wCrashLoop", "pod": "p", "node": "n1", "namespace": "a"}: true,
 		{"alertname": "K9wCrashLoop", "pod": "p", "node": "n2", "namespace": "a"}: false,
-		{"alertname": "K9wJobFailed", "namespace": "a", "job_name": "j1"}:         true,
-		{"alertname": "K9wJobFailed", "namespace": "a", "job_name": "j2"}:         false,
+		{"alertname": "K9wCrashLoop", "pod": "p", "node": "n3", "namespace": "a"}: false,
+		{"alertname": "K9wSecurity"}:                                      false,
+		{"alertname": "K9wJobFailed", "namespace": "a", "job_name": "j1"}: true,
+		{"alertname": "K9wJobFailed", "namespace": "a", "job_name": "j2"}: false,
 	} {
 		if got := in.Mutes(*ls); got != want {
 			t.Errorf("%v: inhibited %v, want %v", *ls, got, want)

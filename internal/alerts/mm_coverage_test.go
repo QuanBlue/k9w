@@ -821,16 +821,25 @@ func TestMMPrivateAndNoticesEdgeCases(t *testing.T) {
 		t.Fatal("AnyPairing on empty status != nil")
 	}
 
-	// Notices fallback: when paired MMBot is gone (or unset), deliverMMNotice tries fm1 (fails), falls back to fm2, and persists MMBot = tokenHash(tok2).
+	// Notices when the paired bot is unknown: with two chat servers and none on record nobody gets it, since the ID may be
+	// another person's there; else a bot of the server that is on record sends it and is remembered.
 	_ = e.s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
 		p := st.Pairings["alice"]
 		p.MMBot = ""
 		st.Pairings["alice"] = p
 		return nil
 	})
-	setFakeMMStatus(fm1, "/api/v4/channels/direct", http.StatusInternalServerError, `{"message":"down"}`)
+	if _, err := e.s.SendTestNotice(ctx, "alice", "uid-alice"); !errors.Is(err, ErrNoBotConfigured) || len(fm1.allPosts())+len(fm2.allPosts()) != 0 {
+		t.Fatalf("a notice for an unknown server: %v", err)
+	}
+	_ = e.s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		p := st.Pairings["alice"]
+		p.MMServer = fm2.URL
+		st.Pairings["alice"] = p
+		return nil
+	})
 	if _, err := e.s.SendTestNotice(ctx, "alice", "uid-alice"); err != nil {
-		t.Fatalf("SendTestNotice fallback to fm2: %v", err)
+		t.Fatalf("SendTestNotice through fm2: %v", err)
 	}
 	if len(fm2.allPosts()) != 1 {
 		t.Fatalf("expected fallback post on fm2, got %d", len(fm2.allPosts()))

@@ -20,6 +20,15 @@ All notable changes to k9w are listed here. The format follows
 - **Assistant:** the steps before an answer (what it says and reads on the way) are quieter than the answer and form one block per turn: open while it works, folded into one line such as `3 steps` when it is done. Click the line, or press `t` for all, to see them.
 - `security_event` lines name the refused object in `resource`, `namespace` and `name` when it is known. `resource` was always `security` before: a rule that matches it should match the action instead.
 
+### Security
+
+- **Alert routing could read files of the k9w pod (high; 0.16.0 to 0.19.5):** the admin of a cluster, without being a super-admin, could save an Alertmanager configuration that sent the content of a file of the pod, such as its ServiceAccount token, to a webhook. k9w refused the usual file settings, but not `http_headers` with `files`, nor a setting written through a YAML alias or merge. It now checks what Alertmanager reads out of the YAML, also for the configurations that are stored already: one that names a file is no longer in force, and the console says why. If people who are not super-admins administer clusters in your k9w, look at the stored configurations and at the `alertmanager_config` lines of the audit log, and renew the credentials that k9w holds if you find one that you cannot explain.
+- **Message templates:** a small template of a receiver, or of a webhook `payload`, could use up the memory of k9w. What the functions of a template may build is now bounded.
+- **Inhibition:** an alert from outside that was named like one of k9w's own could silence every other alert of its cluster. Such rules now take only alerts that k9w raised, and `k9w_` labels from outside are dropped.
+- **Silences:** the size of a silence, of the silences of one person and of a cluster is bounded, so that nobody can fill the store that all clusters share. The annotations `k9w.io/…` of a silence sent to the API are dropped.
+- **Mattermost-compatible chat:** a pairing belongs to the chat server through which it was made. A second server connected to k9w can no longer speak for a person paired through the first. If k9w reaches one server at two addresses, unpair and pair again.
+- **Webhooks:** the delivery log shows the status code of a failed webhook, not what it answered.
+
 ### Fixed
 
 - **Audit log:** the detail of a right-sizing change of several containers was written as `<invalid>`.

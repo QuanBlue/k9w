@@ -73,16 +73,18 @@ type sealedRecord struct {
 // Pairing binds one k9w account to up to one Telegram user ID and one
 // Mattermost-compatible user ID (each 1:1, independently paired).
 type Pairing struct {
-	Username     string    `json:"username"`
-	UserID       string    `json:"userId,omitempty"`
-	TGUserID     int64     `json:"tgUserId,omitempty"`
-	TGUsername   string    `json:"tgUsername,omitempty"`
-	TGName       string    `json:"tgName,omitempty"`
-	PairedAt     time.Time `json:"pairedAt,omitzero"`
-	Bot          string    `json:"bot,omitempty"`
-	MMUserID     string    `json:"mmUserId,omitempty"`
-	MMUsername   string    `json:"mmUsername,omitempty"`
-	MMBot        string    `json:"mmBot,omitempty"`
+	Username   string    `json:"username"`
+	UserID     string    `json:"userId,omitempty"`
+	TGUserID   int64     `json:"tgUserId,omitempty"`
+	TGUsername string    `json:"tgUsername,omitempty"`
+	TGName     string    `json:"tgName,omitempty"`
+	PairedAt   time.Time `json:"pairedAt,omitzero"`
+	Bot        string    `json:"bot,omitempty"`
+	MMUserID   string    `json:"mmUserId,omitempty"`
+	MMUsername string    `json:"mmUsername,omitempty"`
+	MMBot      string    `json:"mmBot,omitempty"`
+	// MMServer is the API address of the chat server that vouched for MMUserID.
+	MMServer     string    `json:"mmServer,omitempty"`
 	MMPairedAt   time.Time `json:"mmPairedAt,omitzero"`
 	MuteSecurity bool      `json:"muteSecurity,omitempty"`
 }
@@ -100,6 +102,7 @@ type PendingPair struct {
 	ClaimedMM     string    `json:"mm,omitempty"`
 	ClaimedMMUser string    `json:"mmUser,omitempty"`
 	ClaimedMMBot  string    `json:"mmBot,omitempty"`
+	ClaimedMMSrv  string    `json:"mmServer,omitempty"`
 	ClaimedAt     time.Time `json:"cat,omitzero"`
 }
 
@@ -637,6 +640,10 @@ func (s *Service) claimPairCode(ctx context.Context, code string, tgUserID int64
 // ClaimMMPairCode claims an active pair code from a Mattermost-compatible DM.
 // Enforces 5 wrong tries per MM user ID in 15 minutes and one MM user per k9w account.
 func (s *Service) ClaimMMPairCode(ctx context.Context, code, mmUserID, mmUsername, botHash string) (username string, retryAfter time.Duration, err error) {
+	return s.claimMMPairCode(ctx, code, mmUserID, mmUsername, botHash, "")
+}
+
+func (s *Service) claimMMPairCode(ctx context.Context, code, mmUserID, mmUsername, botHash, server string) (username string, retryAfter time.Duration, err error) {
 	want := []byte(hashPairCode(code))
 	mmKey := "mm:" + mmUserID
 	var outErr error
@@ -684,6 +691,7 @@ func (s *Service) ClaimMMPairCode(ctx context.Context, code, mmUserID, mmUsernam
 		p.ClaimedMM = mmUserID
 		p.ClaimedMMUser = clipRunes(mmUsername, 64)
 		p.ClaimedMMBot = botHash
+		p.ClaimedMMSrv = server
 		p.ClaimedAt = now
 		p.ExpiresAt = now.Add(pairCodeTTL)
 		st.PendingPairs[matchedKey] = p
@@ -778,6 +786,7 @@ func (s *Service) confirmPairing(ctx context.Context, username, userID string, e
 			base.MMUserID = pend.ClaimedMM
 			base.MMUsername = pend.ClaimedMMUser
 			base.MMBot = pend.ClaimedMMBot
+			base.MMServer = pend.ClaimedMMSrv
 			base.MMPairedAt = now
 			res = base
 		default:
@@ -921,7 +930,7 @@ func (s *Service) UnpairMattermost(ctx context.Context, username string) (remove
 			removed = p
 			existed = true
 			dropMMState(st, p.MMUserID)
-			p.MMUserID, p.MMUsername, p.MMBot, p.MMPairedAt = "", "", "", time.Time{}
+			p.MMUserID, p.MMUsername, p.MMBot, p.MMServer, p.MMPairedAt = "", "", "", "", time.Time{}
 			if p.TGUserID == 0 {
 				delete(st.Pairings, username)
 			} else {
@@ -974,6 +983,52 @@ func (s *Service) PairingByMM(ctx context.Context, mmUserID string) (Pairing, bo
 		}
 	}
 	return Pairing{}, false, nil
+}
+
+// mmServerOf is the chat server that vouched for the user of p. An older
+// pairing did not store it: then it is the server of its bot, or the only
+// one there is; "" when neither says.
+func (s *Service) mmServerOf(ctx context.Context, p Pairing) string {
+	if p.MMServer != "" {
+		return p.MMServer
+	}
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		return ""
+	}
+	only, several := "", false
+	for _, c := range s.clusters() {
+		chs, err := s.channelsFromData(snap.Data, c.ID)
+		if err != nil {
+			continue
+		}
+		for _, ch := range chs {
+			if ch.rec.Type != ChannelMattermost || ch.mmCfg.APIURL == "" {
+				continue
+			}
+			u, err := validateMMAPIURL(ch.mmCfg.APIURL)
+			if err != nil {
+				continue
+			}
+			if ch.tok != "" && tokenHash(ch.tok) == p.MMBot {
+				return u
+			}
+			several = several || (only != "" && only != u)
+			only = u
+		}
+	}
+	if several {
+		return ""
+	}
+	return only
+}
+
+// mmImpostor says whether mmUserID, as server names it, is paired through
+// another server. Each server hands out its own IDs, so whoever runs a second
+// one could write under the ID of somebody on the first.
+func (s *Service) mmImpostor(ctx context.Context, mmUserID, server string) bool {
+	p, ok, err := s.PairingByMM(ctx, mmUserID)
+	return err == nil && ok && s.mmServerOf(ctx, p) != server
 }
 
 // CheckOTPLock reports whether username is temporarily locked from Telegram OTP attempts.

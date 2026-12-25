@@ -442,6 +442,9 @@ func clean(labels, annotations map[string]string) (model.LabelSet, model.LabelSe
 		if !validName(k) {
 			return nil, nil, false
 		}
+		if am.ReservedLabel(k) {
+			continue
+		}
 		if v = am.Clip(v, amingest.MaxLabelValue); v != "" {
 			ls[model.LabelName(k)] = model.LabelValue(v)
 		}

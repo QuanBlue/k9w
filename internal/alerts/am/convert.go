@@ -2,6 +2,7 @@ package am
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-openapi/strfmt"
@@ -52,6 +53,49 @@ func GettableSilence(sil *pb.Silence, now time.Time) (*models.GettableSilence, e
 	return out, nil
 }
 
+// All clusters keep their silences in one Secret of 1 MiB, so what one silence
+// may hold is bounded.
+const (
+	maxSilenceMatchers    = 32
+	maxSilenceComment     = 1024
+	maxSilenceText        = 1024 // a matcher's name or value, an annotation
+	maxSilenceAnnotations = 16
+	maxSilenceBytes       = 8 << 10
+	reservedAnnotation    = "k9w.io/"
+)
+
+func checkSilenceSize(s *models.PostableSilence) error {
+	tooLong := func(what string, limit int) error {
+		return fmt.Errorf("%w: %s is longer than %d bytes", ErrInvalid, what, limit)
+	}
+	if len(s.Matchers) > maxSilenceMatchers {
+		return fmt.Errorf("%w: a silence has at most %d matchers", ErrInvalid, maxSilenceMatchers)
+	}
+	if len(s.Annotations) > maxSilenceAnnotations {
+		return fmt.Errorf("%w: a silence has at most %d annotations", ErrInvalid, maxSilenceAnnotations)
+	}
+	n := len(*s.Comment)
+	if n > maxSilenceComment {
+		return tooLong("the comment", maxSilenceComment)
+	}
+	for _, m := range s.Matchers {
+		if len(*m.Name) > maxSilenceText || len(*m.Value) > maxSilenceText {
+			return tooLong("a matcher", maxSilenceText)
+		}
+		n += len(*m.Name) + len(*m.Value)
+	}
+	for k, v := range s.Annotations {
+		if len(k) > maxSilenceText || len(v) > maxSilenceText {
+			return tooLong("an annotation", maxSilenceText)
+		}
+		n += len(k) + len(v)
+	}
+	if n > maxSilenceBytes {
+		return tooLong("the silence", maxSilenceBytes)
+	}
+	return nil
+}
+
 // PostableSilence checks a silence of API v2 as upstream's API does and
 // converts it. The error wraps ErrInvalid.
 func PostableSilence(s *models.PostableSilence, now time.Time) (*pb.Silence, error) {
@@ -60,6 +104,9 @@ func PostableSilence(s *models.PostableSilence, now time.Time) (*pb.Silence, err
 	}
 	if err := s.Validate(strfmt.Default); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if err := checkSilenceSize(s); err != nil {
+		return nil, err
 	}
 	start, end := time.Time(*s.StartsAt), time.Time(*s.EndsAt)
 	if start.After(end) {
@@ -97,7 +144,10 @@ func PostableSilence(s *models.PostableSilence, now time.Time) (*pb.Silence, err
 	}
 	sil.MatcherSets = []*pb.MatcherSet{set}
 	for k, v := range s.Annotations {
-		sil.Annotations[k] = v
+		// Only k9w says which object a mute is about.
+		if !strings.HasPrefix(k, reservedAnnotation) {
+			sil.Annotations[k] = v
+		}
 	}
 	return sil, nil
 }

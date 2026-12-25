@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/prometheus/common/model"
+
+	"github.com/QuanBlue/k9w/internal/alerts/am"
 )
 
 // The limits of what one request, one alert and one cluster may hold.
@@ -144,6 +146,9 @@ func normalize(r raw, now time.Time, resolveTimeout time.Duration) (*entry, erro
 	for k, v := range r.Labels {
 		if !validName(k) {
 			return nil, fmt.Errorf("invalid label name %q", clip(k, 40))
+		}
+		if am.ReservedLabel(k) {
+			continue
 		}
 		v = clip(v, MaxLabelValue)
 		if v == "" {

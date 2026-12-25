@@ -374,7 +374,7 @@ func (s *Service) PutAMConfig(ctx context.Context, cluster, yaml string, b am.Bi
 	for _, c := range s.configChannels(ctx, cid) {
 		known[c.ID] = true
 	}
-	cfg, err := am.ParseConfig(text, eb, am.Checks{Channel: func(id string) bool { return known[id] }, URL: checkURL})
+	cfg, err := am.ParseConfig(text, eb, am.Checks{Channel: func(id string) bool { return known[id] }, URL: checkURL, Save: true})
 	if err != nil {
 		return ConfigChange{}, err
 	}

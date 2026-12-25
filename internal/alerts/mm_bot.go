@@ -22,6 +22,7 @@ import (
 const (
 	mmNotLinkedText      = "This channel is not configured for k9w alerts."
 	mmNotPairedText      = "Your account is not paired with k9w. Generate a pairing code in k9w Profile and send `pair <code>` here."
+	mmOtherServerText    = "⚠️ **Paired through another chat server**\nUnpair in k9w > Profile > Chat apps, then pair again from here."
 	mmUnavailableText    = "⚠️ **Private chat unavailable**\nPairing and private Secret viewing are not available right now."
 	mmNoTOTPText         = "⚠️ **Authenticator app (TOTP) required**\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first — passkeys cannot be used in chat."
 	mmPrivateLockedTxt   = "🔒 **Private session locked**\nSend your 6-digit k9w authenticator code (TOTP) to open a 30-min window."
@@ -301,6 +302,11 @@ func (s *Service) onMMPosted(
 	}
 
 	if private {
+		if s.mmImpostor(ctx, post.UserID, c.apiURL) {
+			s.log.Warn("alerts: a direct message was ignored: its user is paired through another chat server", "mmUser", post.UserID)
+			s.mmReply(ctx, m, post.ChannelID, "", mmOtherServerText)
+			return
+		}
 		var clusterIDs []string
 		if getClusters != nil {
 			clusterIDs = getClusters()
@@ -429,6 +435,10 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		}
 	}
 	if len(activeClusters) == 0 {
+		return
+	}
+	if s.mmImpostor(ctx, post.UserID, c.apiURL) {
+		s.log.Warn("alerts: a message was ignored: its user is paired through another chat server", "mmUser", post.UserID)
 		return
 	}
 
@@ -857,7 +867,7 @@ func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, 
 	if u, uerr := c.getUser(ctx, post.UserID); uerr == nil && u.Username != "" {
 		mmName = u.Username // sender_name may be a display name on some platforms
 	}
-	username, wait, err := s.ClaimMMPairCode(ctx, code, post.UserID, mmName, tokHash)
+	username, wait, err := s.claimMMPairCode(ctx, code, post.UserID, mmName, tokHash, c.apiURL)
 	switch {
 	case err == nil:
 		s.o.Audit.Record(audit.Event{

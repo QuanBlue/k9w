@@ -41,7 +41,7 @@ func (w *limitWriter) Write(p []byte) (int, error) {
 const maxRangeDepth = 2
 
 func parseTemplate(text string) (*template.Template, error) {
-	t, err := template.New("").Option("missingkey=zero").Funcs(template.FuncMap(amtemplate.DefaultFuncs)).Parse(text)
+	t, err := template.New("").Option("missingkey=zero").Funcs(templateFuncs()).Parse(text)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,8 @@ func rangesOverData(p *parse.PipeNode) bool {
 }
 
 // checkTree refuses what could run for long without writing anything: an
-// execution cannot be stopped once started, and only the output is capped.
+// execution cannot be stopped once started. The output and the values of the
+// functions are capped (templateFuncs).
 // Loops over the data are bounded by the alerts of a group; a loop over a
 // number, a recursive template, or deeply nested loops are not.
 func checkTree(n parse.Node, depth int) error {
@@ -155,11 +156,7 @@ func Execute(text string, data *amtemplate.Data, maxLen int, timeout time.Durati
 
 // CheckTemplate parses a template and runs it once on sample data.
 func CheckTemplate(t *TemplateOverride) error {
-	sample := Data("default", model.LabelSet{"alertname": "Example"}, []*alert.Alert{alert.New(model.Alert{
-		Labels:      model.LabelSet{"alertname": "Example", "severity": "warning", "namespace": "default"},
-		Annotations: model.LabelSet{"summary": "An example alert"},
-		StartsAt:    time.Unix(0, 0).UTC(),
-	}, time.Unix(0, 0).UTC(), false)}, time.Unix(60, 0).UTC(), "")
+	sample := sampleTemplateData()
 	for _, s := range []string{t.Title, t.Text} {
 		if s == "" {
 			continue
@@ -169,6 +166,14 @@ func CheckTemplate(t *TemplateOverride) error {
 		}
 	}
 	return nil
+}
+
+func sampleTemplateData() *amtemplate.Data {
+	return Data("default", model.LabelSet{"alertname": "Example"}, []*alert.Alert{alert.New(model.Alert{
+		Labels:      model.LabelSet{"alertname": "Example", "severity": "warning", "namespace": "default"},
+		Annotations: model.LabelSet{"summary": "An example alert"},
+		StartsAt:    time.Unix(0, 0).UTC(),
+	}, time.Unix(0, 0).UTC(), false)}, time.Unix(60, 0).UTC(), "")
 }
 
 // dataTemplate builds upstream's template data; Data sets the external URL

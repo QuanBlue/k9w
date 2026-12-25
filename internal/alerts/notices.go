@@ -707,9 +707,13 @@ func (s *Service) deliverMMNotice(ctx context.Context, p Pairing, html string, b
 		}
 	}
 	var lastErr error
+	server := s.mmServerOf(ctx, p)
 	for _, b := range bots {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if b.c == nil || b.c.apiURL != server {
+			continue // the ID is another person's there
 		}
 		if err := s.sendMMDirectNotice(ctx, b, p.MMUserID, html); err == nil {
 			if persistBot {

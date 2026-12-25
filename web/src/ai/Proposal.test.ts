@@ -264,4 +264,40 @@ describe("ProposalCard", () => {
     expect(textOf(root3)).toContain("? → ?");
     d3();
   });
+
+  it("renders connect card with container, host:port, and TLS indicator", () => {
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(ProposalCard as any, {
+          card: baseCard({
+            kind: "connect",
+            gvr: "v1/pods",
+            namespace: "prod",
+            name: "api-0",
+            container: "app",
+            host: "pg.db.svc",
+            port: 5432,
+            tls: true,
+            impact: "runs a read-only DNS, TCP and TLS probe from container app to pg.db.svc:5432 (no login, no credentials)",
+            warnings: [],
+          }),
+          pending: true,
+          now: NOW,
+          busy: false,
+          armed: true,
+          typed: "",
+          onTyped: vi.fn(),
+          onConfirm: vi.fn(),
+          onReject: vi.fn(),
+        }) as any,
+      root,
+    );
+    const out = textOf(root);
+    expect(out).toContain("Test connection");
+    expect(out).toContain("pods/prod/api-0");
+    expect(out).toContain("app");
+    expect(out).toContain("pg.db.svc:5432 (TLS)");
+    dispose();
+  });
 });

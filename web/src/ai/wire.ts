@@ -75,7 +75,7 @@ export interface Question {
   options: string[];
 }
 
-export type ActionKind = "scale" | "restart" | "delete" | "apply" | "helm_rollback";
+export type ActionKind = "scale" | "restart" | "delete" | "apply" | "helm_rollback" | "connect";
 
 export interface Card {
   id: string;
@@ -96,6 +96,10 @@ export interface Card {
   resourceVersion?: string;
   revisionFrom?: number;
   revisionTo?: number;
+  container?: string;
+  host?: string;
+  port?: number;
+  tls?: boolean;
   impact?: string;
   /** Server-made cautions (a system namespace, a large scale-up); such a card asks for the name. */
   warnings?: string[];

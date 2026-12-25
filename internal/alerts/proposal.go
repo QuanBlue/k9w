@@ -25,6 +25,7 @@ var actionTitles = map[string]string{
 	ai.ActionDelete:       "Delete",
 	ai.ActionApply:        "Edit",
 	ai.ActionHelmRollback: "Helm rollback",
+	ai.ActionConnect:      "Test connection",
 }
 
 // resourceOf is the resource of a GVR string ("apps/v1/deployments").
@@ -60,6 +61,12 @@ func formatProposal(c *ai.Card, cluster, displayName string, linked bool, now ti
 		fmt.Fprintf(&b, "Replicas: <code>%d → %d</code>\n", *c.ReplicasFrom, *c.ReplicasTo)
 	case c.Kind == ai.ActionHelmRollback:
 		fmt.Fprintf(&b, "Revision: <code>%d → %d</code>\n", c.RevisionFrom, c.RevisionTo)
+	case c.Kind == ai.ActionConnect:
+		tlsNote := ""
+		if c.TLS {
+			tlsNote = " (TLS)"
+		}
+		fmt.Fprintf(&b, "Container: <code>%s</code>\nTarget: <code>%s:%d%s</code>\n", escape(c.Container), escape(c.Host), c.Port, tlsNote)
 	case c.Kind == ai.ActionApply:
 		b.WriteString(formatDiff(c))
 	}

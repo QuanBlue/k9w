@@ -26,7 +26,7 @@ var readViews = map[string]string{
 // pickers of the page ask on their own, or routes with audit lines of their own.
 var unreadRoutes = map[string]bool{
 	"me": true, "session": true, "manifest.webmanifest": true, "clusters": true, "namespaces": true, "resources": true,
-	"cani": true, "ai": true, "portforward": true, "terminal": true, "auth": true, "admin": true,
+	"cani": true, "ai": true, "portforward": true, "terminal": true, "connect": true, "auth": true, "admin": true,
 	"scale": true, "restart": true, "restore": true,
 }
 

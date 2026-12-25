@@ -204,8 +204,11 @@ func (t *turn) asked() string {
 
 // policyObject is the object of act as the audit log names it.
 func policyObject(act Action) string {
-	if act.Kind == ActionHelmRollback {
+	switch act.Kind {
+	case ActionHelmRollback:
 		return kube.HelmGVR.String()
+	case ActionConnect:
+		return "v1/pods"
 	}
 	return act.GVR
 }

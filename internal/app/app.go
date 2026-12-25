@@ -1226,10 +1226,11 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 	}
 	ub, kind := aiUsageBackend(cfg, d, usage)
 	ub = d.guard.wrap(ub)
-	var enabledFn, readOnlyFn, secretRevealFn func() bool
+	var enabledFn, readOnlyFn, execEnabledFn, secretRevealFn func() bool
 	if rt != nil {
 		enabledFn = func() bool { return rt.Features().AI }
 		readOnlyFn = func() bool { return rt.Features().ReadOnly }
+		execEnabledFn = func() bool { return rt.Features().Exec }
 		secretRevealFn = func() bool { return rt.Features().SecretReveal }
 	}
 	svc, _ := ai.NewService(ai.Options{
@@ -1263,6 +1264,8 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		RightSizingOn:  rsOn,
 		ReadOnly:       cfg.Features.ReadOnly,
 		ReadOnlyFn:     readOnlyFn,
+		ExecEnabled:    cfg.Features.Exec,
+		ExecEnabledFn:  execEnabledFn,
 		EnabledFn:      enabledFn,
 		SecretReveal:   cfg.Features.SecretReveal,
 		SecretRevealFn: secretRevealFn,

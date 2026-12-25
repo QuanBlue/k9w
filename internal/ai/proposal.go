@@ -73,6 +73,8 @@ func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act
 		if problem == "" && card.Blocked == "" && s.opt.Can != nil {
 			rollback, rollbackErr = r.RollbackAccess(ctx, act.Namespace, manifests[0], manifests[1])
 		}
+	} else if act.Kind == ActionConnect {
+		problem = s.connectCard(ctx, r, act, &card)
 	} else {
 		problem = s.objectCard(ctx, r, act, &card)
 	}
@@ -88,7 +90,11 @@ func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act
 			}
 		}
 	}
-	if card.Blocked == "" && s.readOnly() {
+	if act.Kind == ActionConnect {
+		if card.Blocked == "" && !s.execEnabled() {
+			card.Blocked = "shell access is disabled on this server; test the connection by hand"
+		}
+	} else if card.Blocked == "" && s.readOnly() {
 		card.Blocked = "this server is read-only; apply the change by hand"
 	}
 	if card.Blocked == "" && rollbackErr != nil {
@@ -172,6 +178,11 @@ func writeAccess(c Card) []kube.Access {
 		return []kube.Access{
 			{Verb: "create", Version: "v1", Resource: "secrets", Namespace: c.Namespace},
 			{Verb: "update", Version: "v1", Resource: "secrets", Namespace: c.Namespace},
+		}
+	}
+	if c.Kind == ActionConnect {
+		return []kube.Access{
+			{Verb: "create", Version: "v1", Resource: "pods", Subresource: "exec", Namespace: c.Namespace, Name: c.Name},
 		}
 	}
 	gvr, err := kube.ParseGVR(c.GVR)
@@ -738,6 +749,9 @@ func targetMismatch(obj, live kube.Object, gvr kube.GVR, res kube.APIResource, n
 func (p *pending) decision(now time.Time, browser, detail string) (text, outcome string) {
 	switch {
 	case p.used && p.finished && p.execOutcome == OutcomeDone:
+		if p.card.Kind == ActionConnect && p.execDetail != "" {
+			return "The person confirmed. Connection test result: " + p.execDetail, OutcomeDone
+		}
 		return "The person confirmed. The action was carried out successfully.", OutcomeDone
 	case p.used && p.finished:
 		d := p.execDetail
@@ -960,6 +974,8 @@ func matchesCard(c *Card, ex Executed, conflicted bool) bool {
 		return sameBytes(ex.Body, []byte(c.After)) || bodyIsYAML(ex.Body, c.After)
 	case ActionHelmRollback:
 		return ex.Revision == c.RevisionTo
+	case ActionConnect:
+		return ex.Container == c.Container && ex.Host == c.Host && ex.Port == c.Port && ex.TLS == c.TLS
 	}
 	return true
 }

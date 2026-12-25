@@ -225,6 +225,7 @@ const (
 	ActionDelete       = "delete"
 	ActionApply        = "apply"
 	ActionHelmRollback = "helm_rollback"
+	ActionConnect      = "connect"
 )
 
 // Action is a change the model proposes. It is input from the model and is
@@ -240,6 +241,11 @@ type Action struct {
 	YAML string `json:"yaml,omitempty"`
 	// Revision is the release revision to return to (helm_rollback).
 	Revision int `json:"revision,omitempty"`
+	// Connect: container, target host/IP, TCP port, and optional TLS handshake check.
+	Container string `json:"container,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	TLS       bool   `json:"tls,omitempty"`
 	// Reason, Risk and Undo are the model's words; the card shows them as such.
 	Reason string `json:"reason"`
 	Risk   string `json:"risk"`
@@ -278,6 +284,11 @@ type Card struct {
 	// Helm rollback: current and target revision.
 	RevisionFrom int `json:"revisionFrom,omitempty"`
 	RevisionTo   int `json:"revisionTo,omitempty"`
+	// Connect: container, target host/IP, TCP port, and whether to test TLS.
+	Container string `json:"container,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	TLS       bool   `json:"tls,omitempty"`
 	// Impact is a short server-made note: owner, pods affected.
 	Impact string `json:"impact,omitempty"`
 	// Warnings are server-made cautions (a system namespace, a large scale-up);
@@ -298,6 +309,11 @@ type Executed struct {
 	// Body is the request body of an apply, byte for byte.
 	Body     []byte
 	Revision int
+	// Connect fields checked against the card.
+	Container string
+	Host      string
+	Port      int
+	TLS       bool
 	// Force is the force flag of an apply or of a delete; GracePeriodSeconds and
 	// PropagationPolicy are options of a delete the request carried. A card
 	// proposes none of them (see matchesCard).

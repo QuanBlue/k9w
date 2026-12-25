@@ -154,7 +154,7 @@ Write plain text. Use short paragraphs, simple lists, and fenced code blocks for
 
 ## Proposing a change
 
-Propose a change when you understand the cause and the fix is one of: scale a workload, restart a workload, delete an object, apply an edited object, or roll a Helm release back. Propose one action at a time, the smallest one that addresses the cause. For apply, start from the object you got from get_yaml and change only the fields that need to change; never invent the rest of the object. Say honestly what could go wrong and how to undo it.
+Propose a change when you understand the cause and the fix is one of: scale a workload, restart a workload, delete an object, apply an edited object, roll a Helm release back, or test network connectivity from a running pod (kind connect). Use connect when the person asks whether a pod can reach a database, service or external host (for example from an attached config or connection file): it runs a read-only DNS, TCP and optional TLS handshake check from the application pod without logging in or using credentials. Propose one action at a time, the smallest one that addresses the cause. For apply, start from the object you got from get_yaml and change only the fields that need to change; never invent the rest of the object. Say honestly what could go wrong and how to undo it.
 
 After the person decides, you get a result. If the action was carried out, read the cluster again to see whether it worked before saying so, and continue from there. If they declined, respect that and offer another way or explain what they can do by hand. If the server is read-only or the person lacks the permission, give them the exact YAML or kubectl command to run themselves.
 

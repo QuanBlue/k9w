@@ -665,6 +665,26 @@ export const rollbackHelm = (ns: string, name: string, revision: number, headers
   request<{ revision: number }>(`${helmBase(ns, name)}/rollback`, { method: "POST", body: { revision }, headers });
 export const uninstallHelm = (ns: string, name: string) => request<object>(helmBase(ns, name), { method: "DELETE", body: {} });
 
+export interface ConnectResult {
+  dns: string;
+  tcp: string;
+  tls: string;
+  latencyMs?: number;
+  summary: string;
+}
+
+export const connectPod = (
+  ns: string,
+  pod: string,
+  body: { container: string; host: string; port: number; tls: boolean },
+  headers?: Record<string, string>,
+) =>
+  request<ConnectResult>(`/api/connect/${encodeURIComponent(ns)}/${encodeURIComponent(pod)}`, {
+    method: "POST",
+    body,
+    headers,
+  });
+
 // ---- port forwarding (docs/api.md) ----
 
 export interface PortForward {

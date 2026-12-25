@@ -40,7 +40,7 @@ func homeCluster(cluster string) bool { return cluster == "" || cluster == "defa
 // recording never delays an answer.
 func (s *Server) noteWrite(cluster string, c *kube.Client, ev audit.Event) {
 	if s.history == nil || !homeCluster(cluster) || ev.Name == "" ||
-		ev.Action == audit.ObjectDelete || ev.Action == audit.SecretReveal {
+		ev.Action == audit.ObjectDelete || ev.Action == audit.SecretReveal || ev.Action == audit.PodConnect {
 		return
 	}
 	gvr, err := kube.ParseGVR(ev.Resource)

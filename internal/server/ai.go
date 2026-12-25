@@ -427,3 +427,12 @@ func (ps *proposalState) report(outcome, detail string) {
 	}
 	f(outcome, detail)
 }
+
+// reportProposal records a proposal outcome from inside a handler (for example
+// a connect probe whose summary is returned to the model). Subsequent calls
+// from the gate are no-ops.
+func reportProposal(r *http.Request, outcome, detail string) {
+	if ps, _ := r.Context().Value(proposalKey{}).(*proposalState); ps != nil {
+		ps.report(outcome, detail)
+	}
+}

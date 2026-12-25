@@ -244,6 +244,8 @@ type Server struct {
 	proposals proposals
 	aiKeys    AIKeys
 	prefs     Prefs
+	// connectExec overrides kube.Client.Exec for POST /api/connect in tests.
+	connectExec func(ctx context.Context, ns, pod string, o kube.ExecOptions) (int, error)
 	// rightSizing is nil when the feature is off.
 	rightSizing          *rightsizing.Engine
 	rightSizingOn        func() bool
@@ -538,6 +540,7 @@ func New(o Options) (*Server, error) {
 	s.helmRoutes(mux)
 	s.portForwardRoutes(mux)
 	mux.Handle("/api/terminal/{session}/{op}", http.HandlerFunc(s.handleTerminalFile))
+	mux.Handle("/api/connect/{ns}/{pod}", postOnly(s.handleConnect()))
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
 	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}", s.api(s.handleXRay))
 	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleXRay))

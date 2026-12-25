@@ -36,6 +36,11 @@ type Options struct {
 	// never executable. ReadOnlyFn, when set, supplies it dynamically.
 	ReadOnly   bool
 	ReadOnlyFn func() bool
+	// ExecEnabled is the server's exec feature flag: connect proposals are
+	// executable only when pod exec is enabled. ExecEnabledFn supplies it
+	// dynamically.
+	ExecEnabled   bool
+	ExecEnabledFn func() bool
 	// EnabledFn, when set, says whether the assistant is on now (feature-ai can
 	// be switched at runtime). While it is off nobody may use the assistant and
 	// nothing is sent to a model provider.
@@ -424,6 +429,13 @@ func (s *Service) readOnly() bool {
 		return s.opt.ReadOnlyFn()
 	}
 	return s.opt.ReadOnly
+}
+
+func (s *Service) execEnabled() bool {
+	if s.opt.ExecEnabledFn != nil {
+		return s.opt.ExecEnabledFn()
+	}
+	return s.opt.ExecEnabled
 }
 
 // Enabled reports whether the assistant is switched on (Options.EnabledFn).

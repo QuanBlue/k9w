@@ -3,7 +3,7 @@
 // to carry out. The server compares the request with the proposal it stored; nothing here
 // is trusted for what really happened.
 
-import { ApiError, applyYaml, deleteObject, objectPath, restartObject, rollbackHelm, scaleObject, serverMessage } from "../api";
+import { ApiError, applyYaml, connectPod, deleteObject, objectPath, restartObject, rollbackHelm, scaleObject, serverMessage, type ConnectResult } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { writeErrorText } from "../writes";
 import { visible } from "./safe";
@@ -39,6 +39,7 @@ export const ACTION_TITLES: Record<Card["kind"], string> = {
   delete: "Delete",
   apply: "Apply",
   helm_rollback: "Helm rollback",
+  connect: "Test connection",
 };
 
 /** The write request for a card, ready to run. Throws for a card that cannot be carried out. */
@@ -47,6 +48,10 @@ export function writeCall(c: Card, force = false): () => Promise<unknown> {
   if (c.kind === "helm_rollback") {
     if (!c.revisionTo) throw new Error("the proposal names no revision");
     return () => rollbackHelm(c.namespace, c.name, c.revisionTo!, hdr);
+  }
+  if (c.kind === "connect") {
+    if (!c.container || !c.host || !c.port) throw new Error("the proposal is missing connection target details");
+    return () => connectPod(c.namespace, c.name, { container: c.container!, host: c.host!, port: c.port!, tls: !!c.tls }, hdr);
   }
   const g = parseGvr(c.gvr);
   if (!g) throw new Error("the proposal names no resource");
@@ -92,7 +97,10 @@ export async function execute(c: Card, force = false): Promise<Result> {
   const what = ACTION_TITLES[c.kind].toLowerCase();
   try {
     const call = writeCall(c, force);
-    await withStepUp(call, `${ACTION_TITLES[c.kind]} ${targetOf(c)}`);
+    const res = await withStepUp(call, `${ACTION_TITLES[c.kind]} ${targetOf(c)}`);
+    if (c.kind === "connect" && res && typeof res === "object" && "summary" in res && typeof (res as ConnectResult).summary === "string") {
+      return { outcome: "done", detail: cut((res as ConnectResult).summary) };
+    }
     return { outcome: "done", detail: "" };
   } catch (e) {
     if (e instanceof ApiError) {

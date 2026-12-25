@@ -82,6 +82,10 @@ var (
 	ExecEnd        = Action{"exec_end"}
 	DebugStart     = Action{"debug_start"}
 	DebugEnd       = Action{"debug_end"}
+	// PodConnect is a read-only DNS/TCP/TLS connectivity probe run from a pod
+	// container (Resource "v1/pods", Namespace and Name the pod). Only fixed
+	// status keywords are recorded, never raw container output.
+	PodConnect = Action{"pod_connect"}
 	// TerminalFile is a file uploaded to or downloaded from a container through
 	// an open terminal (Resource "pods", Namespace and Name the pod, Detail "dir=up|down
 	// path=<cleaned path> size=<bytes> container=<c> cluster=<id>", and

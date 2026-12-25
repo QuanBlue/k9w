@@ -427,6 +427,10 @@ func (s *Server) auditCSRFDenied(r *http.Request) {
 		if err := helmTargetErr(p[0], p[1]); err == nil {
 			ev.Resource, ev.Namespace, ev.Name = kube.HelmGVR.String(), p[0], p[1]
 		}
+	case len(p) == 2 && action == audit.PodConnect:
+		if p[0] != "" && kube.ValidNamespace(p[0]) && p[1] != "" && kube.ValidName(p[1]) {
+			ev.Resource, ev.Namespace, ev.Name = "v1/pods", p[0], p[1]
+		}
 	}
 	s.record(ev)
 }
@@ -449,6 +453,9 @@ func writeAction(method, path string) (audit.Action, string, bool) {
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/restore/"); ok && method == http.MethodPost {
 		return audit.ObjectRestore, rest, true
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/connect/"); ok && method == http.MethodPost {
+		return audit.PodConnect, rest, true
 	}
 	if method == http.MethodPost {
 		for _, op := range actionOps {

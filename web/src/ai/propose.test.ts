@@ -108,6 +108,31 @@ describe("carrying out a proposal", () => {
     expect(calls[0]!.headers[PROPOSAL_HEADER]).toBe("prop-123");
   });
 
+  it("connect: calls POST /api/connect/{ns}/{pod} and returns the server summary as detail", async () => {
+    const calls = fakeFetch([
+      new Response(JSON.stringify({ dns: "ok", tcp: "ok", tls: "ok", latencyMs: 11, summary: "DNS: ok, TCP: ok (11 ms), TLS: ok" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    ]);
+    const r = await execute({
+      ...base,
+      kind: "connect",
+      gvr: "v1/pods",
+      namespace: "prod",
+      name: "api-0",
+      container: "app",
+      host: "pg.db.svc",
+      port: 5432,
+      tls: true,
+    });
+    expect(calls[0]!.url).toBe("/api/connect/prod/api-0");
+    expect(calls[0]!.method).toBe("POST");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ container: "app", host: "pg.db.svc", port: 5432, tls: true });
+    expect(calls[0]!.headers[PROPOSAL_HEADER]).toBe("prop-123");
+    expect(r).toEqual({ outcome: "done", detail: "DNS: ok, TCP: ok (11 ms), TLS: ok" });
+  });
+
   it("a 409 proposal_mismatch is reported as failed with a fixed text", async () => {
     fakeFetch([err(409, "proposal_mismatch", "request differs from the proposal")]);
     expect(await execute(base)).toEqual({ outcome: "failed", detail: MISMATCH_TEXT });

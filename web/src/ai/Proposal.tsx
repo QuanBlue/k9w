@@ -86,6 +86,17 @@ export function ProposalCard(props: ProposalProps): JSX.Element {
             {c().revisionFrom ?? "?"} → {c().revisionTo ?? "?"}
           </Fact>
         </Show>
+        <Show when={c().kind === "connect"}>
+          <Show when={c().container}>
+            <Fact k="container">{visible(c().container ?? "")}</Fact>
+          </Show>
+          <Show when={c().host && c().port}>
+            <Fact k="target">
+              {visible(c().host ?? "")}:{c().port}
+              {c().tls ? " (TLS)" : ""}
+            </Fact>
+          </Show>
+        </Show>
         <Show when={c().impact}>
           <Fact k="impact">{visible(c().impact ?? "")}</Fact>
         </Show>

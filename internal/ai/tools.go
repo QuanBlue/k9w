@@ -161,17 +161,21 @@ func allToolDefs() []ToolDef {
 		{ToolAskUser, "Ask the person a question when you need a fact only they know (which environment, what changed, whether a downtime is acceptable). Do not use it for anything you can read from the cluster. At most 4 short options; the person can always type another answer. Ends your turn until they answer.",
 			objSchema(prop{"question", tStr, "The question, one or two sentences."},
 				prop{"options", `"type":"array","items":{"type":"string"}`, "0 to 4 short answers the person can click; [] for a free-text answer."})},
-		{ToolProposeAction, "Propose ONE change to the cluster. This does NOT execute anything: a person sees a card with your reason and risk and must confirm it. Propose one action at a time and wait for the outcome. For kind apply, yaml must be the complete object as returned by get_yaml with only the intended fields changed. Use restart for a rollout restart of a workload, scale with replicas, delete for one object, helm_rollback with revision (gvr is ignored).",
-			objSchema(prop{"kind", `"type":"string","enum":["scale","restart","delete","apply","helm_rollback"]`, "The kind of change."},
-				prop{"gvr", tStr, `Resource type, e.g. "apps/v1/deployments"; "" for helm_rollback.`},
+		{ToolProposeAction, "Propose ONE change or connectivity check to the cluster. This does NOT execute anything: a person sees a card with your reason and risk and must confirm it. Propose one action at a time and wait for the outcome. For kind apply, yaml must be the complete object as returned by get_yaml with only the intended fields changed. Use restart for a rollout restart of a workload, scale with replicas, delete for one object, helm_rollback with revision (gvr is ignored), or connect to test DNS/TCP/TLS reachability from a running pod to host:port (gvr is ignored; namespace and name identify the pod).",
+			objSchema(prop{"kind", `"type":"string","enum":["scale","restart","delete","apply","helm_rollback","connect"]`, "The kind of action."},
+				prop{"gvr", tStr, `Resource type, e.g. "apps/v1/deployments"; "" for helm_rollback and connect.`},
 				prop{"namespace", tStr, `Namespace; "" for cluster-scoped objects.`},
-				prop{"name", tStr, "Object name, or Helm release name for helm_rollback."},
+				prop{"name", tStr, "Object name, Helm release name for helm_rollback, or Pod name for connect."},
 				prop{"replicas", tInt, "New replica count for scale; 0 for every other kind."},
 				prop{"yaml", tStr, `The whole object after the change for apply; "" for every other kind.`},
 				prop{"revision", tInt, "Revision to return to for helm_rollback; 0 for every other kind."},
-				prop{"reason", tStr, "Why this change helps, one or two sentences."},
+				prop{"container", tStr, `Container name for connect ("" if the pod has only one container); "" for every other kind.`},
+				prop{"host", tStr, `Target hostname or IP address for connect; "" for every other kind.`},
+				prop{"port", tInt, "Target TCP port (1-65535) for connect; 0 for every other kind."},
+				prop{"tls", tBool, "Also test TLS handshake for connect; false for every other kind."},
+				prop{"reason", tStr, "Why this action helps, one or two sentences."},
 				prop{"risk", tStr, "What could go wrong or who is affected."},
-				prop{"undo", tStr, "How to undo it."})},
+				prop{"undo", tStr, "How to undo it (or note that connect is read-only)."})},
 	}
 }
 
@@ -202,6 +206,9 @@ type args struct {
 	All           bool    `json:"all"`
 	Replicas      float64 `json:"replicas"`
 	YAML          string  `json:"yaml"`
+	Host          string  `json:"host"`
+	Port          float64 `json:"port"`
+	TLS           bool    `json:"tls"`
 	Reason        string  `json:"reason"`
 	Risk          string  `json:"risk"`
 	Undo          string  `json:"undo"`
@@ -386,8 +393,31 @@ func ParseAction(call ToolCall) (Action, error) {
 			return Action{}, errors.New("revision must be a whole number >= 1")
 		}
 		act.Revision = int(rev)
+	case ActionConnect:
+		if a.Namespace == "" {
+			return Action{}, errors.New("namespace is required for connect")
+		}
+		if !kube.ValidName(a.Name) {
+			return Action{}, errors.New("name is not a valid pod name")
+		}
+		if a.Container != "" && !kube.ValidName(a.Container) {
+			return Action{}, errors.New("container is not a valid container name")
+		}
+		host := strings.TrimSpace(a.Host)
+		if !ValidProbeHost(host) {
+			return Action{}, errors.New("host must be a valid hostname or IP address (link-local, unspecified and multicast addresses are not allowed)")
+		}
+		port, ok := intArg(a.Port, 1, 65535)
+		if !ok {
+			return Action{}, errors.New("port must be a whole number from 1 to 65535")
+		}
+		act.GVR = "v1/pods"
+		act.Container = a.Container
+		act.Host = host
+		act.Port = int(port)
+		act.TLS = a.TLS
 	default:
-		return Action{}, errors.New("kind must be one of scale, restart, delete, apply, helm_rollback")
+		return Action{}, errors.New("kind must be one of scale, restart, delete, apply, helm_rollback, connect")
 	}
 	return act, nil
 }

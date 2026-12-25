@@ -37,3 +37,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0029](0029-alertmanager.md) | k9w as an Alertmanager for Prometheus and VictoriaMetrics | Accepted |
 | [0030](0030-traffic-map.md) | Traffic map from existing metrics | Accepted |
 | [0031](0031-user-statistics-and-event-log.md) | Statistics per user and an event log with refused questions (extends 0008, 0014) | Accepted |
+| [0032](0032-read-audit-and-write-start.md) | Reads in the audit log, a line before each write, Loki (extends 0031) | Accepted |

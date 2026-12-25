@@ -16,6 +16,17 @@
 {{- if and (not $hook.url) (or (not (empty ($hook.tokenSecret).name)) (not (empty $hook.caConfigMap))) -}}
 {{- fail "audit.webhook.tokenSecret.name and audit.webhook.caConfigMap require audit.webhook.url" -}}
 {{- end -}}
+{{- if and (hasPrefix "http://" ($hook.url | default "")) (not (regexMatch "^http://(localhost|127(\\.[0-9]{1,3}){3}|\\[::1\\])([:/]|$)" $hook.url)) -}}
+{{- if not $hook.allowHTTP -}}
+{{- fail "audit.webhook.url is plain http: use https, or set audit.webhook.allowHTTP=true for a collector inside the cluster" -}}
+{{- end -}}
+{{- if ($hook.tokenSecret).name -}}
+{{- fail "audit.webhook.tokenSecret with a plain http audit.webhook.url would send the token in the clear: use https" -}}
+{{- end -}}
+{{- end -}}
+{{- if and $hook.lokiTenant (ne (toString $hook.format) "loki") -}}
+{{- fail "audit.webhook.lokiTenant requires audit.webhook.format=loki" -}}
+{{- end -}}
 {{- $hookToken := and $hook.url (not (empty ($hook.tokenSecret).name)) -}}
 {{- $hookCA := and $hook.url (not (empty $hook.caConfigMap)) -}}
 {{- /* Above one pod the pods are rolled one by one and told how many they are. */ -}}
@@ -378,9 +389,25 @@ spec:
             - name: K9W_AUDIT_FILE
               value: /var/lib/k9w-audit/audit.jsonl
             {{- end }}
+            {{- if has (toString (.Values.audit).reads) (list "objects" "all") }}
+            - name: K9W_AUDIT_READS
+              value: {{ .Values.audit.reads | quote }}
+            {{- end }}
             {{- if $hook.url }}
             - name: K9W_AUDIT_WEBHOOK_URL
               value: {{ $hook.url | quote }}
+            {{- with $hook.format }}
+            - name: K9W_AUDIT_WEBHOOK_FORMAT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $hook.lokiTenant }}
+            - name: K9W_AUDIT_WEBHOOK_LOKI_TENANT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $hook.allowHTTP }}
+            - name: K9W_AUDIT_WEBHOOK_ALLOW_HTTP
+              value: "true"
+            {{- end }}
             {{- if $hookToken }}
             - name: K9W_AUDIT_WEBHOOK_TOKEN_FILE
               value: /etc/k9w/audit/token/token

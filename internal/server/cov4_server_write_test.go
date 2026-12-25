@@ -150,7 +150,7 @@ func TestC4Srv_TargetErrors(t *testing.T) {
 		if w := e.do(tt.method, tt.path, `{"replicas":1}`, false); w.Code != 403 || errorCode(t, w) != "csrf_failed" {
 			t.Fatalf("%s: %d %s", tt.path, w.Code, w.Body)
 		}
-		evs := e.rec.Events()
+		evs := ended(e.rec)
 		if len(evs) != 1 || evs[0].Action != tt.want || evs[0].Outcome != audit.Denied || evs[0].Name != "web" {
 			t.Errorf("%s audit: %+v", tt.path, evs)
 		}

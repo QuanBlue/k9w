@@ -284,6 +284,8 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or the `to` (or `kubelet.cidrs`) of an egress rule in use (`ai`, `metrics`, `prometheus`, `audit`, `telegram`, `mattermostCompatible`, `kubelet`, `objectStorage` and its `stsTo`) is empty, instead of only warning in the install notes |
 | `persistence.*` | off | *(Deprecated)* Legacy volume for the data dir, one replica only; prefer `audit.persistence.*` for audit logs ([Persistence](#persistence)) |
 | `audit.persistence.enabled` / `size` / `storageClass` / `accessModes` / `existingClaim` | `false` / `1Gi` / `""` / `[ReadWriteOnce]` / `""` | A volume for the audit log; see [Audit log](#audit-log) |
+| `audit.reads` | `off` | Record who listed or opened what: `off`, `objects` or `all`; see [Reads](#reads) |
+| `audit.webhook.format` / `lokiTenant` / `allowHTTP` | `ndjson` / `""` / `false` | `loki` for the push API of Grafana Loki, its tenant, and plain `http://` inside the cluster; see [Loki](#loki) |
 | `audit.webhook.url` / `tokenSecret.name` / `tokenSecret.key` / `caConfigMap` | `""` / `""` / `token` / `""` | Post audit events to an HTTP endpoint; see [Audit log](#audit-log) |
 | `backup.objectStorage.enabled` | `false` | Scheduled backups to S3-compatible storage (`--backup-s3-bucket` turns it on). Off: the other `backup.*` and `networkPolicy.objectStorage.*` values are not used. See [Scheduled backups](#scheduled-backups-to-object-storage) |
 | `backup.objectStorage.endpoint` / `bucket` | `""` / `""` | Both required when enabled. `endpoint` is `https://…`, or `http://…` with `allowHTTP` (`K9W_BACKUP_S3_ENDPOINT`, `K9W_BACKUP_S3_BUCKET`) |
@@ -2461,7 +2463,10 @@ helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
 
 | Value | Default | |
 |---|---|---|
-| `audit.webhook.url` | `""` | `https://`; `http://` only for a loopback address (a sidecar). No credentials, query or fragment (`--audit-webhook-url`) |
+| `audit.webhook.url` | `""` | `https://`; `http://` for a loopback address (a sidecar), or with `allowHTTP`. No credentials, query or fragment (`--audit-webhook-url`) |
+| `audit.webhook.format` | `ndjson` | `ndjson` or `loki` (`--audit-webhook-format`) |
+| `audit.webhook.lokiTenant` | `""` | `X-Scope-OrgID` of a Loki with several tenants (`--audit-webhook-loki-tenant`) |
+| `audit.webhook.allowHTTP` | `false` | Accept plain `http://`. Refused together with a token (`--audit-webhook-allow-http`) |
 | `audit.webhook.tokenSecret.name` / `key` | `""` / `token` | A Secret with the bearer token, mounted as a file; a rotated token is picked up (`--audit-webhook-token-file`) |
 | `audit.webhook.caConfigMap` | `""` | A ConfigMap with `ca.crt`, trusted instead of the system roots; read at start (`--audit-webhook-ca-file`) |
 
@@ -2469,6 +2474,54 @@ k9w never waits for the collector: up to 10 000 events queue in memory, failed r
 retried, and what does not fit is dropped and counted in the pod log (`audit webhook: events
 were dropped`). What the receiver can rely on, and which addresses are refused, is in
 [security.md](security.md#audit-sinks). Outside Helm the same flags work in every mode.
+
+### Loki
+
+`audit.webhook.format=loki` posts to the push API of Grafana Loki, without an agent in between:
+
+```sh
+helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values \
+  --set audit.webhook.url=http://loki-gateway.monitoring.svc/loki/api/v1/push \
+  --set audit.webhook.format=loki \
+  --set audit.webhook.allowHTTP=true \
+  --set networkPolicy.audit.enabled=true \
+  --set 'networkPolicy.audit.ports={8080}'
+```
+
+The port in `networkPolicy.audit.ports` is the one of the pod behind the Service: 8080 for the
+gateway of the Loki chart, 3100 for Loki itself. Use `https` and a token for a Loki outside the
+cluster. The labels are `app="k9w"` and `log="audit"` or `log="reads"`; everything else is in the
+line:
+
+```logql
+{app="k9w", log="audit"} | json | user="alice" | outcome="denied"
+```
+
+If an agent such as Promtail or Alloy already sends the pods' standard output to Loki, the audit
+log is there already, and the webhook would store it twice.
+
+### Reads
+
+`audit.reads` records who opened what (`object_read`): `objects` for YAML, describe and the like,
+`all` for each list and overview too. Reads that the cluster refuses are always recorded. What a
+line holds is in [security.md](security.md#reads-in-the-audit-log).
+
+- **Where:** standard output and the webhook only. The audit page, the volume and the pod's memory
+  keep changes and sign-ins, so reads cannot push those out, and need no volume of their own.
+- **How much:** about 300 bytes a line. 50 people who open 1000 to 2000 views a day each write 15 to
+  30 MB a day before compression.
+- **Keep it in a log system.** The log of a pod is rotated by the kubelet and deleted with the pod.
+  k9w warns at start when reads are on without a webhook.
+- **Shorter retention for reads in Loki** (needs the compactor with `retention_enabled`):
+
+```yaml
+limits_config:
+  retention_period: 8760h
+  retention_stream:
+    - selector: '{app="k9w", log="reads"}'
+      priority: 1
+      period: 720h
+```
 
 ## Replicas
 

@@ -224,6 +224,15 @@ See [Backup and Restore](Backup-and-Restore).
 
 Always on standard output. Optional: `audit.persistence.enabled` (a volume, one replica) and `audit.webhook.url` (https).
 
+| Value | Default | Purpose |
+|---|---|---|
+| `audit.reads` | `off` | Record who listed or opened what: `objects` (YAML, describe, ...) or `all` (lists too). Reads the cluster refuses are always recorded |
+| `audit.webhook.format` | `ndjson` | `loki` sends to `<loki>/loki/api/v1/push` |
+| `audit.webhook.lokiTenant` | `""` | `X-Scope-OrgID` of a Loki with several tenants |
+| `audit.webhook.allowHTTP` | `false` | Plain `http://`, for a receiver inside the cluster; not with a token |
+
+Reads go to standard output and the webhook only, so keep them in a log system: a pod's log is deleted with the pod. [Loki example and sizes](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#loki).
+
 ## Running outside Helm
 
 Main `serve` flags:

@@ -316,6 +316,20 @@ func (c *conn) auditLogs(st *ioStream, opts kube.LogOptions, err error) {
 	c.audit(ev)
 }
 
+// auditList records that the user opened a list, or was refused it. The Auditor
+// decides whether the first is written.
+func (c *conn) auditList(gvr kube.GVR, ns string, err error) {
+	ev := AuditEvent{Action: "list", User: c.id.Username, SourceIP: c.clientIP(), Resource: gvr.String(), Namespace: ns,
+		Cluster: c.id.Cluster, Outcome: "started"}
+	if err != nil {
+		if !forbidden(err) {
+			return
+		}
+		ev.Outcome = "denied: rbac"
+	}
+	c.audit(ev)
+}
+
 func forbidden(err error) bool {
 	se, ok := kube.AsStatus(err)
 	return kube.IsIdentityError(err) || ok && se.Code == http.StatusForbidden

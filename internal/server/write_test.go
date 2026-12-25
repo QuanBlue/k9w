@@ -546,7 +546,7 @@ func TestWriteEndpoints(t *testing.T) {
 				t.Fatalf("API calls %q, want %q", got, tt.calls)
 			}
 			var lines []string
-			for _, ev := range e.rec.Events() {
+			for _, ev := range ended(e.rec) {
 				lines = append(lines, strings.Join([]string{ev.Action.String(), ev.Outcome.String(), ev.Resource, ev.Namespace, ev.Name}, " "))
 			}
 			var want []string
@@ -556,7 +556,7 @@ func TestWriteEndpoints(t *testing.T) {
 			if !slices.Equal(lines, want) {
 				t.Fatalf("audit %q, want %q", lines, want)
 			}
-			for _, ev := range e.rec.Events() {
+			for _, ev := range ended(e.rec) {
 				if ev.SourceIP.String() != "192.0.2.7" || (ev.User != "alice" && ev.User != "dev" && !wa.noID) {
 					t.Fatalf("audit event %+v", ev)
 				}
@@ -564,7 +564,7 @@ func TestWriteEndpoints(t *testing.T) {
 			// Nothing of the YAML or the Secret reaches the audit or server logs.
 			var buf bytes.Buffer
 			l := audit.New(&buf)
-			for _, ev := range e.rec.Events() {
+			for _, ev := range ended(e.rec) {
 				l.Record(ev)
 			}
 			for _, out := range []string{buf.String(), e.logs.String()} {
@@ -613,4 +613,20 @@ func TestMeShowsWriteFeatures(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"features":{"readOnly":false,"exec":false,"secretReveal":true,"portForward":false,"ai":false,"history":true,"rightsizing":false,"trafficmap":false,"debug":{"enabled":false,"node":false,"images":[{"image":"busybox:1.36","description":"basic shell tools"},{"image":"nicolaka/netshoot:v0.13","description":"network troubleshooting"},{"image":"alpine:3.21","description":"apk package manager"}],"profiles":["general","baseline","restricted","netadmin"]}}`) {
 		t.Fatalf("me %s", w.Body)
 	}
+}
+
+// ended are the events of rec without the write_start lines and the op that
+// pairs them, which TestWriteStart checks for every write.
+func ended(rec *audit.Recorder) []audit.Event {
+	var out []audit.Event
+	for _, ev := range rec.Events() {
+		if ev.Action == audit.WriteStart {
+			continue
+		}
+		ev.Detail = strings.Join(slices.DeleteFunc(strings.Fields(ev.Detail), func(w string) bool {
+			return strings.HasPrefix(w, "op=") && len(w) == 15
+		}), " ")
+		out = append(out, ev)
+	}
+	return out
 }

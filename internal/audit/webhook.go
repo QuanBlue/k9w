@@ -33,6 +33,13 @@ type WebhookOptions struct {
 	// CAFile holds the PEM certificates trusted for the server instead of the
 	// system roots.
 	CAFile string
+	// Format is FormatNDJSON (also when empty) or FormatLoki.
+	Format string
+	// LokiTenant is sent as X-Scope-OrgID; empty sends none.
+	LokiTenant string
+	// AllowHTTP accepts a plain http URL that is not a loopback address. The
+	// events then cross the network unencrypted.
+	AllowHTTP bool
 	// Policy decides which addresses may be dialed; nil is the strictest one.
 	Policy *netguard.Policy
 	Logger *slog.Logger
@@ -47,7 +54,8 @@ type WebhookOptions struct {
 	FlushWait   time.Duration // what Close may take to send what is queued (5 s)
 }
 
-// Webhook posts audit lines to an HTTP endpoint as newline-delimited JSON. It
+// Webhook posts audit lines to an HTTP endpoint, as newline-delimited JSON or in
+// the format of Loki. It
 // is an io.Writer for the Logger. Write never blocks and never fails: events
 // wait in a bounded queue, a request that fails is retried with backoff, and
 // what does not fit is dropped and counted. The counts are logged, never the
@@ -61,6 +69,8 @@ type Webhook struct {
 	closed  bool
 	sent    uint64
 	dropped uint64
+	// droppedReads are the reads left out for want of room (Reads).
+	droppedReads uint64
 
 	more    chan struct{} // the queue grew, or Close was called
 	closing chan struct{} // closed by Close
@@ -70,6 +80,7 @@ type Webhook struct {
 
 	// of the sender only
 	reported         uint64
+	reportedReads    uint64
 	dropLog, failLog time.Time
 }
 
@@ -119,7 +130,7 @@ func NewWebhook(o WebhookOptions) (*Webhook, error) {
 			return nil, errors.New("audit webhook: CA file: no PEM certificate in it")
 		}
 	}
-	w := &Webhook{o: o, client: webhookClient(o.Policy, u.Scheme, roots),
+	w := &Webhook{o: o, client: webhookClient(o.Policy, u.Scheme, roots, o.AllowHTTP),
 		more: make(chan struct{}, 1), closing: make(chan struct{}), done: make(chan struct{})}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 	go w.run()
@@ -127,8 +138,8 @@ func NewWebhook(o WebhookOptions) (*Webhook, error) {
 }
 
 // webhookClient dials through the network policy, follows no redirect, and
-// for plain http connects to loopback addresses only.
-func webhookClient(p *netguard.Policy, scheme string, roots *x509.CertPool) *http.Client {
+// for plain http connects to loopback addresses only, unless allowHTTP.
+func webhookClient(p *netguard.Policy, scheme string, roots *x509.CertPool, allowHTTP bool) *http.Client {
 	if p == nil {
 		p = &netguard.Policy{}
 	}
@@ -144,6 +155,8 @@ func webhookClient(p *netguard.Policy, scheme string, roots *x509.CertPool) *htt
 	}
 	if scheme == "http" {
 		t.Proxy = nil
+	}
+	if scheme == "http" && !allowHTTP {
 		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := p.DialContext(ctx, network, addr)
 			if err != nil {
@@ -175,6 +188,25 @@ func (w *Webhook) Write(p []byte) (int, error) {
 	w.mu.Unlock()
 	w.signal()
 	return len(p), nil
+}
+
+// Reads is the writer for lines that give way to the others: one is dropped, and
+// counted on its own, once half of the queue is taken.
+func (w *Webhook) Reads() io.Writer { return webhookReads{w} }
+
+type webhookReads struct{ w *Webhook }
+
+func (r webhookReads) Write(p []byte) (int, error) {
+	r.w.mu.Lock()
+	full := r.w.closed || len(r.w.queue) >= r.w.o.QueueSize/2
+	if full {
+		r.w.droppedReads++
+	}
+	r.w.mu.Unlock()
+	if full {
+		return len(p), nil
+	}
+	return r.w.Write(p)
 }
 
 func (w *Webhook) signal() {
@@ -284,6 +316,9 @@ func (w *Webhook) deliver(batch [][]byte) bool {
 		return true
 	}
 	body := bytes.Join(batch, nil)
+	if w.o.Format == FormatLoki {
+		body = lokiBody(batch, time.Now())
+	}
 	count := func(field *uint64) {
 		w.mu.Lock()
 		*field += uint64(len(batch))
@@ -347,6 +382,12 @@ func (w *Webhook) post(body []byte) (status int, retryAfter time.Duration, err e
 		return 0, 0, errors.New("cannot build the request")
 	}
 	req.Header.Set("Content-Type", "application/x-ndjson")
+	if w.o.Format == FormatLoki {
+		req.Header.Set("Content-Type", "application/json")
+		if w.o.LokiTenant != "" {
+			req.Header.Set("X-Scope-OrgID", w.o.LokiTenant)
+		}
+	}
 	req.Header.Set("User-Agent", "k9w-audit")
 	if w.o.TokenFile != "" {
 		token, err := readToken(w.o.TokenFile)
@@ -373,12 +414,15 @@ func (w *Webhook) post(body []byte) (status int, retryAfter time.Duration, err e
 
 // report logs how many events were dropped since the last report.
 func (w *Webhook) report() {
-	_, dropped := w.Counts()
-	if dropped == w.reported || time.Since(w.dropLog) < webhookLogEvery {
+	w.mu.Lock()
+	dropped, reads := w.dropped, w.droppedReads
+	w.mu.Unlock()
+	if dropped == w.reported && reads == w.reportedReads || time.Since(w.dropLog) < webhookLogEvery {
 		return
 	}
-	w.o.Logger.Warn("audit webhook: events were dropped; the log on stdout has them", "dropped", dropped-w.reported, "dropped_total", dropped)
-	w.reported, w.dropLog = dropped, time.Now()
+	w.o.Logger.Warn("audit webhook: events were dropped; the log on stdout has them", "dropped", dropped-w.reported, "dropped_total", dropped,
+		"reads_dropped", reads-w.reportedReads, "reads_dropped_total", reads)
+	w.reported, w.reportedReads, w.dropLog = dropped, reads, time.Now()
 }
 
 // readToken reads a bearer token. Errors do not carry its content.

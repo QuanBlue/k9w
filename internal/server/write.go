@@ -10,6 +10,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,8 +116,29 @@ func postOnly(next http.Handler) http.Handler {
 	})
 }
 
+// fitDetail drops the longest facts of a detail that is too long, since the log
+// would replace all of it. What pairs and places the line stays.
+func fitDetail(d string) string {
+	for len(d) > maxDetail {
+		words := strings.Fields(d)
+		drop := -1
+		for i, w := range words {
+			key, _, _ := strings.Cut(w, "=")
+			if key != "op" && key != "action" && key != "cluster" && (drop < 0 || len(w) > len(words[drop])) {
+				drop = i
+			}
+		}
+		if drop < 0 {
+			break
+		}
+		d = strings.Join(append(words[:drop], words[drop+1:]...), " ")
+	}
+	return d
+}
+
 func (s *Server) record(ev audit.Event) {
 	if s.audit != nil {
+		ev.Detail = fitDetail(ev.Detail)
 		s.audit.Record(ev)
 	}
 }
@@ -310,6 +333,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		writeError(w, http.StatusForbidden, "forbidden", "no Kubernetes client for this user")
 		return
 	}
+	r = r.WithContext(context.WithValue(r.Context(), writeStartKey{}, s.writeStart(&ev)))
 	if err = a.run(r, c, &ev); err == nil {
 		ps.report("done", "")
 		finish(audit.Success)
@@ -349,8 +373,37 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 // mutationContext is the context of a call that changes the cluster. A client
 // that disconnects, or a shutdown, must not abandon a write on its way: the
 // audit line has to carry the API server's answer. apiTimeout still bounds it.
+// It writes the write_start line of the request first, so call it only when
+// nothing but the call is left to do.
 func (s *Server) mutationContext(r *http.Request) (context.Context, context.CancelFunc) {
+	if start, ok := r.Context().Value(writeStartKey{}).(func()); ok {
+		start()
+	}
 	return context.WithTimeout(context.WithoutCancel(r.Context()), s.apiTimeout())
+}
+
+type writeStartKey struct{}
+
+// writeStart returns what records that the write of ev is about to be sent: a
+// process that dies before the answer leaves that line without the one of the
+// action. Both have the same op. It does so once, however many calls the write
+// takes.
+func (s *Server) writeStart(ev *audit.Event) func() {
+	started := false
+	return func() {
+		if started {
+			return
+		}
+		started = true
+		var id [6]byte
+		_, _ = rand.Read(id[:])
+		op := "op=" + hex.EncodeToString(id[:])
+		start := *ev
+		start.Action, start.Outcome = audit.WriteStart, audit.Started
+		start.Detail = strings.TrimSpace(op + " action=" + ev.Action.String() + " " + ev.Detail)
+		ev.Detail = strings.TrimSpace(op + " " + ev.Detail)
+		s.record(start)
+	}
 }
 
 // auditCSRFDenied records a write refused by the CSRF check. The target is

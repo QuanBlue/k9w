@@ -262,7 +262,7 @@ Setup, keys and limits: [Traffic Map](Traffic-Map).
 
 ## <img src="images/icon-scroll-text.svg" alt="" width="22"> Audit, statistics and backup
 
-- **Audit log:** every action is recorded, to standard output and optionally a volume or a webhook.
+- **Audit log:** every action is recorded, to standard output and optionally a volume, a webhook or Grafana Loki. A line is written before each change is sent, so a pod that dies halfway leaves a trace. Who opened what can be recorded too (`audit.reads`, off by default).
 - **Statistics:** assistant use, logins, active sessions, audited actions, refused requests, time of use per user, and **Security events** (failed sign-ins/2FA, lockouts, overreach/refusals, abnormal requests, mass deletes and AI misuse, with threshold alerts flagged in red, `suspected_attack` audit entries and click-through to the filtered audit log).
 - **Backup and restore** the whole state as one encrypted file (`k9w backup`, `k9w restore` or the console), with a safety backup before a restore.
 - **Scheduled backups** to S3-compatible storage, encrypted to age public keys (optional).

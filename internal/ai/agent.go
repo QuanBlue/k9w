@@ -323,6 +323,7 @@ func (t *turn) prepare() *endInfo {
 		t.s.log.Error("ai provider is not usable", "provider", t.pc.ID)
 		return &endInfo{End: EndError, Code: "provider", Note: noteNoProvider, failed: true}
 	}
+	r = t.audited(r)
 	t.reader, t.prov = r, prov
 	if t.svc != nil {
 		// What is read here leaves the cluster for a chat: redacted always.
@@ -594,7 +595,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		var problem string
 		r := t.reader
 		if t.svc != nil {
-			r = t.svc.cards
+			r = t.audited(t.svc.cards)
 		}
 		card, problem = t.s.buildCard(cctx, t.id, r, acts[waiting], t.s.now())
 		cancel()

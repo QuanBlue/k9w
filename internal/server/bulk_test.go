@@ -27,7 +27,7 @@ func TestDeletePropagation(t *testing.T) {
 		if got := e.api.bodyOf(call); got != want {
 			t.Errorf("%s: options %s, want %s", tt.body, got, want)
 		}
-		evs := e.rec.Events()
+		evs := ended(e.rec)
 		if len(evs) != 1 || evs[0].Detail != strings.TrimSpace(tt.detail+" cluster=default") {
 			t.Errorf("%s: audit %+v", tt.body, evs)
 		}
@@ -57,7 +57,7 @@ func TestBulkRowsPassTheGateOneByOne(t *testing.T) {
 	if strings.Join(got, ",") != ",namespace_protected," {
 		t.Fatalf("codes %q", got)
 	}
-	if n := len(e.rec.Events()); n != 3 {
+	if n := len(ended(e.rec)); n != 3 {
 		t.Fatalf("%d audit lines, want one per object", n)
 	}
 }

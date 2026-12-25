@@ -102,7 +102,7 @@ describe("ActivityPanel", () => {
     );
 
     const root = createNode("root");
-    const dispose = render(() => createComponent(ActivityPanel as any, { username: "alice" }) as any, root);
+    const dispose = render(() => createComponent(ActivityPanel as any, { username: "alice", reads: "all" }) as any, root);
     await vi.waitFor(() => expect(textOf(root)).toContain("Signed in (authenticator)"));
 
     // Only limit param on first call
@@ -111,6 +111,7 @@ describe("ActivityPanel", () => {
 
     // Memory note, 2FA password step not called "Signed in", admin actor shows name and NO IP/detail
     const txt = textOf(root);
+    expect(txt).toContain("Administrators can see which lists and objects you open.");
     expect(txt).toContain("Showing only what this k9w pod has kept since 2026-06-15 08:00:00.");
     expect(txt).toContain("Password check (2FA required)");
     expect(txt).toContain("by superadmin");

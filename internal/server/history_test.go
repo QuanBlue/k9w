@@ -165,7 +165,7 @@ func TestHistoryReadAndRestore(t *testing.T) {
 		t.Fatalf("sent: %v", e.api.puts)
 	}
 	if !hasAction(e.writeEnv, audit.ObjectRestore) {
-		t.Fatalf("not audited: %v", e.rec.Events())
+		t.Fatalf("not audited: %v", ended(e.rec))
 	}
 	// The restore is recorded with the account.
 	deadline := time.Now().Add(5 * time.Second)
@@ -229,7 +229,7 @@ func TestRestoreRefused(t *testing.T) {
 	t.Run("no CSRF token", func(t *testing.T) {
 		e := newHistEnv(t, "k9w:editor", "--read-only=false")
 		if w := e.do("POST", restoreCM, restoreBody("x", ""), false); w.Code != 403 || !hasAction(e.writeEnv, audit.ObjectRestore) {
-			t.Fatalf("%d %s %v", w.Code, w.Body, e.rec.Events())
+			t.Fatalf("%d %s %v", w.Code, w.Body, ended(e.rec))
 		}
 	})
 	t.Run("secret", func(t *testing.T) {

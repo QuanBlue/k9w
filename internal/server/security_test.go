@@ -96,7 +96,7 @@ func TestWriteOutlivesClientDisconnect(t *testing.T) {
 			}
 		})
 		e.request(ctx, tt.method, tt.target, tt.body)
-		if ev := e.rec.Events(); len(ev) != 1 || ev[0].Outcome != audit.Success {
+		if ev := ended(e.rec); len(ev) != 1 || ev[0].Outcome != audit.Success {
 			t.Errorf("%s %s: audit %+v", tt.method, tt.target, ev)
 		}
 	}
@@ -111,7 +111,7 @@ func TestWriteUnknownOutcome(t *testing.T) {
 			e := newWriteEnv(t, false, &writeAuth{stepUp: true}, "--read-only=false")
 			onWrite(e, func(w http.ResponseWriter, r *http.Request, _ http.Handler) { fail(w, r) })
 			w := e.request(context.Background(), tt.method, tt.target, tt.body)
-			ev := e.rec.Events()
+			ev := ended(e.rec)
 			if w.Code != http.StatusGatewayTimeout || errorCode(t, w) != "outcome_unknown" || len(ev) != 1 || ev[0].Outcome != audit.Unknown {
 				t.Errorf("%s: %s %s: %d %s audit %+v", name, tt.method, tt.target, w.Code, w.Body, ev)
 			}

@@ -12,6 +12,7 @@ import {
   activityWhat,
   filterActivity,
   isOtherActor,
+  readsNote,
   type ActivityFilter,
 } from "../activity";
 import { outcomeClass, shortTime } from "../adminAudit";
@@ -22,6 +23,8 @@ import { currentTimezone, isUtcOverride } from "../timezone";
 
 export interface ActivityPanelProps {
   username: string;
+  /** Me.auditReads */
+  reads?: "objects" | "all";
   onFlash?: (msg: string, level?: "info" | "warn" | "err") => void;
   /** Reports which focusable pane inside Activity has focus, for SideConsole Tab cycling. */
   onFocusIndex?: (i: number) => void;
@@ -197,6 +200,7 @@ export default function ActivityPanel(props: ActivityPanelProps): JSX.Element {
 
   return (
     <div id="profile-activity" class="prof-activity">
+      <Show when={readsNote(props.reads)}>{(note) => <p class="acct-hint prof-act-reads">{note()}</p>}</Show>
       <Show when={unavailable()}>
         <div class="auth-notice" role="status">
           Activity history is not kept on this server.

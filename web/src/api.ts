@@ -62,6 +62,8 @@ export interface Me {
   mode?: "dev" | "local";
   /** Running in a cluster: settings and the group allowlist come from the Helm chart, the audit log is the pod's memory. */
   inCluster?: boolean;
+  /** What this account looks at is recorded: single objects, or every list too. Absent: no. */
+  auditReads?: "objects" | "all";
   /** Display name of the selected cluster. */
   cluster?: string;
   /** Id of the selected cluster ("default" for the primary one). */

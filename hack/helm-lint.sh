@@ -213,6 +213,13 @@ good audit-webhook "${url[@]}" --set audit.webhook.url=https://logs.example.com:
   --set 'networkPolicy.audit.to[0].ipBlock.cidr=203.0.113.0/24' --set 'networkPolicy.audit.ports={8443}'
 good audit-webhook-loopback "${url[@]}" --set audit.webhook.url=http://127.0.0.1:9000/in
 bad audit-webhook-http "url" "${url[@]}" --set audit.webhook.url=http://logs.example.com/in
+loki=(--set audit.webhook.url=http://loki-gateway.monitoring.svc/loki/api/v1/push --set audit.webhook.format=loki)
+good audit-webhook-loki "${url[@]}" "${loki[@]}" --set audit.webhook.allowHTTP=true --set audit.webhook.lokiTenant=team-a --set audit.reads=all \
+  --set networkPolicy.audit.enabled=true --set 'networkPolicy.audit.ports={8080}'
+bad audit-webhook-http-token "in the clear" "${url[@]}" "${loki[@]}" --set audit.webhook.allowHTTP=true --set audit.webhook.tokenSecret.name=hook
+bad audit-webhook-format "format" "${url[@]}" --set audit.webhook.url=https://logs.example.com/in --set audit.webhook.format=xml
+bad audit-webhook-tenant "requires audit.webhook.format=loki" "${url[@]}" --set audit.webhook.url=https://logs.example.com/in --set audit.webhook.lokiTenant=a
+bad audit-reads "reads" "${url[@]}" --set audit.reads=some
 bad audit-webhook-query "url" "${url[@]}" --set 'audit.webhook.url=https://logs.example.com/in?token=x'
 bad audit-webhook-userinfo "url" "${url[@]}" --set audit.webhook.url=https://user:pw@logs.example.com/in
 bad audit-webhook-strict "networkPolicy.audit.to is empty" "${url[@]}" --set audit.webhook.url=https://logs.example.com --set networkPolicy.audit.enabled=true \

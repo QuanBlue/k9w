@@ -4,7 +4,8 @@ package server
 // refuses with an audit line is counted from that line; here is what has none,
 // read off the answer: a foreign origin, a bad CSRF token, a 403 of a role or
 // of the cluster, and a body that is not JSON. A read the cluster refuses is not
-// one: browsing past one's rights is no attempt to do more. Only the kind, the
+// one: browsing past one's rights is no attempt to do more; it only gets an
+// audit line (reads.go). Only the kind, the
 // user name and the client address go to the statistics; the event log
 // (internal/events) also gets the object the path names.
 
@@ -52,11 +53,17 @@ func markClusterRefusal(r *http.Request) {
 
 // noteSecurity reports a security event; it never blocks.
 func (s *Server) noteSecurity(kind, user, ip string) {
-	s.noteSecurityCluster(kind, user, ip, "")
+	s.noteSecurityCluster(kind, user, ip, "", wanted{})
 }
 
-func (s *Server) noteSecurityCluster(kind, user, ip, cluster string) {
-	if s.securityCluster != nil {
+func (s *Server) noteSecurityCluster(kind, user, ip, cluster string, t wanted) {
+	if s.securityAt != nil {
+		var at stats.Target
+		if t.inCluster {
+			at = stats.Target{Resource: t.resource, Namespace: t.ns, Name: t.name}
+		}
+		s.securityAt(kind, user, ip, cluster, at)
+	} else if s.securityCluster != nil {
 		s.securityCluster(kind, user, ip, cluster)
 	} else if s.security != nil {
 		s.security(kind, user, ip)
@@ -71,7 +78,7 @@ func (s *Server) noteSecurityReq(r *http.Request, kind, code, user, ip string) {
 
 func (s *Server) noteSecurityTarget(r *http.Request, kind, code, user, ip string, t wanted) {
 	cluster := requestCluster(r)
-	s.noteSecurityCluster(kind, user, ip, cluster)
+	s.noteSecurityCluster(kind, user, ip, cluster, t)
 	if s.events == nil {
 		return
 	}
@@ -208,7 +215,7 @@ func (s *Server) securityUser(r *http.Request) string {
 // watchRefusals reads the security events off the answers of the API. It sits
 // inside the session middleware, so that the user is known.
 func (s *Server) watchRefusals(next http.Handler) http.Handler {
-	if s.security == nil && s.securityCluster == nil && s.events == nil {
+	if s.security == nil && s.securityCluster == nil && s.securityAt == nil && s.events == nil && s.reads == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +234,7 @@ func (s *Server) watchRefusals(next http.Handler) http.Handler {
 		byCluster := new(bool)
 		r = r.WithContext(context.WithValue(r.Context(), clusterRefusal{}, byCluster))
 		next.ServeHTTP(rw, r)
+		s.auditRead(r, rw.status, *byCluster)
 		switch rw.status {
 		case http.StatusBadRequest:
 			if rw.code() == ceilingCode {

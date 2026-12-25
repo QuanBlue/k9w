@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adminRoute, adminSpec, parseSection, SECTIONS, sectionsFor, stepSection } from "./admin";
-import { AUDIT_COLS, auditQueryString, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "./adminAudit";
+import { AUDIT_COLS, auditQueryString, auditRows, auditReadsNote, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "./adminAudit";
 import { changes, groupsOf, isGroupAction, isReadOnly, MANAGED_GROUPS_TEXT, MANAGED_SETTINGS_TEXT, movedTo, needsConfirm, normalize, putValues, secondsUntil, settingsErrorText, showValue, valueProblem, withEdit, withoutEdit } from "./adminSettings";
 import { ApiError, type AuditEvent, type SettingInfo } from "./api";
 import { completions, parseCommand } from "./command";
@@ -334,5 +334,13 @@ describe("audit source note", () => {
     ]);
     expect(rows[0]!.cells.slice(4)).toEqual(["", "", "success", "", ""]);
     expect(rows[1]!.cells.slice(4)).toEqual(["shop", "web", "denied", "10.0.0.1", ""]);
+  });
+});
+
+describe("the note on reads", () => {
+  it("says where they are, only while they are recorded", () => {
+    expect(auditReadsNote(undefined, "logs.example.com")).toBe("");
+    expect(auditReadsNote("objects", undefined)).toBe("Reads (object_read) are not in this list: they go to standard output only.");
+    expect(auditReadsNote("all", "logs.example.com")).toBe("Reads (object_read) are not in this list: they go to standard output and the webhook only.");
   });
 });

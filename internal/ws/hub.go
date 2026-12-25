@@ -340,6 +340,11 @@ type Sub struct {
 	// Ended is called after the server sent a terminal err frame and
 	// released the subscription.
 	Ended func()
+	// Listed, when set, is told once how the first list of the watch ended: nil,
+	// or why it was given up. ns is the namespace that was listed ("" for all).
+	// It runs on its own goroutine.
+	Listed func(ns string, err error)
+	told   bool // Listed was called; guarded by the watch's mu
 	// Wait, when set, blocks until the subscriber can take more frames and
 	// returns false when it is gone. The snapshot of a cached table, and a
 	// change too large for one frame, are sent in chunks paced by it, so that a
@@ -421,6 +426,9 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 	w.subs[s] = struct{}{}
 	s.w = w
 	w.snapshotLocked(s)
+	if w.cols != nil {
+		s.tellLocked(w.key.ns, nil)
+	}
 	w.mu.Unlock()
 	return nil
 }
@@ -725,6 +733,7 @@ type msg struct {
 	more  bool
 	event kube.EventType // set for watch events
 	fail  []byte         // terminal err body
+	err   error          // with fail: why
 	stale []byte         // the data is old from now on
 }
 
@@ -760,6 +769,11 @@ func (w *watch) run(ctx context.Context) {
 			w.mu.Unlock()
 		case m := <-msgs:
 			if m.fail != nil {
+				w.mu.Lock()
+				for s := range w.subs {
+					s.tellLocked(w.key.ns, m.err)
+				}
+				w.mu.Unlock()
 				w.terminate(m.fail)
 				return
 			}
@@ -788,6 +802,16 @@ func (w *watch) run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// tellLocked calls Listed, once. The watch's mu is held, and what Listed does
+// may block (it writes the audit log).
+func (s *Sub) tellLocked(ns string, err error) {
+	if s.told || s.Listed == nil {
+		return
+	}
+	s.told = true
+	go s.Listed(ns, err)
 }
 
 // setStaleLocked tells the subscribers, once per outage state, that no fresh
@@ -839,6 +863,9 @@ func (w *watch) apply(m msg) {
 		w.table = make(map[string]entry, len(m.rows))
 		w.resetPendingLocked()
 		w.broadcast(m.cols)
+		for s := range w.subs {
+			s.tellLocked(w.key.ns, nil)
+		}
 	}
 	// The pages of a list that has several are paced like a snapshot: the server
 	// lists faster than a slow client reads, and a table larger than the send
@@ -1134,7 +1161,7 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 			failures++
 			if !retryable(err) || (!listed && w.hub.opt.MaxRetries > 0 && failures > w.hub.opt.MaxRetries) {
 				log.Debug("list failed", "err", err)
-				send(msg{fail: failBody(err)})
+				send(msg{fail: failBody(err), err: err})
 				return
 			}
 			log.Debug("list failed, retrying", "err", err, "attempt", failures)
@@ -1174,7 +1201,7 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 			}
 			if se, ok := kube.AsStatus(err); ok && !retryable(err) {
 				log.Debug("watch failed", "err", err)
-				send(msg{fail: failBody(se)})
+				send(msg{fail: failBody(se), err: err})
 				return
 			}
 			// 410 Gone or a network error: re-list and send a fresh snapshot.

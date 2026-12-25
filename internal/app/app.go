@@ -58,6 +58,8 @@ import (
 // Deps are the optional inputs of New. Zero values select production
 // behaviour for the configured mode.
 type Deps struct {
+	reads *audit.Reads // set by New: what records the reads of cluster data
+
 	Logger  *slog.Logger
 	Static  fs.FS
 	Built   bool
@@ -512,7 +514,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if d.Events == nil {
 		d.Events = a.events
 	}
-	rawLog := audit.New(sinks.out)
+	rawLog := audit.NewSplit(sinks.out, sinks.reads)
+	// Past the tee below: a read is no action to count, nor a refused one an attack.
+	reads := audit.NewReads(rawLog, cfg.AuditReads, now)
+	d.reads = reads
 	tee := &alertTee{next: events.Audited(coll.Tee(rawLog), d.Events)}
 	var auditLog audit.Auditor = tee
 	// A security threshold crossed is one audit line, which the alerts follow.
@@ -527,11 +532,12 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	opts := server.Options{
 		Config: cfg, Kube: factory, Clusters: reg, Static: d.Static, Built: d.Built, Logger: log, Version: d.Version,
-		Auditor:           WSAuditor{Auditor: auditLog, Now: now},
+		Auditor:           WSAuditor{Auditor: auditLog, Now: now, Reads: reads},
 		Audit:             timedAuditor{auditLog, now},
 		WSRecheckInterval: d.RecheckInterval,
 		Security:          coll.Security,
-		SecurityCluster:   coll.SecurityIn,
+		SecurityAt:        coll.SecurityAt,
+		Reads:             reads,
 		Events:            d.Events,
 	}
 	if cfg.Shared() {
@@ -1265,6 +1271,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 			return protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)
 		},
 		Audit:       al,
+		Reads:       d.reads,
 		Stats:       sc,
 		Events:      d.Events,
 		Logger:      log,

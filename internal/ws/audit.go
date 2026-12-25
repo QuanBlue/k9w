@@ -9,7 +9,7 @@ import (
 // AuditEvent is one audit record of a WebSocket action. It never holds
 // terminal data.
 type AuditEvent struct {
-	Action    string // "exec.start", "exec.end", "debug.start", "debug.end", "logs"
+	Action    string // "exec.start", "exec.end", "debug.start", "debug.end", "logs", "list"
 	User      string
 	SourceIP  string
 	Resource  string // "pods/exec", "pods/ephemeralcontainers", "pods/debug", "nodes/debug", "pods/log"

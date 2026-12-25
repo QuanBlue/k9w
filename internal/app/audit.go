@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"net/netip"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/ws"
 )
 
@@ -17,6 +19,8 @@ import (
 type WSAuditor struct {
 	Auditor audit.Auditor
 	Now     func() time.Time
+	// Reads takes the lists; nil records none.
+	Reads *audit.Reads
 }
 
 var _ ws.Auditor = WSAuditor{}
@@ -25,7 +29,7 @@ var _ ws.Auditor = WSAuditor{}
 // and how it ended have no field in the audit format; they go into Detail.
 // Terminal data and log lines never reach this point.
 func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
-	if b.Auditor == nil {
+	if b.Auditor == nil && b.Reads == nil {
 		return
 	}
 	ev := audit.Event{User: e.User, Resource: e.Resource, Namespace: e.Namespace, Name: e.Name, Detail: wsDetail(e), Cluster: e.Cluster}
@@ -47,6 +51,14 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 			ev.Outcome = audit.Failure
 		}
 		b.Auditor.Record(ev)
+		return
+	}
+	if e.Action == "list" {
+		ev.Outcome, ev.Detail = audit.Success, ""
+		if strings.HasPrefix(e.Outcome, "denied") {
+			ev.Outcome = audit.Denied
+		}
+		b.Reads.Record(audit.ReadEvent{User: e.User, Cluster: cmp.Or(e.Cluster, clusters.DefaultID), Event: ev, View: "list"})
 		return
 	}
 	switch e.Action {

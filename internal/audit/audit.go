@@ -86,8 +86,18 @@ var (
 	// an open terminal (Resource "pods", Namespace and Name the pod, Detail "dir=up|down
 	// path=<cleaned path> size=<bytes> container=<c> cluster=<id>", and
 	// "reason=<code>" on a refusal or failure). The file content is never logged.
-	TerminalFile  = Action{"terminal_file"}
-	LogRead       = Action{"logs"}
+	TerminalFile = Action{"terminal_file"}
+	LogRead      = Action{"logs"}
+	// ObjectRead is a read of cluster data (Reads): one that was refused, and,
+	// with --audit-reads, one that worked. Detail "cluster=<id> view=<yaml|describe|
+	// list|...>" and "via=ai", "background=true". An empty Name is a list. Such
+	// lines go to stdout and the webhook only (NewSplit).
+	ObjectRead = Action{"object_read"}
+	// WriteStart is written just before a write is sent to the API server
+	// (Outcome started, Detail "op=<id> action=<the action> cluster=<id>"). The
+	// line of the action has the same op; without one, k9w died in between and
+	// the outcome is not known.
+	WriteStart    = Action{"write_start"}
 	SecretReveal  = Action{"secret_reveal"}
 	ObjectApply   = Action{"apply"}
 	ObjectDelete  = Action{"delete"}
@@ -247,7 +257,8 @@ var (
 	// foreign origin, a dead session, a refused WebSocket or a malformed body
 	// (User and SourceIP when known, Resource "security", Detail
 	// "kind=<forbidden|csrf|bad_origin|bad_session|ws_refused|bad_body>" and
-	// "cluster=<id>" when it was about one). It lets Statistics > Top
+	// "cluster=<id>" when it was about one; Resource, Namespace and Name are the
+	// object instead when the request named one). It lets Statistics > Top
 	// suspicious IPs and users open the events they count.
 	SecurityEvent = Action{"security_event"}
 	// AlertSettings is a change of Admin > Alerts (Resource "alerts", Detail a
@@ -321,9 +332,10 @@ var (
 
 // Actions returns every predefined action name, in declaration order.
 func Actions() []string {
+	// ObjectRead is left out: the console, whose filter this is, has none.
 	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, RecoveryCodesRenew, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
-		UserRevoke, PasswordChange, ExecStart, ExecEnd, DebugStart, DebugEnd, TerminalFile, LogRead, SecretReveal, ObjectApply, ObjectDelete,
+		UserRevoke, PasswordChange, ExecStart, ExecEnd, DebugStart, DebugEnd, TerminalFile, LogRead, SecretReveal, WriteStart, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, ObjectRestore, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, ObjectResources, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, AIQuestionsRead, AIQuestionsDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
@@ -343,7 +355,7 @@ func ActionOf(name string) Action { return Action{name} }
 
 // OutcomeOf is the outcome of a name read back from the log.
 func OutcomeOf(name string) Outcome {
-	for _, o := range []Outcome{Success, Failure, Denied} {
+	for _, o := range []Outcome{Success, Failure, Denied, Started} {
 		if o.name == name {
 			return o
 		}
@@ -364,12 +376,14 @@ func (o Outcome) String() string {
 
 // Outcomes. Denied means a policy refused the request (rate limit, lockout,
 // RBAC, feature flag); Failure means it was attempted and failed; Unknown
-// means a write was sent and may or may not have been applied.
+// means a write was sent and may or may not have been applied; Started means
+// it is about to be sent (WriteStart).
 var (
 	Success = Outcome{"success"}
 	Failure = Outcome{"failure"}
 	Denied  = Outcome{"denied"}
 	Unknown = Outcome{"unknown"}
+	Started = Outcome{"started"}
 )
 
 // Event is one audit record. Time defaults to the time of Record.
@@ -412,13 +426,18 @@ func (Nop) Record(Event) {}
 
 // Logger writes events as JSON lines.
 type Logger struct {
-	mu  sync.Mutex
-	w   io.Writer
-	now func() time.Time
+	mu    sync.Mutex
+	w     io.Writer
+	reads io.Writer // for ObjectRead; nil: w
+	now   func() time.Time
 }
 
 // New returns a Logger writing to w (stdout in production).
 func New(w io.Writer) *Logger { return &Logger{w: w, now: time.Now} }
+
+// NewSplit is New with ObjectRead lines written to reads instead of w: reads are
+// many, and must not push what was changed out of a sink that holds only so much.
+func NewSplit(w, reads io.Writer) *Logger { return &Logger{w: w, reads: reads, now: time.Now} }
 
 // line fixes the field names and order of the log format.
 type line struct {
@@ -460,7 +479,11 @@ func (l *Logger) Record(e Event) {
 	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, _ = l.w.Write(escapeNonPrintable(buf.Bytes()))
+	w := l.w
+	if e.Action == ObjectRead && l.reads != nil {
+		w = l.reads
+	}
+	_, _ = w.Write(escapeNonPrintable(buf.Bytes()))
 }
 
 const invalid = "<invalid>"

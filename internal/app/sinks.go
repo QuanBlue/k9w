@@ -18,6 +18,9 @@ import (
 // optionally a file and a webhook.
 type auditSinks struct {
 	out io.Writer
+	// reads takes the object_read lines: stdout and the webhook. The file and the
+	// ring hold only so much, and reads would push the changes out of them.
+	reads io.Writer
 	// path is the audit file the admin console reads; empty: there is none.
 	path string
 	// ring keeps the latest events for the console of a cluster without a file.
@@ -64,7 +67,7 @@ func newAuditSinks(cfg *config.Config, stdout io.Writer, dataDir string, own []n
 	case dataDir != "":
 		s.path = filepath.Join(dataDir, "audit.jsonl")
 	}
-	writers := []io.Writer{stdout}
+	writers, reads := []io.Writer{stdout}, []io.Writer{stdout}
 	switch {
 	case s.path != "":
 		if dir := filepath.Dir(s.path); !isDir(dir) {
@@ -84,17 +87,19 @@ func newAuditSinks(cfg *config.Config, stdout io.Writer, dataDir string, own []n
 	}
 	if w := cfg.AuditWebhook; w.URL != "" {
 		hook, err := audit.NewWebhook(audit.WebhookOptions{
-			URL: w.URL, TokenFile: w.TokenFile, CAFile: w.CAFile, Policy: webhookNetPolicy(own), Logger: log,
+			URL: w.URL, TokenFile: w.TokenFile, CAFile: w.CAFile,
+			Format: w.Format, LokiTenant: w.LokiTenant, AllowHTTP: w.AllowHTTP, Policy: webhookNetPolicy(own), Logger: log,
 		})
 		if err != nil {
 			s.close()
 			return nil, fmt.Errorf("audit webhook: %w", err)
 		}
 		s.webhook = hook
-		writers = append(writers, hook)
+		writers, reads = append(writers, hook), append(reads, hook.Reads())
+	} else if cfg.AuditReads != audit.ReadsOff && cfg.AuditReads != "" {
+		log.Warn("audit: reads are recorded on stdout only; without a log collector that keeps it they are lost with the pod", "audit-reads", cfg.AuditReads)
 	}
-	s.out = audit.Fanout(func(err error) {
-		log.Error("audit: events cannot be written to one of the sinks", "err", err)
-	}, writers...)
+	failed := func(err error) { log.Error("audit: events cannot be written to one of the sinks", "err", err) }
+	s.out, s.reads = audit.Fanout(failed, writers...), audit.Fanout(failed, reads...)
 	return s, nil
 }

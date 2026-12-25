@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { auditActions, errorText, listAudit, listUsers, type AuditEvent, type AuditQuery } from "../api";
-import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, pageBefore, shortTime, takeAuditPreset } from "../adminAudit";
+import { AUDIT_COLS, AUDIT_PAGE, auditReadsNote, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, pageBefore, shortTime, takeAuditPreset } from "../adminAudit";
 import { Modal } from "../components/Dialogs";
 import { Select } from "../components/Select";
 import type { Binding } from "../keys";
@@ -71,7 +71,7 @@ export function AuditView(): JSX.Element {
     try {
       const r = await listAudit({ ...query(), before: pageBefore(undefined, win().before), limit: AUDIT_PAGE }, { background });
       if (!alive || my !== epoch) return;
-      setSourceNote(auditSourceNote(r));
+      setSourceNote([auditSourceNote(r), auditReadsNote(env.me.auditReads, r.webhook)].filter(Boolean).join(" ") || null);
       const next = reset ? { events: r.events, more: r.more } : mergeHead(events(), more(), r.events, r.more);
       setErr(null);
       setMore(next.more);

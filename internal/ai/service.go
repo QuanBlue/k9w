@@ -57,6 +57,8 @@ type Options struct {
 	// says. nil asks nothing.
 	Can   func(ctx context.Context, id kube.Identity, a kube.Access) (bool, error)
 	Audit audit.Auditor
+	// Reads records what a turn reads in the audit log; nil records none.
+	Reads *audit.Reads
 	// Stats counts turns, tool calls and proposal decisions for the Statistics
 	// page; nil counts nothing.
 	Stats *stats.Collector

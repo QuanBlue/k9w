@@ -382,7 +382,8 @@ func (c *Collector) Record(e audit.Event) {
 	act := e.Action.String()
 	// What a threshold reported is not itself counted, nor the line of a
 	// security event, which SecurityIn counted when it wrote it.
-	if e.Action == audit.SuspectedAttack || e.Action == audit.SecurityEvent {
+	// The start of a write is not a second one, and reads are not actions.
+	if e.Action == audit.SuspectedAttack || e.Action == audit.SecurityEvent || e.Action == audit.WriteStart || e.Action == audit.ObjectRead {
 		return
 	}
 	c.mu.Lock()

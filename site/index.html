@@ -550,7 +550,7 @@
           <tr><th scope="row">Two-factor login (TOTP or passkey)</th><td><span class="on">Required</span></td><td><code>--require-2fa</code> (dev mode has no login)</td></tr>
           <tr><th scope="row">Fresh TOTP code or passkey for writes and shells</th><td><span class="on">Required</span></td><td>Always, outside dev mode</td></tr>
           <tr><th scope="row">k9w's own namespace, in cluster</th><td><span class="on">Super-admins only</span></td><td><code>--protected-namespaces</code></td></tr>
-          <tr><th scope="row">Audit log</th><td><span class="on">On</span></td><td>Standard output; local mode also keeps a file</td></tr>
+          <tr><th scope="row">Audit log</th><td><span class="on">On</span></td><td>Standard output; local mode also keeps a file. Optional: a webhook, Grafana Loki, and a record of reads</td></tr>
           <tr><th scope="row">CDN assets and telemetry</th><td><span class="off">None</span></td><td>Not available</td></tr>
         </tbody>
       </table>

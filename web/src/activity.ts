@@ -55,6 +55,7 @@ const SECURITY_ACTIONS = new Set([
 ]);
 
 const CHANGE_ACTIONS = new Set([
+  "write_start",
   "apply",
   "delete",
   "scale",
@@ -119,9 +120,21 @@ export function activityCategory(ev: AuditEvent, _currentUser = ""): "security" 
   return "other";
 }
 
+const opOf = (ev: AuditEvent): string => /(?:^| )op=([0-9a-f]{12})(?: |$)/.exec(ev.detail ?? "")?.[1] ?? "";
+
+/**
+ * Leaves out each write_start whose write has a line of its own (the same op), so that one
+ * change is one row. One that stays means k9w never recorded the answer. Newest first.
+ */
+function dropAnswered(events: readonly AuditEvent[]): AuditEvent[] {
+  const answered = new Set(events.filter((e) => e.action !== "write_start").map(opOf));
+  return events.filter((e) => e.action !== "write_start" || !opOf(e) || !answered.has(opOf(e)));
+}
+
 /** Client-side filter over loaded events. */
-export function filterActivity(events: readonly AuditEvent[], filter: ActivityFilter, currentUser = ""): AuditEvent[] {
-  if (filter === "all") return [...events];
+export function filterActivity(loaded: readonly AuditEvent[], filter: ActivityFilter, currentUser = ""): AuditEvent[] {
+  const events = dropAnswered(loaded);
+  if (filter === "all") return events;
   return events.filter((e) => activityCategory(e, currentUser) === filter);
 }
 
@@ -165,6 +178,7 @@ const ACTION_LABELS: Record<string, string> = {
   access_check: "Permissions checked",
   suspected_attack: "Unusual activity flagged",
   security_event: "Request refused (security event)",
+  write_start: "Change sent, no answer recorded",
   apply: "Applied manifest",
   delete: "Deleted object",
   scale: "Scaled workload",
@@ -288,6 +302,13 @@ export function activityFrom(ev: AuditEvent, currentUser: string): string {
     return ev.user ? `by ${ev.user}` : "by server";
   }
   return ev.sourceIP || "—";
+}
+
+/** What administrators can see of the account's reads; null when none is recorded. */
+export function readsNote(level: "objects" | "all" | undefined): string | null {
+  if (level === "all") return "Administrators can see which lists and objects you open.";
+  if (level === "objects") return "Administrators can see which objects you open.";
+  return null;
 }
 
 /** Note shown when reading from pod memory instead of an audit file. */

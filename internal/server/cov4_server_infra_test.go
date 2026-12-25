@@ -186,11 +186,11 @@ func TestC4Srv_WsProtectAndHiddenObject(t *testing.T) {
 			t.Fatalf("%s in a protected namespace was allowed", op)
 		}
 		found := false
-		for _, ev := range e.rec.Events() {
+		for _, ev := range ended(e.rec) {
 			found = found || (ev.Resource == res && ev.Namespace == "k9w" && ev.Action == audit.ProtectedNamespaceDenied && ev.Outcome == audit.Denied)
 		}
 		if !found {
-			t.Errorf("%s: no audit line for %s: %+v", op, res, e.rec.Events())
+			t.Errorf("%s: no audit line for %s: %+v", op, res, ended(e.rec))
 		}
 	}
 	// An object outside a protected namespace that belongs to one: 404, audited.
@@ -201,11 +201,11 @@ func TestC4Srv_WsProtectAndHiddenObject(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	found := false
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		found = found || (ev.Resource == "v1/persistentvolumes" && ev.Name == "pv1" && ev.Action == audit.ProtectedNamespaceDenied)
 	}
 	if !found {
-		t.Fatalf("no audit line: %+v", e.rec.Events())
+		t.Fatalf("no audit line: %+v", ended(e.rec))
 	}
 }
 

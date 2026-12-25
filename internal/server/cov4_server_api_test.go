@@ -107,7 +107,7 @@ func TestC4Srv_NoClientForIdentity(t *testing.T) {
 			t.Errorf("%s %s: %d %s", tt.method, tt.target, w.Code, w.Body)
 		}
 	}
-	if evs := e.rec.Events(); len(evs) != 2 || evs[0].Outcome != audit.Denied || evs[1].Outcome != audit.Denied {
+	if evs := ended(e.rec); len(evs) != 2 || evs[0].Outcome != audit.Denied || evs[1].Outcome != audit.Denied {
 		t.Errorf("audit %+v", evs)
 	}
 	if !strings.Contains(e.logs.String(), "no client for identity") {
@@ -169,13 +169,13 @@ func TestC4Srv_PersistentVolumeOfAProtectedNamespace(t *testing.T) {
 		t.Errorf("a volume of another namespace: %d %s", w.Code, w.Body)
 	}
 	hidden := 0
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		if ev.Action == audit.ProtectedNamespaceDenied && ev.Name == "pv1" {
 			hidden++
 		}
 	}
 	if hidden != 2 {
-		t.Errorf("%d audit lines for the hidden volume: %+v", hidden, e.rec.Events())
+		t.Errorf("%d audit lines for the hidden volume: %+v", hidden, ended(e.rec))
 	}
 }
 

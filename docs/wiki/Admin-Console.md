@@ -134,6 +134,9 @@ Charts for 24 hours (<kbd>d</kbd>), 7 days (<kbd>w</kbd>) or 30 days (<kbd>m</kb
 
 Filter by user, action, outcome, or client IP (when opened from Statistics); search; `Enter` shows an event in full. The log always goes to standard output too. Without a volume (`audit.persistence`), a pod keeps only the latest 5000 events in memory, and with several replicas you see the events of the one that answered.
 
+- `write_start` is written before a change is sent; the line of the outcome has the same `op`. One without the other means the outcome is unknown: check the object.
+- Reads (`object_read`, with `audit.reads` in Helm) are not on this page. They go to standard output and the webhook.
+
 <p align="center">
 <img src="images/admin-audit.png" alt="Admin console: audit log" width="800"><br>
 <em>The audit log with its user, action and outcome filters.</em>

@@ -78,6 +78,7 @@ function setup() {
       view = v;
     },
     flash,
+    me: { username: "root" },
     back,
   } as unknown as Env;
   const root = createNode("root");

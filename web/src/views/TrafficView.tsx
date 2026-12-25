@@ -1,7 +1,7 @@
 // :traffic (:tm) and Shift-V focus map.
 // Table first, v switches to the lazy-loaded SVG graph, t cycles window (15m, 1h, 24h, 7d),
 // e toggles failing only, Enter opens edge detail (p50, p95, sparkline) or the panel of a graph node,
-// n shows or hides namespaces, b groups the graph by namespace or by role, i and c save or copy it.
+// n shows or hides namespaces, o adds the calls with other namespaces when one is open, b groups the graph by namespace or by role, i and c save or copy it.
 // f focuses an object from a table row, d describes, h cycles hops in focus mode, r reads again.
 
 import "./traffic.css";
@@ -115,8 +115,11 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     saveTrafficPrefs(prefsKey(), p);
   };
   const [nsMenu, setNsMenu] = createSignal(false);
+  /** One namespace is open and its calls with the others are left out (o adds them). */
+  const alone = () => !isFocus() && !!routeNs() && !prefs().others;
+  const isOther = (n: TrafficNode) => n.kind === "OtherNamespaces" || (isDescribableNode(n) && n.namespace !== routeNs());
   /** Not around one object, where a missing caller would mislead, and never the namespace asked for. */
-  const hiddenNs = createMemo(() => (isFocus() ? [] : prefs().hidden.filter((n) => n !== routeNs())));
+  const hiddenNs = createMemo(() => (isFocus() || alone() ? [] : prefs().hidden.filter((n) => n !== routeNs())));
   const setHiddenNs = (hidden: string[]) => changePrefs({ ...prefs(), hidden: [...hidden, ...prefs().hidden.filter((n) => n === routeNs())] });
   const moved = () => prefs().moved[scopeKey()] ?? NOT_MOVED;
   const setMoved = (m: Moved) => changePrefs(withMoved(prefs(), scopeKey(), m));
@@ -143,13 +146,19 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     return staleAgeText(shown.asOf, nowMs()) || (lastGoodAt() ? staleAgeText(new Date(lastGoodAt()).toISOString(), nowMs()) : "");
   });
 
+  /** The nodes left out: of hidden namespaces, or of every other one. */
+  const goneNodes = createMemo(() => {
+    const off = new Set(hiddenNs());
+    if (!off.size && !alone()) return [];
+    return (displayMap()?.nodes ?? []).filter((n) => (alone() ? isOther(n) : off.has(n.namespace ?? "")));
+  });
+
   const visibleEdges = createMemo(() => {
     const dm = displayMap();
     if (!dm || !dm.supported) return [];
-    const off = new Set(hiddenNs());
     const edges = filterEdges(dm.edges ?? [], onlyFailing());
-    if (!off.size) return edges;
-    const gone = new Set((dm.nodes ?? []).filter((n) => off.has(n.namespace ?? "")).map((n) => n.id));
+    const gone = new Set(goneNodes().map((n) => n.id));
+    if (!gone.size) return edges;
     return edges.filter((e) => !gone.has(e.from) && !gone.has(e.to));
   });
 
@@ -167,8 +176,8 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     const dm = displayMap();
     if (!dm || !dm.supported) return [];
     const edges = visibleEdges();
-    const off = new Set(hiddenNs());
-    if (!onlyFailing() && !off.size) return dm.nodes ?? [];
+    const gone = new Set(goneNodes());
+    if (!onlyFailing() && !gone.size) return dm.nodes ?? [];
     const ids = new Set<string>();
     for (const e of edges) {
       ids.add(e.from);
@@ -176,7 +185,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     }
     if (dm.focus) ids.add(dm.focus);
     // What lies outside goes with its last arrow; a workload stays, unless only failures are asked for.
-    return (dm.nodes ?? []).filter((n) => ids.has(n.id) || (!onlyFailing() && isDescribableNode(n) && !off.has(n.namespace!)));
+    return (dm.nodes ?? []).filter((n) => ids.has(n.id) || (!onlyFailing() && isDescribableNode(n) && !gone.has(n)));
   });
 
   const graphAllowed = createMemo(() => canShowGraph(visibleNodes(), visibleEdges()));
@@ -394,6 +403,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
 
   function openNsMenu() {
     if (isFocus()) return;
+    if (alone()) return void env.flash(`only ${routeNs()} is shown: press o for its calls with other namespaces`, "info");
     if (!nsRows().length) return void env.flash("no other namespace on this map", "info");
     setNsMenu(true);
   }
@@ -402,6 +412,13 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
   function unhide(ns?: string) {
     setHiddenNs(ns === undefined ? [] : hiddenNs().filter((n) => n !== ns));
     focusGrid();
+  }
+
+  function toggleOthers() {
+    if (isFocus() || !routeNs()) return;
+    const others = !prefs().others;
+    changePrefs({ ...prefs(), others });
+    env.flash(others ? "showing calls with other namespaces" : `showing ${routeNs()} only`);
   }
 
   function toggleGroup() {
@@ -420,6 +437,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     const note = [
       `last ${windowVal()} to ${formatYMDHM(asOf)} ${timezoneBadgeLabel(now)}`,
       onlyFailing() && "failing calls only",
+      alone() && goneNodes().length > 0 && "calls with other namespaces not shown",
       off > 0 && `${off} namespace${off === 1 ? "" : "s"} hidden`,
       TRAFFIC_DISCLAIMER,
     ];
@@ -448,6 +466,8 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
         return toggleHops();
       case "tmNs":
         return openNsMenu();
+      case "tmOthers":
+        return toggleOthers();
       case "tmGroup":
         return mode() === "graph" ? toggleGroup() : undefined;
       case "tmImage":
@@ -506,6 +526,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
   createEffect(() => {
     const hidden: Action[] = [];
     hidden.push(isFocus() ? "tmNs" : "tmHops");
+    if (isFocus() || !routeNs()) hidden.push("tmOthers");
     if (mode() !== "graph") hidden.push("tmGroup", "tmImage", "tmCopy", "tmReset");
     if (!graphAllowed()) hidden.push("tmView");
     const ctxs: KeyCtx[] = isFocus()
@@ -548,6 +569,11 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     return null;
   });
 
+  const otherCount = () => {
+    const n = goneNodes().filter(isDescribableNode).length;
+    return n ? `, ${n} workload${n === 1 ? "" : "s"} not shown now` : "";
+  };
+
   const barItems = (): BarItem[] => [
     {
       key: "v",
@@ -583,12 +609,20 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
         ]
       : []),
     {
+      key: "o",
+      label: alone() ? "other namespaces" : "other namespaces: on",
+      title: alone() ? `Also show the calls between ${routeNs()} and other namespaces${otherCount()} (o)` : `Show ${routeNs()} only (o)`,
+      active: !alone(),
+      hidden: isFocus() || !routeNs(),
+      onClick: toggleOthers,
+    },
+    {
       key: "n",
       label: hiddenNs().length ? `namespaces: ${hiddenNs().length} hidden` : "namespaces",
       title: "Show or hide namespaces (n)",
       active: hiddenNs().length > 0,
       // The graph has it in its corner, with what else only concerns the graph.
-      hidden: isFocus() || graphShown(),
+      hidden: isFocus() || alone() || graphShown(),
       onClick: openNsMenu,
     },
     {
@@ -604,7 +638,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
       icon: "eye",
       title: hiddenNs().length ? `Show or hide namespaces, ${hiddenNs().length} hidden (n)` : "Show or hide namespaces (n)",
       badge: hiddenNs().length,
-      hidden: isFocus(),
+      hidden: isFocus() || alone(),
       onClick: openNsMenu,
     },
     { icon: "group", title: prefs().by === "ns" ? "Group by role (b)" : "Group by namespace (b)", onClick: toggleGroup },
@@ -726,7 +760,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     </Show>
   );
 
-  const quietList = () => (displayMap()?.quiet ?? []).filter((n) => !hiddenNs().includes(n.namespace ?? ""));
+  const quietList = () => (displayMap()?.quiet ?? []).filter((n) => !hiddenNs().includes(n.namespace ?? "") && !(alone() && isOther(n)));
 
   /** The namespace of a workload is dimmed, so the name reads first. */
   const edgeCellView = (col: string, uid: string) => {
@@ -799,7 +833,9 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
               cellClass={(col, text, uid) => edgeCellClass(col, text, tableSpec().edgeById.get(uid), tableSpec().nodeById)}
               cellView={edgeCellView}
               empty={
-                hiddenNs().length && displayMap()?.edges?.length
+                alone() && goneNodes().length && !onlyFailing()
+                  ? { text: `No calls inside ${routeNs()} in this window.`, hint: "Press o to show its calls with other namespaces." }
+                  : hiddenNs().length && displayMap()?.edges?.length
                   ? { text: "Nothing to show with the namespaces you hid.", hint: "Press n to show them." }
                   : onlyFailing()
                   ? { text: "No failing edges in this window.", hint: "Press e to show all edges." }
@@ -834,7 +870,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
               <div class="tm-graph-row">
               <div class="tm-graph-cols">
               <TrafficGraph
-                scopeKey={`${scopeKey()}|${prefs().by}|${hiddenNs().join()}`}
+                scopeKey={`${scopeKey()}|${prefs().by}|${alone() ? "alone" : hiddenNs().join()}`}
                 groupBy={prefs().by}
                 moved={moved()}
                 onMoved={setMoved}

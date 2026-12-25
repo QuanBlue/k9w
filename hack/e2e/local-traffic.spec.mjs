@@ -145,7 +145,7 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   await expect(side).toContainText("chatter");
   await expect(side.getByRole("button", { name: /web.*50\.0% fail/ })).toBeVisible();
   await page.keyboard.press("ArrowRight");
-  await expect(side).toContainText("Called by 3");
+  await expect(side).toContainText(/Called by\s*\[3\]/);
   await uiShot(page, "traffic-side");
   await side.getByRole("button", { name: /chatter/ }).click();
   await expect(detail).toContainText("50.0% of the calls fail");
@@ -213,8 +213,11 @@ test("the scoped account never receives a name of the other namespace", async ()
     if (r.url().includes("/api/traffic") && !r.url().includes("/api/traffic/edge")) raw.push(await r.text().catch(() => ""));
   });
   await openTraffic(NS);
-  await expect(edgeRow("Other namespaces", "web")).toBeVisible();
+  // One namespace: its calls with the others come on request.
   await expect(edgeRow("chatter", "web")).toBeVisible();
+  await expect(edgeRow("Other namespaces", "web")).toHaveCount(0);
+  await page.keyboard.press("o");
+  await expect(edgeRow("Other namespaces", "web")).toBeVisible();
   await uiShot(page, "traffic-scoped");
 
   const web = `kind=Deployment&namespace=${NS}&name=web`;

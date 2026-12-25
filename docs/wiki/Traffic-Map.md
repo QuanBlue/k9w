@@ -52,9 +52,10 @@ With `auto` and both sources, OpenTelemetry figures win and OBI only adds the ar
 ## Use the map
 
 - **Table:** failing calls first, then the busiest. <kbd>Enter</kbd> opens the detail of an arrow with a trend.
-- **Graph** (<kbd>v</kbd>): callers left, callees right, one panel per namespace. Drag panels and cards; this browser remembers the layout. Above 150 nodes or 400 edges only the table is offered.
+- **Graph** (<kbd>v</kbd>): callers left, callees right, one panel per namespace. Drag panels and cards; a panel opens to any side as you drag a card, and this browser remembers the layout. Above 150 nodes or 400 edges only the table is offered.
 - **Details:** click a card for its failed calls, callers and callees, with links to its pods and logs, and questions for the [assistant](AI-Assistant) when it is on.
 - **Around one object:** <kbd>Shift</kbd>+<kbd>v</kbd> on a Service, Deployment, StatefulSet or DaemonSet in its list.
+- **One namespace** (`:traffic <ns>`): only the calls inside it and to hosts outside the cluster. <kbd>o</kbd> or the **other namespaces** button adds its calls with other namespaces.
 - **Hide namespaces** with the `✕` of a panel or <kbd>n</kbd>. The hidden ones are named above the map; click one to show it again.
 - **Before you delete:** with the map on, Delete and Scale to 0 list the workloads that called the target in the last 24 hours. The check never blocks the dialog.
 
@@ -73,6 +74,7 @@ With `auto` and both sources, OpenTelemetry figures win and OBI only adds the ar
 | <kbd>Enter</kbd> | Details of the arrow (table) or the card (graph) |
 | <kbd>f</kbd> / <kbd>h</kbd> | Map around the selected object / 1 or 2 hops |
 | <kbd>n</kbd> | Show or hide namespaces |
+| <kbd>o</kbd> | One namespace: show or leave out its calls with other namespaces |
 | <kbd>b</kbd> | Graph by namespace or by role |
 | <kbd>i</kbd> / <kbd>c</kbd> | Save the graph as a PNG / copy it |
 | <kbd>u</kbd> | Put moved panels and cards back |

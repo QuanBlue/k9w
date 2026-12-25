@@ -350,7 +350,7 @@ describe("traffic graph", () => {
     expect(cls(db, "tm-node-away")).toBe(true);
     expect(cls(web, "tm-node-linked")).toBe(false);
     expect(t.byClass("tm-edge").filter((e) => e.props.classList["tm-edge-hot"])).toHaveLength(2);
-    expect(t.byClass("tm-edge-flow")).toHaveLength(2);
+    expect(t.byClass("tm-edge").filter((e) => e.props.classList["tm-edge-run"])).toHaveLength(2);
     t.card(web).props.onPointerLeave();
     expect(cls(db, "tm-node-away")).toBe(false);
     // A card that is gone no longer holds the highlight.
@@ -463,6 +463,42 @@ describe("traffic graph", () => {
     svg.props.onPointerMove(ev({ clientX: 500 }));
     expect(t.viewBox()).toEqual(now);
     t.dispose();
+  });
+
+  it("moves the drawn picture while panning and zooming, and draws the map again once at the end", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const style = { transform: "" };
+    const cls = new Set<string>();
+    Object.assign(svgExtra, { style, classList: { add: (c: string) => cls.add(c), remove: (c: string) => cls.delete(c) } });
+    const t = mount();
+    await vi.advanceTimersByTimeAsync(0);
+    const svg = t.svg();
+    const before = t.viewBox();
+    svg.props.onPointerDown(ev({ clientX: 100, clientY: 100 }));
+    svg.props.onPointerMove(ev({ clientX: 130, clientY: 100 }));
+    svg.props.onPointerMove(ev({ clientX: 160, clientY: 100 }));
+    expect(frames).toHaveLength(1);
+    frames.shift()!();
+    expect(style.transform).toMatch(/^translate\((60|59\.9+\d*|60\.0+\d*)px, 0px\) scale\(1\)$/);
+    expect(cls.has("tm-gliding")).toBe(true);
+    expect(t.viewBox()).toEqual(before);
+    svg.props.onPointerUp(ev());
+    expect(style.transform).toBe("");
+    expect(cls.size).toBe(0);
+    expect(t.viewBox()[0]!).toBeLessThan(before[0]!);
+    // The wheel: steps add up, and the map is drawn when it stops.
+    const panned = t.viewBox();
+    svg.props.onWheel(ev({ deltaY: -1 }));
+    svg.props.onWheel(ev({ deltaY: -1 }));
+    frames.shift()!();
+    expect(style.transform).toContain(`scale(${1.15 * 1.15}`.slice(0, 10));
+    expect(t.viewBox()).toEqual(panned);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.viewBox()[2]!).toBeCloseTo(panned[2]! / 1.15 / 1.15, 0);
+    // Gone in the middle of it: no frame is left behind.
+    svg.props.onWheel(ev({ deltaY: -1 }));
+    t.dispose();
+    expect(cancelled).toBeGreaterThan(0);
   });
 
   it("drags a card to a new place and does not open it", async () => {

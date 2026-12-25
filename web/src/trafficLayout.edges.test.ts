@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrafficEdge, TrafficNode } from "./traffic";
 import { classifyZones, keptSlots, layoutTrafficGraph, nodeBeside, type Slot } from "./trafficLayout";
-import { cardToward, dropCard, dropGroup, layoutByNamespace, NOT_MOVED, nudge } from "./trafficNsLayout";
+import { cardAt, cardToward, dragCard, dropCard, dropGroup, layoutByNamespace, NOT_MOVED, nudge } from "./trafficNsLayout";
 import { askAboutNode, nodeTraffic } from "./trafficNode";
 import { buildTrend } from "./trafficTrend";
 
@@ -90,10 +90,10 @@ describe("layout by namespace", () => {
     expect(x("external")).toBeGreaterThan(x("ns:b"));
   });
 
-  it("lets a dragged card lie over its neighbour, and snaps to the nearer of two edges", () => {
+  it("draws a dragged card over its neighbour, and snaps to the nearer of two edges", () => {
     const nodes = [wl("a", "one"), wl("a", "two"), wl("a", "three")];
     const l = layoutByNamespace(nodes, []);
-    const over = layoutByNamespace(nodes, [], { moved: { groups: {}, cards: { [nodes[0]!.id]: [0, 0], [nodes[1]!.id]: [0, 0] } }, loose: nodes[1]!.id });
+    const over = dragCard(l, nodes[1]!.id, ...cardAt(l, nodes[0]!.id));
     const y = (id: string) => over.nodes.find((n) => n.id === id)!.y;
     expect(y(nodes[1]!.id)).toBe(y(nodes[0]!.id));
     const two = layoutByNamespace([wl("a", "x"), wl("b", "x"), wl("c", "x")], [], { moved: { groups: { "ns:a": [100, 100], "ns:b": [106, 600] }, cards: {} } });

@@ -400,6 +400,21 @@ export function routeEdges(edges: readonly TrafficEdge[], nodeMap: Map<string, L
   });
 }
 
+/** An arrow whose ends move while something is dragged: one plain curve, until the drop routes it again. */
+export function bendEdge(e: LayoutEdge, from0: LayoutNode, to0: LayoutNode, from: LayoutNode, to: LayoutNode): LayoutEdge {
+  const dx = from.x - from0.x;
+  const dy = from.y - from0.y;
+  if (dx === to.x - to0.x && dy === to.y - to0.y)
+    return { ...e, points: e.points.map((p) => ({ x: p.x + dx, y: p.y + dy })), labelX: e.labelX + dx, labelY: e.labelY + dy };
+  const [sa, sb] = sidesOf(from, to, false, false);
+  const a = { x: from.x + (OUT[sa].x * from.width) / 2, y: from.y + e.points[0]!.y - from0.y };
+  const b = { x: to.x + (OUT[sb].x * to.width) / 2, y: to.y + e.points[e.points.length - 1]!.y - to0.y };
+  const pull = sa === sb ? 44 : Math.max(28, Math.min(150, Math.abs(b.x - a.x) / 2));
+  const points = [a, { x: a.x + OUT[sa].x * pull, y: a.y }, { x: b.x + OUT[sb].x * pull, y: b.y }, b];
+  const at = curveAt(points, 0.5);
+  return { ...e, points, labelX: at.x, labelY: at.y };
+}
+
 /**
  * Lays the nodes out in zones. With `previous` every node that is still there keeps its slot;
  * new nodes go below their column. When most nodes are new (another filter or window) it starts over.

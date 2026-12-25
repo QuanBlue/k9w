@@ -147,39 +147,37 @@
   min-height: 0;
 }
 
+/* A frame like the others of k9w: its title in the top border, its text on the page's own colour. */
 .tm-side {
+  position: relative;
   display: flex;
   flex: 0 0 clamp(300px, 27%, 420px);
   flex-direction: column;
-  gap: 12px;
   min-height: 0;
-  padding: 10px 1.5ch;
+  margin: calc(var(--row-h) / 2) 0 0 1ch;
+  border: 1px solid var(--border);
+}
+
+.tm-side:focus-within {
+  border-color: var(--border-focus);
+}
+
+.tm-side h2 {
+  margin: 0;
+  font-size: 1em;
+}
+
+.tm-side-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: calc(var(--row-h) / 2 + 2px) 1ch 8px;
   overflow-y: auto;
-  /* The colour of the chosen card, so the two belong together and stand out from the map. */
-  border: 1px solid color-mix(in srgb, var(--cursor-bg) 60%, var(--bg));
-  border-left: 3px solid var(--cursor-bg);
-  background: color-mix(in srgb, var(--cursor-bg) 13%, var(--bg));
 }
 
-/* What is in it lies on the page's own colour. */
-.tm-side .tm-stat,
-.tm-side .tm-side-list,
-.tm-side .tm-side-q,
-.tm-side .tm-side-form input,
-.tm-side .adm-tb {
-  background: var(--bg);
-}
-
-/* Dimmed and title colours are too weak on this background in the light themes. */
-.tm-side .tm-end-sub,
-.tm-side .tm-stat-k,
-.tm-side .tm-side-h,
-.tm-side .tm-side-h span,
-.tm-side .tm-side-note {
-  color: var(--text);
-}
-
-.tm-side > * {
+.tm-side-body > * {
   flex: none;
 }
 
@@ -193,97 +191,105 @@
   .tm-side {
     flex: 0 1 auto;
     max-height: 58%;
-    border-top: 3px solid var(--cursor-bg);
-    border-left-width: 1px;
+    margin-left: 0;
   }
 }
 
-.tm-side-title {
+.tm-side-bar {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1ch;
-}
-
-.tm-side-title h2 {
-  margin: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--sep);
 }
 
 .tm-side-x {
-  padding: 2px 1ch;
-  border: 0;
-  background: none;
-  color: var(--dim);
-  font: inherit;
-  cursor: pointer;
+  margin-left: auto;
 }
 
-.tm-side-x:hover {
+/* Name and value, as in a describe. */
+.tm-side-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 2ch;
+  margin: 0;
+}
+
+.tm-side-facts dt {
   color: var(--title);
 }
 
-.tm-side-sums {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+.tm-side-facts dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.tm-side .tm-verdict {
+  padding: 0 0 0 1ch;
+  border-left-width: 2px;
+  background: none;
+}
+
+.tm-side .tm-verdict-none {
+  color: var(--dim);
 }
 
 .tm-side-h {
-  margin: 0 0 4px;
+  margin: 0;
+  border-bottom: 1px solid var(--sep);
   color: var(--title);
   font-size: 1em;
-  font-weight: 600;
+  font-weight: 700;
 }
 
-.tm-side-h span,
-.tm-side-note {
-  color: var(--dim);
-  font-weight: 400;
+.tm-side-h span {
+  color: var(--counter);
 }
 
 .tm-side-note {
   margin: 0;
-  font-size: 0.9em;
+  color: var(--dim);
 }
 
 .tm-side-list {
   margin: 0;
   padding: 0;
-  border: 1px solid var(--sep);
-  border-radius: 4px;
-  overflow: hidden;
   list-style: none;
 }
 
-.tm-side-row {
+/* A line of a list or a question: marked under the pointer like a row of a table. */
+.tm-side-row,
+.tm-side-q {
   display: flex;
   align-items: baseline;
   gap: 1ch;
   width: 100%;
-  padding: 3px 0.6ch;
+  padding: 0 0.5ch;
   border: 0;
-  border-bottom: 1px solid var(--sep);
   background: none;
   color: var(--text);
   font: inherit;
+  line-height: var(--row-h);
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.tm-side-list li:last-child .tm-side-row {
-  border-bottom: 0;
+.tm-side-row:hover,
+.tm-side-q:hover {
+  background: color-mix(in srgb, var(--cursor-bg) 18%, transparent);
 }
 
-.tm-side-row:hover,
-.tm-side-row:focus-visible {
-  background: color-mix(in srgb, var(--cursor-bg) 22%, var(--bg));
-  color: var(--title);
+.tm-side-row:focus-visible,
+.tm-side-q:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
 }
 
 .tm-side-peer {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .tm-side-rate,
@@ -293,58 +299,50 @@
   white-space: nowrap;
 }
 
+.tm-side-rate {
+  color: var(--dim);
+}
+
+.tm-side-facts .tm-side-warn,
 .tm-side-warn {
   color: var(--pending);
 }
 
+.tm-side-facts .tm-side-err,
 .tm-side-err {
   color: var(--error);
 }
 
-.tm-side-ask {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.tm-side-q::before,
+.tm-side-form::before {
+  content: "❯";
+  color: var(--dim);
 }
 
-.tm-side-q {
-  padding: 4px 1ch;
-  border: 1px solid var(--sep);
-  border-radius: 4px;
-  background: var(--input-bg);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.tm-side-q:hover,
-.tm-side-q:focus-visible {
-  border-color: var(--border-focus);
-  color: var(--title);
-}
-
+/* The input line of the assistant: a rule above and below. */
 .tm-side-form {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 1ch;
+  margin: 6px 0;
+  padding: 3px 0.5ch;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.tm-side-form:focus-within {
+  border-color: var(--border-focus);
 }
 
 .tm-side-form input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 3px 1ch;
-  border: 1px solid var(--sep);
-  border-radius: 4px;
-  background: var(--input-bg);
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
   color: var(--text);
   font: inherit;
-}
-
-.tm-side-form input:focus {
-  border-color: var(--border-focus);
-  outline: none;
 }
 
 /* Graph layout container */
@@ -609,33 +607,36 @@
   stroke: var(--std);
 }
 
-.tm-edge-flow {
-  fill: none;
-  stroke: var(--std);
-  stroke-width: 5;
-  stroke-linecap: round;
-  stroke-dasharray: 0.1 27.9;
-  pointer-events: none;
-  animation: tm-flow 1.4s linear infinite;
-}
-
-.tm-edge-warn .tm-edge-flow {
-  stroke: var(--pending);
-}
-
-.tm-edge-err .tm-edge-flow {
-  stroke: var(--error);
+/* The dashes of the current card's arrows run from the caller to the callee. */
+.tm-edge-run .tm-edge-line {
+  stroke-dasharray: 8 6;
+  animation: tm-flow 0.7s linear infinite;
 }
 
 @keyframes tm-flow {
   to {
-    stroke-dashoffset: -28;
+    stroke-dashoffset: -14;
   }
 }
 
+/* Nothing else is drawn while the map or something on it moves. */
+.tm-moving .tm-edge-line,
+.tm-gliding .tm-edge-line {
+  animation-play-state: paused;
+}
+
+.tm-moving .tm-node-box {
+  filter: none !important;
+}
+
+.tm-gliding {
+  will-change: transform;
+  overflow: visible;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .tm-edge-flow {
-    display: none;
+  .tm-edge-run .tm-edge-line {
+    animation: none;
   }
 }
 

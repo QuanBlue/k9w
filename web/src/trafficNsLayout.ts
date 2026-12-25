@@ -4,6 +4,7 @@
 
 import { edgeRowId, isDescribableNode, type TrafficEdge, type TrafficNode } from "./traffic";
 import {
+  bendEdge,
   classifyZones,
   freshSlots,
   isPlatformNs,
@@ -71,9 +72,9 @@ function pushDown(box: Box, others: readonly Box[], gap: number): Box {
 }
 
 /** The free place nearest to where a box was dropped, its edges in line with a close neighbour. */
-function nearestFree(box: Box, others: readonly Box[], gap: number, min: number): Box {
+function nearestFree(box: Box, others: readonly Box[], gap: number): Box {
   const snap = (v: number, to: number[]) => to.filter((t) => Math.abs(t - v) <= SNAP).sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0] ?? v;
-  const at = { ...box, x: Math.max(min, Math.round(snap(box.x, others.map((o) => o.x)))), y: Math.max(min, Math.round(snap(box.y, others.map((o) => o.y)))) };
+  const at = { ...box, x: Math.round(snap(box.x, others.map((o) => o.x))), y: Math.round(snap(box.y, others.map((o) => o.y))) };
   const spots: Box[] = [at];
   for (const o of others) {
     const xs = [o.x - box.w - gap, o.x + o.w + gap];
@@ -82,7 +83,7 @@ function nearestFree(box: Box, others: readonly Box[], gap: number, min: number)
     for (const y of ys) spots.push({ ...at, y });
   }
   const far = (s: Box) => Math.hypot(s.x - at.x, s.y - at.y);
-  const free = spots.filter((s) => s.x >= min && s.y >= min && !others.some((o) => overlaps(s, o, gap))).sort((a, b) => far(a) - far(b));
+  const free = spots.filter((s) => !others.some((o) => overlaps(s, o, gap))).sort((a, b) => far(a) - far(b));
   return free[0] ?? pushDown(at, others, gap);
 }
 
@@ -154,11 +155,10 @@ function arrange(groups: readonly string[], size: Map<string, { w: number; h: nu
 }
 
 /**
- * Lays the map out by namespace. `previous` keeps panels and cards where they were on refresh;
- * `loose` is the panel or card under the pointer, which may lie over others until it is dropped.
+ * Lays the map out by namespace. `previous` keeps panels and cards where they were on refresh.
  */
-export function layoutByNamespace(nodes: readonly TrafficNode[], edges: readonly TrafficEdge[], opts: { previous?: NsLayout; moved?: Moved; loose?: string } = {}): NsLayout {
-  const { previous, moved = NOT_MOVED, loose } = opts;
+export function layoutByNamespace(nodes: readonly TrafficNode[], edges: readonly TrafficEdge[], opts: { previous?: NsLayout; moved?: Moved } = {}): NsLayout {
+  const { previous, moved = NOT_MOVED } = opts;
   const sorted = [...nodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const sortedEdges = [...edges].sort((a, b) => (edgeRowId(a) < edgeRowId(b) ? -1 : 1));
   const roles = classifyZones(sorted, sortedEdges);
@@ -195,8 +195,8 @@ export function layoutByNamespace(nodes: readonly TrafficNode[], edges: readonly
     };
     const taken: Box[] = [];
     for (const id of [...ids].sort((a, b) => Number(!moved.cards[a]) - Number(!moved.cards[b]))) {
-      const at = id === loose ? boxOf(id) : pushDown(boxOf(id), taken, CARD_GAP);
-      if (id !== loose) taken.push(at);
+      const at = pushDown(boxOf(id), taken, CARD_GAP);
+      taken.push(at);
       spots.set(id, at);
     }
     const all = ids.map((id) => spots.get(id)!);
@@ -225,8 +225,7 @@ export function layoutByNamespace(nodes: readonly TrafficNode[], edges: readonly
   const order = [...groups].sort((a, b) => wanted.get(a)![1] - wanted.get(b)![1] || wanted.get(a)![0] - wanted.get(b)![0]);
   for (const g of order) {
     const [x, y] = wanted.get(g)!;
-    const box = { x, y, ...size.get(g)! };
-    boxes.set(g, g === loose ? box : pushDown(box, [...boxes].filter(([o]) => o !== loose).map(([, b]) => b), PANEL_GAP / 2));
+    boxes.set(g, pushDown({ x, y, ...size.get(g)! }, [...boxes.values()], PANEL_GAP / 2));
   }
 
   const zones: LayoutZone[] = groups.map((g) => {
@@ -271,27 +270,106 @@ export function cardAt(l: NsLayout, id: string): [number, number] {
   return [n.x - NODE_WIDTH / 2 - z.x - ZONE_PAD, n.y - NODE_HEIGHT / 2 - z.y - HEAD];
 }
 
+/**
+ * One panel took a new place or size: the others give way to the side they are on, so a panel that
+ * grows sideways pushes its neighbours sideways.
+ */
+function makeRoom(was: ReadonlyMap<string, Box>, g: string, box: Box): Map<string, Box> {
+  const at = new Map(was).set(g, box);
+  const gap = PANEL_GAP / 2;
+  const queue = [g];
+  for (let n = 0; queue.length && n < 500; n++) {
+    const p = queue.shift()!;
+    const b = at.get(p)!;
+    const from = was.get(p)!;
+    for (const [q, c] of at) {
+      if (q === g || q === p || !overlaps(b, c, gap)) continue;
+      const w = was.get(q)!;
+      const to = w.x >= from.x + from.w ? { x: b.x + b.w + gap } : w.x + w.w <= from.x ? { x: b.x - c.w - gap } : w.y >= from.y + from.h ? { y: b.y + b.h + gap } : { y: b.y - c.h - gap };
+      at.set(q, { ...c, ...to });
+      queue.push(q);
+    }
+  }
+  return at;
+}
+
+/** The layout with its panels at new places. What did not move stays the same object, so only the rest is drawn again. */
+function shifted(l: NsLayout, at: ReadonlyMap<string, Box>, card?: LayoutNode): NsLayout {
+  const by = new Map(l.zones.map((z) => [z.id, [at.get(z.id)!.x - z.x, at.get(z.id)!.y - z.y] as const]));
+  // The cards beside a dragged one stay, also when their panel opens to the left.
+  if (card) by.set(l.groupOf.get(card.id)!, [0, 0]);
+  const old = new Map(l.nodes.map((n) => [n.id, n]));
+  const nodes = l.nodes.map((n) => {
+    if (n.id === card?.id) return card;
+    const [dx, dy] = by.get(l.groupOf.get(n.id)!)!;
+    return dx || dy ? { ...n, x: n.x + dx, y: n.y + dy } : n;
+  });
+  const now = new Map(nodes.map((n) => [n.id, n]));
+  return {
+    ...l,
+    nodes,
+    zones: l.zones.map((z) => {
+      const b = at.get(z.id)!;
+      return b.x === z.x && b.y === z.y && b.w === z.width && b.h === z.height ? z : { ...z, x: b.x, y: b.y, width: b.w, height: b.h };
+    }),
+    edges: l.edges.map((e) => {
+      const [a0, b0, a, b] = [old.get(e.edge.from)!, old.get(e.edge.to)!, now.get(e.edge.from)!, now.get(e.edge.to)!];
+      return a === a0 && b === b0 ? e : bendEdge(e, a0, b0, a, b);
+    }),
+  };
+}
+
+const zoneBoxes = (l: NsLayout) => new Map(l.zones.map((z) => [z.id, zoneBox(z)]));
+
+/** While a panel is dragged: it lies over the others, which stay. `l` is the layout before the drag. */
+export function dragGroup(l: NsLayout, id: string, x: number, y: number): NsLayout {
+  const boxes = zoneBoxes(l);
+  return shifted(l, boxes.set(id, { ...boxes.get(id)!, x, y }));
+}
+
+/** While a card is dragged: its panel opens on the side it goes to, and the other panels give way. */
+export function dragCard(l: NsLayout, id: string, x: number, y: number): NsLayout {
+  const g = l.groupOf.get(id)!;
+  const boxes = zoneBoxes(l);
+  const z = boxes.get(g)!;
+  const n = l.nodes.find((o) => o.id === id)!;
+  const card = { ...n, x: z.x + ZONE_PAD + x + NODE_WIDTH / 2, y: z.y + HEAD + y + NODE_HEIGHT / 2 };
+  const all = [card, ...l.nodes.filter((o) => o.id !== id && l.groupOf.get(o.id) === g)];
+  const left = z.x + Math.min(0, x);
+  const top = z.y + Math.min(0, y);
+  const w = Math.max(...all.map((o) => o.x)) + NODE_WIDTH / 2 + ZONE_PAD - left;
+  const h = Math.max(...all.map((o) => o.y)) + NODE_HEIGHT / 2 + ZONE_PAD - top;
+  return shifted(l, makeRoom(boxes, g, { x: left, y: top, w, h }), card);
+}
+
 /** Every panel stays where it is from now on: moving one must not rearrange the others. */
 function pinGroups(l: NsLayout, m: Moved): Moved["groups"] {
   return { ...m.groups, ...Object.fromEntries(l.zones.map((z) => [z.id, [z.x, z.y] as const])) };
+}
+
+/** Leaves a card at a place counted from the corner its panel has now. */
+function leaveCard(l: NsLayout, m: Moved, id: string, x: number, y: number): Moved {
+  const after = dragCard(l, id, x, y);
+  const mates = after.nodes.filter((n) => l.groupOf.get(n.id) === l.groupOf.get(id));
+  return { groups: pinGroups(after, m), cards: { ...m.cards, ...Object.fromEntries(mates.map((n) => [n.id, cardAt(after, n.id)] as const)) } };
 }
 
 /** Drops a panel at a place; onto another one, it goes to the nearest free place. */
 export function dropGroup(l: NsLayout, m: Moved, id: string, x: number, y: number): Moved {
   const z = l.zones.find((o) => o.id === id);
   if (!z) return m;
-  const to = nearestFree({ ...zoneBox(z), x, y }, l.zones.filter((o) => o !== z).map(zoneBox), PANEL_GAP / 2, -Infinity);
+  const to = nearestFree({ ...zoneBox(z), x, y }, l.zones.filter((o) => o !== z).map(zoneBox), PANEL_GAP / 2);
   return { ...m, groups: { ...pinGroups(l, m), [id]: [to.x, to.y] } };
 }
 
-/** Drops a card at a place inside its panel, which grows with it. */
+/** Drops a card at a place inside its panel, which grows with it on any side. */
 export function dropCard(l: NsLayout, m: Moved, id: string, x: number, y: number): Moved {
   const g = l.groupOf.get(id);
   if (!g) return m;
-  const mates = l.nodes.filter((n) => l.groupOf.get(n.id) === g && n.id !== id).map((n) => [n.id, cardAt(l, n.id)] as const);
-  const box = (p: readonly [number, number]): Box => ({ x: p[0], y: p[1], w: NODE_WIDTH, h: NODE_HEIGHT });
-  const to = nearestFree(box([x, y]), mates.map(([, p]) => box(p)), CARD_GAP, 0);
-  return { groups: pinGroups(l, m), cards: { ...m.cards, ...Object.fromEntries(mates), [id]: [to.x, to.y] } };
+  const box = ([bx, by]: readonly [number, number]): Box => ({ x: bx, y: by, w: NODE_WIDTH, h: NODE_HEIGHT });
+  const mates = l.nodes.filter((n) => l.groupOf.get(n.id) === g && n.id !== id).map((n) => box(cardAt(l, n.id)));
+  const to = nearestFree(box([x, y]), mates, CARD_GAP);
+  return leaveCard(l, m, id, to.x, to.y);
 }
 
 const STEP = 16;
@@ -309,12 +387,10 @@ export function nudge(l: NsLayout, m: Moved, id: string, dx: number, dy: number)
   for (let k = 1; k <= 400; k++) {
     const x = from[0]! + dx * STEP * k;
     const y = from[1]! + dy * STEP * k;
-    if (!z && (x < 0 || y < 0)) return m;
     if (others.some((o) => overlaps({ x, y, ...size }, o, gap))) continue;
     // Not dropCard/dropGroup: their snapping would undo a small step.
     if (z) return { ...m, groups: { ...pinGroups(l, m), [id]: [x, y] } };
-    const mates = l.nodes.filter((n) => l.groupOf.get(n.id) === g).map((n) => [n.id, cardAt(l, n.id)] as const);
-    return { groups: pinGroups(l, m), cards: { ...m.cards, ...Object.fromEntries(mates), [id]: [x, y] } };
+    return leaveCard(l, m, id, x, y);
   }
   return m;
 }

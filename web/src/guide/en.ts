@@ -476,7 +476,8 @@ export const en: Section[] = [
           { text: "`:traffic` (or `:tm`) shows service-to-service traffic in all namespaces, `:traffic <ns>` in one; it is built from the cluster's Prometheus or VictoriaMetrics metrics (OpenTelemetry Collector `service_graph` metrics, and optionally OBI network flow metrics). Press `shift-v` on a Service, Deployment, StatefulSet or DaemonSet row (or choose Traffic map from its right-click menu) to open the focus map around that object." },
           { text: "The view opens as a table: failing calls first, then the busiest, then plain network links. It has `FROM`, `TO`, whichever of `RPS`, `FAILED` and `BYTES/S` the source measures, and `KIND`; type `/request` to hide the network links. An absent figure is `-`, never `0`. Undirected network links appear as `<->` in the table and without an arrow head in the graph. Press `v` to switch between the table and the graph; above 150 nodes or 400 edges only the table is offered." },
           { h: "The graph" },
-          { text: "The graph draws a card for each workload, in one panel per namespace: callers left, callees right, system and monitoring namespaces underneath. Drag a panel by its title to move it, and drag a card to move it inside its panel. What you moved stays there after a reload; `u` puts everything back. This browser remembers it for your account, per cluster." },
+          { text: "The graph draws a card for each workload, in one panel per namespace: callers left, callees right, system and monitoring namespaces underneath. Drag a panel by its title to move it. Drag a card to move it inside its panel: the panel opens to any side as you go, and its neighbours make room. What you moved stays there after a reload; `u` puts everything back. This browser remembers it for your account, per cluster." },
+          { text: "`:traffic <ns>` shows only the calls inside that namespace and to hosts outside the cluster. Press `o` or the `other namespaces` button to add its calls to and from other namespaces; press it again to leave them out. This browser remembers the choice." },
           { text: "To make a busy map readable, hide namespaces: the `✕` on a panel, or `n` for the list (`space` shows or hides one, `o` keeps only that one, `a` shows all). The table hides them too. The hidden ones are named above the map: click one to show it again. In the graph these switches are small buttons in the bottom right corner, next to the zoom: point at one for its name. The map around one object always shows every namespace." },
           { text: "Click a card (or press `Enter` on it) to open its details on the right: whether calls to it fail, who calls it, what it calls, and buttons to its map, description, pods and logs. A line in the lists opens the detail of that arrow. `Esc` closes the panel; a double click on a card opens the map around it." },
           { text: "The panel also has questions for the assistant about this workload, and a field for your own. Choosing one opens the assistant with the question and the figures of the panel filled in; nothing is sent until you press `Enter` there.", need: "ai" },
@@ -493,7 +494,7 @@ export const en: Section[] = [
             ],
           },
           { text: "The dot on a card shows whether its pods are ready, and the text under the name gives the count (`2/2 ready`). A diamond in the corner means that callers see failures. A dashed border means not traced." },
-          { text: "Point at a card, or click it, to dim everything it has no arrow with; `Esc` or a click beside the cards ends it. The arrows of that card light up, with dots running from the caller to the callee. With more than 14 arrows, only the failing ones and those of the current card show their figures." },
+          { text: "Point at a card, or click it, to dim everything it has no arrow with; `Esc` or a click beside the cards ends it. The arrows of that card light up, and their lines move from the caller to the callee. With more than 14 arrows, only the failing ones and those of the current card show their figures." },
           { h: "Special labels and permissions" },
           {
             table: [
@@ -515,6 +516,7 @@ export const en: Section[] = [
               ["f", "Open the map around the selected object"],
               ["h", "In focus mode: switch between 1 hop and 2 hops"],
               ["n", "Show or hide namespaces"],
+              ["o", "With one namespace open: show or leave out its calls with other namespaces"],
               ["b", "In the graph: group by namespace or by role"],
               ["i c", "In the graph: save it as an image, or copy it"],
               ["u", "In the graph: put moved panels and cards back"],

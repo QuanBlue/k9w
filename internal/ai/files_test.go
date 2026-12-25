@@ -163,7 +163,7 @@ func TestFileTurn(t *testing.T) {
 	if it := snap.Items[0]; it.Text != "check this" || len(it.Files) != 1 || it.Files[0].Name != "db.env" || it.Files[0].Hidden != 1 {
 		t.Errorf("item: %+v", snap.Items[0])
 	}
-	if evs[1].Ev != EvSys || evs[1].Text != "1 value that looks secret was hidden in the attached file" {
+	if evs[1].Ev != EvSys || evs[1].Text != "1 value was hidden from the AI model, so that no password or key leaves k9w. The rest was sent.\n- line 2: the value of \"DB_PASSWORD\", a name used for secrets" {
 		t.Errorf("note: %+v", evs[1])
 	}
 	d := e.auditOf(audit.AITurn)[0].Detail
@@ -193,5 +193,33 @@ func TestFileWithInstructionsIsRefused(t *testing.T) {
 		if a.Detail == "" || strings.Contains(a.Detail, "notes") || strings.Contains(a.Detail, "cooldown") {
 			t.Errorf("audit: %+v", a)
 		}
+	}
+}
+
+func TestHiddenWhy(t *testing.T) {
+	const random = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3"
+	for in, want := range map[string]string{
+		"host: sftp.example\nPassword: hunter2":             `line 2: the value of "Password", a name used for secrets`,
+		"Mật khẩu: hunter2":                                 `line 1: the value of "Mật khẩu", a name used for secrets`,
+		`{"user":"app","password":"hunter2"}`:               `line 1: the value of "password", a name used for secrets`,
+		"<db><password>hunter2</password></db>":             `line 1: the value of "password", a name used for secrets`,
+		"tool --db-password hunter2 --host x":               `line 1: the value of "--db-password", a name used for secrets`,
+		"sftp://app:hunter2@sftp.example:22/in":             "line 1: a password inside a connection address",
+		"fingerprint: " + random:                            `line 1: the value of "fingerprint" looks like a password, key or token`,
+		"use " + random:                                     "line 1: text that looks like a password, key or token",
+		"a\n[... 10 lines left out ...]\npassword: hunter2": `line 12: the value of "password", a name used for secrets`,
+		"password: [REDACTED]\nhost: x":                     "",
+	} {
+		out, _ := redactFile(in)
+		if got := strings.Join(hiddenWhy(in, out), "|"); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+	many := ClientFile{Name: "a.env", hidden: 8, why: make([]string, 8)}
+	if n := hiddenNote([]ClientFile{many, {Name: "b"}}); !strings.HasPrefix(n, "8 values were hidden") || !strings.Contains(n, "\n- a.env, ") || !strings.HasSuffix(n, "\n- and 2 more") {
+		t.Errorf("note: %q", n)
+	}
+	if n := hiddenNote([]ClientFile{{Name: "b"}}); n != "" {
+		t.Errorf("note: %q", n)
 	}
 }

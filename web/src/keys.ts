@@ -93,6 +93,7 @@ export type Action =
   | "tmHops"
   | "tmGroup"
   | "tmNs"
+  | "tmOthers"
   | "tmImage"
   | "tmCopy"
   | "tmReset"
@@ -458,6 +459,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["f"], action: "tmFocus", help: "Focus object", hintLabel: "Focus", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["h"], action: "tmHops", help: "Hops (1 / 2)", hintLabel: "Hops", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["n"], action: "tmNs", help: "Show / hide namespaces", hintLabel: "Namespaces", ctx: "trafficview", group: "resource", hint: true },
+  { keys: ["o"], action: "tmOthers", help: "Calls with other namespaces on / off", hintLabel: "Other ns", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["b"], action: "tmGroup", help: "Graph by namespace / by role", hintLabel: "Group by", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["i"], action: "tmImage", help: "Save the graph as an image", hintLabel: "Image", ctx: "trafficview", group: "resource", hint: true },
   { keys: ["c"], action: "tmCopy", help: "Copy the graph as an image", hintLabel: "Copy image", ctx: "trafficview", group: "resource" },

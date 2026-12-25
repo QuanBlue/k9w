@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrafficEdge, TrafficNode } from "./traffic";
-import { cardAt, cardToward, dropCard, dropGroup, isMoved, layoutByNamespace, NOT_MOVED, nudge, type NsLayout } from "./trafficNsLayout";
+import { cardAt, cardToward, dragCard, dragGroup, dropCard, dropGroup, isMoved, layoutByNamespace, NOT_MOVED, nudge, type NsLayout } from "./trafficNsLayout";
 import { parseTrafficPrefs, trafficPrefsKey, withMoved } from "./trafficPrefs";
 
 const wl = (ns: string, name: string): TrafficNode => ({ id: `Deployment/${ns}/${name}`, kind: "Deployment", namespace: ns, name, traced: true });
@@ -76,18 +76,36 @@ describe("traffic layout by namespace", () => {
   it("lets what is dragged lie over the others without moving them", () => {
     const l = layoutByNamespace(NODES, EDGES);
     const shop = zone(l, "ns:shop");
-    const held = layoutByNamespace(NODES, EDGES, { previous: l, moved: { groups: { "ns:data": [shop.x, shop.y] }, cards: {} }, loose: "ns:data" });
+    const held = dragGroup(l, "ns:data", shop.x, shop.y);
     expect(zone(held, "ns:data")).toMatchObject({ x: shop.x, y: shop.y });
     expect(zone(held, "ns:shop")).toMatchObject({ x: shop.x, y: shop.y });
   });
 
-  it("moves by key past what is in the way, not above the panel", () => {
+  it("opens a panel sideways while a card is dragged, and pushes the neighbours away", () => {
+    const l = layoutByNamespace(NODES, EDGES);
+    const shop = zone(l, "ns:shop");
+    const [x, y] = cardAt(l, pay.id);
+    for (const dx of [500, -500]) {
+      const d = dragCard(l, pay.id, x + dx, y);
+      expect(zone(d, "ns:shop").width).toBeGreaterThan(shop.width);
+      const kept = layoutByNamespace(NODES, EDGES, { previous: l, moved: dropCard(l, NOT_MOVED, pay.id, x + dx, y) });
+      expect(zone(kept, "ns:shop").width).toBeGreaterThan(shop.width);
+      expectTidy(kept);
+    }
+    // What the drag does not touch is the same object, so it is not drawn again.
+    const near = dragCard(l, pay.id, x + 2, y);
+    expect(near.nodes.filter((n) => l.nodes.includes(n)).length).toBeGreaterThan(l.nodes.length / 2);
+  });
+
+  it("moves by key past what is in the way, and opens the panel upwards", () => {
     const l = layoutByNamespace(NODES, EDGES);
     const top = [pay, mail].sort((a, b) => cardAt(l, a.id)[1] - cardAt(l, b.id)[1]);
     const down = layoutByNamespace(NODES, EDGES, { moved: nudge(l, NOT_MOVED, top[0]!.id, 0, 1) });
     expectTidy(down);
     expect(cardAt(down, top[0]!.id)[1]).toBeGreaterThan(cardAt(down, top[1]!.id)[1]);
-    expect(nudge(l, NOT_MOVED, top[0]!.id, 0, -1)).toBe(NOT_MOVED);
+    const up = layoutByNamespace(NODES, EDGES, { previous: l, moved: nudge(l, NOT_MOVED, top[0]!.id, 0, -1) });
+    expectTidy(up);
+    expect(zone(up, "ns:shop").height).toBeGreaterThan(zone(l, "ns:shop").height);
     expectTidy(layoutByNamespace(NODES, EDGES, { moved: nudge(l, NOT_MOVED, "ns:edge", 1, 0) }));
   });
 
@@ -111,7 +129,8 @@ describe("traffic layout by namespace", () => {
 
 describe("traffic preferences", () => {
   it("drops what is not sane and keeps accounts and clusters apart", () => {
-    expect(parseTrafficPrefs("{")).toEqual({ by: "ns", hidden: [], moved: {} });
+    expect(parseTrafficPrefs('{"others":1}').others).toBe(false);
+    expect(parseTrafficPrefs("{")).toEqual({ by: "ns", hidden: [], others: false, moved: {} });
     const p = parseTrafficPrefs(JSON.stringify({ by: "role", hidden: ["shop", "Not A Name", 4], moved: { all: { groups: { "ns:a": [1, 2], "ns:b": ["x", 1] }, cards: null }, bad: 3 } }));
     expect(p).toMatchObject({ by: "role", hidden: ["shop"], moved: { all: { groups: { "ns:a": [1, 2] }, cards: {} } } });
     expect(new Set([trafficPrefsKey("a", "x"), trafficPrefsKey("b", "x"), trafficPrefsKey("a", "y")]).size).toBe(3);

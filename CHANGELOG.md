@@ -7,6 +7,20 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Traffic map, one namespace:** `:traffic <ns>` now shows only the calls inside that namespace and to hosts outside the cluster. Press `o` or the **other namespaces** button to add its calls with other namespaces, which were always shown before.
+- **Traffic map, graph:** the line of a lit arrow moves as a whole from the caller to the callee, instead of dots running on it.
+- **Traffic map, details panel:** new layout in the style of the other k9w panels, with the facts of the workload in one list.
+- **Assistant, files:** while you drag a file, only a small strip on the input shows where to drop it, and the conversation stays readable. Attached files have a file icon.
+- **Assistant, files:** the note about hidden values lists the line and the reason for each one.
+
+### Fixed
+
+- **Traffic map, graph:** a large graph no longer stutters while you pan, zoom or drag.
+- **Traffic map, graph:** a panel now opens to the left and right, not only downwards, when you drag a card to its side; the panels next to it make room.
+- **Assistant, files:** a question about a connection in an attached file now leads to a connection check with the host and port of that file. The assistant could search ConfigMaps for them instead.
+
 ## [1.2.0] - 2026-12-25
 
 ### Fixed

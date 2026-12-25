@@ -10,6 +10,8 @@ export type GroupBy = "ns" | "role";
 export interface TrafficPrefs {
   by: GroupBy;
   hidden: string[];
+  /** With one namespace open: also its calls to and from the others. */
+  others: boolean;
   /** Per scope (all, one namespace, one focused object), the one changed last at the end. */
   moved: Record<string, Moved>;
 }
@@ -40,6 +42,7 @@ export function parseTrafficPrefs(raw: string | null): TrafficPrefs {
   return {
     by: o.by === "role" ? "role" : "ns",
     hidden: Array.isArray(o.hidden) ? o.hidden.filter((n): n is string => typeof n === "string" && isNamespace(n)).slice(0, MAX_HIDDEN) : [],
+    others: o.others === true,
     moved: Object.fromEntries(Object.entries(moved).map(([k, m]) => [k, isObj(m) ? { groups: places(m.groups), cards: places(m.cards) } : NOT_MOVED])),
   };
 }

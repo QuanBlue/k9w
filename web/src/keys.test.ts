@@ -223,7 +223,7 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("e"), VIEWS.traffic)).toBe("tmFailing");
     expect(actionFor(ev("f"), VIEWS.traffic)).toBe("tmFocus");
     expect(actionFor(ev("h"), VIEWS.traffic)).toBe("tmHops");
-    expect(["n", "b", "i", "c", "u"].map((k) => actionFor(ev(k), VIEWS.traffic))).toEqual(["tmNs", "tmGroup", "tmImage", "tmCopy", "tmReset"]);
+    expect(["n", "o", "b", "i", "c", "u"].map((k) => actionFor(ev(k), VIEWS.traffic))).toEqual(["tmNs", "tmOthers", "tmGroup", "tmImage", "tmCopy", "tmReset"]);
     expect(actionFor(ev("d"), VIEWS.traffic)).toBe("describe");
     expect(actionFor(ev("r"), VIEWS.traffic)).toBe("tmRefresh");
   });

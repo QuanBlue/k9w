@@ -96,8 +96,8 @@ function drawText(c: CanvasRenderingContext2D, el: Element, s: CSSStyleDeclarati
 
 function draw(c: CanvasRenderingContext2D, el: Element, alpha: number) {
   for (const k of el.children) {
-    // The wide invisible line that takes clicks, the running dots and the buttons are not the map.
-    if (k.matches("defs, title, .tm-edge-hit, .tm-edge-flow, .tm-zone-btn")) continue;
+    // The wide invisible line that takes clicks and the buttons are not the map.
+    if (k.matches("defs, title, .tm-edge-hit, .tm-zone-btn")) continue;
     const s = getComputedStyle(k);
     if (s.display === "none") continue;
     const a = alpha * Number(s.opacity);

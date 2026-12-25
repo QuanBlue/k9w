@@ -78,9 +78,9 @@ describe("traffic workload panel", () => {
     const edges = [call(pay.id, web.id, { failedRatio: 0.2 }), call(web.id, db.id, { failedRatio: 0.01 }), call(web.id, pay.id), call(web.id, db.id, { directed: false, rps: undefined, bytesPerSec: 2048 })];
     const t = panel({ edges, partial: "only some" });
     const text = textOf(t.root);
-    expect(text).toContain("shop · Deployment · 1/2 pods ready · not traced");
+    expect(text).toContain("Pods1/2 ready");
     expect(text).toContain("20.0% of the calls to it fail.");
-    expect(text).toContain("Called by 1");
+    expect(text).toContain("Called by[1]");
     expect(text).toContain("Network links");
     expect(text).toContain("data/pg");
     expect(text).toContain("2.0 KB/s");

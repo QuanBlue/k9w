@@ -720,6 +720,12 @@ async function dropFiles(files) {
   }, files);
   await page.locator(".ai-root").dispatchEvent("dragover", { dataTransfer: dt });
   await expect(page.locator(".ai-dropnote")).toBeVisible();
+  // A strip on the input only, above all that is there: the conversation is not covered.
+  const [note, row, root] = await Promise.all([".ai-dropnote", ".ai-inputrow", ".ai-root"].map((s) => page.locator(s).boundingBox()));
+  expect(note.height).toBeLessThan(root.height / 4);
+  expect(note.y).toBeLessThanOrEqual(row.y + 1);
+  expect(Math.abs(note.y + note.height - row.y - row.height)).toBeLessThan(3);
+  await xshot(page, "ai-file-drop");
   await page.locator(".ai-root").dispatchEvent("drop", { dataTransfer: dt });
   await expect(page.locator(".ai-dropnote")).toHaveCount(0);
 }
@@ -743,6 +749,7 @@ test("a dropped file goes with the question, its secrets hidden; key files never
   ]);
   await expect(page.locator(".ai-file-chip")).toHaveCount(1);
   await expect(page.locator(".ai-file-chip")).toContainText("db.env");
+  await expect(page.locator(".ai-file-chip svg")).toBeVisible();
   await expect(page.locator(".ai-root")).toContainText("id_rsa looks like a key or credentials file");
   await expect(page.locator(".ai-root")).toContainText("prod.yaml holds a Kubernetes Secret");
   await xshot(page, "ai-file-chip");
@@ -750,7 +757,7 @@ test("a dropped file goes with the question, its secrets hidden; key files never
   await idle(page);
   await expect(page.locator(".ai-file-chip")).toHaveCount(0);
   await expect(page.locator(".ai-file-sent")).toContainText("db.env");
-  expect(await logText(page)).toContain("1 value that looks secret was hidden in the attached file");
+  expect(await logText(page)).toContain('line 2: the value of "DB_PASSWORD", a name used for secrets');
   await xshot(page, "ai-file-sent");
   const reqs = await fake.requests();
   expect(reqs.length).toBeGreaterThan(calls);

@@ -57,7 +57,10 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
     <Show when={edges().length || none}>
       <section class="tm-side-sec">
         <h3 class="tm-side-h">
-          {title} <span>{edges().length || ""}</span>
+          {title}
+          <Show when={edges().length}>
+            [<span>{edges().length}</span>]
+          </Show>
         </h3>
         <Show when={edges().length} fallback={<p class="tm-side-note">{none}</p>}>
           <ul class="tm-side-list">
@@ -80,6 +83,13 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
     </Show>
   );
 
+  const fact = (k: string, v: () => string | undefined) => (
+    <Show when={v()}>
+      <dt>{k}</dt>
+      <dd>{v()}</dd>
+    </Show>
+  );
+
   return (
     <aside
       class="tm-side"
@@ -96,56 +106,49 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
         } else if (e.key === "Enter" || e.key === " " || e.target instanceof HTMLInputElement) e.stopPropagation();
       }}
     >
-      <header class="tm-side-head">
-        <div class="tm-side-title">
-          <h2 class="tm-end-name">{n().name || nodeBaseLabel(n(), n().id)}</h2>
-          <button type="button" class="tm-side-x" aria-label="Close details" title="Close (Esc)" onClick={() => props.onClose()}>
-            ✕
-          </button>
-        </div>
-        <div class="tm-end-sub">
-          {[n().namespace, real() ? n().kind : WHAT[n().kind]].filter(Boolean).join(" · ")}
-          <Show when={hasNumber(n().ready) && hasNumber(n().desired)}>
-            {" · "}
-            <span classList={{ "tm-side-err": notReady(n()) }}>
-              {n().ready}/{n().desired} pods ready
-            </span>
-          </Show>
-          <Show when={isUntraced(n())}> · not traced</Show>
-        </div>
+      <h2 class="side-title">
+        <span class="t-name">Details</span>(<span class="t-ns">{n().name || nodeBaseLabel(n(), n().id)}</span>)
+      </h2>
+      <div class="tm-side-body">
+      <div class="tm-side-bar">
         <Show when={real()}>
-          <div class="tm-end-acts">
-            <Show when={props.onFocus}>
-              <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
-                Focus
-              </button>
-            </Show>
-            <button type="button" class="adm-ra adm-tb" title="Describe (d)" onClick={() => props.onGo(n(), "describe")}>
-              Describe
+          <Show when={props.onFocus}>
+            <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
+              Focus
             </button>
-            <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "pods")}>
-              Pods
-            </button>
-            <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "logs")}>
-              Logs
-            </button>
-          </div>
+          </Show>
+          <button type="button" class="adm-ra adm-tb" title="Describe (d)" onClick={() => props.onGo(n(), "describe")}>
+            Describe
+          </button>
+          <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "pods")}>
+            Pods
+          </button>
+          <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "logs")}>
+            Logs
+          </button>
         </Show>
-      </header>
+        <button type="button" class="adm-ra adm-tb tm-side-x" aria-label="Close details" title="Close (Esc)" onClick={() => props.onClose()}>
+          ×
+        </button>
+      </div>
 
+      <dl class="tm-side-facts">
+        {fact("Name", () => n().name || nodeBaseLabel(n(), n().id))}
+        {fact("Namespace", () => n().namespace)}
+        {fact("Kind", () => (real() ? n().kind : WHAT[n().kind]))}
+        <Show when={hasNumber(n().ready) && hasNumber(n().desired)}>
+          <dt>Pods</dt>
+          <dd classList={{ "tm-side-err": notReady(n()) }}>
+            {n().ready}/{n().desired} ready
+          </dd>
+        </Show>
+        {fact("Traces", () => (isUntraced(n()) ? "none" : undefined))}
+        {fact("Calls in", () => (hasNumber(t().in.rps) ? `${formatRps(t().in.rps)}/s` : "-"))}
+        {fact("Calls out", () => (hasNumber(t().out.rps) ? `${formatRps(t().out.rps)}/s` : "-"))}
+      </dl>
       <p class={`tm-verdict tm-verdict-${sev()}`} classList={{ "tm-verdict-none": !hasNumber(t().in.failed) }}>
         {verdict()}
       </p>
-      <div class="tm-side-sums">
-        <div class="tm-stat">
-          <span class="tm-stat-k">Calls in</span>
-          <span class="tm-stat-v">{hasNumber(t().in.rps) ? `${formatRps(t().in.rps)}/s` : "-"}</span>
-        </div>
-        <div class="tm-stat">
-          <span class="tm-stat-k">Calls out</span>
-          <span class="tm-stat-v">{hasNumber(t().out.rps) ? `${formatRps(t().out.rps)}/s` : "-"}</span>
-        </div>
-      </div>
 
       {list("Called by", () => t().callers, "No caller seen.")}
       {list("Calls", () => t().callees, "No call from it seen.")}
@@ -187,6 +190,7 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
           <p class="tm-side-note">Opens the assistant with your question and these figures. Enter there sends it.</p>
         </section>
       </Show>
+      </div>
     </aside>
   );
 }

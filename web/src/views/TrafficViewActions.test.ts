@@ -3,6 +3,7 @@
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
+import { currentCluster } from "../cluster";
 import type { Binding } from "../keys";
 import { ALL_NS } from "../router";
 import { createComponent, createNode, findAll, insert, render, textOf, type Node } from "../test/renderer";
@@ -102,10 +103,14 @@ interface Opts {
   focus?: boolean;
   superAdmin?: boolean;
   resources?: boolean;
+  /** The calls with other namespaces: on in these tests unless said otherwise. */
+  others?: boolean;
 }
 
 function mount(o: Opts = {}) {
   const ns = o.ns ?? "shop";
+  const key = trafficPrefsKey("ann", currentCluster());
+  if (o.others !== false) store.set(key, JSON.stringify({ others: true, ...JSON.parse(store.get(key) ?? "{}") }));
   let view: ViewHandle | null = null;
   const flash = vi.fn();
   const navigate = vi.fn();
@@ -177,11 +182,60 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("traffic view: one namespace", () => {
+  it("leaves out the other namespaces until asked, in the table and the graph", async () => {
+    const t = mount({ others: false });
+    await tick();
+    expect(h.model.keys()).toHaveLength(2);
+    expect(t.item("o")).toMatchObject({ label: "other namespaces", active: false, hidden: false });
+    expect(t.item("o").title).toContain("1 workload not shown now");
+    expect(t.item("n").hidden).toBe(true);
+    t.act("tmNs");
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("press o"), "info");
+    await toGraph(t);
+    expect(h.graph.nodes.map((n: TrafficNode) => n.id)).toEqual([web.id, pay.id, ext.id]);
+    t.act("tmOthers");
+    await tick();
+    expect(h.graph.nodes).toHaveLength(4);
+    expect(h.graph.edges).toHaveLength(3);
+    expect([...store.values()].join()).toContain('"others":true');
+    t.item("o").onClick();
+    await tick();
+    expect(h.graph.nodes).toHaveLength(3);
+    t.dispose();
+  });
+
+  it("hides the group of unlisted namespaces too, and says where the calls are", async () => {
+    const rest: TrafficNode = { id: "OtherNamespaces", kind: "OtherNamespaces", traced: false };
+    h.getMap.mockResolvedValue({ ...MAP, nodes: [web, rest], edges: [edge(rest, web)], quiet: [] });
+    const t = mount({ others: false });
+    await tick();
+    expect(h.model.keys()).toHaveLength(0);
+    expect(peek(() => h.table.empty)).toMatchObject({ text: "No calls inside shop in this window." });
+    expect(t.item("o").title).not.toContain("workload");
+    t.dispose();
+  });
+
+  it("has no such switch for all namespaces or around one object", async () => {
+    for (const o of [{ ns: ALL_NS }, { focus: true, name: "pay" }]) {
+      const t = mount({ ...o, others: false });
+      await tick();
+      expect(t.view().hidden).toContain("tmOthers");
+      expect(t.item("o").hidden).toBe(true);
+      expect(h.model.keys()).toHaveLength(3);
+      t.act("tmOthers");
+      expect(h.model.keys()).toHaveLength(3);
+      t.dispose();
+    }
+  });
+});
+
 describe("traffic view: graph", () => {
   it("opens the graph and returns to the table, with its keys", async () => {
     const t = mount();
     await tick();
     expect(t.view().hidden).toEqual(["tmHops", "tmGroup", "tmImage", "tmCopy", "tmReset"]);
+    expect(t.item("o")).toMatchObject({ label: "other namespaces: on", active: true });
     expect(t.view().ctxs).toContain("nsKeys");
     expect(t.view().filter).toBeDefined();
     expect(t.item("v").label).toBe("graph");
@@ -287,9 +341,10 @@ describe("traffic view: graph", () => {
   it("switches grouping, stores moved cards and resets them", async () => {
     const t = mount();
     await tick();
+    const before = [...store.values()];
     t.act("tmGroup");
     t.act("tmReset");
-    expect(store.size).toBe(0);
+    expect([...store.values()]).toEqual(before);
     await toGraph(t);
     const tools = () => h.graph.tools as any[];
     const tool = (icon: string) => tools().find((x) => x.icon === icon);

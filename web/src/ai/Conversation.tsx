@@ -32,7 +32,7 @@ import { KEEP_NOTE, newestFirst } from "./recent";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
 import { addQuote, formatQuotes, pickSelection } from "./cite";
-import { FileChips, SentFiles } from "./FileChip";
+import { FileChips, FileIcon, SentFiles } from "./FileChip";
 import { filesToSend, MAX_FILES, readFile, type HeldFile } from "./files";
 import { droppedFiles, type PickedFile } from "../term/uploads";
 import { CiteButton, CiteChips, CitedText } from "./CiteChip";
@@ -1483,7 +1483,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
 
   return (
     <Frame title={{ name: "Assistant", scope: model()?.label, hint: frameHint() }} class="ai-frame">
-      <div ref={root} class="ai-root" classList={{ "ai-root-full": full(), "ai-root-drop": dragging() }}
+      <div ref={root} class="ai-root" classList={{ "ai-root-full": full() }}
         tabindex="-1"
         onClick={clickToInput}
         onDragOver={(e) => {
@@ -1499,11 +1499,6 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
           if (ready() && hasProvider(info())) void attach(droppedFiles(e.dataTransfer));
         }}
       >
-        <Show when={dragging()}>
-          <div class="ai-dropnote" aria-hidden="true">
-            <span>Drop text files to ask about them</span>
-          </div>
-        </Show>
         <Show when={full() && ready() && hasProvider(info())}>
           <nav
             ref={sideEl}
@@ -1877,6 +1872,12 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   )}
                 </Show>
                 <div class="ai-inputrow">
+                {/* Over the input only: the conversation stays readable. A drop anywhere on the assistant counts. */}
+                <Show when={dragging()}>
+                  <div class="ai-dropnote" aria-hidden="true">
+                    <FileIcon /> Drop text files to ask about them
+                  </div>
+                </Show>
                 {/* The command list floats over what is above the input: nothing moves or hides. */}
                 <Show when={popup()}>
                   <div class="ai-slash">

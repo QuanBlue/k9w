@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # renovate: datasource=github-releases depName=kubernetes-sigs/metrics-server
-VERSION="${METRICS_SERVER_VERSION:-v0.9.1}"
+VERSION="${METRICS_SERVER_VERSION:-v0.9.2}"
 URL="https://github.com/kubernetes-sigs/metrics-server/releases/download/${VERSION}/components.yaml"
 K=(kubectl)
 

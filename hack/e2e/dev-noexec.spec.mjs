@@ -653,9 +653,8 @@ test("PVC and PV tables: USED and %USED from the kubelet; a hostPath volume show
 test("volume statistics: the columns follow the feature in every namespace, other tables are unchanged", async () => {
   await page.goto(`${BASE}/ns/${NS}/persistentvolumeclaims`);
   await expect(title(page)).toContainText(`PersistentVolumeClaims(${NS})`);
-  await page.waitForTimeout(500);
   // k9w-e2e has no claims; the columns are the same whatever the namespace.
-  expect((await headers(page)).map((h) => h.replace(/[↑↓]/g, "").trim())).toEqual(expect.arrayContaining(["USED", "%USED"]));
+  await expect.poll(async () => (await headers(page)).map((h) => h.replace(/[↑↓]/g, "").trim())).toEqual(expect.arrayContaining(["USED", "%USED"]));
   await page.goto(`${BASE}/ns/${NS}/configmaps`);
   await loaded(page);
   expect(await headers(page)).not.toContain("USED");

@@ -7,7 +7,7 @@
 // It makes its own accounts with the CLI (the two accounts of run.sh belong to local-ai.spec.mjs,
 // which enrols them on first login): an admin, three editors and a viewer.
 import { expect, test } from "@playwright/test";
-import { adm, aiPage, apiView, ed1, ed2, hooks, login, noLeak, norbac, openAssistant, prov, provIds, save, say, view } from "./ai-admin-lib.mjs";
+import { adm, aiPage, apiView, ed1, ed2, hooks, login, noLeak, SECRETS, norbac, openAssistant, prov, provIds, save, say, view } from "./ai-admin-lib.mjs";
 import { acceptNotice, ask, fake, idle, openSteps, prom, ui } from "./ai-lib.mjs";
 import { adminFocus, ADMIN_SECTIONS, api, BASE, choose, command, enroll, expectClean, expectTabKeepsSection, nextTotp, NS, serverLog, signIn, title, xshot } from "./lib.mjs";
 

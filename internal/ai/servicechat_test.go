@@ -49,8 +49,8 @@ func TestServiceTurnIsReadOnly(t *testing.T) {
 			t.Errorf("offered tool %s", d.Name)
 		}
 	}
-	if len(req.Tools) != len(serviceTools)-1 { // no metrics source: no query_metrics
-		t.Errorf("offered %d tools, want %d", len(req.Tools), len(serviceTools)-1)
+	if len(req.Tools) != len(serviceTools)-2 { // no metrics source: no query_metrics, no query_external
+		t.Errorf("offered %d tools, want %d", len(req.Tools), len(serviceTools)-2)
 	}
 	if first := req.Messages[0].Text; !strings.Contains(first, "only read") || !strings.Contains(first, "web/api-1") {
 		t.Errorf("preface: %q", first)

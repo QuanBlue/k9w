@@ -846,6 +846,71 @@
 .ai-tool-error .ai-dot {
   color: var(--error);
 }
+/* What the assistant said and read before its answer: one block per turn, quieter than the
+   answer (dim text, muted dots, no bright chips), so the eye goes to the answer. */
+.ai-steps {
+  color: var(--dim);
+}
+.ai-steps-head {
+  font: inherit;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.ai-steps-head > span {
+  display: inline-block;
+  width: 1ch;
+}
+.ai-steps-head:hover,
+.ai-steps-head:focus-visible {
+  color: var(--text);
+}
+.ai-steps-head:focus-visible {
+  outline: 1px solid var(--border-focus);
+}
+.ai-steps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 0 0.5ch;
+  padding-left: 1.5ch;
+  border-left: 1px solid var(--sep);
+}
+.ai-steps-body .ai-bullet,
+.ai-steps-body .ai-md,
+.ai-steps-body .ai-md :not(button) {
+  color: var(--dim);
+}
+.ai-steps-body .ai-md > :last-child {
+  margin-bottom: 0;
+}
+.ai-steps-body .ai-ic {
+  background: none;
+  padding: 0;
+}
+.ai-steps-body .ai-link {
+  color: inherit;
+}
+.ai-steps-body .ai-link:hover {
+  color: var(--menu-key);
+}
+.ai-steps-body .ai-dot {
+  color: color-mix(in srgb, var(--on) 45%, var(--dim));
+}
+.ai-steps-body .ai-tool-start .ai-dot {
+  color: color-mix(in srgb, var(--pending) 60%, var(--dim));
+}
+/* a failed read keeps its red dot; its words stay as quiet as the others */
+.ai-steps-body .ai-tool-error {
+  color: var(--dim);
+}
+.ai-steps-body .ai-tool-error .ai-dot {
+  color: var(--error);
+}
+
 /* the status line of a running turn: "✻ Pondering… (12s · ↓ ~76 tokens · thinking)" */
 .ai-working {
   color: var(--dim);

@@ -102,19 +102,19 @@ func ToolDefs() []ToolDef { return ToolDefsWith(false) }
 // runs with the secret-reveal feature.
 func ToolDefsWith(helmValues bool) []ToolDef { return ToolDefsFor(helmValues, false, false) }
 
-// ToolDefsFor is ToolDefsWith with query_metrics, offered only when metrics is
+// ToolDefsFor is ToolDefsWith with query_external and query_metrics, offered only when metrics is
 // true (a Prometheus is configured); with rawPromQL the tool also takes raw
-// PromQL, which the server still refuses to anyone but k9w:super-admin. The tool
-// sits after the read tools and before ask_user.
+// PromQL, which the server still refuses to anyone but k9w:super-admin. They
+// sit after the read tools and before ask_user.
 func ToolDefsFor(helmValues, metrics, rawPromQL bool) []ToolDef {
 	all := allToolDefs()
-	out := make([]ToolDef, 0, len(all)+1)
+	out := make([]ToolDef, 0, len(all)+2)
 	for _, d := range all {
 		if d.Name == ToolHelmValues && !helmValues {
 			continue
 		}
 		if d.Name == ToolAskUser && metrics {
-			out = append(out, metricsToolDef(rawPromQL))
+			out = append(out, externalToolDef(), metricsToolDef(rawPromQL))
 		}
 		out = append(out, d)
 	}
@@ -211,6 +211,11 @@ type args struct {
 	Range         string  `json:"range"`
 	PromQL        string  `json:"promql"`
 	Node          string  `json:"node"`
+	Op            string  `json:"op"`
+	Search        string  `json:"search"`
+	Instance      string  `json:"instance"`
+	Job           string  `json:"job"`
+	Metric        string  `json:"metric"`
 }
 
 func decodeArgs(in json.RawMessage) (args, error) {
@@ -403,7 +408,7 @@ type Toolbox struct {
 	// that names none looks there. Guidance only; RBAC still decides.
 	scopeNS string
 
-	// metrics answers query_metrics; nil when no Prometheus is configured.
+	// metrics answers query_metrics and query_external; nil when no Prometheus is configured.
 	metrics *MetricsSource
 	// rightSizing answers the rightsizing tool; nil refuses it.
 	rightSizing RightSizingFunc
@@ -522,6 +527,8 @@ func target(name string, a args) string {
 		return "helm manifest " + objLabel(a.Namespace, a.Name)
 	case ToolQueryMetrics:
 		return metricsTarget(a)
+	case ToolQueryExternal:
+		return externalTarget(a)
 	case ToolRightSizing:
 		return "right-sizing " + objLabel(a.Namespace, a.Name)
 	case ToolAskUser:
@@ -598,6 +605,8 @@ func (t *Toolbox) run(ctx context.Context, call ToolCall) outcome {
 		h = t.helmManifest
 	case ToolQueryMetrics:
 		h = t.queryMetrics
+	case ToolQueryExternal:
+		h = t.queryExternal
 	case ToolRightSizing:
 		h = t.rightsizing
 	case ToolAskUser, ToolProposeAction:
@@ -616,12 +625,15 @@ func (t *Toolbox) run(ctx context.Context, call ToolCall) outcome {
 }
 
 // callTimeoutFor returns the deadline for one tool call. query_metrics can run
-// up to maxMetricQueries Prometheus queries, each with its own configured
+// up to maxMetricQueries Prometheus queries (query_external maxExtQueries), each with its own configured
 // timeout (up to 60s), so it gets max(t.timeout, promTimeout*queries + margin),
 // bounded at maxMetricsCallTimeout.
 func (t *Toolbox) callTimeoutFor(name string, a args) time.Duration {
-	if name != ToolQueryMetrics || t.metrics == nil || t.metrics.client == nil {
+	if (name != ToolQueryMetrics && name != ToolQueryExternal) || t.metrics == nil || t.metrics.client == nil {
 		return t.timeout
+	}
+	if name == ToolQueryExternal {
+		return max(t.timeout, min(t.metrics.client.timeout*maxExtQueries+metricsTimeoutMargin, maxMetricsCallTimeout))
 	}
 	queries := 1
 	if a.Template != metricsRaw {

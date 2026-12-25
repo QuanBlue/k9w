@@ -128,8 +128,8 @@ func TestAutoCompactionAndReuse(t *testing.T) {
 	)
 	evs := e.ask(idAlice, "", longQ("ALPHA", 1200))
 	c := convOf(evs)
-	e.ask(idAlice, c, longQ("BETA", 1200))
-	evs = e.ask(idAlice, c, longQ("GAMMA", 1200))
+	e.ask(idAlice, c, longQ("BETA", 600))
+	evs = e.ask(idAlice, c, longQ("GAMMA", 600))
 	wantShape(t, evs, "conv sys text done:answer")
 	if !strings.HasPrefix(evs[1].Text, "context compacted: ~") || !strings.Contains(evs[1].Text, " → ~") {
 		t.Errorf("sys: %q", evs[1].Text)

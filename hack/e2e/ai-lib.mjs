@@ -85,6 +85,13 @@ export async function idle(page) {
   await expect(page.locator(".ai-input")).not.toHaveAttribute("placeholder", /working/);
 }
 
+/** Opens the folded steps of every turn: a finished turn shows its reads as one line ("3 steps"). */
+export async function openSteps(page) {
+  const folded = page.locator('.ai-steps-head[aria-expanded="false"]');
+  await expect(page.locator(".ai-steps-head").first()).toBeVisible();
+  while ((await folded.count()) > 0) await folded.first().click();
+}
+
 /** Accepts the one-time notice if it is showing. */
 /** Waits for the panel's input (there is no notice to accept any more). */
 export async function acceptNotice(page) {

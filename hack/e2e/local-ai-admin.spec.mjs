@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { acceptNotice, ask, fake, gotoList, idle, prom, ui } from "./ai-lib.mjs";
+import { acceptNotice, ask, fake, gotoList, idle, openSteps, prom, ui } from "./ai-lib.mjs";
 import { adminFocus, ADMIN_SECTIONS, api, BASE, choose, command, enroll, expectClean, expectTabKeepsSection, nextTotp, NS, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -988,6 +988,7 @@ test("m: metrics: the AI page points to the metrics source of the cluster, which
   await ask(np, "how busy are the pods? [scenario:metrics]");
   await idle(np);
   const N = ui(np);
+  await openSteps(np);
   await expect(N.tools).toHaveCount(1);
   await expect(N.tools.first().locator(".ai-tool-row")).toContainText(`metrics pod_cpu in ${NS} 1h`);
   await expect(N.tools.first().locator(".ai-tool-row")).toContainText("forbidden");

@@ -78,6 +78,8 @@ func alertAnalysisPrompt(kind string, items []string) (question, data string) {
 	question = alertAnalyseQuestion
 	if hint := alertMetricsHint(kind); hint != "" {
 		question += " " + hint
+	} else if kindTitles[kind] == "" {
+		question += " If it names a host, an IP address or a service outside the cluster and query_external is offered, find that target first and read its metrics."
 	}
 	return question, alertData(kind, items)
 }

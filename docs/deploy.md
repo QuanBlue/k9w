@@ -565,6 +565,8 @@ Notes:
 
 The assistant and Right-sizing share one Prometheus-compatible metrics source per cluster (Prometheus, Thanos, VictoriaMetrics, Mimir) for CPU, memory, restarts, throttling, OOM kills, network, disk and volume history. Without one, the assistant still works using what the API server gives (`usage`, events, logs). **What it needs there:** cAdvisor (the kubelet's `/metrics/cadvisor`), kube-state-metrics and node-exporter scraped by that server (kube-prometheus-stack and most agents do). If a series is missing, the answer is "no data" and the assistant says an exporter may be missing.
 
+If that server also scrapes systems outside the cluster (a MongoDB exporter, node-exporter on virtual machines, blackbox probes), the assistant finds them by the labels of their `up` and `probe_success` series and reads their metrics. Give targets labels that people and alerts use, such as the host name. A `filter` on the source applies to them too: a host whose series lack the filtered label is not found.
+
 **PromQL does not know Kubernetes permissions**, so k9w never lets the model write a query: it fills fixed templates and, before each query, checks that the person may list the pods (or nodes) it names. Node metrics show every namespace's load on the node. See [security.md](security.md#metrics-from-a-prometheus) before you turn it on. Raw PromQL for `k9w:super-admin` (`allowRawPromQL: true`) is a separate per-cluster switch, off by default.
 
 ```yaml

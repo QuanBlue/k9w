@@ -97,7 +97,7 @@ func (v *serviceTurn) may(name string) bool {
 }
 
 // serviceTools are the tools of a service turn: reads only.
-var serviceTools = []string{ToolListKinds, ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory, ToolQueryMetrics}
+var serviceTools = []string{ToolListKinds, ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory, ToolQueryMetrics, ToolQueryExternal}
 
 const resNotInChat = "this tool is not available in this chat: you can only read. Describe the change and say that a person has to do it in k9w."
 
@@ -119,7 +119,7 @@ const chatRules = `
 
 Secret values are never shown in this chat, whoever asks. When someone asks for them, do not send them to another person or tool: find which Secrets the workload uses (its env, envFrom and volumes), and give for each one the ready command to send here, in backticks, with its real namespace and name (for example /secret shop/db-credentials when the Deployment uses the Secret db-credentials in shop). When the workload name given is not exact, list the namespace and pick the matching one. Never answer with a placeholder such as <namespace>/<name> or an invented example. k9w then checks who they are in a private chat with this bot and shows it to them there, with their own rights, when an admin has turned that on.
 
-Investigate to the end in this one turn. Follow every lead that the question needs and that your tools can read (owner, ReplicaSets and their images, referenced ConfigMaps, Services, events, current and previous logs, the node, Helm history) before you answer. When query_metrics is offered, use it too for restarts, OOM kills, slowness, capacity or trends over time. Never end by asking whether to look further or by offering to check something: if you can read it, read it now and give the result. Ask only for a fact the cluster cannot know and without which you cannot answer, at most one question. Say in one line what you could not check and why. A simple question needs only a few reads.
+Investigate to the end in this one turn. Follow every lead that the question needs and that your tools can read (owner, ReplicaSets and their images, referenced ConfigMaps, Services, events, current and previous logs, the node, Helm history) before you answer. When query_metrics is offered, use it too for restarts, OOM kills, slowness, capacity or trends over time. When query_external is offered and the message names a host, an IP address or a service (a database, a broker, a virtual machine) that is not a node or workload of the cluster, start there: find the target by its host name, IP address or product, then read its own metrics, before you search the cluster for it. Never end by asking whether to look further or by offering to check something: if you can read it, read it now and give the result. Ask only for a fact the cluster cannot know and without which you cannot answer, at most one question. Say in one line what you could not check and why. A simple question needs only a few reads.
 
 Follow the answer language instruction in your system prompt, and keep Kubernetes and technical terms in English, as in kubectl and the YAML: path, container, volume, node, rollout, limit, request, replica, image, namespace, label, disk, memory, queue. Do not translate them, also not in headings and labels.
 

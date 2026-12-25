@@ -19,6 +19,7 @@ import {
   kubectlApplySSA,
   lastProposal,
   logText,
+  openSteps,
   prom,
   snapshot,
   ui,
@@ -172,6 +173,12 @@ test("rich answer: a tool line opens its details, fences nest in list items, a c
   await openPanel();
   await ask(page, "what runs in crashy? [scenario:rich]");
   await idle(page);
+  // The answer is there: the steps are folded into one line, which opens them.
+  await expect(page.locator(".ai-steps-head")).toHaveText(/1 step$/);
+  await expect(U.tools).toHaveCount(0);
+  await expect(U.md).toHaveCount(1);
+  await openSteps(page);
+  await expect(page.locator(".ai-steps .ai-md")).toContainText("Let me look.");
   // The read line is collapsed; a click opens the details: it ran, what it was, how long it took.
   await expect(U.tools).toHaveCount(1);
   await expect(page.locator(".ai-tool-detail")).toHaveCount(0);
@@ -252,6 +259,7 @@ test("metrics: the model reads the CPU history through query_metrics; the query 
   await openPanel();
   await ask(page, "how busy are the pods? [scenario:metrics]");
   await idle(page);
+  await openSteps(page);
   await expect(U.tools).toHaveCount(1);
   // "read metrics pod_cpu in k9w-e2e 1h 3 series": what, where, how far back, how many series.
   await expect(U.tools.first().locator(".ai-tool-row")).toContainText(`metrics pod_cpu in ${NS} 1h 3 series`);
@@ -377,6 +385,9 @@ test("diagnose: tool lines, a question card answered with a digit, the final tex
   await openPanel();
   await ask(page, "why does crashy keep crashing? [scenario:diagnose]");
   await expect(page.locator(".ai-user")).toContainText("why does crashy keep crashing?");
+  await expect(page.locator(".ai-question")).toBeVisible();
+  await idle(page);
+  await openSteps(page);
   // Two reads in parallel, shown as lines that name their target.
   await expect(U.tools).toHaveCount(2);
   await expect(U.tools.nth(0)).toContainText(`describe pod ${NS}/crashy`);
@@ -425,6 +436,7 @@ test("diagnose: tool lines, a question card answered with a digit, the final tex
 });
 
 test("tool-line links open the object; the conversation survives that", async () => {
+  await openSteps(page);
   await U.tools.nth(0).locator(".ai-link").click();
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods/crashy/describe$`));
   await expect(title(page)).toContainText("Describe");
@@ -445,8 +457,9 @@ test("reload mid-conversation: the same transcript comes back, a pending questio
   // The panel is closed after a reload; opening it restores the conversation from the server.
   await reopenPanel();
   await expect(page.locator(".ai-question")).toBeVisible();
-  await expect(page.locator(".ai-tool")).toHaveCount(2);
   expect(await logText(page)).toBe(before);
+  await openSteps(page);
+  await expect(page.locator(".ai-tool")).toHaveCount(2);
   await expect(U.input).toHaveAttribute("placeholder", /press 1-3/);
   // The restored question works.
   await page.keyboard.press("1");
@@ -583,6 +596,7 @@ test("memory: the model gets the earlier turns, /compact summarises the old ones
   expect(all).not.toContain("what runs in crashy?");
   expect(all).toContain("and one more thing");
   // The transcript still shows the whole conversation, the tool line of the first turn included.
+  await openSteps(page);
   await expect(U.tools).toHaveCount(1);
   await expect(page.locator(".ai-user").first()).toContainText("what runs in crashy?");
   const s = await snapshot(page);
@@ -723,6 +737,7 @@ test("the provider never gets a Secret's value", async () => {
   await ask(page, "[scenario:secret] read db");
   await idle(page);
   await expect(lastText()).toContainText("I read the Secret.");
+  await openSteps(page);
   await expect(U.tools.first()).toContainText(`yaml secret ${NS}/db`);
   const reqs = await fake.requests();
   expect(reqs.length).toBe(2);
@@ -755,6 +770,7 @@ test("scale: the card shows from and to read from the cluster; y confirms; the c
   const puts = w.requests.slice(before).filter((r) => r.startsWith("POST /api/scale/"));
   expect(puts).toEqual([`POST /api/scale/apps/v1/deployments/${NS}/scaler`]);
   // The model read the list again and reports what the server recorded.
+  await openSteps(page);
   await expect(U.tools.last()).toContainText(`deployments in ${NS}`);
   await expect(lastText()).toContainText("The result I was given: The person confirmed. The action was carried out");
   const reqs = await fake.requests();
@@ -1133,8 +1149,9 @@ test("the tool-call limit ends the turn with the server's note, the same after a
   await ask(page, "[scenario:loop] read forever");
   await expect(U.notes.last()).toContainText("limit of tool calls", { timeout: 30_000 });
   await idle(page);
-  await expect(U.tools).toHaveCount(40); // DefaultToolCallsPerTurn
   const text = await logText(page);
+  await openSteps(page);
+  await expect(U.tools).toHaveCount(40); // DefaultToolCallsPerTurn
   const id = await convId(page);
   await reopenPanel();
   await expect(U.notes.last()).toContainText("limit of tool calls");
@@ -1174,6 +1191,7 @@ test("a running turn shows a status line with its phase and time; a finished one
   await idle(page);
   await expect(page.locator(".ai-sum").last()).toHaveText(/^✻ Worked for \d+s · done \d\d:\d\d$/);
   await expect(page.locator(".ai-sum").last()).toHaveAttribute("title", /^done · \d+s total · .*\d\d:\d\d:\d\d$/);
+  await openSteps(page);
   await expect(U.tools.first()).toHaveAttribute("title", /^done · (under 1 ms|\d+ ms|[\d.]+s|\d+m \d\ds) · \d\d:\d\d:\d\d$/);
   await expect(U.tools.first().locator(".ai-tool-row")).toHaveAttribute("title", /^done · /);
   await expect(page.locator(".ai-text").last()).toHaveAttribute("title", /^answer · .*tokens$/);
@@ -1203,6 +1221,8 @@ test("the welcome screen, a read with its details, and a question are legible in
     await U.input.fill("");
     await ask(page, "what runs in crashy? [scenario:rich]");
     await idle(page);
+    await xshot(page, `ai-folded-${theme}`);
+    await openSteps(page);
     await U.tools.first().locator(".ai-tool-row").click({ position: { x: 4, y: 4 } });
     await xshot(page, `ai-rich-${theme}`);
     // Collapsed again: a sent message is a quiet row, the input is the framed box: easy to tell apart.

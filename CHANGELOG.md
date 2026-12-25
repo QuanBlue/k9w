@@ -7,6 +7,14 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Assistant, systems outside the cluster:** with a metrics source connected, the assistant (web, Telegram, Mattermost-compatible chat) looks up what that Prometheus monitors besides the cluster's workloads: databases, brokers, virtual machines, blackbox probes. It finds the target by host name, IP address or product, says whether it is up and since when, and reads its metrics. It needs the right to list nodes, or the right to list the pods of the namespace that a target's `namespace` label names; a team chat allowed in every namespace has it.
+
+### Changed
+
+- **Assistant:** the steps before an answer (what it says and reads on the way) are quieter than the answer and form one block per turn: open while it works, folded into one line such as `3 steps` when it is done. Click the line, or press `t` for all, to see them.
+
 ## [0.19.5] - 2026-12-24
 
 ### Added

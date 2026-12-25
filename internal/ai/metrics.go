@@ -164,6 +164,9 @@ const (
 	unitSeconds  = "seconds"
 	unitReqPS    = "req/s"
 	unitFraction = "fraction"
+	// of query_external, whose metrics k9w does not know
+	unitValue     = "value"
+	unitPerSecond = "per second"
 )
 
 // podSel is the selector of cAdvisor-style series of the pods of a namespace:
@@ -756,6 +759,8 @@ func summarizeMetric(q metricQuery, series []promSeries) string {
 		}
 		if q.unit == unitCount && st.delta != 0 {
 			fmt.Fprintf(&b, ", change %+g over the window", st.delta)
+		} else if q.unit == unitValue && st.delta != 0 {
+			fmt.Fprintf(&b, ", change %s over the window", fmtValue(st.delta))
 		}
 		fmt.Fprintf(&b, " (%d points)\n", st.n)
 	}
@@ -780,6 +785,8 @@ func fmtMetric(v float64, unit string) string {
 		return strconv.FormatFloat(v, 'g', 3, 64) + " s"
 	case unitReqPS:
 		return strconv.FormatFloat(v, 'g', 3, 64) + " req/s"
+	case unitValue, unitPerSecond:
+		return fmtValue(v)
 	case unitCount:
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	}

@@ -76,6 +76,8 @@ Check the keys with `k9w ai check`.
 - Read objects, events, logs, usage and Helm history that you may read.
 - **Right-sizing tool (`rightsizing`):** when right-sizing is enabled, inspect CPU and memory requests, limits, p95 and peak usage, `over`/`under`/`ok` status and suggested values for one Deployment, StatefulSet or DaemonSet you may read. It is read-only and cannot apply suggestions; you apply them in `:rightsizing`.
 - Query metrics history from each cluster's Prometheus-compatible metrics source configured in Admin > Clusters (`p`) or declaratively in `metrics.clusters`. The model fills fixed query templates (with any cluster label filter applied) and k9w checks your permissions first.
+- **Systems outside the cluster:** the same metrics source often monitors databases, brokers and virtual machines too. Ask about them by host name or IP address (`is mongodb-01 down?`), or let the assistant follow an alert that names one: it finds the scrape target or blackbox probe, says whether it is up and since when, and reads its metrics (`mongodb_up`, connections, replication, disk). It reads monitoring data only and never connects to the host. Outside Kubernetes there is no namespace to check, so this needs the right to list nodes; a team chat has it when it is allowed in every namespace.
+- **Steps:** what the assistant says and reads on the way is shown while it works, then folded into one line (`3 steps`) above the answer. Click it, or press `t`, to open it.
 - Take `@` mentions of resources and quotes of selected text.
 
 ## What it cannot do

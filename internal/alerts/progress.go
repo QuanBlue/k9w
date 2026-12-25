@@ -142,7 +142,7 @@ func parseToolStep(t ai.ToolEvent) (verb, obj string) {
 			return "helm " + sub, shortenObject(ref)
 		}
 		return "helm", shortenObject(rest)
-	case ai.ToolQueryMetrics:
+	case ai.ToolQueryMetrics, ai.ToolQueryExternal:
 		return "metrics", clipRunes(target, maxProgressTargetRunes)
 	case ai.ToolRightSizing:
 		rest := strings.TrimPrefix(target, "right-sizing ")

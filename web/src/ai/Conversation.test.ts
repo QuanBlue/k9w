@@ -663,6 +663,14 @@ describe("Conversation", () => {
     m.focusInside();
     vi.advanceTimersByTime(1200);
 
+    // the steps of the finished turn are one folded line
+    expect(textOf(m.root)).not.toContain("describe pod");
+    const head = walk(m.root).find((n) => hasClass(n, "ai-steps-head"))!;
+    expect(textOf(head)).toContain("3 steps · 1 failed");
+    head.props.onMouseDown({ preventDefault: vi.fn() });
+    head.props.onClick();
+    expect(head.props["aria-expanded"]).toBe(true);
+
     const out = textOf(m.root);
     expect(out).toContain("check pod");
     expect(out).toContain("describe pod");
@@ -1438,6 +1446,7 @@ describe("Conversation: less common turns", () => {
       },
     });
     m.focusInside();
+    byClass(m.root, "ai-steps-head")[0]!.props.onClick();
     const text = textOf(m.root);
     expect(text).toContain("a question");
     expect(text).not.toContain("reading a question");
@@ -1461,6 +1470,41 @@ describe("Conversation: less common turns", () => {
     row.props.onClick({ target: { closest: () => ({}) } });
     m.patch();
     expect(byClass(m.root, "ai-tool-row")[0]!.props["aria-expanded"]).toBe(before);
+    m.dispose();
+  });
+
+  it("shows the steps while the turn runs, folds them into one line when it ends, and t opens them all", () => {
+    const m = mountConv({
+      state: {
+        conv: "c1",
+        running: true,
+        turn: { t0: Date.now(), last: Date.now(), chars: 0 },
+        items: [
+          { kind: "user", text: "why" },
+          { kind: "text", text: "Let me look." },
+          { kind: "tool", tool: { call: "a", name: "events", target: "events in shop", state: "ok" } },
+          { kind: "tool", tool: { call: "b", name: "list", target: "pods in shop", state: "ok" } },
+        ],
+      },
+    });
+    m.focusInside();
+    const heads = () => byClass(m.root, "ai-steps-head");
+    expect(heads()).toHaveLength(1);
+    expect(byClass(m.root, "ai-tool-row")).toHaveLength(2);
+    // folded and opened again by hand while it runs
+    heads()[0]!.props.onClick();
+    expect(byClass(m.root, "ai-tool-row")).toHaveLength(0);
+    heads()[0]!.props.onClick();
+    expect(byClass(m.root, "ai-tool-row")).toHaveLength(2);
+    m.st.setState((s) => ({ ...s, running: false, turn: null, items: [...s.items, { kind: "text", text: "The answer." }, { kind: "summary", text: "Worked for 2s", tone: "ok" }] }));
+    expect(byClass(m.root, "ai-tool-row")).toHaveLength(0);
+    expect(heads()).toHaveLength(1);
+    expect(textOf(m.root)).not.toContain("Let me look.");
+    expect(textOf(m.root)).toContain("The answer.");
+    m.key("t");
+    expect(byClass(m.root, "ai-tool-detail")).toHaveLength(2);
+    m.key("t");
+    expect(byClass(m.root, "ai-tool-row")).toHaveLength(0);
     m.dispose();
   });
 

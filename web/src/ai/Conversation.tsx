@@ -39,6 +39,7 @@ import type { TableFrame } from "../ws/protocol";
 import { confirmBlock } from "./propose";
 import { visible } from "./safe";
 import { pendingProposal, pendingQuestion, shownItems } from "./state";
+import { groupSteps, stepCount, type StepsBlock } from "./steps";
 import type { Store } from "./store";
 import type { Card, ConversationSummary, Item, ToolEvent, ViewContext } from "./wire";
 
@@ -123,7 +124,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   /** Once a second while a turn runs: the status line and the hovers of what is still going. */
   const [tick, setTick] = createSignal(Date.now());
   const [dismissed, setDismissed] = createSignal("");
-  /** Every tool line shows its details (t). */
+  /** Every turn shows its steps, and every tool line its details (t). */
   const [toolsOpen, setToolsOpen] = createSignal(false);
   // slash commands
   const [locals, setLocals] = createSignal<Local[]>([]);
@@ -154,8 +155,13 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const question = createMemo(() => pendingQuestion(s()));
   const shown = createMemo(() => {
     const { from, hidden } = shownItems(s().items);
-    return { hidden, items: s().items.slice(from) };
+    const items = s().items.slice(from);
+    return { hidden, from, items, blocks: groupSteps(items, s().running && s().turn !== null) };
   });
+  /** Steps the person opened or closed by hand. The key changes when the turn ends, so its steps fold then. */
+  const [stepsSet, setStepsSet] = createSignal<Record<string, boolean>>({});
+  const stepsKey = (b: StepsBlock) => `${s().conv}/${shown().from + b.items[0]!.index}/${b.live ? "live" : "done"}`;
+  const stepsOpen = (b: StepsBlock) => stepsSet()[stepsKey(b)] ?? (b.live || toolsOpen());
 
   /** The newest item that is not a summary line: a closing question before the summary is still the last text. */
   const lastIndex = createMemo(() => {
@@ -995,8 +1001,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
       else if (e.key === "Escape") (consume(), root.focus({ preventScroll: true }));
       return;
     }
-    // A tool line has the focus: Enter and Space open its details (its own handler).
-    if (t?.classList?.contains("ai-tool-row") && (e.key === "Enter" || e.key === " ")) return;
+    // A tool line or the head of the steps has the focus: Enter and Space open it (its own handler).
+    if ((t?.classList?.contains("ai-tool-row") || t?.classList?.contains("ai-steps-head")) && (e.key === "Enter" || e.key === " ")) return;
     const typing = t === input;
     // The command list under a "/": it takes the arrows, Tab, Enter and Esc while it is open.
     if (typing && popup() && !e.shiftKey && !e.altKey && !e.metaKey) {
@@ -1069,6 +1075,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
       case "size":
         return props.onToggleSize();
       case "tools":
+        setStepsSet({});
         return setToolsOpen((v) => !v);
       case "chip":
         return void (chip() && setDismissed(JSON.stringify(chip())));
@@ -1277,6 +1284,30 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
               )}
             </For>
           </dl>
+        </Show>
+      </div>
+    );
+  }
+
+  /** What the assistant said and read on the way to its answer: one block, open while it works, folded after. */
+  function StepsView(p: { b: StepsBlock }): JSX.Element {
+    const open = () => stepsOpen(p.b);
+    return (
+      <div class="ai-steps" classList={{ "ai-steps-open": open() }}>
+        <button
+          type="button"
+          class="ai-steps-head"
+          aria-expanded={open()}
+          title={open() ? "Hide the steps (t: all)" : "Show the steps (t: all)"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setStepsSet({ ...stepsSet(), [stepsKey(p.b)]: !open() })}
+        >
+          <span aria-hidden="true">{open() ? "▾" : "▸"}</span> {stepCount(p.b)}
+        </button>
+        <Show when={open()}>
+          <div class="ai-steps-body">
+            <Index each={p.b.items}>{(x) => <ItemView it={x().it} last={false} />}</Index>
+          </div>
         </Show>
       </div>
     );
@@ -1712,7 +1743,13 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   <Show when={shown().hidden > 0}>
                     <div class="ai-dim">… {shown().hidden} earlier items are not shown</div>
                   </Show>
-                  <Index each={shown().items}>{(it, i) => <ItemView it={it()} last={i === lastIndex()} />}</Index>
+                  <Index each={shown().blocks}>
+                    {(b) => (
+                      <Show when={b().kind === "steps" ? (b() as StepsBlock) : null} fallback={<ItemView it={b().items[0]!.it} last={b().items[0]!.index === lastIndex()} />}>
+                        {(st) => <StepsView b={st()} />}
+                      </Show>
+                    )}
+                  </Index>
                   <For each={locals()}>
                     {(l) => (
                       <Show

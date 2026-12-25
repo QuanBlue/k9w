@@ -28,7 +28,7 @@ func TestEveryRuleHasAnAnalysisHint(t *testing.T) {
 		}
 		seen[h] = true
 	}
-	if q, data := alertAnalysisPrompt("unknown-kind", []string{"a", "b"}); q != alertAnalyseQuestion || data != "External alert:\na\nb" {
+	if q, data := alertAnalysisPrompt("unknown-kind", []string{"a", "b"}); !strings.HasPrefix(q, alertAnalyseQuestion) || !strings.Contains(q, ai.ToolQueryExternal) || data != "External alert:\na\nb" {
 		t.Errorf("prompt for an external alert: %q %q", q, data)
 	}
 }

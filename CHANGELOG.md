@@ -7,6 +7,13 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+### Added
+
+- **Assistant, connection test:** the assistant can now propose a read-only connectivity check (`connect`) from a running pod container to a target host and TCP port, with an optional TLS handshake check (for example, to verify a database or service address from an attached configuration file). After you confirm the proposal card (with your normal 2FA step-up and `pods/exec` RBAC, when `--feature-exec` is enabled), k9w runs a fixed probe inside the container without logging in or sending credentials, parses only fixed status keywords (DNS, TCP, TLS, latency — never raw container output), records a `pod_connect` audit line, and returns the summary to the card and the assistant. Link-local, unspecified and multicast addresses are refused.
+- **API:** `POST /api/connect/{ns}/{pod}` runs the same fixed DNS/TCP/TLS connectivity probe, gated by `--feature-exec`, protected namespaces, 2FA step-up, Kubernetes `pods/exec` RBAC, and optional `X-K9w-AI-Proposal` matching.
+
 ## [1.0.0] - 2026-12-25
 
 The first stable version: within 1.x, Helm values, flags, stored data and audit fields keep working

@@ -67,7 +67,7 @@ type EphemeralSpec struct {
 	Profile DebugProfile
 	Target  string
 	Command []string
-	// Name overrides the generated debugger-<5 alnum> name when set (tests).
+	// Name overrides the generated debugger-<5 alnum> name when set.
 	Name string
 }
 
@@ -93,7 +93,7 @@ type CopyOptions struct {
 	// or an existing container name in the source pod.
 	AttachTo string
 	PodTTL   time.Duration
-	// Optional deterministic names (tests).
+	// Names chosen by the caller; generated when empty.
 	PodName       string
 	ContainerName string
 }
@@ -108,7 +108,7 @@ type NodeOptions struct {
 	// ImagePullSecrets are set on the pod. CreateNodeDebugPod fills them with
 	// the image pull secrets of the namespace when nil (NodePullSecrets).
 	ImagePullSecrets []string
-	// Optional deterministic names (tests).
+	// Names chosen by the caller; generated when empty.
 	PodName       string
 	ContainerName string
 }
@@ -142,6 +142,15 @@ func sanitizeDNSLabel(s string) string {
 	}
 	return strings.Trim(b.String(), "-")
 }
+
+// DebugContainerName returns a new name for a debug container.
+func DebugContainerName() string { return "debugger-" + debugSuffix() }
+
+// DebugCopyName returns a new name for a debug copy of pod.
+func DebugCopyName(pod string) string { return buildDebugName(pod+"-debug", debugSuffix()) }
+
+// NodeDebugName returns a new name for a debug pod on node.
+func NodeDebugName(node string) string { return buildDebugName("node-debugger-"+node, debugSuffix()) }
 
 // buildDebugName joins prefix + "-" + suffix, truncating prefix so the total
 // length is at most 63 characters and ends with an alphanumeric character.
@@ -178,7 +187,7 @@ func (c *Client) AddEphemeralContainer(ctx context.Context, ns, pod string, spec
 	}
 	name := spec.Name
 	if name == "" {
-		name = "debugger-" + debugSuffix()
+		name = DebugContainerName()
 	}
 	ec := corev1.EphemeralContainer{
 		EphemeralContainerCommon: corev1.EphemeralContainerCommon{
@@ -506,7 +515,7 @@ func BuildDebugCopy(src *corev1.Pod, o CopyOptions) (*corev1.Pod, string, error)
 
 	podName := o.PodName
 	if podName == "" {
-		podName = buildDebugName(src.Name+"-debug", debugSuffix())
+		podName = DebugCopyName(src.Name)
 	}
 	dst.ObjectMeta = metav1.ObjectMeta{
 		Name:      podName,
@@ -607,7 +616,7 @@ func BuildDebugCopy(src *corev1.Pod, o CopyOptions) (*corev1.Pod, string, error)
 		cname := o.ContainerName
 		if cname == "" {
 			for {
-				cname = "debugger-" + debugSuffix()
+				cname = DebugContainerName()
 				if !slices.ContainsFunc(dst.Spec.Containers, func(c corev1.Container) bool { return c.Name == cname }) {
 					break
 				}
@@ -676,11 +685,11 @@ func BuildNodeDebugPod(ns, node string, o NodeOptions) (*corev1.Pod, string, err
 	}
 	podName := o.PodName
 	if podName == "" {
-		podName = buildDebugName("node-debugger-"+node, debugSuffix())
+		podName = NodeDebugName(node)
 	}
 	cname := o.ContainerName
 	if cname == "" {
-		cname = "debugger-" + debugSuffix()
+		cname = DebugContainerName()
 	}
 	pod := &corev1.Pod{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},

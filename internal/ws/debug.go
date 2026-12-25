@@ -24,6 +24,11 @@ import (
 // disconnect or server shutdown.
 var debugCleanupTimeout = 5 * time.Second
 
+// debugCreateGrace is how long the create request of a debug session that has
+// ended may still take. Cutting it off at once would leave a pod that the
+// cluster made and nobody deletes.
+var debugCreateGrace = 5 * time.Second
+
 const maxDebugSetImages = 32
 
 // IsNodeDebugAdmin reports whether id may run node debug on its cluster. It
@@ -501,12 +506,41 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 		createErr        error
 	)
 
+	// The names are chosen here, so that the audit log and the cleanup know them
+	// whatever becomes of the request.
+	ctrName := kube.DebugContainerName()
+	podName := ""
+	switch kube.DebugMode(m.Mode) {
+	case kube.DebugModeCopy:
+		podName = kube.DebugCopyName(m.Pod)
+	case kube.DebugModeNode:
+		podName = kube.NodeDebugName(m.Node)
+	}
+	ev.Op = newExecID()
+	planned := ev
+	planned.Action, planned.Outcome, planned.Pod, planned.Container = "write.start", "started", podName, ctrName
+	if m.Copy != nil && m.Copy.AttachTo != "" && m.Copy.AttachTo != "debug" {
+		planned.Container = m.Copy.AttachTo
+	}
+	c.audit(planned)
+
+	cctx, ccancel := context.WithCancel(context.WithoutCancel(st.ctx))
+	defer ccancel()
+	defer context.AfterFunc(st.ctx, func() {
+		select {
+		case <-time.After(debugCreateGrace):
+			ccancel()
+		case <-cctx.Done():
+		}
+	})()
+
 	switch kube.DebugMode(m.Mode) {
 	case kube.DebugModeEphemeral:
 		c.sendStream(st, outFrame{b: debugStatusFrame(st.id, "adding ephemeral container")})
 		createdPod = m.Pod
 		kind = kube.ContainerEphemeral
-		createdContainer, createErr = src.AddEphemeralContainer(st.ctx, targetNS, m.Pod, kube.EphemeralSpec{
+		createdContainer, createErr = src.AddEphemeralContainer(cctx, targetNS, m.Pod, kube.EphemeralSpec{
+			Name:    ctrName,
 			Image:   m.Image,
 			Profile: kube.DebugProfile(m.Profile),
 			Target:  m.Target,
@@ -528,6 +562,8 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 			StripLabels:    true,
 			StripProbes:    true,
 			PodTTL:         dbg.PodTTL,
+			PodName:        podName,
+			ContainerName:  ctrName,
 		}
 		if m.Copy != nil {
 			co.ShareProcesses = boolOrDefault(m.Copy.ShareProcesses, true)
@@ -542,22 +578,41 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 				}
 			}
 		}
-		createdPod, createdContainer, createErr = src.CreateDebugCopy(st.ctx, targetNS, m.Pod, co)
+		createdPod, createdContainer, createErr = src.CreateDebugCopy(cctx, targetNS, m.Pod, co)
 	case kube.DebugModeNode:
 		c.sendStream(st, outFrame{b: debugStatusFrame(st.id, "creating node debug pod")})
 		kind = kube.ContainerRegular
-		createdPod, createdContainer, createErr = src.CreateNodeDebugPod(st.ctx, targetNS, m.Node, kube.NodeOptions{
-			Image:    m.Image,
-			Profile:  kube.DebugProfile(m.Profile),
-			Command:  wrapDebugShellCommand(cmd, m.Node),
-			Username: c.id.Username,
-			PodTTL:   dbg.PodTTL,
+		createdPod, createdContainer, createErr = src.CreateNodeDebugPod(cctx, targetNS, m.Node, kube.NodeOptions{
+			Image:         m.Image,
+			Profile:       kube.DebugProfile(m.Profile),
+			Command:       wrapDebugShellCommand(cmd, m.Node),
+			Username:      c.id.Username,
+			PodTTL:        dbg.PodTTL,
+			PodName:       podName,
+			ContainerName: ctrName,
 		})
 	}
 
 	if createErr != nil {
+		failed := "error"
+		if errors.Is(createErr, kube.ErrOutcomeUnknown) {
+			// Sent, and no answer: the cluster may have made it.
+			failed = "unknown"
+			ev.Pod, ev.Container = podName, planned.Container
+			if podName != "" {
+				dctx, dcancel := context.WithTimeout(context.Background(), debugCleanupTimeout)
+				err := src.DeleteDebugPod(dctx, targetNS, podName)
+				dcancel()
+				if err != nil {
+					ev.Cleanup = "failed"
+					c.log.Warn("debug pod cleanup failed", "ns", targetNS, "pod", podName, "user", c.id.Username, "err", err)
+				} else {
+					ev.Cleanup, failed = "deleted", "error"
+				}
+			}
+		}
 		if st.ctx.Err() != nil {
-			ev.Outcome = "error"
+			ev.Outcome = failed
 			ev.Reason = endClosed
 			if c.ctx.Err() != nil {
 				ev.Reason = endDisconnected
@@ -585,7 +640,7 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 			c.sendDebugFinal(st, errReasonFrame(st.id, statusCode, reason, msg))
 			return
 		}
-		ev.Outcome = "error"
+		ev.Outcome = failed
 		c.audit(ev)
 		c.sendDebugFinal(st, streamErrFrame(st.id, createErr))
 		return
@@ -679,7 +734,7 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 		if cerr != nil && outcome != "denied: rbac" {
 			outcome = "error"
 		}
-		ev.Action = "debug.end"
+		ev.Action, ev.Op = "debug.end", ""
 		ev.Outcome = outcome
 		ev.Reason = reason
 		ev.Duration = time.Since(start)
@@ -753,7 +808,7 @@ func (c *conn) runDebug(st *ioStream, src DebugStreamer, m ClientMsg, cmd []stri
 		outcome = "error"
 	}
 
-	ev.Action = "debug.end"
+	ev.Action, ev.Op = "debug.end", ""
 	ev.Outcome = outcome
 	ev.Reason = reason
 	ev.Duration = time.Since(start)

@@ -140,10 +140,20 @@ func (a *recAuditor) Audit(_ context.Context, e AuditEvent) {
 	a.mu.Unlock()
 }
 
-func (a *recAuditor) events() []AuditEvent {
+// events are the recorded events but for the write.start ones (starts).
+func (a *recAuditor) events() []AuditEvent { return a.pick(false) }
+
+func (a *recAuditor) starts() []AuditEvent { return a.pick(true) }
+
+func (a *recAuditor) pick(starts bool) (out []AuditEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return append([]AuditEvent(nil), a.evs...)
+	for _, e := range a.evs {
+		if (e.Action == "write.start") == starts {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func streamServer(t *testing.T, fs *fakeStreamer, opt func(*Handler)) (*websocket.Conn, *Handler) {

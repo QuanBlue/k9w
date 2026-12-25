@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -360,6 +361,26 @@ func TestWSAuditorDebugAndStats(t *testing.T) {
 	}
 	if ures.Totals.Execs != 1 || ures.Totals.Refused != 1 {
 		t.Fatalf("user totals = %+v, want Execs=1 Refused=1", ures.Totals)
+	}
+
+	// The line before the container is made: the longest one keeps the op and the pod.
+	buf.Reset()
+	pod := strings.Repeat("p", 57) + "-ab12c"
+	a.Audit(context.Background(), ws.AuditEvent{
+		Action: "write.start", Outcome: "started", Op: "9f2c41d07ab3", User: "alice", Resource: "pods/debug", Namespace: "prod", Name: "web-0",
+		Cluster: "production-eu", Mode: "copy", Profile: "general", Image: "busybox:1.36", Pod: pod, Container: "debugger-ab12c", SessionID: "0123456789ab",
+	})
+	a.Audit(context.Background(), ws.AuditEvent{Action: "debug.start", Outcome: "unknown", Op: "9f2c41d07ab3", User: "alice", Name: "web-0", Mode: "ephemeral"})
+	var start, unknown audit.Entry
+	dec := json.NewDecoder(&buf)
+	if err := errors.Join(dec.Decode(&start), dec.Decode(&unknown)); err != nil {
+		t.Fatal(err)
+	}
+	if start.Action != "write_start" || start.Outcome != "started" || !strings.HasPrefix(start.Detail, "op=9f2c41d07ab3 action=debug_start cluster=production-eu mode=copy pod="+pod) {
+		t.Fatalf("write_start = %+v", start)
+	}
+	if unknown.Outcome != "unknown" || unknown.Detail != "op=9f2c41d07ab3 mode=ephemeral" {
+		t.Fatalf("no answer = %+v", unknown)
 	}
 }
 

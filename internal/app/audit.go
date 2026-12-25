@@ -62,6 +62,10 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 		return
 	}
 	switch e.Action {
+	case "write.start":
+		ev.Action, ev.Outcome = audit.WriteStart, audit.Started
+		b.Auditor.Record(ev)
+		return
 	case "exec.start":
 		ev.Action = audit.ExecStart
 	case "exec.end":
@@ -81,6 +85,8 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 		ev.Outcome = audit.Denied
 	case e.Outcome == "error":
 		ev.Outcome = audit.Failure
+	case e.Outcome == "unknown":
+		ev.Outcome = audit.Unknown
 	case wsOutcomes[e.Outcome]:
 		ev.Outcome = audit.Success
 	default:
@@ -124,6 +130,14 @@ func sanitizeAuditVal(s string, limit int) string {
 // target fields are trimmed from the end so session, end and cleanup stay.
 func wsDetail(e ws.AuditEvent) string {
 	var head, target, tail []string
+	if e.Op != "" {
+		head = append(head, "op="+e.Op)
+	}
+	if e.Action == "write.start" {
+		// Only a debug session writes; the rest of it is in its debug_start.
+		head = append(head, "action="+audit.DebugStart.String())
+		e.Profile, e.Image, e.Command, e.Target, e.SessionID = "", "", "", "", ""
+	}
 	if e.Cluster != "" {
 		head = append(head, "cluster="+sanitizeAuditVal(e.Cluster, 63))
 	}

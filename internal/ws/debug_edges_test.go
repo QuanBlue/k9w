@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -37,6 +38,9 @@ func (s slowCreate) CreateNodeDebugPod(ctx context.Context, _, _ string, _ kube.
 // A switch turned off while the debug pod is still being made ends the session
 // with why, on the wire and in the audit log.
 func TestDebugEndedWhileItsPodIsBeingMade(t *testing.T) {
+	old := debugCreateGrace
+	debugCreateGrace = 20 * time.Millisecond
+	t.Cleanup(func() { debugCreateGrace = old })
 	ds := newFakeDebugStreamer()
 	slow := slowCreate{ds, make(chan struct{})}
 	c, hd, aud := debugServer(t, ds, func(h *Handler) {
@@ -59,6 +63,95 @@ func TestDebugEndedWhileItsPodIsBeingMade(t *testing.T) {
 	}
 	if n := len(ds.gotDeletes()); n != 0 {
 		t.Fatalf("%d deletes of a pod that was not made", n)
+	}
+}
+
+// lateCreate answers the create request with err (or a pod) only once the
+// session has ended.
+type lateCreate struct {
+	*fakeDebugStreamer
+	creating chan struct{}
+	ended    chan struct{}
+	err      error
+	cut      atomic.Bool
+}
+
+func (s *lateCreate) CreateDebugCopy(ctx context.Context, _, _ string, o kube.CopyOptions) (string, string, error) {
+	close(s.creating)
+	select {
+	case <-s.ended:
+	case <-ctx.Done():
+		s.cut.Store(true)
+		return "", "", ctx.Err()
+	}
+	return o.PodName, o.ContainerName, s.err
+}
+
+// The user leaves while the debug pod is being made. The request is not cut
+// off, so the pod that comes of it is deleted, and the audit log names it.
+func TestDebugLeftWhileItsPodIsBeingMadeLeavesNoPod(t *testing.T) {
+	unknown := fmt.Errorf("%w: %w", kube.ErrOutcomeUnknown, io.ErrUnexpectedEOF)
+	for name, tt := range map[string]struct {
+		err, deleteErr   error
+		outcome, cleanup string
+	}{
+		"made":                          {nil, nil, endClosed, "deleted"},
+		"no answer":                     {unknown, nil, "error", "deleted"},
+		"no answer, and cannot be gone": {unknown, errors.New("boom"), "unknown", "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := newFakeDebugStreamer()
+			ds.deleteErr = tt.deleteErr
+			ds.waitFn = func(ctx context.Context, _, _, _ string, _ kube.ContainerKind, _ func(string)) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			late := &lateCreate{fakeDebugStreamer: ds, creating: make(chan struct{}), ended: make(chan struct{}), err: tt.err}
+			c, _, aud := debugServer(t, ds, func(h *Handler) {
+				h.Streams = func(kube.Identity) (Streamer, error) { return late, nil }
+			})
+			write(t, c, `{"op":"debug","id":"c1","mode":"copy","ns":"app","pod":"api-0","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+			<-late.creating
+			write(t, c, `{"op":"close","id":"c1"}`)
+			time.Sleep(50 * time.Millisecond) // the server takes the close first
+			close(late.ended)
+
+			n := 1
+			if tt.err == nil {
+				n = 2 // debug.start, debug.end
+			}
+			evs := waitAuditCount(t, aud, n)
+			starts := aud.starts()
+			if late.cut.Load() || len(starts) != 1 {
+				t.Fatalf("cut off %v, starts %+v", late.cut.Load(), starts)
+			}
+			pod := starts[0].Pod
+			if !strings.HasPrefix(pod, "api-0-debug-") || starts[0].Op == "" || starts[0].Outcome != "started" || evs[0].Op != starts[0].Op {
+				t.Fatalf("start %+v, then %+v", starts[0], evs[0])
+			}
+			if last := evs[n-1]; last.Outcome != tt.outcome || last.Cleanup != tt.cleanup || last.Pod != pod {
+				t.Fatalf("audit %+v", last)
+			}
+			if got := ds.gotDeletes(); len(got) != 1 || got[0] != "app/"+pod {
+				t.Fatalf("deletes %v, want app/%s", got, pod)
+			}
+		})
+	}
+}
+
+// An ephemeral container cannot be removed: without an answer the log says so.
+func TestDebugEphemeralWithoutAnAnswerIsUnknown(t *testing.T) {
+	ds := newFakeDebugStreamer()
+	ds.addErr = fmt.Errorf("%w: %w", kube.ErrOutcomeUnknown, io.ErrUnexpectedEOF)
+	c, _, aud := debugServer(t, ds, nil)
+	write(t, c, `{"op":"debug","id":"d1","mode":"ephemeral","ns":"app","pod":"api-0","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+	ev := waitAuditCount(t, aud, 1)[0]
+	st := aud.starts()
+	if ev.Outcome != "unknown" || ev.Cleanup != "" || len(st) != 1 || ev.Container != st[0].Container || !strings.HasPrefix(ev.Container, "debugger-") {
+		t.Fatalf("%+v after %+v", ev, st)
+	}
+	if n := len(ds.gotDeletes()); n != 0 {
+		t.Fatalf("%d deletes of the user's own pod", n)
 	}
 }
 

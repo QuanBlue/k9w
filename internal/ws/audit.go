@@ -9,7 +9,7 @@ import (
 // AuditEvent is one audit record of a WebSocket action. It never holds
 // terminal data.
 type AuditEvent struct {
-	Action    string // "exec.start", "exec.end", "debug.start", "debug.end", "logs", "list"
+	Action    string // "exec.start", "exec.end", "write.start", "debug.start", "debug.end", "logs", "list"
 	User      string
 	SourceIP  string
 	Resource  string // "pods/exec", "pods/ephemeralcontainers", "pods/debug", "nodes/debug", "pods/log"
@@ -21,7 +21,7 @@ type AuditEvent struct {
 	Command string
 	// Cluster is the id of a remote cluster; empty for the primary one.
 	Cluster string
-	// Outcome: "started", "error", "denied: <reason>", and for exec.end / debug.end
+	// Outcome: "started", "error", "unknown" (sent, no answer), "denied: <reason>", and for exec.end / debug.end
 	// why the session ended (the Reason).
 	Outcome  string
 	ExitCode *int // set when the process ended by itself
@@ -33,6 +33,10 @@ type AuditEvent struct {
 	Duration  time.Duration
 	// Previous and Follow describe a log read.
 	Previous, Follow bool
+
+	// Op pairs the write.start of a debug session, recorded just before its
+	// container or pod is made, with the debug.start that says how that went.
+	Op string
 
 	// Debug session fields (empty for logs and exec).
 	Mode    string // "ephemeral", "copy", "node"
@@ -68,6 +72,9 @@ func (a SlogAuditor) Audit(ctx context.Context, e AuditEvent) {
 	}
 	if e.ExitCode != nil {
 		attrs = append(attrs, slog.Int("exitCode", *e.ExitCode))
+	}
+	if e.Op != "" {
+		attrs = append(attrs, slog.String("op", e.Op))
 	}
 	if e.SessionID != "" {
 		attrs = append(attrs, slog.String("session", e.SessionID))

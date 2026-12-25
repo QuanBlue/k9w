@@ -17,7 +17,8 @@ no line at all), or whether a write was on its way when the pod died.
 2. **A read the cluster refuses is recorded at every level.** It does not count as a security event: browsing past
    one's rights is not an attack.
 3. **`write_start` is written before a change is sent**, always, with an `op` that the line of the outcome repeats.
-   One without the other means the outcome is unknown.
+   One without the other means the outcome is unknown. A debug session has one too, with the name of the container
+   or pod it is about to make.
 4. **Reads go to standard output and the webhook only.** The console's log is bounded (5000 events, or two files of
    10 MiB), and reads would push the writes out. In the webhook's queue reads are dropped first.
 5. **A startup setting, not one of the console**: whoever is audited should not switch it off there. Users are told

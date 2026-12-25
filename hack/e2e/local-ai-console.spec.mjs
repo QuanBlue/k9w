@@ -3,7 +3,7 @@
 // there is no provider, against the real server and the scripted model provider (fake-llm.mjs).
 // The tests build on each other, so this file runs serially.
 import { expect, test } from "@playwright/test";
-import { FAKE, KEY, UKEY, addModel, addProvider, adm, aiPage, apiView, checkLine, checkModel, ed1, ed2, hooks, lim, login, modelItem, noLeak, openAssistant, pickModel, prov, provIds, save, say, setSharedKey, settle } from "./ai-admin-lib.mjs";
+import { FAKE, KEY, SECRETS, UKEY, addModel, addProvider, adm, aiPage, apiView, checkLine, checkModel, ed1, ed2, hooks, lim, login, modelItem, noLeak, openAssistant, pickModel, prov, provIds, save, say, setSharedKey, settle } from "./ai-admin-lib.mjs";
 import { acceptNotice, ask, fake, gotoList, idle, ui } from "./ai-lib.mjs";
 import { api, choose, command, expectClean, serverLog, xshot } from "./lib.mjs";
 
@@ -22,7 +22,7 @@ test("a: with no provider the page is empty and editable; the admin adds two, an
   await addProvider(adm, { id: "web1", label: "Web One", type: "openai", baseURL: `${FAKE}/v1`, http: true, model: "web-model", modelLabel: "Web Model" });
   await expect(page.locator(".aia-save-state")).toContainText("change");
   await save(adm);
-  await expect(page.locator(".aia-status .set-src")).toHaveText("web");
+  await expect(page.locator(".aia-status .set-src")).toHaveText("console");
   await expect(page.locator(".aia-reset")).toHaveCount(0);
   expect(await provIds(adm)).toEqual(["fake", "web1"]);
   await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("none");

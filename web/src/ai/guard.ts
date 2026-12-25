@@ -15,7 +15,8 @@ export interface ShownTracker {
   allowed(id: string, repeat: boolean): boolean;
 }
 
-export function shownTracker(clock: () => number = Date.now): ShownTracker {
+// performance.now: the time of day can be set back while the card is on screen, which made an enabled button refuse.
+export function shownTracker(clock: () => number = () => performance.now()): ShownTracker {
   const first = new Map<string, number>();
   const waitMs = (id: string) => {
     const at = first.get(id);

@@ -25,6 +25,7 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- **Assistant:** a proposal could refuse `y` although its button was enabled, when the computer's clock was set back just after the card appeared.
 - **Audit log:** the detail of a right-sizing change of several containers was written as `<invalid>`.
 - **Debug:** closing a session while its copy or node debug pod was being created could leave that pod running until its TTL, and the audit log did not name it. k9w now waits a moment for the answer and deletes the pod, and the log has its name.
 

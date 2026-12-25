@@ -40,3 +40,18 @@ describe("confirm guard", () => {
     expect(g.allowed("b", false)).toBe(true);
   });
 });
+
+describe("the default clock", () => {
+  it("does not follow a time of day that is set back", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = shownTracker();
+      t.see("a");
+      vi.advanceTimersByTime(ARM_MS);
+      vi.setSystemTime(Date.now() - 60_000);
+      expect(t.allowed("a", false)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

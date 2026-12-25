@@ -1011,6 +1011,10 @@ func (c *mmClient) serveWSConn(ctx context.Context, conn *websocket.Conn, h mmWS
 	if pingEvery <= 0 {
 		pingEvery = defaultMMWSPing
 	}
+	// A pong is seen only while the loop below reads. An event handled for longer
+	// than the ping waits is not a dead connection: closing it would cancel that
+	// event and lose the next ones. The count is odd while one is handled.
+	var handling atomic.Int64
 	var pingWG sync.WaitGroup
 	pingWG.Add(1)
 	go func() {
@@ -1023,8 +1027,12 @@ func (c *mmClient) serveWSConn(ctx context.Context, conn *websocket.Conn, h mmWS
 				return
 			case <-t.C:
 				pctx, pcancel := context.WithTimeout(connCtx, min(10*time.Second, pingEvery))
+				before := handling.Load()
 				err := conn.Ping(pctx)
 				pcancel()
+				if err != nil && (before%2 == 1 || handling.Load() != before) {
+					continue // the next ping tells
+				}
 				if err != nil {
 					connCancel()
 					return
@@ -1055,7 +1063,9 @@ func (c *mmClient) serveWSConn(ctx context.Context, conn *websocket.Conn, h mmWS
 			gotHello = true
 			botUserID = ev.Broadcast.UserID
 			if h.OnHello != nil {
+				handling.Add(1)
 				resolved, herr := h.OnHello(connCtx, botUserID)
+				handling.Add(1)
 				if herr != nil {
 					var me *mmError
 					if errors.As(herr, &me) && (me.Status == http.StatusUnauthorized || me.Status == http.StatusForbidden) {
@@ -1080,7 +1090,9 @@ func (c *mmClient) serveWSConn(ctx context.Context, conn *websocket.Conn, h mmWS
 			}
 			if h.OnPosted != nil {
 				pe.Edited = ev.Event == "post_edited"
+				handling.Add(1)
 				h.OnPosted(connCtx, pe)
+				handling.Add(1)
 			}
 		}
 	}

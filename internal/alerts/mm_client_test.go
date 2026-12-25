@@ -723,6 +723,39 @@ func TestMMWebSocketLoop(t *testing.T) {
 	fm.mu.Unlock()
 }
 
+// A post that takes longer than a ping waits keeps the connection, itself and the next post.
+func TestMMSlowPostKeepsTheConnection(t *testing.T) {
+	fm := newFakeMM(t)
+	c, err := newMMClient(fm.URL, fm.wsURL(), testMMToken, fm.Client(), newMMTokenGate(mmGateLimits{ReqsPerMin: 600, Burst: 100, PostsPerMin: 100}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.pingInt = 200 * time.Millisecond
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "slow", ChannelID: testMMChanID, UserID: testMMUserID, Message: "a"})
+	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "next", ChannelID: testMMChanID, UserID: testMMUserID, Message: "b"})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var got []string
+	c.runWS(ctx, mmWSHandlers{
+		BackoffMin: 10 * time.Millisecond,
+		OnPosted: func(pctx context.Context, ev mmPostedEvent) {
+			if ev.Post.ID == "slow" {
+				select {
+				case <-pctx.Done():
+					t.Error("the post was cancelled")
+				case <-time.After(time.Second):
+				}
+			}
+			if got = append(got, ev.Post.ID); ev.Post.ID == "next" {
+				cancel()
+			}
+		},
+	})
+	if fmt.Sprint(got) != "[slow next]" {
+		t.Fatalf("posts: %v", got)
+	}
+}
+
 func TestMMMessengerAndParentHelpers(t *testing.T) {
 	ctx := t.Context()
 	fm := newFakeMM(t)

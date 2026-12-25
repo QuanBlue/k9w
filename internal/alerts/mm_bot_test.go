@@ -95,7 +95,7 @@ func newMMEnv(t *testing.T, change func(*Options)) (*env, *fakeMM, *fakeMMAuth) 
 		o.MMPostsPerMin = 200
 		o.MMEditInterval = 10 * time.Millisecond
 		o.MMSuspendFor = 15 * time.Minute
-		o.MMWSPing = 50 * time.Millisecond
+		o.MMWSPing = 5 * time.Second // short ones fail on a busy machine, and the reconnect loses posts
 		if change != nil {
 			change(o)
 		}

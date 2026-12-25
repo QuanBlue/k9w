@@ -19,6 +19,7 @@ All notable changes to k9w are listed here. The format follows
 
 - **Traffic map, graph:** a large graph no longer stutters while you pan, zoom or drag.
 - **Traffic map, graph:** a panel now opens to the left and right, not only downwards, when you drag a card to its side; the panels next to it make room.
+- **Mattermost-compatible chat:** when the bot needed more than 10 seconds for one message, k9w took the connection for dead and closed it. That message was cut off and later ones could be lost. It now stays connected.
 - **Assistant, files:** a question about a connection in an attached file now leads to a connection check with the host and port of that file. The assistant could search ConfigMaps for them instead.
 
 ## [1.2.0] - 2026-12-25

@@ -52,7 +52,10 @@ func (r *Registry) Rights(ctx context.Context) func(username string, member []st
 	return r.rightsNow()
 }
 
-// rightsNow is Rights from the tables as they are in memory.
+// rightsNow is Rights from the tables as they are in memory. It counts the rows
+// of the user and of its groups alike, also where the user's row sets the groups
+// aside (rowsFor): a cluster admin may remove that row, so what the groups give
+// is within the account's reach and must keep protecting it.
 func (r *Registry) rightsNow() func(username string, member []string) kube.Rights {
 	type table struct {
 		id      string
@@ -149,9 +152,8 @@ func (r *Registry) TopRole(username string, member []string) string {
 	allowed := r.groupSource().Allowed()
 	top := ""
 	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
-		for _, a := range Effective(r.accessOf(e).entries) {
-			match := (a.Subject == SubjectUser && a.Name == username) || (a.Subject == SubjectGroup && slices.Contains(member, a.Name))
-			if !match || a.None || checkEntry(a, allowed) != nil {
+		for _, a := range rowsFor(r.accessOf(e).entries, username, member) {
+			if a.None || checkEntry(a, allowed) != nil {
 				continue
 			}
 			role := a.Role

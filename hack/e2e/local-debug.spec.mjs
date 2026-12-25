@@ -13,6 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import {
+  xshot,
   api,
   BASE,
   choose,
@@ -317,6 +318,11 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   const clEdit = page.locator(".dialog-cluster-edit");
   await expect(clEdit).toBeVisible();
   await clEdit.locator('.ce-tabs [role="tab"]', { hasText: "Debug" }).click();
+  // The tabs are on one line.
+  const tops = await clEdit.locator('.ce-tabs [role="tab"]').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(tops).toHaveLength(5);
+  expect(new Set(tops).size).toBe(1);
+  await xshot(page, "cluster-edit-tabs");
   await expect(clEdit.locator("#cdbg-enabled")).toBeVisible();
   await expect(clEdit.locator("#cdbg-enabled")).not.toBeChecked();
   await expect(clEdit.locator("#cdbg-node-enabled")).toHaveCount(0);

@@ -173,16 +173,20 @@ export interface Reach {
 const RANK: Record<string, number> = { "cluster-admin": 5, admin: 4, editor: 3, viewer: 2, custom: 1 };
 
 /**
- * What an account (a user name and its groups) may do on one cluster, from its table: the union of
- * the entries that name the user or one of the groups, with the implicit k9w:super-admin row; a row without
- * namespaces ("none") gives nothing. undefined: no access.
+ * What an account (a user name and its groups) may do on one cluster, from its table, with the
+ * implicit k9w:super-admin row. When an entry names the user, those of its groups do not count, but for
+ * k9w:super-admin and cluster-admin (the server's rowsFor); otherwise the entries of the groups add up.
+ * A row without namespaces ("none") gives nothing. undefined: no access.
  */
 export function reachOf(table: readonly AccessEntry[] | undefined, user: string, groups: readonly string[]): Reach | undefined {
   let out: Reach | undefined;
-  for (const e of effective(table)) {
+  const rows = effective(table);
+  const named = (e: AccessEntry) => user !== "" && e.subject === "user" && e.name === user;
+  const own = rows.some(named);
+  for (const e of rows) {
     if (e.none) continue;
-    const match = (e.subject === "user" && e.name === user) || (e.subject === "group" && groups.includes(e.name));
-    if (!match) continue;
+    const viaGroup = e.subject === "group" && groups.includes(e.name) && (!own || isAdminRow(e) || e.role === "cluster-admin");
+    if (!named(e) && !viaGroup) continue;
     out ??= { role: e.role, all: false, ns: {} };
     if ((RANK[e.role] ?? 0) > (RANK[out.role] ?? 0)) out.role = e.role;
     if (e.namespaces.length === 0) out.all = true;

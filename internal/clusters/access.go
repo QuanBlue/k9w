@@ -40,6 +40,9 @@ import (
 // (viewer, some namespaces, none) replaces that on its cluster (assess-1 D4).
 // Administering k9w is a separate thing: see kube.IsSuperAdmin.
 //
+// A row for a user wins over the rows of the user's groups on that cluster,
+// lower or higher: see rowsFor.
+//
 // The other groups of the account are never passed on. Kubernetes RBAC on the
 // cluster does the enforcing; the manifest of RBACManifest holds the bindings
 // of these groups.
@@ -326,17 +329,41 @@ type Grant struct {
 // None reports that the account has no access.
 func (g Grant) None() bool { return len(g.Groups) == 0 }
 
+// rowsFor are the rows of the table that decide for an account. When a row names
+// the user, the rows of its groups do not count: the user's own rows (several add
+// up) say what it may do here, less or more than the groups, and a "none" row
+// gives it nothing. A row of its own that is not valid still sets the groups
+// aside: a damaged table never widens a grant.
+//
+// Administering is not taken away like that: the k9w:super-admin row and the
+// cluster-admin rows of groups always count. A k9w cluster admin may add user
+// rows (Delegable) and must not lower a super-admin or another cluster admin.
+func rowsFor(table []AccessEntry, username string, member []string) []AccessEntry {
+	named := func(e AccessEntry) bool {
+		return username != "" && e.Subject == SubjectUser && e.Name == username
+	}
+	rows := Effective(table)
+	own := slices.ContainsFunc(rows, named)
+	var out []AccessEntry
+	for _, e := range rows {
+		group := e.Subject == SubjectGroup && slices.Contains(member, e.Name)
+		if named(e) || group && (!own || isAdminRow(e) || e.Role == RoleClusterAdmin) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // Compute is the grant of the account username, member of member, from the
-// table. allowed is the group allowlist (a custom entry whose group left it is
+// table (the rows of rowsFor). allowed is the group allowlist (a custom entry whose group left it is
 // ignored). An entry that does not pass the checks of CleanAccess is ignored too
 // (the table of a store somebody edited by hand); it never widens the grant.
 func Compute(table []AccessEntry, username string, member []string, allowed []string) Grant {
 	groups := map[string]bool{}
 	nsRoles := map[string]string{}
 	var g Grant
-	for _, e := range Effective(table) {
-		match := (e.Subject == SubjectUser && e.Name == username) || (e.Subject == SubjectGroup && slices.Contains(member, e.Name))
-		if !match || e.None || checkEntry(e, allowed) != nil {
+	for _, e := range rowsFor(table, username, member) {
+		if e.None || checkEntry(e, allowed) != nil {
 			continue
 		}
 		ns, err := cleanNamespaces(e.Namespaces)

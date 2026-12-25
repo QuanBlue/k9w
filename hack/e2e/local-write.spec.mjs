@@ -504,6 +504,11 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     expect(await sp.locator("#main-grid .tbody [role=row] [role=gridcell]:first-child").allInnerTexts()).toContain("multi");
     const nsList = await api(sp, "GET", "/api/namespaces");
     expect(nsList.body.namespaces).toEqual([NS]);
+    // The Namespaces page lists its namespaces too: the cluster refuses the list, k9w reads each one.
+    await command(sp, "ns");
+    await expect(sp).toHaveURL(/\/namespaces$/);
+    await expect(sp.locator("#main-grid .tbody [role=row] [role=gridcell]:first-child")).toHaveText([NS]);
+    await xshot(sp, "access-own-namespaces");
     const me = await api(sp, "GET", "/api/me");
     expect(me.body.access).toMatchObject({ role: "viewer", all: false, namespaces: [NS] });
     expect(me.body.groups).toEqual(["k9w:viewer"]); // the account's own groups; none of them is impersonated

@@ -98,6 +98,8 @@ Failed sign-ins make the next attempts wait (1, 5, then 30 minutes from the thir
 
 Each cluster has a table (Admin > Clusters, `x`): a user or group, a role, and all or listed namespaces. **An account that no row names has no access to that cluster.**
 
+A row for a user replaces what the user's groups give on that cluster, less or more; a user row with no namespaces (`none`) shuts the user out. Rows of a group for `k9w:super-admin` or with the role `cluster-admin` always count.
+
 | Role | What it can do |
 |---|---|
 | `viewer` | get, list, watch most objects. No Secrets |

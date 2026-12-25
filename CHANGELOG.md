@@ -7,6 +7,15 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Namespaces page for an account limited to namespaces:** it showed `403: namespaces is forbidden`. It now lists the namespaces the account has a role in, read one by one as that user and refreshed every 10 seconds. No new RBAC is needed, and other namespaces stay hidden.
+
+### Changed
+
+- **Access table, a user's row wins over its groups:** on a cluster where a row names a user, the rows of the user's groups no longer count; up to 1.1 both added up. Before you upgrade, look for users who have a row of their own and relied on a group for the rest: give their row everything they need. `k9w:super-admin` and `cluster-admin` rows of a group still count, and a user row without namespaces now shuts that user out.
+- **Admin > Clusters > Edit:** the tabs are on one line.
+
 ## [1.1.0] - 2026-12-25
 
 ### Added

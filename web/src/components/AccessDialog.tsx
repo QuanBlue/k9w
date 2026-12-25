@@ -302,7 +302,7 @@ export function AccessDialog(props: {
           }}
         >
           <p class="cl-hint">
-            Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here.{" "}
+            Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. A row for a user replaces what the user's groups give here. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here.{" "}
             {shared
               ? "This cluster runs with a shared identity: k9w enforces the roles itself, and only what the kubeconfig can back may be given."
               : "The roles are enforced by the cluster's own RBAC (see the RBAC YAML), so a change needs the manifest applied there."}

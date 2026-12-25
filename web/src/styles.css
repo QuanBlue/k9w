@@ -6180,13 +6180,18 @@ mark.fh {
 }
 .ce-tabs {
   flex: none;
-  /* Two equal rows of cells (like the Admin tabs): columns = ceil(tabs / 2). */
+  /* One line of equal cells; a narrow screen wraps them. */
   display: grid;
   grid-template-columns: repeat(var(--ce-cols, 5), minmax(0, 1fr));
   gap: 10px;
   padding-bottom: 10px;
   margin-bottom: 10px;
   border-bottom: 1px solid var(--sep);
+}
+@media (max-width: 760px) {
+  .ce-tabs {
+    grid-template-columns: repeat(auto-fit, minmax(20ch, 1fr));
+  }
 }
 .ce-tabs .ce-tab {
   min-width: 0;

@@ -413,7 +413,7 @@ func (h *Hub) Subscribe(id kube.Identity, gvr kube.GVR, ns string, s *Sub) error
 		if !h.makeRoomLocked(k.identity) {
 			return ErrTooManyWatches
 		}
-		w = newWatch(h, k, src, hide, id)
+		w = newWatch(h, k, withOwnNamespaces(src, id, gvr, s.Selectors), hide, id)
 		h.watches[k] = w
 	}
 	w.mu.Lock()

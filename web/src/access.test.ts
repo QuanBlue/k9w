@@ -79,9 +79,15 @@ describe("the cells", () => {
 describe("what an account reaches", () => {
   const table = [e("group", "ops", "viewer"), e("user", "bob", "editor", ["team-a", "team-b"]), e("group", "dev", "admin", ["team-b"])];
 
-  it("unions the entries of the user and its groups", () => {
-    expect(reachOf(table, "bob", ["ops"])).toEqual({ role: "editor", all: true, ns: { "team-a": "editor", "team-b": "editor" } });
-    expect(reachText(reachOf(table, "bob", ["ops"])!)).toBe("editor (all namespaces); editor in team-a, team-b");
+  it("lets the entry of the user win over those of its groups, but for administering", () => {
+    expect(reachOf(table, "bob", ["ops", "dev"])).toEqual({ role: "editor", all: false, ns: { "team-a": "editor", "team-b": "editor" } });
+    expect(reachText(reachOf(table, "bob", ["k9w:super-admin"])!)).toBe("admin (all namespaces); editor in team-a, team-b");
+    expect(reachOf([...table, e("group", "boss", "cluster-admin")], "bob", ["boss"])?.role).toBe("cluster-admin");
+    expect(reachOf([...table, { ...e("user", "al", "viewer"), none: true }], "al", ["ops"])).toBeUndefined();
+  });
+
+  it("unions the entries of the groups of an account no entry names", () => {
+    expect(reachText(reachOf(table, "al", ["ops", "dev"])!)).toBe("admin (all namespaces); admin in team-b");
     expect(reachText(reachOf(table, "al", ["dev"])!)).toBe("admin in team-b");
     expect(reachText(reachOf(table, "al", ["ops"])!)).toBe("viewer");
   });

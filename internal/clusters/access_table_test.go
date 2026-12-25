@@ -22,6 +22,51 @@ func ent(subject, name, role string, ns ...string) AccessEntry {
 
 var allowlist = []string{"k9w:viewer", "k9w:editor", "k9w:super-admin", "ops"}
 
+// A row for a user replaces what its groups give; administering is not lost.
+func TestUserRowWinsOverGroups(t *testing.T) {
+	viewers := ent(SubjectGroup, "k9w:viewer", RoleViewer, "default", "dms4", "kafka")
+	member := []string{"k9w:viewer"}
+	groups := func(member []string, rows ...AccessEntry) []string {
+		return Compute(append([]AccessEntry{viewers}, rows...), "ann", member, allowlist).Groups
+	}
+	if got := groups(member, ent(SubjectUser, "ann", RoleViewer, "help")); !slices.Equal(got, []string{"k9w:ns:help:viewer"}) {
+		t.Errorf("user row: %v", got)
+	}
+	if got := groups(member, ent(SubjectUser, "ann", RoleViewer, "help"), ent(SubjectUser, "ann", RoleEditor, "dms4")); !slices.Equal(got, []string{"k9w:ns:dms4:editor", "k9w:ns:help:viewer"}) {
+		t.Errorf("two user rows: %v", got)
+	}
+	if got := groups(member, ent(SubjectUser, "bob", RoleViewer, "help")); len(got) != 3 {
+		t.Errorf("the row of somebody else: %v", got)
+	}
+	none := ent(SubjectUser, "ann", RoleViewer)
+	none.None = true
+	if got := groups(member, none); got != nil {
+		t.Errorf("a none row: %v", got)
+	}
+	if got := groups(member, ent(SubjectUser, "ann", "root", "help")); got != nil {
+		t.Errorf("an invalid row widened the grant: %v", got)
+	}
+	// A cluster admin through a group stays one.
+	g := Compute([]AccessEntry{ent(SubjectGroup, "ops", RoleClusterAdmin), ent(SubjectUser, "ann", RoleViewer, "help")}, "ann", []string{"ops"}, allowlist)
+	if !g.ClusterAdmin {
+		t.Errorf("the cluster admin was lowered: %+v", g)
+	}
+}
+
+// With a shared identity, a user's row above the ceiling must not bring the
+// group's rights back.
+func TestUserRowCappedAwayKeepsGroupsAside(t *testing.T) {
+	table := []AccessEntry{ent(SubjectGroup, "k9w:viewer", RoleViewer, "a"), ent(SubjectUser, "ann", RoleViewer, "b")}
+	c := &Ceiling{Known: true, ns: map[string]kube.Level{"a": kube.LevelViewer}, Namespaces: []NamespaceCeiling{{Name: "a"}}}
+	capped := capTable(table, c, nil)
+	if g := Compute(capped, "ann", []string{"k9w:viewer"}, allowlist); !g.None() {
+		t.Errorf("ann got %+v", g)
+	}
+	if g := Compute(capped, "bob", []string{"k9w:viewer"}, allowlist); !slices.Equal(g.Namespaces, []string{"a"}) {
+		t.Errorf("bob got %+v", g)
+	}
+}
+
 func TestComputeGrants(t *testing.T) {
 	table := []AccessEntry{
 		ent(SubjectGroup, "k9w:viewer", RoleViewer),
@@ -42,7 +87,9 @@ func TestComputeGrants(t *testing.T) {
 		{"editor group", "al", []string{"k9w:editor"}, []string{"k9w:editor"}, true, RoleEditor},
 		{"the other groups of the account are not passed on", "al", []string{"k9w:viewer", "dev", "random"}, []string{"k9w:ns:team-a:viewer", "k9w:viewer"}, true, RoleViewer},
 		{"user entry scoped to namespaces", "bob", nil, []string{"k9w:ns:team-a:editor", "k9w:ns:team-b:editor"}, false, RoleEditor},
-		{"union of a user entry and a group entry", "bob", []string{"k9w:viewer"}, []string{"k9w:ns:team-a:editor", "k9w:ns:team-b:editor", "k9w:viewer"}, true, RoleEditor},
+		{"a user entry wins over a group entry", "bob", []string{"k9w:viewer"}, []string{"k9w:ns:team-a:editor", "k9w:ns:team-b:editor"}, false, RoleEditor},
+		{"also over a higher one", "bob", []string{"k9w:editor", "ops"}, []string{"k9w:ns:team-a:editor", "k9w:ns:team-b:editor"}, false, RoleEditor},
+		{"but not over k9w:super-admin", "bob", []string{"k9w:super-admin", "k9w:viewer"}, []string{"k9w:admin", "k9w:ns:team-a:editor", "k9w:ns:team-b:editor"}, true, RoleAdmin},
 		{"custom group is impersonated as it is", "al", []string{"ops"}, []string{"ops"}, true, RoleCustom},
 		{"no match: no access", "carol", []string{"nobody"}, nil, false, ""},
 		{"a user entry does not match a group of that name", "dev", nil, nil, false, ""},
@@ -280,11 +327,11 @@ func TestResolveFromTheTableOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only what the table grants: the viewer entry and the namespace role; not k9w:editor, not ops.
-	if want := []string{"k9w:ns:team-a:editor", "k9w:viewer"}; !slices.Equal(res.Identity.Groups, want) {
+	// Only what the table grants: bob's own row, which wins over the viewer row of a group; not k9w:editor, not ops.
+	if want := []string{"k9w:ns:team-a:editor"}; !slices.Equal(res.Identity.Groups, want) {
 		t.Fatalf("impersonated %v, want %v", res.Identity.Groups, want)
 	}
-	if !slices.Equal(res.Identity.Member, id.Groups) || res.Info.Role != RoleEditor || !res.Info.All {
+	if !slices.Equal(res.Identity.Member, id.Groups) || res.Info.Role != RoleEditor || res.Info.All {
 		t.Fatalf("%+v", res)
 	}
 	// Resolving a resolved identity gives the same.

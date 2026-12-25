@@ -257,11 +257,11 @@ func (c *conn) checkAccess(ctx context.Context, unverified map[any]int) {
 		if ctx.Err() != nil {
 			return
 		}
-		key, ok := c.hub.watchOf(s)
+		key, n, ok := c.hub.watchOf(s)
 		if !ok {
 			continue // header figures (polled as the user), or ended meanwhile
 		}
-		reason, message, done := end(s, k.verdict(ctx, watchNeed(key)))
+		reason, message, done := end(s, k.verdict(ctx, n))
 		if !done {
 			continue
 		}
@@ -277,14 +277,17 @@ func (c *conn) checkAccess(ctx context.Context, unverified map[any]int) {
 	}
 }
 
-// watchOf returns the key of the watch s is subscribed to.
-func (h *Hub) watchOf(s *Sub) (watchKey, bool) {
+// watchOf returns the key of the watch s is subscribed to and what it needs.
+func (h *Hub) watchOf(s *Sub) (watchKey, need, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if s.w == nil {
-		return watchKey{}, false
+		return watchKey{}, need{}, false
 	}
-	return s.w.key, true
+	if o, ok := s.w.src.(*ownNamespaces); ok && o.own.Load() {
+		return s.w.key, o.need(), true
+	}
+	return s.w.key, watchNeed(s.w.key), true
 }
 
 // revoke ends the watches that read what key reads: those of the same identity,

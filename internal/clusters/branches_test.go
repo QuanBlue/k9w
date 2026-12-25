@@ -407,7 +407,8 @@ func TestCapTableBranches(t *testing.T) {
 		ent(SubjectGroup, AdminGroup, RoleViewer),
 	}
 	out := capTable(table, c, nil)
-	if len(out) != 2 || out[0].Name != "g" || out[0].Role != RoleEditor || out[1].Name != AdminGroup || out[1].None {
+	// A user's row that gives nothing stays: it sets the rows of the user's groups aside.
+	if len(out) != 3 || out[0].Name != "g" || out[0].Role != RoleEditor || out[1].Name != AdminGroup || out[1].None || out[2].Name != "nobody" || !out[2].None {
 		t.Fatalf("%+v", out)
 	}
 	// The implicit admin row capped away to nothing: one that gives nothing stands in.

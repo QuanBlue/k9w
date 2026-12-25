@@ -244,6 +244,13 @@ func capTable(table []AccessEntry, c *Ceiling, excluded func(string) bool) (out 
 		if !slices.ContainsFunc(out, isAdminRow) {
 			out = append(out, noAdmin)
 		}
+		// A user's row that gives nothing here still sets the rows of its groups
+		// aside (rowsFor): keep it as one that gives nothing.
+		for _, e := range table {
+			if e.Subject == SubjectUser && !slices.ContainsFunc(out, func(o AccessEntry) bool { return o.Subject == SubjectUser && o.Name == e.Name }) {
+				out = append(out, AccessEntry{Subject: SubjectUser, Name: e.Name, Role: RoleViewer, Namespaces: []string{}, None: true})
+			}
+		}
 	}()
 	for _, e := range Effective(table) {
 		if e.None {

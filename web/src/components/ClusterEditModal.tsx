@@ -188,7 +188,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             </div>
           </Show>
 
-          <div class="role-tabs ce-tabs" role="tablist" aria-label="Cluster edit tabs" style={{ "--ce-cols": String(Math.max(1, Math.ceil(store.tabs().length / 2))) }}>
+          <div class="role-tabs ce-tabs" role="tablist" aria-label="Cluster edit tabs" style={{ "--ce-cols": String(Math.max(1, store.tabs().length)) }}>
             <For each={store.tabs()}>
               {(t, i) => (
                 <button

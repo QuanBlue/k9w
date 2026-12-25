@@ -152,6 +152,32 @@ func (c *Client) ListTable(ctx context.Context, gvr GVR, ns string, sel Selector
 	return t, nil
 }
 
+// NamespacesGVR is the namespaces resource.
+var NamespacesGVR = GVR{Version: "v1", Resource: "namespaces"}
+
+// NamespaceTable reads one namespace as a Table of one row. A role bound in a
+// namespace allows this read of the namespace itself, but never a list.
+func (c *Client) NamespaceTable(ctx context.Context, name string) (*Table, error) {
+	ctx, cancel := withDefaultTimeout(ctx, DefaultReadTimeout)
+	defer cancel()
+	if name == "" || !ValidNamespace(name) {
+		return nil, &StatusError{Code: http.StatusBadRequest, Reason: "BadRequest", Message: "invalid namespace"}
+	}
+	resp, err := c.get(ctx, append(NamespacesGVR.path(""), name), tableQuery(NamespacesGVR), acceptTable)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	t, err := decodeTable(json.NewDecoder(resp.Body), NamespacesGVR)
+	if err != nil {
+		return nil, fmt.Errorf("decode namespace: %w", err)
+	}
+	if t.Kind != "Table" {
+		return nil, errNoTable
+	}
+	return t, nil
+}
+
 // EventType is a watch event type.
 type EventType string
 

@@ -319,7 +319,9 @@ Every cluster, `default` (your own kubeconfig) included, has an access table: wh
 
 k9w impersonates what the table gives (`k9w:viewer`, `k9w:editor`, `k9w:admin` for an admin row, `k9w:cluster-admin` for a k9w cluster admin, or `k9w:ns:<namespace>:<role>` for a namespace), and the cluster's RBAC enforces it. So the cluster needs the matching bindings: the console generates them (`y`, or `GET /api/admin/clusters/<id>/rbac.yaml`), and when a change to the table makes the manifest differ from the one applied it shows **RBAC manifest out of date**. Apply it (`kubectl apply -f`) and press Applied. A removed entry stops at once, a new or raised role works once its binding is applied. `kubectl apply` leaves the bindings of removed entries; they carry `app.kubernetes.io/managed-by: k9w-access` so you can delete them.
 
-A user whose roles are all in namespaces sees only those namespaces in the picker and the favourites, starts in the first of them, and the header shows the role (`alice (editor in team-a)`). That is only a convenience: the cluster refuses everything else.
+A row for a user replaces what the user's groups give on that cluster (but for `k9w:super-admin` and `cluster-admin` rows of a group, which always count).
+
+A user whose roles are all in namespaces sees only those namespaces on the Namespaces page, in the picker and the favourites, starts in the first of them, and the header shows the role (`alice (editor in team-a)`). That is only a convenience: the cluster refuses everything else.
 
 A cluster with no stored table gets one from the old lists: the `--groups` allowlist seeds the table of `default` and each remote cluster's old `allowedGroups` seeds its own. `k9w:viewer` and `k9w:editor` become rows **without namespaces** (they see nothing until you assign some), and other groups become `custom` rows, impersonated as they are. In Admin > Users, selecting a user or a group shows which clusters it reaches and with what.
 

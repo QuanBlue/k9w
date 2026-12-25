@@ -382,6 +382,9 @@ func TestCapTable(t *testing.T) {
 	}, c, excluded)
 	byName := map[string][]string{}
 	for _, e := range got {
+		if e.None {
+			continue
+		}
 		byName[e.Name] = append(byName[e.Name], e.Role+"@"+nsList(e.Namespaces))
 	}
 	if !slices.Equal(byName["e"], []string{"viewer@all namespaces", "editor@kube-system", "editor@team-a", "editor@team-b"}) {

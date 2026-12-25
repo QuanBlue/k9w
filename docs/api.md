@@ -1923,8 +1923,10 @@ enforces it.
   unknown_cluster`, the answer for a cluster that does not exist, `GET /api/me` included. For the primary
   cluster they get `403 cluster_forbidden`, and `GET /api/me` still answers `200`, with `noAccess:true` and no
   cluster fields, so the page can say who is signed in and offer the other clusters.
-- **Entries add up.** An account's entries are those that name its username or one of its groups; their grants
-  are joined. The role on a cluster replaces the account's global role group there.
+- **A user's entries win over those of its groups.** When entries name the username, they alone decide (several
+  add up), whether they give less or more than the groups, and one with `"none":true` gives nothing. Otherwise
+  the entries that name the account's groups are joined. Entries of a group for `k9w:super-admin` or with the role
+  `cluster-admin` always count. (Up to 1.1 the entries of the user and of its groups were joined.) The role on a cluster replaces the account's global role group there.
 - **`k9w:super-admin` is admin on all namespaces unless the table says otherwise.** A table without a `k9w:super-admin` row
   behaves as if it had `{"subject":"group","name":"k9w:super-admin","role":"admin","namespaces":[]}`; the admin API
   shows that row first (`access` of `AdminCluster`), and a `PUT` with exactly that row stores the table without it.
@@ -1945,7 +1947,8 @@ enforces it.
 - **`/api/me`** gains `access`: `{"role":"editor","all":false,"namespaces":["team-a"],"nsRoles":{"team-a":"editor"}}`
   (`role` is the highest role, `all` whether a role covers every namespace). Its `groups` stay the account's own.
 - **`GET /api/namespaces`** for an account with no role on all namespaces returns the namespaces of its entries,
-  without asking the cluster. Other namespaces are refused by the cluster (`403`), whatever the page shows.
+  without asking the cluster. A subscription to `v1/namespaces` gives it those namespaces too, each read as the
+  user, and read again every 10 seconds. Other namespaces are refused by the cluster (`403`), whatever the page shows.
 - **Validation** (`400 invalid_cluster`, field `access`): at most 200 entries; subject, name and role as above; a
   namespace that is not a DNS-1123 label; `custom` for anything but a group of the group allowlist on all namespaces.
   Duplicates are merged; the table is stored sorted.

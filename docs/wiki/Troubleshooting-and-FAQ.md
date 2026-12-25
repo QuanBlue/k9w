@@ -135,7 +135,7 @@ An empty map, a missing caller or "no traffic series" usually means that the met
 
 ## FAQ
 
-**Is it production-ready?** It runs on a production cluster of the maintainer, and its interface is stable within 1.x ([compatibility](https://github.com/QuanBlue/k9w/blob/master/docs/compatibility.md)). It has had no independent security review, and nobody has tried it on a managed service such as EKS or GKE. Start read-only, which is the default.
+**Is it production-ready?** It does not claim to be. It is early development, tested in-cluster on kind only, with no independent security review.
 
 **Does it need a database?** No.
 

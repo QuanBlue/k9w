@@ -6,7 +6,7 @@
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
-Versions follow Semantic Versioning. Within 1.x, Helm values, flags, stored data and audit fields keep working: [compatibility](https://github.com/QuanBlue/k9w/blob/master/docs/compatibility.md).
+Versions follow Semantic Versioning. Before 1.0, a minor version may change flags, chart values or the API.
 
 <p align="center">
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>

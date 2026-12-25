@@ -32,7 +32,7 @@ For cluster objects Kubernetes RBAC decides: k9w only chooses, from the cluster'
 | | Dev | Local | In-cluster |
 |---|---|---|---|
 | Flags | `--dev-kubeconfig[=PATH]` | `--kubeconfig=PATH --users-file=PATH --external-url URL` | none; chosen when `KUBERNETES_SERVICE_HOST` is set; `--external-url` required |
-| Status | Built | Built | Built; installed with the Helm chart and tested on kind behind Envoy Gateway; runs on a production cluster of the maintainer; not tried on a managed service |
+| Status | Built | Built | Built; installed with the Helm chart and tested on kind behind Envoy Gateway; not run on a production or managed cluster |
 | Login | None | Password, then TOTP or a passkey | Password, then TOTP or a passkey |
 | Kubernetes identity | The kubeconfig user | Impersonated `k9w:install:<name>` through the kubeconfig identity | Impersonated `k9w:install:<name>` through the pod's ServiceAccount |
 | User store | None | JSON file and a keys file, mode `0600` (plus `ai.json` and `clusters.json`) | Secrets `k9w-users` and `k9w-keys` in the pod's namespace (plus `k9w-ai` and `k9w-clusters`) |

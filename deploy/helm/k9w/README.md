@@ -14,8 +14,8 @@ decides, no database, no CDN, no telemetry.
 
 ![k9w cluster overview](https://k9w.dev/img/overview.webp)
 
-> k9w can read Secrets and open shells, and it has had no
-> independent security review. Read the
+> **Early development (pre-1.0).** k9w can read Secrets and open shells, and it has had no
+> independent security review. In-cluster mode has been tested on kind only. Read the
 > [security notes](https://github.com/QuanBlue/k9w/blob/master/docs/security.md) before you
 > expose it to anyone.
 

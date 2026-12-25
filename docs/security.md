@@ -10,7 +10,7 @@ k9w can read Secrets and open shells in a cluster. The design rules are: safe de
 |---|---|
 | Dev mode (`--dev-kubeconfig`) | Works. No login. Loopback only. For building and trying the UI |
 | Local mode (`--kubeconfig`, `--users-file`) | Works. Login, two-factor (TOTP or passkey), impersonation, shell. For development and testing. See [local-mode.md](local-mode.md) |
-| In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/k9w`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `k9w user` in the pod, sub paths, uninstall with `keepData` and reinstall keeping accounts; the uninstall that deletes everything by `hack/uninstall-e2e.sh`. It also runs on a production cluster of the maintainer |
+| In-cluster mode (ServiceAccount, accounts in Secrets) | Installed with the Helm chart (`deploy/helm/k9w`) on kind behind Envoy Gateway over HTTPS by `hack/kind-install-e2e.sh`: login, TOTP enrolment, `k9w user` in the pod, sub paths, uninstall with `keepData` and reinstall keeping accounts; the uninstall that deletes everything by `hack/uninstall-e2e.sh`. Not run on a production cluster |
 | AI assistant (`--feature-ai`, `--ai-config` or the admin console) | Built. Off by default. Sends cluster data the user can read to a model provider. Tested with scripted model servers only (unit tests and `hack/e2e/fake-llm.mjs`); the test suite never calls a real provider. See [AI assistant](#ai-assistant) |
 
 Verified so far: unit tests, an end-to-end run in Chromium against a kind cluster in dev and local mode (`hack/e2e`, the assistant modes against a scripted model, the Backup section against a fake S3 server), a kind-tagged impersonation test, and for [several replicas](#replicas) two of each shared service (sign-in and passkeys, statistics, the assistant's token budget, port forward records) on the Secrets of a real API server with the chart's Role (`hack/replicas-it.sh`), and one manual run of two pods installed by the chart, before and after a rollout restart. [Scheduled backups](#scheduled-backups-to-object-storage) have run against a MinIO container, into local mode and into a kind namespace (`hack/objbackup-it.sh`). Nothing here has had an independent security review.
@@ -1424,7 +1424,7 @@ Not implemented:
 
 Not verified:
 
-- In-cluster mode on a managed Kubernetes service (EKS, GKE, AKS). The automated tests use kind; besides that it runs on a production cluster of the maintainer, which is use, not a test.
+- In-cluster mode has run in a real pod on kind only (see the table at the top), not on a production cluster or a managed Kubernetes service.
 - Several replicas under load or during node failures, and the central Secrets near their size limits on a real API server (the limits are covered by unit tests only).
 - A restore with several replicas on a real cluster under load (the lock, the pause and the reload are covered by unit tests and by restores into a kind namespace), and an admin-console import of a state near the 64 MiB limit with the chart's 192 MiB memory limit (the memory bounds are estimated from the code, not measured).
 - Scheduled backups against AWS S3, Cloudflare R2 and GCS (MinIO and a fake server only), and the STS web identity (IRSA) on a real EKS cluster: the AWS signing is tested against the published vectors and the exchange against a fake STS.

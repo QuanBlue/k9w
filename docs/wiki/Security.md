@@ -7,7 +7,7 @@
 k9w is designed to run read-only by default, with mandatory two-factor authentication (TOTP or passkeys), Kubernetes RBAC impersonation, sealed sessions, and no external database or telemetry. This page summarizes [docs/security.md](https://github.com/QuanBlue/k9w/blob/master/docs/security.md), which describes the full threat model, every control and its limits. See also [Users, Roles and Access](Users-Roles-and-Access), [Admin Console](Admin-Console) and [Installation](Installation).
 
 > [!WARNING]
-> k9w can read Secrets and open shells. It has had **no independent security review or penetration test**.
+> k9w can read Secrets and open shells. It is in early development and has had **no independent security review or penetration test**.
 
 ## Reporting a vulnerability
 
@@ -91,7 +91,7 @@ Out of scope: a compromised browser or machine, a malicious cluster administrato
 
 ## Not verified yet
 
-Managed Kubernetes services, replicas under load, proxies other than Envoy Gateway, real passkey hardware, real AI providers, scheduled backups against AWS S3, R2 and GCS ([full list](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#not-implemented-or-not-verified-yet)).
+Production or managed clusters, replicas under load, proxies other than Envoy Gateway, real passkey hardware, real AI providers, scheduled backups against AWS S3, R2 and GCS ([full list](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#not-implemented-or-not-verified-yet)).
 
 ## Verify what you run
 

@@ -414,7 +414,7 @@ To start over, stop the server and delete the users file, the keys file, the loc
 
 ## Not covered
 
-This page is about local mode. In-cluster mode and the Helm chart are described in [deploy.md](deploy.md); they are tested on kind and not tried on a managed Kubernetes service. See the status list in [security.md](security.md#not-implemented-or-not-verified-yet).
+This page is about local mode. In-cluster mode and the Helm chart are described in [deploy.md](deploy.md); they have been tested on kind, not on a production or managed cluster. See the status list in [security.md](security.md#not-implemented-or-not-verified-yet).
 
 ## Volume statistics
 

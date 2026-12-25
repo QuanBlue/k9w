@@ -2,10 +2,15 @@
 
 All notable changes to k9w are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may
-change flags, chart values or the API.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). What stays the same within 1.x is in
+[docs/compatibility.md](docs/compatibility.md).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-25
+
+The first stable version: within 1.x, Helm values, flags, stored data and audit fields keep working
+([docs/compatibility.md](https://github.com/QuanBlue/k9w/blob/master/docs/compatibility.md)). Upgrading from 0.19 needs no change to your values.
 
 ### Added
 
@@ -2151,7 +2156,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.6...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/QuanBlue/k9w/compare/v0.19.6...v1.0.0
 [0.19.6]: https://github.com/QuanBlue/k9w/compare/v0.19.5...v0.19.6
 [0.19.5]: https://github.com/QuanBlue/k9w/compare/v0.19.4...v0.19.5
 [0.19.4]: https://github.com/QuanBlue/k9w/compare/v0.19.3...v0.19.4

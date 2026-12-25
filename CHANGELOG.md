@@ -7,6 +7,8 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-25
+
 ### Changed
 
 - **Traffic map, one namespace:** `:traffic <ns>` now shows only the calls inside that namespace and to hosts outside the cluster. Press `o` or the **other namespaces** button to add its calls with other namespaces, which were always shown before.

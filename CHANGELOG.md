@@ -2,8 +2,8 @@
 
 All notable changes to k9w are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version may
-change flags, chart values or the API.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). What stays the same within 1.x is in
+[docs/compatibility.md](docs/compatibility.md).
 
 ## [Unreleased]
 

@@ -28,7 +28,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 </div>
 
 > [!WARNING]
-> **Early development (v0.5.x, pre-1.0).** k9w can read Secrets and open shells, and it has had no independent security review. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
+> k9w can read Secrets and open shells, and it has had **no independent security review**. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
 
 ## Why k9w
 
@@ -215,7 +215,8 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 ## Project status
 
 - **Latest release: v0.19.5** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
-- **In-cluster mode** has been tested on kind only, not on a production or managed cluster. Several replicas are new and not tested under load.
+- **Stable interface:** within 1.x, Helm values, flags, stored data and audit fields keep working ([compatibility](docs/compatibility.md)).
+- **In-cluster mode** is tested on kind for every release and runs on a production cluster of the maintainer. It has not been tried on a managed service such as EKS or GKE, nor with several replicas under load.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers.
 - **Not implemented:** OIDC, passwordless sign-in.
@@ -263,6 +264,7 @@ More, including CI/CD and how to release: [docs/development.md](docs/development
 | [docs/keybindings.md](docs/keybindings.md) | Key and command reference |
 | [docs/architecture.md](docs/architecture.md) | How k9w is built and why it stays small |
 | [docs/benchmark.md](docs/benchmark.md) | Measurements with up to 20,000 pods and 50 viewers |
+| [docs/compatibility.md](docs/compatibility.md) | What stays the same within 1.x |
 | [docs/api.md](docs/api.md) | HTTP and WebSocket contract |
 | [docs/development.md](docs/development.md) | Building, testing, CI/CD and releases |
 | [docs/decisions/](docs/decisions/README.md) | Architecture decision records |

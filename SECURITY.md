@@ -8,7 +8,7 @@ Use GitHub private vulnerability reporting: go to the repository's Security tab,
 
 ## Supported versions
 
-The first tagged release is v0.1.0. The project is in early development: fixes go to the default branch (and the `edge` image built from it) and into the next release; older releases are not patched. In-cluster mode has been tested on kind only, and k9w has had no independent security review or penetration test.
+The latest 1.x release gets security fixes: they go to the default branch (and the `edge` image built from it) and into the next release. Older releases, 0.x included, are not patched; an upgrade within 1.x does not break [what is stable](docs/compatibility.md). k9w has had no independent security review or penetration test.
 
 ## Security posture in brief
 

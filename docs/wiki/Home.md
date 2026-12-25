@@ -24,7 +24,7 @@
 **k9w** is a keyboard-first **Kubernetes web UI** that brings the **k9s web UI** workflow to a browser tab — a self-hosted alternative to Kubernetes Dashboard, Lens and Headlamp for teams that want multi-cluster RBAC, Helm release management and an optional AI assistant in one static single binary (Go backend + embedded SolidJS frontend). You run it on your own machine or inside your cluster. It is read-only by default, Kubernetes RBAC decides what each user can do, and it uses no database, no CDN and no telemetry. See [Comparison](Comparison) or [k9w.dev](https://k9w.dev/) for how it compares with other Kubernetes UIs.
 
 > [!WARNING]
-> **Early development (0.x).** k9w can read Secrets and open shells, and it has had **no independent security review** or penetration test. Read [Security](Security) before you expose k9w to anyone.
+> k9w can read Secrets and open shells, and it has had **no independent security review** or penetration test. Read [Security](Security) before you expose k9w to anyone.
 
 ## From an alert to a running pod
 
@@ -76,8 +76,8 @@ Investigates with your own permissions, cannot write, proposes fixes that you co
 | Area | State |
 |---|---|
 | Latest release | See [latest release on GitHub](https://github.com/QuanBlue/k9w/releases/latest) ([changelog](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md) · [Releases](Releases)). The `edge` image follows `master` |
-| Maturity | Early development (0.x) |
-| In-cluster mode | Tested on kind only, not on a production or managed cluster |
+| Maturity | Stable interface within 1.x ([what that covers](https://github.com/QuanBlue/k9w/blob/master/docs/compatibility.md)) |
+| In-cluster mode | Tested on kind; runs on a production cluster of the maintainer; not tried on a managed service |
 | Several replicas | New and not tested under load |
 | AI assistant | Tested only against scripted model servers |
 | Not implemented | OIDC, passwordless sign-in |

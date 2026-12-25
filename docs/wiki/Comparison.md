@@ -70,10 +70,10 @@ See also: [AI Assistant](AI-Assistant), [Security](Security) and [k9w.dev/headla
 
 To keep the comparison fair, note what k9w does **not** have yet:
 
-- **Maturity and audit:** k9w is in early development (`0.x`) and has had **no independent security review or penetration test**. Read [Security](Security) before exposing it.
+- **Maturity and audit:** k9w is young: 1.0 came in December 2026, and it has had **no independent security review or penetration test**. Read [Security](Security) before exposing it.
 - **No OIDC / SSO:** Accounts are local to k9w with password + mandatory TOTP or passkey. If your organization requires OIDC/SAML SSO, k9w does not implement it yet.
 - **No plugin API:** Features are built into the single binary rather than loaded as third-party frontend plugins.
-- **In-cluster testing scope:** In-cluster deployments have been tested on kind, not yet across production managed clusters under multi-replica load.
+- **In-cluster testing scope:** In-cluster deployments are tested on kind and run on a production cluster of the maintainer, not yet on managed services or with several replicas under load.
 
 ---
 

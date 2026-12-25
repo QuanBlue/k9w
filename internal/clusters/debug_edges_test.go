@@ -26,7 +26,8 @@ import (
 func debugRegistry(t *testing.T) (*Registry, *scriptBE) {
 	t.Helper()
 	be := &scriptBE{Backend: store.NewMemoryBackend()}
-	r := storeRegistry(t, be, Options{})
+	// No health check in the background: the tests swap the factory it reads.
+	r := storeRegistry(t, be, Options{NoBackgroundChecks: true})
 	mustAdd(t, r, remoteSpec(t, "staging"))
 	return r, be
 }

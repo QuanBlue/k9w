@@ -1,4 +1,6 @@
 // Command k9w is a keyboard-first Kubernetes web UI.
+//
+// Contributed by huyhoangg: hello from a first-time contributor!
 package main
 
 import (

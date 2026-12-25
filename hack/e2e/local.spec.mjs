@@ -3363,6 +3363,7 @@ test("no console errors and no CSP violations", async () => {
   // The browser logs refused requests (401 at the login page, RBAC 403s, the 400/409 of refused settings) by itself.
   // 404: the deep link to a deleted cluster (the clusters test) answers unknown_cluster.
   // 502: the cluster nothing answers for (the label test), refused before fixing credentials.
+  // ERR_...: a request on its way when a settings test restarted the server.
   // 429: the clusters test waits out the limit of connection attempts a minute.
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409|429|502)/]);
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409|429|502)/, /net::ERR_(EMPTY_RESPONSE|CONNECTION_RESET|CONNECTION_REFUSED)/]);
 });

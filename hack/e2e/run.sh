@@ -2,9 +2,9 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-mm|local-traffic|local-webkit|local-authz|alertmanager ...]
-#   (default: all but alertmanager, local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
-#   provider, on a free port and point a temporary --ai-config at it. local-backup starts
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-ai-console|local-mm|local-traffic|local-webkit|local-authz|alertmanager ...]
+#   (default: all but alertmanager, local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The AI modes start hack/e2e/fake-llm.mjs, a scripted model
+#   provider, on a free port and point a temporary --ai-config at it (local-ai-console: none, the console sets the providers). local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
 #   scripted model provider too (stored AI conversations to leave out of a backup or keep).
 #   local-mm starts hack/e2e/fake-mm.mjs (a scripted Mattermost-compatible API v4 REST+WebSocket
@@ -29,7 +29,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-debug local-passkey local-backup dev-ai dev-ai-readonly local-ai local-mm local-traffic)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-debug local-passkey local-backup dev-ai dev-ai-readonly local-ai local-ai-console local-mm local-traffic)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -543,6 +543,12 @@ run_mode() {
       # E2E_SEED_STATS=1: 60 days of made-up usage in stats.json, to look at the Statistics charts.
       [ -z "${E2E_SEED_STATS:-}" ] || node "$here/seed-stats.mjs" "$work/local-ai"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config" --cluster-allow-cidrs 127.0.0.0/8
+      ;;
+    local-ai-console)
+      # No --ai-config: the console sets the providers, which it may not change when a file does.
+      start_fake || { result[$mode]=1; return 0; }
+      add_users "$work/local-ai-console/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --cluster-allow-cidrs 127.0.0.0/8
       ;;
     local-mm)
       start_fake_mm || { result[$mode]=1; return 0; }

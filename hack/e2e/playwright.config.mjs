@@ -34,6 +34,7 @@ export default defineConfig({
     { name: "local-backup", testMatch: "local-backup.spec.mjs" },
     { name: "dev-ai", testMatch: ["dev-ai.spec.mjs", "dev-ai-diag.spec.mjs"] },
     { name: "dev-ai-readonly", testMatch: "dev-ai-readonly.spec.mjs" },
+    { name: "local-ai-console", testMatch: "local-ai-console.spec.mjs" },
     { name: "local-ai", testMatch: ["local-ai-admin.spec.mjs", "local-ai.spec.mjs", "local-ai-stats.spec.mjs"] },
     { name: "local-mm", testMatch: "local-mm.spec.mjs" },
     { name: "local-traffic", testMatch: "local-traffic.spec.mjs" },

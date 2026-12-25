@@ -3,7 +3,7 @@
 // replayed in a test. A Snapshot (GET /api/ai/conversations/{id}) restores the same shape.
 
 import { summaryLine, type TurnClock } from "./turn";
-import type { AiEvent, Card, CtxInfo, End, Item, ItemOutcome, Outcome, Question, Snapshot, ToolEvent, Usage, Waiting } from "./wire";
+import type { AiEvent, Card, CtxInfo, End, FileInfo, Item, ItemOutcome, Outcome, Question, Snapshot, ToolEvent, Usage, Waiting } from "./wire";
 
 export interface ConvState {
   /** Conversation id; "" until the first turn names it. */
@@ -36,9 +36,9 @@ export type Act =
   | { type: "scope"; ns?: string; goal?: string }
   | { type: "reset"; model?: string }
   /** The person asked something: a new turn starts. */
-  | { type: "asked"; text: string; at?: number }
+  | { type: "asked"; text: string; files?: FileInfo[]; at?: number }
   /** The person answered the pending question. */
-  | { type: "answered"; text: string; at?: number }
+  | { type: "answered"; text: string; files?: FileInfo[]; at?: number }
   /** /compact: a compaction turn starts. */
   | { type: "compacting" }
   /** The person decided on the pending proposal; the turn goes on. */
@@ -212,11 +212,11 @@ export function reduce(s: ConvState, a: Act): ConvState {
     case "reset":
       return emptyConv(a.model ?? s.model);
     case "asked":
-      return { ...s, items: [...s.items, { kind: "user", text: a.text, ...(a.at === undefined ? {} : { at: a.at }) }], running: true, waiting: "", turn: begin(a.at) };
+      return { ...s, items: [...s.items, { kind: "user", text: a.text, ...(a.files ? { files: a.files } : {}), ...(a.at === undefined ? {} : { at: a.at }) }], running: true, waiting: "", turn: begin(a.at) };
     case "compacting":
       return { ...s, running: true, waiting: "" };
     case "answered":
-      return { ...s, items: [...s.items, { kind: "answer", text: a.text, ...(a.at === undefined ? {} : { at: a.at }) }], running: true, waiting: "", turn: begin(a.at) };
+      return { ...s, items: [...s.items, { kind: "answer", text: a.text, ...(a.files ? { files: a.files } : {}), ...(a.at === undefined ? {} : { at: a.at }) }], running: true, waiting: "", turn: begin(a.at) };
     case "decided": {
       const i = pendingProposalIndex(s);
       const items = s.items.slice();

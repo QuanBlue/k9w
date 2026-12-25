@@ -25,6 +25,7 @@ export const COMMANDS: readonly Cmd[] = [
   { name: "context", args: "[on|off]", desc: "Show, drop (off) or restore (on) the context chip" },
   { name: "ns", args: "<namespace|all>", required: true, desc: "Scope this conversation to one namespace" },
   { name: "goal", args: "<text|clear>", required: true, desc: "Pin a goal for this conversation" },
+  { name: "file", desc: "Attach text files to your next question (or drop them here)" },
   { name: "copy", desc: "Copy the last answer (markdown)" },
   { name: "export", desc: "Download the conversation as Markdown" },
   { name: "quit", aliases: ["close", "q"], desc: "Close the assistant" },

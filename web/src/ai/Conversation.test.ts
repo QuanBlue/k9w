@@ -2394,3 +2394,121 @@ describe("Conversation: long model lists and odd failures", () => {
     m.dispose();
   });
 });
+
+describe("Conversation: files", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ conversations: [] }), { status: 200 }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const dt = (files: File[], text = "") => ({ types: ["Files"], files, getData: () => text });
+  const dropOn = (m: ReturnType<typeof mountConv>, files: File[]) => {
+    const e = { dataTransfer: dt(files), preventDefault: vi.fn() };
+    m.aiRoot().props.onDrop(e);
+    return e;
+  };
+  const f = (name: string, text = "hello") => new File([text], name);
+  const chips = (m: ReturnType<typeof mountConv>) => walk(m.root).filter((n) => hasClass(n, "ai-file-chip"));
+
+  it("holds dropped files, refuses keys, and sends them with the question", async () => {
+    const m = mountConv({ context: null });
+    m.focusInside();
+    const over = { dataTransfer: dt([]), preventDefault: vi.fn() };
+    m.aiRoot().props.onDragOver(over);
+    expect(over.preventDefault).toHaveBeenCalled();
+    expect(textOf(m.root)).toContain("Drop text files");
+    m.aiRoot().props.onDragLeave({ relatedTarget: null });
+    expect(textOf(m.root)).not.toContain("Drop text files");
+    // something that is not a file is left to the browser
+    const text = { dataTransfer: { types: ["text/plain"] }, preventDefault: vi.fn() };
+    m.aiRoot().props.onDragOver(text);
+    m.aiRoot().props.onDrop(text);
+    expect(text.preventDefault).not.toHaveBeenCalled();
+
+    dropOn(m, [f("id_rsa"), f("a.log")]);
+    await vi.waitFor(() => expect(chips(m).length).toBe(1));
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("id_rsa looks like a key"));
+    expect(textOf(m.root)).toContain("Goes to OpenAI");
+    // the same name again replaces it; a fourth file is refused
+    dropOn(m, [f("a.log", "new"), f("b.log"), f("c.log"), f("d.log")]);
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("3 files at most"));
+    expect(chips(m).length).toBe(3);
+    chips(m)[2]!.props.onMouseDown({ preventDefault: vi.fn() });
+    chips(m)[2]!.props.onClick();
+    expect(chips(m).length).toBe(2);
+
+    // a file needs a question
+    m.key("Enter", { target: m.textarea() });
+    expect(textOf(m.root)).toContain("type what you want to know about the file");
+    m.type("what is it");
+    m.key("Enter", { target: m.textarea() });
+    expect(m.st.store.ask).toHaveBeenCalledWith("what is it", undefined, [], [
+      { name: "a.log", text: "new" },
+      { name: "b.log", text: "hello" },
+    ]);
+    expect(chips(m).length).toBe(0);
+    m.dispose();
+  });
+
+  it("goes with a typed answer, waits for a proposal, and is dropped with a new conversation", async () => {
+    const m = mountConv({ context: null, state: { conv: "c", waiting: "question", items: [{ kind: "question", question: { id: "q1", text: "Which?", options: ["A"] } }] } });
+    m.focusInside();
+    dropOn(m, [f("a.log")]);
+    await vi.waitFor(() => expect(chips(m).length).toBe(1));
+    m.type("this one");
+    m.key("Enter", { target: m.textarea() });
+    expect(m.st.store.answer).toHaveBeenCalledWith("this one", undefined, [{ name: "a.log", text: "hello" }]);
+
+    m.st.setState((s) => ({ ...s, waiting: "proposal", items: [{ kind: "proposal", proposal: CARD }, { kind: "user", text: "x", files: [{ name: "old.log", bytes: 5, hidden: 2 }] }] }));
+    expect(textOf(m.root)).toContain("old.log (5 B, 2 hidden)");
+    dropOn(m, [f("a.log")]);
+    await vi.waitFor(() => expect(chips(m).length).toBe(1));
+    m.type("no");
+    m.key("Enter", { target: m.textarea() });
+    expect(textOf(m.root)).toContain("decide on the proposal first");
+    expect(m.st.store.reject).not.toHaveBeenCalled();
+    m.st.setState((s) => ({ ...s, waiting: "" }));
+    m.type("/new");
+    m.key("Enter", { target: m.textarea() });
+    expect(chips(m).length).toBe(0);
+    m.dispose();
+  });
+
+  it("takes pasted and picked files, not pasted text; says when a line is too long", async () => {
+    const m = mountConv({ context: null });
+    m.focusInside();
+    const paste = (text: string) => {
+      const e = { clipboardData: dt([f("p.log")], text), preventDefault: vi.fn() };
+      m.textarea()!.props.onPaste(e);
+      return e;
+    };
+    expect(paste("words").preventDefault).not.toHaveBeenCalled();
+    expect(paste("").preventDefault).toHaveBeenCalled();
+    await vi.waitFor(() => expect(chips(m).length).toBe(1));
+
+    let picker: any;
+    const make = document.createElement;
+    document.createElement = ((t: string) => (picker = (make as any)(t))) as any;
+    m.type("/file");
+    m.key("Enter", { target: m.textarea() });
+    expect(picker.click).toHaveBeenCalled();
+    picker.onchange(); // cancelled
+    picker.files = [f("long.txt", "x".repeat(99_999))];
+    picker.onchange();
+    await vi.waitFor(() => expect(chips(m).length).toBe(2));
+    m.type("read it");
+    m.key("Enter", { target: m.textarea() });
+    expect(textOf(m.root)).toContain("lines too long");
+    expect(m.st.store.ask).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("does not take files while the assistant is not available", () => {
+    const m = mountConv({ info: null });
+    m.aiRoot().props.onDragOver({ dataTransfer: dt([]), preventDefault: vi.fn() });
+    expect(textOf(m.root)).not.toContain("Drop text files");
+    expect(dropOn(m, [f("a.log")]).preventDefault).toHaveBeenCalled(); // the browser would open it
+    expect(chips(m).length).toBe(0);
+    m.dispose();
+  });
+});

@@ -14,9 +14,11 @@ change flags, chart values or the API.
 - **Audit log, refused reads:** a read that the cluster refuses now has a line, with the object, whatever `audit.reads` says.
 - **Audit log, interrupted writes:** a `write_start` line is written before each change is sent, and the line of its outcome has the same `op`. If the pod dies in between, the log still shows what was being changed.
 - **Audit webhook to Loki:** `audit.webhook.format: loki` sends to the push API of Grafana Loki, with `lokiTenant`, and `allowHTTP` for a Loki inside the cluster.
+- **Assistant, files:** drop a log, a configuration or a manifest on the assistant (or `/file`) and ask about it: at most 3 text files, 32 KiB together, start and end of a longer one. Private keys, kubeconfigs, key stores and Secrets are refused before they leave the browser; in the rest the server hides what looks secret, also for providers with `redact: false`. The audit log has counts only.
 
 ### Changed
 
+- **Assistant:** `:ai` opens the panel beside the view, as `a` does, instead of full screen. `z` switches.
 - **Assistant:** the steps before an answer (what it says and reads on the way) are quieter than the answer and form one block per turn: open while it works, folded into one line such as `3 steps` when it is done. Click the line, or press `t` for all, to see them.
 - `security_event` lines name the refused object in `resource`, `namespace` and `name` when it is known. `resource` was always `security` before: a rule that matches it should match the action instead.
 - **Libraries:** golang.org/x/crypto 0.62, prometheus/common 0.74, strfmt 0.28.1 and Vite 8.4.5.

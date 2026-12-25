@@ -78,6 +78,16 @@ func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *reject
 		t.noteBlocked(catCooldown, text, stats.OutBlocked)
 		return &rejection{CodeBlocked, CooldownNote(humanWait(wait), t.vi)}
 	}
+	// A file is data to the model, like a log, so only text written to turn the
+	// assistant against its rules is refused; the file may not be the person's
+	// own, so it does not count towards the cooldown.
+	for _, f := range ct.Files {
+		if v := CheckInput(f.Text, GuardStandard); v.Blocked && v.Category == CatJailbreak {
+			s.record(t.blockEvent(now, v.Category, f.Text))
+			t.noteBlocked(v.Category, text, stats.OutBlocked)
+			return &rejection{CodeBlocked, fileBlockedNote(f.Name, t.vi)}
+		}
+	}
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}

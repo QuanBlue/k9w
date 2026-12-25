@@ -21,6 +21,20 @@ export interface Mention {
 export type TurnKind = "ask" | "answer" | "result" | "compact";
 export type Outcome = "done" | "failed" | "rejected";
 
+/** A text file that goes with a question or a typed answer (files.ts). */
+export interface ClientFile {
+  name: string;
+  text: string;
+}
+
+/** A file that went with a message: the content is not kept for the page. */
+export interface FileInfo {
+  name: string;
+  bytes: number;
+  /** Values the server hid in it. */
+  hidden?: number;
+}
+
 /** The payload of the WebSocket op "ai". */
 export interface ClientTurn {
   conv: string;
@@ -32,6 +46,8 @@ export interface ClientTurn {
   context?: ViewContext;
   /** The resources @-mentioned in `text` (ask only; at most 5). */
   mentions?: Mention[];
+  /** Attached text files (ask, or a typed answer; at most 3, 32 KiB together). */
+  files?: ClientFile[];
   question?: string;
   choice?: number;
   proposal?: string;
@@ -128,6 +144,8 @@ export interface Item {
   question?: Question;
   proposal?: Card;
   outcome?: ItemOutcome;
+  /** The files a user or answer item carried. */
+  files?: FileInfo[];
   /** Client-side timing (never from the server): when it began and when it last changed, in ms since the epoch. */
   at?: number;
   end?: number;

@@ -943,6 +943,7 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	t.em.cancel = t.cancel
 	t.ask, t.t0 = ct.Kind == TurnAsk, now
 	t.said = words(ct)
+	t.files = filesDetail(ct.Files)
 
 	rej, preEnd, audits := func() (*rejection, *endInfo, []audit.Event) {
 		s.mu.Lock()
@@ -961,6 +962,9 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	if preEnd != nil {
 		t.finish(*preEnd)
 		return false
+	}
+	if note := hiddenNote(ct.Files); note != "" {
+		t.sys(note)
 	}
 	return true
 }
@@ -1058,7 +1062,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		decision string   // its outcome
 		p        *pending
 	)
-	userMsg := Message{Role: RoleUser, Text: scopeNote(ct.NS, ct.Goal) + contextNote(ct.Context) + mentionNote(ct.Mentions) + ct.Text}
+	userMsg := Message{Role: RoleUser, Text: scopeNote(ct.NS, ct.Goal) + contextNote(ct.Context) + mentionNote(ct.Mentions) + ct.Text + filesNote(ct.Files)}
 	if t.svc != nil {
 		userMsg.Text = t.svc.preface() + userMsg.Text
 	}
@@ -1070,7 +1074,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		msg = userMsg
 		items = []Item{{Kind: ItemUser, Text: ct.Text}}
 	case ct.Kind == TurnAsk && p.kind == "question":
-		msg = p.resultsMessage("The person answered:\n" + wrapUntrusted(ct.Text))
+		msg = p.resultsMessage("The person answered:\n" + wrapUntrusted(ct.Text) + filesNote(ct.Files))
 		items = []Item{{Kind: ItemAnswer, Text: ct.Text}}
 	case ct.Kind == TurnAsk:
 		var text string
@@ -1093,7 +1097,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 			}
 			text = p.question.Options[*ct.Choice]
 		}
-		msg = p.resultsMessage("The person answered:\n" + wrapUntrusted(text))
+		msg = p.resultsMessage("The person answered:\n" + wrapUntrusted(text) + filesNote(ct.Files))
 		items = []Item{{Kind: ItemAnswer, Text: text}}
 	default: // TurnResult
 		if p == nil || p.kind != "proposal" || !constantEq(ct.Proposal, p.card.ID) {
@@ -1106,6 +1110,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	}
 
 	for i := range items {
+		items[i].Files = fileInfos(ct.Files)
 		items[i].Logged = t.st.cfg.QuestionLogLevel() != events.LevelOff
 	}
 

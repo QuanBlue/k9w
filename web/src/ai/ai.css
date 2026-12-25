@@ -1542,3 +1542,36 @@
   color: inherit;
   padding: 0;
 }
+
+/* ---- attached files (files.ts, FileChip.tsx) ---- */
+.ai-file-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-files-note {
+  flex-basis: 100%;
+}
+.ai-root-drop {
+  outline: 1px dashed var(--filter);
+  outline-offset: -2px;
+}
+.ai-dropnote {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.ai-dropnote span {
+  background: var(--bg);
+  border: 1px solid var(--filter);
+  color: var(--filter);
+  padding: 0 2ch;
+  line-height: calc(var(--row-h) + 4px);
+}
+.ai-file-sent {
+  padding-left: 2ch;
+}

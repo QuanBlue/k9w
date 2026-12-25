@@ -241,6 +241,12 @@ func decodeTurn(msg json.RawMessage) (ClientTurn, error) {
 		ms = nil
 	}
 	ct.Mentions = ms
+	if len(ct.Files) > 0 && ct.Kind != TurnAsk && (ct.Kind != TurnAnswer || ct.Choice != nil) {
+		return ClientTurn{}, badTurn("files can only go with a question or a typed answer")
+	}
+	if ct.Files, err = validFiles(ct.Files); err != nil {
+		return ClientTurn{}, err
+	}
 	return ct, nil
 }
 

@@ -51,6 +51,9 @@ type ClientTurn struct {
 	// most MaxMentions); only read with Kind ask. Like Context a hint for the
 	// model: the reads still run with the person's own permissions.
 	Mentions []Mention `json:"mentions,omitempty"`
+	// Files are text files the person attached (at most MaxFiles, MaxFileBytes
+	// together); read with Kind ask and with a typed answer. See files.go.
+	Files []ClientFile `json:"files,omitempty"`
 	// Question and Choice answer a Question: Choice indexes its options; a
 	// typed answer leaves Choice nil.
 	Question string `json:"question,omitempty"`
@@ -163,6 +166,8 @@ type Item struct {
 	Outcome string `json:"outcome,omitempty"`
 	// Logged: the person wrote it while the question log was on, and was told so.
 	Logged bool `json:"logged,omitempty"`
+	// Files went with what the person wrote.
+	Files []FileInfo `json:"files,omitempty"`
 }
 
 // Snapshot is a conversation as the browser redraws it after a reload

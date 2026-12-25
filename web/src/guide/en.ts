@@ -310,7 +310,7 @@ export const en: Section[] = [
               [":passwd", "Change your password", "login"],
               [":passkeys", "My passkeys", "passkeys"],
               [":telegram", "Chat app pairing (Telegram and Mattermost-compatible; also `:tg`, `:chat`)", "login"],
-              [":ai", "The assistant, full screen", "ai"],
+              [":ai", "The assistant", "ai"],
               [":aikeys", "My API keys for the assistant", "ai"],
               [":q", "Only says to close the tab"],
             ],
@@ -1179,12 +1179,13 @@ export const en: Section[] = [
           { h: "How to ask" },
           {
             steps: [
-              "Press `a` for a panel beside the view, or type `:ai` for full screen (when your administrator turned it on).",
+              "Press `a` or type `:ai` for a panel beside the view (when your administrator turned it on); `z` makes it full screen.",
               "Check the top line: which provider gets the data, and whether the secret filter is on.",
               "Check the context chip above the input: it is sent with your question; `x` drops it.",
               "Ask, e.g. why a pod keeps restarting. On a new conversation `alt-1` to `alt-6` fill a suggestion.",
             ],
           },
+          { tip: "Drop a log or config file on the assistant (or type `/file`) to ask about it. Keys, kubeconfigs and Secrets are refused; values that look secret are hidden first." },
           { warn: "The secret filter is best effort. Do not paste secrets into a question. A line under the input says when administrators can read questions." },
           {
             keys: [
@@ -1242,6 +1243,7 @@ export const en: Section[] = [
               ["/goal <text|clear>", "Pin a goal, sent with every question"],
               ["/context [on|off]", "Show, drop or restore the context chip"],
               ["/full /panel", "Change the size"],
+              ["/file", "Attach text files to the next question"],
               ["/copy /export", "Copy the last answer, download as Markdown"],
               ["/keys", "My API keys"],
               ["/quit", "Close (also `/close`, `/q`)"],

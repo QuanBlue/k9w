@@ -90,9 +90,10 @@ type turn struct {
 	ask bool // the turn began with a question of the person
 	// said is what the person typed to start the turn; held: the answer was
 	// held back (both for the event log).
-	said string
-	held bool
-	t0   time.Time // when it began
+	said  string
+	files string // the audit detail about attached files (filesDetail)
+	held  bool
+	t0    time.Time // when it began
 
 	acquired bool // holds the identity's running slot
 	finished bool
@@ -176,7 +177,7 @@ func (t *turn) finish(end endInfo) {
 			Action:   audit.AITurn,
 			Resource: "ai/" + t.pc.ID + "/" + t.mc.ID,
 			Outcome:  o,
-			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d%s", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens, note),
+			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d%s%s", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens, t.files, note),
 		})
 		s.opt.Stats.Turn(stats.TurnRec{
 			User: t.account(), Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,

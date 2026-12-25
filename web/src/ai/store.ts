@@ -12,7 +12,8 @@ import { getAiInfo, getConversation } from "./api";
 import { pickUsable } from "./models";
 import { cut, execute } from "./propose";
 import { CONFLICT, emptyConv, GONE, pendingProposal, pendingQuestion, reduce, type Act, type ConvState } from "./state";
-import type { AiInfo, ClientTurn, Mention, ModelInfo, ViewContext } from "./wire";
+import { textBytes } from "./files";
+import type { AiInfo, ClientFile, ClientTurn, Mention, ModelInfo, ViewContext } from "./wire";
 
 const MODEL_KEY = "k9w.ai.model";
 const CONV_KEY = "k9w.ai.conv";
@@ -42,8 +43,8 @@ export interface Store {
   /** Reads the models again (their keys changed): a model that became unusable is replaced. */
   refresh(): Promise<void>;
   setModel(ref: string): void;
-  ask(text: string, context?: ViewContext, mentions?: Mention[]): void;
-  answer(text: string, choice?: number): void;
+  ask(text: string, context?: ViewContext, mentions?: Mention[], files?: ClientFile[]): void;
+  answer(text: string, choice?: number, files?: ClientFile[]): void;
   /** force: the second confirmation of an apply that conflicted with another field manager. */
   confirm(force?: boolean): Promise<void>;
   reject(reason?: string): void;
@@ -58,6 +59,9 @@ export interface Store {
   scope(s: { ns?: string; goal?: string }): void;
   dispose(): void;
 }
+
+/** What the transcript keeps of the files: never the text. */
+const sentInfo = (files?: ClientFile[]) => (files?.length ? { files: files.map((f) => ({ name: f.name, bytes: textBytes(f.text) })) } : {});
 
 function create(ws: WsClient, cluster: string): Store {
   const convKey = cluster && cluster !== DEFAULT_CLUSTER ? `${CONV_KEY}.${cluster}` : CONV_KEY;
@@ -212,19 +216,19 @@ function create(ws: WsClient, cluster: string): Store {
         // not remembered
       }
     },
-    ask(text, context, mentions) {
+    ask(text, context, mentions, files) {
       if (state().running || !text.trim()) return;
       acted = true;
-      dispatch({ type: "asked", text });
+      dispatch({ type: "asked", text, ...sentInfo(files) });
       const { ns, goal } = state();
-      turn({ kind: "ask", text, context, ...(mentions?.length ? { mentions } : {}), ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
+      turn({ kind: "ask", text, context, ...(mentions?.length ? { mentions } : {}), ...(files?.length ? { files } : {}), ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
     },
-    answer(text, choice) {
+    answer(text, choice, files) {
       const q = pendingQuestion(state());
       if (!q || state().running) return;
       const shown = choice !== undefined ? (q.options[choice] ?? String(choice + 1)) : text;
-      dispatch({ type: "answered", text: shown });
-      turn(choice !== undefined ? { kind: "answer", text: "", question: q.id, choice } : { kind: "answer", text, question: q.id });
+      dispatch({ type: "answered", text: shown, ...sentInfo(files) });
+      turn(choice !== undefined ? { kind: "answer", text: "", question: q.id, choice } : { kind: "answer", text, question: q.id, ...(files?.length ? { files } : {}) });
     },
     async confirm(force = false) {
       const card = pendingProposal(state());

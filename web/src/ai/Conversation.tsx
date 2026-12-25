@@ -32,6 +32,9 @@ import { KEEP_NOTE, newestFirst } from "./recent";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
 import { addQuote, formatQuotes, pickSelection } from "./cite";
+import { FileChips, SentFiles } from "./FileChip";
+import { filesToSend, MAX_FILES, readFile, type HeldFile } from "./files";
+import { droppedFiles, type PickedFile } from "../term/uploads";
 import { CiteButton, CiteChips, CitedText } from "./CiteChip";
 import { ctxLabel, ctxTitle, ctxWarn, usageLabel, usageTitle } from "./context";
 import { accept, activeToken, findMentions, fuzzy, kindEntries, MAX_MENTIONS, nsEntries, objectEntries, pieces, stageOf, type Entry } from "./mention";
@@ -41,7 +44,7 @@ import { visible } from "./safe";
 import { pendingProposal, pendingQuestion, shownItems } from "./state";
 import { groupSteps, stepCount, type StepsBlock } from "./steps";
 import type { Store } from "./store";
-import type { Card, ConversationSummary, Item, ToolEvent, ViewContext } from "./wire";
+import type { Card, ClientFile, ConversationSummary, Item, ToolEvent, ViewContext } from "./wire";
 
 export type Mode = "panel" | "full";
 
@@ -50,6 +53,7 @@ const TIPS = [
   "select text + q \u2192 quote it",
   "x drops the context chip",
   "@ mentions a resource",
+  "drop a log or config file to ask about it",
   "ctrl-l starts a new conversation",
   "/compact frees context",
   "shift-tab next model \u00b7 ctrl-o all",
@@ -142,6 +146,9 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [inside, setInside] = createSignal(false);
   /** Quoted text held for the next question (cite.ts). */
   const [quotes, setQuotes] = createSignal<string[]>([]);
+  /** Files held for the next question (files.ts), and a drag of files over the assistant. */
+  const [files, setFiles] = createSignal<HeldFile[]>([]);
+  const [dragging, setDragging] = createSignal(false);
   /** The pending card has been on screen long enough to be confirmed. */
   const [armed, setArmed] = createSignal(false);
 
@@ -301,10 +308,38 @@ export function Conversation(props: ConversationProps): JSX.Element {
     }
     st.newConversation();
     clearDraft();
+    setFiles([]);
     setLocals([]);
     setStick(true);
     focusInput();
   }
+
+  // A file is held for one conversation: leaving it, in whatever way, drops the file.
+  createEffect(on(() => s().conv, (now, was) => was && now !== was && setFiles([]), { defer: true }));
+  /** Reads dropped or pasted files and holds the ones that may be sent. */
+  async function attach(picked: PickedFile[]) {
+    const bad: string[] = [];
+    for (const p of picked) {
+      if (files().length >= MAX_FILES) {
+        bad.push(`${MAX_FILES} files at most: click one to drop it`);
+        break;
+      }
+      const r = await readFile(p.file, p.folder);
+      if ("error" in r) bad.push(r.error);
+      // Two drops can be read at the same time.
+      else setFiles((fs) => (fs.length < MAX_FILES ? [...fs.filter((f) => f.name !== r.file.name), r.file] : fs));
+    }
+    setHint(bad.join("; "));
+    focusInput();
+  }
+  function pickFiles() {
+    const el = document.createElement("input");
+    el.type = "file";
+    el.multiple = true;
+    el.onchange = () => void attach([...(el.files ?? [])].map((file) => ({ file })));
+    el.click();
+  }
+  const hasFiles = (dt: DataTransfer | null) => !!dt && [...(dt.types ?? [])].includes("Files");
 
   function submit() {
     const text = draft().trim();
@@ -326,7 +361,12 @@ export function Conversation(props: ConversationProps): JSX.Element {
     if (cur.running) return setHint("an answer is on its way: wait for it, or press ctrl-c to stop it");
     // The quotes go with whatever is sent: a question, an answer to the assistant's question,
     // or the reason for rejecting a proposal; once sent they leave the input.
-    const sent = () => (setQuotes([]), clearDraft(), setStick(true));
+    const sent = () => (setQuotes([]), setFiles([]), clearDraft(), setStick(true));
+    if (files().length && cur.waiting === "proposal") return setHint("decide on the proposal first (y or n): the file goes with a question");
+    if (files().length && !text) return setHint("type what you want to know about the file");
+    const held = filesToSend(files());
+    if (!held) return setHint("the file has lines too long to send a part of: attach a smaller piece");
+    const fs = held.map(({ name, text }) => ({ name, text }));
     if (cur.waiting === "proposal") {
       if (!text) return setHint("press y to confirm or n to reject; typed text is sent as the reason for rejecting");
       st.reject(formatQuotes(quotes(), text));
@@ -334,7 +374,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
     }
     if (!text) return;
     if (cur.waiting === "question") {
-      st.answer(formatQuotes(quotes(), text));
+      st.answer(formatQuotes(quotes(), text), ...((fs.length ? [undefined, fs] : []) as [undefined?, ClientFile[]?]));
       return sent();
     }
     if (!cur.model) return setHint("no model is configured on this server");
@@ -342,7 +382,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
     const reg = props.reg();
     const ms = reg ? findMentions(text, reg, defaultNs()) : [];
     if (ms.length > MAX_MENTIONS) return setHint(`${MAX_MENTIONS} mentions at most per question: remove ${ms.length - MAX_MENTIONS}`);
-    st.ask(formatQuotes(quotes(), text), chip() ?? undefined, ms);
+    st.ask(formatQuotes(quotes(), text), chip() ?? undefined, ms, ...(fs.length ? [fs] : []));
     sent();
   }
 
@@ -897,6 +937,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
         if (s().running || s().waiting) return say("err", "wait for the answer, or answer the question first");
         setStick(true);
         return st.compact();
+      case "file":
+        return pickFiles();
       case "export":
         return download();
       case "quit":
@@ -1325,6 +1367,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
               ❯
             </span>{" "}
             <CitedText text={it().text ?? ""} reg={props.reg()} />
+            <SentFiles files={it().files} />
           </div>
         </Show>
         <Show when={it().kind === "text"}>
@@ -1440,7 +1483,27 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
 
   return (
     <Frame title={{ name: "Assistant", scope: model()?.label, hint: frameHint() }} class="ai-frame">
-      <div ref={root} class="ai-root" classList={{ "ai-root-full": full() }} tabindex="-1" onClick={clickToInput}>
+      <div ref={root} class="ai-root" classList={{ "ai-root-full": full(), "ai-root-drop": dragging() }}
+        tabindex="-1"
+        onClick={clickToInput}
+        onDragOver={(e) => {
+          if (!hasFiles(e.dataTransfer)) return;
+          e.preventDefault(); // also while it is off: the browser would open the file instead
+          setDragging(ready() && hasProvider(info()));
+        }}
+        onDragLeave={(e) => !root?.contains(e.relatedTarget as Node | null) && setDragging(false)}
+        onDrop={(e) => {
+          setDragging(false);
+          if (!hasFiles(e.dataTransfer)) return;
+          e.preventDefault();
+          if (ready() && hasProvider(info())) void attach(droppedFiles(e.dataTransfer));
+        }}
+      >
+        <Show when={dragging()}>
+          <div class="ai-dropnote" aria-hidden="true">
+            <span>Drop text files to ask about them</span>
+          </div>
+        </Show>
         <Show when={full() && ready() && hasProvider(info())}>
           <nav
             ref={sideEl}
@@ -1776,6 +1839,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                             </For>
                             <div class="ai-dim">//text sends a message that starts with a slash</div>
                             <div class="ai-dim">@ mentions a resource: @deployment/namespace/name goes with the question (at most {MAX_MENTIONS}); the assistant reads it with your own permissions</div>
+                            <div class="ai-dim">drop a text file (log, config, YAML) to ask about it, or use /file: at most {MAX_FILES}, 32 KiB together; of a longer one the start and the end are sent. Files with keys, kubeconfigs or Secrets are refused, and values that look secret are hidden</div>
                             <Show when={model()}>
                               <div class="ai-dim ai-help-data">Data: {dataNote(model()!)}</div>
                             </Show>
@@ -1794,6 +1858,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   </Show>
                 </div>
 
+                <FileChips files={files} provider={model()?.provider ?? "the model provider"} onDrop={(i) => setFiles((f) => f.filter((_, j) => j !== i))} />
                 <CiteChips quotes={quotes} onDrop={(i) => setQuotes((q) => q.filter((_, j) => j !== i))} />
                 <Show when={chip()}>
                   {(c) => (
@@ -1868,6 +1933,11 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     aria-label="Message to the assistant"
                     placeholder={placeholder()}
                     value={draft()}
+                    onPaste={(e) => {
+                      if (!hasFiles(e.clipboardData) || e.clipboardData!.getData("text/plain")) return;
+                      e.preventDefault();
+                      void attach(droppedFiles(e.clipboardData));
+                    }}
                     onInput={(e) => {
                       setDraft(e.currentTarget.value);
                       setCaret(e.currentTarget.selectionStart);

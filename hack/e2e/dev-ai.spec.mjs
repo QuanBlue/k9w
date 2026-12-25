@@ -469,6 +469,7 @@ test("reload mid-conversation: the same transcript comes back, a pending questio
   const after = await logText(page);
   await reopenPanel();
   await expect(page.locator(".ai-answer")).toBeVisible();
+  await openSteps(page); // opened by hand above; a reload folds them
   expect(await logText(page)).toBe(after);
   await expect(page.locator(".ai-foot")).toContainText("used 3k in / 150 out");
 });
@@ -677,7 +678,7 @@ test("model picker: m, a digit, the next turn names that model", async () => {
   await expect(page.locator(".ai-status")).toContainText("Fake Small");
 });
 
-test(":ai is the full-screen view; z toggles panel and full; the conversation is the same", async () => {
+test(":ai opens the panel; z toggles panel and full; the conversation is the same", async () => {
   await openPanel();
   await ask(page, "full [scenario:plain:one]");
   await idle(page);
@@ -693,19 +694,73 @@ test(":ai is the full-screen view; z toggles panel and full; the conversation is
   await expect(page.locator(".ai-dock-panel")).toBeVisible();
   await expect(page.locator("#main-grid")).toBeVisible();
   expect(await logText(page)).toBe(panelText);
-  // ctrl-c closes the panel; :ai opens the same conversation full screen.
+  // ctrl-c closes the panel; :ai opens it again with the same conversation.
   await page.keyboard.press("Control+c");
   await expect(U.dock).toHaveCount(0);
   await command(page, "ai");
-  await expect(page.locator(".ai-dock-full")).toBeVisible();
+  await expect(page.locator(".ai-dock-panel")).toBeVisible();
   await expect(U.input).toBeFocused();
   expect(await logText(page)).toBe(panelText);
+  await page.keyboard.press("Control+e");
+  await expect(page.locator(".ai-dock-full")).toBeVisible();
   // /quit closes the full-screen view and the list is back.
   await U.input.fill("/quit");
   await page.keyboard.press("Enter");
   await expect(U.dock).toHaveCount(0);
   await expect(page.locator("#main-grid")).toBeVisible();
   await expect(page.locator("#main-grid")).toBeFocused();
+});
+
+/** Drops files on the assistant, as a drag from the desktop does. */
+async function dropFiles(files) {
+  const dt = await page.evaluateHandle((fs) => {
+    const d = new DataTransfer();
+    for (const f of fs) d.items.add(new File([f.text], f.name));
+    return d;
+  }, files);
+  await page.locator(".ai-root").dispatchEvent("dragover", { dataTransfer: dt });
+  await expect(page.locator(".ai-dropnote")).toBeVisible();
+  await page.locator(".ai-root").dispatchEvent("drop", { dataTransfer: dt });
+  await expect(page.locator(".ai-dropnote")).toHaveCount(0);
+}
+
+test("a dropped file goes with the question, its secrets hidden; key files never leave the browser", async () => {
+  await openPanel();
+  await page.keyboard.press("Control+l");
+  const calls = (await fake.requests()).length;
+  await page.evaluate(() => {
+    window.k9wSent = [];
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (d) {
+      window.k9wSent.push(String(d));
+      return send.call(this, d);
+    };
+  });
+  await dropFiles([
+    { name: "id_rsa", text: "e2e-key-body" },
+    { name: "prod.yaml", text: "apiVersion: v1\nkind: Secret\nstringData:\n  a: e2e-key-body\n" },
+    { name: "db.env", text: "HOST=pg.example\nDB_PASSWORD=e2e-hidden-value\n" },
+  ]);
+  await expect(page.locator(".ai-file-chip")).toHaveCount(1);
+  await expect(page.locator(".ai-file-chip")).toContainText("db.env");
+  await expect(page.locator(".ai-root")).toContainText("id_rsa looks like a key or credentials file");
+  await expect(page.locator(".ai-root")).toContainText("prod.yaml holds a Kubernetes Secret");
+  await xshot(page, "ai-file-chip");
+  await ask(page, "what is this [scenario:plain:file]");
+  await idle(page);
+  await expect(page.locator(".ai-file-chip")).toHaveCount(0);
+  await expect(page.locator(".ai-file-sent")).toContainText("db.env");
+  expect(await logText(page)).toContain("1 value that looks secret was hidden in the attached file");
+  await xshot(page, "ai-file-sent");
+  const reqs = await fake.requests();
+  expect(reqs.length).toBeGreaterThan(calls);
+  const body = JSON.stringify(reqs.at(-1).body.messages);
+  expect(body).toContain("HOST=pg.example");
+  expect(body).toContain("DB_PASSWORD=[REDACTED]");
+  expect(body).not.toContain("e2e-hidden-value");
+  const sent = (await page.evaluate(() => window.k9wSent)).join("");
+  expect(sent).toContain("db.env");
+  expect(sent).not.toContain("e2e-key-body");
 });
 
 test("a model text with HTML, an image, a link and a code block is shown as text", async () => {

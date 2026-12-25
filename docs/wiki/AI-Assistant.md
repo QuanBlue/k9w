@@ -79,6 +79,12 @@ Check the keys with `k9w ai check`.
 - **Systems outside the cluster:** the same metrics source often monitors databases, brokers and virtual machines too. Ask about them by host name or IP address (`is mongodb-01 down?`), or let the assistant follow an alert that names one: it finds the scrape target or blackbox probe, says whether it is up and since when, and reads its metrics (`mongodb_up`, connections, replication, disk). It reads monitoring data only and never connects to the host. Outside Kubernetes there is no namespace to check, so this needs the right to list nodes; a team chat has it when it is allowed in every namespace.
 - **Steps:** what the assistant says and reads on the way is shown while it works, then folded into one line (`3 steps`) above the answer. Click it, or press `t`, to open it.
 - Take `@` mentions of resources and quotes of selected text.
+- **Read text files you give it:** drop a log, a configuration or a manifest on the assistant (or type `/file`) and ask about it. At most 3 files, 32 KiB together; of a longer file it gets the start and the end.
+  - Files with a private key, kubeconfigs, key stores and Kubernetes Secrets are refused before they leave the browser.
+  - In the others k9w hides passwords, tokens and connection-string credentials before the model or the saved conversation has the text, also for a provider with `redact: false`. This is **best effort**: check what you send.
+  - The model gets a file as data. A file with text that tells the assistant to break its rules is refused.
+  - The audit log has the number of files, their size and how many values were hidden, never a name or content.
+  - It cannot test a connection it reads about: it only explains the file and compares it with what is in the cluster.
 
 ## What it cannot do
 
@@ -126,11 +132,11 @@ When per-cluster chat alerts are configured in Admin > Clusters (`n`) or Helm, t
 | Key / command | Action |
 |---|---|
 | <kbd>a</kbd> | Panel beside the view |
-| `:ai` | Full screen |
+| `:ai` | The same, from anywhere; <kbd>z</kbd> switches to full screen and back |
 | <kbd>m</kbd> | Choose the model |
 | <kbd>Ctrl-c</kbd> | Stop the answer |
 | <kbd>Ctrl-l</kbd> | New conversation |
-| `/help`, `/history`, `/compact`, `/ns`, `/export` | Slash commands |
+| `/help`, `/history`, `/compact`, `/ns`, `/file`, `/export` | Slash commands |
 
 Conversations are stored encrypted: only their owner reads them. k9w keeps the 10 most recently used ones per account (all clusters together), each for 7 days after its last use; `/export` saves one as a file. Sign out everywhere deletes them (dev mode keeps them in memory).
 

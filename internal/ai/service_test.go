@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -429,7 +430,7 @@ func TestSimpleAnswerAndSnapshot(t *testing.T) {
 		t.Fatalf("%+v %v", snap, ok)
 	}
 	want := []Item{{Kind: ItemUser, Text: "is it ok?", Logged: true}, {Kind: ItemText, Text: "All good."}}
-	if !slices.Equal(snap.Items, want) {
+	if !reflect.DeepEqual(snap.Items, want) {
 		t.Errorf("items: %+v", snap.Items)
 	}
 	ev := e.auditOf(audit.AITurn)

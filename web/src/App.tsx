@@ -880,7 +880,7 @@ export function App(props: AppProps): JSX.Element {
     if (!c) return;
     switch (c.kind) {
       case "ai":
-        openAi("full");
+        assistKey();
         return;
       case "resource": {
         const ns = !c.res.namespaced ? CLUSTER_NS : c.ns !== undefined ? (c.ns === "" ? ALL_NS : c.ns) : lastNs();
@@ -1807,7 +1807,7 @@ function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; on
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
     { label: "Profile", title: "Personal profile: security, Telegram, preferences (:profile)", run: () => props.onProfile() },
     ...(props.onAdmin ? [{ label: "Admin", title: "Admin console: users, audit log, security and server settings (:admin)", run: props.onAdmin }] : []),
-    ...(props.onAi ? [{ label: "Assistant", title: "Ask the AI assistant about this cluster (a, or :ai for full screen)", run: props.onAi }] : []),
+    ...(props.onAi ? [{ label: "Assistant", title: "Ask the AI assistant about this cluster (a or :ai; z in it for full screen)", run: props.onAi }] : []),
   ];
   return (
     <nav

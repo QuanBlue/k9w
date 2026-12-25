@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.19.5 (2026-12-24)](#v0195-2026-12-24) · [v0.19.4 (2026-12-24)](#v0194-2026-12-24) · [v0.19.3 (2026-12-23)](#v0193-2026-12-23) · [v0.19.2 (2026-12-23)](#v0192-2026-12-23) · [v0.19.1 (2026-12-23)](#v0191-2026-12-23) · [v0.19.0 (2026-12-23)](#v0190-2026-12-23) · [v0.18.0 (2026-12-22)](#v0180-2026-12-22) · [v0.17.0 (2026-12-21)](#v0170-2026-12-21) · [v0.16.6 (2026-12-20)](#v0166-2026-12-20) · [v0.16.5 (2026-12-19)](#v0165-2026-12-19) · [v0.16.4 (2026-12-19)](#v0164-2026-12-19) · [v0.16.3 (2026-12-19)](#v0163-2026-12-19) · [v0.16.2 (2026-12-18)](#v0162-2026-12-18) · [v0.16.0 (2026-12-18)](#v0160-2026-12-18) · [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.19.6 (2026-12-25)](#v0196-2026-12-25) · [v0.19.5 (2026-12-24)](#v0195-2026-12-24) · [v0.19.4 (2026-12-24)](#v0194-2026-12-24) · [v0.19.3 (2026-12-23)](#v0193-2026-12-23) · [v0.19.2 (2026-12-23)](#v0192-2026-12-23) · [v0.19.1 (2026-12-23)](#v0191-2026-12-23) · [v0.19.0 (2026-12-23)](#v0190-2026-12-23) · [v0.18.0 (2026-12-22)](#v0180-2026-12-22) · [v0.17.0 (2026-12-21)](#v0170-2026-12-21) · [v0.16.6 (2026-12-20)](#v0166-2026-12-20) · [v0.16.5 (2026-12-19)](#v0165-2026-12-19) · [v0.16.4 (2026-12-19)](#v0164-2026-12-19) · [v0.16.3 (2026-12-19)](#v0163-2026-12-19) · [v0.16.2 (2026-12-18)](#v0162-2026-12-18) · [v0.16.0 (2026-12-18)](#v0160-2026-12-18) · [v0.15.0 (2026-12-17)](#v0150-2026-12-17) · [v0.14.1 (2026-12-16)](#v0141-2026-12-16) · [v0.14.0 (2026-12-16)](#v0140-2026-12-16) · [v0.13.0 (2026-12-16)](#v0130-2026-12-16) · [v0.12.0 (2026-12-15)](#v0120-2026-12-15) · [v0.11.0 (2026-12-15)](#v0110-2026-12-15) · [v0.10.1 (2026-12-15)](#v0101-2026-12-15) · [v0.10.0 (2026-12-14)](#v0100-2026-12-14) · [v0.9.0 (2026-12-14)](#v090-2026-12-14) · [v0.8.0 (2026-12-14)](#v080-2026-12-14) · [v0.7.0 (2026-12-13)](#v070-2026-12-13) · [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,17 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.19.6 (2026-12-25)
+
+A security release: upgrade from 0.16.0 to 0.19.5.
+
+- **Alert routing, high:** the admin of a cluster, without being a super-admin, could make k9w send the content of a file of its pod, such as its ServiceAccount token, to a webhook. A stored configuration that names a file is no longer in force after the upgrade, and the console says why. If people who are not super-admins administer clusters in your k9w, look at the stored configurations and at the `alertmanager_config` lines of the audit log.
+- Message templates and webhook payloads can no longer use up the memory of k9w.
+- An alert from outside with the name of one of k9w's own no longer silences the other alerts of its cluster. Labels that start with `k9w_` are dropped from alerts from outside.
+- Silences have a size limit, per silence, person and cluster.
+- Mattermost-compatible chat: a pairing belongs to the server through which it was made. If k9w reaches one server at two addresses, unpair and pair again.
+- The delivery log shows the status code of a failed webhook, not its answer.
 
 ## v0.19.5 (2026-12-24)
 

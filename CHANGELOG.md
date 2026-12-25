@@ -19,20 +19,23 @@ change flags, chart values or the API.
 
 - **Assistant:** the steps before an answer (what it says and reads on the way) are quieter than the answer and form one block per turn: open while it works, folded into one line such as `3 steps` when it is done. Click the line, or press `t` for all, to see them.
 - `security_event` lines name the refused object in `resource`, `namespace` and `name` when it is known. `resource` was always `security` before: a rule that matches it should match the action instead.
-
-### Security
-
-- **Alert routing could read files of the k9w pod (high; 0.16.0 to 0.19.5):** the admin of a cluster, without being a super-admin, could save an Alertmanager configuration that sent the content of a file of the pod, such as its ServiceAccount token, to a webhook. k9w refused the usual file settings, but not `http_headers` with `files`, nor a setting written through a YAML alias or merge. It now checks what Alertmanager reads out of the YAML, also for the configurations that are stored already: one that names a file is no longer in force, and the console says why. If people who are not super-admins administer clusters in your k9w, look at the stored configurations and at the `alertmanager_config` lines of the audit log, and renew the credentials that k9w holds if you find one that you cannot explain.
-- **Message templates:** a small template of a receiver, or of a webhook `payload`, could use up the memory of k9w. What the functions of a template may build is now bounded.
-- **Inhibition:** an alert from outside that was named like one of k9w's own could silence every other alert of its cluster. Such rules now take only alerts that k9w raised, and `k9w_` labels from outside are dropped.
-- **Silences:** the size of a silence, of the silences of one person and of a cluster is bounded, so that nobody can fill the store that all clusters share. The annotations `k9w.io/…` of a silence sent to the API are dropped.
-- **Mattermost-compatible chat:** a pairing belongs to the chat server through which it was made. A second server connected to k9w can no longer speak for a person paired through the first. If k9w reaches one server at two addresses, unpair and pair again.
-- **Webhooks:** the delivery log shows the status code of a failed webhook, not what it answered.
+- **Libraries:** golang.org/x/crypto 0.62, prometheus/common 0.74, strfmt 0.28.1 and Vite 8.4.5.
 
 ### Fixed
 
 - **Audit log:** the detail of a right-sizing change of several containers was written as `<invalid>`.
 - **Debug:** closing a session while its copy or node debug pod was being created could leave that pod running until its TTL, and the audit log did not name it. k9w now waits a moment for the answer and deletes the pod, and the log has its name.
+
+## [0.19.6] - 2026-12-25
+
+### Security
+
+- **Alert routing could read files of the k9w pod (high; 0.16.0 to 0.19.5):** the admin of a cluster, without being a super-admin, could save an Alertmanager configuration that sent the content of a file of the pod, such as its ServiceAccount token, to a webhook. k9w now refuses this however the YAML is written, also for the configurations that are stored already: one that names a file is no longer in force, and the console says why. If people who are not super-admins administer clusters in your k9w, look at the stored configurations and at the `alertmanager_config` lines of the audit log, and renew the credentials that k9w holds if you find one that you cannot explain.
+- **Message templates:** a small template of a receiver, or of a webhook `payload`, could use up the memory of k9w. What the functions of a template may build is now bounded.
+- **Inhibition:** an alert from outside that was named like one of k9w's own could silence every other alert of its cluster. Such rules now take only alerts that k9w raised, and `k9w_` labels from outside are dropped.
+- **Silences:** the size of a silence, of the silences of one person and of a cluster is bounded, so that nobody can fill the store that all clusters share. The annotations `k9w.io/…` of a silence sent to the API are dropped.
+- **Mattermost-compatible chat:** a pairing belongs to the chat server through which it was made. A second server connected to k9w can no longer speak for a person paired through the first. If k9w reaches one server at two addresses, unpair and pair again.
+- **Webhooks:** the delivery log shows the status code of a failed webhook, not what it answered.
 
 ## [0.19.5] - 2026-12-24
 
@@ -2145,7 +2148,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.5...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.19.6...HEAD
+[0.19.6]: https://github.com/QuanBlue/k9w/compare/v0.19.5...v0.19.6
 [0.19.5]: https://github.com/QuanBlue/k9w/compare/v0.19.4...v0.19.5
 [0.19.4]: https://github.com/QuanBlue/k9w/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/QuanBlue/k9w/compare/v0.19.2...v0.19.3

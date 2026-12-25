@@ -14,6 +14,18 @@ change flags, chart values or the API.
 ### Changed
 
 - **Assistant:** the steps before an answer (what it says and reads on the way) are quieter than the answer and form one block per turn: open while it works, folded into one line such as `3 steps` when it is done. Click the line, or press `t` for all, to see them.
+- **Audit log, reads:** `audit.reads` in Helm (`--audit-reads`) records who listed or opened what: `objects` or `all`, off by default. The assistant's reads count too. The lines (`object_read`) go to standard output and the webhook, never hold content or filters, and users are told in Profile > Activity.
+- **Audit log, refused reads:** a read that the cluster refuses now has a line, with the object, whatever `audit.reads` says.
+- **Audit log, interrupted writes:** a `write_start` line is written before each change is sent, and the line of its outcome has the same `op`. If the pod dies in between, the log still shows what was being changed.
+- **Audit webhook to Loki:** `audit.webhook.format: loki` sends to the push API of Grafana Loki, with `lokiTenant`, and `allowHTTP` for a Loki inside the cluster.
+
+### Changed
+
+- `security_event` lines name the refused object in `resource`, `namespace` and `name` when it is known. `resource` was always `security` before: a rule that matches it should match the action instead.
+
+### Fixed
+
+- **Audit log:** the detail of a right-sizing change of several containers was written as `<invalid>`.
 
 ## [0.19.5] - 2026-12-24
 

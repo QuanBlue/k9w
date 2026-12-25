@@ -203,7 +203,7 @@ func newHelmEnv(t *testing.T, dev bool, wa *writeAuth, flags ...string) (*writeE
 
 func auditLines(e *writeEnv) []string {
 	var lines []string
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		lines = append(lines, strings.Join([]string{ev.Action.String(), ev.Outcome.String(), ev.Resource, ev.Namespace, ev.Name}, " "))
 	}
 	return lines
@@ -214,7 +214,7 @@ func noLeak(t *testing.T, e *writeEnv, markers ...string) {
 	t.Helper()
 	var buf bytes.Buffer
 	l := audit.New(&buf)
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		l.Record(ev)
 	}
 	for _, out := range []string{buf.String(), e.logs.String()} {
@@ -486,7 +486,7 @@ func TestHelmWriteGates(t *testing.T) {
 			if got := auditLines(e); !slices.Equal(got, want) {
 				t.Fatalf("audit %q, want %q", got, want)
 			}
-			for _, ev := range e.rec.Events() {
+			for _, ev := range ended(e.rec) {
 				if ev.SourceIP.String() != "192.0.2.7" || (ev.User != "alice" && ev.User != "dev" && !wa.noID) {
 					t.Fatalf("audit event %+v", ev)
 				}

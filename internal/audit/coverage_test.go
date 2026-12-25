@@ -147,7 +147,7 @@ func TestFileEdgeCases(t *testing.T) {
 
 func TestWebhookEdgeCases(t *testing.T) {
 	// webhookClient with nil policy
-	if c := webhookClient(nil, "https", nil); c == nil {
+	if c := webhookClient(nil, "https", nil, false); c == nil {
 		t.Fatal("expected non-nil client")
 	}
 

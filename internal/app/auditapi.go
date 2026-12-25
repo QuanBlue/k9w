@@ -47,7 +47,7 @@ func auditReader(cfg *config.Config, s *auditSinks) (auditRead, map[string]any) 
 	if cfg.Mode == config.ModeInCluster {
 		meta["cluster"] = true
 		// The host only: a path may hold a token.
-		if u, err := config.ParseWebhookURL(cfg.AuditWebhook.URL); err == nil {
+		if u, err := cfg.AuditWebhook.ParseURL(); err == nil {
 			meta["webhook"] = u.Host
 		}
 	}
@@ -123,7 +123,7 @@ func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter,
 func auditActions(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
 	writeAuditJSON(w, map[string]any{
 		"actions":  audit.Actions(),
-		"outcomes": []string{audit.Success.String(), audit.Failure.String(), audit.Denied.String(), audit.Unknown.String()},
+		"outcomes": []string{audit.Success.String(), audit.Failure.String(), audit.Denied.String(), audit.Unknown.String(), audit.Started.String()},
 	})
 	return nil
 }

@@ -258,7 +258,7 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, c *kube.Clien
 	}
 	// A drain that would be refused changes nothing, not even the cordon.
 	if err := drainBlockers(plan, "nothing was changed. "); err != nil {
-		auditNote(r, podList("blocked=", refused(plan)))
+		auditNote(r, podList(r, "blocked=", refused(plan)))
 		return err
 	}
 	// One drain of a node at a time (per replica).
@@ -284,7 +284,7 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, c *kube.Clien
 		return err
 	}
 	if err := drainBlockers(plan, "the node is cordoned and no pod was evicted. "); err != nil {
-		auditNote(r, podList("blocked=", refused(plan)))
+		auditNote(r, podList(r, "blocked=", refused(plan)))
 		return err
 	}
 	o.Poll, o.Retry = s.drainPoll, s.drainRetry
@@ -310,7 +310,12 @@ func refused(plan []kube.PlanPod) (out []string) {
 }
 
 // podList names the pods for an audit detail, as many as fit.
-func podList(prefix string, pods []string) string { return fitPods(prefix, pods, maxDetail) }
+func podList(r *http.Request, prefix string, pods []string) string {
+	return fitPods(prefix, pods, noteRoom(r))
+}
+
+// noteRoom is how long a note of auditNote may be.
+func noteRoom(r *http.Request) int { return maxDetail - len(auditEvent(r).Detail) - 1 }
 
 // fitPods is prefix and the pod names, cut to max bytes with a count of those
 // left out; empty when not even one name fits.
@@ -438,7 +443,7 @@ func (s *Server) streamDrain(w http.ResponseWriter, r *http.Request, c *kube.Cli
 		}
 	}
 	if len(left) > 0 {
-		note += fitPods(" left=", left, maxDetail-len(note))
+		note += fitPods(" left=", left, noteRoom(r)-len(note))
 	}
 	auditNote(r, note)
 	if ok {

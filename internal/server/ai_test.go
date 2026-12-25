@@ -384,7 +384,7 @@ func TestProposalExecuted(t *testing.T) {
 				!strings.Contains(fp.finished[0][1], tt.extra) {
 				t.Fatalf("finish %q, want %s", fp.finished, tt.outcome)
 			}
-			evs := e.rec.Events()
+			evs := ended(e.rec)
 			if len(evs) != 1 || evs[0].Detail != "via=ai proposal=0123456789ab cluster=default" {
 				t.Fatalf("audit %+v", evs)
 			}
@@ -435,7 +435,7 @@ func TestProposalApplyFreshness(t *testing.T) {
 			if len(fp.finished) != 1 || fp.finished[0][0] != "failed" || !strings.Contains(fp.finished[0][1], "the object changed") {
 				t.Fatalf("finish %q", fp.finished)
 			}
-			if evs := e.rec.Events(); len(evs) != 1 || evs[0].Outcome != audit.Failure {
+			if evs := ended(e.rec); len(evs) != 1 || evs[0].Outcome != audit.Failure {
 				t.Fatalf("audit %+v", evs)
 			}
 		})
@@ -476,7 +476,7 @@ func TestProposalMismatchWritesNothing(t *testing.T) {
 			if len(fp.finished) != 0 {
 				t.Fatalf("finish called for a refused request: %q", fp.finished)
 			}
-			evs := e.rec.Events()
+			evs := ended(e.rec)
 			if len(evs) != 1 || evs[0].Outcome != audit.Denied || evs[0].Detail != "via=ai proposal=0123456789ab cluster=default" {
 				t.Fatalf("audit %+v", evs)
 			}
@@ -540,8 +540,8 @@ func TestProposalHeaderRules(t *testing.T) {
 			if len(e.api.calls()) != 0 {
 				t.Fatalf("API calls %q", e.api.calls())
 			}
-			if n := len(e.rec.Events()); n != tt.auditN {
-				t.Fatalf("audit %+v", e.rec.Events())
+			if n := len(ended(e.rec)); n != tt.auditN {
+				t.Fatalf("audit %+v", ended(e.rec))
 			}
 		})
 	}
@@ -557,7 +557,7 @@ func TestWriteWithoutProposalHeaderIgnoresAssistant(t *testing.T) {
 	if len(fp.begun()) != 0 {
 		t.Fatal("a request without the header consumed a proposal")
 	}
-	if evs := e.rec.Events(); len(evs) != 1 || evs[0].Detail != "cluster=default" {
+	if evs := ended(e.rec); len(evs) != 1 || evs[0].Detail != "cluster=default" {
 		t.Fatalf("audit %+v", evs)
 	}
 }

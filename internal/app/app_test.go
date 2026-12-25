@@ -608,6 +608,13 @@ func TestLoginFlow(t *testing.T) {
 				t.Fatalf("audit line %q detail=%v, want device=new", l, f["detail"])
 			}
 		}
+		if f["action"] == "object_read" {
+			// The cluster refused a read: which view of which cluster.
+			wantFields = 9
+			if d, _ := f["detail"].(string); f["outcome"] != "denied" || !strings.HasPrefix(d, "cluster=default view=") {
+				t.Fatalf("audit line %q", l)
+			}
+		}
 		if f["action"] == "security_event" {
 			// A refused request of the session ended above: its kind only.
 			wantFields = 9

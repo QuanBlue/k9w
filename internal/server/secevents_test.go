@@ -53,7 +53,7 @@ func TestScaleToZeroIsNoted(t *testing.T) {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
 	}
-	ev := e.rec.Events()
+	ev := ended(e.rec)
 	if len(ev) != 2 || ev[0].Detail != "replicas=0 cluster=default" || ev[1].Detail != "cluster=default" {
 		t.Fatalf("%+v", ev)
 	}
@@ -138,7 +138,7 @@ func TestSecurityClusterRouting(t *testing.T) {
 	}
 	// noteSecurity & noteSecurityCluster forward properly.
 	e.s.noteSecurity("forbidden", "alice", "192.0.2.7")
-	e.s.noteSecurityCluster("forbidden", "alice", "192.0.2.7", "prod")
+	e.s.noteSecurityCluster("forbidden", "alice", "192.0.2.7", "prod", wanted{})
 	if !slices.Equal(got, []string{"forbidden alice 192.0.2.7 ", "forbidden alice 192.0.2.7 prod"}) {
 		t.Fatalf("got: %v", got)
 	}

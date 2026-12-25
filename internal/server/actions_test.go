@@ -201,7 +201,7 @@ func newActionsEnv(t *testing.T, wa *writeAuth, flags ...string) (*writeEnv, *ac
 // actionAudit is "action outcome resource ns name [detail]" per event.
 func actionAudit(e *writeEnv) []string {
 	var out []string
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		out = append(out, strings.TrimSpace(strings.Join([]string{ev.Action.String(), ev.Outcome.String(), ev.Resource, ev.Namespace, ev.Name, ev.Detail}, " ")))
 	}
 	return out
@@ -460,7 +460,7 @@ func TestRolloutHistory(t *testing.T) {
 	if w := e.do("POST", "/api/rollout/"+deployPath, "", true); w.Code != 405 {
 		t.Fatalf("POST %d", w.Code)
 	}
-	if len(api.calls()) != 0 || len(e.rec.Events()) != 0 {
+	if len(api.calls()) != 0 || len(ended(e.rec)) != 0 {
 		t.Fatalf("a read wrote %q %q", api.calls(), actionAudit(e))
 	}
 }
@@ -881,7 +881,7 @@ func TestActionAuditNamesAreListed(t *testing.T) {
 // A long list of pods is cut to fit the audit detail, with what was left out.
 func TestFitPods(t *testing.T) {
 	pods := []string{"default/" + strings.Repeat("a", 60), "default/" + strings.Repeat("b", 60), "default/" + strings.Repeat("c", 60)}
-	got := podList("blocked=", pods)
+	got := podList(httptest.NewRequest(http.MethodGet, "/", nil), "blocked=", pods)
 	if len(got) > maxDetail || !strings.HasSuffix(got, "more=1") {
 		t.Fatalf("%d %q", len(got), got)
 	}

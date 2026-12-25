@@ -28,7 +28,7 @@
 
 - **Secure by default:** Starts read-only (`--read-only=false` required for writes). Container shell (`--feature-exec`), debug containers (`--feature-debug`, then per-cluster switches), port forwarding (`--feature-port-forward`), Secret value reveal (`--feature-secret-reveal`), and AI assistant (`--feature-ai`) are all disabled by default.
 - **Authentication:** Local accounts require a password plus TOTP or passkey two-factor authentication (outside `--dev-kubeconfig` loopback mode). Writes and shells require a fresh 2FA check. OIDC and passwordless sign-in are not yet implemented.
-- **Audit & protection:** Structured audit logging to stdout (and file in local mode), protected namespaces (`--protected-namespaces`), strict Content-Security-Policy, and refusal of `exec` kubeconfig plugins for remote clusters.
+- **Audit & protection:** Structured audit logging to stdout (and file in local mode), a webhook or Grafana Loki, with a line before each change is sent and optional recording of reads, protected namespaces (`--protected-namespaces`), strict Content-Security-Policy, and refusal of `exec` kubeconfig plugins for remote clusters.
 
 ## Feature Guides
 

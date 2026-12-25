@@ -162,7 +162,7 @@ func TestDiagProtectedAndInvalidScope(t *testing.T) {
 		t.Fatalf("%d %s, %d reads", w.Code, w.Body, api.count())
 	}
 	found := false
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		found = found || ev.Action == audit.ProtectedNamespaceDenied
 	}
 	if !found {

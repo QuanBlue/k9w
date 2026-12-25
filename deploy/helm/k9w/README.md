@@ -92,6 +92,8 @@ k9w only answers for the host in `externalURL`.
 | `rbac.accessNamespaces`, `rbac.accessBindings` | `[]`, `false` | Namespaces allowed for per-namespace access-table rows (list of names, or `"all-existing"` alone/in the list to list existing namespaces at install/upgrade time via Helm `lookup`, excluding `kube-system`, `kube-public`, `kube-node-lease` and the release namespace; never a wildcard; new namespaces need `helm upgrade`, and `lookup` returns nothing in `helm template`/dry-run; only adds impersonation of `k9w:ns:<ns>:<role>`, never limits global or admin roles), and whether to create viewer/editor RoleBindings in those namespaces (never the release namespace) |
 | `backup.objectStorage.enabled` | `false` | Scheduled age-encrypted backups to S3-compatible storage (`backup.objectStorage.*`) |
 | `audit.persistence.enabled`, `audit.webhook.url` | `false`, `""` | Extra audit sinks besides stdout: a PVC (`replicaCount: 1` only) or an HTTPS webhook |
+| `audit.webhook.format` | `ndjson` | `loki` sends to the push API of a Grafana Loki (`audit.webhook.lokiTenant`; `audit.webhook.allowHTTP` for one inside the cluster) |
+| `audit.reads` | `off` | Record who listed or opened what: `objects` or `all`. Reads the cluster refuses are always recorded. Stdout and webhook only |
 | `logLevel`, `timezone` | `info`, `""` | Log verbosity (`debug`–`error`) and display IANA timezone (`""` = browser local); both live-editable in **Admin > Server** |
 | `imagePullSecrets` | `[]` | Registry pull Secret references (`[{name: ...}]`) for air-gapped or private registries |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |

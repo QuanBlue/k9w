@@ -80,7 +80,7 @@ func TestWebhookPlainHTTPRefusesNonLoopback(t *testing.T) {
 		}
 	}()
 	p := &netguard.Policy{Allow: []netip.Prefix{netip.PrefixFrom(ip, 32)}}
-	c := webhookClient(p, "http", nil)
+	c := webhookClient(p, "http", nil, false)
 	tr := c.Transport.(*http.Transport)
 	conn, err := tr.DialContext(context.Background(), "tcp", l.Addr().String())
 	if conn != nil || err == nil || !strings.Contains(err.Error(), "loopback addresses only") {

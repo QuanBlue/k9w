@@ -173,6 +173,11 @@ type Options struct {
 	// SecurityCluster, when set, receives the same events with the cluster id
 	// (empty for installation-wide requests); it takes precedence over Security.
 	SecurityCluster func(kind, user, ip, cluster string)
+	// SecurityAt, when set, also receives the object the request named (the zero
+	// Target when none); it takes precedence over both.
+	SecurityAt func(kind, user, ip, cluster string, t stats.Target)
+	// Reads records the reads of cluster data in the audit log; nil records none.
+	Reads *audit.Reads
 	// Events takes the same refusals with the object they were about, for the
 	// event log; nil keeps nothing.
 	Events events.Sink
@@ -257,6 +262,8 @@ type Server struct {
 	sizingMemo           map[string]sizingCacheEntry
 	security             func(kind, user, ip string)
 	securityCluster      func(kind, user, ip, cluster string)
+	securityAt           func(kind, user, ip, cluster string, t stats.Target)
+	reads                *audit.Reads
 	events               events.Sink
 	protect              *protect.Policy
 	accounts             func(ctx context.Context, name string) (Account, error)
@@ -395,6 +402,8 @@ func New(o Options) (*Server, error) {
 		adminWarnings:        o.AdminWarnings,
 		security:             o.Security,
 		securityCluster:      o.SecurityCluster,
+		securityAt:           o.SecurityAt,
+		reads:                o.Reads,
 		events:               o.Events,
 		hosts:                allowedHosts(o.Config),
 		csp:                  contentSecurityPolicy(o.Config),

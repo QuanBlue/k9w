@@ -17,7 +17,7 @@ func protectedEnv(t *testing.T, groups ...string) *writeEnv {
 }
 
 func hasAction(e *writeEnv, a audit.Action) bool {
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		if ev.Action.String() == a.String() {
 			return true
 		}
@@ -60,7 +60,7 @@ func TestProtectedNamespaceRefusesNonAdmin(t *testing.T) {
 				t.Fatalf("reached the API server: %v", calls)
 			}
 			if !hasAction(e, audit.ProtectedNamespaceDenied) {
-				t.Fatalf("no protected_namespace_denied event: %v", e.rec.Events())
+				t.Fatalf("no protected_namespace_denied event: %v", ended(e.rec))
 			}
 		})
 	}

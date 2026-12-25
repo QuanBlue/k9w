@@ -146,6 +146,26 @@ func (l *lines) Record(e audit.Event) {
 
 // A security event without an audit line of its own gets one, counted once,
 // and a flood fills the log only so far.
+// The object is only in the line, and neither the start of a write nor a read is
+// counted, refused or not.
+func TestSecurityLineNamesTheObject(t *testing.T) {
+	c := shared(store.NewMemoryBackend(), testClock())
+	log := &lines{}
+	c.SetSecurityLog(log)
+	c.SecurityAt(SecForbidden, "eve", badIP, "lab", Target{Resource: "v1/secrets", Namespace: "shop", Name: "db"})
+	if len(log.ev) != 1 || log.ev[0].Resource != "v1/secrets" || log.ev[0].Namespace != "shop" || log.ev[0].Name != "db" {
+		t.Fatalf("%+v", log.ev)
+	}
+	c.Record(audit.Event{User: "ann", Action: audit.WriteStart, Outcome: audit.Started})
+	c.Record(audit.Event{User: "ann", Action: audit.ObjectRead, Outcome: audit.Denied})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := c.hourLocked()
+	if len(b.Actions) != 0 || b.Refused["forbidden"] != 0 {
+		t.Fatalf("%+v %+v", b.Actions, b.Refused)
+	}
+}
+
 func TestSecurityLog(t *testing.T) {
 	ck := testClock()
 	c := shared(store.NewMemoryBackend(), ck)

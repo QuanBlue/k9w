@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -77,10 +78,14 @@ func newOpenAPI(t *testing.T) *openAPI {
 	return a
 }
 
+// take returns the requests since the last call, without those of the cluster's
+// health check: it runs in the background, so at any moment.
 func (a *openAPI) take() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := a.seen
+	out := slices.DeleteFunc(a.seen, func(q string) bool {
+		return q == "GET /readyz" || q == "GET /version" || q == "GET /api/v1/nodes" || q == "GET /api/v1/namespaces/kube-system"
+	})
 	a.seen = nil
 	return out
 }
@@ -198,7 +203,8 @@ func TestSharedIdentityServerPaths(t *testing.T) {
 				}
 				w := httptest.NewRecorder()
 				e.s.Handler().ServeHTTP(w, r)
-				reached := len(e.api.take()) > 0
+				sent := e.api.take()
+				reached := len(sent) > 0
 				want := false
 				for _, a := range tt.allow {
 					if a == c {
@@ -213,7 +219,7 @@ func TestSharedIdentityServerPaths(t *testing.T) {
 				case !want && w.Code != http.StatusForbidden:
 					t.Errorf("%s %s: %d %s, want 403", c.method, c.target, w.Code, w.Body)
 				case !want && reached && c.method != "GET":
-					t.Errorf("%s %s: the write reached the cluster", c.method, c.target)
+					t.Errorf("%s %s: the write reached the cluster: %+v", c.method, c.target, sent)
 				}
 			}
 		})

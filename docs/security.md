@@ -1126,6 +1126,8 @@ Written today:
 | `access_check` | An administrator asks what another account may do (`:can-i --as`); resource `users`, name the account, with the namespace ([can-i](#can-i)) |
 | `port_forward` | A forward starts or is refused (detail `op=start id= port=`, with `proto=tcp`, `service=` and `cluster=` when they apply), and ends (`op=stop id= end= in= out= seconds=`; `end` is `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `feature-disabled`, `pod-gone`, `cluster-removed` or `shutdown`). Never the token, a path or a body |
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
+| `write_start` | Written just before a change of the cluster is sent, with the outcome `started` and the detail `op=<id> action=<action> cluster=<id>`. The line of the action itself repeats the `op`. A `write_start` without it (the pod died, or the node) means that the outcome is unknown: look at the object. What k9w refuses is never sent and has none |
+| `object_read` | A read of the cluster; see [Reads](#reads-in-the-audit-log). `denied`: the cluster refused it |
 | `apply`, `delete`, `scale`, `restart`, `secret_reveal` | Each attempt: `success`; `denied` for a CSRF, step-up or RBAC refusal; `unknown` when a sent write got no clear answer; `failure` for anything else (bad request, conflict, not found). Kill is recorded as `delete` |
 | `ai_turn`, `ai_proposal`, `ai_blocked`, `ai_leak_blocked` | The assistant ended a turn; a proposal was decided; the guard refused a message; an answer quoting the instructions was replaced. See [AI assistant](#what-the-audit-log-records) |
 | `user_add`, `user_list`, `user_passwd`, `user_disable`, `user_enable`, `user_reset_2fa`, `user_delete` | CLI actions (the user field is empty because the actor is whoever ran the command) and the matching admin console actions |
@@ -1141,7 +1143,24 @@ Written today:
 
 The YAML of an edit and the values of a Secret are never logged.
 
-Not recorded: reads (listing, describe, YAML), the content of logs, what is typed in or printed by a shell, and the requests that go through a port forward. The API server's own audit log, if enabled, records requests under the impersonated identity.
+Not recorded: the content of what is read, the content of logs, filters and label selectors, what is typed in or printed by a shell, and the requests that go through a port forward. Reads that worked are recorded only when `audit.reads` says so. The API server's own audit log, if enabled, records requests under the impersonated identity.
+
+### Reads in the audit log
+
+`audit.reads` (`--audit-reads`, `K9W_AUDIT_READS`) says which reads that worked get an `object_read` line. It is set at start and cannot be changed in the console.
+
+| Value | Records |
+|---|---|
+| `off` (default) | Nothing |
+| `objects` | YAML, describe, change history, rollout, and Helm history, manifest and notes |
+| `all` | The above, and each list, xray, overview, pulses, diagnosis, traffic and right-sizing view that is opened |
+
+- The detail is `cluster=<id> view=<view>`, with `via=ai`, `via=telegram` or `via=mattermost` for what the assistant read, and `background=true` when the page says that it refreshed on its own. A list has no name; without a namespace it was of all. The line says that a list was opened, not which rows were in it or changed later.
+- **A read that the cluster refuses is recorded at every value**, as `denied`. It is not a security event and counts toward no threshold. A read k9w itself refuses is a `security_event`, which names the object.
+- The same read of the same user is recorded at most once a minute.
+- The lines go to standard output and the webhook, not to the audit page or the audit file, where they would push out the changes. In a webhook queue that is half full reads are dropped before anything else.
+- While reads are recorded, Profile > Activity tells the users.
+- `all` writes about 300 bytes for each view opened. Plan the retention, and who may read it, in the log system: the lines show what each person looked at.
 
 On SIGTERM or interrupt k9w refuses new WebSocket connections, closes the open ones and waits up to 10 s for shells to end and for writes already sent to be answered, so that their audit lines are written. It then has 15 s to save what is pending (unsaved conversations, usage counts, statistics) and close the audit sinks; a step that does not finish in time (a store that does not answer) is logged with its name (`shutdown: a step did not finish in time`) and given up on, and the process exits. The Deployment allows 45 s (`terminationGracePeriodSeconds`), so that the 25 s bound always fits. A second signal, a killed process, or a step given up on can still lose lines.
 
@@ -1152,18 +1171,18 @@ On SIGTERM or interrupt k9w refuses new WebSocket connections, closes the open o
 | Standard output | Always | Whatever the log collector of the cluster loses |
 | `audit.jsonl` next to the users file | Local mode | A failed write. Rotated above 10 MiB, one older file kept |
 | A file on a volume | In a cluster with one replica and `audit.persistence.enabled` (`--audit-file`) or `persistence.enabled` | The same. Rotated above 10 MiB, one older file kept |
-| A webhook (`--audit-webhook-url`) | Any mode, when set | Events beyond a queue of 10 000, batches the receiver refuses for good, and what cannot be sent within 5 s at shutdown |
+| A webhook (`--audit-webhook-url`), JSON lines or Loki | Any mode, when set | Events beyond a queue of 10 000 (reads beyond 5000), batches the receiver refuses for good, and what cannot be sent within 5 s at shutdown |
 
 A failed write to one sink does not stop k9w or the other sinks; it is logged at most once a minute, and only the webhook tries again. Collect standard output, or point the webhook at a store the k9w operator cannot edit.
 
 **What the console shows.** With one replica and a volume, the audit file. Otherwise the latest 5000 events the answering pod holds in memory since it started. With [several replicas](#replicas) there are no audit files: the page says which pod answered, that it shows that pod's events only, and the host of the webhook that gets the full log. k9w keeps no central audit log. Anyone who can write the volume can change or remove the file.
 
-**Webhook.** Events are posted as JSON lines (`application/x-ndjson`), at most 100 events or 256 KiB per request, with `Authorization: Bearer <token>` when a token file is set (read for every request, so a rotated token is picked up).
+**Webhook.** Events are posted as JSON lines (`application/x-ndjson`), or with `--audit-webhook-format=loki` to the push API of Grafana Loki (labels `app="k9w"` and `log="audit"` or `"reads"`), at most 100 events or 256 KiB per request, with `Authorization: Bearer <token>` when a token file is set (read for every request, so a rotated token is picked up).
 
 - It never delays a request: events wait in memory and a separate sender posts them. A failed request is retried with a backoff of 1 to 60 seconds. `400`, `413`, `415` and `422` drop the batch, since sending it again cannot work.
 - Dropped events are counted in the operational log; their content is not shown there. Standard output has them.
 - Delivery is not exactly once: a receiver that stored a batch and whose answer was lost gets it again. A pod that is killed loses its queue.
-- HTTPS only, TLS 1.2 or later, with the system roots or the certificates of `--audit-webhook-ca-file`. Plain HTTP is accepted for a loopback address only (a sidecar). The URL may carry no credentials, query or fragment, and k9w does not log it. Redirects are not followed.
+- HTTPS only, TLS 1.2 or later, with the system roots or the certificates of `--audit-webhook-ca-file`. Plain HTTP is accepted for a loopback address (a sidecar), and for any other only with `--audit-webhook-allow-http`: whoever can read the network between k9w and the receiver then reads the audit log, so keep it inside the cluster. k9w refuses to start with plain HTTP and a token, except on loopback. The URL may carry no credentials, query or fragment, and k9w does not log it. Redirects are not followed.
 - Addresses: link-local and cloud metadata addresses and k9w's own API server are refused at every connection, and for the destination of a request through the proxy of `HTTPS_PROXY`. Private and loopback addresses are allowed: the operator sets the URL, not the admin console.
 - It sends user names, client addresses, object names and actions to that receiver. Choose it as you would choose a log store.
 

@@ -31,7 +31,7 @@ func TestGateRefusesTargetProtectCannotRead(t *testing.T) {
 	if ran || w.Code != http.StatusBadRequest || errorCode(t, w) != "bad_request" {
 		t.Fatalf("ran=%v %d %s", ran, w.Code, w.Body)
 	}
-	if evs := e.rec.Events(); len(evs) != 1 || evs[0].Outcome != audit.Failure {
+	if evs := ended(e.rec); len(evs) != 1 || evs[0].Outcome != audit.Failure {
 		t.Fatalf("audit %+v", evs)
 	}
 }

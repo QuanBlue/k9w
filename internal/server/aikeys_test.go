@@ -144,7 +144,7 @@ func TestAIKeyRoutes(t *testing.T) {
 		}
 	}
 	var lines []string
-	for _, ev := range e.rec.Events() {
+	for _, ev := range ended(e.rec) {
 		lines = append(lines, ev.Action.String()+" "+ev.User+" "+ev.Name+" "+ev.Detail)
 	}
 	got := strings.Join(lines, "\n")

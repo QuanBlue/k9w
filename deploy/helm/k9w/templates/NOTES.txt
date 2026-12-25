@@ -114,6 +114,9 @@ k9w {{ .Chart.AppVersion }} is {{ ternary "installed" "upgraded" .Release.IsInst
 {{- if and (not (empty $prom.url)) (not (hasKey $mClusters "default")) (not ($np.metrics).enabled) (not ($np.prometheus).enabled) }}
 {{- $w = append $w "Metrics source (ai.metrics.prometheus) cannot be reached: set networkPolicy.metrics.enabled=true." }}
 {{- end }}
+{{- if and (has (toString (.Values.audit).reads) (list "objects" "all")) (not ((.Values.audit).webhook).url) }}
+{{- $w = append $w "audit.reads is on without audit.webhook.url: the lines are in the pod's stdout only, so collect it or they go with the pod." }}
+{{- end }}
 {{- if and ((.Values.audit).webhook).url (not ($np.audit).enabled) }}
 {{- $w = append $w "The audit webhook is blocked: set networkPolicy.audit.enabled=true." }}
 {{- end }}

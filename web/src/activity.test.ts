@@ -7,6 +7,7 @@ import {
   activitySourceNote,
   activityWhat,
   filterActivity,
+  readsNote,
 } from "./activity";
 import type { AuditEvent } from "./api";
 import { noteServerTimezone, setPersonalTimezone } from "./timezone";
@@ -111,5 +112,29 @@ describe("activity formatting and filtering", () => {
     expect(activityEmptyMessage(20, 0, "changes", true)).toContain("Older events exist");
     expect(activityEmptyMessage(20, 0, "changes", false)).toBe("No matching events in the 20 loaded.");
     expect(activityEmptyMessage(20, 3, "changes", true)).toBeNull();
+  });
+});
+
+describe("writes that began", () => {
+  const ev = (action: string, detail?: string): AuditEvent => ({ time: "2026-12-25T10:00:00Z", user: "alice", sourceIP: "", action, resource: "v1/pods", namespace: "shop", name: "api-0", outcome: "started", detail });
+
+  it("shows one row per change, and the ones without an answer", () => {
+    const list = [
+      ev("delete", "op=aaaaaaaaaaaa cluster=prod"),
+      ev("write_start", "op=aaaaaaaaaaaa action=delete cluster=prod"),
+      ev("write_start", "op=bbbbbbbbbbbb action=scale cluster=prod"),
+      ev("port_forward", "op=start id=1"),
+      ev("write_start"),
+    ];
+    expect(filterActivity(list, "all").map((e) => e.detail)).toEqual([list[0]!.detail, list[2]!.detail, "op=start id=1", undefined]);
+    expect(filterActivity(list, "changes")).toHaveLength(4);
+    expect(filterActivity(list, "security")).toHaveLength(0);
+    expect(activityWhat(list[2]!)).toBe("Change sent, no answer recorded");
+  });
+
+  it("says what is recorded of the reads", () => {
+    expect(readsNote(undefined)).toBeNull();
+    expect(readsNote("objects")).toBe("Administrators can see which objects you open.");
+    expect(readsNote("all")).toBe("Administrators can see which lists and objects you open.");
   });
 });

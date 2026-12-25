@@ -393,6 +393,9 @@ securityContext:
 
 # Extra audit sinks besides stdout (docs/deploy.md, "Audit log").
 audit:
+  # Record reads (list, view, describe): off, objects (without lists) or all. A read the
+  # cluster refuses is always recorded. Goes to stdout and the webhook only.
+  reads: "off"
   persistence:             # replicaCount 1 only (deprecated alias: persistence.*)
     enabled: false
     size: 1Gi
@@ -400,7 +403,10 @@ audit:
     accessModes: [ReadWriteOnce]
     existingClaim: ""
   webhook:
-    url: ""                # https:// required
+    url: ""                # https:// required, see allowHTTP
+    format: ndjson         # ndjson, or loki: url is Loki's push API (.../loki/api/v1/push)
+    lokiTenant: ""         # X-Scope-OrgID of a multi-tenant Loki
+    allowHTTP: false       # plain http://, without a token: a collector inside the cluster
     tokenSecret:
       name: ""
       key: token

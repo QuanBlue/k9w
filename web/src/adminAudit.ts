@@ -136,6 +136,12 @@ export function auditSourceNote(page: Pick<AuditPage, "source" | "since" | "clus
   return `Read from the audit file on k9w's volume; old events rotate out. ${full}`;
 }
 
+/** Where the reads are while k9w records them (Me.auditReads): not in this list. */
+export function auditReadsNote(reads: string | undefined, webhook: string | undefined): string {
+  if (!reads) return "";
+  return `Reads (object_read) are not in this list: they go to standard output${webhook ? " and the webhook" : ""} only.`;
+}
+
 /** The size of the pod's memory log, as the note says it (the server's audit.RingSize). */
 const AUDIT_MEMORY_NOTE_LIMIT = 5000;
 

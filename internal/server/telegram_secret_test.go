@@ -148,7 +148,7 @@ func TestRevealSecretForRunsAllGates(t *testing.T) {
 			t.Fatalf("unexpected data: %+v", data)
 		}
 	}
-	ev := e.rec.Events()[len(e.rec.Events())-1]
+	ev := ended(e.rec)[len(ended(e.rec))-1]
 	if ev.Action != audit.SecretReveal || ev.User != "alice" || ev.Outcome != audit.Success || ev.Detail != "via=telegram tg_user=700 cluster=default" {
 		t.Fatalf("audit primary: %+v", ev)
 	}
@@ -161,7 +161,7 @@ func TestRevealSecretForRunsAllGates(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"cluster":"prod"`) {
 		t.Fatalf("remote cluster field: %s", w.Body.String())
 	}
-	ev = e.rec.Events()[len(e.rec.Events())-1]
+	ev = ended(e.rec)[len(ended(e.rec))-1]
 	if ev.Detail != "via=telegram tg_user=700 cluster=prod" {
 		t.Fatalf("audit remote: %+v", ev)
 	}
@@ -190,7 +190,7 @@ func TestRevealSecretForRunsAllGates(t *testing.T) {
 	if w := call(SecretRedeem{Identity: alice, Cluster: clusters.DefaultID, Namespace: "k9w", Name: "k9w-keys", Detail: "via=telegram tg_user=700"}); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "namespace_protected") {
 		t.Fatalf("protected ns: %d %s", w.Code, w.Body.String())
 	}
-	if ev := e.rec.Events()[len(e.rec.Events())-1]; ev.Action != audit.ProtectedNamespaceDenied || ev.Outcome != audit.Denied {
+	if ev := ended(e.rec)[len(ended(e.rec))-1]; ev.Action != audit.ProtectedNamespaceDenied || ev.Outcome != audit.Denied {
 		t.Fatalf("protected audit: %+v", ev)
 	}
 
@@ -199,7 +199,7 @@ func TestRevealSecretForRunsAllGates(t *testing.T) {
 	if w := call(SecretRedeem{Identity: alice, Cluster: clusters.DefaultID, Namespace: "app", Name: "db-pass"}); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "feature_disabled") {
 		t.Fatalf("secretReveal off: %d %s", w.Code, w.Body.String())
 	}
-	if ev := e.rec.Events()[len(e.rec.Events())-1]; ev.Action != audit.FeatureDenied {
+	if ev := ended(e.rec)[len(ended(e.rec))-1]; ev.Action != audit.FeatureDenied {
 		t.Fatalf("feature_denied audit: %+v", ev)
 	}
 	featureSecret = true
@@ -211,7 +211,7 @@ func TestRevealSecretForRunsAllGates(t *testing.T) {
 	}); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "feature_disabled") {
 		t.Fatalf("ExtraGate refused: %d %s", w.Code, w.Body.String())
 	}
-	if ev := e.rec.Events()[len(e.rec.Events())-1]; ev.Action != audit.SecretReveal || ev.Outcome != audit.Denied {
+	if ev := ended(e.rec)[len(ended(e.rec))-1]; ev.Action != audit.SecretReveal || ev.Outcome != audit.Denied {
 		t.Fatalf("ExtraGate audit: %+v", ev)
 	}
 
@@ -219,7 +219,7 @@ func TestRevealSecretForRunsAllGates(t *testing.T) {
 	if w := call(SecretRedeem{Identity: bob, Cluster: clusters.DefaultID, Namespace: "app", Name: "db-pass", Detail: "via=telegram tg_user=800"}); w.Code != http.StatusForbidden {
 		t.Fatalf("viewer RBAC: %d %s", w.Code, w.Body.String())
 	}
-	if ev := e.rec.Events()[len(e.rec.Events())-1]; ev.Action != audit.SecretReveal || ev.User != "bob" || ev.Outcome != audit.Denied {
+	if ev := ended(e.rec)[len(ended(e.rec))-1]; ev.Action != audit.SecretReveal || ev.User != "bob" || ev.Outcome != audit.Denied {
 		t.Fatalf("viewer audit: %+v", ev)
 	}
 }

@@ -130,6 +130,15 @@ func (c *Collector) Security(kind, user, ip string) {
 
 // SecurityIn is Security for an event tied to a cluster ("" when global).
 func (c *Collector) SecurityIn(kind, user, ip, cluster string) {
+	c.SecurityAt(kind, user, ip, cluster, Target{})
+}
+
+// Target is the object of the cluster a refused request was about; the zero one
+// is not known, or not an object. Only the audit line gets it.
+type Target struct{ Resource, Namespace, Name string }
+
+// SecurityAt is SecurityIn for an event about an object.
+func (c *Collector) SecurityAt(kind, user, ip, cluster string, t Target) {
 	if c == nil || !overreach[kind] && !abnormal[kind] {
 		return
 	}
@@ -140,7 +149,7 @@ func (c *Collector) SecurityIn(kind, user, ip, cluster string) {
 	log, now := c.secLog, c.now()
 	c.mu.Unlock()
 	if line {
-		log.Record(securityLine(now, kind, user, ip, cluster))
+		log.Record(securityLine(now, kind, user, ip, cluster, t))
 	}
 }
 
@@ -193,12 +202,15 @@ func (c *Collector) secLineLocked(kind, user, ip string) bool {
 }
 
 // securityLine is the audit line of a security event.
-func securityLine(now time.Time, kind, user, ip, cluster string) audit.Event {
+func securityLine(now time.Time, kind, user, ip, cluster string, t Target) audit.Event {
 	detail := "kind=" + kind
 	if cluster != "" {
 		detail += " cluster=" + clean(cluster)
 	}
 	e := audit.Event{Time: now, User: user, Action: audit.SecurityEvent, Resource: "security", Outcome: audit.Denied, Detail: detail}
+	if t.Resource != "" {
+		e.Resource, e.Namespace, e.Name = t.Resource, t.Namespace, t.Name
+	}
 	if a, err := netip.ParseAddr(ip); err == nil {
 		e.SourceIP = a
 	}

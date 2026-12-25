@@ -45,6 +45,8 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |
 | `--audit-file` | none | In a cluster with one replica: also write the audit log to this file on a volume |
 | `--audit-webhook-url` | none | Also post audit events to this `https` URL; `--audit-webhook-token-file`, `--audit-webhook-ca-file` |
+| `--audit-webhook-format` | `ndjson` | `loki`: the URL is the push API of Grafana Loki (`https://<loki>/loki/api/v1/push`), with `--audit-webhook-loki-tenant` for its tenant. `--audit-webhook-allow-http` accepts plain `http`, without a token |
+| `--audit-reads` | `off` | Record who listed or opened what: `objects` or `all` (`K9W_AUDIT_READS`). Standard output and the webhook only |
 | `--backup-s3-bucket` | none | Turn on scheduled backups to S3-compatible storage; with `--backup-s3-endpoint`, `--backup-recipients` (age public keys), `--backup-s3-credentials-dir` or `--backup-s3-role-arn`, `--backup-schedule` (default `0 2 * * *` UTC), `--backup-keep` (14), `--backup-catchup` (6h). The chart sets them from `backup.objectStorage` |
 | `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
 | `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |

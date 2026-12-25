@@ -14,11 +14,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
 
+	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/roles"
 )
@@ -142,6 +144,8 @@ type Config struct {
 	// in-cluster only, on a mounted volume, one replica only). It wins over
 	// DataDir for the audit log.
 	AuditFile string
+	// AuditReads says which reads the audit log has (--audit-reads); empty is off.
+	AuditReads audit.ReadLevel
 	// AuditWebhook posts the audit log to an HTTP endpoint (--audit-webhook-url).
 	AuditWebhook AuditWebhook
 	// Replicas is how many replicas of k9w run (--replicas). With more than one,
@@ -287,7 +291,28 @@ type AuditWebhook struct {
 	// CAFile holds the PEM certificates that may sign the server's certificate,
 	// instead of the system roots.
 	CAFile string
+	// Format is audit.FormatNDJSON or audit.FormatLoki; LokiTenant the tenant
+	// of a Loki that has several (X-Scope-OrgID).
+	Format, LokiTenant string
+	// AllowHTTP accepts a plain http URL beyond loopback, such as a Loki in the
+	// same cluster. Never with a token.
+	AllowHTTP bool
 }
+
+// ParseURL is ParseWebhookURL, with http accepted when AllowHTTP says so.
+func (w AuditWebhook) ParseURL() (*url.URL, error) {
+	if rest, ok := strings.CutPrefix(w.URL, "http://"); ok && w.AllowHTTP {
+		u, err := ParseWebhookURL("https://" + rest)
+		if err != nil {
+			return nil, err
+		}
+		u.Scheme = "http"
+		return u, nil
+	}
+	return ParseWebhookURL(w.URL)
+}
+
+var lokiTenantRe = regexp.MustCompile(`^[A-Za-z0-9._()!*'-]{0,150}$`)
 
 // MaxReplicas is the largest --replicas: every replica reads the shared Secrets
 // and keeps its own limits in memory.
@@ -380,6 +405,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		}
 		return b, nil
 	}
+	hookHTTPDef, hookHTTPErr := envBool("K9W_AUDIT_WEBHOOK_ALLOW_HTTP", false)
+	if hookHTTPErr != nil {
+		return nil, hookHTTPErr
+	}
 	sysNSDefault, sysNSErr := envBool("K9W_PROTECT_SYSTEM_NAMESPACES", true)
 	if sysNSErr != nil {
 		return nil, sysNSErr
@@ -407,8 +436,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		usersFile      = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
 		dataDir        = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster, one replica: writable directory (a volume) for the audit log; empty keeps the latest events in memory (env K9W_DATA_DIR)")
 		auditFile      = fs.String("audit-file", env("K9W_AUDIT_FILE", ""), "in-cluster, one replica: file on a volume the audit log is also written to, as JSON lines (env K9W_AUDIT_FILE)")
+		auditReads     = fs.String("audit-reads", env("K9W_AUDIT_READS", "off"), "reads to record in the audit log (stdout and the webhook): off, objects (describe, YAML, logs, history) or all (also lists and overviews); refused reads are always recorded (env K9W_AUDIT_READS)")
 		hookURL        = fs.String("audit-webhook-url", env("K9W_AUDIT_WEBHOOK_URL", ""), "also post audit events, as batches of JSON lines, to this https URL (http only for loopback) (env K9W_AUDIT_WEBHOOK_URL)")
 		hookToken      = fs.String("audit-webhook-token-file", env("K9W_AUDIT_WEBHOOK_TOKEN_FILE", ""), "file with the bearer token sent to --audit-webhook-url (env K9W_AUDIT_WEBHOOK_TOKEN_FILE)")
+		hookFormat     = fs.String("audit-webhook-format", env("K9W_AUDIT_WEBHOOK_FORMAT", audit.FormatNDJSON), "format of --audit-webhook-url: ndjson, or loki for the push API of Grafana Loki (https://<loki>/loki/api/v1/push) (env K9W_AUDIT_WEBHOOK_FORMAT)")
+		hookTenant     = fs.String("audit-webhook-loki-tenant", env("K9W_AUDIT_WEBHOOK_LOKI_TENANT", ""), "tenant (X-Scope-OrgID) of a Loki with several (env K9W_AUDIT_WEBHOOK_LOKI_TENANT)")
+		hookHTTP       = fs.Bool("audit-webhook-allow-http", hookHTTPDef, "accept an http URL for --audit-webhook-url: the events cross the network unencrypted (not with a token) (env K9W_AUDIT_WEBHOOK_ALLOW_HTTP)")
 		hookCA         = fs.String("audit-webhook-ca-file", env("K9W_AUDIT_WEBHOOK_CA_FILE", ""), "file with the CA certificates that sign the certificate of --audit-webhook-url, instead of the system roots (env K9W_AUDIT_WEBHOOK_CA_FILE)")
 		replicas       = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; they share their state through Secrets and divide the assistant's requests per minute between them. Set it to the real number of replicas (env K9W_REPLICAS)")
 		aiConfig       = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
@@ -601,15 +634,17 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 
 	c := &Config{
-		Listen:    *listen,
-		Context:   *kubeCtx,
-		UsersFile: ExpandHome(*usersFile, getenv),
-		DataDir:   ExpandHome(*dataDir, getenv),
-		AuditFile: ExpandHome(*auditFile, getenv),
+		Listen:     *listen,
+		Context:    *kubeCtx,
+		UsersFile:  ExpandHome(*usersFile, getenv),
+		DataDir:    ExpandHome(*dataDir, getenv),
+		AuditFile:  ExpandHome(*auditFile, getenv),
+		AuditReads: audit.ReadLevel(strings.TrimSpace(*auditReads)),
 		AuditWebhook: AuditWebhook{
 			URL:       strings.TrimSpace(*hookURL),
 			TokenFile: ExpandHome(*hookToken, getenv),
 			CAFile:    ExpandHome(*hookCA, getenv),
+			Format:    *hookFormat, LokiTenant: strings.TrimSpace(*hookTenant), AllowHTTP: *hookHTTP,
 		},
 		ReplicaName:      ReplicaName(getenv),
 		AIConfig:         ExpandHome(*aiConfig, getenv),
@@ -967,6 +1002,11 @@ func (c *Config) validateReplicas() error {
 }
 
 func (c *Config) validateAudit() error {
+	level, err := audit.ParseReadLevel(string(c.AuditReads))
+	if err != nil {
+		return fmt.Errorf("--audit-reads %w", err)
+	}
+	c.AuditReads = level
 	if f := c.AuditFile; f != "" {
 		if c.Mode != ModeInCluster {
 			return errors.New("--audit-file is for a cluster; local mode writes audit.jsonl next to the users file")
@@ -985,8 +1025,21 @@ func (c *Config) validateAudit() error {
 		}
 		return nil
 	}
-	if _, err := ParseWebhookURL(w.URL); err != nil {
+	u, err := w.ParseURL()
+	if err != nil {
 		return fmt.Errorf("--audit-webhook-url: %w", err)
+	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) && w.TokenFile != "" {
+		return errors.New("--audit-webhook-allow-http cannot be used with --audit-webhook-token-file: the token would cross the network unencrypted")
+	}
+	if w.Format != "" && w.Format != audit.FormatNDJSON && w.Format != audit.FormatLoki {
+		return fmt.Errorf("--audit-webhook-format %q: want ndjson or loki", w.Format)
+	}
+	if w.LokiTenant != "" && w.Format != audit.FormatLoki {
+		return errors.New("--audit-webhook-loki-tenant needs --audit-webhook-format=loki")
+	}
+	if !lokiTenantRe.MatchString(w.LokiTenant) {
+		return errors.New("--audit-webhook-loki-tenant: at most 150 letters, digits and !-_.*'()")
 	}
 	return nil
 }

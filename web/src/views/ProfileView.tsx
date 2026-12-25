@@ -1131,6 +1131,7 @@ function ActivitySection(): JSX.Element {
       <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Activity">
         <ActivityPanel
           username={env.me.username}
+          reads={env.me.auditReads}
           onFlash={(m, lvl) => (lvl ? env.flash(m, lvl) : env.flash(m))}
           onFocusIndex={setActIdx}
           onPaneCount={setPaneCount}

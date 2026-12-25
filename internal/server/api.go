@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/protect"
@@ -171,6 +172,14 @@ func (s *Server) adminClusters(username string, groups []string) []string {
 	return out
 }
 
+// readsNotice is what /api/me says about the audit of reads.
+func (s *Server) readsNotice() audit.ReadLevel {
+	if l := s.reads.Level(); l != audit.ReadsOff {
+		return l
+	}
+	return ""
+}
+
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	groups := id.AccountGroups()
 	if groups == nil {
@@ -236,6 +245,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// allowlist come from the Helm chart values and the audit log is kept
 		// in memory (the admin console explains it).
 		InCluster bool `json:"inCluster,omitempty"`
+		// AuditReads tells the person that what they look at is recorded
+		// ("objects" or "all"); absent when it is not.
+		AuditReads audit.ReadLevel `json:"auditReads,omitempty"`
 		// ProtectedNamespaces is told to those who may write in them only (the
 		// others do not see them at all): a bulk confirm asks more for them.
 		ProtectedNamespaces []string `json:"protectedNamespaces,omitempty"`
@@ -256,7 +268,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// Terminal holds the live terminal limits: sessions per user, and the
 		// largest file a terminal uploads or downloads.
 		Terminal terminalInfo `json:"terminal"`
-	}{id.Username, groups, s.meFeatures(features, id, true), s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id),
+	}{id.Username, groups, s.meFeatures(features, id, true), s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.readsNotice(), s.protectedFor(id),
 		s.accessNamespacesFor(sc.info.ID, superAdmin, adminCl), superAdmin, adminCl, s.topRole(id.Username, groups), s.timezone(), s.terminalInfo()})
 }
 

@@ -883,6 +883,7 @@ func (c *conn) sub(m ClientMsg) {
 	}
 
 	s := &Sub{ID: m.ID, Selectors: kube.Selectors{Label: m.LabelSelector, Field: m.FieldSelector}}
+	s.Listed = func(ns string, err error) { c.auditList(gvr, ns, err) }
 	if !c.register(s) {
 		return
 	}

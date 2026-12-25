@@ -1312,7 +1312,7 @@ describe("App: less common routes, commands and keys", () => {
 
     // Tab with the assistant docked goes to its input, or to its root when the input is not there yet
     runCmd("ai");
-    captured.dialogs.get("AiHost").onToggleSize(); // full -> panel
+    expect(captured.dialogs.get("AiHost").mode).toBe("panel");
     captured.dialogs.get("AiHost").onToggleSize(); // panel -> full
     captured.dialogs.get("AiHost").onToggleSize(); // full -> panel
     const root = { focus: vi.fn() };

@@ -14,6 +14,7 @@ All notable changes to k9w are listed here. The format follows
 
 ### Changed
 
+- AI assistant: an attached file has an icon for its kind (table, config, script, log, text).
 - Traffic map: **Full page** is an icon next to the close button of the panel.
 
 ## [1.5.0] - 2026-12-26

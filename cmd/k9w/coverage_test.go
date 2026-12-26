@@ -281,6 +281,7 @@ func TestMainRunDispatchFlagsSignedSettingsAndAnnounce(t *testing.T) {
 		{"backup", "--help"},
 		{"restore", "--help"},
 		{"port-forward", "--help"},
+		{"security-scan", "--help"},
 		{"uninstall-cleanup", "--bad-flag"},
 	} {
 		var out, errs bytes.Buffer

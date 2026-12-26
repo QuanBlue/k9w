@@ -70,7 +70,7 @@ install() { # extra helm args...
 }
 
 state_secrets=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-user-stats
-  k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings)
+  k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings k9w-security k9w-security-images)
 for i in $(seq 0 15); do state_secrets+=("k9w-conv-$i"); done
 for i in $(seq 0 7); do state_secrets+=("k9w-history-$i"); done
 for i in $(seq 0 7); do state_secrets+=("k9w-events-$i"); done

@@ -126,12 +126,12 @@ describe("traffic workload panel", () => {
     expect(button(t.root, "Pods").props["aria-pressed"]).toBe(true);
     expect(button(t.root, "Details").props["aria-pressed"]).toBe(false);
     expect(button(t.root, "Focus")).toBeUndefined();
-    button(t.root, "Full page").props.onClick();
+    byClass(t.root, "tm-side-full")[0]!.props.onClick();
     expect(t.calls.page).toHaveBeenCalled();
     button(t.root, "Details").props.onClick();
     expect(t.calls.go).toHaveBeenLastCalledWith(web, null);
     t.dispose();
-    expect(button(panel().root, "Full page")).toBeUndefined();
+    expect(byClass(panel().root, "tm-side-full")).toHaveLength(0);
   });
 
   it("says what is known about calls", () => {

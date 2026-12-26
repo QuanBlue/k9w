@@ -7,6 +7,15 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Traffic map: the details panel keeps one width when you switch between Details, Describe, Pods
+  and Logs. Drag its edge to change it.
+
+### Changed
+
+- Traffic map: **Full page** is an icon next to the close button of the panel.
+
 ## [1.5.0] - 2026-12-26
 
 ### Added

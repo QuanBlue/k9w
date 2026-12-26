@@ -949,7 +949,7 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
                 onFocusNode={openFocus}
                 onOpenEdge={setDetailEdge}
               />
-              <Show when={sideNode() && pane()}>
+              <Show when={sideNode()}>
                 <Splitter storeKey="k9w.trafficSideWidth" edge="end" cssVar="--tm-side-w" minSized={38} minOther={30} label="Width of the details" />
               </Show>
               <Show when={sideNode()}>

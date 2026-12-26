@@ -143,7 +143,7 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
   return (
     <aside
       class="tm-side"
-      classList={{ "tm-side-wide": !!props.tab, "tm-side-max": !!props.max }}
+      classList={{ "tm-side-max": !!props.max }}
       aria-label={`Details of ${nodeBaseLabel(n(), n().id)}`}
       data-traffic-side={n().id}
       // Native, so that it runs before the app's own key handling: what is typed here, and Enter
@@ -162,6 +162,13 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
       <header class="tm-side-head" ref={head}>
         <div class="tm-side-id">
           <h2>{n().name || nodeBaseLabel(n(), n().id)}</h2>
+          <Show when={props.tab}>
+            <button type="button" class="adm-ra adm-tb tm-side-x tm-side-full" aria-label="Full page" title="Full page: open this view as a page; Esc there comes back here" onClick={() => props.onPage()}>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M10 2h4v4M14 2 9.5 6.5M6 14H2v-4M2 14l4.5-4.5" />
+              </svg>
+            </button>
+          </Show>
           <button type="button" class="adm-ra adm-tb tm-side-x" aria-label="Close details" title="Close (Esc)" onClick={() => props.onClose()}>
             ×
           </button>
@@ -184,18 +191,9 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
                 )}
               </For>
             </div>
-            <Show
-              when={props.tab}
-              fallback={
-                <Show when={props.onFocus}>
-                  <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
-                    Focus
-                  </button>
-                </Show>
-              }
-            >
-              <button type="button" class="adm-ra adm-tb" title="Open this view as a page; Esc there comes back here" onClick={() => props.onPage()}>
-                Full page
+            <Show when={!props.tab && props.onFocus}>
+              <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
+                Focus
               </button>
             </Show>
           </div>

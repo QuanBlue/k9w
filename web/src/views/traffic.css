@@ -150,18 +150,15 @@
 }
 
 /* A column of the view: it shares the line above the map and is as high as the map. */
+/* One width for the details and the views in it, so that changing tab moves nothing: as wide
+   as the user drags it. */
 .tm-side {
   display: flex;
-  flex: 0 0 clamp(300px, 27%, 420px);
+  flex: 0 0 var(--tm-side-w, 42%);
   flex-direction: column;
+  min-width: 38ch;
   min-height: 0;
   border-left: 1px solid var(--sep);
-}
-
-/* Describe, pods or logs in it: as wide as the user drags it, half the map until then. */
-.tm-side-wide {
-  flex: 0 0 var(--tm-side-w, 50%);
-  min-width: 38ch;
 }
 
 .tm-graph-cols > .splitter {
@@ -249,17 +246,12 @@
   .tm-graph-cols > .splitter {
     display: none;
   }
-  .tm-side-wide {
-    flex: 1 0 58%;
-    min-width: 0;
-  }
-  .tm-side:not(.tm-side-wide) {
-    flex: 0 1 auto;
-  }
   .tm-side-max {
     max-height: none !important;
   }
   .tm-side {
+    flex: 1 0 58%;
+    min-width: 0;
     max-height: 58%;
     border-top: 1px solid var(--sep);
     border-left: 0;
@@ -293,6 +285,15 @@
 
 .tm-side-x {
   flex: none;
+}
+
+.tm-side-full svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
 }
 
 /* A block like the panels of the map: its title in a bar, its content under it. */

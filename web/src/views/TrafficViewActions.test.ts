@@ -350,7 +350,7 @@ describe("traffic view: graph", () => {
     await tick();
     await tick();
     h.graph.onPick(pay.id, true);
-    expect(has(t.root, "splitter")).toBe(false);
+    expect(has(t.root, "splitter")).toBe(true); // the details have the same width as the views
     h.panel.onTab(pay, "pods");
     expect(has(t.root, "object-pane")).toBe(true);
     expect(has(t.root, "splitter")).toBe(true);

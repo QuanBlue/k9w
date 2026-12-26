@@ -7,6 +7,17 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- AI assistant: sending the question about a security finding again, after a lost connection for
+  one, explains that finding instead of answering that none was attached.
+- AI assistant: the suggested questions are in Vietnamese when that is the answer language.
+
+### Changed
+
+- Security check: findings of the same problem are one row; `Enter` lists them. Only a critical
+  row is coloured as a whole, and the list of parts not checked is folded to one line.
+
 ### Added
 
 - Security check: a running scan shows a progress bar, its step, the endpoints checked and the

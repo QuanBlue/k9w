@@ -2,6 +2,7 @@
 // full-screen view, so toggling between them (or closing and opening again) loses nothing.
 // It wraps the pure reducer in a signal, owns the turn stream, and talks to the server.
 
+import { say } from "./say";
 import { createRoot, createSignal, type Accessor } from "solid-js";
 import { ApiError, errorText } from "../api";
 import { currentCluster, DEFAULT_CLUSTER } from "../cluster";
@@ -141,6 +142,10 @@ function create(ws: WsClient, cluster: string): Store {
     }
   }
 
+  // The finding last asked about: its question is only words on screen, the id is what the server
+  // reads. Asking the same words again (a retry after a lost connection) sends the id again.
+  let lastFinding: { id: string; text: string } | undefined;
+
   function turn(t: Omit<ClientTurn, "conv" | "model">) {
     const s = state();
     handle = ws.openStream({ op: "ai", ai: { ...t, conv: s.conv, ...(s.conv && s.rev ? { rev: s.rev } : {}), model: s.model } }, { onFrame });
@@ -220,6 +225,7 @@ function create(ws: WsClient, cluster: string): Store {
     },
     ask(text, context, mentions, files) {
       if (state().running || !text.trim()) return;
+      if (lastFinding && text.trim() === lastFinding.text && !files?.length) return void self.askFinding(lastFinding.id);
       acted = true;
       dispatch({ type: "asked", text, ...sentInfo(files) });
       const { ns, goal } = state();
@@ -228,7 +234,8 @@ function create(ws: WsClient, cluster: string): Store {
     askFinding(id) {
       if (state().running) return false;
       self.newConversation();
-      dispatch({ type: "asked", text: "Explain this security finding." });
+      lastFinding = { id, text: say("Explain this security finding.", "Giải thích security finding này.") };
+      dispatch({ type: "asked", text: lastFinding.text });
       turn({ kind: "ask", text: "", findingId: id });
       return true;
     },

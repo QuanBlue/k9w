@@ -14,6 +14,7 @@ import {
   compareFindings,
   cveUrl,
   emptySecurityText,
+  buildGroupedRows,
   scanProgress,
   endSecurityAcceptance,
   EXPOSURE_PUBLIC_TEXT,
@@ -230,7 +231,7 @@ describe("formatting, sorting, counts, tabs, and empty wording", () => {
     expect(rows[0]!.cells[3]).toBe("Public (config)");
     expect(rows[0]!.cells[4]).toBe("2h");
     expect(findingRowState(crit)).toBe("st-err");
-    expect(findingRowState(highConf)).toBe("st-warn");
+    expect(findingRowState(highConf)).toBeUndefined(); // only a critical row is coloured
     expect(findingRowState(accepted)).toBeUndefined();
     expect(findingRowState(makeFinding({ severity: "low" }))).toBeUndefined();
 
@@ -372,5 +373,16 @@ describe("scanProgress", () => {
 
   it("is what the empty table says while the scan runs", () => {
     expect(emptySecurityText(running({}), "all", "").text).toBe("Scanning the cluster…");
+  });
+});
+
+describe("buildGroupedRows", () => {
+  const f = (id: string, name: string, o: object = {}) => ({ id, rule: "r", category: "config" as const, severity: "medium" as const, title: "Runs as root", confirmed: true, object: { kind: "Deployment", namespace: "shop", name }, firstSeen: "2026-12-26T00:00:00Z", lastSeen: "2026-12-26T00:00:00Z", ...o });
+
+  it("makes one row of the same problem, with the worst exposure, and leaves a single one alone", () => {
+    const rows = buildGroupedRows([f("a", "web"), f("b", "cart", { exposure: "public" }), f("c", "db"), f("d", "mq"), f("e", "x", { title: "Other" })]);
+    expect(rows.map((r) => r.uid)).toEqual(["g:medium:Runs as root", "e"]);
+    expect(rows[0]!.cells[2]).toBe("4 findings · shop/web, shop/cart, shop/db, …");
+    expect(rows[0]!.cells[3]).toBe("Public (config)");
   });
 });

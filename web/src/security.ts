@@ -270,7 +270,6 @@ export function severityClass(s: Severity | string): string {
 export function findingRowState(f: Finding | undefined): RowState | undefined {
   if (!f || f.accepted) return undefined;
   if (f.severity === "critical") return "st-err";
-  if (f.severity === "high" || f.severity === "medium") return "st-warn";
   return undefined;
 }
 
@@ -448,6 +447,58 @@ export function buildSecurityRows(findings: readonly Finding[], nowMs = Date.now
       },
     };
   });
+}
+
+// ---- One row for one problem ----
+
+export const GROUP_PREFIX = "g:";
+
+/** Findings of one severity and title are one problem on several objects. */
+export function groupKey(f: Finding): string {
+  return `${GROUP_PREFIX}${f.severity}:${f.title}`;
+}
+
+/** The groups of an already sorted list, in the order of their first finding. */
+export function groupFindings(findings: readonly Finding[]): Map<string, Finding[]> {
+  const out = new Map<string, Finding[]>();
+  for (const f of findings) {
+    const key = groupKey(f);
+    const group = out.get(key);
+    if (group) group.push(f);
+    else out.set(key, [f]);
+  }
+  return out;
+}
+
+const NAMED_OBJECTS = 3;
+
+function groupObjects(group: readonly Finding[]): string {
+  const names = [...new Set(group.map((f) => safeText(f.object.namespace ? `${f.object.namespace}/${f.object.name}` : f.object.name)))];
+  const more = names.length > NAMED_OBJECTS ? ", …" : "";
+  return `${group.length} findings · ${names.slice(0, NAMED_OBJECTS).join(", ")}${more}`;
+}
+
+/** A group of one stays the row of its finding; a larger one says how many and where. */
+export function buildGroupedRows(findings: readonly Finding[], nowMs = Date.now()): Row[] {
+  const groups = [...groupFindings(findings)];
+  const rows = buildSecurityRows(
+    groups.map(([, group]) => group[0]!),
+    nowMs,
+  );
+  groups.forEach(([key, group], i) => {
+    if (group.length < 2) return;
+    const row = rows[i]!;
+    const worst = group.reduce((a, b) => (exposureRank(b.exposure) < exposureRank(a.exposure) ? b : a));
+    const newest = group.reduce((a, b) => ((Date.parse(b.firstSeen) || 0) > (Date.parse(a.firstSeen) || 0) ? b : a));
+    const own = buildSecurityRows([newest], nowMs)[0]!;
+    const objects = groupObjects(group);
+    row.uid = key;
+    row.cells[2] = objects;
+    row.cells[3] = exposureShort(worst.exposure);
+    row.cells[4] = own.cells[4]!;
+    row.sortText = { ...row.sortText, 2: objects.toLowerCase(), 3: `${exposureRank(worst.exposure)}:${worst.exposure ?? ""}`, 4: own.sortText![4]! };
+  });
+  return rows;
 }
 
 // ---- Checked / gaps / empty state wording (never claims "secure") ----

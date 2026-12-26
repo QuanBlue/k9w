@@ -299,7 +299,7 @@ describe("SecurityView", () => {
     expect(txt).toContain("[!] CRIT");
     expect(txt).toContain("[^] HIGH");
     expect(txt).toContain("Not checked (2 gaps)");
-    expect(txt).toContain("Images without Trivy report were not scanned");
+    expect(findAll(m.root, "li")).toHaveLength(0); // folded to one line
     expect(txt).toContain("Truncated: 2");
     expect(txt).toContain("All (2)");
     expect(txt).toContain("Endpoints (1)");
@@ -405,12 +405,12 @@ describe("SecurityView", () => {
     await flush();
 
     // Gaps expand/collapse
-    expect(textOf(m.root)).toContain("Show all 7");
-    const toggleGaps = findAll(m.root, "button").find((b) => textOf(b).includes("Show all 7"))!;
+    expect(findAll(m.root, "li").filter((n) => textOf(n).includes("Gap item"))).toHaveLength(0);
+    const toggleGaps = findAll(m.root, "button").find((b) => textOf(b).includes("Show what"))!;
     toggleGaps.props.onClick();
     await flush();
     expect(textOf(m.root)).toContain("Gap item 6");
-    expect(textOf(m.root)).toContain("Show fewer");
+    expect(textOf(m.root)).toContain("Hide");
 
     // Click severity count filter button and tab button
     const critBtn = findAll(m.root, "button").find((b) => b.props["data-sec-sev"] === "critical")!;
@@ -606,6 +606,28 @@ describe("SecurityView", () => {
     h.viewHandle?.act({ action: "secAccept" } as Binding, {} as KeyboardEvent);
     expect(m.flashes.some(([t]) => t.includes("resolved findings cannot be accepted"))).toBe(true);
 
+    m.dispose();
+  });
+
+  it("lists one row per problem, and its findings once opened", async () => {
+    const root = h.report!.findings[0]!;
+    h.report!.findings = ["web", "cart"].map((name) => ({ ...root, id: `root-${name}`, severity: "medium" as const, title: "Container can run as root", object: { ...root.object, name } }));
+    const m = mount();
+    await flush();
+
+    const group = "g:medium:Container can run as root";
+    h.selected = { uid: group };
+    expect(h.frame.cellClass("SEVERITY", "[-] MED", group)).toBe("sec-sev-medium");
+    expect(h.frame.rowState(group)).toBeUndefined();
+    h.viewHandle?.act({ action: "secOpen" } as Binding, {} as KeyboardEvent);
+    expect(m.flashes.some(([t]) => t.includes("open the group first"))).toBe(true);
+    h.viewHandle?.act({ action: "select" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(textOf(m.root)).toContain("All problems (Esc)");
+    expect(textOf(m.root)).toContain("Container can run as root (2)");
+    h.viewHandle?.act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(textOf(m.root)).not.toContain("All problems (Esc)");
     m.dispose();
   });
 

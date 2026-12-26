@@ -779,4 +779,14 @@ describe("askFinding", () => {
     expect(st.state().running).toBe(true);
     expect(st.state().items).toHaveLength(1);
   });
+
+  it("sends the id again when the same words are asked again", () => {
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    st.askFinding("aabb");
+    f.emit({ ev: "conv", conv: "c1" });
+    f.emit({ ev: "done", end: "error" });
+    st.ask("Explain this security finding.");
+    expect(f.opened.at(-1)!.open).toMatchObject({ ai: { findingId: "aabb", text: "" } });
+  });
 });

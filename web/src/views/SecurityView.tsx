@@ -12,6 +12,7 @@ import { withStepUp } from "../auth/stepup";
 import { withRetryCtx, type Action, type Binding } from "../keys";
 import {
   acceptSecurityFinding,
+  buildGroupedRows,
   buildSecurityRows,
   categoryLabel,
   emptySecurityText,
@@ -22,6 +23,8 @@ import {
   formatObjectRef,
   formatTimestamp,
   getSecurityReport,
+  GROUP_PREFIX,
+  groupFindings,
   nextSeverityFilter,
   routeForObjectRef,
   safeText,
@@ -51,7 +54,6 @@ import { focusGrid, TableFrame, tableKeys } from "./TableView";
 
 const REFRESH_MS = 60_000;
 const RUNNING_POLL_MS = 2_000;
-const COLLAPSED_GAPS = 5;
 
 export default function SecurityView(): JSX.Element {
   const env = useEnv();
@@ -61,7 +63,9 @@ export default function SecurityView(): JSX.Element {
   const [tab, setTab] = createSignal<SecurityTab>("all");
   const [sevFilter, setSevFilter] = createSignal<Severity | "">("");
   const [scanning, setScanning] = createSignal(false);
-  const [showAllGaps, setShowAllGaps] = createSignal(false);
+  const [showGaps, setShowGaps] = createSignal(false);
+  // The group whose findings are listed one by one; null lists one row per problem.
+  const [openGroup, setOpenGroup] = createSignal<string | null>(null);
   const [detailId, setDetailId] = createSignal<string | null>(null);
   const [accepting, setAccepting] = createSignal<Finding | null>(null);
   const [acceptBusy, setAcceptBusy] = createSignal(false);
@@ -76,7 +80,9 @@ export default function SecurityView(): JSX.Element {
   const canScan = () => !!report()?.canScan;
   const canEdit = () => !env.me.features.readOnly;
 
-  const activeFindings = createMemo(() => findingsForTab(report(), tab(), sevFilter()));
+  const listed = createMemo(() => findingsForTab(report(), tab(), sevFilter()));
+  const groups = createMemo(() => groupFindings(listed()));
+  const opened = () => (openGroup() ? groups().get(openGroup()!) : undefined);
   const counts = createMemo(() => severityCounts(report()?.findings));
   const tCounts = createMemo(() => tabCounts(report()));
 
@@ -97,7 +103,9 @@ export default function SecurityView(): JSX.Element {
   });
 
   function renderRows() {
-    const rows = buildSecurityRows(activeFindings());
+    // A filter searches every finding, not only the objects a group row names.
+    const group = opened();
+    const rows = group ? buildSecurityRows(group) : m.filter() ? buildSecurityRows(listed()) : buildGroupedRows(listed());
     batch(() => {
       m.apply({ id: "", t: "cols", cols: SECURITY_COLS });
       m.apply({ id: "", t: "rows", rows });
@@ -159,6 +167,17 @@ export default function SecurityView(): JSX.Element {
     const row = m.selectedRow();
     return row ? findingById().get(row.uid) : undefined;
   };
+  /** The finding of a row, or the first one of its group. */
+  const rowEntry = (key: string) => {
+    if (!key.startsWith(GROUP_PREFIX)) return findingById().get(key);
+    const first = groups().get(key)?.[0];
+    return first ? findingById().get(first.id) : undefined;
+  };
+
+  function showGroup(key: string | null) {
+    setOpenGroup(key);
+    focusGrid();
+  }
 
   function openDetail(f: Finding) {
     setDetailId(f.id);
@@ -260,6 +279,7 @@ export default function SecurityView(): JSX.Element {
   function act(b: Binding, e: KeyboardEvent) {
     if (detailId() || accepting()) return;
     if (b.action === "retry" || b.action === "secRefresh") return void load(false);
+    if (b.action === "escape" && opened() && !m.filter()) return showGroup(null);
     if (tableKeys(env, m, b)) return;
     if (b.action === "secTab") return stepTab(e.key === "[" ? -1 : 1);
     if (b.action === "secSeverity") {
@@ -269,6 +289,12 @@ export default function SecurityView(): JSX.Element {
       return;
     }
     if (b.action === "secScan") return void runScan();
+    const uid = m.selectedRow()?.uid;
+    if (uid?.startsWith(GROUP_PREFIX)) {
+      if (b.action === "describe" || b.action === "select") return showGroup(uid);
+      if (["secOpen", "secEdit", "secAccept", "secAsk"].includes(b.action)) env.flash("open the group first (Enter), then pick one finding", "info");
+      return;
+    }
     const entry = selectedEntry();
     if (!entry) return;
     const f = entry.finding;
@@ -320,20 +346,19 @@ export default function SecurityView(): JSX.Element {
   };
 
   const cellClass = (col: string, _text: string, key: string): string | undefined => {
-    const entry = findingById().get(key);
+    const entry = rowEntry(key);
     if (!entry) return undefined;
     if (col === "SEVERITY") return severityClass(entry.finding.severity);
     return undefined;
   };
 
   const rowState = (key: string) => {
-    const entry = findingById().get(key);
+    const entry = rowEntry(key);
     if (!entry || entry.resolved) return undefined;
     return findingRowState(entry.finding);
   };
 
   const gaps = () => report()?.gaps ?? [];
-  const visibleGaps = () => (showAllGaps() ? gaps() : gaps().slice(0, COLLAPSED_GAPS));
   const empty = () => emptySecurityText(report(), tab(), sevFilter());
 
   return (
@@ -466,31 +491,26 @@ export default function SecurityView(): JSX.Element {
                     <span>
                       Not checked ({gaps().length} {gaps().length === 1 ? "gap" : "gaps"}) — unchecked parts are not safe
                     </span>
-                    <Show when={gaps().length > COLLAPSED_GAPS}>
-                      <button
-                        type="button"
-                        class="link"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => setShowAllGaps((x) => !x)}
-                      >
-                        {showAllGaps() ? "Show fewer" : `Show all ${gaps().length}`}
-                      </button>
-                    </Show>
+                    <button type="button" class="link" aria-expanded={showGaps()} onMouseDown={(e) => e.preventDefault()} onClick={() => setShowGaps((x) => !x)}>
+                      {showGaps() ? "Hide" : "Show what"}
+                    </button>
                   </div>
-                  <ul class="sec-gaps-list">
-                    <For each={visibleGaps()}>
-                      {(g) => (
-                        <li>
-                          <span class="sec-gap-cat">[{categoryLabel(g.category)}]</span> {safeText(g.text)}
-                          <Show when={g.object}>{(o) => ` (${formatObjectRef(o())})`}</Show>
-                          <Show when={g.count && g.count > 0}> ({g.count})</Show>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                  <p class="sec-disclaimer">
-                    Exposure is derived from cluster configuration, not tested from outside, and rules at an external proxy are not visible.
-                  </p>
+                  <Show when={showGaps()}>
+                    <ul class="sec-gaps-list">
+                      <For each={gaps()}>
+                        {(g) => (
+                          <li>
+                            <span class="sec-gap-cat">[{categoryLabel(g.category)}]</span> {safeText(g.text)}
+                            <Show when={g.object}>{(o) => ` (${formatObjectRef(o())})`}</Show>
+                            <Show when={g.count && g.count > 0}> ({g.count})</Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                    <p class="sec-disclaimer">
+                      Exposure is derived from cluster configuration, not tested from outside, and rules at an external proxy are not visible.
+                    </p>
+                  </Show>
                 </Show>
               </div>
             </Show>
@@ -508,6 +528,7 @@ export default function SecurityView(): JSX.Element {
                     classList={{ "sec-tab-on": tab() === t.id }}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
+                      setOpenGroup(null);
                       setTab(t.id);
                       focusGrid();
                     }}
@@ -517,6 +538,18 @@ export default function SecurityView(): JSX.Element {
                 )}
               </For>
             </div>
+
+            <Show when={opened()}>
+              <div class="sec-group" data-sec-group="">
+                <button type="button" class="link" onMouseDown={(e) => e.preventDefault()} onClick={() => showGroup(null)}>
+                  ‹ All problems (Esc)
+                </button>
+                <span class={severityClass(opened()![0]!.severity)}>{severityBadge(opened()![0]!.severity)}</span>
+                <span>
+                  {safeText(opened()![0]!.title)} ({opened()!.length})
+                </span>
+              </div>
+            </Show>
           </div>
         }
       />

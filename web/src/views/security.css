@@ -126,6 +126,8 @@
 }
 
 .sec-gaps-list {
+  max-height: 30vh;
+  overflow-y: auto;
   margin: 4px 0 0;
   padding-left: 18px;
   color: var(--text);
@@ -498,4 +500,11 @@
     animation: none;
     transition: none;
   }
+}
+
+.sec-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 2ch;
 }

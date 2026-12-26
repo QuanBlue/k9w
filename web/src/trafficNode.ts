@@ -1,6 +1,7 @@
 // One workload of the traffic map: what calls it, what it calls, and the question about it that
 // goes to the assistant. Pure, for the side panel of the graph.
 
+import { say } from "./ai/say";
 import { compareEdges, failSeverity, formatBytesPerSec, formatFailed, formatRps, hasNumber, isDescribableNode, nodeBaseLabel, type TrafficEdge, type TrafficNode, type TrafficWindow } from "./traffic";
 
 export interface CallSum {
@@ -51,11 +52,11 @@ export function nodeQuestions(n: TrafficNode, t: NodeTraffic, nameOf: (id: strin
   const name = n.name || nodeBaseLabel(n, n.id);
   const badOut = t.callees.find((e) => failSeverity(e.failedRatio) !== "ok");
   return [
-    failSeverity(t.in.failed) !== "ok" && `Why do calls to ${name} fail?`,
-    notReady(n) && `Why are not all pods of ${name} ready?`,
-    badOut && `Why do calls from ${name} to ${nameOf(badOut.to)} fail?`,
-    isDescribableNode(n) && `Is ${name} healthy?`,
-    `What is affected if ${name} stops?`,
+    failSeverity(t.in.failed) !== "ok" && say(`Why do calls to ${name} fail?`, `Vì sao các call tới ${name} bị lỗi?`),
+    notReady(n) && say(`Why are not all pods of ${name} ready?`, `Vì sao chưa phải mọi pod của ${name} đều ready?`),
+    badOut && say(`Why do calls from ${name} to ${nameOf(badOut.to)} fail?`, `Vì sao các call từ ${name} tới ${nameOf(badOut.to)} bị lỗi?`),
+    isDescribableNode(n) && say(`Is ${name} healthy?`, `${name} có ổn không?`),
+    say(`What is affected if ${name} stops?`, `Nếu ${name} dừng thì cái gì bị ảnh hưởng?`),
   ]
     .filter((q): q is string => !!q)
     .slice(0, MAX_QUESTIONS);

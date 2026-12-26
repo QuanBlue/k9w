@@ -1,0 +1,154 @@
+// The small set of Office Open XML parts used by a Word security report.
+import { exportText, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
+import { zip } from "./zip";
+
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
+const A4_WIDTH = 11906;
+const A4_HEIGHT = 16838;
+const SIDE_MARGIN = 850;
+const TEXT_WIDTH = A4_WIDTH - 2 * SIDE_MARGIN;
+
+const border = (edge: string, color: string, size = 4) =>
+  `<w:${edge} w:val="single" w:sz="${size}" w:color="${color}"/>`;
+
+function run(value: string, properties = ""): string {
+  // Word needs explicit line breaks and tabs to preserve the shape of YAML and evidence.
+  const tokens = value.split(/(\r\n|[\n\r\t])/);
+  const text = tokens.map((token, at) => at % 2
+    ? token === "\t" ? "<w:tab/>" : "<w:br/>"
+    : `<w:t xml:space="preserve">${exportText(token)}</w:t>`,
+  ).join("");
+  return `<w:r>${properties ? `<w:rPr>${properties}</w:rPr>` : ""}${text}</w:r>`;
+}
+
+const p = (content: string, style = "Normal", properties = "") =>
+  `<w:p><w:pPr><w:pStyle w:val="${style}"/>${properties}</w:pPr>${content}</w:p>`;
+
+function paraStyle(id: string, name: string, pPr: string, rPr: string, defaultStyle = false): string {
+  return `<w:style w:type="paragraph" w:styleId="${id}"${defaultStyle ? ' w:default="1"' : ""}><w:name w:val="${name}"/>` +
+    (defaultStyle ? "" : '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/>') +
+    `<w:qFormat/><w:pPr>${pPr}</w:pPr><w:rPr>${rPr}</w:rPr></w:style>`;
+}
+
+const spacing = (before: number, after: number) => `<w:spacing w:before="${before}" w:after="${after}"/>`;
+const font = (color: string, halfPoints: number, bold = false) =>
+  `${bold ? "<w:b/>" : ""}<w:color w:val="${color}"/><w:sz w:val="${halfPoints}"/>`;
+const shade = (fill: string) => `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`;
+const keep = "<w:keepNext/><w:keepLines/>";
+
+const STYLES = `${XML}<w:styles xmlns:w="${WORD}">
+${paraStyle("Normal", "Normal", '<w:widowControl/><w:spacing w:after="92" w:line="252" w:lineRule="auto"/>',
+    '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>' + font("192B43", 21), true)}
+${paraStyle("Title", "Title", keep + "<w:pBdr>" + border("top", "235B91", 24) + "</w:pBdr>" + spacing(170, 195), font("192B43", 55, true))}
+${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", "CDD9E7") + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', font("214F7C", 31, true))}
+${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', font("192B43", 26, true))}
+${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), font("214F7C", 21, true))}
+${paraStyle("ReportMeta", "Report metadata", keep + spacing(0, 110), font("425973", 20))}
+${paraStyle("ReportNote", "Report note", "<w:pBdr>" + border("left", "B37A20", 16) + "</w:pBdr>" + shade("FFF5DF") + spacing(55, 120) + '<w:ind w:left="108" w:right="108"/>', font("574119", 21))}
+${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), font("274562", 18, true))}
+${paraStyle("ReportCell", "Report table cell", spacing(0, 0), font("192B43", 18))}
+${paraStyle("ReportMetric", "Report metric", spacing(0, 0), font("192B43", 28, true))}
+${paraStyle("ReportCode", "Report code", "<w:keepLines/>" + shade("F1F5FA") + spacing(35, 110) + '<w:ind w:left="100" w:right="100"/>',
+    '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' + font("192B43", 19))}
+${paraStyle("ReportList", "Report list item", spacing(0, 75) + '<w:ind w:left="245" w:hanging="245"/>', font("192B43", 21))}
+${paraStyle("Footer", "footer", "<w:pBdr>" + border("top", "CDD9E7") + "</w:pBdr>" + spacing(95, 0) + '<w:jc w:val="right"/>', font("425973", 18))}
+</w:styles>`;
+
+interface Hyperlinks {
+  id(url: string): string;
+}
+
+function cellRun(cell: Cell | string, links: Hyperlinks): string {
+  if (typeof cell === "string") return run(cell);
+  if (cell.url) {
+    return `<w:hyperlink r:id="${links.id(cell.url)}">${run(cell.text, '<w:color w:val="14598D"/><w:u w:val="single"/>')}</w:hyperlink>`;
+  }
+  if (!cell.severity) return run(cell.text);
+  const [ink, fill] = SEVERITY_INK[cell.severity];
+  return run(cell.text, `<w:b/><w:color w:val="${ink}"/>${shade(fill)}`);
+}
+
+function wordTable(table: Table, links: Hyperlinks, variant?: "metadata" | "metrics"): string {
+  const widths = table.widths.map((pct) => Math.round(TEXT_WIDTH * pct / 100));
+  widths[widths.length - 1]! += TEXT_WIDTH - widths.reduce((a, b) => a + b, 0);
+  const grid = widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("");
+  function row(cells: Table["rows"][number], fill: string, style: string, header = false) {
+    const columns = cells.map((cell, at) =>
+      `<w:tc><w:tcPr><w:tcW w:w="${widths[at]}" w:type="dxa"/>${shade(fill)}</w:tcPr>${p(cellRun(cell, links), style)}</w:tc>`,
+    ).join("");
+    return `<w:tr><w:trPr><w:cantSplit/>${header ? "<w:tblHeader/>" : ""}</w:trPr>${columns}</w:tr>`;
+  }
+  const margin = (edge: string, n: number) => `<w:${edge} w:w="${n}" w:type="dxa"/>`;
+  const columns = `<w:tblW w:w="${TEXT_WIDTH}" w:type="dxa"/><w:tblBorders>${border("bottom", "CDD9E7")}${border("insideH", "D7E0EB")}</w:tblBorders>` +
+    `<w:tblLayout w:type="fixed"/><w:tblCellMar>${margin("top", 74)}${margin("left", 112)}${margin("bottom", 74)}${margin("right", 112)}</w:tblCellMar>`;
+  const head = row(table.headers, "E5EDF7", "ReportHead", true);
+  const body = table.rows.map((r, at) => row(r, variant || at % 2 ? "F2F6FB" : "FFFFFF", variant === "metrics" ? "ReportMetric" : "ReportCell")).join("");
+  return `<w:tbl><w:tblPr>${columns}</w:tblPr><w:tblGrid>${grid}</w:tblGrid>${head}${body}</w:tbl>`;
+}
+
+function wordMetrics(entries: ReportDocument["meta"], links: Hyperlinks, variant: "metadata" | "metrics") {
+  return wordTable({
+    kind: "table",
+    headers: entries.map(([label]) => label),
+    widths: [25, 25, 25, 25],
+    rows: [entries.map(([, value]) => value)],
+  }, links, variant);
+}
+
+function wordBlock(block: Block, links: Hyperlinks): string {
+  switch (block.kind) {
+    case "heading": return p(run(block.text), `Heading${block.level}`, block.newPage ? "<w:pageBreakBefore/>" : "");
+    case "label": return p(run(block.text), "ReportLabel");
+    case "paragraph": return p(run(block.text));
+    case "lead": return p(run(block.text), "Normal", "<w:keepNext/>");
+    case "note": return p(run(block.text), "ReportNote");
+    case "code": return p(run(block.text), "ReportCode");
+    case "list": return block.items.map((item) => p(run(`•\t${item}`), "ReportList")).join("");
+    case "severity": return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta");
+    case "metrics": return wordMetrics(block.entries, links, "metrics");
+    case "table": return wordTable(block, links);
+  }
+}
+
+const relation = (id: string, type: string, target: string, external = false) =>
+  `<Relationship Id="${id}" Type="${OFFICE_REL}/${type}" Target="${exportText(target)}"${external ? ' TargetMode="External"' : ""}/>`;
+const relations = (body: string) => `${XML}<Relationships xmlns="${PACKAGE_REL}">${body}</Relationships>`;
+const override = (part: string, type: string) =>
+  `<Override PartName="/word/${part}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`;
+const TYPES = `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+${override("document", "document.main")}${override("styles", "styles")}${override("footer1", "footer")}
+</Types>`;
+
+export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
+  const ids = new Map<string, string>();
+  const links: Hyperlinks = {
+    id(url) {
+      const prev = ids.get(url);
+      if (prev) return prev;
+      const id = `rId${ids.size + 3}`;
+      ids.set(url, id);
+      return id;
+    },
+  };
+  const body = p(run(REPORT_TITLE), "Title") + wordMetrics(doc.meta, links, "metadata") +
+    doc.blocks.map((block) => wordBlock(block, links)).join("\n");
+  const section = `<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="${A4_WIDTH}" w:h="${A4_HEIGHT}"/>` +
+    `<w:pgMar w:top="850" w:right="${SIDE_MARGIN}" w:bottom="950" w:left="${SIDE_MARGIN}" w:header="400" w:footer="430" w:gutter="0"/></w:sectPr>`;
+  const pageNumber = `<w:fldSimple w:instr=" PAGE ">${run("1")}</w:fldSimple>`;
+  return zip([
+    { name: "[Content_Types].xml", data: TYPES },
+    { name: "_rels/.rels", data: relations(relation("rId1", "officeDocument", "word/document.xml")) },
+    { name: "word/_rels/document.xml.rels", data: relations(
+      relation("rId1", "styles", "styles.xml") + relation("rId2", "footer", "footer1.xml") +
+      [...ids].map(([url, id]) => relation(id, "hyperlink", url, true)).join(""),
+    ) },
+    { name: "word/document.xml", data: `${XML}<w:document xmlns:w="${WORD}" xmlns:r="${OFFICE_REL}"><w:body>${body}${section}</w:body></w:document>` },
+    { name: "word/styles.xml", data: STYLES },
+    { name: "word/footer1.xml", data: `${XML}<w:ftr xmlns:w="${WORD}">${p(run("Security check report  ·  Page ") + pageNumber, "Footer")}</w:ftr>` },
+  ], now);
+}

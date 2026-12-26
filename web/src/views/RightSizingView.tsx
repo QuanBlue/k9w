@@ -14,6 +14,7 @@ import { withStepUp } from "../auth/stepup";
 import { currentCluster } from "../cluster";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Picker } from "../components/Picker";
+import { downloadBytes } from "../download";
 import { favourites } from "../favs";
 import type { Action, Binding } from "../keys";
 import {
@@ -37,7 +38,6 @@ import {
 } from "../rightsizing";
 import { ALL_NS, type Route } from "../router";
 import {
-  downloadBytes,
   getSizingReport,
   GROUP_WL_COLS,
   groupsOf,

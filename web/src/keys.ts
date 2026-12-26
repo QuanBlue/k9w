@@ -217,6 +217,7 @@ export type Action =
   | "secTab"
   | "secSeverity"
   | "secRefresh"
+  | "secExport"
   | "retry";
 
 /**
@@ -419,7 +420,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["v"], action: "alSeverity", help: "Filter by severity (cycle)", hintLabel: "Severity", ctx: "alertsview", group: "general", hint: true },
   { keys: ["t"], action: "alState", help: "Filter by state: active, silenced, inhibited (cycle)", hintLabel: "State", ctx: "alertsview", group: "general", hint: true },
   { keys: ["r"], action: "alRefresh", help: "Read the alerts again", ctx: "alertsview", group: "general" },
-  // security check (:security): d/Enter details, s scan (when allowed), o open, e edit, x accept/end, a ask AI, [ / ] tabs, v severity, r refresh
+  // security check (:security): d/Enter details, s scan, o open, e edit, x accept/end, a ask AI, [ / ] tabs, v severity, r refresh, E export
   { keys: ["d"], action: "describe", help: "Details of the finding: risk, evidence, chain, fix and verification", hintLabel: "Details", ctx: "securityview", group: "resource", hint: true },
   { keys: ["o"], action: "secOpen", help: "Open the object of the finding", hintLabel: "Object", ctx: "securityview", group: "resource", hint: true },
   { keys: ["e"], action: "secEdit", help: "Edit the object with the YAML editor", hintLabel: "Edit", ctx: "securityview", group: "resource", hint: true },
@@ -429,6 +430,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["]", "["], action: "secTab", help: "Next / previous tab", hintLabel: "Next/prev tab", ctx: "securityview", group: "navigation", hint: true },
   { keys: ["v"], action: "secSeverity", help: "Filter by severity (cycle)", hintLabel: "Severity", ctx: "securityview", group: "general", hint: true },
   { keys: ["r"], action: "secRefresh", help: "Read the report again", ctx: "securityview", group: "general" },
+  { keys: ["E"], action: "secExport", help: "Export the security report as HTML or Word", ctx: "securityview", group: "general" },
   { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse the problem", ctx: "securityview", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand the problem", ctx: "securityview", group: "navigation" },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).

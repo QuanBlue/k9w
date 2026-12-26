@@ -543,16 +543,3 @@ export function projectionCells(current: number, r: ProjectionResult): string[][
   const now = { cpuMilli: current ? t.cpuSuggested / current : 0, memMiB: current ? t.memSuggested / current / 1048576 : 0, pvcGiB: current ? toGiB(t.pvcAfter) / current : 0 };
   return [line("Now", current, 1, t, now), ...r.rows.map((x) => line(x.label, x.users, x.factor, x.totals, x.perUser, x.workersSuggested, x.workersP95))];
 }
-
-/** Offers bytes as a file download. */
-export function downloadBytes(name: string, mime: string, bytes: Uint8Array): void {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.rel = "noopener";
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}

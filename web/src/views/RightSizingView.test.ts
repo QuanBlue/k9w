@@ -36,7 +36,7 @@ vi.mock("../api", async (orig) => ({
 
 vi.mock("../auth/stepup", () => ({ withStepUp: (f: () => unknown) => f() }));
 
-vi.mock("../sizing", async (orig) => ({ ...(await orig<typeof import("../sizing")>()), downloadBytes: (...a: unknown[]) => h.download(...a) }));
+vi.mock("../download", () => ({ downloadBytes: (...a: unknown[]) => h.download(...a) }));
 
 vi.mock("../table/model", async (orig) => {
   const real = await orig<typeof import("../table/model")>();

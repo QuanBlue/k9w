@@ -9,6 +9,8 @@ import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount,
 import { assistantOn } from "../ai/visibility";
 import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
+import { Picker } from "../components/Picker";
+import { downloadBytes } from "../download";
 import { withRetryCtx, type Action, type Binding } from "../keys";
 import {
   acceptSecurityFinding,
@@ -46,6 +48,7 @@ import {
   type SecurityTab,
   type Severity,
 } from "../security";
+import type { SecurityExportKind } from "../securityExport";
 import { createTableModel } from "../table/model";
 import { isPageHidden, onVisibilityChange } from "../viewLoad";
 import { writeErrorText } from "../writes";
@@ -56,6 +59,10 @@ import { focusGrid, TableFrame, tableKeys } from "./TableView";
 
 const REFRESH_MS = 60_000;
 const RUNNING_POLL_MS = 2_000;
+const EXPORT_ITEMS = [
+  { value: "html", label: "HTML", note: "(.html)" },
+  { value: "docx", label: "Word", note: "(.docx)" },
+];
 
 export default function SecurityView(): JSX.Element {
   const env = useEnv();
@@ -66,6 +73,7 @@ export default function SecurityView(): JSX.Element {
   const [sevFilter, setSevFilter] = createSignal<Severity | "">("");
   const [scanning, setScanning] = createSignal(false);
   const [showGaps, setShowGaps] = createSignal(false);
+  const [exportOpen, setExportOpen] = createSignal(false);
   // The problems whose findings are shown under their row.
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [detailId, setDetailId] = createSignal<string | null>(null);
@@ -81,6 +89,7 @@ export default function SecurityView(): JSX.Element {
   const aiOn = () => assistantOn(env.me);
   const canScan = () => !!report()?.canScan;
   const canEdit = () => !env.me.features.readOnly;
+  const canExport = () => !!report() && report()!.state !== "never";
 
   const listed = createMemo(() => findingsForTab(report(), tab(), sevFilter()));
   const groups = createMemo(() => groupFindings(listed()));
@@ -298,14 +307,39 @@ export default function SecurityView(): JSX.Element {
     }
   }
 
+  function closeExport() {
+    setExportOpen(false);
+    focusGrid();
+  }
+
+  async function exportReport(kind: SecurityExportKind) {
+    closeExport();
+    const snapshot = report();
+    if (!snapshot || snapshot.state === "never") return;
+    const meta = { cluster: env.me.cluster || env.me.clusterId || "", exportedBy: env.me.username, now: new Date() };
+    try {
+      const { buildSecurityExport } = await import("../securityExport");
+      if (!alive) return;
+      const file = buildSecurityExport(kind, snapshot, meta);
+      downloadBytes(file.name, file.mime, file.bytes);
+      env.flash(`Exported ${file.name}`, "ok");
+    } catch {
+      if (alive) env.flash("Could not export the security report", "err");
+    }
+  }
+
   function stepTab(delta: number) {
     const i = Math.max(0, SECURITY_TABS.findIndex((t) => t.id === tab()));
     setTab(SECURITY_TABS[(i + delta + SECURITY_TABS.length) % SECURITY_TABS.length]!.id);
   }
 
   function act(b: Binding, e: KeyboardEvent) {
-    if (detailId() || accepting()) return;
+    if (detailId() || accepting() || exportOpen()) return;
     if (b.action === "retry" || b.action === "secRefresh") return void load(false);
+    if (b.action === "secExport") {
+      if (canExport()) setExportOpen(true);
+      return;
+    }
     const inside = openUnderCursor();
     if ((b.action === "escape" || b.action === "collapse") && inside) {
       // The cursor goes back to the problem's row before its findings leave the table.
@@ -348,6 +382,7 @@ export default function SecurityView(): JSX.Element {
     if (!canScan()) hidden.push("secScan", "secAccept");
     if (!canEdit()) hidden.push("secEdit");
     if (!aiOn()) hidden.push("secAsk");
+    if (!canExport()) hidden.push("secExport");
     env.setView({
       ctxs: withRetryCtx(["global", "nav", "table", "securityview"], !!problem()),
       labels: { select: "Details" },
@@ -471,6 +506,17 @@ export default function SecurityView(): JSX.Element {
                 >
                   &lt;r&gt; Refresh
                 </button>
+                <button
+                  type="button"
+                  class="btn btn-dim"
+                  disabled={!canExport()}
+                  title="Export the security report (Shift+E)"
+                  aria-haspopup="dialog"
+                  aria-expanded={exportOpen()}
+                  onClick={() => setExportOpen(true)}
+                >
+                  &lt;E&gt; Export
+                </button>
               </div>
             </div>
 
@@ -587,6 +633,12 @@ export default function SecurityView(): JSX.Element {
           </div>
         }
       />
+
+      <Show when={exportOpen()}>
+        <div data-modal="" style={{ display: "contents" }}>
+          <Picker title="Export security report" items={EXPORT_ITEMS} onPick={(value) => void exportReport(value as SecurityExportKind)} onCancel={closeExport} />
+        </div>
+      </Show>
 
       <Show when={detailEntry()}>
         {(entry) => (

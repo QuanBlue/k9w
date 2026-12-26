@@ -274,6 +274,7 @@ Available per cluster when enabled in **Admin > Clusters > Edit > General > Secu
 | `v` | Cycle severity filter |
 | `/` | Filter findings |
 | `r` | Read the report again |
+| `E` | Export the security report as HTML or Word |
 | `Esc` | Close the detail panel or dialog, clear filter, or go back |
 
 ### Alerts view (`:alerts`)
@@ -576,7 +577,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
 | `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `[` `]` switch tabs (Workloads, Volumes, Nodes, Projection), `0`-`9` switch namespaces, `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `v` groups, `o` options, `x` exports, `r` reads again (only when the server has right-sizing on) |
 | `:traffic [ns\|all]` `:tm` | Service traffic map: graph first, `v` graph/table, `t` window (`15m`, `1h`, `24h`, `7d`), `e` only failing, `Enter` edge detail or workload details, `f` focus object, `h` 1/2 hops in focus mode, `n` hide namespaces, `o` calls with other namespaces, `b` group by namespace / role, `i` save image, `d` describe, `0`-`9` namespaces, `/` filter, `r` read again (only when enabled for this cluster) |
-| `:security` | Security check of this cluster: exposed endpoints, image CVEs, unsafe settings and wide rights; `Enter`/`d` details, `o` open object, `e` edit, `s` scan, `x` accept/end acceptance, `a` ask assistant, `[`/`]` tabs, `v` severity, `/` filter, `r` read again (only when enabled for this cluster and for super-admins or cluster admins) |
+| `:security` | Security check of this cluster: exposed endpoints, image CVEs, unsafe settings and wide rights; `Enter`/`d` details, `o` open object, `e` edit, `s` scan, `x` accept/end acceptance, `a` ask assistant, `[`/`]` tabs, `v` severity, `/` filter, `r` read again, `E` export (only when enabled for this cluster and for super-admins or cluster admins) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.

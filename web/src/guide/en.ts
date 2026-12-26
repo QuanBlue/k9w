@@ -549,6 +549,7 @@ export const en: Section[] = [
           { text: "`:security` shows what an attacker could use in this cluster, ordered worst first (the same problem on several objects is one row; click it or press `Enter` to show them under it): exposed endpoints, vulnerable container images, unsafe workload settings and overly wide RBAC rights. It is off by default and shown only to `k9w:super-admin` and the k9w cluster admins of the cluster." },
           { text: "The header shows when the last scan finished, when the next scheduled scan runs, counts of active findings by severity and a list of what was not checked (gaps). Use the tabs (`All`, `Endpoints`, `Images`, `Settings`, `Access`, `Accepted`, `Resolved`) or `[` / `]` to switch groups, `/` to filter, and click column headers to sort." },
           { text: "Press `Enter` or `d` on a finding for its details: risk, evidence, the route chain from edge to service (`Via`), inside and public paths, image CVE tables with KEV and EPSS, a copyable fix sample, verification steps and the Secrets or ConfigMaps to rotate." },
+          { text: "Choose Export next to Refresh or press `E` (Shift+E) to download the full security report as printable HTML or a Word document. The export includes all available findings, accepted risks, resolved findings and scan gaps, regardless of the tab or filter." },
           { text: "Only a super-admin can start an on-demand scan (`s`), accept a risk with a reason and end date up to 180 days (`x`), or end an acceptance (each needs two-factor step-up). Accepted findings leave the active counts and move to the `Accepted` tab. Pressing `o` opens the object, `e` opens the normal YAML editor, and `a` asks the assistant to explain that finding by ID.", need: "super-admin" },
           {
             keys: [
@@ -562,6 +563,7 @@ export const en: Section[] = [
               ["v", "Cycle severity filter"],
               ["/", "Filter findings"],
               ["r", "Read the report again"],
+              ["E", "Export the security report as HTML or Word"],
             ],
           },
           { text: "A super-admin turns the security check on per cluster in Admin > Clusters > Edit > General > Security check, or for every cluster with Helm (`security.enabled`). New critical findings can also notify chat channels through the `security-finding` alert rule." },

@@ -214,11 +214,12 @@ const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, lo
 const EXP_RANK: Record<string, number> = { public: 0, possible: 1, cluster: 2, "": 3 };
 
 export function severityRank(s: Severity | string): number {
-  return SEV_RANK[s as Severity] ?? 9;
+  return Object.hasOwn(SEV_RANK, s) ? SEV_RANK[s as Severity] : 9;
 }
 
 export function exposureRank(e: Exposure | string | undefined): number {
-  return EXP_RANK[e ?? ""] ?? 9;
+  const exposure = e ?? "";
+  return Object.hasOwn(EXP_RANK, exposure) ? EXP_RANK[exposure]! : 9;
 }
 
 /** Text label with distinct prefix symbol so colour is never the only sign of severity. */
@@ -374,7 +375,7 @@ export function severityCounts(findings: readonly Finding[] | undefined): Record
   const counts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
   for (const f of findings ?? []) {
     if (f.accepted) continue;
-    if (f.severity in counts) counts[f.severity]++;
+    if (Object.hasOwn(counts, f.severity)) counts[f.severity]++;
   }
   return counts;
 }

@@ -43,6 +43,7 @@ With Helm, for every cluster:
 - **One row per problem:** the same finding on several objects is one row with its count; click it or press <kbd>Enter</kbd> to show them under the row, as a tree; click again or press <kbd>Esc</kbd> to close. A filter searches every finding.
 - **Progress:** while a scan runs, a bar shows its step (workloads and services, settings and rights, endpoints, image reports), the endpoints checked so far, the time taken and how long the last scan took.
 - **Header:** shows the state of the last scan (time or error), the next scheduled scan, what was checked, active counts per severity (`CRIT`, `HIGH`, `MED`, `LOW`), and a **Scan** button when you are allowed to trigger an on-demand scan.
+- **Export:** choose **Export** next to **Refresh** and select **HTML** or **Word**. The file includes scan coverage, all available findings grouped by problem, accepted risks and resolved findings, regardless of the selected tab or filters. Open the HTML file in a browser to print it or save it as a PDF.
 - **Not checked (gaps):** sits directly above the table so missing checks cannot be mistaken for a safe cluster.
 - **Tabs:** `All`, `Endpoints`, `Images`, `Settings`, `Access`, `Accepted` and `Resolved` (findings that disappeared in the last 7 days).
 - **Table:** sorted worst first (`SEVERITY`, `TITLE`, `OBJECT`, `EXPOSURE`, `FIRST SEEN`), with the normal `/` filter, column sorting and k9s keyboard navigation.
@@ -68,6 +69,7 @@ With Helm, for every cluster:
 | <kbd>v</kbd> | Cycle severity filter |
 | <kbd>/</kbd> | Filter rows |
 | <kbd>r</kbd> | Read the report again |
+| <kbd>Shift</kbd>+<kbd>E</kbd> | Export the security report as HTML or Word |
 | <kbd>Esc</kbd> | Close detail/dialog, clear filter, or go back |
 
 Press <kbd>?</kbd> in the view for all keys.

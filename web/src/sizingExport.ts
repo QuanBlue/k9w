@@ -6,7 +6,8 @@
 import type { Period } from "./rightsizing";
 import { toGiB, verdictText, vmOf, type FullReport, type ProjectionResult, type ProjInput, type SizingOpts, type Tab } from "./sizing";
 import { formatCompactYMD, formatYMDHMS } from "./timezone";
-import { cellRef, colName, Style, xlsx, zip, type XCell, type XSheet } from "./xlsx";
+import { cellRef, colName, Style, xlsx, type XCell, type XSheet } from "./xlsx";
+import { zip } from "./zip";
 
 export type ColType = "text" | "int" | "gib" | "cores" | "num";
 

@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import { buildSecurityDocx, buildSecurityExport, buildSecurityHtml } from "./securityExport";
+import { FAKE_EXPORT_META, FAKE_REPORT } from "./test/securityReport";
+import { unzip } from "./test/zip";
+
+const HOSTILE = '<script>alert("x")</script> & \u202e\u0001\uD800\uFFFE';
+const ESCAPED = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; ‹U+202E›";
+
+function hostileReport() {
+  const report = structuredClone(FAKE_REPORT);
+  report.state = "running";
+  report.truncated = 13;
+  report.gaps[0]!.text = HOSTILE;
+  report.findings[2]!.title = HOSTILE;
+  report.findings[2]!.container = HOSTILE;
+  report.findings[2]!.evidence = [HOSTILE];
+  report.advice[report.findings[2]!.rule]!.sample = `value: ${HOSTILE}\n  nested: true`;
+  report.findings[1]!.image!.cves!.push({ id: 'javascript:alert(1)"', package: HOSTILE, severity: "high" });
+  return report;
+}
+
+function expectReportOrder(content: string) {
+  const headings = ["Security check report", "Cluster", "Scan finished", "Exported at", "Exported by",
+    "Summary", "Not checked", "Problem index", "Problem details", "Accepted risks", "Resolved findings"];
+  let after = 0;
+  for (const heading of headings) {
+    const index = content.indexOf(heading, after);
+    expect(index, heading).toBeGreaterThanOrEqual(after);
+    after = index + heading.length;
+  }
+  expect(content).toContain("5 active · 1 accepted · 1 resolved");
+  expect(content).toContain("Unchecked parts are not safe");
+  expect(content).toContain("37 workloads");
+  expect(content).toContain("checkout-api");
+  expect(content).toContain("catalog-api");
+  expect(content).toContain("returns-worker");
+  expect(content).toContain("checkout-database");
+  expect(content).toContain("Sample YAML");
+  expect(content).toContain("How to verify");
+  expect(content).toContain("CVE-2026-900103");
+  expect(content).toContain("47.2%");
+  expect(content).toContain("3.0.15-r1");
+  expect(content).toContain("sam.ops@example.test");
+  expect(content).toContain("Until (UTC)");
+  expect(content).toContain("2027-01-20 00:00:00");
+  expect(content).toContain("A non-root build is scheduled for January");
+  expect(content).toContain("Namespace has no network policy");
+}
+
+describe("HTML security export", () => {
+  it("has printable tables, groups problems worst first and keeps the full snapshot", () => {
+    const html = buildSecurityHtml(FAKE_REPORT, FAKE_EXPORT_META);
+    expectReportOrder(html);
+    expect(html).toMatch(/<h3>Management endpoint exposed<\/h3>[\s\S]+<h3>Container image has vulnerable packages<\/h3>/);
+    expect(html).toMatch(/Management endpoint exposed<\/td><td>2<\/td><td>Public \(config\)/);
+    expect(html).toMatch(/Container image has vulnerable packages<\/td><td>2<\/td><td>Cluster/);
+    expect(html.match(/<h3>Management endpoint exposed<\/h3>/g)).toHaveLength(1);
+    expect(html.match(/<h4>Image vulnerabilities<\/h4>/g)).toHaveLength(1);
+    expect(html).toContain('class="chip"');
+    expect(html).toContain("<thead>");
+    expect(html).toContain("table-header-group");
+    expect(html).toContain("break-before: page");
+    expect(html).toContain("overflow-wrap: anywhere");
+    expect(html).toContain('href="https://nvd.nist.gov/vuln/detail/CVE-2026-900101"');
+    expect(html).not.toMatch(/<script|<link|@import|<img|src=/i);
+  });
+
+  it("escapes hostile cluster strings and only links validated CVE IDs", () => {
+    const html = buildSecurityHtml(hostileReport(), { ...FAKE_EXPORT_META, cluster: HOSTILE });
+    expect(html).toContain(ESCAPED);
+    expect(html).toContain('javascript:alert(1)&quot;');
+    expect(html).not.toMatch(/<script|href="javascript:|[\u0001\uD800\uFFFE]/u);
+    expect(html).toContain("A scan is still running");
+    expect(html).toContain("omitted 13 lower-priority findings");
+  });
+
+  it("explains limited coverage even when a scan returns empty lists", () => {
+    const html = buildSecurityHtml({ ...FAKE_REPORT, state: "running", finished: undefined, findings: [], gaps: [], resolved: [] }, FAKE_EXPORT_META);
+    expect(html).toContain("The first scan is still running");
+    expect(html).toContain("Unchecked parts are not safe");
+    expect(html).toContain("The scan recorded no specific gaps");
+    expect(html).toContain("There are no current findings");
+    expect(html).not.toContain(">Problem details</h2>");
+  });
+});
+
+describe("Word security export", () => {
+  it("packages Word parts, styled headings, a repeating table header and an A4 page footer", () => {
+    const parts = unzip(buildSecurityDocx(FAKE_REPORT, FAKE_EXPORT_META));
+    expect(Object.keys(parts).sort()).toEqual([
+      "[Content_Types].xml", "_rels/.rels", "word/_rels/document.xml.rels", "word/document.xml", "word/footer1.xml", "word/styles.xml",
+    ]);
+    const doc = parts["word/document.xml"]!;
+    expectReportOrder(doc);
+    expect(doc).toContain('<w:pStyle w:val="Heading1"/>');
+    expect(doc).toContain('<w:pStyle w:val="Heading2"/>');
+    expect(doc).toContain("<w:tblHeader/>");
+    expect(doc).toContain('<w:shd w:val="clear"');
+    expect(doc).toContain('<w:pStyle w:val="ReportCode"/>');
+    expect(doc).toContain('w:pgSz w:w="11906" w:h="16838"');
+    expect(doc).toContain('w:footerReference w:type="default" r:id="rId2"');
+    expect(parts["word/footer1.xml"]).toContain('w:instr=" PAGE "');
+    expect(parts["word/styles.xml"]).toContain('w:outlineLvl w:val="0"');
+    expect(parts["word/styles.xml"]).toContain('w:outlineLvl w:val="1"');
+    expect(parts["word/styles.xml"]).toContain('w:ascii="Consolas"');
+
+    const types = parts["[Content_Types].xml"]!;
+    expect(types).toContain('Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"');
+    for (const [part, mime] of [["document", "document.main"], ["styles", "styles"], ["footer1", "footer"]]) {
+      expect(types).toContain(`PartName="/word/${part}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${mime}+xml"`);
+    }
+    expect(parts["_rels/.rels"]).toContain('/officeDocument" Target="word/document.xml"');
+    const rels = parts["word/_rels/document.xml.rels"]!;
+    expect(rels).toContain('/styles" Target="styles.xml"');
+    expect(rels).toContain('/footer" Target="footer1.xml"');
+    expect(rels).toContain('/hyperlink" Target="https://nvd.nist.gov/vuln/detail/CVE-2026-900101" TargetMode="External"');
+    expect(doc).toContain('<w:hyperlink r:id="rId3">');
+  });
+
+  it("renders hostile data as escaped text, strips illegal XML characters and rejects malformed links", () => {
+    const parts = unzip(buildSecurityDocx(hostileReport(), { ...FAKE_EXPORT_META, exportedBy: HOSTILE }));
+    const doc = parts["word/document.xml"]!;
+    expect(doc).toContain(ESCAPED);
+    expect(doc).toContain('javascript:alert(1)&quot;');
+    expect(doc).toContain("<w:br/>");
+    expect(doc).toContain("A scan is still running");
+    expect(doc).toContain("omitted 13 lower-priority findings");
+    for (const xml of Object.values(parts)) expect(xml).not.toMatch(/<script|[\u0001\uD800\uFFFE]/u);
+    expect(parts["word/_rels/document.xml.rels"]).not.toContain("javascript:");
+  });
+
+  it("provides safe download names and the expected MIME types", () => {
+    const meta = { ...FAKE_EXPORT_META, cluster: "../shop/cluster" };
+    expect(buildSecurityExport("html", FAKE_REPORT, meta)).toMatchObject({
+      name: "k9w-security-shop-cluster-2026-12-26.html", mime: "text/html;charset=utf-8",
+    });
+    expect(buildSecurityExport("docx", FAKE_REPORT, meta)).toMatchObject({
+      name: "k9w-security-shop-cluster-2026-12-26.docx",
+      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+  });
+});

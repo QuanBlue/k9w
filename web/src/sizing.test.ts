@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMetricsSource, getMetricsSource, getSizingSwitch, putMetricsSource, putSizingSwitch, setCsrfToken, testMetricsSource } from "./api";
+import { downloadBytes } from "./download";
 import {
   EMPTY_OPTS,
   emptyProjection,
@@ -24,7 +25,6 @@ import {
   saveOpts,
   saveProjection,
   titleText,
-  downloadBytes,
   toGiB,
   verdictText,
   vmOf,

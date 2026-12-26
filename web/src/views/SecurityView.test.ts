@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   acceptSecurityFinding: vi.fn(),
   endSecurityAcceptance: vi.fn(),
   askFinding: vi.fn(),
+  download: vi.fn(),
   clipboardWrite: vi.fn(async () => {}),
 }));
 
@@ -44,6 +45,10 @@ vi.mock("../security", async (orig) => {
 
 vi.mock("../auth/stepup", () => ({
   withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
+}));
+
+vi.mock("../download", () => ({
+  downloadBytes: (name: string, mime: string, bytes: Uint8Array) => h.download(name, mime, bytes),
 }));
 
 vi.mock("../table/model", async (orig) => {
@@ -255,6 +260,7 @@ beforeEach(() => {
   h.tableKeys.mockReset().mockReturnValue(false);
   h.withStepUp.mockReset().mockImplementation((fn: () => Promise<unknown>) => fn());
   h.askFinding.mockReset();
+  h.download.mockReset();
   h.clipboardWrite.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText: h.clipboardWrite } });
   vi.stubGlobal("document", {
@@ -288,6 +294,52 @@ afterEach(() => {
 });
 
 describe("SecurityView", () => {
+  it("disables export before the first scan", async () => {
+    h.report = { ...FIXTURE_REPORT, state: "never" };
+    const m = mount();
+    const button = findAll(m.root, "button").find((b) => textOf(b).includes("Export"))!;
+    expect(button.props.disabled).toBe(true);
+    await flush();
+    expect(button.props.disabled).toBe(true);
+    expect(h.viewHandle?.hidden).toContain("secExport");
+    m.dispose();
+  });
+
+  it("exports the loaded snapshot from a filtered tab and closes the picker on Escape or backdrop click", async () => {
+    const m = mount({ cluster: "Test lab" });
+    await flush();
+    const button = findAll(m.root, "button").find((b) => textOf(b).includes("Export"))!;
+    expect(button.props.disabled).toBe(false);
+    const key = (action: string, value = "") => h.viewHandle?.act({ action } as Binding, { key: value } as KeyboardEvent);
+    key("secTab", "]");
+    key("secSeverity");
+    key("secExport");
+    expect(textOf(m.root)).toContain("Export security report");
+    const onKey = vi.mocked(document.addEventListener).mock.calls.findLast(([event]) => event === "keydown")![1] as EventListener;
+    onKey({ key: "Escape", preventDefault: vi.fn() } as unknown as KeyboardEvent);
+    expect(textOf(m.root)).not.toContain("Export security report");
+
+    button.props.onClick();
+    const backdrop = findAll(m.root, "div").find((d) => "data-menu" in d.props)!;
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop, preventDefault: vi.fn() });
+    expect(textOf(m.root)).not.toContain("Export security report");
+
+    button.props.onClick();
+    const html = findAll(m.root, "div").find((d) => d.props.role === "option" && textOf(d).includes("HTML"))!;
+    html.props.onClick();
+    await vi.dynamicImportSettled();
+    expect(h.getSecurityReport).toHaveBeenCalledTimes(1);
+    expect(h.download).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^k9w-security-Test-lab-.*\.html$/), "text/html;charset=utf-8", expect.any(Uint8Array));
+    const content = new TextDecoder().decode(h.download.mock.calls[0]![2]);
+    for (const finding of [...FIXTURE_REPORT.findings, ...FIXTURE_REPORT.resolved!]) {
+      expect(content).toContain(finding.title);
+    }
+    expect(content).toContain("Test lab");
+    expect(content).toContain("alice");
+    expect(m.flashes).toContainEqual([expect.stringMatching(/^Exported .*\.html$/), "ok"]);
+    m.dispose();
+  });
+
   it("renders header scan state, severity counts, gaps notice, tabs, and triggers scan with step-up when canScan", async () => {
     const m = mount();
     await flush();

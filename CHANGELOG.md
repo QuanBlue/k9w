@@ -7,32 +7,28 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- AI assistant: sending the question about a security finding again, after a lost connection for
-  one, explains that finding instead of answering that none was attached.
-- AI assistant: the suggested questions are in Vietnamese when that is the answer language.
-
-### Changed
-
-- Security check: findings of the same problem are one row; `Enter` lists them. Only a critical
-  row is coloured as a whole, and the list of parts not checked is folded to one line.
+## [1.5.1] - 2026-12-26
 
 ### Added
 
 - Security check: a running scan shows a progress bar, its step, the endpoints checked and the
   time it has taken. The empty table says that it is scanning.
 
-### Fixed
-
-- Traffic map: the details panel keeps one width when you switch between Details, Describe, Pods
-  and Logs. Drag its edge to change it.
-
 ### Changed
 
+- Security check: findings of the same problem are one row; `Enter` lists them. Only a critical
+  row is coloured as a whole, and the list of parts not checked is folded to one line.
 - Traffic map: the legend says that a line without an arrowhead has an unknown direction.
 - AI assistant: an attached file has an icon for its kind (table, config, script, log, text).
 - Traffic map: **Full page** is an icon next to the close button of the panel.
+
+### Fixed
+
+- AI assistant: sending the question about a security finding again, after a lost connection for
+  one, explains that finding instead of answering that none was attached.
+- AI assistant: the suggested questions are in Vietnamese when that is the answer language.
+- Traffic map: the details panel keeps one width when you switch between Details, Describe, Pods
+  and Logs. Drag its edge to change it.
 
 ## [1.5.0] - 2026-12-26
 

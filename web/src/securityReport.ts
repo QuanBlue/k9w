@@ -219,7 +219,9 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
           JSON.stringify([o.group ?? "", o.kind, o.namespace ?? "", o.name]),
         )));
         const widest = group.reduce((a, b) => exposureRank(b.exposure) < exposureRank(a.exposure) ? b : a);
-        return [severityCell(first.severity), first.title, String(objects.size), exposure(widest)];
+        // Accepted findings are not in the summary counts, so their row says why it is here.
+        const title = group.every((f) => f.accepted) ? `${first.title} (accepted risk)` : first.title;
+        return [severityCell(first.severity), title, String(objects.size), exposure(widest)];
       }))
       : paragraph("There are no current findings in this report."),
   );

@@ -7,6 +7,8 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-26
+
 ### Changed
 
 - Security check: each kind of open endpoint has its own title and says what it is and what
@@ -15,6 +17,13 @@ All notable changes to k9w are listed here. The format follows
   in the chat and as the conversation's name in History.
 - Security check: a problem with several findings now expands in place as a tree (click, `Enter`
   or the arrow keys) instead of replacing the table.
+
+### Fixed
+
+- Security check: the sample that blocks an endpoint names the path of the finding, not the
+  Go profiler's.
+- Security check: the title column stays on a narrow window, and rows on screen follow a new
+  scan instead of keeping what they showed before.
 
 ## [1.5.1] - 2026-12-26
 

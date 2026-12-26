@@ -130,14 +130,16 @@ type probePlan struct {
 	apiAddrs                    map[netip.Addr]bool
 	base, actuatorBase, control string
 	portName                    string
-	proxySafe, skipActuator     bool
-	readEndpoints               func(context.Context) bool
+	proxySafe                   bool
+	// gateways forward some paths of this port to other services.
+	gateways      []springConfig
+	readEndpoints func(context.Context) bool
 
 	// Scan issues the control and then probes the same target serially.
 	// Guard this in case a caller shares a scoped context between goroutines.
-	mu                     sync.Mutex
-	controlDone, protected bool
-	controlMatches         uint32
+	mu             sync.Mutex
+	controlDone    bool
+	controlMatches uint32
 }
 
 func (p *probePlan) path(spec probeSpec) string {
@@ -160,15 +162,47 @@ func (p *probePlan) allow(t Target) (int, bool) {
 		!safePrefix(p.base) || !safePrefix(p.actuatorBase) {
 		return 0, false
 	}
+	if !p.forwardsSafely(t.Path) {
+		return 0, false
+	}
 	if t.Path == p.control && controlPattern.MatchString(t.Path) {
 		return -1, true
 	}
 	for n, spec := range probeSpecs {
-		if (!spec.actuator || !p.skipActuator) && t.Path == p.path(spec) {
+		if t.Path == p.path(spec) {
 			return n, true
 		}
 	}
 	return 0, false
+}
+
+// forwardsSafely says whether every gateway behind the port would pass the path
+// on, if at all, to a known path that is not one of the never requested ones.
+func (p *probePlan) forwardsSafely(path string) bool {
+	return !slices.ContainsFunc(p.gateways, func(cfg springConfig) bool { return !cfg.forwardsSafely(path) })
+}
+
+func (c springConfig) forwardsSafely(path string) bool {
+	if c.unknown {
+		return false
+	}
+	for _, r := range c.routes {
+		if !slices.ContainsFunc(r.paths, func(m pathMatch) bool { return m.matches(path) }) {
+			continue
+		}
+		dest, ok := path, true
+		for _, f := range r.filters {
+			if dest, ok = f.forward(dest); !ok {
+				return false
+			}
+		}
+		for _, item := range indexOnly {
+			if strings.Contains(strings.ToLower(dest), item.name) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ProxyGetter performs one authenticated GET to the configured Kubernetes API.
@@ -222,7 +256,7 @@ func (p *guardedProber) Probe(ctx context.Context, t Target) (Observation, error
 
 	plan.mu.Lock()
 	defer plan.mu.Unlock()
-	if slot < 0 && plan.controlDone || slot >= 0 && (!plan.controlDone || plan.protected) {
+	if (slot < 0) == plan.controlDone {
 		return Observation{}, errUnsafeTarget
 	}
 	if p.isProxy && (p.proxy == nil || !plan.proxySafe || plan.readEndpoints == nil || !plan.readEndpoints(ctx)) {
@@ -265,7 +299,6 @@ func (p *guardedProber) Probe(ctx context.Context, t Target) (Observation, error
 	observation := Observation{Status: status}
 	if slot < 0 {
 		plan.controlDone = true
-		plan.protected = protected(status)
 		if status == http.StatusOK {
 			for n, spec := range probeSpecs {
 				if matched, _ := fingerprint(spec.fingerprint, data); matched {
@@ -283,10 +316,6 @@ func (p *guardedProber) Probe(ctx context.Context, t Target) (Observation, error
 		observation.Fingerprint, observation.Links = spec.fingerprint, links
 	}
 	return observation, nil
-}
-
-func protected(status int) bool {
-	return status == http.StatusUnauthorized || status == http.StatusForbidden || (status >= 300 && status < 400)
 }
 
 func (p *guardedProber) allowedAddress(addrs []string, apiAddrs map[netip.Addr]bool) (string, bool) {

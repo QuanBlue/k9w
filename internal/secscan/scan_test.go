@@ -90,6 +90,8 @@ func fixture(t *testing.T, addr string, port int, strip, protectedPort, infer bo
 			return cm, nil
 		case coreAPI + "namespaces/shop/endpoints/auth":
 			return []byte(fmt.Sprintf(`{"subsets":[{"addresses":[{"ip":%q,"targetRef":{"kind":"Pod","name":"auth-1","namespace":"shop"}}],"ports":[{"name":"http","port":%d}]}]}`, addr, port)), nil
+		case coreAPI + "namespaces/shop/endpoints/gateway":
+			return []byte(`{"subsets":[{"addresses":[{"ip":"10.2.3.4","targetRef":{"kind":"Pod","name":"gateway-1","namespace":"shop"}}],"ports":[{"name":"http","port":8080}]}]}`), nil
 		case "/apis/gateway.networking.k8s.io/v1/httproutes", "/apis/gateway.networking.k8s.io/v1beta1/httproutes":
 			return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "httproutes"}, "")
 		case rbacAPI + "clusterroles":
@@ -140,10 +142,15 @@ func TestScanGateway(t *testing.T) {
 	for _, tc := range []struct {
 		name                                     string
 		strip, protected, spa, management, infer bool
+		// login is the answer to every path outside the actuator.
+		login int
 	}{
 		{name: "context"},
 		{name: "StripPrefix", strip: true},
 		{name: "protected", protected: true},
+		{name: "login required except actuator", login: 401},
+		{name: "forbidden except actuator", login: 403},
+		{name: "redirect to a login except actuator", strip: true, login: 302},
 		{name: "SPA", spa: true},
 		{name: "management port outside a Service", management: true},
 		{name: "route infers context", infer: true},
@@ -176,17 +183,26 @@ func TestScanGateway(t *testing.T) {
 					io.WriteString(w, "<!doctype html><html><main>Shop</main></html>")
 					return
 				}
+				if tc.management { // the actuator moved to its own port
+					http.NotFound(w, r)
+					return
+				}
 				switch r.URL.Path {
 				case backend:
 					io.WriteString(w, `{"_links":{"self":{"href":"/index"},"env":{"href":"/env"},"heapdump":{"href":"/never"},"some-other-link":{"href":"/not-kept"}}}`)
 				case backend + "/env":
 					io.WriteString(w, `{"activeProfiles":[],"propertySources":[{"name":"systemEnvironment","properties":{"DB_PASSWORD":{"value":"fixture-only-value"}}}]}`)
 				default:
+					if tc.login != 0 {
+						w.Header().Set("Location", "/login")
+						w.WriteHeader(tc.login)
+						return
+					}
 					http.NotFound(w, r)
 				}
 			}), false)
 			now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
-			result, err := Scan(t.Context(), Input{Reader: fixture(t, addr, port, tc.strip, tc.management, tc.infer), Prober: NewDirectProber(netguard.Policy{}), Now: now})
+			result, err := Scan(t.Context(), Input{Reader: fixture(t, addr, port, tc.strip, tc.management, tc.infer), Prober: withoutGateway{NewDirectProber(netguard.Policy{})}, Now: now})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -211,8 +227,8 @@ func TestScanGateway(t *testing.T) {
 				if len(critical)+len(index) != 0 {
 					t.Fatalf("unexpected findings: %+v", result.Findings)
 				}
-				if tc.management && (!hasGap(result, "management_port_not_served") || slices.Contains(paths, backend+"/env")) {
-					t.Fatalf("management port had no coverage gap or was probed: %+v, %v", result.Gaps, paths)
+				if tc.management && (!hasGap(result, "management_port_not_served") || !slices.Contains(paths, backend+"/env")) {
+					t.Fatalf("management port had no coverage gap or the main port was not probed: %+v, %v", result.Gaps, paths)
 				}
 				return
 			}
@@ -234,12 +250,116 @@ func TestScanGateway(t *testing.T) {
 					t.Fatalf("retained %q", forbidden)
 				}
 			}
-			for _, code := range []string{"read_forbidden", "not_served", "gateway_forwarding_port", "images_not_scanned"} {
+			for _, code := range []string{"read_forbidden", "not_served", "probe_failed", "images_not_scanned"} {
 				if !hasGap(result, code) {
 					t.Errorf("missing gap %q", code)
 				}
 			}
 		})
+	}
+}
+
+// withoutGateway keeps a direct probe off the made-up address of the gateway.
+type withoutGateway struct{ Prober }
+
+func (p withoutGateway) Probe(ctx context.Context, t Target) (Observation, error) {
+	if t.Service == "gateway" {
+		return Observation{}, errProbeFailed
+	}
+	return p.Prober.Probe(ctx, t)
+}
+
+// The acceptance case: found, closed, and then shown as resolved although the
+// gateway in front of it is never fully covered.
+func TestScanResolvesClosedEndpoint(t *testing.T) {
+	const env = "/uaa/actuator/env"
+	status := http.StatusOK
+	prober := NewProxyProber(proxyFixture(func(_ context.Context, path string, _ int) (int, []byte, error) {
+		switch {
+		case strings.Contains(path, ":gateway:"):
+			return 0, nil, errors.New("the gateway does not answer")
+		case !strings.HasSuffix(path, env):
+			return 401, nil, nil
+		case status != http.StatusOK:
+			return status, nil, nil
+		}
+		return 200, []byte(`{"propertySources":[{"name":"test"}]}`), nil
+	}))
+	var st clusterState
+	now := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
+	scan := func() []Finding {
+		t.Helper()
+		result, err := Scan(t.Context(), Input{Reader: fixture(t, "10.2.3.5", 8080, false, false, false), Prober: prober, Now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasGap(result, "probe_failed") {
+			t.Fatalf("the gateway has no gap: %+v", result.Gaps)
+		}
+		now = now.Add(time.Hour)
+		return merge(&st, result, now)
+	}
+	open := func() bool {
+		return slices.ContainsFunc(st.Report.Findings, func(f Finding) bool { return f.Rule == "actuator-env" })
+	}
+	if critical := scan(); len(critical) != 1 || critical[0].Endpoint.PublicPath != env || !open() {
+		t.Fatalf("open endpoint not found: %+v", critical)
+	}
+	status = http.StatusServiceUnavailable
+	if scan(); !open() || len(st.Resolved) != 0 {
+		t.Fatal("a temporary error counted as a fix")
+	}
+	status = http.StatusUnauthorized
+	if scan(); open() || len(st.Resolved) != 1 || st.Resolved[0].Finding.Rule != "actuator-env" {
+		t.Fatalf("closed endpoint not resolved: %+v", st.Resolved)
+	}
+}
+
+func TestScanFindsOpenGatewayActuator(t *testing.T) {
+	prober := NewProxyProber(proxyFixture(func(_ context.Context, path string, _ int) (int, []byte, error) {
+		if strings.HasSuffix(path, "/http:gateway:8080/proxy/actuator/gateway/routes") {
+			return 200, []byte(`[{"route_id":"auth","predicate":"Paths: [/uaa/**]","uri":"http://auth:8080"}]`), nil
+		}
+		return 404, nil, nil
+	}))
+	result, err := Scan(t.Context(), Input{Reader: fixture(t, "10.2.3.5", 8080, false, false, false), Prober: prober})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(result.Findings, func(f Finding) bool {
+		return f.Rule == "actuator-gateway-routes" && f.Object.Name == "gateway" && f.Severity == Critical && f.Exposure == ExposurePublic
+	}) {
+		t.Fatalf("open gateway actuator not found: %+v", result.Findings)
+	}
+}
+
+func TestGatewayForwardsSafely(t *testing.T) {
+	all := []pathMatch{{prefix: "/"}}
+	for _, tc := range []struct {
+		name string
+		cfg  springConfig
+		want bool
+	}{
+		{"no route", springConfig{}, true},
+		{"unknown configuration", springConfig{unknown: true}, false},
+		{"other path", springConfig{routes: []gatewayRoute{{paths: []pathMatch{{prefix: "/shop"}}, filters: []pathChange{{set: "/actuator/heapdump"}}}}}, true},
+		{"same path", springConfig{routes: []gatewayRoute{{paths: all}}}, true},
+		{"stripped", springConfig{routes: []gatewayRoute{{paths: all, filters: []pathChange{{strip: 1}}}}}, true},
+		{"rewritten to a dump", springConfig{routes: []gatewayRoute{{paths: all, filters: []pathChange{{set: "/actuator/HeapDump"}}}}}, false},
+		{"not computable", springConfig{routes: []gatewayRoute{{paths: all, filters: []pathChange{{strip: 9}}}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := &probePlan{gateways: []springConfig{{}, tc.cfg}}
+			if got := plan.forwardsSafely("/actuator/env"); got != tc.want {
+				t.Fatalf("forwardsSafely = %v", got)
+			}
+		})
+	}
+	// A plan that is not safe sends nothing at all.
+	g := exposureGraph{services: map[namespaced]service{{"shop", "gateway"}: {}}}
+	plan := &probePlan{target: Target{Namespace: "shop", Service: "gateway", Port: 8080}, gateways: []springConfig{{unknown: true}}}
+	if r := runPlan(t.Context(), nil, plan, g, nil, time.Now()); r.checked != 0 || len(r.gaps) != 1 || r.gaps[0].Code != "gateway_forwarding_port" {
+		t.Fatalf("unsafe gateway: %+v", r)
 	}
 }
 
@@ -258,6 +378,9 @@ func TestProxyProbe(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			calls := 0
 			prober := NewProxyProber(proxyFixture(func(ctx context.Context, path string, maxBytes int) (int, []byte, error) {
+				if strings.Contains(path, "/http:gateway:8080/") {
+					return 404, nil, nil
+				}
 				calls++
 				deadline, ok := ctx.Deadline()
 				if !ok || time.Until(deadline) > 3*time.Second || maxBytes != 8192 ||
@@ -314,8 +437,8 @@ func TestProxyProbe(t *testing.T) {
 				if slices.ContainsFunc(result.Findings, func(f Finding) bool { return f.Category == CategoryEndpoint }) {
 					t.Fatal("a control response was treated as a fingerprint")
 				}
-				if tc == "login" && calls != 1 {
-					t.Fatalf("requests after redirect: %d", calls)
+				if want := len(probeSpecs) + 1; tc == "login" && calls != want {
+					t.Fatalf("a login redirect must not stop the probe: %d requests, want %d", calls, want)
 				}
 			}
 		})

@@ -213,19 +213,6 @@ func compressImageDocument(doc ImageDocument) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func severityRank(severity Severity) int {
-	switch severity {
-	case Critical:
-		return 4
-	case High:
-		return 3
-	case Medium:
-		return 2
-	default:
-		return 1
-	}
-}
-
 // ImageSeverity translates Trivy's severity labels to the security check scale.
 func ImageSeverity(label string) Severity {
 	switch strings.ToUpper(label) {

@@ -154,7 +154,7 @@ func TestSecurityCheckUsesClusterAdminScopeAndOwnClient(t *testing.T) {
 				return secscan.Result{}, nil
 			},
 		}
-	}, "--security", "--security-schedule=off"))
+	}, "--security", "--security-schedule=off", "--cluster-allow-cidrs=127.0.0.0/8", "--access-namespaces=dev"))
 	for cluster, want := range map[string]secscan.Prober{"default": direct, "prod": proxy} {
 		expect(t, root.do("POST", "/api/security/scan?cluster="+cluster, ""), http.StatusAccepted, "")
 		select {

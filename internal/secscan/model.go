@@ -247,4 +247,8 @@ type Result struct {
 	Checked   map[string]int
 	ImageRefs []string // every image in use, for the scanner's list
 	Truncated int
+	// Answered has the endpointKey of every path this scan got a clear answer
+	// for. Without a finding, such an endpoint is closed, whatever the Gaps say
+	// about the rest of its workload or route.
+	Answered map[string]bool
 }

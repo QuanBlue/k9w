@@ -55,7 +55,8 @@ func merge(st *clusterState, result Result, now time.Time) []Finding {
 		if found[old.ID] {
 			continue
 		}
-		if result.Truncated > 0 || slices.ContainsFunc(result.Gaps, func(g Gap) bool { return gapCovers(g, old) }) {
+		answered := old.Endpoint != nil && result.Answered[endpointKey(old.Object.Namespace, old.Endpoint.Service, old.Endpoint.Port, old.Endpoint.Path)]
+		if result.Truncated > 0 || !answered && slices.ContainsFunc(result.Gaps, func(g Gap) bool { return gapCovers(g, old) }) {
 			active = append(active, old)
 			continue
 		}

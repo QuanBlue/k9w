@@ -61,7 +61,7 @@ func (a *App) newSecurityCheck(ctx context.Context, cfg *config.Config, d Deps, 
 	if a.keys != nil {
 		key = a.keys.Conv
 	}
-	engine := securityCheckGlue(cfg, dataDir, own)
+	engine := securityCheckGlue(cfg, d, dataDir, own, log)
 	if d.SecurityCheckEngine != nil {
 		engine = *d.SecurityCheckEngine
 	}
@@ -105,7 +105,7 @@ func securityStateBackend(cfg *config.Config, d Deps, dataDir string, log *slog.
 	case cfg.Dev || d.UsersBackend != nil:
 		return store.NewMemoryBackend()
 	case cfg.Mode == config.ModeInCluster:
-		return d.guard.wrap(&securityBackend{name: securitySecretName, log: log})
+		return d.guard.wrap(&securityBackend{name: store.SecuritySecretName, log: log})
 	case dataDir != "":
 		return d.guard.wrap(store.NewFileBackend(filepath.Join(dataDir, secscan.FileName)))
 	default:
@@ -123,7 +123,7 @@ type securityBackend struct {
 func (s *securityBackend) Load(ctx context.Context) (store.Snapshot, error) {
 	b, err := inClusterSecretBackend("", s.name)
 	if err != nil {
-		s.log.Warn("cannot open security check state Secret")
+		s.log.Warn("cannot open a security check Secret", "secret", s.name)
 		return store.Snapshot{}, err
 	}
 	return b.Load(ctx)
@@ -155,7 +155,7 @@ func (a *App) securityScan(cfg *config.Config, e SecurityCheckEngine, now func()
 			switch {
 			case cluster == clusters.DefaultID && e.DirectProber != nil:
 				input.Prober = e.DirectProber()
-			case cluster != clusters.DefaultID && e.ProxyProber != nil:
+			case e.ProxyProber != nil:
 				input.Prober = e.ProxyProber(api)
 			}
 		}

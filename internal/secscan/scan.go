@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -129,6 +130,7 @@ func Scan(ctx context.Context, in Input) (Result, error) {
 		observed := runPlans(ctx, in.Prober, plans, graph, rotate, now)
 		result.Checked["probes"] = observed.checked
 		result.Findings = append(result.Findings, observed.findings...)
+		result.Answered = observed.answered
 		i.gaps = append(i.gaps, observed.gaps...)
 	}
 	result.ImageRefs = slices.Sorted(maps.Keys(refsInUse))
@@ -264,15 +266,14 @@ func makePlans(i *inventory, g exposureGraph, springs map[ObjectRef][]springConf
 				slices.Sort(sortAndCompact)
 				b.addrs = slices.Compact(sortAndCompact)
 				options := make(map[probeLocation]bool)
-				gateway := slices.ContainsFunc(cfgs, func(cfg springConfig) bool { return cfg.gateway })
+				var gateways []springConfig
 				for _, cfg := range cfgs {
 					c := cfg.container
 					if !servesPort(c, b.port, cfg.containerCount) {
 						continue
 					}
-					if gateway && !(cfg.gateway && separateManagement(cfg, b.port)) {
-						appendGap(&i.gaps, CategoryEndpoint, "gateway_forwarding_port", "A gateway forwarding port was skipped because it can rewrite a probe path.", &ref)
-						continue
+					if cfg.gateway && !separateManagement(cfg, b.port) {
+						gateways = append(gateways, cfg)
 					}
 					for _, loc := range locations(i, g, key, c, cfg, b) {
 						options[loc] = true
@@ -288,7 +289,7 @@ func makePlans(i *inventory, g exposureGraph, springs map[ObjectRef][]springConf
 						target:   Target{Namespace: svcKey.ns, Service: svcKey.name, Port: port.Port, Addrs: b.addrs, TLS: serviceTLS(port, loc.tls || g.usesTLS(key))},
 						workload: b.workload, backendPort: b.port, apiAddrs: i.apiAddrs, base: loc.base,
 						actuatorBase: loc.actuator, control: "/k9w-control-" + hex.EncodeToString(random[:]),
-						portName: port.Name, skipActuator: loc.skipActuator, proxySafe: !backends.unsafe && len(backends.groups) == 1,
+						portName: port.Name, gateways: gateways, proxySafe: !backends.unsafe && len(backends.groups) == 1,
 					}
 					plan.readEndpoints = func(ctx context.Context) bool { return i.verifyLegacyEndpoints(ctx, plan) }
 					plans = append(plans, plan)
@@ -316,8 +317,8 @@ func separateManagement(cfg springConfig, port int) bool {
 }
 
 type probeLocation struct {
-	base, actuator    string
-	tls, skipActuator bool
+	base, actuator string
+	tls            bool
 }
 
 func servesPort(c container, port, count int) bool {
@@ -358,7 +359,6 @@ func locations(i *inventory, g exposureGraph, key numberedService, c container, 
 	}
 	mport, err := strconv.Atoi(management)
 	portConfigured := management != ""
-	skipActuator := portConfigured && (err != nil || mport != b.port)
 	ref := b.workload
 	if portConfigured && (err != nil || mport == 0 || mport < -1 || mport > 65535) {
 		appendGap(&i.gaps, CategoryEndpoint, "invalid_management_port", "The Spring management port could not be interpreted.", &ref)
@@ -417,12 +417,10 @@ func locations(i *inventory, g exposureGraph, key numberedService, c container, 
 		if !safePrefix(managementBase) {
 			continue
 		}
-		result = append(result, probeLocation{prefix, managementBase, tls, skipActuator})
+		result = append(result, probeLocation{prefix, managementBase, tls})
 	}
-	if !skipActuator {
-		for _, prefix := range inferredActuator {
-			result = append(result, probeLocation{base, prefix, tls, false})
-		}
+	for _, prefix := range inferredActuator {
+		result = append(result, probeLocation{base, prefix, tls})
 	}
 	return result
 }
@@ -504,6 +502,7 @@ func (i *inventory) verifyLegacyEndpoints(ctx context.Context, p *probePlan) boo
 
 type probeResults struct {
 	checked  int
+	answered map[string]bool
 	findings []Finding
 	gaps     []Gap
 }
@@ -530,9 +529,10 @@ func runPlans(ctx context.Context, p Prober, plans []*probePlan, g exposureGraph
 		}
 	}()
 	go func() { workers.Wait(); close(results) }()
-	var result probeResults
+	result := probeResults{answered: make(map[string]bool)}
 	for r := range results {
 		result.checked += r.checked
+		maps.Copy(result.answered, r.answered)
 		result.gaps = append(result.gaps, r.gaps...)
 		result.findings = append(result.findings, r.findings...)
 	}
@@ -542,7 +542,14 @@ func runPlans(ctx context.Context, p Prober, plans []*probePlan, g exposureGraph
 func runPlan(ctx context.Context, p Prober, plan *probePlan, g exposureGraph, rotate []ObjectRef, now time.Time) probeResults {
 	key := numberedService{namespaced{plan.target.Namespace, plan.target.Service}, plan.target.Port}
 	ref := g.services[key.namespaced].ref()
-	var result probeResults
+	result := probeResults{answered: make(map[string]bool)}
+	forwarding := func() {
+		appendGap(&result.gaps, CategoryEndpoint, "gateway_forwarding_port", "A gateway path was skipped because the gateway could rewrite it to an unknown path.", &ref)
+	}
+	if !plan.forwardsSafely(plan.control) {
+		forwarding()
+		return result
+	}
 	ctx = context.WithValue(ctx, probeScopeKey{}, plan)
 	probe := func(path string) (Observation, error) {
 		target := plan.target
@@ -559,14 +566,14 @@ func runPlan(ctx context.Context, p Prober, plan *probePlan, g exposureGraph, ro
 		result.gap(ref, err)
 		return result
 	}
-	if protected(control.Status) {
-		return result
-	}
+	// A refused control says nothing about the fixed paths: an application that
+	// asks for a login everywhere except /actuator/** is the case to find.
 	for _, spec := range probeSpecs {
-		if spec.actuator && plan.skipActuator {
+		path := plan.path(spec)
+		if !plan.forwardsSafely(path) {
+			forwarding()
 			continue
 		}
-		path := plan.path(spec)
 		obs, err := probe(path)
 		if err != nil {
 			result.gap(ref, err)
@@ -575,6 +582,11 @@ func runPlan(ctx context.Context, p Prober, plan *probePlan, g exposureGraph, ro
 			}
 			continue
 		}
+		if obs.Status >= 500 || obs.Status == http.StatusTooManyRequests {
+			appendGap(&result.gaps, CategoryEndpoint, "probe_inconclusive", "An endpoint answered with a temporary error.", &ref)
+			continue
+		}
+		result.answered[endpointKey(key.ns, key.name, key.port, path)] = true
 		if obs.Status != 200 || obs.Fingerprint != spec.fingerprint || obs.Fingerprint == control.Fingerprint {
 			continue
 		}
@@ -607,9 +619,13 @@ func (r *probeResults) gap(ref ObjectRef, err error) {
 	}
 }
 
+func endpointKey(ns, service string, port int, path string) string {
+	return ns + "/" + service + ":" + strconv.Itoa(port) + path
+}
+
 func endpointFinding(rule, title, fingerprint, path string, status int, confirmed bool, ref ObjectRef, key numberedService, g exposureGraph, rotate []ObjectRef, now time.Time) Finding {
 	reached := g.exposure(key, path)
-	detail := key.ns + "/" + key.name + ":" + strconv.Itoa(key.port) + path
+	detail := endpointKey(key.ns, key.name, key.port, path)
 	f := newFinding(rule, CategoryEndpoint, endpointSeverity(rule, reached.exposure, confirmed), reached.exposure, ref, detail, now)
 	f.Confirmed, f.Title, f.Rotate = confirmed, title, rotate
 	f.Endpoint = &Endpoint{Service: key.name, Port: key.port, Path: path, PublicPath: reached.path, Via: reached.via, Status: status, Fingerprint: fingerprint}

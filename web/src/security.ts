@@ -124,13 +124,6 @@ export interface SecurityAdmin {
   helmWarning?: string;
 }
 
-export interface SecurityExplainResponse {
-  conversationId?: string;
-  answer?: string;
-  explanation?: string;
-  text?: string;
-}
-
 export type SecurityTab = "all" | "endpoint" | "image" | "config" | "access" | "accepted" | "resolved";
 
 export const SECURITY_TABS: readonly { id: SecurityTab; title: string }[] = [
@@ -169,31 +162,20 @@ export function getSecurityReport(o: SecurityReqOpts = {}): Promise<SecurityRepo
   return request<SecurityReport>("/api/security", o);
 }
 
-export function triggerSecurityScan(): Promise<SecurityReport> {
-  return request<SecurityReport>("/api/security/scan", { method: "POST" });
+export function triggerSecurityScan(): Promise<{ state: string }> {
+  return request<{ state: string }>("/api/security/scan", { method: "POST" });
 }
 
-export function acceptSecurityFinding(id: string, body: { reason: string; days: number }): Promise<SecurityReport | { ok?: boolean }> {
-  return request<SecurityReport | { ok?: boolean }>(`/api/security/accepted/${encodeURIComponent(id)}`, {
+export function acceptSecurityFinding(id: string, body: { reason: string; days: number }): Promise<Acceptance> {
+  return request<Acceptance>(`/api/security/accepted/${encodeURIComponent(id)}`, {
     method: "PUT",
     body,
   });
 }
 
-export function endSecurityAcceptance(id: string): Promise<SecurityReport | { ok?: boolean }> {
-  return request<SecurityReport | { ok?: boolean }>(`/api/security/accepted/${encodeURIComponent(id)}`, {
+export function endSecurityAcceptance(id: string): Promise<void> {
+  return request<void>(`/api/security/accepted/${encodeURIComponent(id)}`, {
     method: "DELETE",
-  });
-}
-
-/** Single route constant for asking the assistant about one finding; update here if the API route changes. */
-export const SECURITY_ASSIST_PATH = "/api/security/explain";
-
-/** Sends only { findingId } to the server; finding text is never sent from the browser. */
-export function askFindingAssistant(findingId: string): Promise<SecurityExplainResponse> {
-  return request<SecurityExplainResponse>(SECURITY_ASSIST_PATH, {
-    method: "POST",
-    body: { findingId },
   });
 }
 

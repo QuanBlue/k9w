@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Me } from "../api";
 import type { Binding } from "../keys";
 import { Registry } from "../resources";
-import type { SecurityExplainResponse, SecurityReport } from "../security";
+import type { SecurityReport } from "../security";
 import { createComponent, createNode, findAll, insert, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import SecurityView from "./SecurityView";
@@ -18,8 +18,6 @@ const h = vi.hoisted(() => ({
   scanErr: null as Error | null,
   acceptErr: null as Error | null,
   endErr: null as Error | null,
-  explainRes: { conversationId: "conv-sec-1" } as SecurityExplainResponse,
-  explainErr: null as Error | null,
   selected: undefined as { uid: string } | undefined,
   frame: null as any,
   viewHandle: null as ViewHandle | null,
@@ -29,8 +27,7 @@ const h = vi.hoisted(() => ({
   triggerSecurityScan: vi.fn(),
   acceptSecurityFinding: vi.fn(),
   endSecurityAcceptance: vi.fn(),
-  askFindingAssistant: vi.fn(),
-  setLinkedConv: vi.fn(),
+  askFinding: vi.fn(),
   clipboardWrite: vi.fn(async () => {}),
 }));
 
@@ -42,16 +39,11 @@ vi.mock("../security", async (orig) => {
     triggerSecurityScan: (...a: unknown[]) => h.triggerSecurityScan(...a),
     acceptSecurityFinding: (...a: unknown[]) => h.acceptSecurityFinding(...a),
     endSecurityAcceptance: (...a: unknown[]) => h.endSecurityAcceptance(...a),
-    askFindingAssistant: (...a: unknown[]) => h.askFindingAssistant(...a),
   };
 });
 
 vi.mock("../auth/stepup", () => ({
   withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
-}));
-
-vi.mock("../ai/convLink", () => ({
-  setLinkedConv: (id: string) => h.setLinkedConv(id),
 }));
 
 vi.mock("../table/model", async (orig) => {
@@ -220,6 +212,7 @@ function makeEnv(over: Partial<Me> = {}): { env: Env; flashes: [string, string |
     },
     flash: (t: string, level?: string) => flashes.push([t, level]),
     back: vi.fn(),
+    askFinding: h.askFinding,
     setView: (v: ViewHandle | null) => {
       h.viewHandle = v;
     },
@@ -256,14 +249,12 @@ beforeEach(() => {
   h.scanErr = null;
   h.acceptErr = null;
   h.endErr = null;
-  h.explainRes = { conversationId: "conv-sec-1" };
-  h.explainErr = null;
   h.selected = undefined;
   h.frame = null;
   h.viewHandle = null;
   h.tableKeys.mockReset().mockReturnValue(false);
   h.withStepUp.mockReset().mockImplementation((fn: () => Promise<unknown>) => fn());
-  h.setLinkedConv.mockReset();
+  h.askFinding.mockReset();
   h.clipboardWrite.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText: h.clipboardWrite } });
   vi.stubGlobal("document", {
@@ -289,10 +280,6 @@ beforeEach(() => {
   h.endSecurityAcceptance.mockReset().mockImplementation(async () => {
     if (h.endErr) throw h.endErr;
     return { ok: true };
-  });
-  h.askFindingAssistant.mockReset().mockImplementation(async () => {
-    if (h.explainErr) throw h.explainErr;
-    return h.explainRes;
   });
 });
 
@@ -386,18 +373,13 @@ describe("SecurityView", () => {
     await flush();
     expect(h.clipboardWrite).toHaveBeenCalledWith(FIXTURE_REPORT.advice["endpoint.actuator.env"]!.sample);
 
-    // Ask assistant sends ONLY finding id and opens linked conversation
+    // Ask assistant hands over ONLY the finding id and makes room for the assistant's panel
     const askBtn = findAll(m.root, "button").find((b) => textOf(b).includes("Ask assistant"))!;
     askBtn.props.onClick();
+    expect(h.askFinding.mock.calls).toEqual([["f-actuator"]]);
+    expect(textOf(m.root)).not.toContain("Ask assistant");
+    h.viewHandle?.act({ action: "describe" } as Binding, {} as KeyboardEvent);
     await flush();
-    expect(h.askFindingAssistant).toHaveBeenCalledWith("f-actuator");
-    expect(h.setLinkedConv).toHaveBeenCalledWith("conv-sec-1");
-
-    // Inline answer fallback when server returns answer text instead of conversationId
-    h.explainRes = { answer: "Close actuator/env immediately." };
-    h.viewHandle?.act({ action: "secAsk" } as Binding, {} as KeyboardEvent);
-    await flush();
-    expect(textOf(m.root)).toContain("Close actuator/env immediately.");
 
     // Open and Edit object actions
     const openBtn = findAll(m.root, "button").find((b) => textOf(b).includes("Open object"))!;
@@ -451,10 +433,8 @@ describe("SecurityView", () => {
     await flush();
     expect(m.flashes.some(([t, l]) => l === "err" && t.includes("scan boom"))).toBe(true);
 
-    h.explainErr = new ApiError(503, "ai_down", "model down");
-    h.viewHandle?.act({ action: "secAsk" } as Binding, {} as KeyboardEvent);
+    h.viewHandle?.act({ action: "describe" } as Binding, {} as KeyboardEvent);
     await flush();
-    expect(textOf(m.root)).toContain("model down");
 
     // Close detail, test clipboard failure
     h.clipboardWrite.mockRejectedValueOnce(new Error("denied"));
@@ -523,13 +503,10 @@ describe("SecurityView", () => {
     closeAcc.props.onClick();
     await flush();
 
-    // Open actuator detail and click Accept risk from detail modal, plus unopenable ref & empty AI answer
+    // Open actuator detail and click Accept risk from detail modal
     h.selected = { uid: "f-actuator" };
-    h.explainErr = null;
-    h.explainRes = {};
-    h.viewHandle?.act({ action: "secAsk" } as Binding, {} as KeyboardEvent);
+    h.viewHandle?.act({ action: "describe" } as Binding, {} as KeyboardEvent);
     await flush();
-    expect(m.flashes.some(([t]) => t.includes("returned no explanation"))).toBe(true);
     const accBtn = findAll(m.root, "button").find((b) => textOf(b).includes("Accept risk"))!;
     accBtn.props.onClick();
     await flush();

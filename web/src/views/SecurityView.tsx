@@ -7,14 +7,11 @@
 import "./security.css";
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { assistantOn } from "../ai/visibility";
-import { setLinkedConv } from "../ai/convLink";
-import { errorText } from "../api";
 import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
 import { withRetryCtx, type Action, type Binding } from "../keys";
 import {
   acceptSecurityFinding,
-  askFindingAssistant,
   buildSecurityRows,
   categoryLabel,
   emptySecurityText,
@@ -67,9 +64,6 @@ export default function SecurityView(): JSX.Element {
   const [accepting, setAccepting] = createSignal<Finding | null>(null);
   const [acceptBusy, setAcceptBusy] = createSignal(false);
   const [acceptErr, setAcceptErr] = createSignal<string | null>(null);
-  const [aiBusy, setAiBusy] = createSignal(false);
-  const [aiAnswer, setAiAnswer] = createSignal<string | null>(null);
-  const [aiError, setAiError] = createSignal<string | null>(null);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ctrl: AbortController | undefined;
@@ -164,15 +158,11 @@ export default function SecurityView(): JSX.Element {
   };
 
   function openDetail(f: Finding) {
-    setAiAnswer(null);
-    setAiError(null);
     setDetailId(f.id);
   }
 
   function closeDetail() {
     setDetailId(null);
-    setAiAnswer(null);
-    setAiError(null);
     focusGrid();
   }
 
@@ -196,10 +186,7 @@ export default function SecurityView(): JSX.Element {
     if (scanning() || report()?.state === "running") return env.flash("a security scan is already running", "info");
     setScanning(true);
     try {
-      const next = await withStepUp(() => triggerSecurityScan());
-      if (next && typeof next === "object" && "state" in next && Array.isArray(next.findings)) {
-        setReport(next);
-      }
+      await withStepUp(() => triggerSecurityScan());
       env.flash("security scan started", "ok");
       void load(false);
     } catch (e) {
@@ -244,29 +231,13 @@ export default function SecurityView(): JSX.Element {
     }
   }
 
-  async function askAssistant(f: Finding) {
+  // The answer comes in the assistant's own panel. Only the id goes to the server, which loads the
+  // finding itself; one that is resolved is no longer in the report it reads.
+  function askAssistant(f: Finding) {
     if (!aiOn()) return env.flash("the assistant is off for this account on this cluster", "warn");
-    setDetailId(f.id);
-    setAiBusy(true);
-    setAiError(null);
-    setAiAnswer(null);
-    try {
-      const res = await askFindingAssistant(f.id);
-      if (res?.conversationId) {
-        setDetailId(null);
-        setLinkedConv(res.conversationId);
-        return;
-      }
-      const txt = res?.answer ?? res?.explanation ?? res?.text;
-      if (txt) setAiAnswer(txt);
-      else env.flash("the assistant returned no explanation", "warn");
-    } catch (e) {
-      const msg = `assistant failed: ${errorText(e)}`;
-      setAiError(msg);
-      env.flash(msg, "err");
-    } finally {
-      setAiBusy(false);
-    }
+    if (findingById().get(f.id)?.resolved) return env.flash("this finding is resolved; there is nothing to explain", "info");
+    setDetailId(null);
+    env.askFinding?.(f.id);
   }
 
   async function copySample(sample: string) {
@@ -306,7 +277,7 @@ export default function SecurityView(): JSX.Element {
       if (f.accepted) void doEndAcceptance(f);
       else openAcceptDialog(f);
     }
-    if (b.action === "secAsk") void askAssistant(f);
+    if (b.action === "secAsk") askAssistant(f);
   }
 
   createEffect(() => {
@@ -523,9 +494,6 @@ export default function SecurityView(): JSX.Element {
             canEdit={canEdit()}
             aiOn={aiOn()}
             isResolved={entry.resolved}
-            aiBusy={aiBusy()}
-            aiAnswer={aiAnswer()}
-            aiError={aiError()}
             onOpenObject={openObject}
             onEditObject={editObject}
             onAccept={(f) => openAcceptDialog(f)}

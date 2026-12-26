@@ -9,7 +9,6 @@ import { Registry } from "./resources";
 import {
   acceptProblem,
   acceptSecurityFinding,
-  askFindingAssistant,
   buildSecurityRows,
   categoryLabel,
   compareFindings,
@@ -36,7 +35,6 @@ import {
   resolveObjectResource,
   routeForObjectRef,
   safeText,
-  SECURITY_ASSIST_PATH,
   severityBadge,
   severityClass,
   severityCounts,
@@ -328,7 +326,7 @@ describe("formatting, sorting, counts, tabs, and empty wording", () => {
 });
 
 describe("API functions", () => {
-  it("calls the contract routes and sends only {findingId} to the assistant", async () => {
+  it("calls the contract routes", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     vi.stubGlobal(
       "fetch",
@@ -349,7 +347,6 @@ describe("API functions", () => {
     await triggerSecurityScan();
     await acceptSecurityFinding("id/1", { reason: "behind proxy", days: 30 });
     await endSecurityAcceptance("id/1");
-    await askFindingAssistant("finding-42");
     await getClusterSecurity("prod");
     await putClusterSecurity("prod", { enabled: true });
 
@@ -357,9 +354,7 @@ describe("API functions", () => {
     expect(calls[1]).toEqual({ url: "/api/security/scan", method: "POST", body: undefined });
     expect(calls[2]).toEqual({ url: "/api/security/accepted/id%2F1", method: "PUT", body: { reason: "behind proxy", days: 30 } });
     expect(calls[3]).toEqual({ url: "/api/security/accepted/id%2F1", method: "DELETE", body: undefined });
-    expect(calls[4]).toEqual({ url: SECURITY_ASSIST_PATH, method: "POST", body: { findingId: "finding-42" } });
-    expect(Object.keys(calls[4]!.body as object)).toEqual(["findingId"]);
-    expect(calls[5]).toEqual({ url: "/api/admin/clusters/prod/security", method: "GET", body: undefined });
-    expect(calls[6]).toEqual({ url: "/api/admin/clusters/prod/security", method: "PUT", body: { enabled: true } });
+    expect(calls[4]).toEqual({ url: "/api/admin/clusters/prod/security", method: "GET", body: undefined });
+    expect(calls[5]).toEqual({ url: "/api/admin/clusters/prod/security", method: "PUT", body: { enabled: true } });
   });
 });

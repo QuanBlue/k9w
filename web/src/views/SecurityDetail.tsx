@@ -30,9 +30,6 @@ export interface SecurityDetailProps {
   canEdit: boolean;
   aiOn: boolean;
   isResolved: boolean;
-  aiBusy?: boolean;
-  aiAnswer?: string | null;
-  aiError?: string | null;
   onOpenObject: (ref: ObjectRef) => void;
   onEditObject: (ref: ObjectRef) => void;
   onAccept: (f: Finding) => void;
@@ -304,23 +301,6 @@ export function SecurityDetail(props: SecurityDetailProps): JSX.Element {
           </section>
         </Show>
 
-        <Show when={props.aiBusy || props.aiAnswer || props.aiError}>
-          <section class="sec-block sec-ai-box" aria-label="Assistant explanation" role="status">
-            <h4>Assistant</h4>
-            <Show when={props.aiBusy}>
-              <p class="sec-meta">Asking the assistant…</p>
-            </Show>
-            <Show when={props.aiError}>
-              <p class="auth-err" role="alert">
-                {props.aiError}
-              </p>
-            </Show>
-            <Show when={props.aiAnswer}>
-              {(ans) => <p class="sec-text">{safeText(ans())}</p>}
-            </Show>
-          </section>
-        </Show>
-
         <div class="sec-detail-acts">
           <Show when={canOpenMain()}>
             <button type="button" class="btn" onClick={() => props.onOpenObject(f().object)}>
@@ -342,9 +322,9 @@ export function SecurityDetail(props: SecurityDetailProps): JSX.Element {
               &lt;End acceptance&gt;
             </button>
           </Show>
-          <Show when={props.aiOn}>
-            <button type="button" class="btn" disabled={!!props.aiBusy} onClick={() => props.onAskAssistant(f())}>
-              {props.aiBusy ? "<Asking…>" : "<Ask assistant>"}
+          <Show when={props.aiOn && !props.isResolved}>
+            <button type="button" class="btn" onClick={() => props.onAskAssistant(f())}>
+              &lt;Ask assistant&gt;
             </button>
           </Show>
           <button type="button" class="btn btn-dim" autofocus onClick={props.onClose}>

@@ -16,7 +16,7 @@ import {
   type ClusterEditTabId,
 } from "../clusterEdit";
 import type { PrimaryValues } from "../PrimaryDialog";
-import type { AccessSlice, AISlice, DebugSlice, GeneralSlice, MetricsSlice, SizingSlice, TrafficSlice } from "./slices";
+import type { AccessSlice, AISlice, DebugSlice, GeneralSlice, MetricsSlice, SecuritySlice, SizingSlice, TrafficSlice } from "./slices";
 import type { ClusterEditModalProps } from "./types";
 
 export interface ClusterEditSaveCtx {
@@ -45,6 +45,7 @@ export interface ClusterEditSaveCtx {
   dbg: DebugSlice;
   sz: SizingSlice;
   tm: TrafficSlice;
+  sec: SecuritySlice;
   ai: AISlice;
 }
 
@@ -122,7 +123,7 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
           markInvalid("debug");
         }
       }
-    } else if (id !== "rightsizing" && id !== "traffic" && id !== "ai" && id !== "rbac") {
+    } else if (id !== "rightsizing" && id !== "traffic" && id !== "security" && id !== "ai" && id !== "rbac") {
       const msg = ctx.extraTab(id)?.validate?.();
       if (msg) {
         ctx.setExtraErrs((prev) => ({ ...prev, [id]: msg }));
@@ -145,6 +146,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   ctx.dbg.setDebugErr("");
   ctx.sz.setSizingErr("");
   ctx.tm.setTrafficErr("");
+  ctx.sec.setSecurityErr("");
   ctx.ai.setAiErr("");
   ctx.setExtraErrs({});
 
@@ -189,6 +191,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   let promotedResult: PromotedLink[] | undefined;
   let sizingResult: boolean | undefined;
   let trafficResult: boolean | undefined;
+  let securityResult: boolean | undefined;
   let metricsClearedResult = false;
   let primaryPending: PrimaryValues | undefined;
 
@@ -256,6 +259,32 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
     }
   };
 
+  const saveSecurity = async () => {
+    if (!ctx.props.onSaveSecurity) return;
+    const en = ctx.sec.securityEnabled();
+    const res = await ctx.props.onSaveSecurity({ enabled: en });
+    if (res.error) {
+      ctx.sec.setSecurityErr(res.error);
+      failTab("security", res.error);
+    } else {
+      if (res.view) {
+        ctx.sec.applySecurityView(res.view);
+        securityResult = res.view.enabled;
+      } else {
+        const cur = ctx.sec.securityView();
+        securityResult = en;
+        if (cur) {
+          ctx.sec.applySecurityView({
+            ...cur,
+            enabled: en,
+            enabledSource: "web",
+          });
+        }
+      }
+      saved.push("security");
+    }
+  };
+
   const saveAI = async () => {
     if (!ctx.props.onSaveAI) return;
     const body: ClusterAIBody = {
@@ -283,6 +312,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   if (ctx.primary() && ctx.lookDirty()) await saveLook();
   if (ctx.primary() && !aborted && ctx.sz.sizingDirty()) await saveSizing();
   if (ctx.primary() && !aborted && ctx.tm.trafficDirty()) await saveTraffic();
+  if (ctx.primary() && !aborted && ctx.sec.securityDirty()) await saveSecurity();
   if (ctx.primary() && !aborted && ctx.ai.aiDirty()) await saveAI();
 
   for (const id of order) {
@@ -327,6 +357,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       if (!aborted && ctx.lookDirty()) await saveLook();
       if (!aborted && ctx.sz.sizingDirty()) await saveSizing();
       if (!aborted && ctx.tm.trafficDirty()) await saveTraffic();
+      if (!aborted && ctx.sec.securityDirty()) await saveSecurity();
       if (!aborted && ctx.ai.aiDirty()) await saveAI();
     } else if (id === "access") {
       const all = ctx.ac.acEntries();
@@ -471,7 +502,9 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
           ? "Right-sizing"
           : id === "traffic"
             ? "Traffic map"
-            : id === "ai"
+            : id === "security"
+              ? "Security check"
+              : id === "ai"
             ? "AI Assistant"
             : id === "rbac"
               ? "RBAC YAML"
@@ -486,6 +519,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
         promoted: promotedResult,
         sizingEnabled: sizingResult,
         trafficEnabled: trafficResult,
+        securityEnabled: securityResult,
         metricsCleared: metricsClearedResult,
       });
     }
@@ -500,6 +534,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       promoted: promotedResult,
       sizingEnabled: sizingResult,
       trafficEnabled: trafficResult,
+      securityEnabled: securityResult,
       metricsCleared: metricsClearedResult,
       primaryPending,
     });
@@ -516,6 +551,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
       promoted: promotedResult,
       sizingEnabled: sizingResult,
       trafficEnabled: trafficResult,
+      securityEnabled: securityResult,
       metricsCleared: metricsClearedResult,
     });
     return;
@@ -528,6 +564,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
     promoted: promotedResult,
     sizingEnabled: sizingResult,
     trafficEnabled: trafficResult,
+    securityEnabled: securityResult,
     metricsCleared: metricsClearedResult,
   });
 

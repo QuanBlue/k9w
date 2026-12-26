@@ -891,6 +891,101 @@ function TrafficSection(props: { store: ClusterEditStore }): JSX.Element {
 const modelId = (m: ClusterAIModel) => (m.ref.startsWith(`${m.provider}/`) ? m.ref.slice(m.provider.length + 1) : m.ref);
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+function SecuritySection(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <Show when={props.store.hasSecurityLoader()}>
+      <div class="ce-section ce-security-section ce-sizing" ref={(el) => props.store.setSecuritySectionEl(el)}>
+        <h4 class="ce-section-title">Security check</h4>
+        <Show when={props.store.securityLoadErr()}>
+          <div class="cl-err" role="alert">
+            {props.store.securityLoadErr()}
+          </div>
+        </Show>
+        <Show when={!props.store.securityLoaded() && !props.store.securityLoadErr()}>
+          <div class="cl-hint">Loading security check settings…</div>
+        </Show>
+        <Show when={props.store.securityLoaded() && props.store.securityView()}>
+          {(v) => {
+            const inCluster = () => props.store.inCluster();
+            const depOn = () => !!v().deploymentEnabled;
+            const badgeState = () => (v().enabledSource === "web" ? "override" : depOn() ? "helm" : "default");
+            const reverting = () =>
+              v().enabledSource === "web" &&
+              props.store.securityDirty() &&
+              props.store.securityEnabled() === depOn();
+            return (
+              <>
+                <p class="ce-sizing-status">
+                  Security check for <b>{props.store.cluster().id}</b> is currently{" "}
+                  <b classList={{ "set-val-on": v().enabled, "set-val-off": !v().enabled }}>{v().enabled ? "on" : "off"}</b>{" "}
+                  <SourceBadge
+                    state={badgeState()}
+                    inCluster={inCluster()}
+                    localKind="flag"
+                    helmKey="security.enabled"
+                    secretName={inCluster() ? "k9w-clusters" : undefined}
+                    baselineValue={v().enabledSource === "web" ? (depOn() ? "on" : "off") : undefined}
+                    showBaseline
+                  />
+                  <Show when={reverting()}>
+                    {" "}
+                    <span class="set-pending-chip">{inCluster() ? "will revert to Helm on Save" : "will revert to default on Save"}</span>
+                  </Show>
+                </p>
+
+                <div class="info-tip-check">
+                  <Check
+                    id="sc-enabled"
+                    class="check"
+                    disabled={v().writable === false || props.store.securityEnabledHelmSet()}
+                    aria-describedby="sc-enabled-help"
+                    checked={props.store.securityEnabled()}
+                    onChange={(checked) => props.store.onSecurityEnabledChange(checked)}
+                  >
+                    <span class="acct-group">Enable security check for this cluster</span>
+                  </Check>
+                  <InfoTip
+                    id="sc-enabled-help"
+                    for="sc-enabled"
+                    label="Info for security check"
+                    text="Enables :security for super-admins and cluster admins of this cluster. Runs nightly and on-demand checks from inside the cluster (endpoints, images, settings and rights). Never tests from outside; applies without a restart."
+                  />
+                  <Show when={v().enabledSource === "web" && v().writable !== false && props.store.securityEnabled() !== depOn()}>
+                    <button
+                      type="button"
+                      class="btn"
+                      onClick={() => props.store.onSecurityEnabledChange(depOn())}
+                    >
+                      {inCluster() ? "<Reset to Helm>" : "<Reset to default>"}
+                    </button>
+                  </Show>
+                </div>
+
+                <Show when={v().helmWarning}>
+                  <div class="cl-warn" role="note" data-security-helm-warn>
+                    {v().helmWarning}
+                  </div>
+                </Show>
+
+                <Show when={v().writable === false}>
+                  <div class="cl-hint" role="note">
+                    The clusters store is read-only; security check settings cannot be changed here.
+                  </div>
+                </Show>
+              </>
+            );
+          }}
+        </Show>
+        <Show when={props.store.securityErr()}>
+          <div class="cl-err" role="alert">
+            {props.store.securityErr()}
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
 function AISection(props: { store: ClusterEditStore }): JSX.Element {
   let modelsEl: HTMLDivElement | undefined;
   return (
@@ -1083,6 +1178,9 @@ export function GeneralTab(props: { store: ClusterEditStore }): JSX.Element {
         </Show>
         <Show when={!props.store.restricted() && sec() === "traffic"}>
           <TrafficSection store={props.store} />
+        </Show>
+        <Show when={!props.store.restricted() && sec() === "security"}>
+          <SecuritySection store={props.store} />
         </Show>
         <Show when={!props.store.restricted() && sec() === "ai"}>
           <AISection store={props.store} />

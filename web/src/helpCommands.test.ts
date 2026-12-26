@@ -22,4 +22,8 @@ describe("commandRows", () => {
     expect(commandRows({ trafficMap: true }).flat().join(" ")).toMatch(/:traffic .*\(also :tm\)/);
     expect(commandRows({}).flat().join(" ")).not.toContain(":traffic");
   });
+  it("lists :security only when security check is on and allowed", () => {
+    expect(commandRows({ security: true }).flat().join(" ")).toContain(":security");
+    expect(commandRows({}).flat().join(" ")).not.toContain(":security");
+  });
 });

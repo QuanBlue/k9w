@@ -32,6 +32,7 @@ const VIEWS: Record<string, KeyCtx[]> = {
   audit: ["global", "nav", "table", "audit"],
   rightsizing: ["global", "nav", "table", "nsKeys", "rightsizing"],
   traffic: ["global", "nav", "table", "nsKeys", "trafficview"],
+  securityCheck: ["global", "nav", "table", "securityview"],
   trafficServices: ["global", "nav", "table", "res", "nsKeys", "edit", "delete", "pf", "xray", "traffic", "assist"],
   rolloutHistory: ["global", "nav", "table", "rollouthist"],
   helmHistory: ["global", "nav", "table", "helmhist"],

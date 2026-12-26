@@ -448,7 +448,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const { root } = mountDialog();
     await tick();
     const txt = plain(root);
-    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (13 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)", "MUTED (0)"]) {
+    for (const hTitle of ["ALERTS", "CHANNELS (1)", "RULES (14 ON · 2 ALERTS OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)", "MUTED (0)"]) {
       expect(txt).toContain(hTitle);
     }
     expect(txt).not.toContain("? keys");
@@ -479,7 +479,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(byProp(root, "data-rule").map((row) => row.props["data-rule"])).toEqual([
       "crashloop", "oomkilled", "podfailed", "image-pull", "pod-pending",
       "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
-      "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
+      "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security", "security-finding",
       "rollout-stuck", "service-no-endpoints", "disk-fill-forecast", "alert-source-silent",
     ]);
     for (const [kind, title, enabled, threshold] of [
@@ -1348,7 +1348,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     });
     const pri = mountDialog({ id: "default", displayName: "Primary", primary: true });
     await tick();
-    expect(plain(pri.root)).toContain("RULES (15 ON · 2 ALERTS OPEN)");
+    expect(plain(pri.root)).toContain("RULES (16 ON · 2 ALERTS OPEN)");
     expect(byProp(pri.root, "data-rule").map((row) => row.props["data-rule"])).toEqual(KINDS);
     expect(visibleRows(true, [], true)).toContain("rule:cluster-unreachable");
     expect(visibleRows(true, [], true)).toContain("rule:backup-failed");

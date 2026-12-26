@@ -7,7 +7,7 @@ import { request } from "../../api";
 export const KINDS = [
   "crashloop", "oomkilled", "podfailed", "image-pull", "pod-pending",
   "workload-unavailable", "hpa-maxed", "job-failed", "cronjob-missed",
-  "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security",
+  "nodenotready", "node-pressure", "pvcusage", "pvc-pending", "certexpiry", "security", "security-finding",
   "rollout-stuck", "service-no-endpoints", "disk-fill-forecast",
   "cluster-unreachable", "backup-failed", "alert-source-silent",
 ] as const;
@@ -50,6 +50,7 @@ export const KIND_INFO: Record<Kind, KindInfo> = {
   "pvc-pending": { title: "Volume claim pending", help: "A persistent volume claim has been waiting this long to bind to a volume.", unit: "minutes", defaultEnabled: true, defaultThreshold: 10, scoped: true },
   certexpiry: { title: "Certificate expiring", help: "A TLS Secret's certificate ends within this time. Needs alerts.certificateExpiry in the chart.", unit: "days", defaultEnabled: false, defaultThreshold: 14, scoped: true },
   security: { title: "Suspected attack", help: "k9w flagged sign-in guessing, probing or a burst of deletions for this cluster.", defaultEnabled: true, scoped: false },
+  "security-finding": { title: "New critical security finding", help: "The security check (:security) reported a new critical finding on this cluster. Off until security check is enabled.", defaultEnabled: true, scoped: false },
   "rollout-stuck": { title: "Rollout stuck", help: "A Deployment rollout has exceeded its Kubernetes progress deadline.", defaultEnabled: true, scoped: true },
   "service-no-endpoints": { title: "Service has no endpoints", help: "A Service with a pod selector has had no ready endpoints for this long.", unit: "minutes", defaultEnabled: true, defaultThreshold: 5, scoped: true },
   "disk-fill-forecast": { title: "Volume filling up", help: "Six hours of metrics predict a volume claim or node filesystem will fill within this many hours. Namespace filters apply to volume claims.", unit: "hours", defaultEnabled: false, defaultThreshold: 24, thresholdMax: 168, scoped: true },
@@ -94,7 +95,7 @@ export type Severity = (typeof SEVERITIES)[number];
 
 /** The severity label of a rule's alerts when it sets none (internal/alerts/settings.go defaultSeverity). */
 export function defaultSeverity(k: Kind): Severity {
-  return k === "nodenotready" || k === "cluster-unreachable" || k === "security" || k === "backup-failed" ? "critical" : "warning";
+  return k === "nodenotready" || k === "cluster-unreachable" || k === "security" || k === "security-finding" || k === "backup-failed" ? "critical" : "warning";
 }
 
 export interface Rule {

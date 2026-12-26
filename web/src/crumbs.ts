@@ -2,7 +2,7 @@
 
 import { CANI_RES } from "./cani";
 import { BOOKMARKS_RES } from "./command";
-import { OVERVIEW_RES, TRAFFIC_RES, XRAY_RES } from "./names";
+import { OVERVIEW_RES, SECURITY_RES, TRAFFIC_RES, XRAY_RES } from "./names";
 import { PROFILE_RES } from "./profile";
 import { parseRoute, type Loc, type Route } from "./router";
 
@@ -22,6 +22,7 @@ function labels(r: Route, prev: Route | null): string[] {
   if (r.resource === OVERVIEW_RES && r.ns === "_") return r.name === undefined ? ["overview"] : [r.name];
   if (r.resource === XRAY_RES) return ["xray", r.name ?? ""];
   if (r.resource === TRAFFIC_RES) return ["traffic"];
+  if (r.resource === SECURITY_RES) return ["security"];
   if (r.resource === CANI_RES) return r.name === undefined ? [CANI_RES] : [CANI_RES, r.name];
   if (r.resource === PROFILE_RES && r.ns === "_" && !r.view) return r.name === undefined ? ["profile"] : ["profile", r.name];
   const res = r.resource.split(".")[0]!;

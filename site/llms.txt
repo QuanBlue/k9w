@@ -22,6 +22,7 @@
 - **Per-cluster chat alerts & ChatOps (`--alerts`, Admin > Clusters > Edit > Alerts):** Configure many Telegram and Mattermost-compatible channels per cluster (including several of the same type) with per-channel on/off, test, and remove; every alert fans out to every enabled channel without one failure blocking others, and Deliveries show each channel. Outbound-only connections also run the read-only AI assistant in groups/channels or TOTP-unlocked direct messages.
 - **Alertmanager-compatible alert hub (`alerts.receiver.enabled`, `:alerts`):** Receives Prometheus and vmalert alerts at `/alertmanager/<cluster>` with per-cluster ingest tokens (or pulls them from the metrics source), routes them with an Alertmanager route tree to k9w channels and webhooks, supports silences, inhibit rules and a 7 day history, and serves API v2 for amtool, Grafana and Karma. Uses the upstream Alertmanager packages; no gossip clustering.
 - **Traffic map (`:traffic`, `trafficMap.enabled`):** Off by default, per cluster. Table or graph of the calls between workloads with requests per second, failures, latency and bytes per second, one panel per namespace. k9w reads existing metrics and captures no traffic; everyone sees only the namespaces they can list.
+- **Security check (`:security`, `security.enabled`):** Off by default, per cluster, for super-admins and cluster admins of that cluster. Checks exposed endpoints from inside, image CVEs (Trivy Operator or optional digest-pinned scanner CronJob, with KEV and EPSS), unsafe workload settings and wide RBAC rights. Never tests from outside, does not see external proxy rules, and no finding does not mean secure.
 - **45 built-in themes & deep links:** Every cluster, namespace, resource, and view has a shareable URL.
 
 ## Security Model
@@ -48,6 +49,7 @@
 - [Multi-terminal](https://k9w.dev/kubernetes-multi-terminal/): Tabbed pod shells and debug sessions across clusters (`:term`), side-by-side split panes (`Alt-\`), and drag-and-drop file upload and download.
 - [Alertmanager](https://k9w.dev/prometheus-alertmanager-web-ui/): Prometheus and vmalert push or pull alerts into k9w, with an Alertmanager-compatible routing tree, silences, inhibit rules, history and API v2 for amtool, Grafana and Karma.
 - [Traffic map](https://k9w.dev/kubernetes-traffic-map/): Which workloads call which (`:traffic`), with request rates, failures and latency, from OpenTelemetry Collector service graph or OBI eBPF metrics in Prometheus or VictoriaMetrics.
+- [Security check](https://k9w.dev/kubernetes-security-check/): Check your cluster from inside (`:security`) for exposed endpoints, image CVEs with KEV and EPSS, unsafe settings and wide RBAC rights, with honest coverage gaps and copyable fixes.
 
 ## Comparisons & Positioning
 

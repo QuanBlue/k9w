@@ -21,6 +21,7 @@
 - [Chat Alerts Setup](Chat-Alerts-Setup)
 - [Alerts from Prometheus (Alertmanager)](Alertmanager)
 - [Traffic Map](Traffic-Map)
+- [Security Check](Security-Check)
 
 **Operate**
 

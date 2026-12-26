@@ -34,6 +34,7 @@ import {
 } from "../../api";
 import { debugNamespaceProblem } from "../../adminSettings";
 import type { TrafficAdmin, TrafficAdminSource } from "../../traffic";
+import type { SecurityAdmin } from "../../security";
 import { withStepUp } from "../../auth/stepup";
 import { splitFieldError, type ClusterForm, type FormField } from "../../clusters";
 import { isDirty } from "../../dirty";
@@ -1110,10 +1111,76 @@ export function createTrafficSlice(
   };
 }
 
+export function createSecuritySlice(
+  props: ClusterEditModalProps,
+  restricted: () => boolean,
+  setSaveSummary: Setter<string>,
+) {
+  const [securityView, setSecurityView] = createSignal<SecurityAdmin | undefined>();
+  const [securityLoaded, setSecurityLoaded] = createSignal(false);
+  const [securityLoadErr, setSecurityLoadErr] = createSignal("");
+  const [securityInitEnabled, setSecurityInitEnabled] = createSignal(false);
+  const [securityEnabled, setSecurityEnabled] = createSignal(false);
+  const [securityErr, setSecurityErr] = createSignal("");
+  let securityStarted = false;
+
+  function applySecurityView(v: SecurityAdmin) {
+    setSecurityView(v);
+    setSecurityInitEnabled(v.enabled);
+    setSecurityEnabled(v.enabled);
+    setSecurityLoaded(true);
+  }
+
+  function ensureSecurity() {
+    if (restricted() || securityStarted || !props.onLoadSecurity) return;
+    securityStarted = true;
+    props.onLoadSecurity().then(
+      (v) => applySecurityView(v),
+      (e) => {
+        setSecurityLoadErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read security check settings");
+      },
+    );
+  }
+
+  const securityEnabledHelmSet = () => !!securityView()?.deploymentEnabled;
+
+  const securityDirty = createMemo(() => {
+    if (restricted() || !securityLoaded() || securityView()?.writable === false) return false;
+    return !securityEnabledHelmSet() && securityEnabled() !== securityInitEnabled();
+  });
+
+  return {
+    securityView,
+    setSecurityView,
+    applySecurityView,
+    securityLoaded,
+    securityLoadErr,
+    securityInitEnabled,
+    securityEnabled,
+    setSecurityEnabled,
+    securityErr,
+    setSecurityErr,
+    hasSecurityLoader: () => !!props.onLoadSecurity,
+    ensureSecurity,
+    securityDirty,
+    securityEnabledHelmSet,
+    onSecurityEnabledChange: (checked: boolean) => {
+      setSecurityEnabled(checked);
+      setSecurityErr("");
+      setSaveSummary("");
+    },
+    discardSecurity: () => {
+      setSecurityEnabled(securityInitEnabled());
+      setSecurityErr("");
+    },
+  };
+}
+
 export type GeneralSlice = ReturnType<typeof createGeneralSlice>;
 export type AccessSlice = ReturnType<typeof createAccessSlice>;
 export type MetricsSlice = ReturnType<typeof createMetricsSlice>;
 export type SizingSlice = ReturnType<typeof createSizingSlice>;
 export type TrafficSlice = ReturnType<typeof createTrafficSlice>;
+export type SecuritySlice = ReturnType<typeof createSecuritySlice>;
 export type AISlice = ReturnType<typeof createAISlice>;
 export type DebugSlice = ReturnType<typeof createDebugSlice>;

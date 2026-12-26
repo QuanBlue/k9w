@@ -54,7 +54,7 @@ describe("guide content", () => {
   // command cannot be left out of the guide.
   it("explains every command of the help", () => {
     const text = JSON.stringify(GUIDE);
-    const rows = commandRows({ ai: true, portForward: true, rightSizing: true, trafficMap: true, admin: true });
+    const rows = commandRows({ ai: true, portForward: true, rightSizing: true, trafficMap: true, security: true, admin: true });
     const missing = rows.map(([c]) => c.split(" ")[0]!).filter((c) => !c.includes("<") && !new RegExp(`${c}(?![a-z-])`).test(text));
     expect(missing).toEqual([]);
   });

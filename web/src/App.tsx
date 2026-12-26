@@ -689,13 +689,13 @@ export function App(props: AppProps): JSX.Element {
       if (aiMode() === "off") openAi("panel");
       else focusAi();
     },
-    askFinding: (id) => {
+    askFinding: (id, ref) => {
       if (!aiOn()) return setFlash("the assistant is off for this account on this cluster", "warn");
       if (aiMode() === "off") openAi("panel");
       void import("./ai/store")
         .then(async ({ aiStore }) => {
           await aiStore(ws).load();
-          if (!aiStore(ws).askFinding(id)) setFlash("the assistant is still answering; ask again when it is done", "warn");
+          if (!aiStore(ws).askFinding(id, ref)) setFlash("the assistant is still answering; ask again when it is done", "warn");
         })
         .catch((e: unknown) => setFlash(`cannot ask the assistant: ${errorText(e)}`, "err"));
     },

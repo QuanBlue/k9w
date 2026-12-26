@@ -81,7 +81,7 @@ export interface Env {
   /** Puts a question in the assistant's input and opens or focuses it (the person reads it and presses Enter). */
   askAi?(text: string): void;
   /** Asks the assistant to explain a security finding, by its id, in a new conversation. */
-  askFinding?(id: string): void;
+  askFinding?(id: string, ref?: string): void;
 }
 
 export const EnvCtx = createContext<Env>();

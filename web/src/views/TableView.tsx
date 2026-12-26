@@ -188,6 +188,8 @@ export function TableFrame(props: {
   /** Said before the server's error, when it comes from what the view asked for. */
   explain?: (code: number) => string;
   onActivate?: () => void;
+  /** A click on a row, after the cursor went to it. */
+  onRowClick?: (key: string, e: MouseEvent) => void;
   /** A bar between the banners and the table (the audit filters). */
   bar?: JSX.Element;
   /** A line under the table, for what depends on the row under the cursor: it comes and goes
@@ -335,6 +337,7 @@ export function TableFrame(props: {
           sortable={props.sortable}
           hideEmpty={!!activeProblem() || m.loading()}
           onActivate={() => props.onActivate?.()}
+          onRowClick={props.onRowClick}
           empty={
             <>
               <span class="empty-text">{empty().text}</span>

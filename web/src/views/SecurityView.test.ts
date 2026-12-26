@@ -376,7 +376,7 @@ describe("SecurityView", () => {
     // Ask assistant hands over ONLY the finding id and makes room for the assistant's panel
     const askBtn = findAll(m.root, "button").find((b) => textOf(b).includes("Ask assistant"))!;
     askBtn.props.onClick();
-    expect(h.askFinding.mock.calls).toEqual([["f-actuator"]]);
+    expect(h.askFinding.mock.calls).toEqual([["f-actuator", expect.stringContaining("#f-actuat")]]);
     expect(textOf(m.root)).not.toContain("Ask assistant");
     h.viewHandle?.act({ action: "describe" } as Binding, {} as KeyboardEvent);
     await flush();
@@ -620,14 +620,18 @@ describe("SecurityView", () => {
     expect(h.frame.cellClass("SEVERITY", "[-] MED", group)).toBe("sec-sev-medium");
     expect(h.frame.rowState(group)).toBeUndefined();
     h.viewHandle?.act({ action: "secOpen" } as Binding, {} as KeyboardEvent);
-    expect(m.flashes.some(([t]) => t.includes("open the group first"))).toBe(true);
+    expect(m.flashes.some(([t]) => t.includes("expand the problem first"))).toBe(true);
     h.viewHandle?.act({ action: "select" } as Binding, {} as KeyboardEvent);
     await flush();
-    expect(textOf(m.root)).toContain("All problems (Esc)");
-    expect(textOf(m.root)).toContain("Container can run as root (2)");
-    h.viewHandle?.act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    // The findings are under their problem, in the same table.
+    expect(h.frame.cellClass("SEVERITY", "", "root-web")).toBe("sec-sev-medium");
+    expect(h.frame.rowState("root-web")).toBeUndefined();
+    h.viewHandle?.act({ action: "collapse" } as Binding, {} as KeyboardEvent);
+    h.viewHandle?.act({ action: "expand" } as Binding, {} as KeyboardEvent);
+    h.frame.onRowClick(group, { detail: 1 });
+    h.frame.onRowClick("root-web", { detail: 1 });
+    h.frame.onActivate();
     await flush();
-    expect(textOf(m.root)).not.toContain("All problems (Esc)");
     m.dispose();
   });
 

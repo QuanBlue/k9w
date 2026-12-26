@@ -18,6 +18,7 @@ import {
   emptySecurityText,
   endSecurityAcceptance,
   findingRowState,
+  findingRef,
   findingsForTab,
   formatCheckedSummary,
   formatObjectRef,
@@ -25,6 +26,7 @@ import {
   getSecurityReport,
   GROUP_PREFIX,
   groupFindings,
+  groupKey,
   nextSeverityFilter,
   routeForObjectRef,
   safeText,
@@ -64,8 +66,8 @@ export default function SecurityView(): JSX.Element {
   const [sevFilter, setSevFilter] = createSignal<Severity | "">("");
   const [scanning, setScanning] = createSignal(false);
   const [showGaps, setShowGaps] = createSignal(false);
-  // The group whose findings are listed one by one; null lists one row per problem.
-  const [openGroup, setOpenGroup] = createSignal<string | null>(null);
+  // The problems whose findings are shown under their row.
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [detailId, setDetailId] = createSignal<string | null>(null);
   const [accepting, setAccepting] = createSignal<Finding | null>(null);
   const [acceptBusy, setAcceptBusy] = createSignal(false);
@@ -82,7 +84,6 @@ export default function SecurityView(): JSX.Element {
 
   const listed = createMemo(() => findingsForTab(report(), tab(), sevFilter()));
   const groups = createMemo(() => groupFindings(listed()));
-  const opened = () => (openGroup() ? groups().get(openGroup()!) : undefined);
   const counts = createMemo(() => severityCounts(report()?.findings));
   const tCounts = createMemo(() => tabCounts(report()));
 
@@ -102,14 +103,23 @@ export default function SecurityView(): JSX.Element {
     return id ? findingById().get(id) ?? null : null;
   });
 
+  let hasCols = false;
+  let onScreen = new Set<string>();
+
   function renderRows() {
     // A filter searches every finding, not only the objects a group row names.
-    const group = opened();
-    const rows = group ? buildSecurityRows(group) : m.filter() ? buildSecurityRows(listed()) : buildGroupedRows(listed());
+    const rows = m.filter() ? buildSecurityRows(listed()) : buildGroupedRows(listed(), expanded());
+    const next = new Set(rows.map((r) => r.uid));
+    const gone = [...onScreen].filter((uid) => !next.has(uid));
     batch(() => {
-      m.apply({ id: "", t: "cols", cols: SECURITY_COLS });
+      // The columns once: sending them again empties the table, and the rows already drawn would
+      // keep showing what they showed before.
+      if (!hasCols) m.apply({ id: "", t: "cols", cols: SECURITY_COLS });
+      if (gone.length) m.apply({ id: "", t: "diff", del: gone });
       m.apply({ id: "", t: "rows", rows });
     });
+    hasCols = true;
+    onScreen = next;
   }
 
   createEffect(() => {
@@ -174,10 +184,21 @@ export default function SecurityView(): JSX.Element {
     return first ? findingById().get(first.id) : undefined;
   };
 
-  function showGroup(key: string | null) {
-    setOpenGroup(key);
+  /** Opens or closes the findings under a problem's row; without `open`, the other of the two. */
+  function toggleGroup(key: string, open = !expanded().has(key)) {
+    const next = new Set(expanded());
+    if (open) next.add(key);
+    else next.delete(key);
+    setExpanded(next);
     focusGrid();
   }
+
+  /** The expanded problem the cursor is on or inside, when the table is a tree. */
+  const openUnderCursor = (): string | undefined => {
+    const row = m.selectedRow();
+    const key = row?.parent ?? row?.uid;
+    return !m.filter() && key && expanded().has(key) ? key : undefined;
+  };
 
   function openDetail(f: Finding) {
     setDetailId(f.id);
@@ -259,7 +280,7 @@ export default function SecurityView(): JSX.Element {
     if (!aiOn()) return env.flash("the assistant is off for this account on this cluster", "warn");
     if (findingById().get(f.id)?.resolved) return env.flash("this finding is resolved; there is nothing to explain", "info");
     setDetailId(null);
-    env.askFinding?.(f.id);
+    env.askFinding?.(f.id, findingRef(f));
   }
 
   async function copySample(sample: string) {
@@ -279,7 +300,13 @@ export default function SecurityView(): JSX.Element {
   function act(b: Binding, e: KeyboardEvent) {
     if (detailId() || accepting()) return;
     if (b.action === "retry" || b.action === "secRefresh") return void load(false);
-    if (b.action === "escape" && opened() && !m.filter()) return showGroup(null);
+    const inside = openUnderCursor();
+    if ((b.action === "escape" || b.action === "collapse") && inside) {
+      // The cursor goes back to the problem's row before its findings leave the table.
+      m.selectKeyWhere((r) => r.uid === inside);
+      return toggleGroup(inside, false);
+    }
+    if (b.action === "collapse") return;
     if (tableKeys(env, m, b)) return;
     if (b.action === "secTab") return stepTab(e.key === "[" ? -1 : 1);
     if (b.action === "secSeverity") {
@@ -291,8 +318,9 @@ export default function SecurityView(): JSX.Element {
     if (b.action === "secScan") return void runScan();
     const uid = m.selectedRow()?.uid;
     if (uid?.startsWith(GROUP_PREFIX)) {
-      if (b.action === "describe" || b.action === "select") return showGroup(uid);
-      if (["secOpen", "secEdit", "secAccept", "secAsk"].includes(b.action)) env.flash("open the group first (Enter), then pick one finding", "info");
+      if (b.action === "describe" || b.action === "select") return toggleGroup(uid);
+      if (b.action === "expand") return toggleGroup(uid, true);
+      if (["secOpen", "secEdit", "secAccept", "secAsk"].includes(b.action)) env.flash("expand the problem first (Enter), then pick one finding", "info");
       return;
     }
     const entry = selectedEntry();
@@ -345,6 +373,11 @@ export default function SecurityView(): JSX.Element {
     return `State: ${safeText(r.state)}`;
   };
 
+  const isChild = (key: string) => {
+    const f = key.startsWith(GROUP_PREFIX) || m.filter() ? undefined : findingById().get(key)?.finding;
+    return !!f && (groups().get(groupKey(f))?.length ?? 0) > 1;
+  };
+
   const cellClass = (col: string, _text: string, key: string): string | undefined => {
     const entry = rowEntry(key);
     if (!entry) return undefined;
@@ -353,6 +386,8 @@ export default function SecurityView(): JSX.Element {
   };
 
   const rowState = (key: string) => {
+    // A finding under its problem's row is not painted again: the row above says it.
+    if (isChild(key)) return undefined;
     const entry = rowEntry(key);
     if (!entry || entry.resolved) return undefined;
     return findingRowState(entry.finding);
@@ -374,7 +409,13 @@ export default function SecurityView(): JSX.Element {
         retryKey={!!problem()}
         cellClass={cellClass}
         rowState={rowState}
-        onActivate={() => act({ action: "select" } as Binding, {} as KeyboardEvent)}
+        onActivate={() => {
+          // A double click on a problem's row is its two clicks, which already toggled it.
+          if (!m.selectedRow()?.uid.startsWith(GROUP_PREFIX)) act({ action: "select" } as Binding, {} as KeyboardEvent);
+        }}
+        onRowClick={(key, e) => {
+          if (key.startsWith(GROUP_PREFIX) && e.detail < 2) toggleGroup(key);
+        }}
         empty={empty()}
         bar={
           <div class="sec-bar" data-sec-bar="">
@@ -528,7 +569,6 @@ export default function SecurityView(): JSX.Element {
                     classList={{ "sec-tab-on": tab() === t.id }}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
-                      setOpenGroup(null);
                       setTab(t.id);
                       focusGrid();
                     }}
@@ -538,18 +578,6 @@ export default function SecurityView(): JSX.Element {
                 )}
               </For>
             </div>
-
-            <Show when={opened()}>
-              <div class="sec-group" data-sec-group="">
-                <button type="button" class="link" onMouseDown={(e) => e.preventDefault()} onClick={() => showGroup(null)}>
-                  ‹ All problems (Esc)
-                </button>
-                <span class={severityClass(opened()![0]!.severity)}>{severityBadge(opened()![0]!.severity)}</span>
-                <span>
-                  {safeText(opened()![0]!.title)} ({opened()!.length})
-                </span>
-              </div>
-            </Show>
           </div>
         }
       />

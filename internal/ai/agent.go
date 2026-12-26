@@ -67,6 +67,7 @@ type turn struct {
 
 	findingLookup FindingLookup
 	findingData   string
+	findingRef    string
 	// metricsUnavailable is a scrubbed one-line system note when a metrics
 	// source is configured for the cluster but cannot be built.
 	metricsUnavailable string

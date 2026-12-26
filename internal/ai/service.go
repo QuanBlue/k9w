@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1106,7 +1107,11 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		var text string
 		text, decision = p.decision(now, OutcomeRejected, "the person wrote a new message instead")
 		msg = p.resultsMessage(text + "\n\nThe person then wrote a new message:\n\n" + userMsg.Text)
-		items = []Item{{Kind: ItemUser, Text: ct.Text}}
+		shown := ct.Text
+		if t.findingRef != "" {
+			shown += "\n" + t.findingRef
+		}
+		items = []Item{{Kind: ItemUser, Text: shown}}
 		decided = p
 	case ct.Kind == TurnCompact:
 		if p != nil {
@@ -1145,7 +1150,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		if !s.makeRoomLocked(t.key) {
 			return &rejection{"busy", "The assistant is busy; try again in a moment."}, nil, nil
 		}
-		c = &conv{id: newID(), key: t.key, user: t.id.Username, cluster: t.id.Cluster, title: titleOf(ct.Text), born: now}
+		c = &conv{id: newID(), key: t.key, user: t.id.Username, cluster: t.id.Cluster, title: titleOf(cmp.Or(t.findingRef, ct.Text)), born: now}
 		s.convs[c.id] = c
 	}
 	c.model = model

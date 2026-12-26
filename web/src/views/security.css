@@ -501,10 +501,3 @@
     transition: none;
   }
 }
-
-.sec-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 2ch;
-}

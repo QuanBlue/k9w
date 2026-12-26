@@ -21,6 +21,8 @@ export interface VirtualTableProps {
   id: string;
   label: string;
   onActivate?: (key: string) => void;
+  /** A click on a row, after the cursor went to it. */
+  onRowClick?: (key: string, e: MouseEvent) => void;
   empty?: JSX.Element;
   /** Suppresses the empty-list note when the parent frame renders an inline waiting or problem panel. */
   hideEmpty?: boolean;
@@ -262,6 +264,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                   onMouseDown={(e) => props.markable && (e.shiftKey || e.ctrlKey || e.metaKey) && e.preventDefault()}
                   onClick={(e) => {
                     m.select(win().first + i());
+                    props.onRowClick?.(k, e);
                     if (!props.markable) return;
                     if (e.shiftKey) m.markRange();
                     else if (e.ctrlKey || e.metaKey) m.toggleMark(k);

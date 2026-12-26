@@ -40,7 +40,7 @@ With Helm, for every cluster:
 
 ## Use the view
 
-- **One row per problem:** the same finding on several objects is one row with its count; <kbd>Enter</kbd> lists them and <kbd>Esc</kbd> goes back. A filter searches every finding.
+- **One row per problem:** the same finding on several objects is one row with its count; click it or press <kbd>Enter</kbd> to show them under the row, as a tree; click again or press <kbd>Esc</kbd> to close. A filter searches every finding.
 - **Progress:** while a scan runs, a bar shows its step (workloads and services, settings and rights, endpoints, image reports), the endpoints checked so far, the time taken and how long the last scan took.
 - **Header:** shows the state of the last scan (time or error), the next scheduled scan, what was checked, active counts per severity (`CRIT`, `HIGH`, `MED`, `LOW`), and a **Scan** button when you are allowed to trigger an on-demand scan.
 - **Not checked (gaps):** sits directly above the table so missing checks cannot be mistaken for a safe cluster.

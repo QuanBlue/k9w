@@ -7,6 +7,15 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Security check: each kind of open endpoint has its own title and says what it is and what
+  someone can do with it.
+- Assistant: a question about a security finding names it (severity, title, object and short ID),
+  in the chat and as the conversation's name in History.
+- Security check: a problem with several findings now expands in place as a tree (click, `Enter`
+  or the arrow keys) instead of replacing the table.
+
 ## [1.5.1] - 2026-12-26
 
 ### Added

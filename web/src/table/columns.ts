@@ -34,7 +34,7 @@ export const OVERFLOW_RATIO = 1.25;
 /** What stays on a narrow screen, most wanted first; other names follow in table order. */
 const RANK = ["NAME", "OBJECT", "STATUS", "PHASE", "STATE", "READY", "REASON", "TYPE", "MESSAGE", "NAMESPACE", "RESTARTS", "AGE", "IP", "NODE", "CPU", "MEM", "LAST SEEN", "COUNT"];
 /** Never dropped. */
-const KEEP = new Set(["NAME", "STATUS", "READY", "TO"]);
+const KEEP = new Set(["NAME", "STATUS", "READY", "TO", "TITLE"]);
 const KEEP_CH = 24;
 const MESSAGE_CH = 20;
 

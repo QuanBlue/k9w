@@ -449,6 +449,20 @@ export function buildSecurityRows(findings: readonly Finding[], nowMs = Date.now
   });
 }
 
+const REF_SEVERITY: Record<Severity, string> = { critical: "CRIT", high: "HIGH", medium: "MED", low: "LOW" };
+
+/** Which finding a question to the assistant is about, as the server writes it in the history. */
+export function findingRef(f: Finding): string {
+  const object = f.object.namespace ? `${f.object.namespace}/${f.object.name}` : f.object.name;
+  return safeText(`${REF_SEVERITY[f.severity] ?? ""} ${f.title} · ${f.object.kind} ${object} · #${f.id.slice(0, 8)}`);
+}
+
+/** A sample with the finding's public path in it; an unusual path stays a placeholder. */
+export function sampleFor(sample: string, f: Finding): string {
+  const path = f.endpoint?.publicPath || f.endpoint?.path || "";
+  return /^\/[A-Za-z0-9_.~/-]*$/.test(path) ? sample.replaceAll("<public path>", path) : sample;
+}
+
 // ---- One row for one problem ----
 
 export const GROUP_PREFIX = "g:";
@@ -478,27 +492,45 @@ function groupObjects(group: readonly Finding[]): string {
   return `${group.length} findings · ${names.slice(0, NAMED_OBJECTS).join(", ")}${more}`;
 }
 
-/** A group of one stays the row of its finding; a larger one says how many and where. */
-export function buildGroupedRows(findings: readonly Finding[], nowMs = Date.now()): Row[] {
+/**
+ * A tree: a group of one stays the row of its finding; a larger one says how many and where, and
+ * when expanded has a row for each of its findings under it.
+ */
+export function buildGroupedRows(findings: readonly Finding[], expanded: ReadonlySet<string> = new Set(), nowMs = Date.now()): Row[] {
   const groups = [...groupFindings(findings)];
   const rows = buildSecurityRows(
     groups.map(([, group]) => group[0]!),
     nowMs,
   );
+  const children: Row[] = [];
   groups.forEach(([key, group], i) => {
-    if (group.length < 2) return;
     const row = rows[i]!;
+    if (group.length < 2) {
+      row.cells[1] = `  ${row.cells[1] as string}`;
+      return;
+    }
     const worst = group.reduce((a, b) => (exposureRank(b.exposure) < exposureRank(a.exposure) ? b : a));
     const newest = group.reduce((a, b) => ((Date.parse(b.firstSeen) || 0) > (Date.parse(a.firstSeen) || 0) ? b : a));
     const own = buildSecurityRows([newest], nowMs)[0]!;
     const objects = groupObjects(group);
+    const open = expanded.has(key);
     row.uid = key;
+    row.cells[1] = `${open ? "▾" : "▸"} ${row.cells[1] as string}`;
     row.cells[2] = objects;
     row.cells[3] = exposureShort(worst.exposure);
     row.cells[4] = own.cells[4]!;
     row.sortText = { ...row.sortText, 2: objects.toLowerCase(), 3: `${exposureRank(worst.exposure)}:${worst.exposure ?? ""}`, 4: own.sortText![4]! };
+    if (!open) return;
+    buildSecurityRows(group, nowMs).forEach((child, at) => {
+      const finding = group[at]!;
+      const name = safeText(finding.container ? `${finding.object.name} (${finding.container})` : finding.object.name);
+      child.parent = key;
+      child.cells[0] = "";
+      child.cells[1] = `    ${at === group.length - 1 ? "└─" : "├─"} ${name}`;
+      children.push(child);
+    });
   });
-  return rows;
+  return [...rows, ...children];
 }
 
 // ---- Checked / gaps / empty state wording (never claims "secure") ----

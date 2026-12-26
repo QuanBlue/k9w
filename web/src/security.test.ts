@@ -15,6 +15,8 @@ import {
   cveUrl,
   emptySecurityText,
   buildGroupedRows,
+  findingRef,
+  sampleFor,
   scanProgress,
   endSecurityAcceptance,
   EXPOSURE_PUBLIC_TEXT,
@@ -384,5 +386,24 @@ describe("buildGroupedRows", () => {
     expect(rows.map((r) => r.uid)).toEqual(["g:medium:Runs as root", "e"]);
     expect(rows[0]!.cells[2]).toBe("4 findings · shop/web, shop/cart, shop/db, …");
     expect(rows[0]!.cells[3]).toBe("Public (config)");
+    expect(rows[0]!.cells[1]).toBe("▸ Runs as root");
+    expect(rows[1]!.cells[1]).toBe("  Other");
+
+    const open = buildGroupedRows([f("a", "web"), f("b", "cart", { container: "app" })], new Set(["g:medium:Runs as root"]));
+    expect(open.map((r) => [r.uid, r.parent, r.cells[1]])).toEqual([
+      ["g:medium:Runs as root", undefined, "▾ Runs as root"],
+      ["a", "g:medium:Runs as root", "    ├─ web"],
+      ["b", "g:medium:Runs as root", "    └─ cart (app)"],
+    ]);
+  });
+});
+
+describe("a finding outside its row", () => {
+  const f = (publicPath: string) => ({ id: "0123456789ab", rule: "openapi", category: "endpoint" as const, severity: "critical" as const, title: "API documentation", confirmed: true, object: { kind: "Deployment", namespace: "shop", name: "cms" }, endpoint: { service: "cms", port: 80, path: "/v3/api-docs", publicPath, status: 200, fingerprint: "openapi" }, firstSeen: "", lastSeen: "" });
+
+  it("names it in a question, and puts its own path in the sample when that is safe", () => {
+    expect(findingRef(f("/cms/v3/api-docs"))).toBe("CRIT API documentation · Deployment shop/cms · #01234567");
+    expect(sampleFor("location ^~ <public path> {}", f("/cms/v3/api-docs"))).toBe("location ^~ /cms/v3/api-docs {}");
+    expect(sampleFor("location ^~ <public path> {}", f("/a { return 200; }"))).toBe("location ^~ <public path> {}");
   });
 });

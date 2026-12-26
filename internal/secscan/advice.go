@@ -28,26 +28,32 @@ func withRisk(a Advice, risk string) Advice {
 	return a
 }
 
-var ingressBlock = Advice{
-	Risk: "People who can reach this path can read details that help them target the application.",
-	Fix:  "Disable the endpoint in the application or require authentication. If you use Ingress NGINX and snippets are enabled, block this path at the edge as well. Substitute the public path from the finding.",
-	Sample: `metadata:
+// blockPath is the fix for an endpoint answered by something other than Actuator. "<public path>"
+// is filled in with the path of the finding where it is shown.
+func blockPath(risk, fix string) Advice {
+	return Advice{
+		Risk: risk,
+		Fix:  fix + " If you use Ingress NGINX and snippets are enabled, block the path at the edge as well.",
+		Sample: `metadata:
   annotations:
     nginx.ingress.kubernetes.io/server-snippet: |
-      location = /debug/pprof/ { return 404; }`,
-	Verify: "Check the public path and every other route to the Service. Scan again to check access from the cluster.",
+      location ^~ <public path> { return 404; }`,
+		Verify: "Check the public path and every other route to the Service. Scan again to check access from the cluster.",
+	}
 }
 
 var advice = map[string]Advice{
-	"actuator-index": actuatorFix,
+	"actuator-index": withRisk(actuatorFix, "Spring Boot Actuator is the management interface of the application, and its menu opened without a login. "+
+		"The menu lists what else can be read or done, such as settings, logs or a memory dump. Check the other findings of this workload."),
 	"actuator-env": withRisk(actuatorFix, "Anyone who can reach this path reads the configuration of the application: database addresses, user names, internal services and, "+
 		"unless values are masked, passwords and tokens. Treat every credential the workload uses as known to others and rotate it."),
 	"actuator-configprops": withRisk(actuatorFix, "Anyone who can reach this path reads the settings of every component of the application, with passwords and tokens unless values are masked. Rotate the credentials the workload uses."),
-	"actuator-mappings":    actuatorFix,
+	"actuator-mappings": withRisk(actuatorFix, "This lists every web path the application answers, with the code that handles each one, including admin and internal paths. "+
+		"Someone who reads it knows which requests to try."),
 	"actuator-gateway-routes": withRisk(actuatorFix, "This path lists every route of the gateway, which is a map of the internal services. Where it also accepts writes, an attacker can add routes, "+
 		"and versions of Spring Cloud Gateway without the fix for CVE-2022-22947 then run the attacker's code. Update the gateway and close the endpoint."),
 	"actuator-heapdump": {
-		Risk:   "A heap dump can contain credentials and personal data. Generating one can stall the application.",
+		Risk:   "A heap dump is a copy of everything in the memory of the application: passwords, tokens, session data and personal data. Whoever downloads it has all of them. Making one can also stall the application.",
 		Fix:    "Keep heapdump out of the web exposure list. Put any remaining management endpoints on a separate port with no Service pointing to it.",
 		Sample: "management.endpoints.web.exposure.include=health\nmanagement.endpoints.web.exposure.exclude=heapdump\nmanagement.server.port=9091",
 		Verify: "Confirm the heapdump link is gone from the Actuator index. Rotate the credentials in the finding if a dump could have been taken.",
@@ -82,21 +88,35 @@ var advice = map[string]Advice{
 		Sample: "management.endpoints.web.exposure.exclude=refresh",
 		Verify: "Check that the Actuator index no longer lists refresh.",
 	},
-	"openapi":          ingressBlock,
-	"swagger":          ingressBlock,
-	"pprof":            ingressBlock,
-	"metrics":          ingressBlock,
-	"jolokia":          ingressBlock,
-	"rabbitmq-console": ingressBlock,
-	"h2-console":       ingressBlock,
+	"openapi": blockPath(
+		"This is the machine-readable description of the whole API: every path, its parameters and data models, including admin and internal calls. It was served without a login. Someone who reads it knows exactly which requests to try, and finds any call that forgot to check who is asking.",
+		"Turn the API description off in production (Springdoc: springdoc.api-docs.enabled=false) or require a login for it."),
+	"swagger": blockPath(
+		"This is Swagger UI, a web page that lists every call of the API and can send them with one click. It opened without a login, so anyone who reaches it can browse the API and try the calls, including ones that change data if those do not check the caller.",
+		"Turn Swagger UI off in production (Springdoc: springdoc.swagger-ui.enabled=false) or require a login for it."),
+	"pprof": blockPath(
+		"This is the Go profiler. Without a login, anyone can dump the memory and running goroutines of the process, which can contain tokens and request data, and can start CPU profiles that slow the application down.",
+		"Do not register net/http/pprof on the serving port. Serve it on localhost or a port no Service points to."),
+	"metrics": blockPath(
+		"This is the Prometheus metrics page. It shows request paths, error counts, versions and often the names of databases and internal services. It does not let anyone change anything, but it gives a map of the application to whoever reads it.",
+		"Serve metrics on a separate port that only Prometheus can reach, or block the path from outside."),
+	"jolokia": blockPath(
+		"Jolokia turns Java management (JMX) into web requests. Without a login, a caller can read the configuration and memory of the application, and in common setups call management operations that lead to running code on it.",
+		"Remove Jolokia from the web application, or require a login and allow only the read operations you need."),
+	"rabbitmq-console": blockPath(
+		"This is the management interface of RabbitMQ, answering without a login or with a default one. It shows queues, users and connections, and can read or delete messages.",
+		"Require a strong login, remove the default guest account and do not publish the management port."),
+	"h2-console": blockPath(
+		"This is the web console of the H2 database. It can run any SQL, and through H2 functions it can run code on the server.",
+		"Set spring.h2.console.enabled=false in every deployed environment."),
 	"git-head": {
-		Risk:   "Repository metadata can reveal information about code and its history.",
+		Risk:   "The .git folder of the source code is served by the web server. Its files can usually be downloaded one by one and rebuilt into the source code and its history, including passwords that were committed once.",
 		Fix:    "Build the web image with an explicit list of files. Exclude the repository metadata from the build context.",
 		Sample: "# .dockerignore\n.git",
 		Verify: "Check the final image and scan again. Review whether any repository files were exposed.",
 	},
 	"dotenv": {
-		Risk:   "An environment file can contain credentials in plain text.",
+		Risk:   "A .env file is served by the web server. These files normally hold database passwords and API keys in plain text, so treat them as known to others.",
 		Fix:    "Exclude environment files from the web image and document root. Supply runtime credentials through Secrets.",
 		Sample: "# .dockerignore\n.env\n.env.*",
 		Verify: "Check the final image and scan again. Rotate credentials that may have been exposed.",

@@ -15,6 +15,7 @@ import {
   formatTimestamp,
   routeForObjectRef,
   safeText,
+  sampleFor,
   severityBadge,
   severityClass,
   type Advice,
@@ -260,7 +261,7 @@ export function SecurityDetail(props: SecurityDetailProps): JSX.Element {
             <Show when={adv()?.fix}>
               {(fix) => <p class="sec-text">{safeText(fix())}</p>}
             </Show>
-            <Show when={adv()?.sample}>
+            <Show when={adv()?.sample && sampleFor(adv()!.sample!, f())}>
               {(sample) => (
                 <div class="sec-sample-wrap">
                   <div class="sec-sample-head">

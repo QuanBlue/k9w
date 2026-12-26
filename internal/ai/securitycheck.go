@@ -3,6 +3,8 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"github.com/QuanBlue/k9w/internal/kube"
 )
@@ -34,7 +36,34 @@ func (t *turn) loadFinding(ctx context.Context, ct *ClientTurn) *rejection {
 		return &rejection{"unavailable", "This security finding cannot be explained."}
 	}
 	t.findingData = wrapUntrusted(string(data))
+	t.findingRef = findingRef(data)
 	return nil
+}
+
+// findingRef is the line under the question in the conversation, so that several explanations can be
+// told apart. It is shown to the person and names the conversation; the model is not sent it.
+func findingRef(data json.RawMessage) string {
+	var v struct {
+		Finding struct {
+			ID, Severity, Title string
+			Object              struct{ Kind, Namespace, Name string }
+		}
+	}
+	if json.Unmarshal(data, &v) != nil || v.Finding.ID == "" {
+		return ""
+	}
+	f := v.Finding
+	object := f.Object.Name
+	if f.Object.Namespace != "" {
+		object = f.Object.Namespace + "/" + object
+	}
+	severity := map[string]string{"critical": "CRIT", "high": "HIGH", "medium": "MED", "low": "LOW"}[f.Severity]
+	ref := fmt.Sprintf("%s %s · %s %s · #%.8s", severity, f.Title, f.Object.Kind, object, f.ID)
+	ref = strings.Join(strings.Fields(cleanText(ref)), " ")
+	if r := []rune(ref); len(r) > 240 {
+		ref = string(r[:240])
+	}
+	return ref
 }
 
 func validFindingID(id string) bool {

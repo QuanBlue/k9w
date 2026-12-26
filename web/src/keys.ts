@@ -429,6 +429,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["]", "["], action: "secTab", help: "Next / previous tab", hintLabel: "Next/prev tab", ctx: "securityview", group: "navigation", hint: true },
   { keys: ["v"], action: "secSeverity", help: "Filter by severity (cycle)", hintLabel: "Severity", ctx: "securityview", group: "general", hint: true },
   { keys: ["r"], action: "secRefresh", help: "Read the report again", ctx: "securityview", group: "general" },
+  { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse the problem", ctx: "securityview", group: "navigation" },
+  { keys: ["l", "ArrowRight"], action: "expand", help: "Expand the problem", ctx: "securityview", group: "navigation" },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
   { keys: ["u"], action: "rightsize", help: "Apply", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "rightsizing", group: "resource", hint: true },

@@ -46,7 +46,8 @@ export interface Store {
   setModel(ref: string): void;
   ask(text: string, context?: ViewContext, mentions?: Mention[], files?: ClientFile[]): void;
   /** Asks for an explanation of a security finding in a new conversation; false while a turn runs. Only the id is sent. */
-  askFinding(id: string): boolean;
+  /** `ref` says which finding it is, under the question. */
+  askFinding(id: string, ref?: string): boolean;
   answer(text: string, choice?: number, files?: ClientFile[]): void;
   /** force: the second confirmation of an apply that conflicted with another field manager. */
   confirm(force?: boolean): Promise<void>;
@@ -144,7 +145,7 @@ function create(ws: WsClient, cluster: string): Store {
 
   // The finding last asked about: its question is only words on screen, the id is what the server
   // reads. Asking the same words again (a retry after a lost connection) sends the id again.
-  let lastFinding: { id: string; text: string } | undefined;
+  let lastFinding: { id: string; text: string; ref?: string } | undefined;
 
   function turn(t: Omit<ClientTurn, "conv" | "model">) {
     const s = state();
@@ -225,16 +226,17 @@ function create(ws: WsClient, cluster: string): Store {
     },
     ask(text, context, mentions, files) {
       if (state().running || !text.trim()) return;
-      if (lastFinding && text.trim() === lastFinding.text && !files?.length) return void self.askFinding(lastFinding.id);
+      if (lastFinding && text.trim() === lastFinding.text && !files?.length) return void self.askFinding(lastFinding.id, lastFinding.ref);
       acted = true;
       dispatch({ type: "asked", text, ...sentInfo(files) });
       const { ns, goal } = state();
       turn({ kind: "ask", text, context, ...(mentions?.length ? { mentions } : {}), ...(files?.length ? { files } : {}), ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
     },
-    askFinding(id) {
+    askFinding(id, ref) {
       if (state().running) return false;
       self.newConversation();
-      lastFinding = { id, text: say("Explain this security finding.", "Giải thích security finding này.") };
+      const question = say("Explain this security finding.", "Giải thích security finding này.");
+      lastFinding = { id, ref, text: ref ? `${question}\n${ref}` : question };
       dispatch({ type: "asked", text: lastFinding.text });
       turn({ kind: "ask", text: "", findingId: id });
       return true;

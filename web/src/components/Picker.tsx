@@ -10,13 +10,13 @@ export interface PickItem {
   note?: string;
 }
 
-export function Picker(props: { title: string; items: PickItem[]; onPick: (v: string) => void; onCancel: () => void }): JSX.Element {
+export function Picker(props: { title: string; items: PickItem[]; onPick: (v: string) => void; onCancel: () => void; extra?: JSX.Element }): JSX.Element {
   let el!: HTMLDivElement;
   const [i, setI] = createSignal(0);
   const id = (n: number) => `pick-${n}`;
   // On document, not on the list: a mouse click elsewhere must not leave the keys dead.
   function onKey(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "Escape" && isTypingTarget(e.target))) return;
     if (document.querySelector(".overlay")) return; // help or step-up on top
     const n = props.items.length;
     let handled = true;
@@ -37,6 +37,7 @@ export function Picker(props: { title: string; items: PickItem[]; onPick: (v: st
   onCleanup(() => document.removeEventListener("keydown", onKey));
   return (
     <MenuBox title={props.title} titleId="picker-title" modal onClose={props.onCancel} class="picker" foot={<Hints items={[["enter", "select"], ["esc", "back"]]} />}>
+        {props.extra}
         <div
           ref={el}
           class="picker-list"

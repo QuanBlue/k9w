@@ -501,3 +501,26 @@
     transition: none;
   }
 }
+
+.sec-export-option {
+  padding: .65rem .8rem;
+  border-bottom: 1px solid var(--dim);
+}
+
+.sec-export-option input {
+  margin-inline-end: .45rem;
+}
+
+.sec-export-option p,
+.sec-export-progress p {
+  margin: .4rem 0;
+}
+
+.sec-export-progress {
+  padding: .8rem;
+}
+
+.sec-export-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}

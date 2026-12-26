@@ -106,7 +106,10 @@ function wordBlock(block: Block, links: Hyperlinks): string {
     case "lead": return p(run(block.text), "Normal", "<w:keepNext/>");
     case "note": return p(run(block.text), "ReportNote");
     case "code": return p(run(block.text), "ReportCode");
-    case "list": return block.items.map((item) => p(run(`•\t${item}`), "ReportList")).join("");
+    case "list": return block.items.map((item, i) => {
+      const marker = block.start === undefined ? "•" : `${block.start + i}.`;
+      return p(run(`${marker}\t${item}`), "ReportList");
+    }).join("");
     case "severity": return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta");
     case "metrics": return wordMetrics(block.entries, links, "metrics");
     case "table": return wordTable(block, links);

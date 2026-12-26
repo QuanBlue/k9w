@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
@@ -68,6 +69,10 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 
 // authed is api without the method check: authentication, timeout, no caching.
 func (s *Server) authed(h apiHandler) http.Handler {
+	return s.authedWithin(s.apiTimeout(), h)
+}
+
+func (s *Server) authedWithin(timeout time.Duration, h apiHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		id, err := s.auth.Identify(r)
@@ -75,7 +80,7 @@ func (s *Server) authed(h apiHandler) http.Handler {
 			writeAuthError(w, err)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), s.apiTimeout())
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		h(w, r.WithContext(ctx), id)
 	})

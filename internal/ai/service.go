@@ -799,6 +799,12 @@ func (s *Service) dropUserWhere(username string, all bool, at time.Time) []*conv
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []*conv
+	for _, c := range s.running {
+		// Report turns share the running slot but have no saved conversation.
+		if s.convs[c.id] == nil && c.user == username && (at.IsZero() || !c.born.After(at)) && c.cancel != nil {
+			c.cancel()
+		}
+	}
 	for _, c := range s.convs {
 		if c.user != username || (!at.IsZero() && c.born.After(at)) {
 			continue
@@ -885,12 +891,16 @@ func (s *Service) TurnWithFinding(ctx context.Context, id kube.Identity, ip neti
 	}
 	em := &emitter{emit: emit}
 	t := &turn{s: s, id: id, ip: ip, em: em, findingLookup: lookup}
+	t.runTurn(ctx, msg)
+}
+
+func (t *turn) runTurn(ctx context.Context, msg json.RawMessage) {
 	defer func() {
 		if r := recover(); r != nil {
 			t.abort(endInfo{End: EndError, Code: "internal", Note: noteInternal, failed: true})
 		}
 	}()
-	t.key = id.Key()
+	t.key = t.id.Key()
 	if t.begin(ctx, msg) {
 		t.run()
 	}
@@ -966,7 +976,9 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
 	t.ask, t.t0 = ct.Kind == TurnAsk, now
-	t.said = words(ct)
+	if t.reportMode == "" {
+		t.said = words(ct)
+	}
 	t.files = filesDetail(ct.Files)
 
 	rej, preEnd, audits := func() (*rejection, *endInfo, []audit.Event) {
@@ -982,7 +994,9 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 		t.reject(rej.code, rej.note)
 		return false
 	}
-	t.em.send(Event{Ev: EvConv, Conv: t.c.id})
+	if t.reportMode == "" {
+		t.em.send(Event{Ev: EvConv, Conv: t.c.id})
+	}
 	if preEnd != nil {
 		t.finish(*preEnd)
 		return false
@@ -1147,11 +1161,13 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 
 	// Commit.
 	if fresh {
-		if !s.makeRoomLocked(t.key) {
+		if t.reportMode == "" && !s.makeRoomLocked(t.key) {
 			return &rejection{"busy", "The assistant is busy; try again in a moment."}, nil, nil
 		}
 		c = &conv{id: newID(), key: t.key, user: t.id.Username, cluster: t.id.Cluster, title: titleOf(cmp.Or(t.findingRef, ct.Text)), born: now}
-		s.convs[c.id] = c
+		if t.reportMode == "" {
+			s.convs[c.id] = c
+		}
 	}
 	c.model = model
 	c.last = now

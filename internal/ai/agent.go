@@ -68,6 +68,7 @@ type turn struct {
 	findingLookup FindingLookup
 	findingData   string
 	findingRef    string
+	reportMode    string // a security report turn has no stored conversation
 	// metricsUnavailable is a scrubbed one-line system note when a metrics
 	// source is configured for the cluster but cannot be built.
 	metricsUnavailable string
@@ -150,19 +151,23 @@ func (t *turn) finish(end endInfo) {
 			}
 			// The turn is complete: a new revision, saved soon (at once when it
 			// waits for the person, whose answer may reach another replica).
-			c.rev = newRev(c.rev)
-			rev = c.rev
-			delay := convSaveDelay
-			if c.pend != nil {
-				delay = 0
+			if t.reportMode == "" {
+				c.rev = newRev(c.rev)
+				rev = c.rev
+				delay := convSaveDelay
+				if c.pend != nil {
+					delay = 0
+				}
+				s.markDirtyLocked(c, delay)
 			}
-			s.markDirtyLocked(c, delay)
 		}()
 
 		// The turn is saved before the browser learns that it is done: the next
 		// message may reach another replica, and a crash right after must not
 		// lose an answer that was shown.
-		s.saveBeforeDone(t.c)
+		if t.reportMode == "" {
+			s.saveBeforeDone(t.c)
+		}
 
 		o := audit.Success
 		if end.failed {
@@ -174,6 +179,10 @@ func (t *turn) finish(end endInfo) {
 			// not a success.
 			o, note = audit.Failure, " reason=no_answer"
 		}
+		prefix := detailPrefix(t.kind)
+		if t.reportMode != "" {
+			prefix = "via=security_report section=" + t.reportMode + " "
+		}
 		s.record(audit.Event{
 			Time:     now,
 			User:     t.id.Username,
@@ -181,7 +190,7 @@ func (t *turn) finish(end endInfo) {
 			Action:   audit.AITurn,
 			Resource: "ai/" + t.pc.ID + "/" + t.mc.ID,
 			Outcome:  o,
-			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d%s%s", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens, t.files, note),
+			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d%s%s", prefix, t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens, t.files, note),
 		})
 		s.opt.Stats.Turn(stats.TurnRec{
 			User: t.account(), Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,
@@ -272,7 +281,7 @@ func (t *turn) loop() endInfo {
 				}
 			}
 		}
-		resp, err := t.complete(req, false)
+		resp, err := t.complete(req, t.reportMode != "")
 		if err != nil {
 			t.keepPartial()
 			return t.providerEnd(err)

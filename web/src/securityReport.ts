@@ -9,7 +9,7 @@ import {
   formatEpss,
   formatObjectCell,
   formatObjectRef,
-  groupFindings,
+  reportProblems,
   safeText,
   sampleFor,
   SEVERITIES,
@@ -19,6 +19,8 @@ import {
   type SecurityReport,
   type Severity,
 } from "./security";
+import { parseBlocks, plain, type Block as MarkdownBlock } from "./ai/render";
+import type { AnalysisResult, ReportAnalysis } from "./securityReportAnalysis";
 import { xmlText } from "./xml";
 
 export const REPORT_TITLE = "Security check report";
@@ -33,6 +35,7 @@ export interface ReportMeta {
   cluster: string;
   exportedBy: string;
   now?: Date;
+  analysis?: ReportAnalysis;
 }
 
 export interface Cell {
@@ -52,7 +55,7 @@ export type Block =
   | Table
   | { kind: "heading"; level: 1 | 2; text: string; newPage?: boolean }
   | { kind: "label" | "paragraph" | "lead" | "note" | "code"; text: string }
-  | { kind: "list"; items: string[] }
+  | { kind: "list"; items: string[]; start?: number }
   | { kind: "severity"; cells: Cell[] }
   | { kind: "metrics"; entries: [label: string, value: string][] };
 
@@ -83,6 +86,42 @@ const label = (text: string): Block => ({ kind: "label", text });
 
 function affectedObjects(finding: Finding): readonly ObjectRef[] {
   return finding.image?.usedBy?.length ? finding.image.usedBy : [finding.object];
+}
+
+/** The ordinary report renderers escape every block. Links and images in a
+ * model answer have no active representation in either file format. */
+function analysisBlocks(result: AnalysisResult | undefined): Block[] {
+  if (!result?.text) return [note(`Analysis unavailable. ${result?.note || "The assistant did not return an answer."}`)];
+  const blocks: Block[] = [];
+  if (result.total && result.samples !== undefined && result.samples < result.total) {
+    blocks.push(note(`The assistant received ${result.samples} of ${result.total} finding records for this problem.`));
+  }
+  function append(markdown: MarkdownBlock[]) {
+    for (const b of markdown) {
+      switch (b.t) {
+        case "h": blocks.push(label(plain(b.inl))); break;
+        case "p": blocks.push(paragraph(plain(b.inl))); break;
+        case "code": blocks.push({ kind: "code", text: b.text }); break;
+        case "quote": append(b.blocks); break;
+        case "table":
+          blocks.push({ kind: "list", items: b.rows.map((row) => row.map((cell) => plain(cell.inl)).join(" · ")) });
+          break;
+        case "ol":
+        case "ul":
+          if (b.subs) {
+            b.items.forEach((item, i) => {
+              blocks.push({ kind: "list", items: [plain(item)], start: b.t === "ol" ? b.start + i : undefined });
+              append(b.subs?.[i] ?? []);
+            });
+          } else {
+            blocks.push({ kind: "list", items: b.items.map(plain), start: b.t === "ol" ? b.start : undefined });
+          }
+          break;
+      }
+    }
+  }
+  append(parseBlocks(result.text));
+  return blocks;
 }
 
 function problemBlocks(group: Finding[], advice: SecurityReport["advice"]): Block[] {
@@ -179,7 +218,7 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
   const active = current.filter((f) => !f.accepted);
   const accepted = current.filter((f) => f.accepted);
   const resolved = [...(report.resolved ?? [])].sort(compareFindings);
-  const groups = [...groupFindings(current).values()];
+  const groups = reportProblems(report);
   const severity = severityCounts(current);
   const truncated = report.truncated ?? 0;
   const blocks: Block[] = [
@@ -202,6 +241,15 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
   ));
   if (report.state === "failed") blocks.push(note(`The latest scan failed. The available findings may be out of date.${report.error ? ` Error: ${report.error}` : ""}`));
   if (truncated > 0) blocks.push(note(`This report is truncated. The scan omitted ${truncated} lower-priority ${truncated === 1 ? "finding" : "findings"}.`));
+  if (meta.analysis) {
+    const covered = groups.filter((g) => meta.analysis?.problems.get(g[0]!.id)?.text).length;
+    blocks.push(
+      heading("AI summary and action plan"),
+      note(`AI-generated. Review the analysis before acting. It may be wrong.${meta.analysis.model ? ` Model: ${meta.analysis.model}.` : ""}`),
+      paragraph(`The assistant returned analysis for ${covered} of ${groups.length} current problems. The scan findings and counts are shown as recorded.`),
+      ...analysisBlocks(meta.analysis.summary),
+    );
+  }
 
   blocks.push(
     heading("Not checked"),
@@ -227,7 +275,10 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
   );
   if (groups.length) {
     blocks.push({ kind: "heading", level: 1, text: "Problem details", newPage: true });
-    for (const group of groups) blocks.push(...problemBlocks(group, report.advice));
+    for (const group of groups) {
+      blocks.push(...problemBlocks(group, report.advice));
+      if (meta.analysis) blocks.push(label("AI-generated analysis"), ...analysisBlocks(meta.analysis.problems.get(group[0]!.id)));
+    }
   }
   blocks.push(
     heading("Accepted risks"),

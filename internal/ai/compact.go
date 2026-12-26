@@ -34,8 +34,15 @@ func (t *turn) systemPrompt() string {
 	if t.metricsUnavailable != "" {
 		s += "\n\n" + t.metricsUnavailable
 	}
-	if t.findingData != "" {
-		s += "\n\n" + findingInstruction
+	switch t.reportMode {
+	case reportProblem:
+		s += "\n\n" + reportInstructions + "\n" + reportProblemInstruction
+	case reportSummary:
+		s += "\n\n" + reportInstructions + "\n" + reportSummaryInstruction
+	default:
+		if t.findingData != "" {
+			s += "\n\n" + findingInstruction
+		}
 	}
 	return s
 }
@@ -48,13 +55,17 @@ func (t *turn) buildRequest() Request {
 	if t.findingData != "" {
 		msgs[len(msgs)-1].Text += "\n\n" + t.findingData
 	}
+	maxTokens := t.mc.MaxTokens
+	if t.reportMode != "" && (maxTokens == 0 || maxTokens > reportOutputTokens) {
+		maxTokens = reportOutputTokens
+	}
 	return Request{
 		Model:     t.mc.ID,
 		Effort:    t.mc.Effort,
 		System:    t.systemPrompt(),
 		Tools:     t.tools,
 		Messages:  msgs,
-		MaxTokens: t.mc.MaxTokens,
+		MaxTokens: maxTokens,
 	}
 }
 

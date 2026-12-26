@@ -5,9 +5,9 @@ import { ApiError, request } from "../api";
 import type { AiInfo, ConversationSummary, Snapshot } from "./wire";
 
 /** The models this account may pick; null when the server says this account may not use the assistant. */
-export async function getAiInfo(): Promise<AiInfo | null> {
+export async function getAiInfo(signal?: AbortSignal): Promise<AiInfo | null> {
   try {
-    const i = await request<AiInfo>("/api/ai/config");
+    const i = await request<AiInfo>("/api/ai/config", { signal });
     return { models: i.models ?? [], readOnly: !!i.readOnly, toolCallsPerTurn: i.toolCallsPerTurn ?? 0, userKeys: !!i.userKeys, questionLog: i.questionLog ?? "off" };
   } catch (e) {
     if (e instanceof ApiError && e.status === 403 && e.code === "feature_disabled") return null;

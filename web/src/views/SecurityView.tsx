@@ -6,9 +6,11 @@
 
 import "./security.css";
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { getAiInfo } from "../ai/api";
 import { assistantOn } from "../ai/visibility";
 import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
+import { Modal } from "../components/Dialogs";
 import { Picker } from "../components/Picker";
 import { downloadBytes } from "../download";
 import { withRetryCtx, type Action, type Binding } from "../keys";
@@ -23,6 +25,7 @@ import {
   findingRef,
   findingsForTab,
   formatCheckedSummary,
+  formatDuration,
   formatObjectRef,
   formatTimestamp,
   getSecurityReport,
@@ -49,6 +52,7 @@ import {
   type Severity,
 } from "../security";
 import type { SecurityExportKind } from "../securityExport";
+import type { ReportAnalysis } from "../securityReportAnalysis";
 import { createTableModel } from "../table/model";
 import { isPageHidden, onVisibilityChange } from "../viewLoad";
 import { writeErrorText } from "../writes";
@@ -74,6 +78,11 @@ export default function SecurityView(): JSX.Element {
   const [scanning, setScanning] = createSignal(false);
   const [showGaps, setShowGaps] = createSignal(false);
   const [exportOpen, setExportOpen] = createSignal(false);
+  const [includeAnalysis, setIncludeAnalysis] = createSignal(false);
+  const [analysisDisabled, setAnalysisDisabled] = createSignal("Checking assistant availability…");
+  const [analysisProgress, setAnalysisProgress] = createSignal<{ done: number; total: number }>();
+  const [analysisElapsed, setAnalysisElapsed] = createSignal(0);
+  let analysisRequest: AbortController | undefined;
   // The problems whose findings are shown under their row.
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [detailId, setDetailId] = createSignal<string | null>(null);
@@ -90,6 +99,7 @@ export default function SecurityView(): JSX.Element {
   const canScan = () => !!report()?.canScan;
   const canEdit = () => !env.me.features.readOnly;
   const canExport = () => !!report() && report()!.state !== "never";
+  const hasFindings = createMemo(() => !!report()?.findings?.length);
 
   const listed = createMemo(() => findingsForTab(report(), tab(), sevFilter()));
   const groups = createMemo(() => groupFindings(listed()));
@@ -183,6 +193,7 @@ export default function SecurityView(): JSX.Element {
   onCleanup(() => {
     alive = false;
     ctrl?.abort();
+    analysisRequest?.abort();
     clearTimeout(timer);
     offVis();
     m.dispose();
@@ -312,19 +323,76 @@ export default function SecurityView(): JSX.Element {
     focusGrid();
   }
 
+  function openExport() {
+    setIncludeAnalysis(false);
+    setExportOpen(true);
+  }
+
+  createEffect(() => {
+    if (!exportOpen()) return;
+    if (!hasFindings()) {
+      setAnalysisDisabled("There are no current problems to analyze.");
+      return;
+    }
+    if (!aiOn()) {
+      setAnalysisDisabled("The assistant is unavailable for this account on this cluster.");
+      return;
+    }
+    const check = new AbortController();
+    setAnalysisDisabled("Checking assistant availability…");
+    void getAiInfo(check.signal).then((info) => {
+      if (!check.signal.aborted) setAnalysisDisabled(
+        !info ? "Your account cannot use the assistant on this cluster." :
+          info.models.some((m) => !m.unavailable) ? "" : "No assistant model is available on this cluster.",
+      );
+    }).catch(() => {
+      if (!check.signal.aborted) setAnalysisDisabled("Could not check assistant availability.");
+    });
+    onCleanup(() => check.abort());
+  });
+
+  function cancelAnalysis() {
+    analysisRequest?.abort();
+    setAnalysisProgress(undefined);
+    env.flash("Security report export canceled", "info");
+    focusGrid();
+  }
+
   async function exportReport(kind: SecurityExportKind) {
+    const useAnalysis = includeAnalysis() && !analysisDisabled();
     closeExport();
     const snapshot = report();
     if (!snapshot || snapshot.state === "never") return;
-    const meta = { cluster: env.me.cluster || env.me.clusterId || "", exportedBy: env.me.username, now: new Date() };
+    const meta = { cluster: env.me.cluster || env.me.clusterId || "", exportedBy: env.me.username };
+    const request = useAnalysis ? new AbortController() : undefined;
+    let tick: ReturnType<typeof setInterval> | undefined;
     try {
+      let analysis: ReportAnalysis | undefined;
+      if (request) {
+        const started = Date.now();
+        analysisRequest = request;
+        setAnalysisElapsed(0);
+        setAnalysisProgress({ done: 0, total: 0 });
+        tick = setInterval(() => setAnalysisElapsed((Date.now() - started) / 1000), 1000);
+        const { analyzeSecurityReport } = await import("../securityReportAnalysis");
+        request.signal.throwIfAborted();
+        analysis = await analyzeSecurityReport(snapshot, request.signal, (done, total) => {
+          if (!request.signal.aborted) setAnalysisProgress({ done, total });
+        });
+      }
       const { buildSecurityExport } = await import("../securityExport");
-      if (!alive) return;
-      const file = buildSecurityExport(kind, snapshot, meta);
+      if (!alive || request?.signal.aborted) return;
+      const file = buildSecurityExport(kind, snapshot, { ...meta, analysis });
       downloadBytes(file.name, file.mime, file.bytes);
       env.flash(`Exported ${file.name}`, "ok");
     } catch {
-      if (alive) env.flash("Could not export the security report", "err");
+      if (alive && !request?.signal.aborted) env.flash("Could not export the security report", "err");
+    } finally {
+      clearInterval(tick);
+      if (request && analysisRequest === request) {
+        analysisRequest = undefined;
+        setAnalysisProgress(undefined);
+      }
     }
   }
 
@@ -334,10 +402,10 @@ export default function SecurityView(): JSX.Element {
   }
 
   function act(b: Binding, e: KeyboardEvent) {
-    if (detailId() || accepting() || exportOpen()) return;
+    if (detailId() || accepting() || exportOpen() || analysisProgress()) return;
     if (b.action === "retry" || b.action === "secRefresh") return void load(false);
     if (b.action === "secExport") {
-      if (canExport()) setExportOpen(true);
+      if (canExport()) openExport();
       return;
     }
     const inside = openUnderCursor();
@@ -513,7 +581,7 @@ export default function SecurityView(): JSX.Element {
                   title="Export the security report (Shift+E)"
                   aria-haspopup="dialog"
                   aria-expanded={exportOpen()}
-                  onClick={() => setExportOpen(true)}
+                  onClick={openExport}
                 >
                   &lt;E&gt; Export
                 </button>
@@ -636,8 +704,45 @@ export default function SecurityView(): JSX.Element {
 
       <Show when={exportOpen()}>
         <div data-modal="" style={{ display: "contents" }}>
-          <Picker title="Export security report" items={EXPORT_ITEMS} onPick={(value) => void exportReport(value as SecurityExportKind)} onCancel={closeExport} />
+          <Picker
+            title="Export security report"
+            items={EXPORT_ITEMS}
+            onPick={(value) => void exportReport(value as SecurityExportKind)}
+            onCancel={closeExport}
+            extra={
+              <div class="sec-export-option">
+                <label>
+                  <input type="checkbox" checked={includeAnalysis()} disabled={!!analysisDisabled()} onChange={(e) => setIncludeAnalysis(e.currentTarget.checked)} />
+                  Include AI analysis
+                </label>
+                <Show when={analysisDisabled()}>
+                  <p class="sec-meta">{analysisDisabled()}</p>
+                </Show>
+              </div>
+            }
+          />
         </div>
+      </Show>
+
+      <Show when={analysisProgress()}>
+        {(progress) => (
+          <Modal title="Analyzing the security report" onCancel={cancelAnalysis} noFoot>
+            <div class="sec-export-progress">
+              <progress aria-label="Security report analysis" max={progress().total || 1} value={progress().done} />
+              <p aria-live="polite">
+                {progress().total ? `${progress().done} of ${progress().total} problems processed` : "Preparing analysis…"}
+                {progress().total > 0 && progress().done === progress().total ? " · Preparing action plan" : ""}
+              </p>
+              <p class="sec-meta">{formatDuration(analysisElapsed())} elapsed</p>
+              <button
+                type="button"
+                class="btn"
+                ref={(button) => queueMicrotask(() => button.isConnected && button.focus())}
+                onClick={cancelAnalysis}
+              >Cancel</button>
+            </div>
+          </Modal>
+        )}
       </Show>
 
       <Show when={detailEntry()}>

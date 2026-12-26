@@ -39,26 +39,16 @@ func (s *Server) securityFinding(ctx context.Context, id kube.Identity, ip netip
 	if !s.securityCheckOnFor(ctx, cluster, true) {
 		return nil, "feature_disabled"
 	}
-	v, err := s.securityCheck.Report(ctx, cluster)
+	v, err := s.visibleSecurityReport(ctx, res.Identity)
 	if err != nil {
 		ev.Outcome = audit.Failure
 		return nil, "unavailable"
 	}
-	v = filterSecurityReport(v, s.protect.HiddenIn(res.Identity))
 	i := slices.IndexFunc(v.Findings, func(f secscan.Finding) bool { return f.ID == finding })
 	if i < 0 {
 		return nil, "not_found"
 	}
-	f := v.Findings[i]
-	f.Accepted = nil
-	var advice *secscan.Advice
-	if a, ok := v.Advice[f.Rule]; ok {
-		advice = &a
-	}
-	raw, err := json.Marshal(struct {
-		Finding secscan.Finding `json:"finding"`
-		Advice  *secscan.Advice `json:"advice,omitempty"`
-	}{f, advice})
+	raw, err := json.Marshal(securityFindingData(v.Findings[i], v.Advice))
 	if err != nil {
 		ev.Outcome = audit.Failure
 		return nil, "unavailable"
@@ -66,4 +56,18 @@ func (s *Server) securityFinding(ctx context.Context, id kube.Identity, ip netip
 	ev.Outcome = audit.Success
 	ev.Detail = clusterDetail("via=ai findings=1", cluster)
 	return raw, ""
+}
+
+type securityAIData struct {
+	Finding secscan.Finding `json:"finding"`
+	Advice  *secscan.Advice `json:"advice,omitempty"`
+}
+
+func securityFindingData(f secscan.Finding, rules map[string]secscan.Advice) securityAIData {
+	f.Accepted = nil
+	var advice *secscan.Advice
+	if a, ok := rules[f.Rule]; ok {
+		advice = &a
+	}
+	return securityAIData{Finding: f, Advice: advice}
 }

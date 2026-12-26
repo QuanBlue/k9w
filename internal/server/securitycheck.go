@@ -39,6 +39,7 @@ func securityClusterID(cluster string) string {
 
 func (s *Server) securityCheckRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/security", s.authed(s.securityCheckRoute(audit.SecurityRead, s.securityReport)))
+	mux.Handle("POST /api/security/analysis", s.authedWithin(securityAnalysisTimeout, s.securityCheckRoute(audit.SecurityRead, s.securityReportAnalysis)))
 	mux.Handle("POST /api/security/scan", s.authed(s.securityCheckRoute(audit.SecurityScan, s.securityScan)))
 	mux.Handle("PUT /api/security/accepted/{id}", s.authed(s.securityCheckRoute(audit.SecurityAccept, s.securityAccept)))
 	mux.Handle("DELETE /api/security/accepted/{id}", s.authed(s.securityCheckRoute(audit.SecurityUnaccept, s.securityAccept)))
@@ -101,16 +102,23 @@ func (s *Server) securityAudit(r *http.Request, id kube.Identity, action audit.A
 }
 
 func (s *Server) securityReport(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	v, err := s.securityCheck.Report(r.Context(), securityClusterID(id.Cluster))
+	v, err := s.visibleSecurityReport(r.Context(), id)
 	if err != nil {
 		s.securityAudit(r, id, audit.SecurityRead, audit.Failure, "")
 		securityError(w, err)
 		return
 	}
-	v = filterSecurityReport(v, s.protect.HiddenIn(id))
 	v.CanScan = !id.Dev && kube.IsSuperAdmin(id.AccountGroups())
 	s.securityAudit(r, id, audit.SecurityRead, audit.Success, fmt.Sprintf("findings=%d resolved=%d gaps=%d", len(v.Findings), len(v.Resolved), len(v.Gaps)))
 	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) visibleSecurityReport(ctx context.Context, id kube.Identity) (secscan.Report, error) {
+	v, err := s.securityCheck.Report(ctx, securityClusterID(id.Cluster))
+	if err != nil {
+		return secscan.Report{}, err
+	}
+	return filterSecurityReport(v, s.protect.HiddenIn(id)), nil
 }
 
 func (s *Server) securityScan(w http.ResponseWriter, r *http.Request, id kube.Identity) {

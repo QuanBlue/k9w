@@ -13,6 +13,7 @@ All notable changes to k9w are listed here. The format follows
 ### Added
 
 - Security check: export the full report as a printable HTML file or a Word document.
+- Security check: optionally add an AI action plan and problem analysis to HTML and Word exports.
 
 ## [1.5.2] - 2026-12-26
 

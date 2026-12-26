@@ -485,6 +485,11 @@ export function groupFindings(findings: readonly Finding[]): Map<string, Finding
   return out;
 }
 
+/** The full set of current report problems, including accepted risks, worst first. */
+export function reportProblems(report: SecurityReport): Finding[][] {
+  return [...groupFindings([...(report.findings ?? [])].sort(compareFindings)).values()];
+}
+
 const NAMED_OBJECTS = 3;
 
 function groupObjects(group: readonly Finding[]): string {

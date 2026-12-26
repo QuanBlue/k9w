@@ -14,6 +14,7 @@ All notable changes to k9w are listed here. The format follows
 
 ### Changed
 
+- Traffic map: the legend says that a line without an arrowhead has an unknown direction.
 - AI assistant: an attached file has an icon for its kind (table, config, script, log, text).
 - Traffic map: **Full page** is an icon next to the close button of the panel.
 

@@ -496,7 +496,7 @@ export const en: Section[] = [
             ],
           },
           { text: "The dot on a card shows whether its pods are ready, and the text under the name gives the count (`2/2 ready`). A diamond in the corner means that callers see failures. A dashed border means not traced." },
-          { text: "Point at a card, or click it, to dim everything it has no arrow with; `Esc` or a click beside the cards ends it. The arrows of that card light up, and their lines move from the caller to the callee. With more than 14 arrows, only the failing ones and those of the current card show their figures." },
+          { text: "Point at a card, or click it, to dim everything it has no arrow with; `Esc` or a click beside the cards ends it. The arrows of that card light up, and their lines move from the caller to the callee. A line without an arrowhead stays still: network metrics saw traffic but not which side called. With more than 14 arrows, only the failing ones and those of the current card show their figures." },
           { h: "Special labels and permissions" },
           {
             table: [

@@ -902,6 +902,13 @@
 }
 
 /* The legend's sample of an untraced card */
+.tm-key-line {
+  display: inline-block;
+  width: 3ch;
+  border-top: 2px dashed var(--dim);
+  vertical-align: middle;
+}
+
 .tm-key-card {
   padding: 0 0.6ch;
   border: 1px dashed var(--dim);

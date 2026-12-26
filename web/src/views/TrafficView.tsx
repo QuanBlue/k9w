@@ -733,6 +733,11 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
               <span class={mode() === "graph" ? "tm-key-card" : "tm-untraced"}>name</span> not traced
             </span>
           </Show>
+          <Show when={mode() === "graph" && visibleEdges().some((e) => !e.directed)}>
+            <span title="Network metrics saw bytes between the two, not which one called: the line has no arrowhead and stays still">
+              <span class="tm-key-line" aria-hidden="true" /> direction unknown
+            </span>
+          </Show>
           <p class="tm-disclaimer" data-traffic-disclaimer="">
             {TRAFFIC_DISCLAIMER}
           </p>

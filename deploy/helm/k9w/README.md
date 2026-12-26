@@ -98,6 +98,9 @@ k9w only answers for the host in `externalURL`.
 | `imagePullSecrets` | `[]` | Registry pull Secret references (`[{name: ...}]`) for air-gapped or private registries |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
 | `replicaCount` | `1` | Pods, 1 to 10; state is kept in Secrets, no database |
+| `security.enabled`, `security.schedule` | `false`, `0 2 * * *` | Cluster security checks and their schedule |
+| `security.probe.enabled`, `security.skipNamespaces` | `true`, `[]` | Probe workload endpoints when security checks are enabled, skipping these namespaces |
+| `security.scanner.enabled`, `security.scanner.schedule` | `false`, `30 0 * * *` | Optional scanner CronJob |
 | `networkPolicy.enabled` | `true` | Limit the pod's ports |
 | `protect.releaseNamespace` | `auto` | `namespace` hides k9w's whole namespace from everyone but `k9w:super-admin`; `objects` (for a namespace shared with other software) shows it read-only and hides only k9w's own objects; `auto` picks `namespace` in a namespace named like the release or `k9w`, `objects` elsewhere |
 | `stateGuard.enabled`, `uninstall.keepData` | `true`, `false` | Protect k9w's state Secrets from accidental wipe/delete (Kubernetes 1.30+), and whether `helm uninstall` keeps k9w data |
@@ -114,6 +117,37 @@ deployment settings (`ingress.*`, `externalURL`, `trustedProxies`, `auth.groups`
 
 `helm uninstall` also deletes the data k9w stored in the cluster (accounts, settings); set
 `uninstall.keepData=true` to keep it.
+
+## Image vulnerability scanning
+
+Set `security.enabled: true` for k9w to use any Trivy Operator reports it can
+read. Set `security.scanner.enabled: true` to install a scanner that fills gaps
+and supplies CISA KEV and FIRST EPSS data. k9w writes the image inventory to
+`k9w-security-images` during a security check. Allow a scanner run after the
+first check to populate that Secret. Missing and stale scans appear as coverage
+gaps.
+
+The init container copies Trivy from the image under `security.scanner.image`.
+The image is pinned by its OCI index digest. The chart refuses Trivy tags 0.69.4,
+0.69.5 and 0.69.6 covered by the [Trivy supply-chain advisory](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23).
+
+For private images, list existing `kubernetes.io/dockerconfigjson` Secrets in
+`security.scanner.registrySecrets`. The scanner mounts them read-only in the
+release namespace. If several configs contain the same registry entry, the first
+listed Secret wins. The scanner ServiceAccount can only get and update
+`k9w-security-images`. The Trivy cache uses a size-limited temporary volume by
+default. Set `security.scanner.cache.existingClaim` to reuse an existing PVC.
+
+With NetworkPolicy enabled, the scanner can reach DNS, the API server and TCP
+443 for registries, Trivy databases and feeds. Set `security.scanner.proxyEnv`
+to supply `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` when required. Use a proxy
+reachable within the scanner's egress policy, and include the Kubernetes API
+address in `NO_PROXY` if it needs a direct connection. Tune
+`security.scanner.resources`, `nodeSelector` or `tolerations` for the scanner pod.
+
+When the check and endpoint probes are enabled, the k9w NetworkPolicy also
+allows probed workload traffic. In strict mode set `networkPolicy.security.to`
+to the required workload peers.
 
 ## Verify
 

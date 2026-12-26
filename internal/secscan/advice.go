@@ -22,6 +22,12 @@ management.server.port=9091
 	Verify: "Remove the management port from every Service. Scan again. Rotate the credentials named in the finding if the endpoint could reveal them.",
 }
 
+// withRisk is the same fix for an endpoint with a risk of its own.
+func withRisk(a Advice, risk string) Advice {
+	a.Risk = risk
+	return a
+}
+
 var ingressBlock = Advice{
 	Risk: "People who can reach this path can read details that help them target the application.",
 	Fix:  "Disable the endpoint in the application or require authentication. If you use Ingress NGINX and snippets are enabled, block this path at the edge as well. Substitute the public path from the finding.",
@@ -33,11 +39,13 @@ var ingressBlock = Advice{
 }
 
 var advice = map[string]Advice{
-	"actuator-index":          actuatorFix,
-	"actuator-env":            actuatorFix,
-	"actuator-configprops":    actuatorFix,
-	"actuator-mappings":       actuatorFix,
-	"actuator-gateway-routes": actuatorFix,
+	"actuator-index": actuatorFix,
+	"actuator-env": withRisk(actuatorFix, "Anyone who can reach this path reads the configuration of the application: database addresses, user names, internal services and, "+
+		"unless values are masked, passwords and tokens. Treat every credential the workload uses as known to others and rotate it."),
+	"actuator-configprops": withRisk(actuatorFix, "Anyone who can reach this path reads the settings of every component of the application, with passwords and tokens unless values are masked. Rotate the credentials the workload uses."),
+	"actuator-mappings":    actuatorFix,
+	"actuator-gateway-routes": withRisk(actuatorFix, "This path lists every route of the gateway, which is a map of the internal services. Where it also accepts writes, an attacker can add routes, "+
+		"and versions of Spring Cloud Gateway without the fix for CVE-2022-22947 then run the attacker's code. Update the gateway and close the endpoint."),
 	"actuator-heapdump": {
 		Risk:   "A heap dump can contain credentials and personal data. Generating one can stall the application.",
 		Fix:    "Keep heapdump out of the web exposure list. Put any remaining management endpoints on a separate port with no Service pointing to it.",

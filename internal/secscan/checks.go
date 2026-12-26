@@ -176,6 +176,9 @@ func (r *checkRunner) access() {
 			}
 			detail := s.Kind + "/" + s.Namespace + "/" + s.Name
 			evidence := "Subject " + s.Kind + " " + s.Name + " is bound to " + roleRef.Kind + " " + roleRef.Name + "."
+			if defaultBinding(ref, roleRef, s) {
+				continue
+			}
 			if admin {
 				r.add("cluster-admin-binding", CategoryAccess, High, ExposureNone, ref, "", detail, "Subject is bound to cluster-admin", evidence)
 			} else if wild {
@@ -188,6 +191,23 @@ func (r *checkRunner) access() {
 			}
 		}
 	}
+}
+
+// defaultBinding recognises the bindings that Kubernetes and kubeadm make on
+// every cluster. They are the same everywhere and must stay, so they are no
+// finding; any other subject or role in a binding of the same name still is.
+func defaultBinding(ref, role ObjectRef, s subject) bool {
+	switch ref.Kind + "/" + ref.Namespace + "/" + ref.Name {
+	case "ClusterRoleBinding//cluster-admin":
+		return role.Name == "cluster-admin" && s.Kind == "Group" && s.Name == "system:masters"
+	case "ClusterRoleBinding//kubeadm:cluster-admins":
+		return role.Name == "cluster-admin" && s.Kind == "Group" && s.Name == "kubeadm:cluster-admins"
+	case "RoleBinding/kube-public/kubeadm:bootstrap-signer-clusterinfo":
+		return role.Kind == "Role" && role.Name == ref.Name && s.Kind == "User" && s.Name == "system:anonymous"
+	}
+	// The control plane: its own users and the controllers in kube-system.
+	return strings.HasPrefix(ref.Name, "system:") && role.Name == ref.Name &&
+		(s.Kind == "User" && strings.HasPrefix(s.Name, "system:kube-") || s.Kind == "ServiceAccount" && s.Namespace == "kube-system")
 }
 
 func permissionTraits(rules []policyRule) (wild, strong, discovery bool) {

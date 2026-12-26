@@ -103,6 +103,11 @@
   color: var(--dim);
 }
 
+/* The cursor row has its own background: the severity takes the text colour of the row. */
+.tr.sel .td[class*="sec-sev-"] {
+  color: inherit;
+}
+
 .sec-gaps {
   border: 1px solid var(--pending);
   border-left-width: 3px;

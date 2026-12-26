@@ -335,3 +335,42 @@ func TestDirectPolicyOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDefaultBindings(t *testing.T) {
+	bind := func(kind, ns, name string) ObjectRef { return ObjectRef{Kind: kind, Namespace: ns, Name: name} }
+	admin := ObjectRef{Kind: "ClusterRole", Name: "cluster-admin"}
+	info := "kubeadm:bootstrap-signer-clusterinfo"
+	for _, tc := range []struct {
+		name      string
+		ref, role ObjectRef
+		subject   subject
+		want      bool
+	}{
+		{"masters", bind("ClusterRoleBinding", "", "cluster-admin"), admin, subject{Kind: "Group", Name: "system:masters"}, true},
+		{"added subject", bind("ClusterRoleBinding", "", "cluster-admin"), admin, subject{Kind: "User", Name: "eve"}, false},
+		{"other name", bind("ClusterRoleBinding", "", "ops"), admin, subject{Kind: "Group", Name: "system:masters"}, false},
+		{"kubeadm", bind("ClusterRoleBinding", "", "kubeadm:cluster-admins"), admin, subject{Kind: "Group", Name: "kubeadm:cluster-admins"}, true},
+		{"cluster-info", bind("RoleBinding", "kube-public", info), ObjectRef{Kind: "Role", Name: info}, subject{Kind: "User", Name: "system:anonymous"}, true},
+		{"cluster-info with another role", bind("RoleBinding", "kube-public", info), admin, subject{Kind: "User", Name: "system:anonymous"}, false},
+		{"scheduler", bind("ClusterRoleBinding", "", "system:kube-scheduler"), ObjectRef{Kind: "ClusterRole", Name: "system:kube-scheduler"}, subject{Kind: "User", Name: "system:kube-scheduler"}, true},
+		{"controller", bind("ClusterRoleBinding", "", "system:controller:job-controller"), ObjectRef{Kind: "ClusterRole", Name: "system:controller:job-controller"}, subject{Kind: "ServiceAccount", Namespace: "kube-system", Name: "job-controller"}, true},
+		{"account of an application", bind("ClusterRoleBinding", "", "system:controller:job-controller"), ObjectRef{Kind: "ClusterRole", Name: "system:controller:job-controller"}, subject{Kind: "ServiceAccount", Namespace: "shop", Name: "job-controller"}, false},
+		{"default name, admin role", bind("ClusterRoleBinding", "", "system:kube-scheduler"), admin, subject{Kind: "User", Name: "system:kube-scheduler"}, false},
+		{"everyone", bind("ClusterRoleBinding", "", "system:discovery"), ObjectRef{Kind: "ClusterRole", Name: "system:discovery"}, subject{Kind: "Group", Name: "system:authenticated"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := defaultBinding(tc.ref, tc.role, tc.subject); got != tc.want {
+				t.Fatalf("defaultBinding = %v", got)
+			}
+		})
+	}
+	var b binding
+	if err := json.Unmarshal([]byte(`{"metadata":{"name":"cluster-admin"},"roleRef":{"kind":"ClusterRole","name":"cluster-admin"},"subjects":[{"kind":"Group","name":"system:masters"},{"kind":"User","name":"eve"}]}`), &b); err != nil {
+		t.Fatal(err)
+	}
+	r := checkRunner{now: time.Now(), inv: &inventory{bindings: []binding{b}}}
+	r.access()
+	if len(r.findings) != 1 || !strings.Contains(r.findings[0].Evidence[0], "eve") {
+		t.Fatalf("findings: %+v", r.findings)
+	}
+}

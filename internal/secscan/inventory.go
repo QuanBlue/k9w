@@ -327,10 +327,14 @@ func readInventory(ctx context.Context, reader Reader) *inventory {
 	})
 	addHTTPRoute := func(v httpRoute) { i.httpRoutes = append(i.httpRoutes, v) }
 	gapStart := len(i.gaps)
+	notServed := func() bool { return len(i.gaps) == gapStart+1 && i.gaps[gapStart].Code == "not_served" }
 	list(ctx, i, "/apis/gateway.networking.k8s.io/v1/httproutes", "gateway.networking.k8s.io", "HTTPRoute", CategoryEndpoint, addHTTPRoute)
-	if len(i.gaps) == gapStart+1 && i.gaps[gapStart].Code == "not_served" {
+	if notServed() {
 		i.gaps = i.gaps[:gapStart]
 		list(ctx, i, "/apis/gateway.networking.k8s.io/v1beta1/httproutes", "gateway.networking.k8s.io", "HTTPRoute", CategoryEndpoint, addHTTPRoute)
+		if notServed() { // no Gateway API in this cluster, so no route to miss
+			i.gaps = i.gaps[:gapStart]
+		}
 	}
 	i.networkPoliciesRead = list(ctx, i, "/apis/networking.k8s.io/v1/networkpolicies", "networking.k8s.io", "NetworkPolicy", CategoryConfig, func(v struct{ Metadata metadata }) {
 		i.netPolicies[v.Metadata.Namespace] = true

@@ -250,10 +250,13 @@ func TestScanGateway(t *testing.T) {
 					t.Fatalf("retained %q", forbidden)
 				}
 			}
-			for _, code := range []string{"read_forbidden", "not_served", "probe_failed", "images_not_scanned"} {
+			for _, code := range []string{"read_forbidden", "probe_failed", "images_not_scanned"} {
 				if !hasGap(result, code) {
 					t.Errorf("missing gap %q", code)
 				}
+			}
+			if hasGap(result, "not_served") {
+				t.Error("a cluster without the Gateway API has a gap")
 			}
 		})
 	}

@@ -98,10 +98,16 @@ export default function SecurityView(): JSX.Element {
     return map;
   });
 
-  const detailEntry = createMemo(() => {
-    const id = detailId();
-    return id ? findingById().get(id) ?? null : null;
-  });
+  // Every read of the report builds new objects: a finding that did not change must not count as
+  // new, or the open box is drawn again on each poll of a running scan.
+  const detailEntry = createMemo(
+    () => {
+      const id = detailId();
+      return id ? findingById().get(id) ?? null : null;
+    },
+    undefined,
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  );
 
   let hasCols = false;
   let onScreen = new Set<string>();
@@ -582,16 +588,16 @@ export default function SecurityView(): JSX.Element {
         }
       />
 
-      <Show when={detailEntry()} keyed>
+      <Show when={detailEntry()}>
         {(entry) => (
           <SecurityDetail
-            finding={entry.finding}
-            advice={report()?.advice?.[entry.finding.rule]}
+            finding={entry().finding}
+            advice={report()?.advice?.[entry().finding.rule]}
             reg={env.reg}
             canScan={canScan()}
             canEdit={canEdit()}
             aiOn={aiOn()}
-            isResolved={entry.resolved}
+            isResolved={entry().resolved}
             onOpenObject={openObject}
             onEditObject={editObject}
             onAccept={(f) => openAcceptDialog(f)}

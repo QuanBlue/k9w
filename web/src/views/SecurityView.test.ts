@@ -635,6 +635,31 @@ describe("SecurityView", () => {
     m.dispose();
   });
 
+  it("keeps the open detail box in place when the report is read again", async () => {
+    h.report!.state = "running";
+    const m = mount();
+    await flush();
+    h.selected = { uid: "f-actuator" };
+    h.viewHandle?.act({ action: "describe" } as Binding, {} as KeyboardEvent);
+    await flush();
+    const box = () => findAll(m.root, "div").find((d) => "data-sec-detail" in d.props);
+    const first = box();
+    expect(first).toBeDefined();
+
+    // The same report again, as every poll during a scan: nothing is built anew.
+    h.frame.onRetry();
+    await flush();
+    expect(box()).toBe(first);
+
+    // A changed finding shows in the box that is already open.
+    h.report!.findings![0]!.title = "Changed title";
+    h.frame.onRetry();
+    await flush();
+    expect(textOf(m.root)).toContain("Changed title");
+
+    m.dispose();
+  });
+
   it("handles empty report without claiming secure, tabs/severity cycling, read-only edit guard, and API errors", async () => {
     h.report = {
       state: "ok",

@@ -38,7 +38,12 @@ const edges = (m) => m.edges.map((e) => `${e.from} > ${e.to}`).sort();
 async function openTraffic(ns) {
   await command(page, `traffic ${ns}`);
   await expect(title(page)).toContainText("Traffic");
-  await loaded(page);
+  await shown();
+}
+
+/** The graph, or the table once it was chosen. */
+async function shown() {
+  await expect(page.locator(".tm-node, #main-grid .tbody [role=row]").first()).toBeVisible({ timeout: 20_000 });
 }
 
 /** The map opens on the graph; the choice of the table is remembered. */
@@ -137,7 +142,7 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   expect(await at(NS)).toBe(web0);
   const ops1 = await at(OPS);
   await page.reload();
-  await loaded(page);
+  await shown();
   await expect(panel(OPS)).toBeVisible();
   expect(await at(OPS)).toBe(ops1);
   await page.locator("#main-grid").focus();

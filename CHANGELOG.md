@@ -7,6 +7,13 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-12-27
+
+### Added
+
+- Security check: export the full report as a printable HTML file or a Word document.
+- Security check: optionally add an AI action plan and problem analysis to HTML and Word exports.
+
 ### Changed
 
 - The assistant panel's full screen button is now the same icon as the full page button of the traffic map details.
@@ -14,10 +21,6 @@ All notable changes to k9w are listed here. The format follows
 ### Fixed
 
 - Security check: the finding detail box no longer flashes every few seconds while a scan runs.
-### Added
-
-- Security check: export the full report as a printable HTML file or a Word document.
-- Security check: optionally add an AI action plan and problem analysis to HTML and Word exports.
 
 ## [1.5.2] - 2026-12-26
 

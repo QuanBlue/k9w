@@ -62,7 +62,7 @@
   "description": "Self-hosted Kubernetes web UI with an opt-in security check: checks your cluster from inside for exposed endpoints, risky images, unsafe settings and wide RBAC rights.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "1.5.2",
+  "softwareVersion": "1.5.3",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -329,6 +329,7 @@
           <li><kbd>o</kbd> opens the object, <kbd>e</kbd> opens the normal YAML editor — k9w changes nothing by itself.</li>
           <li><kbd>x</kbd> accepts a risk with a reason and end date up to 180 days (super-admin, two-factor step-up).</li>
           <li><kbd>a</kbd> asks the <a href="../kubernetes-ai-assistant/">AI assistant</a> to explain that finding by ID only.</li>
+          <li><kbd>Shift</kbd>+<kbd>E</kbd> exports the whole report as a printable HTML file or a Word document, with an optional AI action plan.</li>
         </ul>
       </div>
       <div class="panel-box">

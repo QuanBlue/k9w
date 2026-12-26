@@ -10,6 +10,10 @@ All notable changes to k9w are listed here. The format follows
 ### Changed
 
 - The assistant panel's full screen button is now the same icon as the full page button of the traffic map details.
+
+### Fixed
+
+- Security check: the finding detail box no longer flashes every few seconds while a scan runs.
 ### Added
 
 - Security check: export the full report as a printable HTML file or a Word document.

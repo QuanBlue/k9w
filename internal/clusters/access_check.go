@@ -304,6 +304,9 @@ func checkOneAccessPair(ctx context.Context, f *kube.Factory, actorUser, ns, rol
 				return item
 			}
 			item.Status = AccessCheckUnknown
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				err = ctx.Err() // a connection cut by the deadline can report something else
+			}
 			item.Message = accessCheckErrorMessage(err)
 			return item
 		}

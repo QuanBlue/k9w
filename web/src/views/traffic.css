@@ -137,6 +137,7 @@
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
+  border-top: 1px solid var(--sep);
   container-type: inline-size;
 }
 
@@ -147,33 +148,61 @@
   min-height: 0;
 }
 
-/* A frame like the others of k9w: its title in the top border, its text on the page's own colour. */
+/* A column of the view: it shares the line above the map and is as high as the map. */
 .tm-side {
-  position: relative;
   display: flex;
   flex: 0 0 clamp(300px, 27%, 420px);
   flex-direction: column;
   min-height: 0;
-  margin: calc(var(--row-h) / 2) 0 0 1ch;
-  border: 1px solid var(--border);
+  border-left: 1px solid var(--sep);
 }
 
 .tm-side:focus-within {
   border-color: var(--border-focus);
 }
 
+.tm-side-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 1.2ch;
+  border-bottom: 1px solid var(--sep);
+}
+
+.tm-side-id {
+  display: flex;
+  align-items: flex-start;
+  gap: 1ch;
+}
+
 .tm-side h2 {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
-  font-size: 1em;
+  color: var(--text);
+  font-size: 1.1em;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.tm-side-sub {
+  margin: 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.tm-side-ns {
+  color: var(--title);
 }
 
 .tm-side-body {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
-  padding: calc(var(--row-h) / 2 + 2px) 1ch 8px;
+  padding: 8px 1.2ch;
   overflow-y: auto;
 }
 
@@ -191,7 +220,14 @@
   .tm-side {
     flex: 0 1 auto;
     max-height: 58%;
-    margin-left: 0;
+    border-top: 1px solid var(--sep);
+    border-left: 0;
+    overflow-y: auto;
+  }
+  /* A long name must not leave the sections without room: all of it scrolls. */
+  .tm-side-body {
+    flex: none;
+    overflow: visible;
   }
 }
 
@@ -199,52 +235,79 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--sep);
+  margin-top: 6px;
 }
 
 .tm-side-x {
-  margin-left: auto;
+  flex: none;
 }
 
-/* Name and value, as in a describe. */
-.tm-side-facts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 0 2ch;
-  margin: 0;
-}
-
-.tm-side-facts dt {
-  color: var(--title);
-}
-
-.tm-side-facts dd {
-  margin: 0;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.tm-side .tm-verdict {
-  padding: 0 0 0 1ch;
-  border-left-width: 2px;
-  background: none;
-}
-
-.tm-side .tm-verdict-none {
-  color: var(--dim);
+/* A block like the panels of the map: its title in a bar, its content under it. */
+.tm-side-sec {
+  overflow: hidden;
+  border: 1px solid var(--sep);
+  border-radius: 6px;
 }
 
 .tm-side-h {
+  display: flex;
+  justify-content: space-between;
+  gap: 1ch;
   margin: 0;
-  border-bottom: 1px solid var(--sep);
-  color: var(--title);
+  padding: 2px 1ch;
+  background: light-dark(var(--bg), color-mix(in srgb, var(--title) 10%, var(--bg))); /* a light theme has no contrast to spare */
+  color: light-dark(var(--title), color-mix(in srgb, var(--title) 75%, white));
   font-size: 1em;
   font-weight: 700;
 }
 
-.tm-side-h span {
+.tm-side-h:not(:last-child) {
+  border-bottom: 1px solid var(--sep);
+}
+
+.tm-side-n {
   color: var(--counter);
+}
+
+.tm-side-none {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.tm-side-figs {
+  display: flex;
+  margin: 0;
+}
+
+.tm-side-fig {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 1ch;
+}
+
+.tm-side-fig + .tm-side-fig {
+  border-left: 1px solid var(--sep);
+}
+
+.tm-side-fig dt {
+  color: var(--dim);
+  font-size: 0.92em;
+}
+
+.tm-side-fig dd {
+  margin: 0;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.tm-side-fig .tm-side-off {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.tm-side .tm-verdict {
+  padding: 4px 1ch;
+  border-top: 1px solid var(--sep);
 }
 
 .tm-side-note {
@@ -252,10 +315,20 @@
   color: var(--dim);
 }
 
+.tm-side-ask .tm-side-note {
+  padding: 4px 1ch;
+  font-size: 0.92em;
+}
+
 .tm-side-list {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.tm-side-list li + li,
+.tm-side-q + .tm-side-q {
+  border-top: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
 }
 
 /* A line of a list or a question: marked under the pointer like a row of a table. */
@@ -265,7 +338,7 @@
   align-items: baseline;
   gap: 1ch;
   width: 100%;
-  padding: 0 0.5ch;
+  padding: 1px 1ch;
   border: 0;
   background: none;
   color: var(--text);
@@ -292,6 +365,15 @@
   min-width: 0;
 }
 
+/* Where the peer is, on a line of its own. */
+.tm-side-where {
+  display: block;
+  color: var(--dim);
+  padding-bottom: 3px;
+  font-size: 0.92em;
+  line-height: 1.2;
+}
+
 .tm-side-rate,
 .tm-side-row .tm-side-warn,
 .tm-side-row .tm-side-err {
@@ -303,12 +385,11 @@
   color: var(--dim);
 }
 
-.tm-side-facts .tm-side-warn,
 .tm-side-warn {
   color: var(--pending);
 }
 
-.tm-side-facts .tm-side-err,
+.tm-side-fig .tm-side-err,
 .tm-side-err {
   color: var(--error);
 }
@@ -324,10 +405,9 @@
   display: flex;
   align-items: center;
   gap: 1ch;
-  margin: 6px 0;
-  padding: 3px 0.5ch;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  padding: 4px 1ch;
+  border-top: 1px solid var(--sep);
+  border-bottom: 1px solid var(--sep);
 }
 
 .tm-side-form:focus-within {
@@ -360,7 +440,6 @@
   flex: 1 1 auto;
   min-height: 240px;
   overflow: hidden;
-  border-top: 1px solid var(--sep);
   background: var(--bg);
   touch-action: none;
   cursor: grab;
@@ -607,10 +686,15 @@
   stroke: var(--std);
 }
 
+/* A layer of the graphics card. Not "transform", which would keep the lines as sharp as before a zoom. */
+.tm-edges-lit {
+  will-change: opacity;
+}
+
 /* The dashes of the current card's arrows run from the caller to the callee. */
 .tm-edge-run .tm-edge-line {
   stroke-dasharray: 8 6;
-  animation: tm-flow 0.7s linear infinite;
+  animation: tm-flow 1.2s linear infinite;
 }
 
 @keyframes tm-flow {

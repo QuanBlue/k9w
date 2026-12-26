@@ -3,7 +3,7 @@
 
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { assistantOn } from "../ai/visibility";
-import { failSeverity, formatFailed, formatRps, hasNumber, isDescribableNode, isUntraced, nodeBaseLabel, type TrafficEdge, type TrafficNode, type TrafficWindow } from "../traffic";
+import { failSeverity, formatFailed, formatRps, hasNumber, isDescribableNode, isUntraced, nodeBaseLabel, splitLabel, type TrafficEdge, type TrafficNode, type TrafficWindow } from "../traffic";
 import { askAboutNode, nodeQuestions, nodeTraffic, notReady, otherEnd, rateText } from "../trafficNode";
 import { useEnv } from "./env";
 
@@ -41,7 +41,6 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
 
   const verdict = () => {
     const f = t().in.failed;
-    if (!t().callers.length) return "No call to it seen in this window.";
     if (!hasNumber(t().in.rps)) return "Traffic reaches it; only its bytes are measured, not calls or failures.";
     if (!hasNumber(f)) return "Calls reach it; the source does not tell whether they fail.";
     return f > 0 ? `${formatFailed(f, false)} of the calls to it fail.` : "No call to it failed.";
@@ -53,42 +52,76 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
     setQuestion("");
   }
 
-  const list = (title: string, edges: () => TrafficEdge[], none?: string) => (
-    <Show when={edges().length || none}>
+  /** A peer in two parts: its own name, and where it is when that is not here. */
+  const peer = (id: string): [name: string, where: string] => {
+    const p = props.nodeById.get(id);
+    if (p?.kind === "Unresolved" && p.name) {
+      const cut = p.name.lastIndexOf("/");
+      return [p.name.slice(cut + 1), [p.name.slice(0, Math.max(0, cut)), "unresolved"].filter(Boolean).join(" · ")];
+    }
+    const [ns, name] = splitLabel(p, id, { routeNs: n().namespace, showNs: !n().namespace });
+    return [name, ns.slice(0, -1)];
+  };
+
+  /** A block with its title in a bar; without content the bar alone says so. */
+  const section = (title: string, count: number, none: string | undefined, body: () => JSX.Element) => (
+    <Show when={count || none}>
       <section class="tm-side-sec">
         <h3 class="tm-side-h">
-          {title}
-          <Show when={edges().length}>
-            [<span>{edges().length}</span>]
+          <span>
+            {title}
+            <Show when={count}>
+              [<span class="tm-side-n">{count}</span>]
+            </Show>
+          </span>
+          <Show when={!count}>
+            <span class="tm-side-none">{none}</span>
           </Show>
         </h3>
-        <Show when={edges().length} fallback={<p class="tm-side-note">{none}</p>}>
-          <ul class="tm-side-list">
-            <For each={edges()}>
-              {(e) => (
+        <Show when={count}>{body()}</Show>
+      </section>
+    </Show>
+  );
+
+  const list = (title: string, edges: () => TrafficEdge[], none?: string) => (
+    <>
+      {section(title, edges().length, none, () => (
+        <ul class="tm-side-list">
+          <For each={edges()}>
+            {(e) => {
+              const id = otherEnd(e, n().id);
+              return (
                 <li>
-                  <button type="button" class="tm-side-row" title="Open the detail of this arrow" onClick={() => props.onOpenEdge(e)}>
-                    <span class="tm-side-peer">{nameOf(otherEnd(e, n().id))}</span>
+                  <button type="button" class="tm-side-row" title={`${nameOf(id)}: open the detail of this arrow`} onClick={() => props.onOpenEdge(e)}>
+                    <span class="tm-side-peer">
+                      {peer(id)[0]}
+                      <Show when={peer(id)[1]}>
+                        {" "}
+                        <span class="tm-side-where">{peer(id)[1]}</span>
+                      </Show>
+                    </span>
                     <Show when={failSeverity(e.failedRatio) !== "ok"}>
                       <span class={`tm-side-${failSeverity(e.failedRatio)}`}>{formatFailed(e.failedRatio, false)} fail</span>
                     </Show>
                     <span class="tm-side-rate">{rateText(e)}</span>
                   </button>
                 </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-      </section>
-    </Show>
+              );
+            }}
+          </For>
+        </ul>
+      ))}
+    </>
   );
 
-  const fact = (k: string, v: () => string | undefined) => (
-    <Show when={v()}>
+  const figure = (k: string, v: () => string, cls?: () => string | undefined) => (
+    <div class="tm-side-fig">
       <dt>{k}</dt>
-      <dd>{v()}</dd>
-    </Show>
+      <dd class={v() === "-" ? "tm-side-off" : cls?.()}>{v()}</dd>
+    </div>
   );
+  const callsText = (rps: number | undefined) => (hasNumber(rps) ? `${formatRps(rps)}/s` : "-");
+  const podsKnown = () => hasNumber(n().ready) && hasNumber(n().desired);
 
   return (
     <aside
@@ -106,52 +139,57 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
         } else if (e.key === "Enter" || e.key === " " || e.target instanceof HTMLInputElement) e.stopPropagation();
       }}
     >
-      <h2 class="side-title">
-        <span class="t-name">Details</span>(<span class="t-ns">{n().name || nodeBaseLabel(n(), n().id)}</span>)
-      </h2>
-      <div class="tm-side-body">
-      <div class="tm-side-bar">
-        <Show when={real()}>
-          <Show when={props.onFocus}>
-            <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
-              Focus
-            </button>
+      <header class="tm-side-head">
+        <div class="tm-side-id">
+          <h2>{n().name || nodeBaseLabel(n(), n().id)}</h2>
+          <button type="button" class="adm-ra adm-tb tm-side-x" aria-label="Close details" title="Close (Esc)" onClick={() => props.onClose()}>
+            ×
+          </button>
+        </div>
+        <p class="tm-side-sub">
+          <Show when={n().namespace}>
+            <span class="tm-side-ns">{n().namespace}</span> ·{" "}
           </Show>
-          <button type="button" class="adm-ra adm-tb" title="Describe (d)" onClick={() => props.onGo(n(), "describe")}>
-            Describe
-          </button>
-          <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "pods")}>
-            Pods
-          </button>
-          <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "logs")}>
-            Logs
-          </button>
+          {real() ? n().kind : WHAT[n().kind]}
+          <Show when={isUntraced(n())}> · not traced</Show>
+        </p>
+        <Show when={real()}>
+          <div class="tm-side-bar">
+            <Show when={props.onFocus}>
+              <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
+                Focus
+              </button>
+            </Show>
+            <button type="button" class="adm-ra adm-tb" title="Describe (d)" onClick={() => props.onGo(n(), "describe")}>
+              Describe
+            </button>
+            <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "pods")}>
+              Pods
+            </button>
+            <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "logs")}>
+              Logs
+            </button>
+          </div>
         </Show>
-        <button type="button" class="adm-ra adm-tb tm-side-x" aria-label="Close details" title="Close (Esc)" onClick={() => props.onClose()}>
-          ×
-        </button>
-      </div>
-
-      <dl class="tm-side-facts">
-        {fact("Name", () => n().name || nodeBaseLabel(n(), n().id))}
-        {fact("Namespace", () => n().namespace)}
-        {fact("Kind", () => (real() ? n().kind : WHAT[n().kind]))}
-        <Show when={hasNumber(n().ready) && hasNumber(n().desired)}>
-          <dt>Pods</dt>
-          <dd classList={{ "tm-side-err": notReady(n()) }}>
-            {n().ready}/{n().desired} ready
-          </dd>
+      </header>
+      <div class="tm-side-body">
+      <section class="tm-side-sec">
+        <h3 class="tm-side-h">Status</h3>
+        <dl class="tm-side-figs">
+          <Show when={podsKnown()}>{figure("Pods", () => `${n().ready}/${n().desired} ready`, () => (notReady(n()) ? "tm-side-err" : undefined))}</Show>
+          {figure("Calls in", () => callsText(t().in.rps))}
+          {figure("Calls out", () => callsText(t().out.rps))}
+        </dl>
+        {/* Without a caller, "Called by" says so. */}
+        <Show when={t().callers.length}>
+          <p class={`tm-verdict tm-verdict-${sev()}`} classList={{ "tm-verdict-none": !hasNumber(t().in.failed) }}>
+            {verdict()}
+          </p>
         </Show>
-        {fact("Traces", () => (isUntraced(n()) ? "none" : undefined))}
-        {fact("Calls in", () => (hasNumber(t().in.rps) ? `${formatRps(t().in.rps)}/s` : "-"))}
-        {fact("Calls out", () => (hasNumber(t().out.rps) ? `${formatRps(t().out.rps)}/s` : "-"))}
-      </dl>
-      <p class={`tm-verdict tm-verdict-${sev()}`} classList={{ "tm-verdict-none": !hasNumber(t().in.failed) }}>
-        {verdict()}
-      </p>
+      </section>
 
-      {list("Called by", () => t().callers, "No caller seen.")}
-      {list("Calls", () => t().callees, "No call from it seen.")}
+      {list("Called by", () => t().callers, "none seen")}
+      {list("Calls", () => t().callees, "none seen")}
       {list("Network links", () => t().peers)}
       <Show when={props.partial}>
         <p class="tm-side-note">{props.partial}</p>
@@ -187,7 +225,7 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
               Ask
             </button>
           </form>
-          <p class="tm-side-note">Opens the assistant with your question and these figures. Enter there sends it.</p>
+          <p class="tm-side-note">Opens the assistant with these figures; Enter there sends it.</p>
         </section>
       </Show>
       </div>

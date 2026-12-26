@@ -752,6 +752,21 @@ test("a dropped file goes with the question, its secrets hidden; key files never
   await expect(page.locator(".ai-file-chip svg")).toBeVisible();
   await expect(page.locator(".ai-root")).toContainText("id_rsa looks like a key or credentials file");
   await expect(page.locator(".ai-root")).toContainText("prod.yaml holds a Kubernetes Secret");
+  // The refusal is right under the input, not at the end of the welcome screen.
+  const [said, line, more] = await Promise.all([".ai-hint", ".ai-inputrow", ".ai-more"].map((s) => page.locator(s).boundingBox()));
+  expect(said.y - line.y - line.height).toBeLessThan(20);
+  expect(said.y + said.height).toBeLessThanOrEqual(more.y);
+  // Where the file goes is behind its info button.
+  const tip = page.locator(".ai-files .info-tip-pop");
+  await expect(tip).not.toBeVisible();
+  await page.locator(".ai-files .info-tip-btn").hover();
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText("Values that look secret are hidden first");
+  // Esc closes the note only: the input keeps the focus.
+  await expect(U.input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(tip).not.toBeVisible();
+  await expect(U.input).toBeFocused();
   await xshot(page, "ai-file-chip");
   await ask(page, "what is this [scenario:plain:file]");
   await idle(page);

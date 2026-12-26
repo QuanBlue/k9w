@@ -350,3 +350,22 @@ func TestCheckAccessSharedIdentityAndUnknownCluster(t *testing.T) {
 		t.Fatalf("shared cluster unexpected: res=%+v calls=%d", res, calls.Load())
 	}
 }
+
+// lateCtx is a context whose deadline has passed while the request still gets an answer: what the
+// connection reports then need not be a timeout.
+type lateCtx struct{ context.Context }
+
+func (lateCtx) Err() error { return context.DeadlineExceeded }
+
+func TestCheckAccessSaysTimedOutWhateverTheConnectionReports(t *testing.T) {
+	reg := newCheckTestRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK) // no body: not a timeout by itself
+	}, nil)
+	e := reg.lookup(DefaultID)
+	if got := checkOneAccessPair(context.Background(), e.factory, "alice", "team", RoleViewer).Message; got != "API server unreachable" {
+		t.Fatalf("message in time = %q", got)
+	}
+	if got := checkOneAccessPair(lateCtx{context.Background()}, e.factory, "alice", "team", RoleViewer).Message; got != "API server timed out" {
+		t.Fatalf("message after the deadline = %q", got)
+	}
+}

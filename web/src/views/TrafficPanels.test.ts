@@ -82,7 +82,7 @@ describe("traffic workload panel", () => {
     expect(text).toContain("20.0% of the calls to it fail.");
     expect(text).toContain("Called by[1]");
     expect(text).toContain("Network links");
-    expect(text).toContain("data/pg");
+    expect(text).toContain("pg data");
     expect(text).toContain("2.0 KB/s");
     expect(text).toContain("only some");
     const rows = byClass(t.root, "tm-side-row");
@@ -119,14 +119,28 @@ describe("traffic workload panel", () => {
   it("says what is known about calls", () => {
     const verdict = (edges: TrafficEdge[]) => {
       const t = panel({ edges });
-      const out = textOf(byClass(t.root, "tm-verdict")[0]!);
+      const out = byClass(t.root, "tm-verdict").map(textOf).join();
       t.dispose();
       return out;
     };
-    expect(verdict([])).toBe("No call to it seen in this window.");
+    expect(verdict([])).toBe(""); // the bar of "Called by" says it
     expect(verdict([call(pay.id, web.id, { rps: undefined, bytesPerSec: 1 })])).toBe("Traffic reaches it; only its bytes are measured, not calls or failures.");
     expect(verdict([call(pay.id, web.id)])).toBe("Calls reach it; the source does not tell whether they fail.");
     expect(verdict([call(pay.id, web.id, { failedRatio: 0 })])).toBe("No call to it failed.");
+  });
+
+  it("tells a peer's own name first and where it is after it, and says so when a list is empty", () => {
+    const job: TrafficNode = { id: "u1", kind: "Unresolved", name: "batch/report-1", traced: false };
+    const lost: TrafficNode = { id: "u2", kind: "Unresolved", traced: false };
+    const t = panel({ edges: [call(web.id, job.id), call(web.id, lost.id), call(web.id, db.id), call(web.id, pay.id)], nodeById: new Map([web, pay, db, job, lost].map((n) => [n.id, n])) });
+    const row = (s: string) => byClass(t.root, "tm-side-peer").map(textOf).find((x) => x.includes(s));
+    expect(row("report-1")).toBe("report-1 batch · unresolved");
+    expect(row("Unresolved")).toBe("Unresolved service");
+    expect(row("pg")).toBe("pg data");
+    expect(row("pay")).toBe("pay");
+    expect(textOf(t.root)).toContain("Called bynone seen");
+    expect(textOf(t.root)).not.toContain("Network links");
+    t.dispose();
   });
 
   it("describes a peer outside the cluster, without actions", () => {

@@ -12,6 +12,20 @@ All notable changes to k9w are listed here. The format follows
 - **Security check, images:** Read Trivy Operator reports or run the optional, digest-pinned Helm scanner to check workload images and add CISA KEV and FIRST EPSS data.
 - **Security check:** per-cluster reports for endpoint exposure, vulnerable images, unsafe settings and excessive rights, with nightly scans, expiring risk acceptance and alerts for new critical findings.
 - **Security check (`:security`), web UI and docs:** lazy-loaded `:security` view (shown only when `features.security` is enabled for the cluster and the user is a super-admin or cluster admin of that cluster) with last/next scan status, on-demand Scan button with 2FA step-up, active severity counts, an explicit **Not checked** gaps notice, category tabs (`All`, `Endpoints`, `Images`, `Settings`, `Access`, `Accepted`, `Resolved`), worst-first sortable/filterable table, and finding detail panel (risk, evidence, `Via` route chain, inside and public paths, image CVE table with KEV, EPSS and validated NVD links, copyable fix sample, verification steps, **Rotate these** Secrets/ConfigMaps links, object open/edit, bounded risk acceptance up to 180 days, and finding-ID assistant button). Added the **Security check** switch in **Admin > Clusters > Edit > General** (`GET`/`PUT /api/admin/clusters/{id}/security`), the `security-finding` alert rule ("New critical security finding"), user guide section, wiki page and website feature page.
+## [1.3.1] - 2026-12-26
+
+### Changed
+
+- **Traffic map, details panel:** each section is a block with its title in a bar, the pods and calls stand side by side at the top, and long names come first with their namespace under them. The panel and the map now start on the same line.
+- **Traffic map, graph:** the lines of a lit arrow run slower.
+- **Assistant, files:** an attached file has its own colour, apart from the context. Where it goes and what is hidden is behind the ⓘ next to it.
+
+### Fixed
+
+- **Traffic map, graph:** the moving lines no longer stutter on a large map. Each step made the browser draw the whole map again; now it draws only those lines.
+- **Traffic map, graph:** where two arrows run close together, a click on a lit one opens that one.
+- **Assistant, files:** on the welcome screen, the reason a file was refused shows right under the input instead of at the end of the page.
+- **Clusters, access check:** a check that ran out of time could say that the API server is unreachable; it now says that it timed out.
 
 ## [1.3.0] - 2026-12-25
 

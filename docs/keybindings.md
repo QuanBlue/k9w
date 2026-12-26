@@ -258,6 +258,24 @@ Grouped by role (`b`), the cards are in zones: `Callers`, `Entry` (ingress, gate
 
 Workloads with no edge in the window are folded under the table and the graph. The table opens with failing calls first, then calls by rate, then network links by bytes. Untraced workloads have a dotted line under their name in the table and a dashed border in the graph (`not traced`); undirected links show `<->` in the table and have no arrow head in the graph. Absent figures are `-`, never `0`. When deleting or scaling a Service, Deployment, StatefulSet or DaemonSet to `0`, k9w shows callers seen in the last 24 h without blocking the dialog. No arrow means not seen, not unused.
 
+### Security check (`:security`)
+
+Available per cluster when enabled in **Admin > Clusters > Edit > General > Security check** (`features.security`), for `k9w:super-admin` and the k9w cluster admins of that cluster. Findings are ordered worst first, with severity counts, a notice of what was not checked (gaps), and tabs (`All`, `Endpoints`, `Images`, `Settings`, `Access`, `Accepted`, `Resolved`). k9w does not test from outside the cluster, does not see rules at a proxy outside, and no finding does not mean secure.
+
+| Key | Action |
+|---|---|
+| `Enter` `d` | Details of the finding: risk, evidence, `Via` chain, inside and public paths, image CVEs (KEV, EPSS), copyable fix sample, verification steps and Secrets/ConfigMaps to rotate |
+| `o` | Open the object of the finding (Describe) |
+| `e` | Edit the object with the normal YAML editor (when writes are enabled) |
+| `s` | Start a security scan now (super-admin only, with two-factor step-up) |
+| `x` | Accept the risk with a reason and end date up to 180 days, or end an acceptance (super-admin only, with two-factor step-up) |
+| `a` | Ask the assistant to explain this finding (sends only the finding ID; when the assistant is on) |
+| `[` `]` | Previous / next category tab |
+| `v` | Cycle severity filter |
+| `/` | Filter findings |
+| `r` | Read the report again |
+| `Esc` | Close the detail panel or dialog, clear filter, or go back |
+
 ### Alerts view (`:alerts`)
 
 The alerts of the cluster, from k9w's own rules and from Prometheus or vmalert, limited to the namespaces you may read. Absent in dev mode.
@@ -558,6 +576,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
 | `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `[` `]` switch tabs (Workloads, Volumes, Nodes, Projection), `0`-`9` switch namespaces, `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `v` groups, `o` options, `x` exports, `r` reads again (only when the server has right-sizing on) |
 | `:traffic [ns\|all]` `:tm` | Service traffic map: table first, `v` table/graph, `t` window (`15m`, `1h`, `24h`, `7d`), `e` only failing, `Enter` edge detail or workload details, `f` focus object, `h` 1/2 hops in focus mode, `n` hide namespaces, `o` calls with other namespaces, `b` group by namespace / role, `i` save image, `d` describe, `0`-`9` namespaces, `/` filter, `r` read again (only when enabled for this cluster) |
+| `:security` | Security check of this cluster: exposed endpoints, image CVEs, unsafe settings and wide rights; `Enter`/`d` details, `o` open object, `e` edit, `s` scan, `x` accept/end acceptance, `a` ask assistant, `[`/`]` tabs, `v` severity, `/` filter, `r` read again (only when enabled for this cluster and for super-admins or cluster admins) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.

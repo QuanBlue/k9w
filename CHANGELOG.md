@@ -7,6 +7,10 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Security check (`:security`), web UI and docs:** lazy-loaded `:security` view (shown only when `features.security` is enabled for the cluster and the user is a super-admin or cluster admin of that cluster) with last/next scan status, on-demand Scan button with 2FA step-up, active severity counts, an explicit **Not checked** gaps notice, category tabs (`All`, `Endpoints`, `Images`, `Settings`, `Access`, `Accepted`, `Resolved`), worst-first sortable/filterable table, and finding detail panel (risk, evidence, `Via` route chain, inside and public paths, image CVE table with KEV, EPSS and validated NVD links, copyable fix sample, verification steps, **Rotate these** Secrets/ConfigMaps links, object open/edit, bounded risk acceptance up to 180 days, and finding-ID assistant button). Added the **Security check** switch in **Admin > Clusters > Edit > General** (`GET`/`PUT /api/admin/clusters/{id}/security`), the `security-finding` alert rule ("New critical security finding"), user guide section, wiki page and website feature page.
+
 ## [1.3.0] - 2026-12-25
 
 ### Changed

@@ -6,7 +6,7 @@ import type { JSX } from "solid-js";
 import type { AdminCluster, ClusterBody } from "../api";
 import { clusterBody, formOf, formProblems, type ClusterForm, type FormField } from "../clusters";
 
-export type BuiltinClusterEditTabId = "general" | "access" | "look" | "metrics" | "debug" | "rightsizing" | "traffic" | "ai" | "rbac";
+export type BuiltinClusterEditTabId = "general" | "access" | "look" | "metrics" | "debug" | "rightsizing" | "traffic" | "security" | "ai" | "rbac";
 export type ClusterEditTabId = BuiltinClusterEditTabId | "alerts";
 
 export interface ClusterEditTabCtx {
@@ -78,7 +78,7 @@ export function visibleTabsFor(
 /** Maps folded section aliases ("look", "rightsizing", "ai", "rbac") to their parent tab and checks visibility. */
 export function resolveTabId(tabs: readonly ClusterEditTab[], requested?: ClusterEditTabId, restricted?: boolean): ClusterEditTabId {
   const isRestricted = restricted ?? false;
-  if (requested === "look" || requested === "rightsizing" || requested === "traffic" || requested === "ai") {
+  if (requested === "look" || requested === "rightsizing" || requested === "traffic" || requested === "security" || requested === "ai") {
     return tabs.some((t) => t.id === "general") ? "general" : (tabs[0]?.id ?? "general");
   }
   if (requested === "rbac") {
@@ -125,8 +125,8 @@ export function generalBody(f: ClusterForm, restricted: boolean, force = false):
   return clusterBody({ ...f, label: "", color: "" }, true, force, { label: "", color: "" });
 }
 
-const REMOTE_ORDER: readonly ClusterEditTabId[] = ["general", "look", "rightsizing", "traffic", "ai", "access", "metrics", "debug", "alerts"];
-const PRIMARY_ORDER: readonly ClusterEditTabId[] = ["look", "rightsizing", "traffic", "ai", "access", "metrics", "debug", "alerts", "general"];
+const REMOTE_ORDER: readonly ClusterEditTabId[] = ["general", "look", "rightsizing", "traffic", "security", "ai", "access", "metrics", "debug", "alerts"];
+const PRIMARY_ORDER: readonly ClusterEditTabId[] = ["look", "rightsizing", "traffic", "security", "ai", "access", "metrics", "debug", "alerts", "general"];
 
 /**
  * Safe API save order for dirty tabs:
@@ -162,7 +162,7 @@ export function saveFlashText(
   clusterId: string,
   savedIds: readonly ClusterEditTabId[],
   tabLabels: Partial<Record<ClusterEditTabId, string>>,
-  opts: { rbacStale?: boolean; sizingEnabled?: boolean; trafficEnabled?: boolean; metricsCleared?: boolean } = {},
+  opts: { rbacStale?: boolean; sizingEnabled?: boolean; trafficEnabled?: boolean; securityEnabled?: boolean; metricsCleared?: boolean } = {},
 ): { text: string; kind: "ok" | "warn" } {
   if (savedIds.length === 1) {
     switch (savedIds[0]) {
@@ -186,6 +186,11 @@ export function saveFlashText(
           text: `traffic map for ${clusterId} is ${opts.trafficEnabled ? "on" : "off"}`,
           kind: "ok",
         };
+      case "security":
+        return {
+          text: `security check for ${clusterId} is ${opts.securityEnabled ? "on" : "off"}`,
+          kind: "ok",
+        };
       case "ai":
         return {
           text: `AI assistant models of ${clusterId} saved`,
@@ -203,5 +208,6 @@ export function saveFlashText(
   if (opts.rbacStale) parts.push("its RBAC manifest is out of date: apply it on the cluster");
   if (savedIds.includes("rightsizing")) parts.push(`right-sizing is ${opts.sizingEnabled ? "on" : "off"}`);
   if (savedIds.includes("traffic")) parts.push(`traffic map is ${opts.trafficEnabled ? "on" : "off"}`);
+  if (savedIds.includes("security")) parts.push(`security check is ${opts.securityEnabled ? "on" : "off"}`);
   return { text: parts.join("; "), kind: opts.rbacStale ? "warn" : "ok" };
 }

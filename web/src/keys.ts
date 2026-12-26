@@ -209,6 +209,14 @@ export type Action =
   | "alSeverity"
   | "alState"
   | "alRefresh"
+  | "secScan"
+  | "secOpen"
+  | "secEdit"
+  | "secAccept"
+  | "secAsk"
+  | "secTab"
+  | "secSeverity"
+  | "secRefresh"
   | "retry";
 
 /**
@@ -330,6 +338,7 @@ export type KeyCtx =
   | "rightsizing"
   | "traffic"
   | "trafficview"
+  | "securityview"
   | "retry";
 
 export type HelpGroup = "resource" | "general" | "navigation";
@@ -410,6 +419,16 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["v"], action: "alSeverity", help: "Filter by severity (cycle)", hintLabel: "Severity", ctx: "alertsview", group: "general", hint: true },
   { keys: ["t"], action: "alState", help: "Filter by state: active, silenced, inhibited (cycle)", hintLabel: "State", ctx: "alertsview", group: "general", hint: true },
   { keys: ["r"], action: "alRefresh", help: "Read the alerts again", ctx: "alertsview", group: "general" },
+  // security check (:security): d/Enter details, s scan (when allowed), o open, e edit, x accept/end, a ask AI, [ / ] tabs, v severity, r refresh
+  { keys: ["d"], action: "describe", help: "Details of the finding: risk, evidence, chain, fix and verification", hintLabel: "Details", ctx: "securityview", group: "resource", hint: true },
+  { keys: ["o"], action: "secOpen", help: "Open the object of the finding", hintLabel: "Object", ctx: "securityview", group: "resource", hint: true },
+  { keys: ["e"], action: "secEdit", help: "Edit the object with the YAML editor", hintLabel: "Edit", ctx: "securityview", group: "resource", hint: true },
+  { keys: ["x"], action: "secAccept", help: "Accept the risk or end an acceptance", hintLabel: "Accept", ctx: "securityview", group: "resource", hint: true },
+  { keys: ["a"], action: "secAsk", help: "Ask the assistant about the finding", hintLabel: "Ask AI", ctx: "securityview", group: "resource", hint: true },
+  { keys: ["s"], action: "secScan", help: "Start a security scan now", hintLabel: "Scan", ctx: "securityview", group: "general", hint: true },
+  { keys: ["]", "["], action: "secTab", help: "Next / previous tab", hintLabel: "Next/prev tab", ctx: "securityview", group: "navigation", hint: true },
+  { keys: ["v"], action: "secSeverity", help: "Filter by severity (cycle)", hintLabel: "Severity", ctx: "securityview", group: "general", hint: true },
+  { keys: ["r"], action: "secRefresh", help: "Read the report again", ctx: "securityview", group: "general" },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
   { keys: ["u"], action: "rightsize", help: "Apply", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "rightsizing", group: "resource", hint: true },

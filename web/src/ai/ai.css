@@ -337,6 +337,7 @@
 .ai-fresh > .ai-welcome-meta,
 .ai-fresh > .ai-welcome-keys,
 .ai-fresh > .ai-foot,
+.ai-fresh > .ai-hint-near,
 .ai-fresh > .ai-more {
   /* one centred column: all of a narrow pane, at most 108ch of a wide one */
   width: min(100%, 108ch);
@@ -1481,6 +1482,7 @@
 .ai-cites {
   flex: none;
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px;
 }
@@ -1544,13 +1546,17 @@
 }
 
 /* ---- attached files (files.ts, FileChip.tsx) ---- */
+/* Filled and in another colour than the context chip, which is on the screen at the same time. */
 .ai-file-chip {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  border-color: var(--title);
+  background: color-mix(in srgb, var(--title) 16%, transparent);
+  color: var(--title);
 }
-.ai-files-note {
-  flex-basis: 100%;
+.ai-file-chip:hover {
+  background: var(--title);
+}
+.ai-file-chip:hover .ai-dim {
+  color: inherit;
 }
 .ai-file-ico {
   width: 1.1em;

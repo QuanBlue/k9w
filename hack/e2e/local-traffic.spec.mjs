@@ -146,6 +146,12 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   await expect(side.getByRole("button", { name: /web.*50\.0% fail/ })).toBeVisible();
   await page.keyboard.press("ArrowRight");
   await expect(side).toContainText(/Called by\s*\[3\]/);
+  // The details and the map start on one line.
+  const [stage, aside] = await Promise.all([page.locator("#main-grid"), side].map((l) => l.boundingBox()));
+  expect(Math.abs(stage.y - aside.y)).toBeLessThan(1);
+  expect(Math.abs(stage.y + stage.height - aside.y - aside.height)).toBeLessThan(1);
+  // The arrows whose dashes run are in a layer of their own.
+  await expect(page.locator(".tm-edges-lit .tm-edge-line").first()).toBeAttached();
   await uiShot(page, "traffic-side");
   await side.getByRole("button", { name: /chatter/ }).click();
   await expect(detail).toContainText("50.0% of the calls fail");

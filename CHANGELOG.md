@@ -7,6 +7,17 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Traffic map, details panel:** each section is a block with its title in a bar, the pods and calls stand side by side at the top, and long names come first with their namespace under them. The panel and the map now start on the same line.
+- **Traffic map, graph:** the lines of a lit arrow run slower.
+- **Assistant, files:** an attached file has its own colour, apart from the context. Where it goes and what is hidden is behind the ⓘ next to it.
+
+### Fixed
+
+- **Traffic map, graph:** the moving lines no longer stutter on a large map. Each step made the browser draw the whole map again; now it draws only those lines.
+- **Assistant, files:** on the welcome screen, the reason a file was refused shows right under the input instead of at the end of the page.
+
 ## [1.3.0] - 2026-12-25
 
 ### Changed

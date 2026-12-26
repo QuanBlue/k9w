@@ -1979,6 +1979,10 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     </button>
                   </Show>
                 </div>
+                {/* The welcome screen goes on under the input: a message at its end would not be seen. */}
+                <Show when={fresh() && hint()}>
+                  <div class="ai-hint ai-hint-near" role="status">{hint()}</div>
+                </Show>
                 <Show when={fresh() && model()}>
                   <div class="ai-welcome-keys ai-dim">
                     <span class="ai-wk"><b>&lt;/&gt;</b> commands</span>{" "}
@@ -2041,7 +2045,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                 </Show>
                 <CiteButton root={() => logEl} onCite={cite} />
                 <div class="ai-foot" aria-live="off">
-                  <Show when={hint()}>
+                  <Show when={!fresh() && hint()}>
                     <span class="ai-hint">{hint()} </span>
                   </Show>
                   <Show when={ctxLabel(s().ctx)}>

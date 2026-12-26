@@ -1,6 +1,7 @@
 // The files held for the next question, and those a sent message carried. Logic is in files.ts.
 
 import { For, Show, type JSX } from "solid-js";
+import { InfoTip } from "../components/InfoTip";
 import { filesToSend, sizeLabel, textBytes, type HeldFile } from "./files";
 import { visible } from "./safe";
 import type { FileInfo } from "./wire";
@@ -29,7 +30,7 @@ export function FileChips(props: { files: () => readonly HeldFile[]; provider: s
             </button>
           )}
         </For>
-        <span class="ai-dim ai-files-note">Goes to {props.provider}. Values that look secret are hidden first (best effort).</span>
+        <InfoTip label="What happens to the file" tabIndex={-1} text={`Goes to ${props.provider}. Values that look secret are hidden first (best effort).`} />
       </div>
     </Show>
   );

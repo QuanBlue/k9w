@@ -514,6 +514,29 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
     return createMemo<T>((last) => all().get(id) ?? last, all().get(id)!);
   }
 
+  const isDashed = (e: TrafficEdge) => !e.directed || e.source === "obi";
+  function edgeClasses(e: TrafficEdge) {
+    const sev = failSeverity(e.failedRatio);
+    const hot = touches(e);
+    return {
+      "tm-edge-warn": sev === "warn",
+      "tm-edge-err": sev === "err",
+      "tm-edge-dim": sev === "ok" && isDashed(e),
+      "tm-edge-dashed": isDashed(e),
+      "tm-edge-hot": hot,
+      // Its dashes run from the caller to the callee.
+      "tm-edge-run": e.directed && hot,
+      "tm-edge-away": !!spot() && !hot,
+    };
+  }
+  function edgeLine(le: () => LayoutEdge) {
+    const head = () => {
+      const sev = failSeverity(le().edge.failedRatio);
+      return sev === "ok" && isDashed(le().edge) ? "dim" : sev;
+    };
+    return <path class="tm-edge-line" d={edgePathD(le().points)} marker-end={le().edge.directed ? `url(#tm-arrow-${head()})` : undefined} />;
+  }
+
   // The panel already tells the namespace.
   const labelOpts = () => ({ showNs: props.showNs && !byNs(), routeNs: props.routeNs });
 
@@ -602,31 +625,33 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
             <For each={edgeIds()}>
               {(id) => {
                 const le: () => LayoutEdge = itemOf(placedEdges, id);
-                const sev = () => failSeverity(le().edge.failedRatio);
                 const d = () => edgePathD(le().points);
-                const { directed, source } = le().edge;
-                const dashed = !directed || source === "obi";
                 return (
                   <g
                     class="tm-edge"
-                    classList={{
-                      "tm-edge-warn": sev() === "warn",
-                      "tm-edge-err": sev() === "err",
-                      "tm-edge-dim": sev() === "ok" && dashed,
-                      "tm-edge-dashed": dashed,
-                      "tm-edge-hot": touches(le().edge),
-                      // Its dashes run from the caller to the callee.
-                      "tm-edge-run": directed && touches(le().edge),
-                      "tm-edge-away": !!spot() && !touches(le().edge),
-                    }}
+                    classList={edgeClasses(le().edge)}
                     onClick={(e) => {
                       e.stopPropagation();
                       props.onOpenEdge(le().edge);
                     }}
                   >
                     <path class="tm-edge-hit" d={d()} />
-                    <path class="tm-edge-line" d={d()} marker-end={directed ? `url(#tm-arrow-${sev() === "ok" && dashed ? "dim" : sev()})` : undefined} />
+                    <Show when={!touches(le().edge)}>{edgeLine(le)}</Show>
                   </g>
+                );
+              }}
+            </For>
+          </g>
+
+          {/* The lit arrows, in a layer of their own: a step of their dashes draws only them again, not the map. */}
+          <g class="tm-edges-lit">
+            <For each={edgeIds()}>
+              {(id) => {
+                const le: () => LayoutEdge = itemOf(placedEdges, id);
+                return (
+                  <Show when={touches(le().edge)}>
+                    <g classList={edgeClasses(le().edge)}>{edgeLine(le)}</g>
+                  </Show>
                 );
               }}
             </For>

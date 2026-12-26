@@ -51,7 +51,7 @@ export async function analyzeSecurityReport(
       const decoder = new TextDecoder();
       let buffer = "";
       try {
-        for (;;) {
+        stream: for (;;) {
           const chunk = await reader.read();
           if (chunk.done) break;
           const next = ndjson<AnalysisLine>(buffer + decoder.decode(chunk.value, { stream: true }));
@@ -63,6 +63,7 @@ export async function analyzeSecurityReport(
               onProgress(problems.size, expected.size);
             }
             if (line.type === "summary") summary = line;
+            if (line.type === "done") break stream;
           }
         }
       } finally {

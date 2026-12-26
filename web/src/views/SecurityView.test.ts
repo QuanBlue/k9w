@@ -28,6 +28,8 @@ const h = vi.hoisted(() => ({
   acceptSecurityFinding: vi.fn(),
   endSecurityAcceptance: vi.fn(),
   askFinding: vi.fn(),
+  getAiInfo: vi.fn(),
+  analyze: vi.fn(),
   download: vi.fn(),
   clipboardWrite: vi.fn(async () => {}),
 }));
@@ -50,6 +52,9 @@ vi.mock("../auth/stepup", () => ({
 vi.mock("../download", () => ({
   downloadBytes: (name: string, mime: string, bytes: Uint8Array) => h.download(name, mime, bytes),
 }));
+
+vi.mock("../ai/api", () => ({ getAiInfo: (...args: unknown[]) => h.getAiInfo(...args) }));
+vi.mock("../securityReportAnalysis", () => ({ analyzeSecurityReport: (...args: unknown[]) => h.analyze(...args) }));
 
 vi.mock("../table/model", async (orig) => {
   const real = await orig<typeof import("../table/model")>();
@@ -261,6 +266,8 @@ beforeEach(() => {
   h.withStepUp.mockReset().mockImplementation((fn: () => Promise<unknown>) => fn());
   h.askFinding.mockReset();
   h.download.mockReset();
+  h.getAiInfo.mockReset().mockResolvedValue({ models: [{ ref: "example/model" }] });
+  h.analyze.mockReset();
   h.clipboardWrite.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText: h.clipboardWrite } });
   vi.stubGlobal("document", {
@@ -336,7 +343,45 @@ describe("SecurityView", () => {
     }
     expect(content).toContain("Test lab");
     expect(content).toContain("alice");
+    expect(content).not.toContain("AI-generated");
+    expect(h.analyze).not.toHaveBeenCalled();
     expect(m.flashes).toContainEqual([expect.stringMatching(/^Exported .*\.html$/), "ok"]);
+    m.dispose();
+  });
+
+  it("disables the analysis option with a reason when there is no usable model", async () => {
+    h.getAiInfo.mockResolvedValue({ models: [{ unavailable: true }] });
+    const m = mount();
+    await flush();
+    findAll(m.root, "button").find((b) => textOf(b).includes("Export"))!.props.onClick();
+    await flush();
+    expect(findAll(m.root, "input").find((field) => field.props.type === "checkbox")?.props.disabled).toBe(true);
+    expect(textOf(m.root)).toContain("No assistant model is available on this cluster.");
+    m.dispose();
+  });
+
+  it("shows live progress and cancels analysis before downloading", async () => {
+    h.analyze.mockImplementation((_report: SecurityReport, signal: AbortSignal, progress: (done: number, total: number) => void) => {
+      progress(1, 3);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    const m = mount();
+    await flush();
+    findAll(m.root, "button").find((b) => textOf(b).includes("Export"))!.props.onClick();
+    await flush();
+    const option = findAll(m.root, "input").find((field) => field.props.type === "checkbox")!;
+    expect(option.props.disabled).toBe(false);
+    option.props.onChange({ currentTarget: { checked: true } });
+    findAll(m.root, "div").find((d) => d.props.role === "option" && textOf(d).includes("Word"))!.props.onClick();
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("1 of 3 problems processed"));
+    findAll(m.root, "button").find((b) => textOf(b) === "Cancel")!.props.onClick();
+    await flush();
+    expect(h.analyze.mock.calls[0]![1].aborted).toBe(true);
+    expect(textOf(m.root)).not.toContain("Analyzing the security report");
+    expect(h.download).not.toHaveBeenCalled();
+    expect(m.flashes).toContainEqual(["Security report export canceled", "info"]);
     m.dispose();
   });
 

@@ -363,7 +363,7 @@ export default function SecurityView(): JSX.Element {
     closeExport();
     const snapshot = report();
     if (!snapshot || snapshot.state === "never") return;
-    const meta = { cluster: env.me.cluster || env.me.clusterId || "", exportedBy: env.me.username };
+    const meta = { cluster: env.me.cluster || env.me.clusterId || "", exportedBy: env.me.username, now: new Date() };
     const request = useAnalysis ? new AbortController() : undefined;
     let tick: ReturnType<typeof setInterval> | undefined;
     try {
@@ -382,7 +382,7 @@ export default function SecurityView(): JSX.Element {
       }
       const { buildSecurityExport } = await import("../securityExport");
       if (!alive || request?.signal.aborted) return;
-      const file = buildSecurityExport(kind, snapshot, { ...meta, analysis });
+      const file = buildSecurityExport(kind, snapshot, analysis ? { ...meta, now: new Date(), analysis } : meta);
       downloadBytes(file.name, file.mime, file.bytes);
       env.flash(`Exported ${file.name}`, "ok");
     } catch {

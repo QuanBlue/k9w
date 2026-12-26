@@ -55,7 +55,7 @@ func TestSecurityAnalysisRejectsDisallowedAccountAndTools(t *testing.T) {
 	}
 	e.svc.SetClusterPolicy(nil)
 	e.script(stepCalls("Discard this answer", mkCall("x", ToolAskUser, `{}`)))
-	if got := e.svc.AnalyzeSecurity(t.Context(), idAlice, testIP, modelRef, data, false); got.Code != "forbidden" || got.Text != "" {
+	if got := e.svc.AnalyzeSecurity(t.Context(), idAlice, testIP, modelRef, data, false); got.Code != "tool_refused" || got.Text != "" {
 		t.Fatalf("tool refusal: %+v", got)
 	}
 }

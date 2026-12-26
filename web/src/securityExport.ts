@@ -15,7 +15,7 @@ h1 { margin: 0 0 1.15rem; font-size: 2.55rem; letter-spacing: -.045em; }
 h2 { margin: 1.75rem 0 .6rem; padding-bottom: .36rem; border-bottom: 1px solid #cdd9e7; font-size: 1.5rem; color: #214f7c; }
 h3 { margin: 1.55rem 0 .35rem; font-size: 1.23rem; }
 h4 { margin: .82rem 0 .18rem; font-size: 1rem; color: #214f7c; }
-p, ul, ol, pre, table { margin: .35rem 0 .72rem; }
+p, ul, pre, table { margin: .35rem 0 .72rem; }
 p, li, dd, th, td, h3 { overflow-wrap: anywhere; white-space: pre-wrap; }
 dl { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); margin: 0 0 1rem; background: #eff4fa; border-radius: .35rem; }
 dl > div { padding: .65rem .8rem; }
@@ -33,7 +33,7 @@ tbody tr:nth-child(even) { background: #f6f8fc; }
 .chip { display: inline-block; padding: .04rem .34rem; border-radius: .3rem; font-weight: 700; }
 .problem-meta { color: #425973; break-after: avoid; }
 .lead { break-after: avoid; }
-ul, ol { padding-left: 1.35rem; }
+ul { padding-left: 1.35rem; }
 li + li { margin-top: .2rem; }
 pre { padding: .65rem .8rem; border: 1px solid #d7e0eb; border-radius: .28rem; background: #f5f7fb; font: .87rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
 a { color: #14598d; text-underline-offset: .14em; }
@@ -51,7 +51,7 @@ a { color: #14598d; text-underline-offset: .14em; }
   h2 { margin-top: 1.2rem; }
   h3 { margin-top: 1rem; }
   h4 { margin-top: .52rem; }
-  p, ul, ol, pre, table { margin-bottom: .45rem; }
+  p, ul, pre, table { margin-bottom: .45rem; }
   th, td { padding-block: .32rem; }
   pre { padding-block: .5rem; }
   .new-page { break-before: page; }
@@ -87,7 +87,7 @@ function htmlBlock(block: Block): string {
     case "code": return `<pre><code>${exportText(block.text)}</code></pre>`;
     case "list": {
       const items = block.items.map((item) => `<li>${exportText(item)}</li>`).join("");
-      return block.start === undefined ? `<ul>${items}</ul>` : `<ol start="${block.start}">${items}</ol>`;
+      return block.start === undefined ? `<ul>${items}</ul>` : `<ol start="${block.start}" style="padding-left:1.35rem">${items}</ol>`;
     }
     case "severity": return `<p class="problem-meta">${block.cells.map(htmlCell).join(" · ")}</p>`;
     case "metrics": return htmlMetrics(block.entries, "metrics");

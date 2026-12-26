@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSecurityDocx, buildSecurityExport, buildSecurityHtml } from "./securityExport";
+import type { ReportAnalysis } from "./securityReportAnalysis";
 import { FAKE_EXPORT_META, FAKE_REPORT } from "./test/securityReport";
 import { unzip } from "./test/zip";
 
@@ -81,6 +82,52 @@ describe("HTML security export", () => {
     expect(html).toContain("The scan recorded no specific gaps");
     expect(html).toContain("There are no current findings");
     expect(html).not.toContain(">Problem details</h2>");
+  });
+});
+
+describe("optional report analysis", () => {
+  it("escapes AI text, formats its headings, lists and code, and reports missing sections", () => {
+    const analysis: ReportAnalysis = {
+      model: "Example model",
+      summary: { text: "## Hành động ưu tiên\n\n1. Review the route\n2. Limit management access\n\n[Reference](https://example.test/track)" },
+      problems: new Map([
+        ["checkout-endpoint", { text: `## Kiểm tra\n\n- Review access\n\n${HOSTILE}\n\n~~~yaml\nmanagement: disabled\n~~~\n\n![image](https://example.test/image)`, samples: 1, total: 2 }],
+        ["cart-image", { note: "The model was unavailable." }],
+      ]),
+    };
+    const meta = { ...FAKE_EXPORT_META, analysis };
+    const html = buildSecurityHtml(FAKE_REPORT, meta);
+    const parts = unzip(buildSecurityDocx(FAKE_REPORT, meta));
+    const doc = parts["word/document.xml"]!;
+    for (const content of [html, doc]) {
+      expect(content).toContain("AI-generated. Review the analysis before acting. It may be wrong. Model: Example model.");
+      expect(content).toContain("5 active · 1 accepted · 1 resolved");
+      expect(content).toContain("1 of 5 current problems");
+      expect(content).toContain("Hành động ưu tiên");
+      expect(content).toContain("Analysis unavailable. The model was unavailable.");
+      expect(content).toContain("1 of 2 finding records");
+      expect(content).toContain(ESCAPED);
+      expect(content).not.toMatch(/<script|<img|[\u0001\uD800\uFFFE]/u);
+    }
+    expect(html).toContain("<h4>Kiểm tra</h4>");
+    expect(html).toContain('<ol start="1"');
+    expect(html).toContain("<ul><li>Review access</li></ul>");
+    expect(html).toContain("<pre><code>management: disabled</code></pre>");
+    expect(html).not.toContain('href="https://example.test/');
+    expect(doc).toMatch(/ReportLabel[^\n]+Kiểm tra/);
+    expect(doc).toContain('1.</w:t><w:tab/><w:t xml:space="preserve">Review the route');
+    expect(doc).toMatch(/ReportCode[^\n]+management: disabled/);
+    expect(parts["word/_rels/document.xml.rels"]).not.toContain("example.test");
+  });
+
+  it("keeps the ordinary reports free of analysis sections when the option is off", () => {
+    const meta = { ...FAKE_EXPORT_META, analysis: undefined };
+    const html = buildSecurityHtml(FAKE_REPORT, meta);
+    const docx = buildSecurityDocx(FAKE_REPORT, meta);
+    expect(html).toEqual(buildSecurityHtml(FAKE_REPORT, FAKE_EXPORT_META));
+    expect(docx).toEqual(buildSecurityDocx(FAKE_REPORT, FAKE_EXPORT_META));
+    expect(html).not.toContain("AI-generated");
+    expect(unzip(docx)["word/document.xml"]).not.toContain("AI-generated");
   });
 });
 

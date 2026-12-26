@@ -147,6 +147,23 @@ func runSecurityAnalyses(report secscan.Report, ids []string, analyze func(json.
 		key := securityProblemOf(f)
 		groups[key] = append(groups[key], f)
 	}
+	// The caller nominates the snapshot IDs, but cannot set their priorities.
+	priority := func(id string) int {
+		switch byID[id].Severity {
+		case secscan.Critical:
+			return 0
+		case secscan.High:
+			return 1
+		case secscan.Medium:
+			return 2
+		case secscan.Low:
+			return 3
+		default:
+			return 4
+		}
+	}
+	ids = slices.Clone(ids)
+	slices.SortStableFunc(ids, func(a, b string) int { return cmp.Compare(priority(a), priority(b)) })
 	seen := make(map[securityProblemKey]bool)
 	var facts []securitySummaryProblem
 	var stopped *ai.SecurityAnalysis

@@ -241,16 +241,6 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
   ));
   if (report.state === "failed") blocks.push(note(`The latest scan failed. The available findings may be out of date.${report.error ? ` Error: ${report.error}` : ""}`));
   if (truncated > 0) blocks.push(note(`This report is truncated. The scan omitted ${truncated} lower-priority ${truncated === 1 ? "finding" : "findings"}.`));
-  if (meta.analysis) {
-    const covered = groups.filter((g) => meta.analysis?.problems.get(g[0]!.id)?.text).length;
-    blocks.push(
-      heading("AI summary and action plan"),
-      note(`AI-generated. Review the analysis before acting. It may be wrong.${meta.analysis.model ? ` Model: ${meta.analysis.model}.` : ""}`),
-      paragraph(`The assistant returned analysis for ${covered} of ${groups.length} current problems. The scan findings and counts are shown as recorded.`),
-      ...analysisBlocks(meta.analysis.summary),
-    );
-  }
-
   blocks.push(
     heading("Not checked"),
     note("Unchecked parts are not safe. Review the gaps before drawing conclusions about the cluster."),
@@ -273,11 +263,21 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
       }))
       : paragraph("There are no current findings in this report."),
   );
+  const analysis = meta.analysis;
+  if (analysis) {
+    const covered = groups.filter((g) => analysis.problems.get(g[0]!.id)?.text).length;
+    blocks.push(
+      { kind: "heading", level: 1, text: "AI summary and action plan", newPage: true },
+      note(`AI-generated. Review the analysis before acting. It may be wrong.${analysis.model ? ` Model: ${analysis.model}.` : ""}`),
+      paragraph(`The assistant returned analysis for ${covered} of ${groups.length} current problems. The scan findings and counts are shown as recorded.`),
+      ...analysisBlocks(analysis.summary),
+    );
+  }
   if (groups.length) {
-    blocks.push({ kind: "heading", level: 1, text: "Problem details", newPage: true });
+    blocks.push({ kind: "heading", level: 1, text: "Problem details", newPage: !analysis });
     for (const group of groups) {
       blocks.push(...problemBlocks(group, report.advice));
-      if (meta.analysis) blocks.push(label("AI-generated analysis"), ...analysisBlocks(meta.analysis.problems.get(group[0]!.id)));
+      if (analysis) blocks.push(label("AI-generated analysis"), ...analysisBlocks(analysis.problems.get(group[0]!.id)));
     }
   }
   blocks.push(

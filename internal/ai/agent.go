@@ -296,6 +296,9 @@ func (t *turn) loop() endInfo {
 			return t.leaked()
 		}
 		if t.findingData != "" && len(m.ToolCalls) > 0 {
+			if t.reportMode != "" {
+				return endInfo{End: EndError, Code: "tool_refused", Note: "Security report analysis cannot run tools.", failed: true}
+			}
 			return endInfo{End: EndError, Code: "forbidden", Note: "Security finding explanations cannot run tools.", failed: true}
 		}
 		var items []Item

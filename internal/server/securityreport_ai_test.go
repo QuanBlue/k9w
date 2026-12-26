@@ -110,7 +110,7 @@ func TestSecurityReportAnalysisContinuesAfterFailureAndStopsOnDisconnect(t *test
 		return ai.SecurityAnalysis{Text: "Review the configuration."}
 	}
 	var lines []securityAnalysisLine
-	runSecurityAnalyses(report, []string{"aa", "bb", "cc"}, analyze, func(line securityAnalysisLine) bool {
+	runSecurityAnalyses(report, []string{"cc", "aa", "bb"}, analyze, func(line securityAnalysisLine) bool {
 		lines = append(lines, line)
 		return true
 	})

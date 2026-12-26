@@ -54,7 +54,7 @@ func (s *Service) AnalyzeSecurity(ctx context.Context, id kube.Identity, ip neti
 	t.runTurn(ctx, msg)
 	if done.End != EndAnswer || t.held || t.c == nil {
 		if t.held {
-			return SecurityAnalysis{Code: CodeBlocked, Note: "The assistant withheld its answer."}
+			return SecurityAnalysis{Code: "answer_held", Note: "The assistant withheld its answer."}
 		}
 		return SecurityAnalysis{Code: cmp.Or(done.Code, done.End, "unavailable"), Note: done.Note}
 	}

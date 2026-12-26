@@ -316,3 +316,43 @@ func TestRestoredSecurityReportDropsLease(t *testing.T) {
 		t.Fatalf("restored state: %+v", st)
 	}
 }
+
+func TestSecurityProgressIsSharedWhileTheScanRuns(t *testing.T) {
+	ctx := t.Context()
+	finish := make(chan struct{})
+	options := ServiceOptions{Backend: store.NewMemoryBackend(), Key: []byte("key"),
+		Scan: func(ctx context.Context, _ string) (Result, error) {
+			progress(ctx, PhaseEndpoints, 3, 8)
+			select {
+			case <-finish:
+			case <-ctx.Done():
+			}
+			return Result{}, nil
+		}}
+	a, other := NewService(ctx, options), NewService(ctx, options)
+	t.Cleanup(a.Close)
+	t.Cleanup(other.Close)
+	if err := a.Start(ctx, "default", Trigger{User: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	until := func(ok func(Report) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			v, err := other.Report(ctx, "default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok(v) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("report: %+v", v)
+			}
+		}
+	}
+	until(func(v Report) bool {
+		return v.Progress != nil && *v.Progress == Progress{Phase: PhaseEndpoints, Done: 3, Total: 8}
+	})
+	close(finish)
+	until(func(v Report) bool { return v.State == "ok" && v.Progress == nil && v.Took >= 1 })
+}

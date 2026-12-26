@@ -23,6 +23,7 @@ func Scan(ctx context.Context, in Input) (Result, error) {
 	if in.Reader == nil {
 		return Result{}, errInventory
 	}
+	progress(ctx, PhaseInventory, 0, 0)
 	i := readInventory(ctx, in.Reader)
 	if i.read == 0 {
 		return Result{}, errInventory
@@ -34,6 +35,7 @@ func Scan(ctx context.Context, in Input) (Result, error) {
 	result := Result{Findings: []Finding{}, Gaps: []Gap{}, Checked: map[string]int{
 		"workloads": len(i.workloads), "services": len(i.services), "routes": 0, "probes": 0, "images": 0,
 	}}
+	progress(ctx, PhaseSettings, 0, 0)
 	runner := checkRunner{now: now, inv: i}
 	runner.access()
 	springs := make(map[ObjectRef][]springConfig)
@@ -133,6 +135,7 @@ func Scan(ctx context.Context, in Input) (Result, error) {
 		result.Answered = observed.answered
 		i.gaps = append(i.gaps, observed.gaps...)
 	}
+	progress(ctx, PhaseImages, 0, 0)
 	result.ImageRefs = slices.Sorted(maps.Keys(refsInUse))
 	reports := imageReports(ctx, in, result.ImageRefs, &i.gaps)
 	for _, ref := range result.ImageRefs {
@@ -530,7 +533,11 @@ func runPlans(ctx context.Context, p Prober, plans []*probePlan, g exposureGraph
 	}()
 	go func() { workers.Wait(); close(results) }()
 	result := probeResults{answered: make(map[string]bool)}
+	done := 0
+	progress(ctx, PhaseEndpoints, done, len(plans))
 	for r := range results {
+		done++
+		progress(ctx, PhaseEndpoints, done, len(plans))
 		result.checked += r.checked
 		maps.Copy(result.answered, r.answered)
 		result.gaps = append(result.gaps, r.gaps...)

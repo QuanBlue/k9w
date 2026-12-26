@@ -25,6 +25,8 @@ import {
   nextSeverityFilter,
   routeForObjectRef,
   safeText,
+  SCAN_STEPS,
+  scanProgress,
   SECURITY_COLS,
   SECURITY_TABS,
   SEVERITIES,
@@ -48,7 +50,7 @@ import { SecurityDetail } from "./SecurityDetail";
 import { focusGrid, TableFrame, tableKeys } from "./TableView";
 
 const REFRESH_MS = 60_000;
-const RUNNING_POLL_MS = 3_000;
+const RUNNING_POLL_MS = 2_000;
 const COLLAPSED_GAPS = 5;
 
 export default function SecurityView(): JSX.Element {
@@ -117,6 +119,7 @@ export default function SecurityView(): JSX.Element {
     try {
       const r = await getSecurityReport({ background, signal: c.signal });
       if (!alive || mine !== latest || c.signal.aborted) return;
+      if (report()?.state === "running" && r.state === "ok") env.flash(`security scan finished: ${(r.findings ?? []).length} findings`, "ok");
       setReport(r);
       setProblem(null);
       if (alive && mine === latest && !isPageHidden()) {
@@ -295,6 +298,17 @@ export default function SecurityView(): JSX.Element {
     });
   });
 
+  // The elapsed time moves on between two reads of the report.
+  const [now, setNow] = createSignal(Date.now());
+  const running = () => report()?.state === "running";
+  createEffect(() => {
+    if (!running()) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(tick));
+  });
+  const scan = createMemo(() => (running() ? scanProgress(report()!, now()) : null));
+
   const scanStateLabel = () => {
     const r = report();
     if (!r) return "Loading…";
@@ -356,7 +370,7 @@ export default function SecurityView(): JSX.Element {
                     Next scan {formatTimestamp(report()!.next)}
                   </span>
                 </Show>
-                <Show when={report() && report()!.state !== "never"}>
+                <Show when={report() && report()!.state !== "never" && !(running() && !report()!.finished)}>
                   <span class="sec-meta" data-sec-checked="">
                     Checked: {formatCheckedSummary(report()!.checked)}
                   </span>
@@ -387,6 +401,29 @@ export default function SecurityView(): JSX.Element {
                 </button>
               </div>
             </div>
+
+            <Show when={scan()}>
+              <div class="sec-prog" data-sec-progress="">
+                <div class="sec-prog-track" role="progressbar" aria-label="Security scan" aria-valuemin="0" aria-valuemax="100" aria-valuenow={scan()!.percent} aria-valuetext={scan()!.label}>
+                  <div class="sec-prog-fill" style={{ width: `${scan()!.percent}%` }} />
+                </div>
+                <div class="sec-prog-line">
+                  <span class="sec-prog-label">{scan()!.label}</span>
+                  <span class="sec-meta">
+                    {scan()!.percent}% · {scan()!.time}
+                  </span>
+                </div>
+                <ol class="sec-prog-steps" aria-hidden="true">
+                  <For each={SCAN_STEPS}>
+                    {(s, i) => (
+                      <li classList={{ "sec-prog-done": i() < scan()!.step, "sec-prog-now": i() === scan()!.step }}>
+                        {i() < scan()!.step ? "✓" : i() === scan()!.step ? "▸" : "·"} {s.title}
+                      </li>
+                    )}
+                  </For>
+                </ol>
+              </div>
+            </Show>
 
             <div class="sec-counts" role="group" aria-label="Active findings by severity" data-sec-counts="">
               <For each={SEVERITIES}>

@@ -14,6 +14,7 @@ import {
   compareFindings,
   cveUrl,
   emptySecurityText,
+  scanProgress,
   endSecurityAcceptance,
   EXPOSURE_PUBLIC_TEXT,
   exposureDetail,
@@ -356,5 +357,20 @@ describe("API functions", () => {
     expect(calls[3]).toEqual({ url: "/api/security/accepted/id%2F1", method: "DELETE", body: undefined });
     expect(calls[4]).toEqual({ url: "/api/admin/clusters/prod/security", method: "GET", body: undefined });
     expect(calls[5]).toEqual({ url: "/api/admin/clusters/prod/security", method: "PUT", body: { enabled: true } });
+  });
+});
+
+describe("scanProgress", () => {
+  const at = Date.parse("2026-12-26T09:00:00Z");
+  const running = (o: object) => ({ state: "running", started: "2026-12-26T09:00:00Z", findings: [], gaps: [], checked: {}, advice: {}, canScan: false, ...o });
+
+  it("places the phase and the endpoints of it on the bar", () => {
+    expect(scanProgress(running({}), at)).toEqual({ percent: 1, step: -1, label: "Starting…", time: "0s elapsed" });
+    expect(scanProgress(running({ progress: { phase: "settings" }, took: 80 }), at + 65_000)).toEqual({ percent: 20, step: 1, label: "Step 2/4 · Settings and rights", time: "1m 05s elapsed · last scan took 1m 20s" });
+    expect(scanProgress(running({ progress: { phase: "endpoints", done: 5, total: 10 } }), at)).toMatchObject({ percent: 61, label: "Step 3/4 · Endpoints 5/10" });
+  });
+
+  it("is what the empty table says while the scan runs", () => {
+    expect(emptySecurityText(running({}), "all", "").text).toBe("Scanning the cluster…");
   });
 });

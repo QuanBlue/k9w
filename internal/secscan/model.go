@@ -173,6 +173,10 @@ type Report struct {
 	Advice   map[string]Advice `json:"advice"`  // the rules of Findings only
 	// Truncated is how many findings were left out over MaxFindings.
 	Truncated int `json:"truncated,omitempty"`
+	// Progress is set while a scan runs.
+	Progress *Progress `json:"progress,omitempty"`
+	// Took is how many seconds the last finished scan needed.
+	Took int `json:"took,omitempty"`
 	// CanScan: the reader may scan and accept risks.
 	CanScan bool `json:"canScan"`
 }

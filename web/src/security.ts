@@ -106,6 +106,10 @@ export interface SecurityReport {
   started?: string;
   finished?: string;
   next?: string;
+  /** While a scan runs: the phase, and how many endpoints of it are checked. */
+  progress?: { phase: string; done?: number; total?: number };
+  /** Seconds the last finished scan needed. */
+  took?: number;
   findings: Finding[];
   resolved?: Finding[];
   gaps: Gap[];
@@ -471,6 +475,45 @@ export function formatGapsBrief(gaps: readonly Gap[] | undefined): string {
   return `Not checked (${gaps.length}): ${shown.join("; ")}${extra}`;
 }
 
+/** The phases of a scan, in the order the server runs them, with where each starts on the bar. */
+export const SCAN_STEPS = [
+  { phase: "inventory", title: "Workloads and services", from: 5 },
+  { phase: "settings", title: "Settings and rights", from: 20 },
+  { phase: "endpoints", title: "Endpoints", from: 30 },
+  { phase: "images", title: "Image reports", from: 92 },
+];
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+export interface ScanProgress {
+  /** 0 to 99: only a finished scan is 100. */
+  percent: number;
+  /** Index in SCAN_STEPS, -1 before the first one is told. */
+  step: number;
+  label: string;
+  time: string;
+}
+
+export function scanProgress(report: SecurityReport, now: number): ScanProgress {
+  const p = report.progress;
+  const step = SCAN_STEPS.findIndex((s) => s.phase === p?.phase);
+  let percent = step < 0 ? 1 : SCAN_STEPS[step]!.from;
+  let label = step < 0 ? "Starting…" : `Step ${step + 1}/${SCAN_STEPS.length} · ${SCAN_STEPS[step]!.title}`;
+  if (p?.phase === "endpoints" && p.total) {
+    const done = Math.min(p.done ?? 0, p.total);
+    percent += Math.round(((SCAN_STEPS[3]!.from - percent) * done) / p.total);
+    label += ` ${done}/${p.total}`;
+  }
+  const started = Date.parse(report.started ?? "");
+  const parts: string[] = [];
+  if (!Number.isNaN(started)) parts.push(`${formatDuration((now - started) / 1000)} elapsed`);
+  if (report.took) parts.push(`last scan took ${formatDuration(report.took)}`);
+  return { percent, step, label, time: parts.join(" · ") };
+}
+
 export function emptySecurityText(
   report: SecurityReport | null,
   tab: SecurityTab,
@@ -494,6 +537,12 @@ export function emptySecurityText(
     return {
       text: "No findings resolved in the last 7 days",
       hint: "Findings that disappear in a later scan stay listed here for 7 days.",
+    };
+  }
+  if (report.state === "running") {
+    return {
+      text: "Scanning the cluster…",
+      hint: "Findings appear here when the scan finishes. You can leave this page; the scan goes on.",
     };
   }
   const checkedStr = formatCheckedSummary(report.checked);

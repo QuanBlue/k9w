@@ -165,7 +165,7 @@ func (s *Service) start(ctx context.Context, cluster string, trigger Trigger, sl
 		}
 		deadline = time.Now().Add(scanTimeout)
 		st.Lease = &scanLease{ID: id, Expires: now.Add(leaseTime)}
-		st.Report.Started = &now
+		st.Report.Started, st.Report.Progress = &now, nil
 		return nil
 	})
 	if err == nil {
@@ -183,7 +183,9 @@ func (s *Service) run(cluster, id string, trigger Trigger, deadline time.Time) {
 	var result Result
 	err := ctx.Err()
 	if err == nil {
-		result, err = s.o.Scan(ctx, cluster)
+		tell, stop := s.follow(cluster, id)
+		result, err = s.o.Scan(WithProgress(ctx, tell), cluster)
+		stop()
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -200,7 +202,7 @@ func (s *Service) run(cluster, id string, trigger Trigger, deadline time.Time) {
 		if st.Lease == nil || st.Lease.ID != id || !st.Lease.Expires.After(now) {
 			return errLeaseLost
 		}
-		st.Lease = nil
+		st.Lease, st.Report.Progress = nil, nil
 		first = !st.Scanned
 		if err != nil {
 			expire(st, now)
@@ -212,6 +214,9 @@ func (s *Service) run(cluster, id string, trigger Trigger, deadline time.Time) {
 		} else {
 			uncertainFirstSeen := st.CriticalTruncated
 			critical = merge(st, result, now)
+			if started := st.Report.Started; started != nil {
+				st.Report.Took = max(1, int(now.Sub(*started).Seconds()))
+			}
 			if uncertainFirstSeen {
 				// A missing stored ID could have been dropped for space.
 				critical = nil
@@ -311,6 +316,9 @@ func (s *Service) Report(ctx context.Context, cluster string) (Report, error) {
 	now := s.o.Now().UTC()
 	expire(st, now)
 	v := st.Report
+	if st.Lease == nil || !st.Lease.Expires.After(now) {
+		v.Progress = nil
+	}
 	switch {
 	case st.Lease != nil && st.Lease.Expires.After(now):
 		v.State, v.Error = "running", ""

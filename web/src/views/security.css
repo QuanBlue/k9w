@@ -434,3 +434,68 @@
     max-height: 92vh;
   }
 }
+
+.sec-prog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sec-prog-track {
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid var(--sep);
+  border-radius: 4px;
+}
+
+/* Moving stripes: it is alive while one step takes long. */
+.sec-prog-fill {
+  height: 100%;
+  background: repeating-linear-gradient(135deg, var(--pending) 0 8px, color-mix(in srgb, var(--pending) 55%, transparent) 8px 16px);
+  background-size: 22.63px 100%;
+  animation: sec-stripes 0.8s linear infinite;
+  transition: width 0.4s ease;
+}
+
+@keyframes sec-stripes {
+  to {
+    background-position-x: 22.63px;
+  }
+}
+
+.sec-prog-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 2ch;
+}
+
+.sec-prog-label {
+  color: var(--pending);
+}
+
+.sec-prog-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 3ch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dim);
+}
+
+.sec-prog-done {
+  color: var(--text);
+}
+
+.sec-prog-now {
+  color: var(--pending);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sec-prog-fill {
+    animation: none;
+    transition: none;
+  }
+}

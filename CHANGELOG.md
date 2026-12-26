@@ -7,6 +7,11 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Security check: a running scan shows a progress bar, its step, the endpoints checked and the
+  time it has taken. The empty table says that it is scanning.
+
 ### Fixed
 
 - Traffic map: the details panel keeps one width when you switch between Details, Describe, Pods

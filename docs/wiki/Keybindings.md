@@ -195,7 +195,8 @@ See [Alertmanager](Alertmanager).
 | Key | Action |
 |---|---|
 | <kbd>Shift</kbd>+<kbd>v</kbd> | On a Service, Deployment, StatefulSet or DaemonSet in its list: the map around it |
-| <kbd>v</kbd> | Table or graph |
+| <kbd>v</kbd> | Graph or table |
+| <kbd>d</kbd> | Describe the selected object, in the graph inside its details |
 | <kbd>t</kbd> | Time window: 15m, 1h, 24h, 7d |
 | <kbd>e</kbd> | Only failing calls, or all |
 | <kbd>Enter</kbd> | Details of the arrow or the card |

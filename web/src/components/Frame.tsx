@@ -37,7 +37,7 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
   const env = useContext(EnvCtx);
   const canPickNs = () => !!props.title.namespaced && !props.title.strong && !!env?.openNsPicker;
   return (
-    <main class={`frame ${props.class ?? ""}`} ref={(el) => props.ref?.(el)} aria-label={titleText(props.title)}>
+    <main role={env?.pane ? "region" : undefined} class={`frame ${props.class ?? ""}`} ref={(el) => props.ref?.(el)} aria-label={titleText(props.title)}>
       <div class="frame-title">
         <span class="t-name" aria-hidden="true">{props.title.name}</span>
         <Show when={props.title.scope !== undefined}>

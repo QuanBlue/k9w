@@ -55,6 +55,8 @@ export interface TrafficGraphProps {
   onPick: (id: string | null, open?: boolean) => void;
   /** The details are open beside the graph and take a part of its width or height. */
   sideOpen: boolean;
+  /** They show a view of their own (describe, pods, logs): wider, and the app gives its focus to that view. */
+  paned?: boolean;
   tools: readonly GraphTool[];
   onFocusNode: (node: TrafficNode) => void;
   onOpenEdge: (edge: TrafficEdge) => void;
@@ -163,6 +165,11 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   let panned = false;
   let dragStart = { px: 0, py: 0, x: 0, y: 0 };
   let svgEl: SVGSVGElement | undefined;
+  let stageEl: HTMLDivElement | undefined;
+  // It loads after the view asked for the focus: take it, unless something else has it.
+  onMount(() => {
+    if (typeof document !== "undefined" && document.activeElement === document.body) stageEl?.focus({ preventScroll: true });
+  });
   onMount(() => props.onImage((title, note) => (land(), trafficPng(svgEl!, { x: graphLayout().x0, y: graphLayout().y0, width: graphLayout().width, height: graphLayout().height }, title, note))));
   onCleanup(() => props.onImage(undefined));
 
@@ -231,8 +238,8 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   });
   createEffect(
     on(
-      () => props.sideOpen,
-      (open) => {
+      () => [props.sideOpen, !!props.paned] as const,
+      ([open]) => {
         clearTimeout(settle);
         if (open) {
           if (!view()) setView((fitted = shown()));
@@ -554,7 +561,8 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
   return (
     <div class="tm-graph-wrap">
       <div
-        id="main-grid"
+        ref={stageEl}
+        id={props.paned ? undefined : "main-grid"}
         class="tm-graph-stage"
         tabindex="0"
         role="region"

@@ -82,6 +82,7 @@ describe("the initial bundle", () => {
     "trafficImage.ts",
     "views/TrafficNsMenu.tsx",
     "views/TrafficNodePanel.tsx",
+    "views/TrafficObjectPane.tsx",
     "trafficNode.ts",
     "views/HelmHistory.tsx",
     "views/DebugDialog.tsx",

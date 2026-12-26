@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   selected: undefined as { uid: string } | undefined,
   model: null as any,
   frameProps: null as any,
+  view: "table" as "table" | "graph",
 }));
 
 vi.mock("../traffic", async (orig) => ({
@@ -44,6 +45,13 @@ vi.mock("./TableView", () => ({
     return el;
   },
 }));
+
+vi.mock("./TrafficObjectPane", () => ({ TrafficObjectPane: () => createNode("object-pane") }));
+vi.mock("./TrafficGraph", () => ({ default: () => createNode("graph") }));
+vi.mock("../trafficPrefs", async (orig) => {
+  const real = await orig<typeof import("../trafficPrefs")>();
+  return { ...real, loadTrafficPrefs: () => ({ ...real.parseTrafficPrefs(null), view: h.view }) };
+});
 
 vi.mock("./TrafficEdgeModal", () => ({
   TrafficEdgeModal: (props: any) => {
@@ -125,7 +133,17 @@ describe("TrafficView", () => {
     vi.clearAllTimers();
   });
 
-  it("loads table first, displays permanent disclaimer, and opens edge detail on Enter", async () => {
+  it("starts on the graph", async () => {
+    h.view = "graph";
+    const { root, dispose, getView } = mountView();
+    await flush();
+    h.view = "table";
+    expect(findAll(root, "graph")).toHaveLength(1);
+    expect(getView()?.labels?.tmView).toBe("Table");
+    dispose();
+  });
+
+  it("loads the table when it was chosen, displays permanent disclaimer, and opens edge detail on Enter", async () => {
     const { root, dispose, getView } = mountView();
     await flush();
 

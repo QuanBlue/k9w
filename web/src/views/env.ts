@@ -55,6 +55,8 @@ export interface ViewHandle {
 }
 
 export interface Env {
+  /** The view is shown in a panel of another view (the side panel of the traffic graph), not as the page. */
+  pane?: boolean;
   ws: WsClient;
   reg: Registry;
   router: Router;

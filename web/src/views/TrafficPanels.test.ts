@@ -51,7 +51,7 @@ describe("traffic workload panel", () => {
   const nodeById = new Map([web, pay, db].map((n) => [n.id, n]));
 
   function panel(o: Partial<TrafficNodePanelProps> & { env?: Partial<Env> } = {}) {
-    const calls = { open: vi.fn(), focus: vi.fn(), go: vi.fn(), close: vi.fn(), ask: vi.fn() };
+    const calls = { open: vi.fn(), focus: vi.fn(), go: vi.fn(), close: vi.fn(), ask: vi.fn(), page: vi.fn() };
     const env = { askAi: calls.ask, me: {}, ...o.env } as unknown as Env;
     const t = mount(() =>
       createComponent(EnvCtx.Provider as any, {
@@ -64,7 +64,9 @@ describe("traffic workload panel", () => {
             window: "15m",
             onOpenEdge: calls.open,
             onFocus: calls.focus,
-            onGo: calls.go,
+            tab: null,
+            onTab: calls.go,
+            onPage: calls.page,
             onClose: calls.close,
             ...o,
           });
@@ -114,6 +116,22 @@ describe("traffic workload panel", () => {
     expect(t.calls.ask).toHaveBeenLastCalledWith(expect.stringMatching(/^is it slow\?/));
     expect(input.props.value).toBe("");
     t.dispose();
+  });
+
+  it("shows a view in place of the details, with its own keys", () => {
+    const view = createNode("pane-view");
+    const t = panel({ tab: "pods", view: view as any });
+    expect(findAll(t.root, "pane-view")).toHaveLength(1);
+    expect(byClass(t.root, "tm-side-sec")).toHaveLength(0);
+    expect(button(t.root, "Pods").props["aria-pressed"]).toBe(true);
+    expect(button(t.root, "Details").props["aria-pressed"]).toBe(false);
+    expect(button(t.root, "Focus")).toBeUndefined();
+    button(t.root, "Full page").props.onClick();
+    expect(t.calls.page).toHaveBeenCalled();
+    button(t.root, "Details").props.onClick();
+    expect(t.calls.go).toHaveBeenLastCalledWith(web, null);
+    t.dispose();
+    expect(button(panel().root, "Full page")).toBeUndefined();
   });
 
   it("says what is known about calls", () => {

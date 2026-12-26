@@ -1,4 +1,4 @@
-// How a person arranged the traffic map: by namespace or by role, the namespaces hidden, and where
+// How a person arranged the traffic map: graph or table, by namespace or by role, the namespaces hidden, and where
 // panels and cards were dragged. Kept in this browser per base path, account and cluster (it names
 // workloads, so the next account on a shared browser must not get it), not synced to the account.
 
@@ -8,6 +8,8 @@ import { isMoved, NOT_MOVED, type Moved } from "./trafficNsLayout";
 
 export type GroupBy = "ns" | "role";
 export interface TrafficPrefs {
+  /** The graph unless the table was chosen. */
+  view: "graph" | "table";
   by: GroupBy;
   hidden: string[];
   /** With one namespace open: also its calls to and from the others. */
@@ -40,6 +42,7 @@ export function parseTrafficPrefs(raw: string | null): TrafficPrefs {
   const o = isObj(v) ? v : {};
   const moved = isObj(o.moved) ? o.moved : {};
   return {
+    view: o.view === "table" ? "table" : "graph",
     by: o.by === "role" ? "role" : "ns",
     hidden: Array.isArray(o.hidden) ? o.hidden.filter((n): n is string => typeof n === "string" && isNamespace(n)).slice(0, MAX_HIDDEN) : [],
     others: o.others === true,

@@ -130,7 +130,9 @@ describe("traffic layout by namespace", () => {
 describe("traffic preferences", () => {
   it("drops what is not sane and keeps accounts and clusters apart", () => {
     expect(parseTrafficPrefs('{"others":1}').others).toBe(false);
-    expect(parseTrafficPrefs("{")).toEqual({ by: "ns", hidden: [], others: false, moved: {} });
+    expect(parseTrafficPrefs("{")).toEqual({ view: "graph", by: "ns", hidden: [], others: false, moved: {} });
+    expect(parseTrafficPrefs('{"view":"table"}').view).toBe("table");
+    expect(parseTrafficPrefs('{"view":"pie"}').view).toBe("graph");
     const p = parseTrafficPrefs(JSON.stringify({ by: "role", hidden: ["shop", "Not A Name", 4], moved: { all: { groups: { "ns:a": [1, 2], "ns:b": ["x", 1] }, cards: null }, bad: 3 } }));
     expect(p).toMatchObject({ by: "role", hidden: ["shop"], moved: { all: { groups: { "ns:a": [1, 2] }, cards: {} } } });
     expect(new Set([trafficPrefsKey("a", "x"), trafficPrefsKey("b", "x"), trafficPrefsKey("a", "y")]).size).toBe(3);

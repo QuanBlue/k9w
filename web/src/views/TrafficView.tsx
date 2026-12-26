@@ -1,5 +1,5 @@
 // :traffic (:tm) and Shift-V focus map.
-// Table first, v switches to the lazy-loaded SVG graph, t cycles window (15m, 1h, 24h, 7d),
+// The lazy-loaded SVG graph first, v switches to the table and back (remembered), t cycles window (15m, 1h, 24h, 7d),
 // e toggles failing only, Enter opens edge detail (p50, p95, sparkline) or the panel of a graph node,
 // n shows or hides namespaces, o adds the calls with other namespaces when one is open, b groups the graph by namespace or by role, i and c save or copy it.
 // f focuses an object from a table row, d describes, h cycles hops in focus mode, r reads again.
@@ -14,6 +14,7 @@ import { currentCluster } from "../cluster";
 import { presetClusterEdit } from "../clusters";
 import { ToolbarActions, type BarItem } from "../components/AdminBar";
 import { Banner, Frame } from "../components/Frame";
+import { Splitter } from "../components/Splitter";
 import { ViewWaiting } from "../components/ViewStatus";
 import { favourites } from "../favs";
 import type { Action, Binding, KeyCtx } from "../keys";
@@ -51,12 +52,13 @@ import { isMoved, NOT_MOVED, type Moved } from "../trafficNsLayout";
 import { loadTrafficPrefs, saveTrafficPrefs, trafficPrefsKey, withMoved, type TrafficPrefs } from "../trafficPrefs";
 import { formatFileStamp, formatYMDHM, timezoneBadgeLabel } from "../timezone";
 import { isPageHidden, onVisibilityChange } from "../viewLoad";
-import { scopeOf, useEnv, wireNs } from "./env";
+import { scopeOf, useEnv, wireNs, type ViewHandle } from "./env";
 import { focusGrid, TableFrame, tableKeys } from "./TableView";
 import { TrafficEdgeModal } from "./TrafficEdgeModal";
 import type { GraphTool } from "./TrafficGraph";
-import { TrafficNodePanel } from "./TrafficNodePanel";
+import { TrafficNodePanel, type PaneTab } from "./TrafficNodePanel";
 import { TrafficNsMenu } from "./TrafficNsMenu";
+import { TrafficObjectPane } from "./TrafficObjectPane";
 
 const REFRESH_MS = 60_000;
 /** Hidden namespaces named above the map; the rest are in the list (n). */
@@ -64,6 +66,9 @@ const MAX_HIDDEN_CHIPS = 8;
 
 // Separate lazy chunk so the graph code only downloads when the user opens the graph view.
 const TrafficGraph = lazy(() => import("./TrafficGraph"));
+
+/** The details left for a page (Focus, Full page, a shell), to open again on the way back. */
+let returnTo: { key: string; id: string; pane: { tab: PaneTab; route: Route } | null } | undefined;
 
 export interface TrafficViewProps {
   route: Route;
@@ -74,7 +79,6 @@ export interface TrafficViewProps {
 export default function TrafficView(props: TrafficViewProps): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
-  const [mode, setMode] = createSignal<"table" | "graph">("table");
   const [windowVal, setWindowVal] = createSignal<TrafficWindow>(DEFAULT_WINDOW);
   const [onlyFailing, setOnlyFailing] = createSignal(false);
   const [hops, setHops] = createSignal<1 | 2>(1);
@@ -87,6 +91,13 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
   /** The card chosen on the graph, and whether its details are open beside it. */
   const [picked, setPicked] = createSignal<string | null>(null);
   const [side, setSide] = createSignal(false);
+  /** The view open in the details, and whether the keys go to it or to the graph. */
+  const [pane, setPane] = createSignal<{ tab: PaneTab; route: Route } | null>(null);
+  const [paneView, setPaneView] = createSignal<ViewHandle | null>(null);
+  const [paneKeys, setPaneKeys] = createSignal(false);
+  const [paneMax, setPaneMax] = createSignal(false);
+  /** Where the user got to in it. */
+  let paneRoute: Route | undefined;
   const [detailEdge, setDetailEdge] = createSignal<TrafficEdge | null>(null);
   const [nowMs, setNowMs] = createSignal(Date.now());
 
@@ -190,12 +201,15 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
 
   const graphAllowed = createMemo(() => canShowGraph(visibleNodes(), visibleEdges()));
 
+  /** The table also stands in for a graph too large to draw. */
+  const mode = () => (prefs().view === "graph" && graphAllowed() ? "graph" : "table");
   const graphShown = () => mode() === "graph" && !!displayMap()?.supported && visibleNodes().length > 0;
   /** The workload whose details are open; none once it left the map. */
   const sideNode = createMemo(() => (side() && graphShown() ? visibleNodes().find((n) => n.id === picked()) : undefined));
   const allNodes = createMemo(() => new Map((displayMap()?.nodes ?? []).map((n) => [n.id, n])));
   function pick(id: string | null, open = false) {
     batch(() => {
+      if (id !== picked()) setPane(null);
       setPicked(id);
       setSide(!!id && (open || !!sideNode()));
     });
@@ -204,6 +218,31 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     pick(null);
     focusGrid();
   }
+  /** Opens describe, pods or logs in the details, or (null) goes back to them. */
+  function openTab(node: TrafficNode, tab: PaneTab | null) {
+    if (!tab) {
+      setPane(null);
+      focusGrid();
+      return;
+    }
+    const route = objectRoute(node, tab);
+    if (!route) return;
+    batch(() => {
+      setDetailEdge(null);
+      setSelectedGraphNode(node.id);
+      pick(node.id, true);
+      paneRoute = route;
+      setPane({ tab, route });
+      setPaneKeys(true);
+    });
+  }
+  /** Leaves for a page; coming back finds the details as they were. */
+  function leaveTo(r: Route) {
+    const id = picked();
+    if (id && side()) returnTo = { key: returnKey(), id, pane: pane() && paneRoute ? { tab: pane()!.tab, route: paneRoute } : null };
+    env.router.navigate(r, { child: true });
+  }
+  const returnKey = () => `${prefsKey()}|${scopeKey()}`;
 
   const tableSpec = createMemo(() =>
     buildTrafficTable(visibleNodes(), visibleEdges(), { showNs: showNs(), routeNs: routeNs() }),
@@ -223,11 +262,6 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
       m.apply({ id: "", t: "cols", cols: spec.cols });
       m.apply({ id: "", t: "rows", rows: spec.rows });
     });
-  });
-
-  // Fall back to table automatically if graph exceeds 150 nodes or 400 edges.
-  createEffect(() => {
-    if (mode() === "graph" && !graphAllowed()) setMode("table");
   });
 
   // Tick age label while stale.
@@ -293,6 +327,20 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     scopeKey();
     untrack(() => reset(false));
   });
+  // Back from a page the details led to.
+  if (returnTo?.key === untrack(returnKey)) {
+    const was = returnTo;
+    returnTo = undefined;
+    onMount(() =>
+      batch(() => {
+        setSelectedGraphNode(was.id);
+        pick(was.id, true);
+        paneRoute = was.pane?.route;
+        setPane(was.pane);
+        setPaneKeys(!!was.pane);
+      }),
+    );
+  }
 
   onMount(() => {
     setNumericCols(TRAFFIC_NUMERIC_COLS);
@@ -346,11 +394,18 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     const res = spec ? env.reg.byGroupResource(spec.group, spec.resource) : undefined;
     if (!res) return;
     setDetailEdge(null);
-    env.router.navigate({ ns: node.namespace!, resource: res.urlName, name: node.name!, view: "traffic" }, { child: true });
+    leaveTo({ ns: node.namespace!, resource: res.urlName, name: node.name!, view: "traffic" });
   }
 
-  const openDescribe = (node: TrafficNode) => openObject(node, "describe");
-  function openObject(node: TrafficNode, view: "describe" | "pods" | "logs") {
+  /** Beside the graph, or as a page from the table. */
+  function openDescribe(node: TrafficNode) {
+    if (graphShown()) return openTab(node, "describe");
+    const route = objectRoute(node, "describe");
+    if (!route) return;
+    setDetailEdge(null);
+    env.router.navigate(route, { child: true });
+  }
+  function objectRoute(node: TrafficNode, view: PaneTab): Route | undefined {
     if (!isDescribableNode(node)) {
       env.flash(`${nodeBaseLabel(node, node.id)} has no Kubernetes object to describe`, "warn");
       return;
@@ -358,26 +413,16 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     const spec = nodeResource(node.kind);
     const res = spec ? env.reg.byGroupResource(spec.group, spec.resource) : undefined;
     if (!res) return;
-    setDetailEdge(null);
-    env.router.navigate({ ns: node.namespace!, resource: res.urlName, name: node.name!, view }, { child: true });
+    const { cluster } = props.route;
+    return { ...(cluster ? { cluster } : {}), ns: node.namespace!, resource: res.urlName, name: node.name!, view };
   }
 
   function toggleView() {
-    if (mode() === "table") {
-      if (!graphAllowed()) {
-        env.flash(graphLimitHint(visibleNodes().length, visibleEdges().length), "warn");
-        return;
-      }
-      if (!displayMap()?.supported || visibleNodes().length === 0) {
-        env.flash("no traffic graph to show", "info");
-        return;
-      }
-      setMode("graph");
-      queueMicrotask(() => focusGrid());
-    } else {
-      setMode("table");
-      focusGrid();
-    }
+    if (!graphAllowed()) return void env.flash(graphLimitHint(visibleNodes().length, visibleEdges().length), "warn");
+    if (!displayMap()?.supported || visibleNodes().length === 0) return void env.flash("no traffic graph to show", "info");
+    setPane(null);
+    changePrefs({ ...prefs(), view: mode() === "graph" ? "table" : "graph" });
+    queueMicrotask(() => focusGrid());
   }
 
   function cycleWindow() {
@@ -523,7 +568,13 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
     }
   }
 
+  // The view in the details has the keys while it was the last one used, like the assistant.
   createEffect(() => {
+    if (!pane()) setPaneMax(false);
+  });
+  createEffect(() => {
+    const inner = pane() && paneKeys() ? paneView() : null;
+    if (inner) return env.setView(inner);
     const hidden: Action[] = [];
     hidden.push(isFocus() ? "tmNs" : "tmHops");
     if (isFocus() || !routeNs()) hidden.push("tmOthers");
@@ -868,7 +919,11 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
           >
             <Suspense fallback={<ViewWaiting class="view-wait-full" slow={false} elapsed={0} />}>
               <div class="tm-graph-row">
-              <div class="tm-graph-cols">
+              <div
+                class="tm-graph-cols"
+                onFocusIn={(e) => setPaneKeys(!!e.target.closest(".tm-side"))}
+                onPointerDown={(e) => setPaneKeys(!!e.target.closest(".tm-side"))}
+              >
               <TrafficGraph
                 scopeKey={`${scopeKey()}|${prefs().by}|${alone() ? "alone" : hiddenNs().join()}`}
                 groupBy={prefs().by}
@@ -889,10 +944,14 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
                 picked={picked()}
                 onPick={pick}
                 sideOpen={!!sideNode()}
+                paned={!!sideNode() && !!pane()}
                 tools={graphTools()}
                 onFocusNode={openFocus}
                 onOpenEdge={setDetailEdge}
               />
+              <Show when={sideNode() && pane()}>
+                <Splitter storeKey="k9w.trafficSideWidth" edge="end" cssVar="--tm-side-w" minSized={38} minOther={30} label="Width of the details" />
+              </Show>
               <Show when={sideNode()}>
                 {(n) => (
                   <TrafficNodePanel
@@ -911,7 +970,27 @@ export default function TrafficView(props: TrafficViewProps): JSX.Element {
                     }
                     onOpenEdge={setDetailEdge}
                     onFocus={n().id === displayMap()?.focus ? undefined : openFocus}
-                    onGo={openObject}
+                    tab={pane()?.tab ?? null}
+                    max={paneMax()}
+                    onTab={openTab}
+                    onPage={() => paneRoute && leaveTo(paneRoute)}
+                    view={
+                      <Show when={pane()} keyed>
+                        {(p) => (
+                          <TrafficObjectPane
+                            route={p.route}
+                            onView={setPaneView}
+                            onRoute={(r) => (paneRoute = r)}
+                            onBack={() => openTab(n(), null)}
+                            onLeave={leaveTo}
+                            onFullScreen={(on) => {
+                              setPaneMax(on);
+                              env.setFullScreen(on);
+                            }}
+                          />
+                        )}
+                      </Show>
+                    }
                     onClose={closeSide}
                   />
                 )}

@@ -41,6 +41,14 @@ async function openTraffic(ns) {
   await loaded(page);
 }
 
+/** The map opens on the graph; the choice of the table is remembered. */
+async function toTable() {
+  await expect(page.locator(".tm-node").first()).toBeVisible();
+  await page.keyboard.press("v");
+  await expect(page.locator(".tm-node")).toHaveCount(0);
+  await expect(grid(page)).toBeVisible();
+}
+
 test("off by default: the command and the API say so", async () => {
   await page.goto(BASE);
   await signIn(page, admin);
@@ -80,6 +88,7 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
       `UntracedCaller > Deployment/${NS}/web`,
     ].sort(),
   );
+  await toTable();
   await expect(page.locator("[data-traffic-disclaimer]")).toHaveText("No arrow means not seen, not unused.");
   await expect(edgeRow("chatter", "web")).toContainText("50.0% fail");
   await uiShot(page, "traffic-table");
@@ -129,7 +138,6 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   const ops1 = await at(OPS);
   await page.reload();
   await loaded(page);
-  await page.keyboard.press("v");
   await expect(panel(OPS)).toBeVisible();
   expect(await at(OPS)).toBe(ops1);
   await page.locator("#main-grid").focus();
@@ -165,6 +173,48 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   // The panel covered a card: with the pointer still there, that card would light up and dim others.
   await page.mouse.move(2, 2);
   await expect(page.locator(".tm-node-away")).toHaveCount(0);
+
+  // Describe, pods and logs open in the details; the map, the address and the graph stay.
+  const mapUrl = page.url();
+  await card(`${NS}/chatter`).click();
+  const tab = (name) => side.getByRole("button", { name, exact: true });
+  await tab("Describe").click();
+  await expect(side.locator(".text-view")).toContainText(/Name:\s+chatter/);
+  await expect(page.locator(".tm-node").first()).toBeVisible();
+  await uiShot(page, "traffic-side-describe");
+  await tab("Pods").click();
+  const podRow = side.locator("#main-grid .tbody [role=row]").first();
+  await expect(podRow).toContainText("chatter-");
+  // The keys go to the list: a filter, Enter to the containers, Esc back up.
+  await page.keyboard.press("/");
+  await page.keyboard.type("chatter-");
+  await page.keyboard.press("Enter");
+  await expect(side.locator(".frame-title")).toContainText("</chatter->");
+  await page.keyboard.press("Escape");
+  await expect(side.locator(".frame-title")).not.toContainText("</");
+  await uiShot(page, "traffic-side-pods");
+  await page.keyboard.press("Enter");
+  await expect(side.locator(".frame-title")).toContainText("Containers");
+  await page.keyboard.press("Escape");
+  await expect(podRow).toContainText("chatter-");
+  expect(page.url()).toBe(mapUrl);
+  await tab("Logs").click();
+  await expect(side.locator(".log-view")).toBeVisible();
+  await uiShot(page, "traffic-side-logs");
+  // As a page, and back to the graph with the same view open.
+  await side.getByRole("button", { name: "Full page" }).click();
+  await expect(page).toHaveURL(/\/deployments\/chatter\/logs/);
+  await expect(side).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator(".tm-node").first()).toBeVisible();
+  await expect(side.locator(".log-view")).toBeVisible();
+  await expect(tab("Logs")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(side.locator(".log-view")).toHaveCount(0);
+  await expect(side).toContainText("Called by");
+  await page.keyboard.press("Escape");
+  await expect(side).toHaveCount(0);
+  await page.mouse.move(2, 2);
 
   // Hide a namespace, take the picture, and show it again.
   await top.locator(".tm-zone-btn").click();
@@ -222,6 +272,7 @@ test("the scoped account never receives a name of the other namespace", async ()
     if (r.url().includes("/api/traffic") && !r.url().includes("/api/traffic/edge")) raw.push(await r.text().catch(() => ""));
   });
   await openTraffic(NS);
+  await toTable();
   // One namespace: its calls with the others come on request.
   await expect(edgeRow("chatter", "web")).toBeVisible();
   await expect(edgeRow("Other namespaces", "web")).toHaveCount(0);

@@ -7,6 +7,15 @@ import { failSeverity, formatFailed, formatRps, hasNumber, isDescribableNode, is
 import { askAboutNode, nodeQuestions, nodeTraffic, notReady, otherEnd, rateText } from "../trafficNode";
 import { useEnv } from "./env";
 
+/** The views of the workload that open in the panel. */
+export type PaneTab = "describe" | "pods" | "logs";
+const TABS: readonly [PaneTab | null, string, string][] = [
+  [null, "Details", "Its state, callers and callees"],
+  ["describe", "Describe", "Describe, here (d)"],
+  ["pods", "Pods", "Its pods, here"],
+  ["logs", "Logs", "The logs of its pods, here"],
+];
+
 export interface TrafficNodePanelProps {
   node: TrafficNode;
   /** Every arrow of the map, also those the user hides. */
@@ -17,7 +26,14 @@ export interface TrafficNodePanelProps {
   partial?: string;
   onOpenEdge: (e: TrafficEdge) => void;
   onFocus?: (n: TrafficNode) => void;
-  onGo: (n: TrafficNode, view: "describe" | "pods" | "logs") => void;
+  /** The view open in place of the details, and what it draws. */
+  tab: PaneTab | null;
+  view?: JSX.Element;
+  /** The view covers the map (full screen logs). */
+  max?: boolean;
+  onTab: (n: TrafficNode, tab: PaneTab | null) => void;
+  /** Opens that view as a page. */
+  onPage: () => void;
   onClose: () => void;
 }
 
@@ -31,6 +47,7 @@ const WHAT: Partial<Record<TrafficNode["kind"], string>> = {
 
 export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
   const env = useEnv();
+  let head!: HTMLElement;
   const [question, setQuestion] = createSignal("");
   const n = () => props.node;
   const t = createMemo(() => nodeTraffic(n().id, props.edges));
@@ -126,20 +143,23 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
   return (
     <aside
       class="tm-side"
+      classList={{ "tm-side-wide": !!props.tab, "tm-side-max": !!props.max }}
       aria-label={`Details of ${nodeBaseLabel(n(), n().id)}`}
       data-traffic-side={n().id}
       // Native, so that it runs before the app's own key handling: what is typed here, and Enter
       // on a button, are not keys of the map.
       on:keydown={(e: KeyboardEvent) => {
         if (e.defaultPrevented || document.querySelector("[data-modal]")) return; // a dialog over it takes the keys
+        if (props.tab && !head.contains(e.target as Element)) return; // the view in it has its own
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          props.onClose();
+          if (props.tab) props.onTab(n(), null);
+          else props.onClose();
         } else if (e.key === "Enter" || e.key === " " || e.target instanceof HTMLInputElement) e.stopPropagation();
       }}
     >
-      <header class="tm-side-head">
+      <header class="tm-side-head" ref={head}>
         <div class="tm-side-id">
           <h2>{n().name || nodeBaseLabel(n(), n().id)}</h2>
           <button type="button" class="adm-ra adm-tb tm-side-x" aria-label="Close details" title="Close (Esc)" onClick={() => props.onClose()}>
@@ -155,23 +175,33 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
         </p>
         <Show when={real()}>
           <div class="tm-side-bar">
-            <Show when={props.onFocus}>
-              <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
-                Focus
+            <div class="tm-side-tabs" role="group" aria-label="Views of this workload">
+              <For each={TABS}>
+                {([tab, label, title]) => (
+                  <button type="button" class="adm-ra adm-tb" title={title} aria-pressed={props.tab === tab} onClick={() => props.onTab(n(), tab)}>
+                    {label}
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show
+              when={props.tab}
+              fallback={
+                <Show when={props.onFocus}>
+                  <button type="button" class="adm-ra adm-tb" title="The map around this workload (f)" onClick={() => props.onFocus!(n())}>
+                    Focus
+                  </button>
+                </Show>
+              }
+            >
+              <button type="button" class="adm-ra adm-tb" title="Open this view as a page; Esc there comes back here" onClick={() => props.onPage()}>
+                Full page
               </button>
             </Show>
-            <button type="button" class="adm-ra adm-tb" title="Describe (d)" onClick={() => props.onGo(n(), "describe")}>
-              Describe
-            </button>
-            <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "pods")}>
-              Pods
-            </button>
-            <button type="button" class="adm-ra adm-tb" onClick={() => props.onGo(n(), "logs")}>
-              Logs
-            </button>
           </div>
         </Show>
       </header>
+      <Show when={!props.tab} fallback={<div class="tm-side-view">{props.view}</div>}>
       <div class="tm-side-body">
       <section class="tm-side-sec">
         <h3 class="tm-side-h">Status</h3>
@@ -229,6 +259,7 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
         </section>
       </Show>
       </div>
+      </Show>
     </aside>
   );
 }

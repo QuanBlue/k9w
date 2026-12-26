@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   table: null as any,
   graph: null as any,
   panel: null as any,
+  pane: null as any,
   menu: null as any,
   modal: null as any,
   items: null as any,
@@ -62,7 +63,16 @@ vi.mock("./TrafficGraph", () => ({
     return createNode("graph");
   },
 }));
-vi.mock("./TrafficNodePanel", () => ({ TrafficNodePanel: (p: any) => ((h.panel = p), createNode("node-panel")) }));
+vi.mock("./TrafficNodePanel", () => ({
+  TrafficNodePanel: (p: any) => {
+    h.panel = p;
+    const el = createNode("node-panel");
+    insert(el, () => p.view);
+    return el;
+  },
+}));
+vi.mock("./TrafficObjectPane", () => ({ TrafficObjectPane: (p: any) => ((h.pane = p), createNode("object-pane")) }));
+vi.mock("../components/Splitter", () => ({ Splitter: () => createNode("splitter") }));
 vi.mock("./TrafficNsMenu", () => ({ TrafficNsMenu: (p: any) => ((h.menu = p), createNode("ns-menu")) }));
 vi.mock("./TrafficEdgeModal", () => ({ TrafficEdgeModal: (p: any) => ((h.modal = p), createNode("edge-modal")) }));
 vi.mock("../components/AdminBar", () => ({ ToolbarActions: (p: any) => ((h.items = () => p.items), createNode("bar")) }));
@@ -105,11 +115,14 @@ interface Opts {
   resources?: boolean;
   /** The calls with other namespaces: on in these tests unless said otherwise. */
   others?: boolean;
+  /** Starts on the table in these tests; the app starts on the graph. */
+  view?: "graph";
 }
 
 function mount(o: Opts = {}) {
   const ns = o.ns ?? "shop";
   const key = trafficPrefsKey("ann", currentCluster());
+  store.set(key, JSON.stringify({ view: o.view ?? "table", ...JSON.parse(store.get(key) ?? "{}") }));
   if (o.others !== false) store.set(key, JSON.stringify({ others: true, ...JSON.parse(store.get(key) ?? "{}") }));
   let view: ViewHandle | null = null;
   const flash = vi.fn();
@@ -122,6 +135,7 @@ function mount(o: Opts = {}) {
     me: { get username() { return user(); }, superAdmin: o.superAdmin ?? true, groups: ["k9w:super-admin"], mode: "local", features: {} },
     flash,
     back,
+    setFullScreen: vi.fn(),
     setView: (v: ViewHandle | null) => (view = v),
   } as unknown as Env;
   const [route, setRoute] = createSignal({ ns, resource: "traffic", name: o.name });
@@ -300,16 +314,19 @@ describe("traffic view: graph", () => {
     t.act("tmFocus");
     expect(t.navigate).not.toHaveBeenCalled();
     h.graph.onSelectNode(pay.id);
+    // Beside the graph, not as a page.
     t.act("describe");
-    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "shop", resource: "deployments", name: "pay", view: "describe" }, { child: true });
+    expect(t.navigate).not.toHaveBeenCalled();
+    expect(h.pane.route).toEqual({ ns: "shop", resource: "deployments", name: "pay", view: "describe" });
+    expect(h.panel.node.id).toBe(pay.id);
     t.act("tmFocus");
     expect(t.navigate).toHaveBeenLastCalledWith({ ns: "shop", resource: "deployments", name: "pay", view: "traffic" }, { child: true });
     h.graph.onFocusNode(ext);
     expect(t.flash).toHaveBeenLastCalledWith("External (MariaDB) is not a Kubernetes workload or Service", "warn");
     h.graph.onPick(pay.id, true);
-    h.panel.onGo(db, "logs");
-    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "data", resource: "deployments", name: "pg", view: "logs" }, { child: true });
-    h.panel.onGo(ext, "describe");
+    h.panel.onTab(db, "logs");
+    expect(h.pane.route).toEqual({ ns: "data", resource: "deployments", name: "pg", view: "logs" });
+    h.panel.onTab(ext, "describe");
     expect(t.flash).toHaveBeenLastCalledWith("External (MariaDB) has no Kubernetes object to describe", "warn");
     h.panel.onFocus(web);
     h.graph.onOpenEdge(EDGES[1]);
@@ -325,6 +342,82 @@ describe("traffic view: graph", () => {
     h.graph.onOpenEdge(EDGES[0]);
     h.modal.onClose();
     expect(has(t.root, "edge-modal")).toBe(false);
+    t.dispose();
+  });
+
+  it("opens a view in the panel, gives it the keys while it is in use and closes it for another card", async () => {
+    const t = mount({ view: "graph" });
+    await tick();
+    await tick();
+    h.graph.onPick(pay.id, true);
+    expect(has(t.root, "splitter")).toBe(false);
+    h.panel.onTab(pay, "pods");
+    expect(has(t.root, "object-pane")).toBe(true);
+    expect(has(t.root, "splitter")).toBe(true);
+    expect(peek(() => h.graph.paned)).toBe(true);
+    const inner = { ctxs: ["table"], helpTitle: "Pods", act: vi.fn() };
+    h.pane.onView(inner);
+    expect(t.view()).toBe(inner);
+    // The keyboard goes back to the graph and to the panel again.
+    const cols = byClass(t.root, "tm-graph-cols")[0]!;
+    cols.props.onFocusIn({ target: { closest: () => null } });
+    expect(t.view().helpTitle).toBe("Traffic map");
+    cols.props.onPointerDown({ target: { closest: () => ({}) } });
+    expect(t.view()).toBe(inner);
+    h.pane.onFullScreen(true);
+    expect(peek(() => h.panel.max)).toBe(true);
+    expect(t.env.setFullScreen).toHaveBeenLastCalledWith(true);
+    h.pane.onBack();
+    expect(has(t.root, "object-pane")).toBe(false);
+    expect(has(t.root, "node-panel")).toBe(true);
+    expect(peek(() => h.panel.max)).toBe(false);
+    expect(t.view().helpTitle).toBe("Traffic map");
+    h.panel.onTab(pay, "logs");
+    h.graph.onPick(web.id);
+    expect(h.panel.node.id).toBe(web.id);
+    expect(has(t.root, "object-pane")).toBe(false);
+    t.dispose();
+  });
+
+  it("comes back from a page to the graph with the same details open", async () => {
+    const first = mount({ view: "graph" });
+    await tick();
+    await tick();
+    h.graph.onPick(pay.id, true);
+    h.panel.onTab(pay, "pods");
+    const at = { ns: "shop", resource: "pods", name: "pay-1", view: "containers" };
+    h.pane.onRoute(at);
+    h.panel.onPage();
+    expect(first.navigate).toHaveBeenLastCalledWith(at, { child: true });
+    first.dispose();
+    // Another map in between does not use it up.
+    const other = mount({ focus: true, name: "pay" });
+    await tick();
+    expect(has(other.root, "node-panel")).toBe(false);
+    other.dispose();
+    const again = mount({ view: "graph" });
+    await tick();
+    await tick();
+    expect(has(again.root, "graph")).toBe(true);
+    expect(h.panel.node.id).toBe(pay.id);
+    expect(peek(() => h.panel.tab)).toBe("pods");
+    expect(h.pane.route).toEqual(at);
+    again.dispose();
+    const third = mount();
+    await tick();
+    expect(has(third.root, "node-panel")).toBe(false);
+    third.dispose();
+  });
+
+  it("remembers the table once it was chosen", async () => {
+    const t = mount({ view: "graph" });
+    await tick();
+    await tick();
+    expect(has(t.root, "graph")).toBe(true);
+    t.act("tmView");
+    await tick();
+    expect(has(t.root, "table-frame")).toBe(true);
+    expect(JSON.parse(store.get(trafficPrefsKey("ann", "default"))!).view).toBe("table");
     t.dispose();
   });
 

@@ -142,6 +142,7 @@
 }
 
 .tm-graph-cols {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -157,6 +158,34 @@
   border-left: 1px solid var(--sep);
 }
 
+/* Describe, pods or logs in it: as wide as the user drags it, half the map until then. */
+.tm-side-wide {
+  flex: 0 0 var(--tm-side-w, 50%);
+  min-width: 38ch;
+}
+
+.tm-graph-cols > .splitter {
+  margin: 0 -4.5px;
+}
+
+/* Full screen logs: over the map, which keeps its size. */
+.tm-side-max {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border-left: 0;
+  background: var(--bg);
+}
+
+.tm-side-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 1ch 8px;
+}
+
 .tm-side:focus-within {
   border-color: var(--border-focus);
 }
@@ -165,8 +194,8 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 1.2ch;
+  gap: 4px;
+  padding: 10px 1.4ch 12px;
   border-bottom: 1px solid var(--sep);
 }
 
@@ -200,9 +229,9 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
   min-height: 0;
-  padding: 8px 1.2ch;
+  padding: 14px 1.4ch;
   overflow-y: auto;
 }
 
@@ -217,8 +246,20 @@
   .tm-graph-cols .tm-graph-stage {
     min-height: 140px;
   }
-  .tm-side {
+  .tm-graph-cols > .splitter {
+    display: none;
+  }
+  .tm-side-wide {
+    flex: 1 0 58%;
+    min-width: 0;
+  }
+  .tm-side:not(.tm-side-wide) {
     flex: 0 1 auto;
+  }
+  .tm-side-max {
+    max-height: none !important;
+  }
+  .tm-side {
     max-height: 58%;
     border-top: 1px solid var(--sep);
     border-left: 0;
@@ -234,8 +275,20 @@
 .tm-side-bar {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px 1.5ch;
+  margin-top: 8px;
+}
+
+.tm-side-tabs {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+}
+
+.tm-side-tabs [aria-pressed="true"] {
+  border-color: var(--title);
+  background: color-mix(in srgb, var(--title) 16%, transparent);
+  color: light-dark(var(--title), color-mix(in srgb, var(--title) 75%, white));
 }
 
 .tm-side-x {
@@ -254,7 +307,7 @@
   justify-content: space-between;
   gap: 1ch;
   margin: 0;
-  padding: 2px 1ch;
+  padding: 5px 1.2ch;
   background: light-dark(var(--bg), color-mix(in srgb, var(--title) 10%, var(--bg))); /* a light theme has no contrast to spare */
   color: light-dark(var(--title), color-mix(in srgb, var(--title) 75%, white));
   font-size: 1em;
@@ -282,7 +335,7 @@
 .tm-side-fig {
   flex: 1 1 0;
   min-width: 0;
-  padding: 4px 1ch;
+  padding: 8px 1.2ch;
 }
 
 .tm-side-fig + .tm-side-fig {
@@ -306,7 +359,7 @@
 }
 
 .tm-side .tm-verdict {
-  padding: 4px 1ch;
+  padding: 8px 1.2ch;
   border-top: 1px solid var(--sep);
 }
 
@@ -316,7 +369,7 @@
 }
 
 .tm-side-ask .tm-side-note {
-  padding: 4px 1ch;
+  padding: 8px 1.2ch;
   font-size: 0.92em;
 }
 
@@ -338,7 +391,7 @@
   align-items: baseline;
   gap: 1ch;
   width: 100%;
-  padding: 1px 1ch;
+  padding: 4px 1.2ch;
   border: 0;
   background: none;
   color: var(--text);
@@ -405,7 +458,7 @@
   display: flex;
   align-items: center;
   gap: 1ch;
-  padding: 4px 1ch;
+  padding: 7px 1.2ch;
   border-top: 1px solid var(--sep);
   border-bottom: 1px solid var(--sep);
 }

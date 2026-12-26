@@ -51,9 +51,9 @@ With `auto` and both sources, OpenTelemetry figures win and OBI only adds the ar
 
 ## Use the map
 
-- **Table:** failing calls first, then the busiest. <kbd>Enter</kbd> opens the detail of an arrow with a trend.
-- **Graph** (<kbd>v</kbd>): callers left, callees right, one panel per namespace. Drag panels and cards; a panel opens to any side as you drag a card, and this browser remembers the layout. Above 150 nodes or 400 edges only the table is offered.
-- **Details:** click a card for its failed calls, callers and callees, with links to its pods and logs, and questions for the [assistant](AI-Assistant) when it is on.
+- **Graph:** callers left, callees right, one panel per namespace. Drag panels and cards; a panel opens to any side as you drag a card, and this browser remembers the layout. Above 150 nodes or 400 edges only the table is offered.
+- **Table** (<kbd>v</kbd>, remembered): failing calls first, then the busiest. <kbd>Enter</kbd> opens the detail of an arrow with a trend.
+- **Details:** click a card for its failed calls, callers and callees, and questions for the [assistant](AI-Assistant) when it is on. **Describe**, **Pods** and **Logs** open in the same panel, beside the map; drag its edge for more room, or use **Full page**.
 - **Around one object:** <kbd>Shift</kbd>+<kbd>v</kbd> on a Service, Deployment, StatefulSet or DaemonSet in its list.
 - **One namespace** (`:traffic <ns>`): only the calls inside it and to hosts outside the cluster. <kbd>o</kbd> or the **other namespaces** button adds its calls with other namespaces.
 - **Hide namespaces** with the `✕` of a panel or <kbd>n</kbd>. The hidden ones are named above the map; click one to show it again.

@@ -7,6 +7,15 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Traffic map, details panel:** **Describe**, **Pods** and **Logs** open inside the panel, beside the graph, instead of leaving the map. From the pods you can go on to containers and their logs there; `Esc` steps back. Drag the edge of the panel for its width, or press **Full page** to open the view as a page. `d` on a card does the same as **Describe**.
+
+### Changed
+
+- **Traffic map:** it opens on the graph. `v` switches to the table, and this browser remembers the choice. Going back from a page finds the graph with the same details open, not the table.
+- **Traffic map, details panel:** more room between and inside the sections.
+
 ## [1.3.1] - 2026-12-26
 
 ### Changed

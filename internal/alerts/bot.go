@@ -1531,6 +1531,10 @@ func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, sel
 		}
 		if i := slices.IndexFunc(rt.Deliveries, func(d Delivery) bool { return d.ID == id }); i >= 0 {
 			d := rt.Deliveries[i]
+			if d.Kind == KindSecurityFinding {
+				answer("Open the security check in k9w to explain the finding.")
+				return
+			}
 			answer("Looking into it…")
 			text, data := alertAnalysisPrompt(d.Kind, d.Items)
 			s.enqueue(ctx, s.tgMessenger(c), ask{

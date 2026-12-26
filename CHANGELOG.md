@@ -7,6 +7,10 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Security check:** per-cluster reports for endpoint exposure, vulnerable images, unsafe settings and excessive rights, with nightly scans, expiring risk acceptance and alerts for new critical findings.
+
 ## [1.3.0] - 2026-12-25
 
 ### Changed

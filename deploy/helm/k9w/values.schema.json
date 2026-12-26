@@ -689,6 +689,24 @@
             "additionalProperties": false,
             "properties": {
               "config": {"type": "string", "maxLength": 65536},
+              "rules": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "security-finding": {
+                    "description": "Override delivery of new critical findings when the per-cluster security check is enabled.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["enabled"],
+                    "properties": {
+                      "enabled": {"type": "boolean"},
+                      "include": {"type": "array", "maxItems": 100, "items": {"type": "string"}},
+                      "exclude": {"type": "array", "maxItems": 100, "items": {"type": "string"}},
+                      "severity": {"enum": ["critical", "warning", "info"]}
+                    }
+                  }
+                }
+              },
               "bindings": {
                 "type": "object",
                 "additionalProperties": {

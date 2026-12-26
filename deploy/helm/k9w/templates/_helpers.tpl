@@ -854,7 +854,7 @@ alerts.clusters.<id>.bindings: the k9w channels and templates of its receivers. 
 {{- fail (printf "alerts.clusters.%s must be a map" $k) -}}
 {{- end -}}
 {{- range $f, $_ := $v -}}
-{{- if not (has $f (list "config" "bindings")) -}}{{- fail (printf "alerts.clusters.%s.%s is not a known key (config, bindings)" $k $f) -}}{{- end -}}
+{{- if not (has $f (list "config" "bindings" "rules")) -}}{{- fail (printf "alerts.clusters.%s.%s is not a known key (config, bindings, rules)" $k $f) -}}{{- end -}}
 {{- end -}}
 {{- $one := dict -}}
 {{- if not (kindIs "invalid" $v.bindings) -}}
@@ -872,6 +872,7 @@ alerts.clusters.<id>.bindings: the k9w channels and templates of its receivers. 
 {{- end -}}
 {{- if ne (trim $v.config) "" -}}{{- $_ := set $one "config" $v.config -}}{{- end -}}
 {{- end -}}
+{{- if $v.rules -}}{{- $_ := set $one "rules" $v.rules -}}{{- end -}}
 {{- if not (empty $one) -}}{{- $_ := set $amCfg $k $one -}}{{- end -}}
 {{- end -}}
 {{- if not (empty $amCfg) -}}{{- $_ := set $cfg "alertmanager" (dict "clusters" $amCfg) -}}{{- end -}}

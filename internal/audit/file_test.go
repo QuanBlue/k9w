@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -118,6 +119,11 @@ func TestActions(t *testing.T) {
 	a := Actions()
 	if len(a) < 30 || a[0] != "login" {
 		t.Fatalf("%v", a)
+	}
+	for _, action := range []string{"security_read", "security_scan", "security_accept", "security_unaccept", "security_switch"} {
+		if !slices.Contains(a, action) {
+			t.Errorf("missing audit filter %q", action)
+		}
 	}
 }
 

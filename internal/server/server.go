@@ -193,7 +193,9 @@ type Options struct {
 	TrafficOn func(cluster string) bool
 	// TrafficSource returns the configured traffic map source ("auto", "otel"
 	// or "obi") for cluster; nil or empty defaults to "auto".
-	TrafficSource func(cluster string) string
+	TrafficSource   func(cluster string) string
+	SecurityCheck   SecurityCheck
+	SecurityCheckOn func(ctx context.Context, cluster string, fresh bool) bool
 	// FeaturesFn, when set, supplies Config.Features dynamically at runtime.
 	FeaturesFn func() config.Features
 	// DebugFn, when set, supplies Config.Debug dynamically at runtime.
@@ -252,6 +254,8 @@ type Server struct {
 	rightSizingClusterOn func(cluster string) bool
 	trafficOn            func(cluster string) bool
 	trafficSource        func(cluster string) string
+	securityCheck        SecurityCheck
+	securityCheckOn      func(context.Context, string, bool) bool
 	trafficMu            sync.Mutex
 	trafficMemo          map[string]trafficCacheEntry
 	featuresFn           func() config.Features
@@ -387,6 +391,8 @@ func New(o Options) (*Server, error) {
 		rightSizing:          o.RightSizing,
 		rightSizingOn:        o.RightSizingOn,
 		rightSizingClusterOn: o.RightSizingClusterOn,
+		securityCheck:        o.SecurityCheck,
+		securityCheckOn:      o.SecurityCheckOn,
 		trafficOn:            o.TrafficOn,
 		trafficSource:        o.TrafficSource,
 		featuresFn:           o.FeaturesFn,
@@ -423,7 +429,7 @@ func New(o Options) (*Server, error) {
 	var assistant ws.Assistant
 	if o.AI != nil {
 		s.proposals = o.AI
-		assistant = o.AI
+		assistant = securityAssistant{s: s, ai: o.AI}
 	}
 
 	// Every check of a socket, whatever WSRecheck adds, requires the identity
@@ -527,6 +533,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/rightsizing", s.api(s.handleRightSizing))
 	mux.Handle("/api/rightsizing/report", s.apiTimed(sizingTimeout, s.handleSizingReport))
 	mux.Handle("/api/rightsizing/projection", s.apiPost(s.handleProjection))
+	s.securityCheckRoutes(mux)
 	mux.Handle("/api/traffic", s.apiTimed(trafficTimeout, s.handleTraffic))
 	mux.Handle("/api/traffic/focus", s.apiTimed(trafficTimeout, s.handleTrafficFocus))
 	mux.Handle("/api/traffic/edge", s.apiTimed(trafficTimeout, s.handleTrafficEdge))

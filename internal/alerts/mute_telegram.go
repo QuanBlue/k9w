@@ -11,7 +11,7 @@ func muteButtons(id, kind string) []button {
 		{Text: "Mute 1h", Data: "mute:1h:" + id},
 		{Text: "Mute 1d", Data: "mute:1d:" + id},
 	}
-	if kind != KindSecurity {
+	if !oneTimeKind(kind) {
 		buttons = append(buttons, button{Text: "Mute until resolved", Data: "mute:resolved:" + id})
 	}
 	return buttons

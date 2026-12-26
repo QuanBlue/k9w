@@ -309,6 +309,15 @@ var (
 	// TrafficMapSwitch is the per-cluster traffic map switch and source change
 	// (Resource "clusters", Name the cluster, Detail "enabled=on|off source=auto|otel|obi").
 	TrafficMapSwitch = Action{"traffic_map_switch"}
+	// SecurityRead is a read of a security check report or an assistant finding.
+	SecurityRead = Action{"security_read"}
+	// SecurityScan records the start and end of a security check.
+	SecurityScan = Action{"security_scan"}
+	// SecurityAccept records accepting a finding; SecurityUnaccept removes it.
+	SecurityAccept   = Action{"security_accept"}
+	SecurityUnaccept = Action{"security_unaccept"}
+	// SecuritySwitch records a change of the per-cluster security check switch.
+	SecuritySwitch = Action{"security_switch"}
 	// ClusterAISettings is a per-cluster AI model availability policy change
 	// (Resource "clusters", Name the cluster, Detail "mode=all|selected|off ...").
 	ClusterAISettings = Action{"cluster_ai_settings"}
@@ -346,7 +355,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, TrafficMapSwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest, AlertmanagerToken, AlertSilence, AlertmanagerConfig}
+		AlertSettings, AlertMute, AlertUnmute, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, SecurityEvent, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, TrafficMapSwitch, SecurityRead, SecurityScan, SecurityAccept, SecurityUnaccept, SecuritySwitch, ClusterAISettings, ClusterDebugSettings, ClusterDebugTest, AlertmanagerToken, AlertSilence, AlertmanagerConfig}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

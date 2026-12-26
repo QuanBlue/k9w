@@ -68,6 +68,8 @@ func alertPath(kind string, items []alertItem) string {
 		return pathAdminClusters
 	case KindBackupFailed:
 		return pathAdminBackup
+	case KindSecurityFinding:
+		return pathSecurityCheck
 	}
 	if len(items) == 1 {
 		return items[0].objectPath(kind)
@@ -103,6 +105,7 @@ const (
 	pathProfileTelegram = "ns/_/k9w-profile/telegram"
 	pathProfileSecurity = "ns/_/k9w-profile/security"
 	pathAdminClusters   = "ns/_/admin/clusters"
+	pathSecurityCheck   = "ns/_/security"
 	pathAdminBackup     = "ns/_/admin/backup"
 )
 

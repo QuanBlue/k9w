@@ -43,6 +43,8 @@ type ClientTurn struct {
 	// new conversation; on a later turn a different value switches the model.
 	Model string `json:"model"`
 	Kind  string `json:"kind"`
+	// FindingID asks the browser assistant to explain a server-loaded finding.
+	FindingID string `json:"findingId,omitempty"`
 	// Text is the question (ask), or a typed answer (answer).
 	Text string `json:"text"`
 	// Context is what the person is looking at; only read with Kind ask.

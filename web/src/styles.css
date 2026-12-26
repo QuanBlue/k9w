@@ -4532,6 +4532,15 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 
 /* the buttons of an admin table row */
+.size-icon {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
 .adm-ra kbd {
   font: inherit;
   color: var(--menu-key);

@@ -6,6 +6,7 @@ import { assistantOn } from "../ai/visibility";
 import { failSeverity, formatFailed, formatRps, hasNumber, isDescribableNode, isUntraced, nodeBaseLabel, splitLabel, type TrafficEdge, type TrafficNode, type TrafficWindow } from "../traffic";
 import { askAboutNode, nodeQuestions, nodeTraffic, notReady, otherEnd, rateText } from "../trafficNode";
 import { useEnv } from "./env";
+import SizeIcon from "../components/SizeIcon";
 
 /** The views of the workload that open in the panel. */
 export type PaneTab = "describe" | "pods" | "logs";
@@ -164,9 +165,7 @@ export function TrafficNodePanel(props: TrafficNodePanelProps): JSX.Element {
           <h2>{n().name || nodeBaseLabel(n(), n().id)}</h2>
           <Show when={props.tab}>
             <button type="button" class="adm-ra adm-tb tm-side-x tm-side-full" aria-label="Full page" title="Full page: open this view as a page; Esc there comes back here" onClick={() => props.onPage()}>
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M10 2h4v4M14 2 9.5 6.5M6 14H2v-4M2 14l4.5-4.5" />
-              </svg>
+              <SizeIcon />
             </button>
           </Show>
           <button type="button" class="adm-ra adm-tb tm-side-x" aria-label="Close details" title="Close (Esc)" onClick={() => props.onClose()}>

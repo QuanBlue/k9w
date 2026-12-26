@@ -7,6 +7,10 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The assistant panel's full screen button is now the same icon as the full page button of the traffic map details.
+
 ## [1.5.2] - 2026-12-26
 
 ### Changed

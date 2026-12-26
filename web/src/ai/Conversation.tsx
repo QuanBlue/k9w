@@ -45,6 +45,7 @@ import { pendingProposal, pendingQuestion, shownItems } from "./state";
 import { groupSteps, stepCount, type StepsBlock } from "./steps";
 import type { Store } from "./store";
 import type { Card, ClientFile, ConversationSummary, Item, ToolEvent, ViewContext } from "./wire";
+import SizeIcon from "../components/SizeIcon";
 
 export type Mode = "panel" | "full";
 
@@ -1657,8 +1658,8 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                       History
                     </button>
                   </Show>
-                  <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" title={full() ? "Dock panel (ctrl-e)" : "Full screen (ctrl-e)"} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onToggleSize()}>
-                    {full() ? "Panel" : "Full screen"}
+                  <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" aria-label={full() ? "Dock panel" : "Full screen"} title={full() ? "Dock panel (ctrl-e)" : "Full screen (ctrl-e)"} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onToggleSize()}>
+                    <SizeIcon shrink={full()} />
                   </button>
                   <button type="button" class="btn btn-dim ai-hdr-btn" tabindex="-1" aria-label="Close assistant" title="Close assistant (a, or ctrl-c when idle)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onClose()}>
                     ×

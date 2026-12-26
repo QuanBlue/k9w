@@ -287,15 +287,6 @@
   flex: none;
 }
 
-.tm-side-full svg {
-  width: 1em;
-  height: 1em;
-  vertical-align: -0.125em;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-}
-
 /* A block like the panels of the map: its title in a bar, its content under it. */
 .tm-side-sec {
   overflow: hidden;

@@ -7,6 +7,10 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-26
+
+The security check is off until a super-admin turns it on for a cluster, or `security.enabled` is set. The image scanner is a second, separate switch (`security.scanner.enabled`).
+
 ### Added
 
 - **Security check, images:** Read Trivy Operator reports or run the optional, digest-pinned Helm scanner to check workload images and add CISA KEV and FIRST EPSS data.

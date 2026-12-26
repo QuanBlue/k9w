@@ -15,10 +15,12 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 )
 
-// Event is something that happened once and is told once: a suspected attack.
+// Event is something that happened once and is told once.
 type Event struct {
-	// Kind is KindSecurity today.
-	Kind string `json:"kind"`
+	// Kind is KindSecurity or KindSecurityFinding.
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace,omitempty"`
+	FindingID string `json:"findingId,omitempty"`
 	// Name tells events of one kind apart ("credential_guessing alice").
 	Name   string    `json:"name"`
 	Detail string    `json:"detail,omitempty"`
@@ -46,7 +48,14 @@ func (s *Service) Notify(cluster string, e Event) {
 	if e.Kind == "" {
 		e.Kind = KindSecurity
 	}
-	e.Name, e.Detail = clipRunes(e.Name, 200), clipRunes(e.Detail, 300)
+	if !oneTimeKind(e.Kind) || (e.Kind == KindSecurityFinding && !s.securityFindingsOn(cid)) || e.Namespace != "" && s.o.Hidden != nil && s.o.Hidden(cid, e.Namespace, e.Name) {
+		return
+	}
+	nameLimit := 200
+	if e.Kind == KindSecurityFinding {
+		nameLimit = 253
+	}
+	e.Name, e.Detail = clipRunes(e.Name, nameLimit), clipRunes(e.Detail, 300)
 	select {
 	case s.events <- clusterEvent{cluster: cid, event: e}:
 	default:
@@ -237,7 +246,7 @@ func (s *Service) check(ctx context.Context, cluster string, st Settings) {
 	}
 	if clientErr != nil {
 		for _, k := range Kinds {
-			if k != KindSecurity && k != KindDiskFillForecast && k != KindAlertSourceSilent && !isPrimaryOnlyKind(k) && st.Rules[k].Enabled {
+			if !oneTimeKind(k) && k != KindDiskFillForecast && k != KindAlertSourceSilent && !isPrimaryOnlyKind(k) && st.Rules[k].Enabled {
 				failed[k] = "no Kubernetes client"
 			}
 		}
@@ -317,7 +326,10 @@ func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed ma
 	}
 	rt.Pending = pending
 	for k, o := range rt.Open {
-		if o.Kind == KindSecurity {
+		if oneTimeKind(o.Kind) {
+			if o.Kind == KindSecurityFinding && (!st.Rules[o.Kind].Enabled || !st.Rules[o.Kind].matches(o.Namespace)) {
+				delete(rt.Open, k)
+			}
 			continue
 		}
 		muted, untilResolved := mutes.of(o)
@@ -701,13 +713,14 @@ func (s *Service) takeInbox(rt *runtime, st Settings, mutes *muteSet) bool {
 		rt.Open = map[string]*Open{}
 	}
 	for _, e := range rt.Inbox {
-		if !st.Rules[KindSecurity].Enabled || e.Kind != KindSecurity || len(rt.Open) >= maxOpen {
+		rule := st.Rules[e.Kind]
+		if !oneTimeKind(e.Kind) || !rule.Enabled || !rule.matches(e.Namespace) || len(rt.Open) >= maxOpen {
 			continue
 		}
-		k := e.Kind + "||" + e.Name
+		k := (Finding{Kind: e.Kind, Namespace: e.Namespace, Name: e.Name, Resource: e.FindingID}).key()
 		o := rt.Open[k]
 		if o == nil {
-			o = &Open{Kind: e.Kind, Name: e.Name, FirstSeen: e.At}
+			o = &Open{Kind: e.Kind, Namespace: e.Namespace, Name: e.Name, FindingID: e.FindingID, FirstSeen: e.At}
 		}
 		if muted, _ := mutes.of(o); muted {
 			continue
@@ -717,4 +730,8 @@ func (s *Service) takeInbox(rt *runtime, st Settings, mutes *muteSet) bool {
 	}
 	rt.Inbox = nil
 	return true
+}
+
+func oneTimeKind(kind string) bool {
+	return kind == KindSecurity || kind == KindSecurityFinding
 }

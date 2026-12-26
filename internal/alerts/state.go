@@ -130,6 +130,7 @@ type Status struct {
 
 // Open is a condition that is true now, or a security event not sent yet.
 type Open struct {
+	FindingID string `json:"findingId,omitempty"`
 	Kind      string `json:"kind"`
 	Namespace string `json:"ns,omitempty"`
 	Name      string `json:"name"`

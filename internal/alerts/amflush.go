@@ -183,6 +183,9 @@ func (s *Service) plan(ctx context.Context, cluster string, rt *runtime, st Sett
 			continue
 		}
 		a := alertOf(o, st, now, endsIn)
+		if o.Kind == KindSecurityFinding {
+			a.GeneratorURL = s.pageFor(cluster, pathSecurityCheck)
+		}
 		byFP[a.Fingerprint()] = k
 		keyed[k] = planned{o: o, a: a}
 		all = append(all, a)
@@ -313,7 +316,7 @@ func (s *Service) plan(ctx context.Context, cluster string, rt *runtime, st Sett
 					}
 				case t.Sent.IsZero():
 					add(g, order, name, "firing", k, tgt.id)
-				case kind != KindSecurity && repeat:
+				case !oneTimeKind(kind) && repeat:
 					add(g, order, name, "repeat", k, tgt.id)
 				}
 			}
@@ -427,7 +430,9 @@ func (fs *flushState) planHooks(g am.Group, left []*alert.Alert, keyed map[strin
 			send = append(send, a)
 		}
 		if !last.IsZero() && now.Sub(last) >= g.Opts.RepeatInterval {
-			need = need || slices.ContainsFunc(send, func(a *alert.Alert) bool { return !a.ResolvedAt(now) })
+			need = need || slices.ContainsFunc(send, func(a *alert.Alert) bool {
+				return !oneTimeKind(keyed[byFP[a.Fingerprint()]].kind()) && !a.ResolvedAt(now)
+			})
 		}
 		if need && len(send) > 0 {
 			fs.hooks = append(fs.hooks, hookJob{id: tid, receiver: rc.Name, group: g.Key, idx: i, labels: g.Labels, alerts: send})
@@ -865,7 +870,7 @@ func (s *Service) deliver(ctx context.Context, cluster string, st Settings, fs *
 				defer wg.Done()
 				att := &active[idx]
 				var buttons []button
-				if att.tgt.forCluster == "" && !att.tgt.sendOnly && att.msg.state != "resolved" && st.Chat && s.aiOnFor(cluster) {
+				if att.tgt.forCluster == "" && !att.tgt.sendOnly && att.msg.kind != KindSecurityFinding && att.msg.state != "resolved" && st.Chat && s.aiOnFor(cluster) {
 					buttons = append(buttons, button{Text: "Ask AI", Data: "ask:" + att.msg.id})
 				}
 				if u := s.pageFor(cluster, att.msg.path()); u != "" && att.msg.kind != kindExternal {
@@ -1018,7 +1023,7 @@ func (s *Service) deliver(ctx context.Context, cluster string, st Settings, fs *
 						}
 						gone = append(gone, p)
 					}
-				case o != nil && o.Kind == KindSecurity:
+				case o != nil && oneTimeKind(o.Kind):
 					if fs.doneEverywhere(p, false) {
 						delete(rt.Open, k)
 						mutated = true
@@ -1218,7 +1223,7 @@ func (s *Service) sendHooks(ctx context.Context, cluster string, fs *flushState)
 			if !at.IsZero() {
 				o.Sent = at
 			}
-			if (o.Resolved || o.Kind == KindSecurity) && fs.doneEverywhere(p, o.Resolved) {
+			if (o.Resolved || oneTimeKind(o.Kind)) && fs.doneEverywhere(p, o.Resolved) {
 				gone[fp] = true
 				delete(rt.Open, k)
 			}

@@ -90,6 +90,8 @@ func goldenFixtures() []goldenFixture {
 			Findings: []Finding{{Kind: KindCertExpiry, Namespace: "ingress", Name: "api-tls", Detail: "expires on 2026-07-10"}}},
 		{Name: "security", Cluster: primaryID, Kind: KindSecurity,
 			Findings: []Finding{{Kind: KindSecurity, Name: "credential_guessing alice", Detail: "signal=credential_guessing count=9 window=5m"}}},
+		{Name: "security-finding", Cluster: primaryID, Kind: KindSecurityFinding,
+			Findings: []Finding{{Kind: KindSecurityFinding, Namespace: "shop", Name: "gateway", Detail: "critical endpoint finding"}}},
 		{Name: "rollout-stuck", Cluster: primaryID, Kind: KindRolloutStuck,
 			Findings: []Finding{{Kind: KindRolloutStuck, Namespace: "prod", Name: "api", Detail: "ReplicaSet api-7f9 has timed out progressing."}}},
 		{Name: "service-no-endpoints", Cluster: primaryID, Kind: KindServiceNoEndpoints,
@@ -146,6 +148,7 @@ func TestGoldenDelivery(t *testing.T) {
 	got := map[string]goldenCase{}
 	for _, fx := range fixtures {
 		e, fm, _ := newMMEnv(t, func(o *Options) {
+			o.SecurityCheckOn = func(string) bool { return true }
 			o.Clusters = func() []ClusterInfo {
 				return []ClusterInfo{{ID: primaryID, DisplayName: "in-cluster", Primary: true}, {ID: "prod", DisplayName: "Production"}}
 			}
@@ -173,7 +176,7 @@ func TestGoldenDelivery(t *testing.T) {
 		st, _ = e.s.Settings(ctx, fx.Cluster)
 
 		states := []string{"firing", "repeat", "resolved"}
-		if fx.Kind == KindSecurity {
+		if oneTimeKind(fx.Kind) {
 			states = []string{"firing"}
 		}
 		tgSeen, mmSeen := 0, 0
@@ -181,10 +184,10 @@ func TestGoldenDelivery(t *testing.T) {
 		for _, state := range states {
 			switch state {
 			case "firing":
-				if fx.Kind == KindSecurity {
+				if oneTimeKind(fx.Kind) {
 					f := fx.Findings[0]
 					if err := mutate(ctx, e.s.o.Backend, clusterKey(fx.Cluster, keyRuntime), func(rt *runtime) error {
-						rt.Inbox = append(rt.Inbox, Event{Kind: KindSecurity, Name: f.Name, Detail: f.Detail, At: e.clock.now()})
+						rt.Inbox = append(rt.Inbox, Event{Kind: fx.Kind, Namespace: f.Namespace, Name: f.Name, Detail: f.Detail, At: e.clock.now()})
 						return nil
 					}); err != nil {
 						t.Fatal(err)

@@ -64,6 +64,9 @@ type turn struct {
 	kind  string    // the kind of the client turn
 	lang  string    // allow-listed answer language (LangEnglish, LangVietnamese, LangAuto)
 	tools []ToolDef // the tools offered to the model
+
+	findingLookup FindingLookup
+	findingData   string
 	// metricsUnavailable is a scrubbed one-line system note when a metrics
 	// source is configured for the cluster but cannot be built.
 	metricsUnavailable string
@@ -257,7 +260,7 @@ func (t *turn) loop() endInfo {
 			return endInfo{End: EndError, Code: "forbidden", Note: "That model is not enabled for this cluster."}
 		}
 		req := t.buildRequest()
-		if t.wantCompact(req) {
+		if t.findingData == "" && t.wantCompact(req) {
 			switch res, before, after := t.compact(false); res {
 			case compactDone:
 				t.sys(compactedText(before, after))
@@ -282,6 +285,9 @@ func (t *turn) loop() endInfo {
 		if leakIn(m) {
 			return t.leaked()
 		}
+		if t.findingData != "" && len(m.ToolCalls) > 0 {
+			return endInfo{End: EndError, Code: "forbidden", Note: "Security finding explanations cannot run tools.", failed: true}
+		}
 		var items []Item
 		if m.Text != "" {
 			items = []Item{{Kind: ItemText, Text: m.Text}}
@@ -295,8 +301,10 @@ func (t *turn) loop() endInfo {
 		case len(m.ToolCalls) == 0 && resp.Stop == StopMaxTokens:
 			return endInfo{End: EndLimit, Note: noteMaxTokens}
 		case len(m.ToolCalls) == 0:
-			if end := t.askAsMenu(m.Text); end != nil {
-				return *end
+			if t.findingData == "" {
+				if end := t.askAsMenu(m.Text); end != nil {
+					return *end
+				}
 			}
 			return endInfo{End: EndAnswer}
 		}
@@ -326,6 +334,9 @@ func (t *turn) prepare() *endInfo {
 	}
 	r = t.audited(r)
 	t.reader, t.prov = r, prov
+	if t.findingData != "" {
+		return nil
+	}
 	if t.svc != nil {
 		// What is read here leaves the cluster for a chat: redacted always.
 		t.tb = NewToolbox(r, true)

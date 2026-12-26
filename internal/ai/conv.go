@@ -190,6 +190,14 @@ func decodeTurn(msg json.RawMessage) (ClientTurn, error) {
 			return ClientTurn{}, badTurn("the message is not a valid request")
 		}
 	}
+	if ct.FindingID != "" {
+		if !validFindingID(ct.FindingID) || ct.Kind != TurnAsk || ct.Text != "" || ct.Context != nil ||
+			len(ct.Mentions) != 0 || len(ct.Files) != 0 || ct.Question != "" || ct.Choice != nil ||
+			ct.Proposal != "" || ct.Outcome != "" || ct.Detail != "" || ct.NS != "" || ct.Goal != "" {
+			return ClientTurn{}, badTurn("a security finding turn accepts only its id and conversation fields")
+		}
+		ct.Text = findingQuestion
+	}
 	if utf8.RuneCountInString(ct.Text) > MaxTextRunes {
 		return ClientTurn{}, badTurn("the text is too long")
 	}

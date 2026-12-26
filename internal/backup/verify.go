@@ -14,6 +14,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
+	"github.com/QuanBlue/k9w/internal/secscan"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -192,6 +193,14 @@ func check(b *Bundle) (Counts, error) {
 		}
 	}
 	ck := store.KeyOf(keys, store.DataKeyConv)
+	if d, ok := b.Parts[PartSecurity]; ok {
+		if err := secscan.CheckState(d, ck); err != nil {
+			if errors.Is(err, store.ErrNewerSchema) {
+				return c, newerOr(err, m, "security check")
+			}
+			return c, fmt.Errorf("%w: security check: %v", store.ErrIntegrity, err)
+		}
+	}
 	for i := range store.HistoryShards {
 		d, ok := b.Parts[fmt.Sprintf("%s%d", historyPrefix, i)]
 		if !ok {

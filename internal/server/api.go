@@ -302,6 +302,7 @@ type debugFeatures struct {
 type meFeatures struct {
 	config.Features
 	TrafficMap bool           `json:"trafficmap"`
+	Security   bool           `json:"security"`
 	Debug      *debugFeatures `json:"debug,omitempty"`
 }
 
@@ -321,6 +322,7 @@ func (s *Server) meFeatures(f config.Features, id kube.Identity, hasAccess bool)
 	return meFeatures{
 		Features:   f,
 		TrafficMap: hasAccess && s.trafficOnFor(id.Cluster),
+		Security:   hasAccess && s.securityCheckOnFor(context.Background(), id.Cluster, false),
 		Debug: &debugFeatures{
 			Enabled:       podOn,
 			Node:          nodeOn,

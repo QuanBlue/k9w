@@ -672,7 +672,7 @@ func severityEmoji(kind, state string) string {
 	switch kind {
 	case KindPVCUsage, KindCertExpiry, KindHPAMaxed, KindNodePressure:
 		return "🟡"
-	case KindSecurity:
+	case KindSecurity, KindSecurityFinding:
 		return "🚨"
 	default:
 		return "🔴"

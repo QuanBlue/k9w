@@ -371,7 +371,9 @@ func muteSilence(key, by string, start, end time.Time, untilResolved bool) *sile
 		am.Equal(am.LabelNamespace, obj.Namespace),
 	}
 	if resource != "" {
-		if l := objectLabel(obj.Kind, obj.Namespace, resource); l != "" {
+		if obj.Kind == KindSecurityFinding {
+			ms = append(ms, am.Equal(labelFindingID, resource))
+		} else if l := objectLabel(obj.Kind, obj.Namespace, resource); l != "" {
 			ms = append(ms, am.Equal(l, name))
 		}
 	}

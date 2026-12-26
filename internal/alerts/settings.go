@@ -28,6 +28,7 @@ const (
 	KindCertExpiry          = "certexpiry"
 	KindHPAMaxed            = "hpa-maxed"
 	KindSecurity            = "security"
+	KindSecurityFinding     = "security-finding"
 	KindRolloutStuck        = "rollout-stuck"
 	KindServiceNoEndpoints  = "service-no-endpoints"
 	KindDiskFillForecast    = "disk-fill-forecast"
@@ -40,7 +41,7 @@ const (
 var Kinds = []string{
 	KindCrashLoop, KindOOM, KindPodFailed, KindImagePull, KindPodPending,
 	KindWorkloadUnavailable, KindHPAMaxed, KindJobFailed, KindCronJobMissed,
-	KindNodeNotReady, KindNodePressure, KindPVCUsage, KindPVCPending, KindCertExpiry, KindSecurity,
+	KindNodeNotReady, KindNodePressure, KindPVCUsage, KindPVCPending, KindCertExpiry, KindSecurity, KindSecurityFinding,
 	KindRolloutStuck, KindServiceNoEndpoints, KindDiskFillForecast,
 	KindClusterUnreachable, KindBackupFailed, KindAlertSourceSilent,
 }
@@ -61,6 +62,7 @@ var kindTitles = map[string]string{
 	KindPVCPending:          "Volume claim pending",
 	KindCertExpiry:          "Certificate expiring",
 	KindSecurity:            "Suspected attack",
+	KindSecurityFinding:     "Security check finding",
 	KindRolloutStuck:        "Rollout stuck",
 	KindServiceNoEndpoints:  "Service has no endpoints",
 	KindDiskFillForecast:    "Volume filling up",
@@ -137,7 +139,7 @@ const (
 // defaultSeverity is the severity of kind when its rule sets none.
 func defaultSeverity(kind string) string {
 	switch kind {
-	case KindNodeNotReady, KindClusterUnreachable, KindSecurity, KindBackupFailed:
+	case KindNodeNotReady, KindClusterUnreachable, KindSecurity, KindSecurityFinding, KindBackupFailed:
 		return SeverityCritical
 	}
 	return SeverityWarning
@@ -240,7 +242,8 @@ type Settings struct {
 	// every configured channel), "telegram", "mattermost", or "both".
 	Delivery string `json:"delivery,omitempty"`
 	// The effective forecast default in a read of settings with no stored rule.
-	forecastDefault *Rule
+	forecastDefault        *Rule
+	securityFindingDefault *Rule
 }
 
 // DefaultSettings is what applies until the admin saves.
@@ -252,7 +255,7 @@ func DefaultSettings() Settings {
 	for _, k := range Kinds {
 		r := Rule{Enabled: true, Threshold: thresholds[k][0]}
 		switch k {
-		case KindPVCUsage, KindCertExpiry, KindCronJobMissed, KindHPAMaxed, KindDiskFillForecast, KindAlertSourceSilent:
+		case KindPVCUsage, KindCertExpiry, KindCronJobMissed, KindHPAMaxed, KindDiskFillForecast, KindAlertSourceSilent, KindSecurityFinding:
 			r.Enabled = false
 		}
 		s.Rules[k] = r
@@ -273,6 +276,9 @@ func (s Settings) WithRuleOverrides(rules map[string]Rule) Settings {
 	if _, ok := rules[KindDiskFillForecast]; ok {
 		s.forecastDefault = nil
 	}
+	if _, ok := rules[KindSecurityFinding]; ok {
+		s.securityFindingDefault = nil
+	}
 	return s
 }
 
@@ -286,6 +292,14 @@ func (s Settings) forStorage() Settings {
 		}
 	}
 	s.forecastDefault = nil
+	if def := s.securityFindingDefault; def != nil {
+		r := s.Rules[KindSecurityFinding]
+		if r.Enabled == def.Enabled && r.Severity == def.Severity && len(r.Include) == 0 && len(r.Exclude) == 0 {
+			s.Rules = maps.Clone(s.Rules)
+			delete(s.Rules, KindSecurityFinding)
+		}
+	}
+	s.securityFindingDefault = nil
 	return s
 }
 
@@ -357,10 +371,15 @@ func (s Settings) Validate() (Settings, error) {
 		}
 	}
 	_, hasForecast := s.Rules[KindDiskFillForecast]
+	_, hasSecurityFinding := s.Rules[KindSecurityFinding]
 	s = s.normalise()
 	if !hasForecast {
 		r := s.Rules[KindDiskFillForecast]
 		s.forecastDefault = &r
+	}
+	if !hasSecurityFinding {
+		r := s.Rules[KindSecurityFinding]
+		s.securityFindingDefault = &r
 	}
 	for k, r := range s.Rules {
 		if t, has := thresholds[k]; has && (r.Threshold < t[1] || r.Threshold > t[2]) {

@@ -3137,3 +3137,79 @@ Returns incoming callers over a fixed `24h` window for the Delete and Scale-to-0
 ```
 
 Hidden incoming peers set `otherNamespaces: true` without naming or counting them; `UntracedCaller` sets `untracedCaller: true`. Undirected OBI peers of the target are included as callers with `bytesPerSec`; OBI traffic from External (mostly kubelet probes) is not. When the caller cannot list the Services and workloads of `namespace`, the answer is `supported: false`.
+
+## Appendix S. Security check
+
+Select the cluster with `X-K9w-Cluster` or `?cluster=`. The default is the primary cluster. The effective switch is `features.security` in `GET /api/me`. The report is available to a `k9w:super-admin` and the selected cluster's cluster admins. With accounts, the scan and acceptance routes require a super-admin, recent two-factor step-up, same origin and CSRF token. Dev mode allows the report when enabled at startup. Read-only mode also allows scanning and acceptance because these routes write only k9w state.
+
+Errors use `{"error":{"code":"feature_disabled","message":"the security check is off"}}` with HTTP 404 when disabled. A role refusal is 403 `forbidden`. A missing step-up is 401 `stepup_required`. An unreadable or newer report answers 503 `unavailable` or `newer_state`, respectively.
+
+### S.1 `GET /api/security`
+
+A new report returns `200` with this JSON. When scheduled, `next` is an RFC 3339 timestamp.
+
+```json
+{"state":"never","next":"2026-12-27T02:00:00Z","findings":[],"gaps":[],"checked":{},"advice":{},"canScan":true}
+```
+
+`state` is `never`, `running`, `ok`, or `failed`. The report may include `started`, `finished`, `next` (RFC 3339) and `error` (a short failure message). Findings and coverage from the last completed scan remain available during a scan or after a failed attempt. A completed report can have this shape.
+
+```json
+{
+  "state": "ok",
+  "started": "2026-12-27T02:00:00Z",
+  "finished": "2026-12-27T02:00:14Z",
+  "next": "2026-12-28T02:00:00Z",
+  "findings": [
+    {
+      "id": "d5ea7f3d3b8d99b5",
+      "rule": "privileged-container",
+      "category": "config",
+      "severity": "high",
+      "confirmed": false,
+      "object": {"group":"apps","kind":"Deployment","namespace":"shop","name":"gateway"},
+      "container": "gateway",
+      "title": "Privileged container",
+      "evidence": ["The container is configured as privileged."],
+      "firstSeen": "2026-12-27T02:00:14Z",
+      "lastSeen": "2026-12-27T02:00:14Z",
+      "accepted": {"by":"admin","at":"2026-12-27T03:00:00Z","until":"2027-01-26T03:00:00Z","reason":"Replacement scheduled"}
+    }
+  ],
+  "gaps": [{"category":"image","code":"no_source","text":"Image coverage is unavailable."}],
+  "checked": {"workloads":7,"services":5,"routes":2,"probes":10,"images":0},
+  "advice": {"privileged-container":{"rule":"privileged-container","risk":"The container has broad host access.","fix":"Remove privileged mode.","verify":"Check the updated workload security context."}},
+  "canScan": true
+}
+```
+
+- `category` is `endpoint`, `image`, `config` or `access`. `severity` is `critical`, `high`, `medium` or `low`. `exposure` is optional and can be `public`, `possible` or `cluster`.
+- A finding can have `endpoint` with `service`, `port`, `path`, optional `publicPath`, `status`, `fingerprint` and optional `via` (object references). `rotate` is an optional list of object references.
+- A finding can have `image` with `ref`, optional `digest`, `source` (`trivy-operator` or `scanner`), `scanned` (RFC 3339), `counts` (severity to integer), `fixable`, optional `usedBy` (object references) and optional `cves`. Each CVE has `id`, `package` and `severity`. `installed`, `fixed`, `cvss`, `epss` and `kev` are optional.
+- Object references have `kind` and `name`. They can also have `group` and `namespace`. A gap can have `object` and `count`. Advice can have `sample` and `verify`.
+- `resolved`, when present, is an array with the same shape as `findings`. A finding stays there for seven days after a scan verifies that it cleared. Keep accepted findings in a separate list while `accepted.until` is in the future.
+- `truncated`, when present, is the number of findings omitted by a count or storage limit. For a cluster admin, k9w filters the objects and references and omits aggregate counts that include protected namespaces. `checked` is then `{}` and `truncated` is absent.
+
+### S.2 `POST /api/security/scan`
+
+Send an empty body. The reply is `202 {"state":"running"}`. If a scan owns the cluster's lease, the reply is 409 `scan_running`. Manual scans are limited to one start per cluster per minute across replicas. The rate-limit response is 429 `rate_limited` with `Retry-After: 60`. Poll the report to follow the scan.
+
+### S.3 `PUT /api/security/accepted/{id}` and `DELETE /api/security/accepted/{id}`
+
+PUT takes `{"reason":"Replacement scheduled","days":30}` and returns `200` with `{"by":"admin","at":"2026-12-27T03:00:00Z","until":"2027-01-26T03:00:00Z","reason":"Replacement scheduled"}`. The reason must contain 1 to 500 UTF-8 bytes after trimming whitespace. `days` is an integer from 1 to 180. DELETE takes an empty body and returns `204` with no body. An unknown finding id returns 404 `not_found`.
+
+### S.4 `GET /api/admin/clusters/{id}/security` and `PUT /api/admin/clusters/{id}/security`
+
+Both routes require a super-admin, and PUT requires step-up. GET returns a `200` view. PUT takes `{"enabled":true}` and returns the same view with the effective settings.
+
+```json
+{"cluster":"default","enabled":true,"enabledSource":"web","deploymentEnabled":false,"writable":true,"helmEnabled":false}
+```
+
+`enabledSource` is `deployment`, `web` or `unavailable`. Unreadable switch state reports `enabled:false`. `writable` describes the cluster settings store. `helmEnabled` marks a deployment lock. Turning off a deployment-enabled switch returns 409 `helm_managed`. Setting the value back to the deployment default clears the override.
+
+### S.5 Explain a finding with the assistant
+
+On the usual cluster-scoped socket, send `{"op":"ai","id":"7","ai":{"kind":"ask","findingId":"d5ea7f3d3b8d99b5"}}`. The assistant uses its first usable model for a new conversation unless the message supplies `model`. Supply `conv` and optionally `rev` to continue an existing conversation. The server loads and authorizes the finding. The request carries no finding text. The socket streams the usual assistant frames, including `conv`, `text` and `done`.
+
+A refused lookup returns a `done` frame with `end:"error"` and one of `forbidden`, `feature_disabled`, `unavailable`, or `not_found` as its `code`. A finding outside the reader's namespace scope and an unknown finding id both return `not_found`. The explanation covers the risk, the fix and how to verify the fix.

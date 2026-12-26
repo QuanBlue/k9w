@@ -70,7 +70,7 @@ func (s *Service) muteObjects(ctx context.Context, cluster string, keys []string
 	case "1d":
 		forTime = 24 * time.Hour
 	case "resolved":
-		if objectFromKey(keys[0]).Kind == KindSecurity {
+		if oneTimeKind(objectFromKey(keys[0]).Kind) {
 			return ErrMuteEvent
 		}
 	default:
@@ -141,7 +141,7 @@ func (s *Service) muteObjects(ctx context.Context, cluster string, keys []string
 	return mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
 		changed := false
 		for _, k := range kept {
-			if o := rt.Open[k]; o != nil && (o.Resolved || o.Kind == KindSecurity) {
+			if o := rt.Open[k]; o != nil && (o.Resolved || oneTimeKind(o.Kind)) {
 				delete(rt.Open, k)
 				changed = true
 			}
@@ -230,7 +230,11 @@ func openMuteTargets(rt runtime, muted map[string]Mute) []AlertObject {
 	for _, key := range slices.Sorted(maps.Keys(rt.Open)) {
 		o := rt.Open[key]
 		if _, m := muted[key]; !o.Resolved && !m {
-			out = append(out, AlertObject{Kind: o.Kind, Namespace: o.Namespace, Name: o.Name})
+			if o.Kind == KindSecurityFinding {
+				out = append(out, objectFromKey(key))
+			} else {
+				out = append(out, AlertObject{Kind: o.Kind, Namespace: o.Namespace, Name: o.Name})
+			}
 		}
 	}
 	return out

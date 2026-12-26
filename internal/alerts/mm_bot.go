@@ -576,12 +576,20 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	case "ask":
 		// "ask" as a reply to an alert post analyses that alert.
 		if rest == "" && alertHit != nil {
+			if alertHit.Kind == KindSecurityFinding {
+				s.mmReply(ctx, m, post.ChannelID, replyRoot, "Open the security check in k9w to explain the finding.")
+				return
+			}
 			target = alertCluster
 			question, data = alertAnalysisPrompt(alertHit.Kind, alertHit.Items)
 			path = alertHit.Path
 		} else if rest != "" {
 			// Check if rest matches a delivery ID in any linked cluster (replacement for Ask AI button).
 			if cid, d, ok := s.findDeliveryByID(snap.Data, activeClusters, rest); ok {
+				if d.Kind == KindSecurityFinding {
+					s.mmReply(ctx, m, post.ChannelID, replyRoot, "Open the security check in k9w to explain the finding.")
+					return
+				}
 				target = cid
 				question, data = alertAnalysisPrompt(d.Kind, d.Items)
 				path = d.Path

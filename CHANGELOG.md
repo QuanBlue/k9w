@@ -10,6 +10,7 @@ All notable changes to k9w are listed here. The format follows
 ### Added
 
 - **Security check, images:** Read Trivy Operator reports or run the optional, digest-pinned Helm scanner to check workload images and add CISA KEV and FIRST EPSS data.
+- **Security check:** per-cluster reports for endpoint exposure, vulnerable images, unsafe settings and excessive rights, with nightly scans, expiring risk acceptance and alerts for new critical findings.
 
 ## [1.3.0] - 2026-12-25
 

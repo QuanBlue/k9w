@@ -15,6 +15,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
+	"github.com/QuanBlue/k9w/internal/secscan"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -317,6 +318,17 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 					return nil, nil, fmt.Errorf("right-sizing: %w", err)
 				}
 				data[rightsizing.DataKey] = s
+			}
+		case PartSecurity:
+			oldKey := store.KeyOf(cur.Parts[PartKeys], store.DataKeyConv)
+			if err := secscan.CheckState(cur.Parts[PartSecurity], oldKey); errors.Is(err, store.ErrNewerSchema) {
+				return nil, nil, fmt.Errorf("%w: the target has newer security check state", ErrNewer)
+			}
+			if !b.unchecked {
+				key := store.KeyOf(b.Parts[PartKeys], store.DataKeyConv)
+				if err := secscan.RestoreState(data, key); err != nil {
+					return nil, nil, fmt.Errorf("security check: %w", err)
+				}
 			}
 		case PartAlertmanager:
 			// Only the configuration and the silences come back; the

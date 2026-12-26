@@ -3,7 +3,7 @@
 
 import { CLUSTERS_CHANGED } from "./clusters";
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, featuresFor, featuresOf, getCanI, getNamespaces, getResources, adminDenied, isAdmin, isSuperAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
+import { ApiError, canReadSecurity, changePassword, errorText, featuresFor, featuresOf, getCanI, getNamespaces, getResources, adminDenied, isAdmin, isSecurityAdmin, isSuperAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { isAbortError } from "./apiProblem";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
@@ -45,7 +45,7 @@ import { isPageHidden, onVisibilityChange, restoreScrolls, retainable, RETAIN_MA
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { prefChanged } from "./prefsBus";
-import { ALERTS_RES, OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, TERMINALS_RES, TRAFFIC_RES, XRAY_RES } from "./names";
+import { ALERTS_RES, OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, SECURITY_RES, TERMINALS_RES, TRAFFIC_RES, XRAY_RES } from "./names";
 import { deniedActions, isHistoryRes, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { RIGHTSIZING_RES } from "./rightsizing";
@@ -138,6 +138,7 @@ const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i v
 // So is the list of port forwards (:pf), which only some servers offer.
 const RightSizingView = lazyView(() => import("./views/RightSizingView"), "Right-sizing", "the right-sizing suggestions");
 const TrafficView = lazyView(() => import("./views/TrafficView"), "Traffic", "the traffic map");
+const SecurityView = lazyView(() => import("./views/SecurityView"), "Security", "the security check");
 const TerminalsView = lazyView(() => import("./views/TerminalsView").then((m) => ({ default: m.TerminalsView })), "Terminals", "the terminal area");
 const PortForwardsView = lazyView(() => import("./views/PortForwardsView"), "PortForwards", "the list of port forwards");
 // The alerts of the cluster (:alerts) with the silence dialog are a chunk of their own.
@@ -153,7 +154,7 @@ const BookmarkDialog = lazyDialog(
   (p) => p.onDone(),
 );
 /** Views that get the "a" key: lists, describe/YAML and logs; not account administration or profile. */
-const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin") && !ctxs.includes("profile") && !ctxs.includes("alertsview");
+const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin") && !ctxs.includes("profile") && !ctxs.includes("alertsview") && !ctxs.includes("securityview");
 
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
@@ -186,6 +187,7 @@ type ViewSpec =
   | { kind: "rightsizing" }
   | { kind: "traffic" }
   | { kind: "trafficFocus"; res: ResourceInfo }
+  | { kind: "security" }
   | { kind: "cani" }
   | { kind: "logs" }
   | { kind: "multilogs"; res: ResourceInfo }
@@ -246,6 +248,7 @@ export function App(props: AppProps): JSX.Element {
   const forwardsOn = () => featuresOf(props.me).portForward;
   const rightSizingOn = () => featuresOf(props.me).rightsizing === true;
   const trafficMapOn = () => featuresOf(props.me).trafficmap === true;
+  const securityOn = () => canReadSecurity(props.me);
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
   const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
@@ -534,6 +537,17 @@ export function App(props: AppProps): JSX.Element {
       }
       return { kind: "traffic" };
     }
+    // Nor is the security check: /ns/_/security.
+    if (r.resource === SECURITY_RES) {
+      if (featuresOf(props.me).security !== true) return { kind: "error", message: "security check is disabled; enable it in Admin > Clusters > Edit > General" };
+      if (!isSecurityAdmin(props.me)) return { kind: "error", message: "security check is for members of k9w:super-admin and k9w cluster admins of this cluster" };
+      if (r.name !== undefined) return { kind: "error", message: "security check has no object views; open it with :security" };
+      if (r.ns !== CLUSTER_NS) {
+        queueMicrotask(() => router.navigate({ ...r, ns: CLUSTER_NS, filter: undefined, sort: undefined }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "security" };
+    }
     // Nor are the alerts of the cluster: /ns/_/k9w-alerts.
     if (r.resource === ALERTS_RES) {
       if (r.name !== undefined) return { kind: "error", message: "the alerts have no object views; open them with :alerts" };
@@ -674,6 +688,16 @@ export function App(props: AppProps): JSX.Element {
       prefillAssistant(text);
       if (aiMode() === "off") openAi("panel");
       else focusAi();
+    },
+    askFinding: (id) => {
+      if (!aiOn()) return setFlash("the assistant is off for this account on this cluster", "warn");
+      if (aiMode() === "off") openAi("panel");
+      void import("./ai/store")
+        .then(async ({ aiStore }) => {
+          await aiStore(ws).load();
+          if (!aiStore(ws).askFinding(id)) setFlash("the assistant is still answering; ask again when it is done", "warn");
+        })
+        .catch((e: unknown) => setFlash(`cannot ask the assistant: ${errorText(e)}`, "err"));
     },
   };
 
@@ -876,7 +900,7 @@ export function App(props: AppProps): JSX.Element {
 
   function runCommand(text: string) {
     const rg = reg() ?? fallbackReg;
-    const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn() });
+    const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn(), security: securityOn() });
     if (!c) return;
     switch (c.kind) {
       case "ai":
@@ -950,6 +974,9 @@ export function App(props: AppProps): JSX.Element {
       case "traffic":
         // Who calls whom is a question about the whole cluster: all namespaces unless one is named.
         router.navigate({ ns: c.ns === undefined || c.ns === "" ? ALL_NS : c.ns, resource: TRAFFIC_RES });
+        return;
+      case "security":
+        router.navigate({ ns: CLUSTER_NS, resource: SECURITY_RES });
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });
@@ -1322,7 +1349,7 @@ export function App(props: AppProps): JSX.Element {
               kind={kind}
               label={kind === "/" ? view()?.filter?.label : undefined}
               initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
-              suggest={kind === ":" ? (v) => completions(v, reg() ?? fallbackReg, nsNames(), { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : undefined}
+              suggest={kind === ":" ? (v) => completions(v, reg() ?? fallbackReg, nsNames(), { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn(), security: securityOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : undefined}
               onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
               onSubmit={(v) => {
                 setPrompt(null);
@@ -1427,6 +1454,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "trafficFocus" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <TrafficView route={untrack(route)} focusRes={res()} />}
+              </Match>
+              <Match when={spec().kind === "security"}>
+                <SecurityView />
               </Match>
               <Match when={spec().kind === "portforwards"}>
                 <PortForwardsView />
@@ -1576,6 +1606,7 @@ export function App(props: AppProps): JSX.Element {
               onGuide={() => setGuideOpen(true)}
               onAbout={() => setAboutOpen(true)}
               onProfile={() => runCommand("profile")}
+              onSecurity={securityOn() ? () => runCommand("security") : undefined}
               onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
               onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
             />
@@ -1726,7 +1757,7 @@ export function App(props: AppProps): JSX.Element {
             labels={active()?.labels}
             hidden={active()?.hidden}
             denied={denied()}
-            commands={{ ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn(), admin: isAdmin(props.me) }}
+            commands={{ ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), trafficMap: trafficMapOn(), security: securityOn(), admin: isAdmin(props.me) }}
             onGuide={helpToGuide}
             onClose={() => {
               setHelpOpen(false);
@@ -1794,7 +1825,7 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onHelp: () => void; onBookmarks: () => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onProfile: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onHelp: () => void; onBookmarks: () => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onProfile: () => void; onSecurity?: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
   // A function: the Assistant button goes away when the server says this account may not use it.
   const items = (): { label: string; title: string; run: () => void; on?: () => boolean }[] => [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
@@ -1806,6 +1837,7 @@ function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; on
     { label: "About", title: "About k9w: version, license, repository (:about)", run: () => props.onAbout() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
     { label: "Profile", title: "Personal profile: security, Telegram, preferences (:profile)", run: () => props.onProfile() },
+    ...(props.onSecurity ? [{ label: "Security", title: "Security check of this cluster (:security)", run: props.onSecurity }] : []),
     ...(props.onAdmin ? [{ label: "Admin", title: "Admin console: users, audit log, security and server settings (:admin)", run: props.onAdmin }] : []),
     ...(props.onAi ? [{ label: "Assistant", title: "Ask the AI assistant about this cluster (a or :ai; z in it for full screen)", run: props.onAi }] : []),
   ];

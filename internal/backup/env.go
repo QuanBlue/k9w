@@ -19,6 +19,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
+	"github.com/QuanBlue/k9w/internal/secscan"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -42,6 +43,7 @@ const (
 	PartPrefs       = "prefs"
 	PartAlerts      = "alerts"
 	PartRightSizing = "rightsizing"
+	PartSecurity    = "security"
 	// PartAlertmanager is the alert engine's configuration and silences in
 	// the alerts receiver's store (Secret k9w-alertmanager); only those keys.
 	PartAlertmanager = "alertmanager"
@@ -81,6 +83,7 @@ func parts() []part {
 		{name: PartPrefs, schema: prefs.Schema, secret: store.PrefsSecretName},
 		{name: PartAlerts, schema: alerts.Schema, secret: store.AlertsSecretName},
 		{name: PartRightSizing, schema: rightsizing.Schema, secret: store.RightSizingSecretName},
+		{name: PartSecurity, schema: secscan.Schema, secret: securitySecretName},
 		{name: PartAlertmanager, schema: alerts.AMBackupSchema, secret: store.AlertmanagerSecretName},
 	}
 	out = append(out, part{name: PartRuntime, schema: settings.Version, secret: store.SettingsSecretName, cluster: true})
@@ -99,6 +102,9 @@ func parts() []part {
 
 // keysSchema is the format of the keys part: the data keys of k9w-keys.
 const keysSchema = 1
+
+// TODO(merge): Use store.SecuritySecretName.
+const securitySecretName = "k9w-security"
 
 func partByName(name string) (part, bool) {
 	for _, p := range parts() {
@@ -175,6 +181,7 @@ func LocalEnv(usersFile string) (*Env, error) {
 		PartPrefs:        store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
 		PartAlerts:       store.NewFileBackend(store.DefaultAlertsFile(usersFile)),
 		PartRightSizing:  store.NewFileBackend(filepath.Join(dir, "rightsizing.json")),
+		PartSecurity:     store.NewFileBackend(filepath.Join(dir, secscan.FileName)),
 		PartAlertmanager: store.NewFileBackend(filepath.Join(dir, "alertmanager.json")),
 		PartStats:        &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
 		PartUserStats:    &rawFile{path: filepath.Join(dir, stats.UserFileName), key: stats.DataKey},

@@ -222,6 +222,15 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- $security := .Values.security | default dict }}
+            - name: K9W_SECURITY
+              value: {{ $security.enabled | default false | quote }}
+            - name: K9W_SECURITY_SCHEDULE
+              value: {{ $security.schedule | default "0 2 * * *" | quote }}
+            - name: K9W_SECURITY_SKIP_NAMESPACES
+              value: {{ join "," ($security.skipNamespaces | default list) | quote }}
+            - name: K9W_SECURITY_PROBE
+              value: {{ ne (toString ($security.probe).enabled) "false" | quote }}
             # Only k9w:super-admin reaches these through k9w, whatever RBAC allows. Without extra
             # namespaces the variable is left out: k9w then protects the namespace it runs in
             # (POD_NAMESPACE), wherever the manifests are applied.

@@ -57,6 +57,8 @@ export type Command =
   | { kind: "rightsizing"; ns?: string }
   /** The service traffic map (:traffic [ns|all], alias :tm; only when features.trafficmap === true). */
   | { kind: "traffic"; ns?: string }
+  /** The security check (:security; only when features.security === true and user is super-admin or cluster admin). */
+  | { kind: "security" }
   /** Switch cluster (k9s contexts): no id opens the picker. */
   | { kind: "ctx"; id?: string }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
@@ -71,6 +73,7 @@ export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "ve
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 export const RIGHTSIZING_WORDS = ["rightsizing", "rsz"];
 export const TRAFFIC_WORDS = ["traffic", "tm"];
+export const SECURITY_WORDS = ["security"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -93,6 +96,8 @@ export interface CommandOpts {
   rightSizing?: boolean;
   /** The server has traffic map on: ":traffic" / ":tm" exists. */
   trafficMap?: boolean;
+  /** Security check is enabled for this cluster and the user may read it: ":security" exists. */
+  security?: boolean;
   /** Ids of the clusters the user may use, for the completion of ":ctx <id>". */
   clusters?: readonly string[];
 }
@@ -191,6 +196,12 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     const a = nsArg(args[0]!);
     return "error" in a ? { kind: "error", message: a.error } : { kind: "traffic", ns: a.ns };
   }
+  if (SECURITY_WORDS.includes(cmd)) {
+    if (!opts.security) {
+      return { kind: "error", message: "security check is disabled or not available for your role" };
+    }
+    return args.length === 0 ? { kind: "security" } : { kind: "error", message: "usage: :security" };
+  }
   if (cmd === "theme") {
     if (args.length === 0) return { kind: "theme" };
     const id = themeId(args[0]);
@@ -250,7 +261,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
     // kind, as k9s names it (ingress, ingressclass), when that name leads to it; the plural
     // stays accepted.
     const short = (a: string, b: string) => a.length - b.length || (a < b ? -1 : 1);
-    const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : []), ...(opts.rightSizing ? RIGHTSIZING_WORDS : []), ...(opts.trafficMap ? TRAFFIC_WORDS : [])];
+    const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : []), ...(opts.rightSizing ? RIGHTSIZING_WORDS : []), ...(opts.trafficMap ? TRAFFIC_WORDS : []), ...(opts.security ? SECURITY_WORDS : [])];
     const kindName = (r: Registry["list"][number]) => {
       const k = r.kind.toLowerCase();
       const hit = reg.resolve(k);

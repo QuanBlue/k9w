@@ -48,6 +48,8 @@ export interface ClientTurn {
   mentions?: Mention[];
   /** Attached text files (ask, or a typed answer; at most 3, 32 KiB together). */
   files?: ClientFile[];
+  /** A security finding to explain (ask only, with an empty text): the server loads it. */
+  findingId?: string;
   question?: string;
   choice?: number;
   proposal?: string;

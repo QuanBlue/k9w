@@ -419,6 +419,17 @@ func (s *Server) auditCSRFDenied(r *http.Request) {
 	}
 	p := strings.Split(rest, "/")
 	switch {
+	case isSecurityCheckAction(action):
+		cluster, err := clusterSelector(r)
+		if action == audit.SecuritySwitch {
+			cluster = rest
+		}
+		if err == nil && (cluster == "" || kube.ValidNamespace(cluster)) {
+			ev.Cluster = securityClusterID(cluster)
+			ev.Name = ev.Cluster
+			ev.Detail = clusterDetail("", ev.Cluster)
+		}
+		ev.Resource = "security"
 	case len(p) == 5:
 		if gvr, ns, name, err := pathTarget(p[0], p[1], p[2], p[3], p[4]); err == nil {
 			ev.Resource, ev.Namespace, ev.Name = gvr.String(), ns, name
@@ -435,8 +446,30 @@ func (s *Server) auditCSRFDenied(r *http.Request) {
 	s.record(ev)
 }
 
+func isSecurityCheckAction(action audit.Action) bool {
+	return action == audit.SecurityScan || action == audit.SecurityAccept || action == audit.SecurityUnaccept || action == audit.SecuritySwitch
+}
+
 // writeAction maps a state-changing request to its audit action.
 func writeAction(method, path string) (audit.Action, string, bool) {
+	if method == http.MethodPost && path == "/api/security/scan" {
+		return audit.SecurityScan, "", true
+	}
+	if strings.HasPrefix(path, "/api/security/accepted/") {
+		switch method {
+		case http.MethodPut:
+			return audit.SecurityAccept, "", true
+		case http.MethodDelete:
+			return audit.SecurityUnaccept, "", true
+		}
+	}
+	if method == http.MethodPut {
+		if p, ok := strings.CutPrefix(path, "/api/admin/clusters/"); ok {
+			if cluster, ok := strings.CutSuffix(p, "/security"); ok {
+				return audit.SecuritySwitch, cluster, true
+			}
+		}
+	}
 	if rest, ok := strings.CutPrefix(path, "/api/object/"); ok {
 		switch method {
 		case http.MethodPut:

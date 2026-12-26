@@ -31,3 +31,6 @@ export const OVERVIEW_BLOCKS: readonly string[] = ["attention", "namespaces", "c
 
 /** The route resource of the service traffic map (:traffic / :tm): /ns/<namespace>/traffic. */
 export const TRAFFIC_RES = "traffic";
+
+/** The route resource of the security check (:security): /ns/_/security (not a Kubernetes resource). */
+export const SECURITY_RES = "security";

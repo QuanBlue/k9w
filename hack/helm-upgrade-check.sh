@@ -71,6 +71,8 @@ values=(
   --set features.debug=true
   --set debug.sweeper.enabled=true
   --set volumeStats.enabled=true
+  --set security.enabled=true
+  --set security.probe.enabled=false
 )
 
 echo "== helm install"

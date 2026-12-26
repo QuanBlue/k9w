@@ -19,6 +19,7 @@ import type {
 } from "../../api";
 import { ADMIN_GROUP, cleanTable } from "../../access";
 import type { TrafficAdmin, TrafficAdminSource } from "../../traffic";
+import type { SecurityAdmin } from "../../security";
 import type { FlashLevel } from "../../views/env";
 import type { AuthMode, ClusterForm } from "../../clusters";
 import type { Look } from "../../clusters";
@@ -78,6 +79,7 @@ export interface ClusterEditSavedEvent {
   promoted?: PromotedLink[];
   sizingEnabled?: boolean;
   trafficEnabled?: boolean;
+  securityEnabled?: boolean;
   metricsCleared?: boolean;
   primaryPending?: PrimaryValues;
 }
@@ -119,6 +121,8 @@ export interface ClusterEditModalProps {
   onSaveSizing: (enabled: boolean) => Promise<{ enabled?: boolean; error?: string }>;
   onLoadTraffic?: () => Promise<TrafficAdmin>;
   onSaveTraffic?: (body: { enabled?: boolean; source?: TrafficAdminSource }) => Promise<{ view?: TrafficAdmin; error?: string }>;
+  onLoadSecurity?: () => Promise<SecurityAdmin>;
+  onSaveSecurity?: (body: { enabled: boolean }) => Promise<{ view?: SecurityAdmin; error?: string }>;
   onLoadAI?: () => Promise<ClusterAIView>;
   onSaveAI?: (body: ClusterAIBody) => Promise<{ view?: ClusterAIView; error?: string }>;
   onLoadDebug?: () => Promise<ClusterDebugView>;

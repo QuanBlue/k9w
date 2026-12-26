@@ -7,6 +7,16 @@
 {{- end -}}
 {{- end -}}
 
+{{/* CronJob names are limited to 52 characters. */}}
+{{- define "k9w.scannerName" -}}
+{{- printf "%s-scanner" (include "k9w.fullname" . | trunc 44 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "k9w.scannerLabels" -}}
+app.kubernetes.io/name: k9w-security-scanner
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
 {{/* Prefix of cluster-scoped objects: unique per namespace and release. */}}
 {{- define "k9w.clusterName" -}}
 {{- printf "%s-%s" .Release.Namespace (include "k9w.fullname" .) | trunc 50 | trimSuffix "-" -}}
@@ -25,6 +35,9 @@ The ServiceAccount the pod runs as and the roles are bound to: serviceAccount.na
 {{- end -}}
 {{- if eq $name (printf "%s-volstats" (include "k9w.fullname" .)) -}}
 {{- fail "serviceAccount.name: that is the ServiceAccount of the volume statistics" -}}
+{{- end -}}
+{{- if and (.Values.security).enabled ((.Values.security).scanner).enabled (eq $name (include "k9w.scannerName" .)) -}}
+{{- fail "serviceAccount.name: that is the ServiceAccount of the image scanner" -}}
 {{- end -}}
 {{- if $sa.annotations -}}
 {{- fail "serviceAccount.annotations: the chart does not touch an existing account (serviceAccount.name); annotate it yourself" -}}
@@ -296,7 +309,7 @@ k9w-events-7 what was refused and the questions behind it, sealed. k9w-alertmana
 receiver and the external alerts it was sent (alerts.receiver).
 */}}
 {{- define "k9w.secretNames" -}}
-k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-history-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-events-{{ $i }}{{ end }}
+k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings k9w-security k9w-security-images{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-history-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-events-{{ $i }}{{ end }}
 {{- end -}}
 
 {{/*
@@ -390,6 +403,15 @@ Secret, and Telegram alert token Secrets).
 {{- end -}}
 {{- range (.Values.imagePullSecrets | default list) -}}
 {{- if and (kindIs "map" .) .name -}}{{- $names = append $names (toString .name) -}}{{- end -}}
+{{- end -}}
+{{- $scanner := ((.Values.security).scanner) | default dict -}}
+{{- if and (.Values.security).enabled $scanner.enabled -}}
+{{- $names = append $names (include "k9w.scannerName" .) -}}
+{{- $names = concat $names ($scanner.registrySecrets | default list) -}}
+{{- if ($scanner.cache).existingClaim -}}{{- $names = append $names $scanner.cache.existingClaim -}}{{- end -}}
+{{- range $scanner.proxyEnv -}}
+{{- if ((.valueFrom).secretKeyRef).name -}}{{- $names = append $names .valueFrom.secretKeyRef.name -}}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $names | uniq | join "," -}}
 {{- end -}}
@@ -854,7 +876,7 @@ alerts.clusters.<id>.bindings: the k9w channels and templates of its receivers. 
 {{- fail (printf "alerts.clusters.%s must be a map" $k) -}}
 {{- end -}}
 {{- range $f, $_ := $v -}}
-{{- if not (has $f (list "config" "bindings")) -}}{{- fail (printf "alerts.clusters.%s.%s is not a known key (config, bindings)" $k $f) -}}{{- end -}}
+{{- if not (has $f (list "config" "bindings" "rules")) -}}{{- fail (printf "alerts.clusters.%s.%s is not a known key (config, bindings, rules)" $k $f) -}}{{- end -}}
 {{- end -}}
 {{- $one := dict -}}
 {{- if not (kindIs "invalid" $v.bindings) -}}
@@ -872,6 +894,7 @@ alerts.clusters.<id>.bindings: the k9w channels and templates of its receivers. 
 {{- end -}}
 {{- if ne (trim $v.config) "" -}}{{- $_ := set $one "config" $v.config -}}{{- end -}}
 {{- end -}}
+{{- if $v.rules -}}{{- $_ := set $one "rules" $v.rules -}}{{- end -}}
 {{- if not (empty $one) -}}{{- $_ := set $amCfg $k $one -}}{{- end -}}
 {{- end -}}
 {{- if not (empty $amCfg) -}}{{- $_ := set $cfg "alertmanager" (dict "clusters" $amCfg) -}}{{- end -}}

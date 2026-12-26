@@ -1,0 +1,436 @@
+/* :security view, gaps notice, detail panel and acceptance dialog.
+   Uses only theme CSS variables so every dark and light theme keeps WCAG AA contrast. */
+
+.sec-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--sep);
+  font-size: 0.92em;
+}
+
+.sec-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sec-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--text);
+}
+
+.sec-state {
+  font-weight: 700;
+  color: var(--title);
+}
+
+.sec-state-err {
+  color: var(--error);
+}
+
+.sec-state-run {
+  color: var(--pending);
+}
+
+.sec-meta {
+  color: var(--dim);
+}
+
+.sec-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sec-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sec-cnt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--sep);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sec-cnt-btn:hover,
+.sec-cnt-btn:focus-visible {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+.sec-cnt-on {
+  background: var(--hit-bg);
+  border-color: var(--border-focus);
+}
+
+.sec-cnt-num {
+  font-weight: 700;
+}
+
+.sec-sev-critical {
+  color: var(--error);
+  font-weight: 700;
+}
+
+.sec-sev-high {
+  color: var(--pending);
+  font-weight: 700;
+}
+
+.sec-sev-medium {
+  color: var(--std);
+  font-weight: 600;
+}
+
+.sec-sev-low {
+  color: var(--dim);
+}
+
+/* The cursor row has its own background: the severity takes the text colour of the row. */
+.tr.sel .td[class*="sec-sev-"] {
+  color: inherit;
+}
+
+.sec-gaps {
+  border: 1px solid var(--pending);
+  border-left-width: 3px;
+  padding: 6px 10px;
+  background: var(--bg);
+}
+
+.sec-gaps-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--pending);
+}
+
+.sec-gaps-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--text);
+}
+
+.sec-gaps-list li {
+  margin: 2px 0;
+}
+
+.sec-gap-cat {
+  color: var(--dim);
+  font-weight: 600;
+}
+
+.sec-disclaimer {
+  margin: 4px 0 0;
+  color: var(--dim);
+  font-size: 0.92em;
+}
+
+.sec-trunc {
+  color: var(--pending);
+  font-weight: 600;
+}
+
+.sec-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sec-tab {
+  padding: 2px 8px;
+  border: 1px solid var(--sep);
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sec-tab:hover,
+.sec-tab:focus-visible {
+  color: var(--text);
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+.sec-tab-on {
+  color: var(--cursor-fg);
+  background: var(--cursor-bg);
+  border-color: var(--cursor-bg);
+  font-weight: 700;
+}
+
+/* Detail panel modal */
+
+.sec-detail-dlg {
+  width: min(94vw, 860px);
+  max-height: 88vh;
+}
+
+.sec-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.sec-kv {
+  display: grid;
+  grid-template-columns: minmax(90px, 120px) 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.sec-kv dt {
+  color: var(--info-label);
+  font-weight: 600;
+}
+
+.sec-kv dd {
+  margin: 0;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.sec-block {
+  border-top: 1px solid var(--sep);
+  padding-top: 8px;
+}
+
+.sec-block h4 {
+  margin: 0 0 6px;
+  font-size: 0.95em;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--title);
+}
+
+.sec-text {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sec-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text);
+}
+
+.sec-list li {
+  margin: 2px 0;
+  word-break: break-word;
+}
+
+.sec-via {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 4px 0 6px;
+}
+
+.sec-via-step {
+  padding: 1px 6px;
+  border: 1px solid var(--sep);
+  color: var(--text);
+}
+
+.sec-via-arrow {
+  color: var(--dim);
+}
+
+.sec-sample-wrap {
+  margin-top: 6px;
+  border: 1px solid var(--sep);
+  background: var(--input-bg);
+}
+
+.sec-sample-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--sep);
+  color: var(--dim);
+  font-size: 0.9em;
+}
+
+.sec-sample {
+  margin: 0;
+  padding: 8px;
+  overflow-x: auto;
+  color: var(--text);
+  font-family: inherit;
+  white-space: pre;
+}
+
+.sec-cve-wrap {
+  overflow-x: auto;
+  margin-top: 6px;
+}
+
+.sec-cve-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+
+.sec-cve-tbl th,
+.sec-cve-tbl td {
+  padding: 3px 8px 3px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--sep);
+  vertical-align: top;
+}
+
+.sec-cve-tbl th {
+  color: var(--info-label);
+  white-space: nowrap;
+}
+
+.sec-kev {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--error);
+  color: var(--error);
+  font-weight: 700;
+  font-size: 0.88em;
+}
+
+.sec-rotate {
+  border: 1px solid var(--pending);
+  border-left-width: 3px;
+  padding: 8px 10px;
+}
+
+.sec-rotate h4 {
+  color: var(--pending);
+}
+
+.sec-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.sec-obj-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--std);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sec-obj-link:hover,
+.sec-obj-link:focus-visible {
+  border-color: var(--border-focus);
+  color: var(--focus);
+  outline: none;
+}
+
+.sec-accepted-box {
+  border: 1px solid var(--sep);
+  border-left: 3px solid var(--std);
+  padding: 6px 10px;
+}
+
+.sec-ai-box {
+  border: 1px solid var(--border);
+  padding: 8px 10px;
+  background: var(--input-bg);
+}
+
+.sec-detail-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sep);
+}
+
+/* Accept risk dialog */
+
+.sec-accept-dlg {
+  width: min(92vw, 520px);
+}
+
+.sec-accept-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sec-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sec-field label {
+  color: var(--info-label);
+  font-weight: 600;
+}
+
+.sec-field textarea,
+.sec-field input {
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  padding: 5px 7px;
+  font: inherit;
+}
+
+.sec-field textarea:focus,
+.sec-field input:focus {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+@media (max-width: 720px) {
+  .sec-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .sec-kv {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .sec-kv dt {
+    margin-top: 4px;
+  }
+
+  .sec-detail-dlg {
+    width: 98vw;
+    max-height: 92vh;
+  }
+}

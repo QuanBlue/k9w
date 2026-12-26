@@ -36,6 +36,8 @@ const h = vi.hoisted(() => ({
   checkClusterAccess: vi.fn(),
   getClusterTraffic: vi.fn(),
   putClusterTraffic: vi.fn(),
+  getClusterSecurity: vi.fn(),
+  putClusterSecurity: vi.fn(),
   getMe: vi.fn(),
   listAlertsOverview: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
@@ -86,6 +88,12 @@ vi.mock("../traffic", async (orig) => ({
   ...(await orig<typeof import("../traffic")>()),
   getClusterTraffic: (...a: unknown[]) => h.getClusterTraffic(...a),
   putClusterTraffic: (...a: unknown[]) => h.putClusterTraffic(...a),
+}));
+
+vi.mock("../security", async (orig) => ({
+  ...(await orig<typeof import("../security")>()),
+  getClusterSecurity: (...a: unknown[]) => h.getClusterSecurity(...a),
+  putClusterSecurity: (...a: unknown[]) => h.putClusterSecurity(...a),
 }));
 
 vi.mock("./alerts/api", async (orig) => ({
@@ -1010,6 +1018,19 @@ describe("ClustersView: traffic and debug settings of a cluster", () => {
     expect(await t.em.onSaveTraffic({ enabled: true })).toEqual({ error: "source down" });
     expect(await t.em.onSaveTraffic({ enabled: true })).toEqual({ view: { enabled: true } });
     expect(h.putClusterTraffic).toHaveBeenLastCalledWith("prod", { enabled: true });
+    t.dispose();
+  });
+
+  it("loads and saves security check settings, saying why a save failed", async () => {
+    const t = await openEdit();
+    h.getClusterSecurity.mockResolvedValueOnce({ enabled: false });
+    await expect(t.em.onLoadSecurity()).resolves.toEqual({ enabled: false });
+    expect(h.getClusterSecurity).toHaveBeenCalledWith("prod");
+    h.putClusterSecurity.mockRejectedValueOnce(stepup()).mockRejectedValueOnce(new Error("500 forbidden")).mockResolvedValueOnce({ enabled: true });
+    expect(await t.em.onSaveSecurity({ enabled: true })).toEqual(needs2fa);
+    expect(await t.em.onSaveSecurity({ enabled: true })).toEqual({ error: "forbidden" });
+    expect(await t.em.onSaveSecurity({ enabled: true })).toEqual({ view: { enabled: true } });
+    expect(h.putClusterSecurity).toHaveBeenLastCalledWith("prod", { enabled: true });
     t.dispose();
   });
 

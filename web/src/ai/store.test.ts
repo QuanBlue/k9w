@@ -758,3 +758,25 @@ describe("aiStore remaining branch coverage", () => {
     setCurrentCluster(DEFAULT_CLUSTER);
   });
 });
+
+describe("askFinding", () => {
+  afterEach(() => {
+    disposeAiStore();
+    vi.unstubAllGlobals();
+  });
+
+  it("starts a new conversation and sends only the finding id", () => {
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    st.ask("why is it slow?");
+    expect(st.askFinding("aabb")).toBe(false);
+    expect(f.opened).toHaveLength(1);
+    f.emit({ ev: "conv", conv: "c1" });
+    f.emit({ ev: "done", end: "answer" });
+
+    expect(st.askFinding("aabb")).toBe(true);
+    expect(f.opened.at(-1)!.open).toEqual({ op: "ai", ai: { kind: "ask", text: "", findingId: "aabb", conv: "", model: st.state().model } });
+    expect(st.state().running).toBe(true);
+    expect(st.state().items).toHaveLength(1);
+  });
+});

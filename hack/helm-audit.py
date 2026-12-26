@@ -259,6 +259,15 @@ def extract_go_flags() -> list[dict]:
                 fname, usage = args[1].strip('"'), args[3]
             else:
                 fname, usage = args[0].strip('"'), args[2]
+            # Some flags are registered in a loop over a table of name/env
+            # pairs. Audit each pair just as a literal flag registration.
+            selector = re.fullmatch(r'(\w+)\.flag', fname)
+            if selector and f"{selector[1]}.env" in usage:
+                pairs = re.findall(r'^\s*\{\s*"([a-z][a-z0-9-]*)",\s*"(K9W_[A-Z0-9_]+)",', txt, re.M)
+                if pairs:
+                    for flag, env in pairs:
+                        flags.append({"flag": flag, "envs": [env], "file": os.path.basename(cf)})
+                    continue
             envs = sorted(set(re.findall(r'K9W_[A-Z0-9_]+', usage)))
             flags.append({"flag": fname, "envs": envs, "file": os.path.basename(cf)})
     return flags
@@ -361,7 +370,8 @@ def main() -> int:
     # 2. values.yaml leaves -> values.schema.json
     # Dynamic-key maps whose children are checked by parent additionalProperties:
     dynamic_map_parents = {"rbac.defaultBindings", "resources.requests", "resources.limits",
-                           "trafficMap.obi.resources.requests", "trafficMap.obi.resources.limits"}
+                           "trafficMap.obi.resources.requests", "trafficMap.obi.resources.limits",
+                           "security.scanner.resources.requests", "security.scanner.resources.limits"}
     for p, v in sorted(val_leaves.items()):
         parent = ".".join(p.split(".")[:-1])
         if p in schema_paths:

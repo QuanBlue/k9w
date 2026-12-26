@@ -335,6 +335,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 			}
 			return nil
 		},
+		SecurityCheckOn: func(id string) bool { return a.securityOn(context.Background(), cfg, id, false) },
 		ForecastMetrics: func(id string) (rightsizing.Query, error) {
 			if a.sources == nil {
 				return nil, nil

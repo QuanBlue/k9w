@@ -16,6 +16,15 @@ All notable changes to k9w are listed here. The format follows
 - **Traffic map:** it opens on the graph. `v` switches to the table, and this browser remembers the choice. Going back from a page finds the graph with the same details open, not the table.
 - **Traffic map, details panel:** more room between and inside the sections.
 
+## [1.4.0] - 2026-12-26
+
+The security check is off until a super-admin turns it on for a cluster, or `security.enabled` is set. The image scanner is a second, separate switch (`security.scanner.enabled`).
+
+### Added
+
+- **Security check, images:** Read Trivy Operator reports or run the optional, digest-pinned Helm scanner to check workload images and add CISA KEV and FIRST EPSS data.
+- **Security check:** per-cluster reports for endpoint exposure, vulnerable images, unsafe settings and excessive rights, with nightly scans, expiring risk acceptance and alerts for new critical findings.
+- **Security check (`:security`), web UI and docs:** lazy-loaded `:security` view (shown only when `features.security` is enabled for the cluster and the user is a super-admin or cluster admin of that cluster) with last/next scan status, on-demand Scan button with 2FA step-up, active severity counts, an explicit **Not checked** gaps notice, category tabs (`All`, `Endpoints`, `Images`, `Settings`, `Access`, `Accepted`, `Resolved`), worst-first sortable/filterable table, and finding detail panel (risk, evidence, `Via` route chain, inside and public paths, image CVE table with KEV, EPSS and validated NVD links, copyable fix sample, verification steps, **Rotate these** Secrets/ConfigMaps links, object open/edit, bounded risk acceptance up to 180 days, and finding-ID assistant button). Added the **Security check** switch in **Admin > Clusters > Edit > General** (`GET`/`PUT /api/admin/clusters/{id}/security`), the `security-finding` alert rule ("New critical security finding"), user guide section, wiki page and website feature page.
 ## [1.3.1] - 2026-12-26
 
 ### Changed

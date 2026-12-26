@@ -8,11 +8,11 @@ import { initialTabFor, resolveTabId, visibleTabsFor, type ClusterEditTabId } fr
 import type { RbacActs } from "../RbacDialog";
 import type { SectionNavItem } from "../SectionNav";
 import { saveClusterEdit } from "./save";
-import { createAccessSlice, createAISlice, createDebugSlice, createGeneralSlice, createMetricsSlice, createSizingSlice, createTrafficSlice } from "./slices";
+import { createAccessSlice, createAISlice, createDebugSlice, createGeneralSlice, createMetricsSlice, createSecuritySlice, createSizingSlice, createTrafficSlice } from "./slices";
 import type { ClusterEditModalProps } from "./types";
 
 /** Sections of General, each one entry of its sub-sidebar. */
-export type GenSection = "connection" | "look" | "rightsizing" | "traffic" | "ai";
+export type GenSection = "connection" | "look" | "rightsizing" | "traffic" | "security" | "ai";
 
 /** Creates the full ClusterEditModal store inside the modal's reactive owner. */
 export function createClusterEditStore(props: ClusterEditModalProps) {
@@ -44,6 +44,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   let lookSectionEl: HTMLDivElement | undefined;
   let sizingSectionEl: HTMLDivElement | undefined;
   let trafficSectionEl: HTMLDivElement | undefined;
+  let securitySectionEl: HTMLDivElement | undefined;
   let aiSectionEl: HTMLDivElement | undefined;
   let rbacSectionEl: HTMLDivElement | undefined;
   // Access tab's RBAC Copy / Download / Applied, drawn in the save bar so the modal has one bottom row.
@@ -64,8 +65,9 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const dbg = createDebugSlice(props, restricted, writable, busy, setSaveSummary);
   const sz = createSizingSlice(props, restricted, setSaveSummary);
   const tm = createTrafficSlice(props, restricted, setSaveSummary);
+  const sec = createSecuritySlice(props, restricted, setSaveSummary);
   const ai = createAISlice(props, restricted, setSaveSummary);
-  const generalDirty = createMemo(() => gen.genConnDirty() || lookDirty() || sz.sizingDirty() || tm.trafficDirty() || ai.aiDirty());
+  const generalDirty = createMemo(() => gen.genConnDirty() || lookDirty() || sz.sizingDirty() || tm.trafficDirty() || sec.securityDirty() || ai.aiDirty());
 
   // ---- General's sub-sidebar: one section at a time, remembered while the modal is open ----
   const initialGenSection = (): GenSection =>
@@ -75,9 +77,11 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
         ? "rightsizing"
         : props.initialTab === "traffic" && !restricted()
           ? "traffic"
-          : props.initialTab === "ai" && !restricted()
-            ? "ai"
-            : "connection";
+          : props.initialTab === "security" && !restricted()
+            ? "security"
+            : props.initialTab === "ai" && !restricted()
+              ? "ai"
+              : "connection";
   const [genSectionSel, setGenSection] = createSignal<GenSection>(initialGenSection());
   const genConnErr = () => (primary() ? gen.primErr() !== "" : gen.genGeneralErr() !== "" || Object.keys(gen.genErrs()).length > 0);
   const genSections = createMemo((): (SectionNavItem & { id: GenSection })[] => {
@@ -89,6 +93,9 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       out.push({ id: "rightsizing", label: "Right-sizing", dirty: sz.sizingDirty(), err: sz.sizingErr() !== "" || sz.sizingLoadErr() !== "" });
       if (tm.hasTrafficLoader()) {
         out.push({ id: "traffic", label: "Traffic map", dirty: tm.trafficDirty(), err: tm.trafficErr() !== "" || tm.trafficLoadErr() !== "" });
+      }
+      if (sec.hasSecurityLoader()) {
+        out.push({ id: "security", label: "Security check", dirty: sec.securityDirty(), err: sec.securityErr() !== "" || sec.securityLoadErr() !== "" });
       }
       if (ai.hasAILoader()) out.push({ id: "ai", label: "AI Assistant models", dirty: ai.aiDirty(), err: ai.aiErr() !== "" || ai.aiLoadErr() !== "" });
     }
@@ -137,6 +144,8 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
           sz.sizingLoadErr() !== "" ||
           tm.trafficErr() !== "" ||
           tm.trafficLoadErr() !== "" ||
+          sec.securityErr() !== "" ||
+          sec.securityLoadErr() !== "" ||
           ai.aiErr() !== "" ||
           ai.aiLoadErr() !== ""
         );
@@ -158,6 +167,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     if (id === "general" && !restricted()) {
       sz.ensureSizing();
       tm.ensureTraffic();
+      sec.ensureSecurity();
       ai.ensureAI();
     } else if (id === "access") ac.ensureAccessHints();
     else if (id === "metrics") met.ensureMetrics();
@@ -173,7 +183,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       const idx = tabs().findIndex((t) => t.id === resolved);
       if (idx >= 0) tabBtns[idx]?.focus({ preventScroll: true });
     }
-    if (id === "look" || id === "rightsizing" || id === "traffic" || id === "ai") setGenSection(id === "look" ? "look" : restricted() ? "connection" : id);
+    if (id === "look" || id === "rightsizing" || id === "traffic" || id === "security" || id === "ai") setGenSection(id === "look" ? "look" : restricted() ? "connection" : id);
     if (id === "look") {
       queueMicrotask(() => {
         lookSectionEl?.scrollIntoView?.({ block: "nearest" });
@@ -189,6 +199,11 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
         trafficSectionEl?.scrollIntoView?.({ block: "nearest" });
         document.getElementById?.("tm-enabled")?.focus?.({ preventScroll: true });
       });
+    } else if (id === "security" && !restricted()) {
+      queueMicrotask(() => {
+        securitySectionEl?.scrollIntoView?.({ block: "nearest" });
+        document.getElementById?.("sc-enabled")?.focus?.({ preventScroll: true });
+      });
     } else if (id === "ai" && !restricted()) {
       queueMicrotask(() => aiSectionEl?.scrollIntoView?.({ block: "nearest" }));
     } else if (id === "rbac" && !restricted()) {
@@ -202,6 +217,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     if (!restricted()) {
       sz.ensureSizing();
       tm.ensureTraffic();
+      sec.ensureSecurity();
       ai.ensureAI();
     }
     if (props.initialTab === "look") {
@@ -218,6 +234,11 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       queueMicrotask(() => {
         trafficSectionEl?.scrollIntoView?.({ block: "nearest" });
         document.getElementById?.("tm-enabled")?.focus?.({ preventScroll: true });
+      });
+    } else if (props.initialTab === "security" && !restricted()) {
+      queueMicrotask(() => {
+        securitySectionEl?.scrollIntoView?.({ block: "nearest" });
+        document.getElementById?.("sc-enabled")?.focus?.({ preventScroll: true });
       });
     } else if (props.initialTab === "ai" && !restricted()) {
       queueMicrotask(() => aiSectionEl?.scrollIntoView?.({ block: "nearest" }));
@@ -240,6 +261,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     dbg.discardDebug();
     sz.discardSizing();
     tm.discardTraffic();
+    sec.discardSecurity();
     ai.discardAI();
     for (const t of props.extraTabs ?? []) t.discard?.();
     setExtraErrs({});
@@ -273,6 +295,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       dbg,
       sz,
       tm,
+      sec,
       ai,
     });
     // A failed Save never hides an error in a section that is not shown.
@@ -289,6 +312,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     ...dbg,
     ...sz,
     ...tm,
+    ...sec,
     ...ai,
     openSetting: props.onOpenSetting,
     cluster: () => props.cluster,
@@ -327,6 +351,9 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     },
     setTrafficSectionEl: (el: HTMLDivElement | undefined) => {
       trafficSectionEl = el;
+    },
+    setSecuritySectionEl: (el: HTMLDivElement | undefined) => {
+      securitySectionEl = el;
     },
     setAiSectionEl: (el: HTMLDivElement | undefined) => {
       aiSectionEl = el;

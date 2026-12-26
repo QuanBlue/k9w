@@ -46,6 +46,8 @@ export interface Features {
   rightsizing?: boolean;
   /** Service traffic map (:traffic / :tm). */
   trafficmap?: boolean;
+  /** Security check (:security), per cluster. */
+  security?: boolean;
   /** The assistant (:ai) is on for this account. Absent on older servers: off. */
   ai?: boolean;
   /** Object changes are recorded (the Change history view). Absent: off. */
@@ -307,6 +309,7 @@ const DEDUPE_PREFIXES = [
   "/api/cani",
   "/api/rightsizing/",
   "/api/traffic",
+  "/api/security",
   "/api/pulses/",
   "/api/portforward",
 ];
@@ -1027,6 +1030,13 @@ export const isSuperAdmin = (me: Me) => me.mode === "local" && (me.superAdmin ??
 export const isClusterAdmin = (me: Me) => me.mode === "local" && !isSuperAdmin(me) && (me.adminClusters?.length ?? 0) > 0;
 /** May open the admin console. */
 export const isAdmin = (me: Me) => isSuperAdmin(me) || isClusterAdmin(me);
+/** Super-admin, k9w cluster admin of the selected cluster, or dev mode: may read :security when enabled. */
+export const isSecurityAdmin = (me: Me) =>
+  me.mode === "dev" ||
+  isSuperAdmin(me) ||
+  (me.mode === "local" && (!!me.adminClusters?.includes(me.clusterId ?? DEFAULT_CLUSTER) || me.access?.role === "cluster-admin"));
+/** Whether :security is offered to this user on the selected cluster. */
+export const canReadSecurity = (me: Me) => featuresOf(me).security === true && isSecurityAdmin(me);
 /** Why the admin console does not open: not an administrator, or a dev-mode server, which has no sign-in. */
 export const adminDenied = (me: Me): string =>
   me.mode === "local"

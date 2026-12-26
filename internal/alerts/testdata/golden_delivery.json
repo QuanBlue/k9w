@@ -3860,6 +3860,66 @@
       }
     ]
   },
+  "security-finding/firing": {
+    "telegram": [
+      {
+        "text": "🚨 \u003cb\u003e[default] Security check finding\u003c/b\u003e\n\n• \u003cb\u003eshop/gateway\u003c/b\u003e\n  \u003ci\u003ecritical endpoint finding\u003c/i\u003e\n\n\u003ci\u003ein-cluster (default) · \u003ca href=\"https://k9w.example.com/\"\u003ek9w.example.com\u003c/a\u003e\u003c/i\u003e",
+        "mode": "HTML",
+        "buttons": [
+          {
+            "text": "Open in k9w",
+            "url": "https://k9w.example.com/ns/_/security"
+          },
+          {
+            "text": "Mute 1h",
+            "callback_data": "mute:1h:ID"
+          },
+          {
+            "text": "Mute 1d",
+            "callback_data": "mute:1d:ID"
+          }
+        ]
+      }
+    ],
+    "mattermost": [
+      {
+        "text": "🚨 **\\[default\\] Security check finding**\n\n• **shop/gateway**\n  *critical endpoint finding*\n\n*in-cluster (default) · [k9w.example.com](https://k9w.example.com/)*\n\n[Open in k9w](https://k9w.example.com/ns/_/security) · Reply `mute 1h` to mute"
+      }
+    ],
+    "deliveries": [
+      {
+        "channelType": "telegram",
+        "channelName": "Telegram",
+        "kind": "security-finding",
+        "state": "firing",
+        "count": 1,
+        "items": [
+          "shop/gateway: critical endpoint finding"
+        ],
+        "path": "ns/_/security",
+        "result": "sent",
+        "muteKeys": [
+          "security-finding|shop|gateway"
+        ],
+        "hasTelegramMessage": true
+      },
+      {
+        "channelType": "mattermost",
+        "channelName": "Mattermost-compatible",
+        "kind": "security-finding",
+        "state": "firing",
+        "count": 1,
+        "items": [
+          "shop/gateway: critical endpoint finding"
+        ],
+        "path": "ns/_/security",
+        "result": "sent",
+        "muteKeys": [
+          "security-finding|shop|gateway"
+        ]
+      }
+    ]
+  },
   "security/firing": {
     "telegram": [
       {

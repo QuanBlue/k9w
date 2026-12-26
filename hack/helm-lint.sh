@@ -478,7 +478,7 @@ grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  p
 # k9w's own Secrets: every one is created, empty, and named in the rule that grants them
 # get and update, however many replicas run. No other rule grants Secrets, unless
 # history.secrets=true or alerts.certificateExpiry=true (checked below).
-state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)) $(printf "k9w-events-%d " $(seq 0 7)))
+state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings k9w-security k9w-security-images $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)) $(printf "k9w-events-%d " $(seq 0 7)))
 names="$(printf '%s, ' "${state[@]}")"
 names="resourceNames: [${names%, }]"
 for r in defaults replicas ai ai-web-only port-forward; do
@@ -492,6 +492,61 @@ for r in defaults replicas ai ai-web-only port-forward; do
   grep -A1 -F -- "$names" "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  $r: the Secrets Role is not get, update"; fail=1; }
   ! awk '/^kind: Secret$/,/^---$/' "$f" | grep -qE '^(data|stringData):' || { echo "FAIL  $r: a Secret is not created empty"; fail=1; }
 done
+
+# Security scanning gets only its named Secret. Probe egress is separately gated.
+strict_security=(--set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={192.0.2.10/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=gateway')
+good security-probe "${url[@]}" --set security.enabled=true --set 'security.skipNamespaces={auth,gateway}'
+good security-probe-strict "${url[@]}" "${strict_security[@]}" --set security.enabled=true --set networkPolicy.security.to[0].podSelector.matchLabels.app=shop
+good security-no-probe "${url[@]}" "${strict_security[@]}" --set security.enabled=true --set security.probe.enabled=false
+good security-scanner "${url[@]}" --set security.enabled=true --set security.scanner.enabled=true
+good security-scanner-private "${url[@]}" --set security.enabled=true --set security.scanner.enabled=true \
+  --set 'security.scanner.registrySecrets={shop-registry,auth-registry}' --set security.scanner.cache.existingClaim=shop-cache \
+  --set security.scanner.proxyEnv[0].name=HTTPS_PROXY --set security.scanner.proxyEnv[0].value=https://proxy.example.com:443 \
+  --set security.scanner.nodeSelector.pool=batch --set security.scanner.tolerations[0].operator=Exists
+bad security-probe-strict-open "networkPolicy.security.to" "${url[@]}" "${strict_security[@]}" --set security.enabled=true
+bad security-scanner-digest "digest" "${url[@]}" --set security.enabled=true --set security.scanner.enabled=true --set-string security.scanner.image.digest=
+bad security-scanner-shared-account "ServiceAccount of the image scanner" "${url[@]}" --set security.enabled=true --set security.scanner.enabled=true --set serviceAccount.name=k9w-scanner
+for tag in 0.69.4 0.69.5 0.69.6 v0.69.5; do
+  bad "security-scanner-$tag" "tag" "${url[@]}" --set security.enabled=true --set security.scanner.enabled=true --set-string "security.scanner.image.tag=$tag"
+done
+! grep -qE 'name: k9w-(k9w-security|scanner)$|^    # Security probes' "$out/defaults.yaml" ||
+  { echo "FAIL  defaults: active security resources or probe egress"; fail=1; }
+! grep -q 'name: k9w-scanner$' "$out/security-probe.yaml" ||
+  { echo "FAIL  security-probe: image scanner was installed"; fail=1; }
+grep -A1 'name: K9W_SECURITY_SKIP_NAMESPACES$' "$out/security-probe.yaml" | grep -q 'value: "auth,gateway"' ||
+  { echo "FAIL  security-probe: namespace exclusions were lost"; fail=1; }
+grep -q '^    # Security probes' "$out/security-probe.yaml" ||
+  { echo "FAIL  security-probe: probe egress is missing"; fail=1; }
+grep -A5 '^    # Security probes' "$out/security-probe-strict.yaml" | grep -q 'app: shop' ||
+  { echo "FAIL  security-probe-strict: probe peers were lost"; fail=1; }
+! grep -q '^    # Security probes' "$out/security-no-probe.yaml" ||
+  { echo "FAIL  security-no-probe: probe egress is open"; fail=1; }
+role="$(awk '/# Source: k9w\/templates\/security-rbac.yaml/{p=1} /^---$/{p=0} p' "$out/security-probe.yaml")"
+expected_security_rules=(
+  'pods, services, serviceaccounts, configmaps, namespaces' endpointslices
+  'ingresses, networkpolicies' 'httproutes, gateways'
+  'deployments, statefulsets, daemonsets, replicasets' 'jobs, cronjobs'
+  'roles, rolebindings, clusterroles, clusterrolebindings' vulnerabilityreports
+)
+for resources in "${expected_security_rules[@]}"; do
+  grep -A1 -F "resources: [$resources]" <<<"$role" | grep -q 'verbs: \[get, list\]$' ||
+    { echo "FAIL  security ClusterRole: expected get and list on $resources"; fail=1; }
+done
+[ "$(grep -c 'resources:' <<<"$role")" = "${#expected_security_rules[@]}" ] ||
+  { echo "FAIL  security ClusterRole: unexpected additional permissions"; fail=1; }
+f="$out/security-scanner.yaml"
+grep -A1 -F 'resourceNames: [k9w-security-images]' "$f" | grep -q 'verbs: \[get, update\]$' ||
+  { echo "FAIL  security-scanner: expected get and update on scanner Secret"; fail=1; }
+grep -qE '^ +image: "ghcr.io/aquasecurity/trivy@sha256:[a-f0-9]{64}"$' "$f" ||
+  { echo "FAIL  security-scanner: missing Trivy index pin"; fail=1; }
+grep -q '^  concurrencyPolicy: Forbid$' "$f" ||
+  { echo "FAIL  security-scanner: overlapping runs are allowed"; fail=1; }
+grep -q 'sizeLimit: "4Gi"' "$f" ||
+  { echo "FAIL  security-scanner: temporary cache has no size limit"; fail=1; }
+f="$out/security-scanner-private.yaml"
+grep -A2 'mountPath: /registry$' "$f" | grep -q 'readOnly: true' &&
+  grep -q 'name: auth-registry' "$f" && grep -q 'claimName: shop-cache' "$f" ||
+  { echo "FAIL  security-scanner-private: expected read-only registry mounts and cache claim"; fail=1; }
 
 # Object change history: on by default, without Secrets; history.secrets=true adds one rule,
 # list and watch; the whole history can be turned off.

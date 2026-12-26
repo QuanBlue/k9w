@@ -2124,6 +2124,58 @@ describe("ClusterEditModal: General's section sidebar", () => {
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ saved: ["traffic"], trafficEnabled: true }));
     m.dispose();
 
+    // Security check section: toggle, Discard, Save, and Helm lock
+    const onLoadSecurity = vi.fn(async () => ({
+      cluster: "prod",
+      enabled: false,
+      enabledSource: "deployment" as const,
+      deploymentEnabled: false,
+      writable: true,
+    }));
+    const onSaveSecurity = vi.fn(async (body: { enabled: boolean }) => ({
+      view: {
+        cluster: "prod",
+        enabled: body.enabled,
+        enabledSource: "web" as const,
+        deploymentEnabled: false,
+        writable: true,
+      },
+    }));
+    const onSecSaved = vi.fn();
+    const sm = mount({ cluster: remoteCluster, initialTab: "security", onLoadSecurity, onSaveSecurity, onSaved: onSecSaved });
+    await flush();
+    expect(active(sm)).toBe("security");
+    expect(textOf(sm.root)).toContain("Security check");
+    sm.byId("sc-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    await flush();
+    expect(sm.btn("Save")?.props.disabled).toBe(false);
+    sm.btn("Discard")!.props.onClick();
+    await flush();
+    expect(sm.btn("Save")?.props.disabled).toBe(true);
+    sm.byId("sc-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    await flush();
+    await sm.btn("Save")!.props.onClick();
+    await flush();
+    expect(onSaveSecurity).toHaveBeenCalledWith({ enabled: true });
+    expect(onSecSaved).toHaveBeenCalledWith(expect.objectContaining({ saved: ["security"], securityEnabled: true }));
+    sm.dispose();
+
+    const secLocked = mount({
+      cluster: remoteCluster,
+      initialTab: "security",
+      inCluster: true,
+      onLoadSecurity: vi.fn(async () => ({
+        cluster: "prod",
+        enabled: true,
+        enabledSource: "deployment" as const,
+        deploymentEnabled: true,
+        writable: true,
+      })),
+    });
+    await flush();
+    expect(secLocked.byId("sc-enabled")?.props.disabled).toBe(true);
+    secLocked.dispose();
+
     // Helm-locked enabled & source disable both controls
     selects.length = 0;
     const locked = mount({

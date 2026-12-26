@@ -44,6 +44,8 @@ export interface Store {
   refresh(): Promise<void>;
   setModel(ref: string): void;
   ask(text: string, context?: ViewContext, mentions?: Mention[], files?: ClientFile[]): void;
+  /** Asks for an explanation of a security finding in a new conversation; false while a turn runs. Only the id is sent. */
+  askFinding(id: string): boolean;
   answer(text: string, choice?: number, files?: ClientFile[]): void;
   /** force: the second confirmation of an apply that conflicted with another field manager. */
   confirm(force?: boolean): Promise<void>;
@@ -222,6 +224,13 @@ function create(ws: WsClient, cluster: string): Store {
       dispatch({ type: "asked", text, ...sentInfo(files) });
       const { ns, goal } = state();
       turn({ kind: "ask", text, context, ...(mentions?.length ? { mentions } : {}), ...(files?.length ? { files } : {}), ...(ns ? { ns } : {}), ...(goal ? { goal } : {}) });
+    },
+    askFinding(id) {
+      if (state().running) return false;
+      self.newConversation();
+      dispatch({ type: "asked", text: "Explain this security finding." });
+      turn({ kind: "ask", text: "", findingId: id });
+      return true;
     },
     answer(text, choice, files) {
       const q = pendingQuestion(state());

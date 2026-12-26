@@ -42,6 +42,7 @@ Usage:
   k9w backup [flags]         write an encrypted backup of the whole state (see 'k9w backup -h')
   k9w restore --in FILE      replace the whole state with a backup (see 'k9w restore -h')
   k9w port-forward [flags]   local TCP port for a forward of the web UI (see 'k9w port-forward -h')
+  k9w security-scan [flags]  scan the images in the cluster's scanner inventory
   k9w version                print version information
 `
 
@@ -79,6 +80,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// Run by the pre-delete hook of the chart; not listed in the usage.
 	case "uninstall-cleanup":
 		return uninstallCommand(args[1:], stdout, stderr, os.Getenv)
+	case "security-scan":
+		return securityScanCommand(args[1:], stderr)
 	case "version":
 		fmt.Fprintf(stdout, "k9w %s (commit %s, built %s)\n", version, commit, date)
 		return 0

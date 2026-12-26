@@ -36,9 +36,23 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\s+node_image: [^:\\s]+:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "The scanner's Trivy image version and multi-architecture digest.",
+      "managerFilePatterns": ["/^deploy/helm/k9w/values[.]yaml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>docker) depName=(?<depName>ghcr[.]io/aquasecurity/trivy)\\s+repository: ghcr[.]io/aquasecurity/trivy\\s+tag: \"(?<currentValue>[^\"]+)\"\\s+digest: (?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
     }
   ],
   "packageRules": [
+    {
+      "description": "Skip the compromised Trivy releases from GHSA-69fq-xp46-6x23.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["ghcr.io/aquasecurity/trivy"],
+      "allowedVersions": "!/^v?0[.]69[.][456]($|[-+._])/"
+    },
     {
       "description": "Debug images in the chart must match DefaultDebugImages in internal/config and the docs; bump them together by hand.",
       "matchFileNames": [

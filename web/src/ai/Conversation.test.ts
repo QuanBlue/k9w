@@ -193,6 +193,7 @@ function makeStore(initial?: Partial<ConvState>, initInfo?: AiInfo | null) {
     load: vi.fn(async () => {}),
     refresh: vi.fn(async () => {}),
     setModel: vi.fn((ref: string) => setState((s) => ({ ...s, model: ref }))),
+    askFinding: vi.fn(() => true),
     ask: vi.fn(),
     answer: vi.fn(),
     confirm: vi.fn(async () => {}),

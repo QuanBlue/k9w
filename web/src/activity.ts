@@ -52,6 +52,8 @@ const SECURITY_ACTIONS = new Set([
   "access_check",
   "suspected_attack",
   "security_event",
+  "security_read",
+  "security_scan",
 ]);
 
 const CHANGE_ACTIONS = new Set([
@@ -112,6 +114,9 @@ const CHANGE_ACTIONS = new Set([
   "metrics_source",
   "sizing_settings",
   "rightsizing_switch",
+  "security_accept",
+  "security_unaccept",
+  "security_switch",
 ]);
 
 /** Which tab an event belongs to ("other" events appear under "all"). */
@@ -241,6 +246,11 @@ const ACTION_LABELS: Record<string, string> = {
   metrics_source: "Updated metrics source",
   sizing_settings: "Updated right-sizing defaults",
   rightsizing_switch: "Toggled right-sizing",
+  security_read: "Read security check findings",
+  security_scan: "Ran a security check",
+  security_accept: "Accepted a security finding",
+  security_unaccept: "Removed security finding acceptance",
+  security_switch: "Toggled the security check",
   feature_denied: "Feature denied",
 };
 

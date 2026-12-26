@@ -34,6 +34,9 @@ func (t *turn) systemPrompt() string {
 	if t.metricsUnavailable != "" {
 		s += "\n\n" + t.metricsUnavailable
 	}
+	if t.findingData != "" {
+		s += "\n\n" + findingInstruction
+	}
 	return s
 }
 
@@ -42,6 +45,9 @@ func (t *turn) buildRequest() Request {
 	t.s.mu.Lock()
 	msgs := t.messagesLocked()
 	t.s.mu.Unlock()
+	if t.findingData != "" {
+		msgs[len(msgs)-1].Text += "\n\n" + t.findingData
+	}
 	return Request{
 		Model:     t.mc.ID,
 		Effort:    t.mc.Effort,

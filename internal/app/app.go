@@ -46,6 +46,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/pulses"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
+	"github.com/QuanBlue/k9w/internal/secscan"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
@@ -98,7 +99,9 @@ type Deps struct {
 	LoginsBackend   store.Backend
 	ActivityBackend store.Backend
 	// RightSizingBackend replaces the store of the right-sizing samples.
-	RightSizingBackend store.Backend
+	RightSizingBackend   store.Backend
+	SecurityCheckBackend store.Backend
+	SecurityCheckEngine  *SecurityCheckEngine
 	// AlertmanagerBackend replaces the store of the alerts receiver (Secret
 	// k9w-alertmanager, alertmanager.json).
 	AlertmanagerBackend store.Backend
@@ -252,6 +255,7 @@ type App struct {
 	// rightSizing samples the usage of containers; nil when off.
 	rightSizing     *rightsizing.Engine
 	stopRightSizing func()
+	securityCheck   *secscan.Service
 	// ingest holds the external alerts and the tokens of the alerts receiver.
 	ingest       *amingest.Service
 	ingestListen string
@@ -392,6 +396,9 @@ func (a *App) closeSteps(at func(step string)) {
 	run("restore watch", a.restore.stop)
 	// Before the audit sinks: a run cut short is audited.
 	run("object backups", a.objBackup.stop)
+	if a.securityCheck != nil {
+		run("security check", a.securityCheck.Close)
+	}
 	// Before the assistant: an answer of the group runs in it.
 	if a.alerts != nil {
 		run("alerts", a.alerts.Close)
@@ -835,6 +842,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			limit:                  newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			detectLimit:            newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			deployOn:               cfg.Features.RightSizing,
+			deploySecurityOn:       cfg.Features.Security,
 			deployTrafficOn:        cfg.Features.TrafficMap,
 			deployTrafficSource:    cfg.TrafficMap.Source,
 			deployTrafficSourceSet: trafficSourceHelmSet(cfg),
@@ -971,6 +979,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.WSRecheck = ad.Recheck
 		opts.WSRecheckOpen = ad.RecheckOpen
 		a.tgAPI = tgAPI
+	}
+	a.securityCheck = a.newSecurityCheck(ctx, cfg, d, dataDir, cnp.Own, now, log, opts.Audit)
+	opts.SecurityCheck = a.securityCheck
+	opts.SecurityCheckOn = func(ctx context.Context, cluster string, fresh bool) bool {
+		return a.securityOn(ctx, cfg, cluster, fresh)
 	}
 	a.history = newHistory(ctx, cfg, d, factory, a.keys, log, now)
 	opts.History = a.history

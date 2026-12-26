@@ -272,6 +272,23 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `httpRoute.enabled` / `annotations` / `parentRefs` | `false` / `{}` / `[]` | Gateway API route; `parentRefs` required when enabled |
 | `httpRoute.hostname` / `httpRoute.path` | `""` / `""` | As `ingress.host` / `ingress.path`, for the HTTPRoute |
 | `networkPolicy.enabled` | `true` | |
+| `security.enabled` | `false` | Enable the cluster security check and its read-only ClusterRole |
+| `security.schedule` | `0 2 * * *` | Cron schedule for the security check |
+| `security.skipNamespaces` | `[]` | Namespaces excluded from probing |
+| `security.probe.enabled` | `true` | Probe workload endpoints from inside the cluster when the check is enabled |
+| `security.scanner.enabled` | `false` | Install the image scanner when the security check is enabled |
+| `security.scanner.schedule` | `30 0 * * *` | CronJob schedule in UTC, ahead of the security check by default |
+| `security.scanner.image` | Pinned Trivy image in `values.yaml` | Trivy repository, version label and required OCI index digest. Versions 0.69.4–0.69.6 are refused |
+| `security.scanner.registrySecrets` | `[]` | Names of existing Docker config Secrets in the release namespace |
+| `security.scanner.resources.requests.cpu` | `100m` | Scanner CPU request |
+| `security.scanner.resources.requests.memory` | `256Mi` | Scanner memory request |
+| `security.scanner.resources.limits.memory` | `1Gi` | Scanner memory limit |
+| `security.scanner.cache.sizeLimit` | `4Gi` | Size limit for the scanner's temporary Trivy cache |
+| `security.scanner.cache.existingClaim` | `""` | Existing PVC for the Trivy cache |
+| `security.scanner.proxyEnv` | `[]` | HTTP_PROXY, HTTPS_PROXY and NO_PROXY environment entries for the scanner |
+| `security.scanner.tolerations` | `[]` | Tolerations for the scanner pod |
+| `security.scanner.nodeSelector` | `{}` | Node selector for the scanner pod |
+| `networkPolicy.security.to` | `[]` | Workload peers for security probes when the security check and probe are enabled. Strict mode requires explicit peers |
 | `networkPolicy.ingressFrom` | `[]` | NetworkPolicy peers allowed to reach port 8080; empty allows any source (`helm install` prints a warning) |
 | `networkPolicy.apiServer.cidrs` / `ports` | `[]` / `[443, 6443]` | Egress to the API server; empty `cidrs` allows any address on those ports (warning) |
 | `networkPolicy.dns.enabled` / `to` / `ports` | `true` / kube-dns in kube-system / `[53]` | DNS egress; see [DNS elsewhere](#dns-elsewhere) |
@@ -1753,6 +1770,8 @@ several, and needs no database and no volume.
 | `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | yes |
 | `k9w-alerts` | Per-cluster alert switches, rules, linked Telegram groups, poller offsets and open alerts (up to 50 deliveries per cluster). Per-cluster bot tokens when set in the console, sealed with cluster-bound AAD | yes |
 | `k9w-alertmanager` | Hashed Alertmanager tokens, compressed pushed and pulled alerts, pull status, routing, silences, notification log, and alert history. The shared Secret holds up to 1 MiB | routing and silences |
+| `k9w-security` | Security findings and accepted risks, sealed | yes |
+| `k9w-security-images` | Image inventory, scanner results and CVE feeds. The scanner can rebuild it | no |
 | `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session, exec and state timeouts, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each, plus the **Record Secret history** switch in `k9w-history-0`). Without them the history is off | yes |
@@ -1845,7 +1864,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-user-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-alertmanager`, `k9w-settings`, `k9w-conv-0` … `15`, `k9w-history-0` … `7`, `k9w-events-0` … `7` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-user-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-alertmanager`, `k9w-settings`, `k9w-security`, `k9w-security-images`, `k9w-conv-0` … `15`, `k9w-history-0` … `7`, `k9w-events-0` … `7` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -1882,7 +1901,7 @@ claims you made):
 ```sh
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings \
+  k9w-activity k9w-stats k9w-user-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-alertmanager k9w-settings k9w-security k9w-security-images \
   $(printf 'k9w-conv-%d ' $(seq 0 15)) $(printf 'k9w-history-%d ' $(seq 0 7)) \
   $(printf 'k9w-events-%d ' $(seq 0 7))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \

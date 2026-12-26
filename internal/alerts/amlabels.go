@@ -26,6 +26,7 @@ var alertNames = map[string]string{
 	KindPVCPending:          "K9wPVCPending",
 	KindCertExpiry:          "K9wCertExpiry",
 	KindSecurity:            "K9wSecurity",
+	KindSecurityFinding:     "K9wSecurityFinding",
 	KindRolloutStuck:        "K9wRolloutStuck",
 	KindServiceNoEndpoints:  "K9wServiceNoEndpoints",
 	KindDiskFillForecast:    "K9wDiskFillForecast",
@@ -57,7 +58,7 @@ func objectLabel(kind, ns, resource string) string {
 	switch kind {
 	case KindClusterUnreachable:
 		return am.LabelCluster
-	case KindSecurity, KindBackupFailed, KindAlertSourceSilent:
+	case KindSecurity, KindSecurityFinding, KindBackupFailed, KindAlertSourceSilent:
 		return ""
 	}
 	return objectLabels[alertItem{ns: ns, resource: resource}.resourceFor(kind)]
@@ -108,7 +109,7 @@ func alertOf(o *Open, st Settings, now time.Time, endsIn time.Duration) *alert.A
 		if a.EndsAt.IsZero() || a.EndsAt.After(now) {
 			a.EndsAt = now
 		}
-	case o.Kind == KindSecurity:
+	case oneTimeKind(o.Kind):
 		a.EndsAt = now.Add(time.Minute)
 	default:
 		a.EndsAt = now.Add(endsIn)
@@ -124,8 +125,13 @@ func externalKey(fp model.Fingerprint) string { return "ext|" + fp.String() }
 
 // labelsOfOpen are the labels of the alert of an open condition: those of
 // its object, and the node of a pod when the check saw it.
+const labelFindingID = "k9w_finding_id"
+
 func labelsOfOpen(o *Open, st Settings) model.LabelSet {
 	ls := labelsOf(o.Kind, o.Namespace, o.Name, o.Resource, st)
+	if o.FindingID != "" {
+		ls[labelFindingID] = model.LabelValue(o.FindingID)
+	}
 	if o.Node != "" && ls["pod"] != "" {
 		ls["node"] = model.LabelValue(o.Node)
 	}

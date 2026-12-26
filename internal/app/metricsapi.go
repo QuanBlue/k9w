@@ -58,7 +58,8 @@ type metricsAPI struct {
 	// back to limit.
 	detectLimit *netLimiter
 	// deployOn is the deployment's default of the right-sizing switch.
-	deployOn bool
+	deployOn         bool
+	deploySecurityOn bool
 	// deployTrafficOn is the deployment's default of the traffic map switch.
 	deployTrafficOn bool
 	// deployTrafficSource is the deployment's default traffic map source
@@ -92,6 +93,8 @@ func (m *metricsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/rightsizing/enabled", m.svc.AdminOnlyBody(maxMetricsBody, m.putEnabled))
 	adm.Handle("GET /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnly(false, m.getClusterRightSizing))
 	adm.Handle("PUT /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterRightSizing))
+	adm.Handle("GET /api/admin/clusters/{id}/security", m.svc.AdminOnly(false, m.getClusterSecurity))
+	adm.Handle("PUT /api/admin/clusters/{id}/security", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterSecurity))
 	adm.Handle("GET /api/admin/clusters/{id}/traffic", m.svc.AdminOnly(false, m.getClusterTraffic))
 	adm.Handle("PUT /api/admin/clusters/{id}/traffic", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterTraffic))
 	adm.Handle("GET /api/admin/clusters/{id}/alerts/pull", m.svc.Scoped(false, m.getAlertsPull))

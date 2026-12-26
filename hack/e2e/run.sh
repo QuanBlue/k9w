@@ -2,7 +2,7 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-ai-console|local-mm|local-traffic|local-webkit|local-authz|alertmanager ...]
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-ai-console|local-mm|local-traffic|local-security|local-webkit|local-authz|alertmanager ...]
 #   (default: all but alertmanager, local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it (local-ai-console: none, the console sets the providers). local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
@@ -29,7 +29,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-debug local-passkey local-backup dev-ai dev-ai-readonly local-ai local-ai-console local-mm local-traffic)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-debug local-passkey local-backup dev-ai dev-ai-readonly local-ai local-ai-console local-mm local-traffic local-security)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -510,6 +510,15 @@ run_mode() {
       unset FAKE_PROM_TRAFFIC
       printf 'clusters:\n  default:\n    kind: prometheus\n    url: %s\n' "$E2E_FAKE_PROM" >"$work/local-traffic/metrics.yaml"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --metrics-config "$work/local-traffic/metrics.yaml"
+      ;;
+    local-security)
+      # The security check on a service with an open actuator behind a gateway. The namespace is made
+      # anew: the spec closes the endpoint in the running pod.
+      kc delete namespace k9w-e2e-sec --ignore-not-found --timeout=90s >/dev/null
+      kc apply -f "$here/fixtures-security.yaml" >/dev/null
+      { kc -n k9w-e2e-sec rollout status deploy/auth --timeout=120s && kc -n k9w-e2e-sec rollout status deploy/gateway --timeout=60s; } >/dev/null || { echo "   the security fixtures are not ready" >&2; result[$mode]=1; return 0; }
+      add_users "$work/local-security/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --security-schedule=off
       ;;
     local-debug)
       debug_fixtures || { result[$mode]=1; return 0; }

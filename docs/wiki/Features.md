@@ -2,12 +2,12 @@
 
 > Everything k9w does: a keyboard-first Kubernetes web UI to browse, operate and secure multiple clusters from a browser tab.
 
-**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Traffic map](#traffic-map) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Chat alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
+**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Traffic map](#traffic-map) · [Security check](#security-check) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Chat alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 
 k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go backend and an embedded SolidJS frontend. It follows the k9s keyboard workflow while keeping every action clickable, runs read-only by default, and enforces per-cluster permissions through Kubernetes RBAC impersonation. See [Comparison](Comparison) for how k9w compares with k9s, Kubernetes Dashboard, Lens and Headlamp, [Installation](Installation) to deploy with Helm, and [Security](Security) for the threat model.
 
 > [!NOTE]
-> Writes, shell, debug containers, Secret reveal, port forwarding, right-sizing, chat alerts, Secret change history, the traffic map and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
+> Writes, shell, debug containers, Secret reveal, port forwarding, right-sizing, chat alerts, Secret change history, the traffic map, the security check and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
 
 ## Feature map
 
@@ -17,6 +17,7 @@ k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go ba
 | [Operate](#operate) | Shell, debug containers (`Shift-d`), edit, scale, drain, port forwarding, Helm, restore (opt-in) | [Debug Containers](Debug-Containers) · [YAML &amp; apply](https://k9w.dev/kubernetes-yaml-server-side-apply/) · [Helm](https://k9w.dev/helm-releases-web-ui/) · [Bulk](https://k9w.dev/kubernetes-bulk-actions/) |
 | [Overview](#overview) | What needs attention, nodes, events, Pulses, diagnostic | [Keybindings](Keybindings) · [Live usage](https://k9w.dev/kubernetes-live-resource-usage/) |
 | [Traffic map](#traffic-map) | Which workloads call which, with rates, failures and latency (opt-in) | [Traffic Map](Traffic-Map) · [Traffic map guide](https://k9w.dev/kubernetes-traffic-map/) |
+| [Security check](#security-check) | Exposed endpoints, image CVEs, unsafe settings and wide rights from inside (opt-in) | [Security Check](Security-Check) · [Security check guide](https://k9w.dev/kubernetes-security-check/) |
 | [Right-sizing](#rightsizing) | Sizing report (workloads, volumes, nodes, projection), XLSX/CSV export | [Configuration](Configuration) |
 | [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) · [Multi-cluster guide](https://k9w.dev/kubernetes-multi-cluster-web-ui/) |
 | [Access control](#access) | Users, groups, roles per cluster and namespace | [Users, Roles and Access](Users-Roles-and-Access) |
@@ -135,6 +136,17 @@ Setup, keys and limits: [Traffic Map](Traffic-Map).
 <img src="images/traffic-map.webp" alt="Traffic map with one panel per namespace (sample data)" width="800"><br>
 <em>Traffic map (sample data).</em>
 </p>
+
+<a name="security-check"></a>
+
+## <img src="images/icon-shield-check.svg" alt="" width="22"> Security check (opt-in)
+
+- **Check from inside (`:security`):** ordered worst first across Endpoints, Images, Settings and Access, with Accepted and Resolved tabs.
+- **Honest coverage:** everything k9w could not read, understand or probe stays visible in the **Not checked** gaps notice. k9w does not test from outside the cluster, does not see rules at a proxy outside, and no finding does not mean secure.
+- **Evidence and fixes:** detail panel shows risk, evidence, edge-to-service route chain (`Via`), inside and public paths, image CVE tables with KEV and EPSS, copyable fix samples, verification steps and Secrets/ConfigMaps to rotate.
+- **Strict rights:** off by default, enabled per cluster in **Admin > Clusters > Edit > General > Security check** (or Helm `security.enabled`). Visible only to `k9w:super-admin` and the cluster admins of that cluster; only super-admins scan or accept risks (up to 180 days, two-factor step-up). New critical findings can notify chat via the `security-finding` alert rule.
+
+Setup, keys and limits: [Security Check](Security-Check).
 
 <a name="rightsizing"></a>
 

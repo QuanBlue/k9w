@@ -311,9 +311,41 @@ httpRoute:
   annotations: {}
   parentRefs: []           # required when enabled, e.g. [{name: public, namespace: gateway-system, sectionName: https}]
 
+# Daily defensive checks of this cluster. The separate image scanner is optional
+# when Trivy Operator reports are already available.
+security:
+  enabled: false
+  schedule: "0 2 * * *"
+  skipNamespaces: []
+  probe:
+    enabled: true
+  scanner:
+    enabled: false
+    schedule: "30 0 * * *"
+    image:
+      # renovate: datasource=docker depName=ghcr.io/aquasecurity/trivy
+      repository: ghcr.io/aquasecurity/trivy
+      tag: "0.77.0"
+      digest: sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    registrySecrets: []   # names of existing kubernetes.io/dockerconfigjson Secrets
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    cache:
+      sizeLimit: 4Gi
+      existingClaim: ""
+    proxyEnv: []          # HTTP_PROXY, HTTPS_PROXY and NO_PROXY env entries
+    tolerations: []
+    nodeSelector: {}
+
 # Default policy limits ports, not addresses; use strict: true in production (docs/deploy.md, "NetworkPolicy").
 networkPolicy:
   enabled: true
+  security:
+    to: []                 # probe workloads across namespaces by default; required in strict mode
   ingressFrom: []          # required with strict: true
   strict: false            # refuse empty ingressFrom/apiServer.cidrs or empty `to` on active egress rules
   apiServer:

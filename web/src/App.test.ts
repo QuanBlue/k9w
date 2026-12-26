@@ -1828,6 +1828,38 @@ describe("App shell: newer areas", () => {
     m.dispose();
   });
 
+  it("gates :security by features.security and super-admin / cluster admin rights", async () => {
+    const secMe: Me = { ...ADMIN_ME, clusterId: "sec-ok", features: { ...ADMIN_ME.features, security: true } };
+    const sm = mountApp({ me: secMe });
+    await ready();
+    expect(textOf(findAll(sm.root, "nav").find((n) => n.props.class === "toolbar")!)).toContain("Security");
+    runCmd("security");
+    expect(sm.router.route()).toMatchObject({ ns: "_", resource: "security" });
+    expect(captured.views.has("Security")).toBe(true);
+    sm.router.navigate({ ns: "shop", resource: "security" });
+    await Promise.resolve();
+    expect(sm.router.route()).toMatchObject({ ns: "_", resource: "security" });
+    sm.router.navigate({ ns: "_", resource: "security", name: "x" });
+    expect(textOf(sm.root)).toContain("security check has no object views");
+    sm.dispose();
+
+    const viewerMe: Me = {
+      ...ADMIN_ME,
+      clusterId: "sec-ro",
+      groups: ["k9w:viewer"],
+      superAdmin: false,
+      adminClusters: [],
+      access: { role: "viewer", all: true, namespaces: [] },
+      features: { ...ADMIN_ME.features, security: true },
+    };
+    const vm = mountApp({ me: viewerMe });
+    await ready();
+    expect(textOf(findAll(vm.root, "nav").find((n) => n.props.class === "toolbar")!)).not.toContain("Security");
+    vm.router.navigate({ ns: "_", resource: "security" });
+    expect(textOf(vm.root)).toContain("k9w:super-admin and k9w cluster admins");
+    vm.dispose();
+  });
+
   it("says the traffic map is off, and refuses activity in dev mode and the assistant without the right", async () => {
     const me: Me = { ...ADMIN_ME, mode: "dev", clusterId: "noai", features: { ...ADMIN_ME.features, ai: false } };
     const m = mountApp({ me });

@@ -62,7 +62,7 @@
   "description": "Self-hosted Kubernetes web UI with a traffic map: which workloads call which, with rates, failures and latency, read from OpenTelemetry Collector service graph or OBI metrics in Prometheus or VictoriaMetrics.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "1.3.1",
+  "softwareVersion": "1.4.0",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -158,6 +158,7 @@
           <a href="../kubernetes-multi-terminal/">Multi-terminal</a>
           <a href="../prometheus-alertmanager-web-ui/">Alertmanager</a>
           <a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a>
+          <a href="../kubernetes-security-check/">Security check</a>
         </div>
       </div>
       <a href="../#security">Security</a>
@@ -209,6 +210,7 @@
               <a href="../kubernetes-multi-terminal/">Multi-terminal</a>
               <a href="../prometheus-alertmanager-web-ui/">Alertmanager</a>
               <a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a>
+              <a href="../kubernetes-security-check/">Security check</a>
               </div>
             </div>
           </details>
@@ -251,6 +253,7 @@
             <li><a href="../kubernetes-multi-terminal/">Multi-terminal</a></li>
             <li><a href="../prometheus-alertmanager-web-ui/">Alertmanager</a></li>
             <li><a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a></li>
+            <li><a href="../kubernetes-security-check/">Security check</a></li>
           </ul>
         </li>
         <li aria-current="page">Traffic map</li>
@@ -286,6 +289,7 @@
         <li><a href="../kubernetes-multi-terminal/">Multi-terminal</a></li>
         <li><a href="../prometheus-alertmanager-web-ui/">Alertmanager</a></li>
         <li><a href="../kubernetes-traffic-map/" aria-current="page">Traffic map</a></li>
+        <li><a href="../kubernetes-security-check/">Security check</a></li>
       </ul>
     </nav>
   </aside>
@@ -296,7 +300,10 @@
         <span class="pager-lbl">Previous feature</span>
         <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Alertmanager</span></span>
       </a>
-      <span></span>
+      <a class="pager-btn pager-next" href="../kubernetes-security-check/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name"><span class="pager-title">Security check</span> <span aria-hidden="true">→</span></span>
+      </a>
     </nav>
 
 <section class="block">
@@ -370,7 +377,10 @@ helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w -n k9w --reuse-values \
         <span class="pager-lbl">Previous feature</span>
         <span class="pager-name"><span aria-hidden="true">←</span> <span class="pager-title">Alertmanager</span></span>
       </a>
-      <span></span>
+      <a class="pager-btn pager-next" href="../kubernetes-security-check/">
+        <span class="pager-lbl">Next feature</span>
+        <span class="pager-name"><span class="pager-title">Security check</span> <span aria-hidden="true">→</span></span>
+      </a>
     </nav>
   </div>
 </div>

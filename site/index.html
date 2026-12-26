@@ -45,7 +45,7 @@
   "description": "Keyboard-first, self-hosted Kubernetes web UI inspired by k9s. Single static binary with cluster overview, live logs, YAML editing, Helm release management, multi-cluster RBAC impersonation, an optional read-only AI assistant, and Kubernetes alerts to Telegram and Mattermost-compatible chat channels.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Web",
-  "softwareVersion": "1.3.1",
+  "softwareVersion": "1.4.0",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "isAccessibleForFree": true,
   "codeRepository": "https://github.com/QuanBlue/k9w",
@@ -229,6 +229,7 @@
           <a href="kubernetes-multi-terminal/">Multi-terminal</a>
           <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
           <a href="kubernetes-traffic-map/">Traffic map</a>
+          <a href="kubernetes-security-check/">Security check</a>
         </div>
       </div>
       <a href="#ai">AI</a>
@@ -283,6 +284,7 @@
               <a href="kubernetes-multi-terminal/">Multi-terminal</a>
               <a href="prometheus-alertmanager-web-ui/">Alertmanager</a>
               <a href="kubernetes-traffic-map/">Traffic map</a>
+              <a href="kubernetes-security-check/">Security check</a>
               </div>
             </div>
           </details>
@@ -444,6 +446,7 @@
       <article><img src="img/card-terminals.webp" width="960" height="600" loading="lazy" alt="k9w multi-terminal view with Teleport-style tabs across prod and staging clusters and side-by-side split panes"><h3>Multi-terminal</h3><p><code>:term</code> keeps pod shells and debug sessions in tabs across clusters, splits two panes side by side, and uploads or downloads files in place.</p><a class="card-go" href="kubernetes-multi-terminal/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-alerts.webp" width="960" height="600" loading="lazy" alt="k9w alerts table listing active, inhibited and silenced alerts from Prometheus, vmalert and built-in checks"><h3>Alertmanager</h3><p>Prometheus and vmalert send alerts to k9w as to an Alertmanager. Routing, silences, inhibit rules and history cover them and the built-in checks; amtool, Grafana and Karma keep working.</p><a class="card-go" href="prometheus-alertmanager-web-ui/">How it works <span aria-hidden="true">→</span></a></article>
       <article><img src="img/card-traffic.webp" width="960" height="600" loading="lazy" alt="k9w Kubernetes traffic map with workloads in namespace panels and arrows for the calls between them"><h3>Traffic map</h3><p><code>:traffic</code> shows which workloads call which, with rates, failures and latency, from OpenTelemetry or eBPF metrics your Prometheus already holds. Off by default.</p><a class="card-go" href="kubernetes-traffic-map/">How it works <span aria-hidden="true">→</span></a></article>
+      <article><h3>Security check</h3><p><code>:security</code> checks your cluster from inside for exposed endpoints, image CVEs, unsafe settings and wide rights. Off by default; never tests from outside.</p><a class="card-go" href="kubernetes-security-check/">How it works <span aria-hidden="true">→</span></a></article>
     </div>
   </div>
 </section>
@@ -683,7 +686,7 @@
   <div class="wrap install" data-tabs>
     <div>
       <h2>Install it where it runs best</h2>
-      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v1.3.1).</p>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v1.4.0).</p>
       <div class="tabs stack" role="tablist" aria-label="Install method">
         <button role="tab" aria-selected="true" aria-controls="i-local">On your laptop</button>
         <button role="tab" aria-selected="false" aria-controls="i-helm">In your cluster with Helm</button>

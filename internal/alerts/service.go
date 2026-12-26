@@ -205,6 +205,8 @@ type Options struct {
 	// ForecastMetrics returns the metrics query, or an error for an unusable
 	// source. A nil query and nil error mean no source is configured.
 	ForecastMetrics func(cluster string) (rightsizing.Query, error)
+	// SecurityCheckOn reports the per-cluster default for security finding alerts.
+	SecurityCheckOn func(cluster string) bool
 	// ClusterHealth returns the latest health monitor snapshot for every known
 	// cluster (nil disables the cluster-unreachable check).
 	ClusterHealth func() []ClusterHealth
@@ -1211,6 +1213,7 @@ func (s *Service) settingsFromData(data map[string][]byte, cluster string) (Sett
 		return Settings{}, err
 	}
 	_, hasForecast := st.Rules[KindDiskFillForecast]
+	_, hasSecurityFinding := st.Rules[KindSecurityFinding]
 	if st.Rules == nil {
 		st = DefaultSettings()
 	} else {
@@ -1227,6 +1230,16 @@ func (s *Service) settingsFromData(data map[string][]byte, cluster string) (Sett
 		st.Rules[KindDiskFillForecast] = r
 		st.forecastDefault = &r
 	}
+	r := st.Rules[KindSecurityFinding]
+	on := s.securityFindingsOn(cluster)
+	if configured, ok := s.helmSecurityFinding(cluster); ok {
+		r = configured
+		st.securityFindingDefault = &r
+	} else if !hasSecurityFinding {
+		r.Enabled = on
+		st.securityFindingDefault = &r
+	}
+	st.Rules[KindSecurityFinding] = r
 	return st, nil
 }
 
@@ -1272,7 +1285,7 @@ func mergeBotStatus(st Status, bs botState) Status {
 func countOpen(rt runtime) int {
 	n := 0
 	for _, o := range rt.Open {
-		if o.Kind != KindSecurity && !o.Resolved {
+		if !oneTimeKind(o.Kind) && !o.Resolved {
 			n++
 		}
 	}

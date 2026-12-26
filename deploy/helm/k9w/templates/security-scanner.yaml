@@ -1,0 +1,196 @@
+{{- $security := .Values.security | default dict -}}
+{{- $scanner := $security.scanner | default dict -}}
+{{- $image := $scanner.image | default dict -}}
+{{- $tag := $image.tag | default "" -}}
+{{- if regexMatch "^v?0[.]69[.][456]($|[-+._])" $tag -}}
+{{- fail "security.scanner.image.tag: this Trivy version was compromised (GHSA-69fq-xp46-6x23)" -}}
+{{- end -}}
+{{- if and $security.enabled $scanner.enabled -}}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" ($image.digest | default "")) -}}
+{{- fail "security.scanner.image.digest must be a sha256 index digest" -}}
+{{- end -}}
+{{- $repo := required "security.scanner.image.repository is required" $image.repository -}}
+{{- $name := include "k9w.scannerName" . -}}
+{{- $cache := $scanner.cache | default dict -}}
+{{- $registries := $scanner.registrySecrets -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.scannerLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.scannerLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [k9w-security-images]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.scannerLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.scannerLabels" . | nindent 4 }}
+spec:
+  schedule: {{ $scanner.schedule | default "30 0 * * *" | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "k9w.scannerLabels" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $scanner.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $scanner.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          initContainers:
+            - name: copy-trivy
+              image: {{ printf "%s@%s" $repo $image.digest | quote }}
+              command: ["/bin/cp", "/usr/local/bin/trivy", "/tools/trivy"]
+              securityContext: &restrictedContainer
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  memory: 32Mi
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+          containers:
+            - name: scanner
+              image: {{ include "k9w.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args:
+                - security-scan
+                - --trivy=/tools/trivy
+                - --cache-dir=/cache
+                {{- if $registries }}
+                - --registry-config-dir=/registry
+                {{- end }}
+              {{- with $scanner.proxyEnv }}
+              env:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              securityContext: *restrictedContainer
+              {{- with $scanner.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+                - name: api
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  readOnly: true
+                - name: cache
+                  mountPath: /cache
+                - name: tmp
+                  mountPath: /tmp
+                {{- if $registries }}
+                - name: registry
+                  mountPath: /registry
+                  readOnly: true
+                {{- end }}
+          volumes:
+            - name: tools
+              emptyDir:
+                sizeLimit: 512Mi
+            - name: tmp
+              emptyDir:
+                sizeLimit: 2Gi
+            - name: api
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      expirationSeconds: 3600
+                      path: token
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+                  - downwardAPI:
+                      items:
+                        - path: namespace
+                          fieldRef:
+                            fieldPath: metadata.namespace
+            - name: cache
+              {{- if $cache.existingClaim }}
+              persistentVolumeClaim:
+                claimName: {{ $cache.existingClaim }}
+              {{- else }}
+              emptyDir:
+                sizeLimit: {{ $cache.sizeLimit | default "4Gi" | quote }}
+              {{- end }}
+            {{- if $registries }}
+            - name: registry
+              projected:
+                defaultMode: 0440
+                sources:
+                  {{- range $i, $secret := $registries }}
+                  - secret:
+                      name: {{ $secret }}
+                      items:
+                        - key: .dockerconfigjson
+                          path: {{ printf "%04d.json" $i }}
+                  {{- end }}
+            {{- end }}
+{{- end }}

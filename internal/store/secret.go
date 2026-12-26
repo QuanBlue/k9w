@@ -65,6 +65,10 @@ const (
 	// SettingsSecretName holds live-editable runtime Admin settings overrides
 	// when running inside a cluster (internal/app). Never secrets.
 	SettingsSecretName = "k9w-settings"
+	// SecuritySecretName holds the sealed security findings and accepted risks.
+	SecuritySecretName = "k9w-security"
+	// SecurityImagesSecretName holds the scanner inventory, results and feeds.
+	SecurityImagesSecretName = "k9w-security-images"
 	// ConvSecretPrefix names the pool of ConvShards Secrets that hold the
 	// assistant's conversations, sealed: k9w-conv-0 ... k9w-conv-15
 	// (docs/decisions/0014-central-conversations.md).

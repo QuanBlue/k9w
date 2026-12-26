@@ -874,11 +874,16 @@ type rejection struct{ code, note string }
 // ends. msg is a ClientTurn as JSON, untrusted. emit returning false means the
 // browser is gone. ip is the client address, for the audit log.
 func (s *Service) Turn(ctx context.Context, id kube.Identity, ip netip.Addr, msg json.RawMessage, emit func(Event) bool) {
+	s.TurnWithFinding(ctx, id, ip, msg, nil, emit)
+}
+
+// TurnWithFinding allows a browser turn to request one stored finding.
+func (s *Service) TurnWithFinding(ctx context.Context, id kube.Identity, ip netip.Addr, msg json.RawMessage, lookup FindingLookup, emit func(Event) bool) {
 	if emit == nil {
 		emit = func(Event) bool { return true }
 	}
 	em := &emitter{emit: emit}
-	t := &turn{s: s, id: id, ip: ip, em: em}
+	t := &turn{s: s, id: id, ip: ip, em: em, findingLookup: lookup}
 	defer func() {
 		if r := recover(); r != nil {
 			t.abort(endInfo{End: EndError, Code: "internal", Note: noteInternal, failed: true})
@@ -950,6 +955,12 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 		t.reject(rej.code, rej.note)
 		return false
 	}
+	if ct.FindingID != "" {
+		if rej := t.loadFinding(parent, &ct); rej != nil {
+			t.reject(rej.code, rej.note)
+			return false
+		}
+	}
 	t.kind = ct.Kind
 	t.ctx, t.cancel = context.WithCancel(parent)
 	t.em.cancel = t.cancel
@@ -1019,6 +1030,9 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		}
 		if ct.Rev != "" && c.rev != "" && !constantEq(ct.Rev, c.rev) {
 			return &rejection{"conflict", noteConflict}, nil, nil
+		}
+		if t.findingData != "" && c.pend != nil {
+			return &rejection{"bad_request", "Finish the pending question or proposal first."}, nil, nil
 		}
 		if model == "" {
 			model = c.model
@@ -1123,7 +1137,7 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 
 	for i := range items {
 		items[i].Files = fileInfos(ct.Files)
-		items[i].Logged = t.st.cfg.QuestionLogLevel() != events.LevelOff
+		items[i].Logged = t.findingData == "" && t.st.cfg.QuestionLogLevel() != events.LevelOff
 	}
 
 	// Commit.

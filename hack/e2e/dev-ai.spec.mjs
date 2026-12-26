@@ -762,6 +762,11 @@ test("a dropped file goes with the question, its secrets hidden; key files never
   await page.locator(".ai-files .info-tip-btn").hover();
   await expect(tip).toBeVisible();
   await expect(tip).toContainText("Values that look secret are hidden first");
+  // Esc closes the note only: the input keeps the focus.
+  await expect(U.input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(tip).not.toBeVisible();
+  await expect(U.input).toBeFocused();
   await xshot(page, "ai-file-chip");
   await ask(page, "what is this [scenario:plain:file]");
   await idle(page);

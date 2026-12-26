@@ -1082,6 +1082,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
     }
     const cmd = aiKey(e, ks);
     if (!cmd) return;
+    if (e.key === "Escape" && root.querySelector?.(".info-tip-open")) return; // the tip closes itself first
     consume();
     switch (cmd.cmd) {
       case "send":

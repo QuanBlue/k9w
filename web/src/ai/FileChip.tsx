@@ -18,9 +18,10 @@ export function FileIcon(): JSX.Element {
 /** One chip per file above the input; a click drops it. */
 export function FileChips(props: { files: () => readonly HeldFile[]; provider: string; onDrop: (i: number) => void }): JSX.Element {
   const cut = () => filesToSend(props.files())?.map((f) => f.cut) ?? [];
+  const note = () => `Goes to ${props.provider}. Values that look secret are hidden first (best effort).`;
   return (
     <Show when={props.files().length > 0}>
-      <div class="ai-cites ai-files" role="group" aria-label="Files, sent with your next question">
+      <div class="ai-cites ai-files" role="group" aria-label={`Files, sent with your next question. ${note()}`}>
         <For each={props.files()}>
           {(f, i) => (
             <button type="button" class="ai-chip ai-file-chip" tabindex="-1" title={"Sent with your next question. Click to drop it"} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onDrop(i())}>
@@ -30,7 +31,7 @@ export function FileChips(props: { files: () => readonly HeldFile[]; provider: s
             </button>
           )}
         </For>
-        <InfoTip label="What happens to the file" tabIndex={-1} text={`Goes to ${props.provider}. Values that look secret are hidden first (best effort).`} />
+        <InfoTip label="What happens to the file" tabIndex={-1} text={note()} />
       </div>
     </Show>
   );

@@ -222,6 +222,12 @@
     max-height: 58%;
     border-top: 1px solid var(--sep);
     border-left: 0;
+    overflow-y: auto;
+  }
+  /* A long name must not leave the sections without room: all of it scrolls. */
+  .tm-side-body {
+    flex: none;
+    overflow: visible;
   }
 }
 
@@ -249,8 +255,8 @@
   gap: 1ch;
   margin: 0;
   padding: 2px 1ch;
-  background: color-mix(in srgb, var(--title) 10%, var(--bg));
-  color: var(--title);
+  background: light-dark(var(--bg), color-mix(in srgb, var(--title) 10%, var(--bg))); /* a light theme has no contrast to spare */
+  color: light-dark(var(--title), color-mix(in srgb, var(--title) 75%, white));
   font-size: 1em;
   font-weight: 700;
 }

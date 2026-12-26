@@ -529,12 +529,23 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
       "tm-edge-away": !!spot() && !hot,
     };
   }
+  function openEdge(e: MouseEvent, edge: TrafficEdge) {
+    e.stopPropagation();
+    props.onOpenEdge(edge);
+  }
+  /** The line and the wider area around it that takes the clicks: always together, so the line on top is the one clicked. */
   function edgeLine(le: () => LayoutEdge) {
     const head = () => {
       const sev = failSeverity(le().edge.failedRatio);
       return sev === "ok" && isDashed(le().edge) ? "dim" : sev;
     };
-    return <path class="tm-edge-line" d={edgePathD(le().points)} marker-end={le().edge.directed ? `url(#tm-arrow-${head()})` : undefined} />;
+    const d = () => edgePathD(le().points);
+    return (
+      <>
+        <path class="tm-edge-hit" d={d()} />
+        <path class="tm-edge-line" d={d()} marker-end={le().edge.directed ? `url(#tm-arrow-${head()})` : undefined} />
+      </>
+    );
   }
 
   // The panel already tells the namespace.
@@ -625,17 +636,8 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
             <For each={edgeIds()}>
               {(id) => {
                 const le: () => LayoutEdge = itemOf(placedEdges, id);
-                const d = () => edgePathD(le().points);
                 return (
-                  <g
-                    class="tm-edge"
-                    classList={edgeClasses(le().edge)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      props.onOpenEdge(le().edge);
-                    }}
-                  >
-                    <path class="tm-edge-hit" d={d()} />
+                  <g class="tm-edge" classList={edgeClasses(le().edge)} onClick={(e) => openEdge(e, le().edge)}>
                     <Show when={!touches(le().edge)}>{edgeLine(le)}</Show>
                   </g>
                 );
@@ -650,7 +652,9 @@ export default function TrafficGraph(props: TrafficGraphProps): JSX.Element {
                 const le: () => LayoutEdge = itemOf(placedEdges, id);
                 return (
                   <Show when={touches(le().edge)}>
-                    <g classList={edgeClasses(le().edge)}>{edgeLine(le)}</g>
+                    <g classList={edgeClasses(le().edge)} onClick={(e) => openEdge(e, le().edge)}>
+                      {edgeLine(le)}
+                    </g>
                   </Show>
                 );
               }}

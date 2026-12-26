@@ -151,7 +151,10 @@ test("the admin sees every edge: table, detail, graph and focus", async () => {
   expect(Math.abs(stage.y - aside.y)).toBeLessThan(1);
   expect(Math.abs(stage.y + stage.height - aside.y - aside.height)).toBeLessThan(1);
   // The arrows whose dashes run are in a layer of their own.
-  await expect(page.locator(".tm-edges-lit .tm-edge-line").first()).toBeAttached();
+  // Each takes its own clicks there, so an arrow under it does not get them.
+  const lit = await page.locator(".tm-edges-lit .tm-edge-line").count();
+  expect(lit).toBeGreaterThan(0);
+  await expect(page.locator(".tm-edges-lit .tm-edge-hit")).toHaveCount(lit);
   await uiShot(page, "traffic-side");
   await side.getByRole("button", { name: /chatter/ }).click();
   await expect(detail).toContainText("50.0% of the calls fail");

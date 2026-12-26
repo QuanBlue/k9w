@@ -1549,13 +1549,13 @@
 /* Filled and in another colour than the context chip, which is on the screen at the same time. */
 .ai-file-chip {
   border-color: var(--title);
-  background: color-mix(in srgb, var(--title) 16%, transparent);
-  color: var(--title);
+  background: light-dark(transparent, color-mix(in srgb, var(--title) 10%, transparent)); /* a light theme has no contrast to spare */
+  color: light-dark(var(--title), color-mix(in srgb, var(--title) 75%, white));
 }
 .ai-file-chip:hover {
   background: var(--title);
 }
-.ai-file-chip:hover .ai-dim {
+.ai-file-chip .ai-dim {
   color: inherit;
 }
 .ai-file-ico {

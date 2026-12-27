@@ -1,7 +1,7 @@
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import { Select } from "../components/Select";
-import { readScanSchedule, scanCron, SCAN_DAYS, type ScanMode } from "../securitySchedule";
-import { serverTimezone, timezoneOptions } from "../timezone";
+import { defaultScanTimezone, readScanSchedule, scanCron, SCAN_DAYS, type ScanMode } from "../securitySchedule";
+import { timezoneOptions } from "../timezone";
 
 const MODES = [
   { value: "off", label: "Off" },
@@ -25,7 +25,7 @@ export function SecurityScheduleField(props: {
   // A simple cron expression can still be edited as text when Custom cron was selected.
   const [customValue, setCustomValue] = createSignal<string>();
   const mode = () => customValue() === props.value ? "custom" : schedule().mode;
-  const zone = () => schedule().zone || serverTimezone() || "UTC";
+  const zone = () => schedule().zone || defaultScanTimezone();
   const zones = createMemo(() => timezoneOptions(zone()).filter((o) => o.value !== ""));
   const friendly = () => mode() === "daily" || mode() === "weekly";
 
@@ -117,7 +117,7 @@ export function SecurityScheduleField(props: {
           onKeyDown={onKeyDown}
           onInput={(e) => editCron(e.currentTarget.value)}
         />
-        <span class="set-meta">Cron timezone {schedule().zone}</span>
+        <span class="set-meta">Cron timezone {schedule().zone || "UTC"}</span>
       </Show>
     </span>
   );

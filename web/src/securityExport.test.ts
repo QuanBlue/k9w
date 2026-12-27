@@ -63,6 +63,8 @@ describe("HTML security export", () => {
     expect(html).toContain('id="problem_1"');
     expect(html).toContain('href="#top"');
     expect(html).toMatch(/Container image has vulnerable packages<\/a><\/td><td>2<\/td><td>Cluster/);
+    expect(html).toContain('href="#problem_5">Container runs as root (accepted risk)</a>');
+    expect(html).toContain("<h3>Container runs as root (accepted risk)</h3>");
     expect(html.match(/<h3>Management endpoint exposed<\/h3>/g)).toHaveLength(1);
     expect(html.match(/<h4>Image vulnerabilities<\/h4>/g)).toHaveLength(1);
     expect(html).toContain('class="chip"');
@@ -83,7 +85,7 @@ describe("HTML security export", () => {
     expect(cover).not.toContain("Not checked</h2>");
     for (const [at, { label, header, text, ink, pale }] of SEVERITY_COLOURS.entries()) {
       expect(html).toContain(`.problem[data-sev="${4 - at}"] > summary { background: #${header}; color: #${text}; }`);
-      expect(cover).toContain(`<div style="background:#${pale};border-top:3px solid #${ink}"><dt style="color:#${ink}">${label}</dt>`);
+      expect(cover).toContain(`<div style="background:#${pale};border-top:3px solid #${header}"><dt style="color:#${ink}">${label}</dt>`);
       expect(html).toContain(`<span class="chip" style="color:#${ink};background:#${pale}">${label}</span>`);
     }
     expect(html).toContain('<table class="index">');
@@ -164,6 +166,7 @@ describe("Word security export", () => {
     expectReportOrder(doc);
     expect(doc).toContain('<w:pStyle w:val="Heading1"/>');
     expect(doc).toContain('<w:pStyle w:val="Heading2"/>');
+    expect(doc).toMatch(/Heading2[^\n]*>Container runs as root \(accepted risk\)<\/w:t>/);
     expect(doc).toContain("<w:tblHeader/>");
     expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
     for (const { label, header, text, ink, pale, category } of SEVERITY_COLOURS) {
@@ -173,7 +176,7 @@ describe("Word security export", () => {
       expect(doc).toContain(`<w:pStyle w:val="Heading2"/>${shading}</w:pPr><w:r><w:rPr>${textStyle}`);
       const metadata = doc.split("\n").find((line) => line.includes(`<w:pStyle w:val="ReportMeta"/>${shading}</w:pPr>`));
       expect(metadata).toContain(`${textStyle}</w:rPr><w:t xml:space="preserve">${category}</w:t>`);
-      expect(doc).toContain(`<w:top w:val="single" w:sz="12" w:color="${ink}"/></w:tcBorders>${palette}`);
+      expect(doc).toContain(`<w:top w:val="single" w:sz="12" w:color="${header}"/></w:tcBorders>${palette}`);
       expect(doc).toContain(`<w:b/><w:color w:val="${ink}"/>${palette}</w:rPr><w:t xml:space="preserve">${label}</w:t>`);
     }
     expect(doc).toMatch(/<w:pageBreakBefore\/><\/w:pPr><w:r><w:t xml:space="preserve">Not checked/);

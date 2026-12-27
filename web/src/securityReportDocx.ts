@@ -80,14 +80,14 @@ function wordTable(table: Table, links: Hyperlinks, variant?: "metadata" | "metr
   const widths = table.widths.map((pct) => Math.round(TEXT_WIDTH * pct / 100));
   widths[widths.length - 1]! += TEXT_WIDTH - widths.reduce((a, b) => a + b, 0);
   const grid = widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("");
-  const metrics = variant === "metrics" ? table.headers.map((label) => {
-    const severity = SEVERITIES.find((s) => s === label.toLowerCase());
-    return severity && SEVERITY_INK[severity];
-  }) : [];
+  const metrics = variant === "metrics"
+    ? table.headers.map((label) => SEVERITIES.find((s) => s === label.toLowerCase()))
+    : [];
   function row(cells: Table["rows"][number], fill: string, style: string, header = false) {
     const columns = cells.map((cell, at) => {
-      const palette = metrics[at];
-      const top = palette && header ? `<w:tcBorders>${border("top", palette[0], 12)}</w:tcBorders>` : "";
+      const severity = metrics[at];
+      const palette = severity && SEVERITY_INK[severity];
+      const top = severity && header ? `<w:tcBorders>${border("top", SEVERITY_SOLID[severity][1], 12)}</w:tcBorders>` : "";
       const content = palette && typeof cell === "string" ? run(cell, ink(palette[0])) : cellRun(cell, links);
       return `<w:tc><w:tcPr><w:tcW w:w="${widths[at]}" w:type="dxa"/>${top}${shade(palette?.[1] ?? fill)}</w:tcPr>${p(content, style)}</w:tc>`;
     }).join("");

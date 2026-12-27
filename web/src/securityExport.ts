@@ -107,7 +107,7 @@ function htmlMetrics(entries: ReportDocument["meta"], className?: string): strin
     // A severity tile takes its severity's colours.
     const sev = SEVERITIES.find((s) => s === key.toLowerCase() && className === "metrics");
     const [ink, fill] = sev ? SEVERITY_INK[sev] : [];
-    const tile = sev ? ` style="background:#${fill};border-top:3px solid #${ink}"` : "";
+    const tile = sev ? ` style="background:#${fill};border-top:3px solid #${SEVERITY_SOLID[sev][1]}"` : "";
     const text = sev ? ` style="color:#${ink}"` : "";
     return `<div${tile}><dt${text}>${exportText(key)}</dt><dd${text}>${exportText(value)}</dd></div>`;
   }).join("")}</dl>`;

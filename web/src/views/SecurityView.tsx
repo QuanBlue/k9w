@@ -10,9 +10,9 @@ import { getAiInfo } from "../ai/api";
 import { assistantOn } from "../ai/visibility";
 import { classifyApiError, isAbortError, type ViewProblemInfo } from "../apiProblem";
 import { withStepUp } from "../auth/stepup";
-import { Modal } from "../components/Dialogs";
 import { Picker } from "../components/Picker";
 import { downloadBytes } from "../download";
+import { exportDialogOpen, showExport, startAnalysisExport } from "../securityExportJob";
 import { withRetryCtx, type Action, type Binding } from "../keys";
 import {
   acceptSecurityFinding,
@@ -25,7 +25,6 @@ import {
   findingRef,
   findingsForTab,
   formatCheckedSummary,
-  formatDuration,
   formatObjectRef,
   formatTimestamp,
   getSecurityReport,
@@ -53,7 +52,6 @@ import {
 } from "../security";
 import { lastMembers } from "../groups";
 import type { SecurityExportKind } from "../securityExport";
-import type { ReportAnalysis } from "../securityReportAnalysis";
 import { createTableModel } from "../table/model";
 import { isPageHidden, onVisibilityChange } from "../viewLoad";
 import { writeErrorText } from "../writes";
@@ -81,9 +79,6 @@ export default function SecurityView(): JSX.Element {
   const [exportOpen, setExportOpen] = createSignal(false);
   const [includeAnalysis, setIncludeAnalysis] = createSignal(false);
   const [analysisDisabled, setAnalysisDisabled] = createSignal("Checking assistant availability…");
-  const [analysisProgress, setAnalysisProgress] = createSignal<{ done: number; total: number }>();
-  const [analysisElapsed, setAnalysisElapsed] = createSignal(0);
-  let analysisRequest: AbortController | undefined;
   // The problems whose findings are shown under their row.
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [detailId, setDetailId] = createSignal<string | null>(null);
@@ -194,7 +189,6 @@ export default function SecurityView(): JSX.Element {
   onCleanup(() => {
     alive = false;
     ctrl?.abort();
-    analysisRequest?.abort();
     clearTimeout(timer);
     offVis();
     m.dispose();
@@ -325,6 +319,8 @@ export default function SecurityView(): JSX.Element {
   }
 
   function openExport() {
+    // One AI export at a time: asking again shows the one that runs.
+    if (showExport()) return;
     setIncludeAnalysis(false);
     setExportOpen(true);
   }
@@ -352,48 +348,21 @@ export default function SecurityView(): JSX.Element {
     onCleanup(() => check.abort());
   });
 
-  function cancelAnalysis() {
-    analysisRequest?.abort();
-    setAnalysisProgress(undefined);
-    env.flash("Security report export canceled", "info");
-    focusGrid();
-  }
-
   async function exportReport(kind: SecurityExportKind) {
     const useAnalysis = includeAnalysis() && !analysisDisabled();
     closeExport();
     const snapshot = report();
     if (!snapshot || snapshot.state === "never") return;
-    const meta = { cluster: env.me.cluster || env.me.clusterId || "", exportedBy: env.me.username, now: new Date() };
-    const request = useAnalysis ? new AbortController() : undefined;
-    let tick: ReturnType<typeof setInterval> | undefined;
+    const meta = { cluster: env.me.cluster || env.me.clusterId || "", exportedBy: env.me.username, version: env.me.version, now: new Date() };
+    if (useAnalysis) return void startAnalysisExport(kind, snapshot, meta, env.flash);
     try {
-      let analysis: ReportAnalysis | undefined;
-      if (request) {
-        const started = Date.now();
-        analysisRequest = request;
-        setAnalysisElapsed(0);
-        setAnalysisProgress({ done: 0, total: 0 });
-        tick = setInterval(() => setAnalysisElapsed((Date.now() - started) / 1000), 1000);
-        const { analyzeSecurityReport } = await import("../securityReportAnalysis");
-        request.signal.throwIfAborted();
-        analysis = await analyzeSecurityReport(snapshot, request.signal, (done, total) => {
-          if (!request.signal.aborted) setAnalysisProgress({ done, total });
-        });
-      }
       const { buildSecurityExport } = await import("../securityExport");
-      if (!alive || request?.signal.aborted) return;
-      const file = buildSecurityExport(kind, snapshot, analysis ? { ...meta, now: new Date(), analysis } : meta);
+      if (!alive) return;
+      const file = buildSecurityExport(kind, snapshot, meta);
       downloadBytes(file.name, file.mime, file.bytes);
       env.flash(`Exported ${file.name}`, "ok");
     } catch {
-      if (alive && !request?.signal.aborted) env.flash("Could not export the security report", "err");
-    } finally {
-      clearInterval(tick);
-      if (request && analysisRequest === request) {
-        analysisRequest = undefined;
-        setAnalysisProgress(undefined);
-      }
+      if (alive) env.flash("Could not export the security report", "err");
     }
   }
 
@@ -403,7 +372,7 @@ export default function SecurityView(): JSX.Element {
   }
 
   function act(b: Binding, e: KeyboardEvent) {
-    if (detailId() || accepting() || exportOpen() || analysisProgress()) return;
+    if (detailId() || accepting() || exportOpen() || exportDialogOpen()) return;
     if (b.action === "retry" || b.action === "secRefresh") return void load(false);
     if (b.action === "secExport") {
       if (canExport()) openExport();
@@ -732,27 +701,6 @@ export default function SecurityView(): JSX.Element {
             }
           />
         </div>
-      </Show>
-
-      <Show when={analysisProgress()}>
-        {(progress) => (
-          <Modal title="Analyzing the security report" onCancel={cancelAnalysis} noFoot>
-            <div class="sec-export-progress">
-              <progress aria-label="Security report analysis" max={progress().total || 1} value={progress().done} />
-              <p aria-live="polite">
-                {progress().total ? `${progress().done} of ${progress().total} problems processed` : "Preparing analysis…"}
-                {progress().total > 0 && progress().done === progress().total ? " · Preparing action plan" : ""}
-              </p>
-              <p class="sec-meta">{formatDuration(analysisElapsed())} elapsed</p>
-              <button
-                type="button"
-                class="btn"
-                ref={(button) => queueMicrotask(() => button.isConnected && button.focus())}
-                onClick={cancelAnalysis}
-              >Cancel</button>
-            </div>
-          </Modal>
-        )}
       </Show>
 
       <Show when={detailEntry()}>

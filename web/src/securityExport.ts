@@ -12,6 +12,7 @@ body { margin: 0; }
 main { max-width: 62rem; margin: 2rem auto; padding: 2.6rem 3.3rem; background: #fff; border: 1px solid #d7e0eb; border-radius: .65rem; }
 header { border-top: 5px solid #235b91; padding-top: 1.1rem; }
 h1, h2, h3, h4 { line-height: 1.2; break-after: avoid; }
+.app { margin: 0 0 .35rem; font-size: .87rem; font-weight: 700; color: #235b91; letter-spacing: .02em; }
 h1 { margin: 0 0 1.15rem; font-size: 2.55rem; letter-spacing: -.045em; }
 h2 { margin: 1.75rem 0 .6rem; padding-bottom: .36rem; border-bottom: 1px solid #cdd9e7; font-size: 1.5rem; color: #214f7c; }
 h3 { margin: 1.55rem 0 .35rem; font-size: 1.23rem; }
@@ -44,6 +45,9 @@ a { color: #14598d; text-underline-offset: .14em; }
 .toolbar button:hover { background: #e5edf7; }
 .problem { border: 1px solid #d7e0eb; border-radius: .4rem; padding: 0 1rem; margin: 0 0 .75rem; }
 .problem[open] { padding-bottom: .5rem; }
+.problem { scroll-margin-top: 3.5rem; }
+.top { position: fixed; right: 1.2rem; bottom: 1.2rem; padding: .4rem .8rem; font-size: .87rem; font-weight: 700; text-decoration: none; color: #fff; background: #235b91; border-radius: 2rem; box-shadow: 0 2px 8px rgb(25 43 67 / 30%); }
+html { scroll-behavior: smooth; }
 .problem > summary { cursor: pointer; padding: .65rem 0; break-after: avoid; }
 .problem > summary h3 { display: inline; margin: 0 0 0 .35rem; }
 .problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; }
@@ -65,7 +69,7 @@ a { color: #14598d; text-underline-offset: .14em; }
   th, td { padding-block: .32rem; }
   pre { padding-block: .5rem; }
   .new-page { break-before: page; }
-  .toolbar { display: none; }
+  .toolbar, .top { display: none; }
   .problem { border: 0; padding: 0; }
   p, li { widows: 2; orphans: 2; }
   header, dl { break-inside: avoid; }
@@ -75,15 +79,21 @@ function htmlCell(cell: Cell | string): string {
   if (typeof cell === "string") return exportText(cell);
   const text = exportText(cell.text);
   if (cell.url) return `<a href="${exportText(cell.url)}" rel="noreferrer">${text}</a>`;
+  if (cell.anchor) return `<a href="#${cell.anchor}">${text}</a>`;
   if (!cell.severity) return text;
   const [ink, fill] = SEVERITY_INK[cell.severity];
   return `<span class="chip" style="color:#${ink};background:#${fill}">${text}</span>`;
 }
 
 function htmlMetrics(entries: ReportDocument["meta"], className?: string): string {
-  return `<dl${className ? ` class="${className}"` : ""}>${entries.map(([key, value]) =>
-    `<div><dt>${exportText(key)}</dt><dd>${exportText(value)}</dd></div>`,
-  ).join("")}</dl>`;
+  return `<dl${className ? ` class="${className}"` : ""}>${entries.map(([key, value]) => {
+    // A severity tile takes its severity's colours.
+    const sev = SEVERITIES.find((s) => s === key.toLowerCase() && className === "metrics");
+    const [ink, fill] = sev ? SEVERITY_INK[sev] : [];
+    const tile = sev ? ` style="background:#${fill};border-top:3px solid #${ink}"` : "";
+    const text = sev ? ` style="color:#${ink}"` : "";
+    return `<div${tile}><dt${text}>${exportText(key)}</dt><dd${text}>${exportText(value)}</dd></div>`;
+  }).join("")}</dl>`;
 }
 
 function htmlBlock(block: Block): string {
@@ -120,6 +130,12 @@ function htmlBlock(block: Block): string {
 /** The only script in a report: fixed text, nothing from the cluster goes into it. */
 export const HTML_SCRIPT = `
 (() => {
+  // A link into a folded problem opens it.
+  addEventListener("click", (event) => {
+    const link = event.target.closest && event.target.closest('a[href^="#problem_"]');
+    const target = link && document.getElementById(link.hash.slice(1));
+    if (target) target.open = true;
+  });
   const bar = document.querySelector(".toolbar");
   if (!bar) return;
   const list = document.querySelector(".problems");
@@ -168,7 +184,7 @@ function htmlBody(blocks: Block[]): string {
       listed = inside = true;
       const next = blocks[i + 1];
       const sev = severityRankOf(next?.kind === "severity" ? next.cells[0] : undefined);
-      out.push(`<details class="problem" data-sev="${sev}" open><summary>${htmlBlock(block)}${next?.kind === "severity" ? htmlBlock(next) : ""}</summary>`);
+      out.push(`<details class="problem"${block.anchor ? ` id="${block.anchor}"` : ""} data-sev="${sev}" open><summary>${htmlBlock(block)}${next?.kind === "severity" ? htmlBlock(next) : ""}</summary>`);
       return;
     }
     if (block.kind === "heading" && listed) {
@@ -194,8 +210,9 @@ export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): str
 <style>${HTML_STYLE}</style>
 </head>
 <body><main>
-<header><h1>${REPORT_TITLE}</h1>${htmlMetrics(doc.meta)}</header>
+<header><p class="app">${exportText(doc.app)}</p><h1>${REPORT_TITLE}</h1>${htmlMetrics(doc.meta)}</header>
 ${htmlBody(doc.blocks)}
+<a class="top" href="#top" title="Back to the top">↑ Top</a>
 </main><script>${HTML_SCRIPT}</script></body>
 </html>
 `;

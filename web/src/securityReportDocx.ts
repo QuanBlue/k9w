@@ -1,5 +1,6 @@
 // The small set of Office Open XML parts used by a Word security report.
 import { exportText, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
+import { SEVERITIES } from "./security";
 import { zip } from "./zip";
 
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
@@ -66,6 +67,7 @@ function cellRun(cell: Cell | string, links: Hyperlinks): string {
   if (cell.url) {
     return `<w:hyperlink r:id="${links.id(cell.url)}">${run(cell.text, '<w:color w:val="14598D"/><w:u w:val="single"/>')}</w:hyperlink>`;
   }
+  if (cell.anchor) return `<w:hyperlink w:anchor="${cell.anchor}">${run(cell.text, '<w:color w:val="14598D"/><w:u w:val="single"/>')}</w:hyperlink>`;
   if (!cell.severity) return run(cell.text);
   const [ink, fill] = SEVERITY_INK[cell.severity];
   return run(cell.text, `<w:b/><w:color w:val="${ink}"/>${shade(fill)}`);
@@ -94,13 +96,23 @@ function wordMetrics(entries: ReportDocument["meta"], links: Hyperlinks, variant
     kind: "table",
     headers: entries.map(([label]) => label),
     widths: [25, 25, 25, 25],
-    rows: [entries.map(([, value]) => value)],
+    // A severity count takes its severity's colours.
+    rows: [entries.map(([label, value]) => {
+      const severity = variant === "metrics" ? SEVERITIES.find((s) => s === label.toLowerCase()) : undefined;
+      return severity ? { text: value, severity } : value;
+    })],
   }, links, variant);
 }
 
 function wordBlock(block: Block, links: Hyperlinks): string {
   switch (block.kind) {
-    case "heading": return p(run(block.text), `Heading${block.level}`, block.newPage ? "<w:pageBreakBefore/>" : "");
+    case "heading": {
+      const xml = p(run(block.text), `Heading${block.level}`, block.newPage ? "<w:pageBreakBefore/>" : "");
+      if (!block.anchor) return xml;
+      // A bookmark around the heading's paragraph: where the index links lead.
+      const id = block.anchor.split("_")[1];
+      return `<w:bookmarkStart w:id="${id}" w:name="${block.anchor}"/>${xml}<w:bookmarkEnd w:id="${id}"/>`;
+    }
     case "label": return p(run(block.text), "ReportLabel");
     case "paragraph": return p(run(block.text));
     case "lead": return p(run(block.text), "Normal", "<w:keepNext/>");
@@ -138,7 +150,7 @@ export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
       return id;
     },
   };
-  const body = p(run(REPORT_TITLE), "Title") + wordMetrics(doc.meta, links, "metadata") +
+  const body = p(run(doc.app), "ReportLabel") + p(run(REPORT_TITLE), "Title") + wordMetrics(doc.meta, links, "metadata") +
     doc.blocks.map((block) => wordBlock(block, links)).join("\n");
   const section = `<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="${A4_WIDTH}" w:h="${A4_HEIGHT}"/>` +
     `<w:pgMar w:top="850" w:right="${SIDE_MARGIN}" w:bottom="950" w:left="${SIDE_MARGIN}" w:header="400" w:footer="430" w:gutter="0"/></w:sectPr>`;

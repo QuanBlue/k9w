@@ -34,6 +34,8 @@ export const SEVERITY_INK: Record<Severity, readonly [text: string, fill: string
 export interface ReportMeta {
   cluster: string;
   exportedBy: string;
+  /** The k9w version that scanned, when the server tells it. */
+  version?: string;
   now?: Date;
   analysis?: ReportAnalysis;
 }
@@ -42,6 +44,8 @@ export interface Cell {
   text: string;
   severity?: Severity;
   url?: string;
+  /** The id of a heading in this report to go to. */
+  anchor?: string;
 }
 
 export interface Table {
@@ -53,13 +57,14 @@ export interface Table {
 
 export type Block =
   | Table
-  | { kind: "heading"; level: 1 | 2; text: string; newPage?: boolean }
+  | { kind: "heading"; level: 1 | 2; text: string; newPage?: boolean; anchor?: string }
   | { kind: "label" | "paragraph" | "lead" | "note" | "code"; text: string }
   | { kind: "list"; items: string[]; start?: number }
   | { kind: "severity"; cells: Cell[] }
   | { kind: "metrics"; entries: [label: string, value: string][] };
 
 export interface ReportDocument {
+  app: string;
   meta: [label: string, value: string][];
   blocks: Block[];
 }
@@ -121,6 +126,7 @@ function analysisBlocks(result: AnalysisResult | undefined): Block[] {
     }
   }
   append(parseBlocks(result.text));
+  if (result.note) blocks.push(note(result.note));
   return blocks;
 }
 
@@ -213,6 +219,8 @@ function problemBlocks(group: Finding[], advice: SecurityReport["advice"]): Bloc
   return blocks;
 }
 
+const problemAnchor = (at: number) => `problem_${at + 1}`;
+
 export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date): ReportDocument {
   const current = [...(report.findings ?? [])].sort(compareFindings);
   const active = current.filter((f) => !f.accepted);
@@ -251,7 +259,7 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
       : paragraph("The scan recorded no specific gaps. The coverage limits in the summary still apply."),
     heading("Problem index"),
     groups.length
-      ? table(["Severity", "Problem", "Affected objects", "Exposure"], [16, 46, 19, 19], groups.map((group) => {
+      ? table(["Severity", "Problem", "Affected objects", "Exposure"], [16, 46, 19, 19], groups.map((group, at) => {
         const first = group[0]!;
         const objects = new Set(group.flatMap((f) => affectedObjects(f).map((o) =>
           JSON.stringify([o.group ?? "", o.kind, o.namespace ?? "", o.name]),
@@ -259,7 +267,7 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
         const widest = group.reduce((a, b) => exposureRank(b.exposure) < exposureRank(a.exposure) ? b : a);
         // Accepted findings are not in the summary counts, so their row says why it is here.
         const title = group.every((f) => f.accepted) ? `${first.title} (accepted risk)` : first.title;
-        return [severityCell(first.severity), title, String(objects.size), exposure(widest)];
+        return [severityCell(first.severity), { text: title, anchor: problemAnchor(at) }, String(objects.size), exposure(widest)];
       }))
       : paragraph("There are no current findings in this report."),
   );
@@ -275,8 +283,9 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
   }
   if (groups.length) {
     blocks.push({ kind: "heading", level: 1, text: "Problem details", newPage: !analysis });
-    for (const group of groups) {
-      blocks.push(...problemBlocks(group, report.advice));
+    for (const [at, group] of groups.entries()) {
+      const [title, ...rest] = problemBlocks(group, report.advice);
+      blocks.push({ ...title!, anchor: problemAnchor(at) } as Block, ...rest);
       if (analysis) blocks.push(label("AI-generated analysis"), ...analysisBlocks(analysis.problems.get(group[0]!.id)));
     }
   }
@@ -295,6 +304,7 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
       : paragraph("There are no recently resolved findings in this report."),
   );
   return {
+    app: `Scanned by k9w${meta.version ? ` ${meta.version}` : ""} · Kubernetes web console`,
     meta: [
       ["Cluster", meta.cluster || "Unknown"],
       [report.finished ? "Scan finished" : "Scan started", timestamp(report.finished || report.started)],

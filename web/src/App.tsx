@@ -58,6 +58,7 @@ import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 import type { ViewContext } from "./ai/wire";
 import { visible } from "./text/visible";
+import { ExportJobHost } from "./securityExportJob";
 
 // Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
 // first paint of a table never waits for them and they cost nothing until they are opened.
@@ -1596,6 +1597,7 @@ export function App(props: AppProps): JSX.Element {
             <span class={`conn conn-${ws.state()}`} role="status" aria-live="polite">
               {connText()}
             </span>
+            <ExportJobHost />
           </div>
             <Toolbar
               canFilter={!!view()?.filter}

@@ -82,3 +82,15 @@ func TestSecurityAnalysisCancelsProviderAndReleasesSlot(t *testing.T) {
 		t.Fatalf("running slot after cancel: %+v", got)
 	}
 }
+
+func TestSecurityAnalysisKeepsAnAnswerCutAtTheLimit(t *testing.T) {
+	e := newEnv(t)
+	e.script(stepStop(StopMaxTokens, "Partial advice"), stepStop(StopMaxTokens, ""))
+	data := json.RawMessage(`{}`)
+	if got := e.svc.AnalyzeSecurity(t.Context(), idAlice, testIP, modelRef, data, false); got.Text != "Partial advice" || got.Note != noteReportCut || got.Code != "" {
+		t.Fatalf("cut answer: %+v", got)
+	}
+	if got := e.svc.AnalyzeSecurity(t.Context(), idAlice, testIP, modelRef, data, false); got.Code != "output_limit" || got.Text != "" {
+		t.Fatalf("cut before any text: %+v", got)
+	}
+}

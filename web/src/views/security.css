@@ -600,3 +600,9 @@
   width: 100%;
   accent-color: var(--accent);
 }
+
+.sec-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1ch;
+}

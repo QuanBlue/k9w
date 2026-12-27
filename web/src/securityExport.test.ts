@@ -53,8 +53,10 @@ describe("HTML security export", () => {
     const html = buildSecurityHtml(FAKE_REPORT, FAKE_EXPORT_META);
     expectReportOrder(html);
     expect(html).toMatch(/<h3>Management endpoint exposed<\/h3>[\s\S]+<h3>Container image has vulnerable packages<\/h3>/);
-    expect(html).toMatch(/Management endpoint exposed<\/td><td>2<\/td><td>Public \(config\)/);
-    expect(html).toMatch(/Container image has vulnerable packages<\/td><td>2<\/td><td>Cluster/);
+    expect(html).toMatch(/<a href="#problem_1">Management endpoint exposed<\/a><\/td><td>2<\/td><td>Public \(config\)/);
+    expect(html).toContain('id="problem_1"');
+    expect(html).toContain('href="#top"');
+    expect(html).toMatch(/Container image has vulnerable packages<\/a><\/td><td>2<\/td><td>Cluster/);
     expect(html.match(/<h3>Management endpoint exposed<\/h3>/g)).toHaveLength(1);
     expect(html.match(/<h4>Image vulnerabilities<\/h4>/g)).toHaveLength(1);
     expect(html).toContain('class="chip"');
@@ -65,7 +67,7 @@ describe("HTML security export", () => {
     expect(html).toContain('href="https://nvd.nist.gov/vuln/detail/CVE-2026-900101"');
     // One fixed script (fold and sort), nothing else active.
     expect(html.replace(`<script>${HTML_SCRIPT}</script>`, "")).not.toMatch(/<script|<link|@import|<img|src=/i);
-    expect(html).toContain('<details class="problem" data-sev="4" open>');
+    expect(html).toContain('<details class="problem" id="problem_1" data-sev="4" open>');
     expect(html).toContain("Expand all");
     expect(html).toContain('<table class="index">');
   });

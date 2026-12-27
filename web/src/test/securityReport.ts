@@ -162,5 +162,6 @@ export const FAKE_REPORT: SecurityReport = {
 export const FAKE_EXPORT_META = {
   cluster: "Shop staging (sample)",
   exportedBy: "alex.ops@example.test",
+  version: "v1.6.0",
   now: new Date("2026-12-26T08:40:14Z"),
 };

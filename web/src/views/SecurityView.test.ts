@@ -2,6 +2,7 @@
 // acceptance-case fixtures, hostile strings, CVE link validation, rights (canScan),
 // step-up scan/accept/end, assistant {findingId}, tabs, severity filter, empty coverage notice.
 
+import { ExportJobHost } from "../securityExportJob";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Me } from "../api";
 import type { Binding } from "../keys";
@@ -244,7 +245,7 @@ function mount(meOver: Partial<Me> = {}) {
       createComponent(EnvCtx.Provider as any, {
         value: ctx.env,
         get children() {
-          return createComponent(SecurityView as any, {});
+          return [createComponent(SecurityView as any, {}), createComponent(ExportJobHost as any, {})];
         },
       }),
     root,
@@ -376,8 +377,22 @@ describe("SecurityView", () => {
     option.props.onChange({ currentTarget: { checked: true } });
     findAll(m.root, "div").find((d) => d.props.role === "option" && textOf(d).includes("Word"))!.props.onClick();
     await vi.waitFor(() => expect(textOf(m.root)).toContain("1 of 3 problems processed"));
-    findAll(m.root, "button").find((b) => textOf(b) === "Cancel")!.props.onClick();
+    const press = async (name: string) => {
+      findAll(m.root, "button").find((b) => textOf(b) === name)!.props.onClick();
+      await flush();
+    };
+    // In the background it keeps running behind a chip, which opens it again.
+    await press("Run in background");
+    expect(textOf(m.root)).not.toContain("Analyzing the security report");
+    findAll(m.root, "button").find((b) => textOf(b).includes("AI report 1/3"))!.props.onClick();
     await flush();
+    // Cancel asks first; only Stop ends the analysis.
+    await press("Cancel");
+    expect(textOf(m.root)).toContain("Stop the analysis?");
+    expect(h.analyze.mock.calls[0]![1].aborted).toBe(false);
+    await press("Keep waiting");
+    await press("Cancel");
+    await press("Stop analysis");
     expect(h.analyze.mock.calls[0]![1].aborted).toBe(true);
     expect(textOf(m.root)).not.toContain("Analyzing the security report");
     expect(h.download).not.toHaveBeenCalled();

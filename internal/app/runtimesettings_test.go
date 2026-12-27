@@ -76,7 +76,7 @@ func TestRuntimeSettingsBackToDeployment(t *testing.T) {
 	if ov := rs.Overrides(); ov["exec-idle-timeout"] == "" {
 		t.Fatalf("no override: %v", ov)
 	}
-	for _, r := range (&settingsAPI{cfg: &base, runtime: rs}).rows(nil) {
+	for _, r := range (&settingsAPI{cfg: &base, runtime: rs}).rows(t.Context(), nil) {
 		if r.Key == "exec-idle-timeout" && (r.Default != own || r.Source != "web") {
 			t.Fatalf("row %+v, want the default %s of the chart", r, own)
 		}

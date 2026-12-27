@@ -98,7 +98,7 @@ k9w only answers for the host in `externalURL`.
 | `imagePullSecrets` | `[]` | Registry pull Secret references (`[{name: ...}]`) for air-gapped or private registries |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
 | `replicaCount` | `1` | Pods, 1 to 10; state is kept in Secrets, no database |
-| `security.enabled`, `security.schedule` | `false`, `0 2 * * *` | Cluster security checks and their schedule |
+| `security.enabled`, `security.schedule` | `false`, `0 2 * * *` | Cluster security checks and their deployment schedule (02:00 UTC by default). With the default schedule, a super-admin can change it live in **Admin > Security > Security scans**. A custom Helm value locks the row. Use `off` for manual scans only |
 | `security.probe.enabled`, `security.skipNamespaces` | `true`, `[]` | Probe workload endpoints when security checks are enabled, skipping these namespaces |
 | `security.scanner.enabled`, `security.scanner.schedule` | `false`, `30 0 * * *` | Optional scanner CronJob |
 | `networkPolicy.enabled` | `true` | Limit the pod's ports |

@@ -458,6 +458,24 @@ describe("SecurityView", () => {
     m.dispose();
   });
 
+  it("updates the next scan on refresh and keeps manual Scan when automatic scans are off", async () => {
+    const m = mount();
+    await flush();
+    const next = () => findAll(m.root, "span").find((s) => "data-sec-next" in s.props);
+    const refresh = findAll(m.root, "button").find((b) => textOf(b).includes("Refresh"))!;
+    const first = textOf(next()!);
+    h.report = { ...h.report!, next: "2026-12-31T02:00:00Z" };
+    refresh.props.onClick();
+    await flush();
+    expect(textOf(next()!)).not.toBe(first);
+    h.report = { ...h.report, next: undefined };
+    refresh.props.onClick();
+    await flush();
+    expect(next()).toBeUndefined();
+    expect(findAll(m.root, "button").find((b) => "data-sec-scan" in b.props)?.props.disabled).toBe(false);
+    m.dispose();
+  });
+
   it("opens detail panel with risk, evidence, Via chain, paths, Rotate these, copyable sample, open/edit, and assistant", async () => {
     const m = mount();
     await flush();

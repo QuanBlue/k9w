@@ -4,12 +4,12 @@
 import { ApiError, type DebugImage, type SettingGroup, type SettingInfo, type SettingKind } from "./api";
 import { nsProblem } from "./access";
 import { debugImageDescriptionProblem, debugImageProblem, MAX_DEBUG_IMAGES, normalizeImageRef } from "./imageRef";
+import { describeScanSchedule } from "./securitySchedule";
 
 export type SettingsSection = "security" | "server" | "backup";
 
-/** Security = sessions + access; Server = features + debug + state + network, in this order; Backup's object storage = backup. */
 export const SECTION_GROUPS: Record<SettingsSection, readonly SettingGroup[]> = {
-  security: ["sessions", "access"],
+  security: ["sessions", "access", "security"],
   server: ["features", "debug", "state", "network"],
   backup: ["backup"],
 };
@@ -17,6 +17,7 @@ export const SECTION_GROUPS: Record<SettingsSection, readonly SettingGroup[]> = 
 export const GROUP_TITLES: Record<SettingGroup, string> = {
   sessions: "Sessions",
   access: "Access",
+  security: "Security scans",
   features: "Features",
   debug: "Debug",
   state: "State",
@@ -116,6 +117,7 @@ export const needsConfirm = (cs: readonly Change[]): boolean => cs.some((c) => c
 export function showValue(kind: SettingKind, v: string): string {
   if (kind === "secret") return v === "" ? "(not set)" : "••••••••";
   if (kind === "bool") return normalize(kind, v) === "true" ? "on" : "off";
+  if (kind === "cron") return describeScanSchedule(v);
   if (kind === "json-list") {
     const rows = parseDebugImages(v);
     if (rows.length === 0) return "(empty)";

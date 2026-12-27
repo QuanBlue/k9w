@@ -52,6 +52,7 @@ import {
 } from "../security";
 import { lastMembers } from "../groups";
 import type { SecurityExportKind } from "../securityExport";
+import { formatNextScan } from "../securitySchedule";
 import { createTableModel } from "../table/model";
 import { isPageHidden, onVisibilityChange } from "../viewLoad";
 import { writeErrorText } from "../writes";
@@ -519,9 +520,7 @@ export default function SecurityView(): JSX.Element {
                   {scanStateLabel()}
                 </span>
                 <Show when={report()?.next}>
-                  <span class="sec-meta" data-sec-next="">
-                    Next scan {formatTimestamp(report()!.next)}
-                  </span>
+                  {(next) => <span class="sec-meta" data-sec-next="">Next scan {formatNextScan(next())}</span>}
                 </Show>
                 <Show when={report() && report()!.state !== "never" && !(running() && !report()!.finished)}>
                   <span class="sec-meta" data-sec-checked="">

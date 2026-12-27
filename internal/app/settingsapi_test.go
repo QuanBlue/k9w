@@ -200,7 +200,7 @@ func TestSettingsGet(t *testing.T) {
 	m := r.json()
 	rows, _ := m["settings"].([]any)
 	// The backup keys are in Admin > Backup (backupSettingsAPI).
-	if want := len(settings.Keys) - len(settings.InGroup(settings.GroupBackup)); len(rows) != want {
+	if want := len(settings.Keys) - len(settings.InGroup(settings.GroupBackup)) - len(settings.InGroup(settings.GroupSecurity)); len(rows) != want {
 		t.Fatalf("%d rows, want %d", len(rows), want)
 	}
 	byKey := map[string]map[string]any{}

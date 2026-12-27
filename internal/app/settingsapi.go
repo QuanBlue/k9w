@@ -70,10 +70,11 @@ type settingsAPI struct {
 	// managed: in a cluster without k9w-settings, all settings are read-only,
 	// set by the chart values. get shows the effective values; put and confirm
 	// answer 409. When runtime is set, runtime-safe settings edit live.
-	managed       bool
-	runtime       *runtimeSettings
-	started       time.Time
-	sweeperStatus func() kube.DebugSweeperStatus
+	managed                 bool
+	runtime                 *runtimeSettings
+	started                 time.Time
+	sweeperStatus           func() kube.DebugSweeperStatus
+	securityScheduleVisible func(context.Context) bool
 }
 
 func (s *settingsAPI) sweeper() kube.DebugSweeperStatus {
@@ -140,6 +141,8 @@ type settingRow struct {
 	// that changes it is refused (errDeploymentSet). A console value stored
 	// before this rule still applies and can be removed.
 	DeploymentSet bool `json:"deploymentSet,omitempty"`
+	// Next is the next scheduled security scan, when automatic scans are on.
+	Next *time.Time `json:"next,omitempty"`
 }
 
 // errDeploymentSet refuses a console write that changes a value the deployment
@@ -186,7 +189,7 @@ type pendingView struct {
 // settings file overrides (nil in a cluster, where there is none). None of the
 // settings is a secret: they are flags such as timeouts, feature switches and
 // addresses.
-func (s *settingsAPI) rows(web map[string]string) []settingRow {
+func (s *settingsAPI) rows(ctx context.Context, web map[string]string) []settingRow {
 	rows := make([]settingRow, 0, len(settings.Keys))
 	cfg := s.cfg
 	var ov map[string]string
@@ -220,6 +223,21 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 		row := settingRow{
 			Key: k.Name, Group: k.Group, Value: val, Default: k.Default,
 			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: cfg.Usage[k.Name], Options: k.Options,
+		}
+		if k.Group == settings.GroupSecurity {
+			if s.securityScheduleVisible == nil || !s.securityScheduleVisible(ctx) {
+				continue
+			}
+			if base != nil {
+				row.Default = settings.Value(base, k.Name)
+			} else if s.managed {
+				row.Default = val
+			}
+			if schedule := cfg.SecurityCheck.Schedule; schedule != nil {
+				if next := schedule.Next(s.now().UTC()); !next.IsZero() {
+					row.Next = &next
+				}
+			}
 		}
 		if s.runtime != nil {
 			// What a reset brings back: the value of the Helm chart, not the one
@@ -271,21 +289,21 @@ func (s *settingsAPI) denied(r *http.Request, sess auth.Session, keys []string) 
 // managedHint tells the console why the settings cannot be edited in a cluster.
 const managedHint = "These are the values this pod runs with. In a cluster they come from the Helm chart values (flags and environment of the Deployment): change them with helm upgrade --set and the pod restarts."
 
-const liveClusterHint = "Runtime settings (features, session, exec and state timeouts, log level, timezone) apply live across replicas via Secret k9w-settings without restarting pods. Deployment settings stay read-only and come from Helm chart values."
+const liveClusterHint = "Runtime settings (features, session, exec and state timeouts, security scan schedule, log level, timezone) apply live across replicas via Secret k9w-settings without restarting pods. Deployment settings stay read-only and come from Helm chart values."
 
 // getManaged answers GET in a cluster: the effective values, read-only.
-func (s *settingsAPI) getManaged(w http.ResponseWriter) {
+func (s *settingsAPI) getManaged(ctx context.Context, w http.ResponseWriter) {
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
-		"settings": s.rows(nil), "pending": nil, "file": "",
+		"settings": s.rows(ctx, nil), "pending": nil, "file": "",
 		"restartedAt": s.started.UTC().Format(time.RFC3339Nano),
 		"readOnly":    true, "hint": managedHint,
 		"debugSweeper": s.sweeper(),
 	})
 }
 
-func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
+func (s *settingsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 	if s.runtime != nil {
-		rows := s.rows(nil)
+		rows := s.rows(r.Context(), nil)
 		warns := s.runtime.Warnings()
 		for i := range rows {
 			if rows[i].Key == "feature-debug" && rows[i].Value == "true" && s.cfg != nil && !s.cfg.Features.Debug {
@@ -308,7 +326,7 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 		return nil
 	}
 	if s.managed {
-		s.getManaged(w)
+		s.getManaged(r.Context(), w)
 		return nil
 	}
 	if s.sup == nil {
@@ -318,7 +336,7 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	if err != nil {
 		return settingsErr(http.StatusInternalServerError, "settings_unreadable", "cannot read the settings file")
 	}
-	rows := s.rows(f.Values)
+	rows := s.rows(r.Context(), f.Values)
 	var pending *pendingView
 	if p := f.Pending; p != nil {
 		pending = &pendingView{Deadline: p.Deadline, Keys: p.Keys, SecondsLeft: max(0, int(p.Deadline.Sub(s.now()).Round(time.Second)/time.Second))}

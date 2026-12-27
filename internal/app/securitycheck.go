@@ -56,6 +56,15 @@ func (a *App) securityOn(ctx context.Context, cfg *config.Config, cluster string
 	return *rec.Enabled
 }
 
+func (a *App) securityScheduleVisible(ctx context.Context, cfg *config.Config) bool {
+	if cfg.Features.Security {
+		return true
+	}
+	return slices.ContainsFunc(a.Clusters.Known(), func(c clusters.Info) bool {
+		return a.securityOn(ctx, cfg, c.ID, false)
+	})
+}
+
 func (a *App) newSecurityCheck(ctx context.Context, cfg *config.Config, d Deps, dataDir string, own []netip.Addr, now func() time.Time, log *slog.Logger, aud audit.Auditor) *secscan.Service {
 	var key []byte
 	if a.keys != nil {
@@ -69,9 +78,13 @@ func (a *App) newSecurityCheck(ctx context.Context, cfg *config.Config, d Deps, 
 	if engine.Scan != nil {
 		scan = a.securityScan(cfg, engine, now)
 	}
+	schedule := cfg.SecurityCheck.Schedule
+	if a.runtime != nil {
+		schedule = a.runtime.Effective().SecurityCheck.Schedule
+	}
 	return secscan.NewService(ctx, secscan.ServiceOptions{
 		Backend: securityStateBackend(cfg, d, dataDir, log), Key: key, Now: now, Logger: log,
-		Schedule: cfg.SecurityCheck.Schedule,
+		Schedule: schedule,
 		Clusters: func() []string {
 			var ids []string
 			for _, c := range a.Clusters.Known() {

@@ -134,7 +134,7 @@ func TestSettingsAPIRemainingBranches(t *testing.T) {
 	}
 
 	// rows() sets Source="default" when cfg.Sources lacks the key.
-	rows := s.rows(nil)
+	rows := s.rows(t.Context(), nil)
 	if len(rows) == 0 || rows[0].Source != "default" {
 		t.Fatalf("rows default source: %+v", rows[:1])
 	}

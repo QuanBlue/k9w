@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal, mergeProps } from "solid-js";
-import type { SettingInfo, SettingsState } from "../api";
+import { ApiError, type SettingInfo, type SettingsState } from "../api";
 import { MANAGED_SETTINGS_TEXT, presetSettingFocus } from "../adminSettings";
 import type { Binding } from "../keys";
 import { createRouter } from "../router";
@@ -2176,6 +2176,78 @@ describe("SettingsSection: wording, read-only rows and odd page states", () => {
     const row = (id: string) => findAll(root, "div").find((d) => d.props.id === `set-row-${id}`)!;
     return { root, flash, act, row, st: () => st, api: () => api, dispose };
   }
+
+  const schedule = setting({
+    key: "security-schedule",
+    group: "security",
+    kind: "cron",
+    value: "CRON_TZ=UTC 0 2 * * *",
+    default: "CRON_TZ=UTC 0 2 * * *",
+    next: "2026-12-28T02:00:00Z",
+  });
+  const securityPage = { state: { live: true }, props: { section: "security" } };
+
+  it("edits the scan schedule with friendly controls, discards, and saves manual-only mode live", async () => {
+    const m = await mount([schedule], securityPage);
+    const select = (id: string) => findAll(m.root, "button").find((b) => b.props.id === id || b.props["aria-label"] === id)!;
+    const pick = (id: string, value: string) => {
+      select(id).props.onClick({ detail: 1 });
+      const choice = findAll(m.root, "li").find((li) => li.props.role === "option" && li.props["data-value"] === value)!;
+      choice.props.onClick({ preventDefault: vi.fn() });
+    };
+    const mode = "set-in-security-schedule";
+    const time = () => findAll(m.root, "input").find((i) => i.props.type === "time")!;
+    expect(textOf(m.root)).toContain("Security scans");
+    expect(textOf(m.root)).toContain("Daily at 02:00 (UTC)");
+    expect(textOf(m.root)).toContain("Next scan");
+    expect(select(mode).props["data-value"]).toBe("daily");
+    expect(time().props.value).toBe("02:00");
+
+    pick(mode, "weekly");
+    pick("Day of the week", "5");
+    time().props.onChange({ currentTarget: { value: "18:45" } });
+    pick("Scan timezone", "Asia/Bangkok");
+    expect(m.st().changes().map((c) => c.to)).toEqual(["CRON_TZ=Asia/Bangkok 45 18 * * 5"]);
+    expect(textOf(m.root)).toContain("Next scan on the saved schedule");
+    m.act("settingDiscard");
+    expect(select(mode).props["data-value"]).toBe("daily");
+    expect(time().props.value).toBe("02:00");
+
+    pick(mode, "custom");
+    const cron = findAll(m.root, "input").find((i) => i.props["aria-label"] === "Cron expression")!;
+    expect(cron.props.value).toBe(schedule.value);
+    cron.props.onInput({ currentTarget: { value: "0 2 30 2 *" } });
+    m.act("settingSave");
+    h.putSettings.mockRejectedValueOnce(new ApiError(400, "invalid_setting", "--security-schedule: the schedule has no upcoming run"));
+    await m.st().applySummary();
+    expect(textOf(m.root)).toContain("the schedule has no upcoming run");
+
+    pick(mode, "off");
+    m.act("settingSave");
+    h.putSettings.mockResolvedValueOnce({ restarting: false });
+    h.getSettings.mockResolvedValueOnce({ settings: [{ ...schedule, value: "off", source: "web", next: undefined }], live: true });
+    await m.st().applySummary();
+    expect(h.putSettings).toHaveBeenLastCalledWith({ "security-schedule": "off" });
+    expect(m.flash).toHaveBeenLastCalledWith("settings saved: applied live", "ok");
+    expect(textOf(m.root)).toContain("Manual scans only");
+    expect(textOf(m.root)).not.toContain("Next scan");
+    m.dispose();
+  });
+
+  it("hides the scan section without the feature and allows a Helm-locked row to remove a previous override", async () => {
+    const hidden = await mount([], securityPage);
+    expect(textOf(hidden.root)).not.toContain("Security scans");
+    hidden.dispose();
+
+    const m = await mount([{ ...schedule, source: "web", default: "off", deploymentSet: true }], securityPage);
+    const control = findAll(m.root, "button").find((b) => b.props.id === "set-in-security-schedule")!;
+    const reset = findAll(m.root, "button").find((b) => b.props["aria-label"] === "Revert security-schedule to Helm")!;
+    expect(control.props.disabled).toBe(true);
+    expect(reset.props.disabled).toBe(false);
+    reset.props.onClick();
+    expect(m.st().changes().map((c) => c.to)).toEqual([null]);
+    m.dispose();
+  });
 
   it("names what set a row: a Helm value without a known key, or the environment", async () => {
     const odd = await mount([setting({ key: "made-up", group: "network", source: "helm", deploymentSet: true })], { state: { live: true } });

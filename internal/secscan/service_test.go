@@ -227,7 +227,7 @@ func TestSecurityExpiredLeaseAndScheduledSlot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.start(t.Context(), "default", Trigger{}, slot); !errors.Is(err, errAlreadyRun) {
+	if err := s.start(t.Context(), "default", Trigger{}, slot, nil); !errors.Is(err, errAlreadyRun) {
 		t.Fatalf("replayed schedule slot: %v", err)
 	}
 	run, err := s.Report(t.Context(), "default")
@@ -236,6 +236,75 @@ func TestSecurityExpiredLeaseAndScheduledSlot(t *testing.T) {
 	}
 	if err := s.Start(t.Context(), "default", Trigger{}); err != nil {
 		t.Fatalf("expired lease did not allow a scan: %v", err)
+	}
+}
+
+type scanScheduleFunc func(time.Time) time.Time
+
+func (f scanScheduleFunc) Next(now time.Time) time.Time { return f(now) }
+
+func TestSecurityScheduleChangesReplacePendingTimer(t *testing.T) {
+	ctx := t.Context()
+	events := make(chan ScanEvent, 8)
+	s := NewService(ctx, ServiceOptions{
+		Backend:  store.NewMemoryBackend(),
+		Clusters: func() []string { return []string{"default"} },
+		Scan:     func(context.Context, string) (Result, error) { return Result{}, nil },
+		Audit:    func(ev ScanEvent) { events <- ev },
+	})
+	t.Cleanup(s.Close)
+	waitEvent := func() ScanEvent {
+		t.Helper()
+		select {
+		case ev := <-events:
+			return ev
+		case <-time.After(3 * time.Second):
+			t.Fatal("scan event did not arrive")
+			return ScanEvent{}
+		}
+	}
+
+	oldTimer := make(chan time.Time, 1)
+	s.SetSchedule(scanScheduleFunc(func(now time.Time) time.Time {
+		next := now.Add(time.Hour)
+		oldTimer <- next
+		return next
+	}))
+	var oldSlot time.Time
+	select {
+	case oldSlot = <-oldTimer:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduler did not wake from off")
+	}
+	_, changed := s.scheduleSnapshot()
+	var firstSlot time.Time
+	s.SetSchedule(scanScheduleFunc(func(now time.Time) time.Time {
+		if firstSlot.IsZero() {
+			firstSlot = now.Add(40 * time.Millisecond)
+		}
+		if now.Before(firstSlot) {
+			return firstSlot
+		}
+		return time.Time{}
+	}))
+	if ev := waitEvent(); !ev.Started || ev.Trigger.User != "system" {
+		t.Fatalf("replacement timer did not start the scheduled scan: %+v", ev)
+	}
+	if ev := waitEvent(); ev.Started || !ev.OK {
+		t.Fatalf("scheduled scan did not finish: %+v", ev)
+	}
+	s.SetSchedule(nil)
+	if err := s.start(ctx, "default", Trigger{}, oldSlot, changed); !errors.Is(err, errRescheduled) {
+		t.Fatalf("an obsolete schedule can still claim a scan: %v", err)
+	}
+	if r, err := s.Report(ctx, "default"); err != nil || r.Next != nil {
+		t.Fatalf("manual-only report: %+v %v", r, err)
+	}
+	if err := s.Start(ctx, "default", Trigger{User: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(); !ev.Started || ev.Trigger.User != "admin" {
+		t.Fatalf("manual scan did not start while scheduling was off: %+v", ev)
 	}
 }
 

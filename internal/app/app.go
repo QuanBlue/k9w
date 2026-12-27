@@ -714,17 +714,22 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			}
 			return kube.DebugSweeperStatus{Enabled: false, LastError: a.sweeperInitErr}
 		}
+		securityScheduleVisible := func(ctx context.Context) bool { return a.securityScheduleVisible(ctx, cfg) }
 		if cfg.Mode == config.ModeInCluster {
 			// Runtime overrides persist in Secret k9w-settings when available;
 			// deployment settings and groups still come from Helm chart values.
-			(&settingsAPI{cfg: cfg, svc: svc, audit: opts.Audit, now: now, policy: svc.GroupPolicy(), managed: a.runtime == nil, runtime: a.runtime, started: now(), sweeperStatus: sweeperStatus}).mount(adm)
+			(&settingsAPI{
+				cfg: cfg, svc: svc, audit: opts.Audit, now: now, policy: svc.GroupPolicy(),
+				managed: a.runtime == nil, runtime: a.runtime, started: now(), sweeperStatus: sweeperStatus,
+				securityScheduleVisible: securityScheduleVisible,
+			}).mount(adm)
 			mountManagedGroups(adm, svc)
 		}
 		if cfg.UsersFile != "" {
 			(&settingsAPI{
 				sup: d.Supervisor, cfg: cfg, users: a.users, svc: svc, audit: opts.Audit, now: now, restore: a.restore,
 				version: d.Version, checkCluster: d.ClusterCheck, policy: svc.GroupPolicy(), log: log,
-				refuseKubeconfig: d.KubeconfigPolicy, sweeperStatus: sweeperStatus,
+				refuseKubeconfig: d.KubeconfigPolicy, sweeperStatus: sweeperStatus, securityScheduleVisible: securityScheduleVisible,
 			}).mount(adm)
 			rbac := d.RBAC
 			var rbacOnce sync.Once
@@ -981,6 +986,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.tgAPI = tgAPI
 	}
 	a.securityCheck = a.newSecurityCheck(ctx, cfg, d, dataDir, cnp.Own, now, log, opts.Audit)
+	if a.runtime != nil {
+		a.runtime.SetOnSecuritySchedule(a.securityCheck.SetSchedule)
+	}
 	opts.SecurityCheck = a.securityCheck
 	opts.SecurityCheckOn = func(ctx context.Context, cluster string, fresh bool) bool {
 		return a.securityOn(ctx, cfg, cluster, fresh)

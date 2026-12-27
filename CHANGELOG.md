@@ -10,6 +10,18 @@ All notable changes to k9w are listed here. The format follows
 ### Added
 
 - Admin > Security lets super-admins set a daily, weekly, or custom security scan schedule, or run scans manually. Changes apply live across replicas on Helm deployments with the default schedule.
+- The HTML security report folds each problem, with **Expand all**, **Collapse all** and sorting by severity, links from the problem index to the details, and a back-to-top button.
+- A security report export with AI analysis can run in the background; a progress chip reopens it.
+
+### Changed
+
+- The security report has a cover page with the k9w logo, the scanner version and the summary, and shows Critical in red, High in orange, Medium in yellow and Low in blue.
+- Leaving a running AI analysis asks first; only **Stop analysis** ends it.
+- The security check's scan steps show which parts are done, running or waiting, and the findings tree is easier to read.
+
+### Fixed
+
+- AI analysis in the security report no longer drops an answer that reached the length limit.
 
 ## [1.5.3] - 2026-12-27
 

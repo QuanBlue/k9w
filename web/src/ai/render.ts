@@ -176,7 +176,7 @@ export function inline(s: string, depth = 0): Inline[] {
  * index of the closing line (or the last line when the fence is not closed: the answer is
  * still streaming, so it runs to the end). The closer is the same marker, at least as long.
  */
-function readFence(lines: string[], at: number, f: RegExpExecArray): { block: Block; end: number } {
+function readFence(lines: string[], at: number, f: RegExpExecArray, endings?: string[]): { block: Block; end: number } {
   const indent = f[1]!.length;
   const marker = f[2]!;
   const closer = new RegExp("^\\s*" + (marker[0] === "`" ? "`" : "~") + "{" + marker.length + ",}\\s*$");
@@ -187,10 +187,11 @@ function readFence(lines: string[], at: number, f: RegExpExecArray): { block: Bl
     const l = lines[i]!;
     let k = 0;
     while (k < indent && k < l.length && (l[k] === " " || l[k] === "\t")) k++;
+    if (i > at + 1) body.push(endings?.[i - 1] ?? "\n");
     body.push(l.slice(k));
     i++;
   }
-  return { block: { t: "code", lang: f[3] ?? "", text: body.join("\n") }, end: i };
+  return { block: { t: "code", lang: f[3] ?? "", text: body.join("") }, end: i };
 }
 
 // ---- tables ----
@@ -300,7 +301,7 @@ function startsBlock(l: string): boolean {
   return FENCE.test(l) || BULLET.test(l) || NUMBERED.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || /^\s*\|/.test(l);
 }
 
-function parseLines(lines: string[]): Block[] {
+function parseLines(lines: string[], endings?: string[]): Block[] {
   const blocks: Block[] = [];
   let para: string[] = [];
   const flushPara = () => {
@@ -312,7 +313,7 @@ function parseLines(lines: string[]): Block[] {
     const f = FENCE.exec(line);
     if (f && f[1]!.length <= 3) {
       flushPara();
-      const r = readFence(lines, i, f);
+      const r = readFence(lines, i, f, endings);
       blocks.push(r.block);
       i = r.end;
       continue;
@@ -335,9 +336,10 @@ function parseLines(lines: string[]): Block[] {
     if (QUOTE.test(line)) {
       flushPara();
       const inner: string[] = [];
+      const start = i;
       while (i < lines.length && QUOTE.test(lines[i]!)) inner.push(lines[i++]!.replace(/^ {0,3}>\s?/, ""));
+      blocks.push({ t: "quote", blocks: parseLines(inner, endings?.slice(start, i)) });
       i--;
-      blocks.push({ t: "quote", blocks: parseLines(inner) });
       continue;
     }
     if (line.includes("|")) {
@@ -351,7 +353,7 @@ function parseLines(lines: string[]): Block[] {
     }
     if (BULLET.test(line) || NUMBERED.test(line)) {
       flushPara();
-      i = readList(lines, i, blocks);
+      i = readList(lines, i, blocks, endings);
       continue;
     }
     para.push(line);
@@ -364,10 +366,11 @@ interface Item {
   text: string;
   check: boolean | null;
   body: string[];
+  endings: string[];
 }
 
 /** Reads the list that starts at lines[at] into `blocks`; returns the index of its last line. */
-function readList(lines: string[], at: number, blocks: Block[]): number {
+function readList(lines: string[], at: number, blocks: Block[], endings?: string[]): number {
   const first = lines[at]!;
   const fb = BULLET.exec(first);
   const fn = fb ? null : NUMBERED.exec(first);
@@ -380,7 +383,11 @@ function readList(lines: string[], at: number, blocks: Block[]): number {
   };
   const mkItem = (text: string): Item => {
     const t = /^\[( |x|X)\](?:\s+(.*))?$/.exec(text);
-    return t ? { text: t[2] ?? "", check: t[1] !== " ", body: [] } : { text, check: null, body: [] };
+    return { text: t ? t[2] ?? "" : text, check: t ? t[1] !== " " : null, body: [], endings: [] };
+  };
+  const appendBody = (item: Item, line: string, index: number) => {
+    item.body.push(line);
+    if (endings) item.endings.push(endings[index] ?? "\n");
   };
   const items: Item[] = [mkItem(marker(first)!.text)];
   // Lines indented to the item's text belong to it (nested lists, fences, tables, paragraphs).
@@ -398,15 +405,15 @@ function readList(lines: string[], at: number, blocks: Block[]): number {
       if (m && m.indent <= base + 1 && !HR.test(nl)) {
         items.push(mkItem(m.text));
       } else if (leading(nl) >= cut) {
-        for (let q = i + 1; q < k; q++) cur.body.push("");
-        cur.body.push(nl.slice(cut));
+        for (let q = i + 1; q < k; q++) appendBody(cur, endings ? lines[q]!.slice(cut) : "", q);
+        appendBody(cur, nl.slice(cut), k);
       } else break;
       i = k;
       continue;
     }
     const m = marker(next);
     if (m && m.indent <= base + 1 && !HR.test(next)) items.push(mkItem(m.text));
-    else if (leading(next) >= cut) cur.body.push(next.slice(cut));
+    else if (leading(next) >= cut) appendBody(cur, next.slice(cut), i + 1);
     else break;
     i++;
   }
@@ -418,7 +425,7 @@ function readList(lines: string[], at: number, blocks: Block[]): number {
     const text = [it.text];
     while (k < it.body.length && it.body[k]!.trim() !== "" && !startsBlock(it.body[k]!)) text.push(it.body[k++]!.trim());
     inl.push(inline(text.join("\n")));
-    subs.push(parseLines(it.body.slice(k)));
+    subs.push(parseLines(it.body.slice(k), endings ? it.endings.slice(k) : undefined));
   }
   const extra = {
     ...(subs.some((s) => s.length) ? { subs } : {}),
@@ -429,8 +436,11 @@ function readList(lines: string[], at: number, blocks: Block[]): number {
 }
 
 /** Parses an answer. A fence or table that is not finished yet (the answer is still streaming) is drawn as far as it goes. */
-export function parseBlocks(src: string): Block[] {
-  return parseLines(visible(src).replace(/\r\n?/g, "\n").split("\n"));
+export function parseBlocks(src: string, { preserveFenceLineEndings = false } = {}): Block[] {
+  const text = visible(src);
+  if (!preserveFenceLineEndings) return parseLines(text.split(/\r\n?|\n/));
+  const parts = text.split(/(\r\n?|\n)/);
+  return parseLines(parts.filter((_, i) => i % 2 === 0), parts.filter((_, i) => i % 2 === 1));
 }
 
 /**

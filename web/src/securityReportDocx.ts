@@ -56,8 +56,8 @@ ${paraStyle("ReportMeta", "Report metadata", keep + spacing(0, 110), font(REPORT
 ${paraStyle("ReportNote", "Report note", "<w:pBdr>" + border("left", REPORT_LIGHT.logo, 16) + "</w:pBdr>" + shade(REPORT_LIGHT["hit-bg"]) + spacing(55, 120) + '<w:ind w:left="108" w:right="108"/>', font(REPORT_LIGHT["hit-fg"], 21))}
 ${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), font(REPORT_LIGHT["cursor-fg"], 18, true))}
 ${paraStyle("ReportCell", "Report table cell", spacing(0, 0), font(REPORT_LIGHT.text, 18))}
-${paraStyle("ReportCode", "Report code", "<w:keepLines/>" + shade(REPORT_LIGHT.bg) + spacing(35, 110) + '<w:ind w:left="100" w:right="100"/>',
-    MONO + font(REPORT_LIGHT.text, 19))}
+${paraStyle("ReportCode", "Report code", "<w:keepLines/>" + shade(CODE_COLORS.background) + spacing(35, 110) + '<w:ind w:left="100" w:right="100"/>',
+    MONO + font(CODE_COLORS.text, 19))}
 ${paraStyle("ReportList", "Report list item", spacing(0, 75) + '<w:ind w:left="245" w:hanging="245"/>', font(REPORT_LIGHT.text, 21))}
 ${paraStyle("Footer", "footer", "<w:pBdr>" + border("top", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(95, 0) + '<w:jc w:val="right"/>', font(REPORT_LIGHT.dim, 18))}
 </w:styles>`;
@@ -175,7 +175,7 @@ function wordBlock(block: Block, links: Hyperlinks, metadata?: Extract<Block, { 
     case "note": return p(textRuns(block.text), "ReportNote");
     case "code":
       return p(reportCodeTokens(block.text, block.language).map(({ text, tone }) =>
-        run(text, tone ? ink(CODE_COLORS[tone]) : ""),
+        run(text, (tone === "comment" ? "<w:i/>" : "") + (tone ? ink(CODE_COLORS[tone]) : "")),
       ).join(""), "ReportCode");
     case "list": return block.items.map((item, i) => {
       const marker = block.start === undefined ? "•" : `${block.start + i}.`;

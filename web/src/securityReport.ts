@@ -31,7 +31,7 @@ export const SEVERITY_INK: Record<Severity, SeverityPalette> = {
   critical: ["B91C1C", "FEE2E2"],
   high: ["C2410C", "FFEDD5"],
   medium: ["854D0E", "FEF9C3"],
-  low: ["20558B", "E6F0FC"],
+  low: ["444444", "EEEEEE"],
 };
 
 /** Text and fill for a problem header. */
@@ -39,7 +39,7 @@ export const SEVERITY_SOLID: Record<Severity, SeverityPalette> = {
   critical: ["FFFFFF", "DC2626"],
   high: ["FFFFFF", "F97316"],
   medium: ["FFFFFF", "EAB308"],
-  low: ["FFFFFF", "3B82F6"],
+  low: ["FFFFFF", "666666"],
 };
 
 /** The k9w-light tokens from styles.css, shared by both report formats. */
@@ -185,7 +185,7 @@ function analysisBlocks(result: AnalysisResult | undefined): Block[] {
       }
     }
   }
-  append(parseBlocks(result.text));
+  append(parseBlocks(result.text, { preserveFenceLineEndings: true }));
   if (result.note) blocks.push(note(result.note));
   return blocks;
 }

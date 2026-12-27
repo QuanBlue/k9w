@@ -73,7 +73,16 @@ tbody tr:nth-child(even) { background: var(--bg); }
 ul { padding-left: 1.35rem; }
 li + li { margin-top: .2rem; }
 code { font-family: var(--mono); }
-pre { padding: .65rem .8rem; border: 1px solid var(--sep); background: var(--bg); font: .87rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
+.code-block { margin: .35rem 0 .72rem; border: 1px solid #${CODE_COLORS.background}; background: #${CODE_COLORS.background}; color: #${CODE_COLORS.text}; break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.code-block pre { margin: 0; padding: .65rem .8rem; font: .87rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-key { color: #${CODE_COLORS.key}; }
+.code-string { color: #${CODE_COLORS.string}; }
+.code-literal { color: #${CODE_COLORS.literal}; }
+.code-comment { color: #${CODE_COLORS.comment}; font-style: italic; }
+.code-indent { background: repeating-linear-gradient(to right, #ffffff29 0 1px, #ffffff0a 1px 2ch); }
+.code-copy { display: block; margin: .45rem .45rem 0 auto; padding: .18rem .5rem; border: 1px solid #${CODE_COLORS.comment}; border-radius: .2rem; background: #44475A; color: inherit; font: inherit; font-size: .8rem; cursor: pointer; }
+.code-copy[hidden] { display: none; }
+.code-copy:hover, .code-copy:focus-visible { background: #${CODE_COLORS.text}; color: #${CODE_COLORS.background}; }
 a { color: var(--menu-key); text-underline-offset: .14em; }
 .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin: .5rem 0 .8rem; position: sticky; top: 0; padding: .4rem 0; background: var(--surface); }
 .toolbar[hidden] { display: none; }
@@ -116,11 +125,11 @@ ${SEVERITY_HEADERS}
   .report-section.new-page > h2 { margin-top: 0; }
   h3 { margin-top: 1rem; }
   h4 { margin-top: .52rem; }
-  p, ul, pre, table { margin-bottom: .45rem; }
+  p, ul, table, .code-block { margin-bottom: .45rem; }
   th, td { padding-block: .32rem; }
-  pre { padding-block: .5rem; }
+  .code-block pre { padding-block: .5rem; }
   .new-page { break-before: page; }
-  .toolbar, .top { display: none; }
+  .toolbar, .top, .code-copy { display: none; }
   .problem { border: 0; padding: 0; }
   .problem > summary { margin: 0; padding-inline: .6rem; }
   p, li { widows: 2; orphans: 2; }
@@ -150,6 +159,15 @@ function htmlMetadata(entries: ReportDocument["meta"]): string {
   ).join("")}</dl>`;
 }
 
+function htmlCode(source: string, language: string): string {
+  const highlighted = reportCodeTokens(source, language).map(({ text, tone }) => {
+    const escaped = exportText(text);
+    return tone ? `<span class="code-${tone}">${escaped}</span>` : escaped;
+  }).join("");
+  // Paint the existing whitespace and keep carriage returns through HTML parsing.
+  return highlighted.replace(/(^|[\r\n])([ \t]+)/g, '$1<span class="code-indent">$2</span>').replaceAll("\r", "&#13;");
+}
+
 function htmlBlock(block: Block): string {
   switch (block.kind) {
     case "heading": {
@@ -162,13 +180,8 @@ function htmlBlock(block: Block): string {
     case "paragraph": return `<p>${htmlText(block.text)}</p>`;
     case "lead": return `<p class="lead">${htmlText(block.text)}</p>`;
     case "note": return `<p class="note">${htmlText(block.text)}</p>`;
-    case "code": {
-      const tokens = reportCodeTokens(block.text, block.language).map(({ text, tone }) => {
-        const escaped = exportText(text).replaceAll("\r", "&#13;");
-        return tone ? `<span style="color:#${CODE_COLORS[tone]}">${escaped}</span>` : escaped;
-      });
-      return `<pre><code>${tokens.join("")}</code></pre>`;
-    }
+    case "code":
+      return `<div class="code-block"><button class="code-copy" type="button" aria-label="Copy code" hidden>Copy</button><pre><code>${htmlCode(block.text, block.language)}</code></pre></div>`;
     case "list": {
       const items = block.items.map((item) => `<li>${htmlText(item)}</li>`).join("");
       return block.start === undefined ? `<ul>${items}</ul>` : `<ol start="${block.start}" style="padding-left:1.35rem">${items}</ol>`;
@@ -207,6 +220,17 @@ export const HTML_SCRIPT = `
     const target = link && document.getElementById(link.hash.slice(1));
     if (target) target.open = true;
   });
+  for (const button of document.querySelectorAll(".code-copy")) {
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(button.nextElementSibling.firstElementChild.textContent);
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Select and copy";
+      }
+    });
+  }
   const bar = document.querySelector(".toolbar");
   if (!bar) return;
   const list = document.querySelector(".problems");

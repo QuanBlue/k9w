@@ -5,11 +5,13 @@ interface CodeToken {
   tone?: CodeTone;
 }
 
-export const CODE_COLORS: Record<CodeTone, string> = {
-  key: "1F5F99",
-  string: "23774A",
-  literal: "8A3FB8",
-  comment: "60666F",
+export const CODE_COLORS: Record<CodeTone | "background" | "text", string> = {
+  background: "282A36",
+  text: "F8F8F2",
+  key: "FF5F87",
+  string: "F1FA8C",
+  literal: "BD93F9",
+  comment: "929FCC",
 };
 
 const quoted = String.raw`"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|''|[^'\\\r\n])*'`;

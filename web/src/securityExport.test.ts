@@ -89,6 +89,14 @@ describe("HTML security export", () => {
     expect(cover).toContain('<svg class="logo"');
     expect(cover).toContain('<p class="name">k9w</p>');
     expect(cover).toContain("Summary</h2>");
+    expect(cover).toContain('<p class="area-counts">By area: <span>Endpoints <strong>2</strong></span> <span>· Images <strong>1</strong></span> <span>· Settings <strong>1</strong></span> <span>· Access <strong>1</strong></span></p>');
+    expect(cover?.match(/<dl class="metrics">/g)).toHaveLength(1);
+    expect(cover).toContain("header { padding-top: 2rem; }");
+    expect(html).toContain("<code>Deployment / checkout-api</code>");
+    expect(html).toContain("<code>shop/checkout:8080/actuator/env</code> · HTTP 200");
+    expect(html).toContain("Configured public path <code>/checkout/actuator/env</code>");
+    expect(html).toContain("<code>Secret shop/checkout-database</code>");
+    expect(html).toContain("<code>3.0.15-r1</code>");
     expect(cover).not.toContain("Not checked</h2>");
     for (const [at, { label, header, text, ink, pale }] of SEVERITY_COLOURS.entries()) {
       expect(html).toContain(`.problem[data-sev="${4 - at}"] > summary { background: #${header}; color: #${text}; }`);
@@ -102,7 +110,7 @@ describe("HTML security export", () => {
     const appStyles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
     const [screen, print] = buildSecurityHtml(FAKE_REPORT, FAKE_EXPORT_META).split("@media print");
     expect(screen).toContain("color-scheme: light");
-    expect(screen).toContain("font: 15px/1.55 var(--mono)");
+    expect(screen).toContain("font: 15px/1.55 system-ui, \"Segoe UI\", sans-serif");
     expect(screen).toContain("th { background: var(--title); color: var(--cursor-fg); }");
     expect(print).toContain("--surface: #fff");
     expect(print).not.toContain("color-scheme: dark");
@@ -135,7 +143,7 @@ describe("optional report analysis", () => {
   it("escapes AI text, formats its headings, lists and code, and reports missing sections", () => {
     const analysis: ReportAnalysis = {
       model: "Example model",
-      summary: { text: "## Hành động ưu tiên\n\n1. Review the route\n2. Limit management access\n\n[Reference](https://example.test/track)" },
+      summary: { text: "## Hành động ưu tiên\n\n1. Review the route\n2. Limit management access\n\nCheck `/actuator/env` now.\n\n[Reference](https://example.test/track)" },
       problems: new Map([
         ["checkout-endpoint", { text: `## Kiểm tra\n\n- Review access\n\n${HOSTILE}\n\n~~~yaml\nmanagement: disabled\n~~~\n\n![image](https://example.test/image)`, samples: 1, total: 2, note: "Review the remaining records." }],
         ["cart-image", { note: "The model was unavailable." }],
@@ -159,6 +167,7 @@ describe("optional report analysis", () => {
     expect(html).toContain('<ol start="1"');
     expect(html).toContain("<ul><li>Review access</li></ul>");
     expect(html).toContain("<pre><code>management: disabled</code></pre>");
+    expect(html).toContain("<p>Check <code>/actuator/env</code> now.</p>");
     const problemAnalysis = [...html.matchAll(/<details class="analysis"><summary>AI-generated analysis<\/summary>([\s\S]*?)<\/details>/g)];
     expect(problemAnalysis).toHaveLength(5);
     expect(problemAnalysis[0]?.[1]).toContain("1 of 2 finding records");
@@ -168,7 +177,8 @@ describe("optional report analysis", () => {
     expect(html).toMatch(/<section class="report-section new-page">\s*<h2>AI summary and action plan<\/h2>\s*<p class="note">/);
     expect(html).not.toContain('href="https://example.test/');
     expect(doc).toMatch(/ReportLabel[^\n]+Kiểm tra/);
-    expect(doc).toContain('1.</w:t><w:tab/><w:t xml:space="preserve">Review the route');
+    expect(doc).toMatch(/>1\.<\/w:t><w:tab\/>[^\n]*>Review the route<\/w:t>/);
+    expect(doc).toMatch(/Check <\/w:t><\/w:r><w:r><w:rPr><w:rFonts [^\n]+>\/actuator\/env<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> now\./);
     expect(doc).toMatch(/ReportCode[^\n]+management: disabled/);
     expect(parts["word/_rels/document.xml.rels"]).not.toContain("example.test");
   });
@@ -197,13 +207,16 @@ describe("Word security export", () => {
     expect(doc).toContain('<w:pStyle w:val="Heading2"/>');
     expect(doc).toMatch(/Heading2[^\n]*>Container runs as root \(accepted risk\)<\/w:t>/);
     expect(doc).toContain("<w:tblHeader/>");
+    expect(doc).toMatch(/<w:pStyle w:val="Normal"\/><\/w:pPr><w:r><w:rPr><w:color w:val="60666F"\/><\/w:rPr><w:t xml:space="preserve">By area: /);
+    expect(doc).toContain('<w:t xml:space="preserve">Endpoints </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">2</w:t>');
+    expect(doc).toMatch(/<w:rFonts w:ascii="Consolas"[^>]+\/><\/w:rPr><w:t xml:space="preserve">Deployment \/ checkout-api/);
     expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
     expect(doc).toMatch(/w:color w:val="BB480C"[^\n]+>k9w<\/w:t>/);
     expect(parts["word/styles.xml"]).toMatch(/w:styleId="ReportCode"[^\n]+w:fill="F4F1EA"/);
     expect(doc).toMatch(/w:fill="08737A"[^\n]+w:pStyle w:val="ReportHead"/);
     expect(doc).toMatch(/<w:tblBorders><w:top [^\n]+<w:right /);
     expect(parts["word/styles.xml"]).toMatch(/w:styleId="Heading1"[^\n]+w:color w:val="08737A"/);
-    expect(parts["word/styles.xml"]).toMatch(/w:styleId="ReportHead"[^\n]+w:ascii="Consolas"[^\n]+w:color w:val="FFFFFF"/);
+    expect(parts["word/styles.xml"]).toMatch(/w:styleId="ReportHead"[^\n]+w:color w:val="FFFFFF"/);
     for (const { label, header, text, ink, pale, category } of SEVERITY_COLOURS) {
       const shading = `<w:shd w:val="clear" w:color="auto" w:fill="${header}"/>`;
       const palette = `<w:shd w:val="clear" w:color="auto" w:fill="${pale}"/>`;

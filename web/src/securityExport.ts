@@ -2,7 +2,7 @@
 
 import type { SecurityReport } from "./security";
 import { SEVERITIES } from "./security";
-import { documentOf, exportText, REPORT_LIGHT, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
+import { documentOf, exportText, REPORT_LIGHT, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type ReportMeta, type ReportText } from "./securityReport";
 import { reportDocx } from "./securityReportDocx";
 
 /** The k9w mark, the same drawing as the favicon. */
@@ -23,14 +23,14 @@ ${LIGHT_VARS}
   --mono: Consolas, "Noto Sans Mono", "Liberation Mono", ui-monospace, monospace;
   --surface: var(--input-bg);
   color-scheme: light;
-  font: 15px/1.55 var(--mono);
+  font: 15px/1.55 system-ui, "Segoe UI", sans-serif;
   color: var(--text);
   background: var(--bg);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
 .sheet { max-width: 68rem; margin: 2rem auto; padding: 2rem 2.5rem; background: var(--surface); border: 1px solid var(--border); }
-header { border-top: 1px solid var(--border); padding-top: 2rem; }
+header { padding-top: 2rem; }
 .brand { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 0 0 2rem; }
 .logo { width: 7rem; height: 7rem; flex: none; margin-bottom: .9rem; }
 .tagline { margin: 0 0 1.1rem; font-size: 1.05rem; color: var(--dim); }
@@ -50,6 +50,9 @@ dl > div + div { border-left: 1px solid var(--sep); }
 dt { font-size: .79rem; font-weight: 700; color: var(--dim); }
 dd { margin: .16rem 0 0; }
 .metrics { margin-bottom: .4rem; }
+.area-counts { color: var(--dim); }
+.area-counts span { white-space: nowrap; }
+.area-counts strong { color: var(--text); }
 .metrics dd { font-size: 1.18rem; font-weight: 700; line-height: 1.2; }
 table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid var(--border); text-align: left; font-size: .87rem; }
 thead { display: table-header-group; break-after: avoid; }
@@ -63,6 +66,7 @@ tbody tr:nth-child(even) { background: var(--bg); }
 .lead { break-after: avoid; }
 ul { padding-left: 1.35rem; }
 li + li { margin-top: .2rem; }
+code { font-family: var(--mono); }
 pre { padding: .65rem .8rem; border: 1px solid var(--sep); background: var(--bg); font: .87rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
 a { color: var(--menu-key); text-underline-offset: .14em; }
 .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin: .5rem 0 .8rem; position: sticky; top: 0; padding: .4rem 0; background: var(--surface); }
@@ -117,9 +121,16 @@ ${SEVERITY_HEADERS}
   header, dl { break-inside: avoid; }
 }`;
 
+function htmlText(text: ReportText): string {
+  if (typeof text === "string") return exportText(text);
+  return text.map((span) => typeof span === "string"
+    ? exportText(span)
+    : `<code>${exportText(span.code)}</code>`).join("");
+}
+
 function htmlCell(cell: Cell | string): string {
   if (typeof cell === "string") return exportText(cell);
-  const text = exportText(cell.text);
+  const text = htmlText(cell.text);
   if (cell.url) return `<a href="${exportText(cell.url)}" rel="noreferrer">${text}</a>`;
   if (cell.anchor) return `<a href="#${cell.anchor}">${text}</a>`;
   if (!cell.severity) return text;
@@ -146,16 +157,20 @@ function htmlBlock(block: Block): string {
     }
     case "analysis":
       return `<details class="analysis"><summary>${exportText(block.text)}</summary><div class="analysis-content">\n${block.blocks.map(htmlBlock).join("\n")}\n</div></details>`;
-    case "label": return `<h4>${exportText(block.text)}</h4>`;
-    case "paragraph": return `<p>${exportText(block.text)}</p>`;
-    case "lead": return `<p class="lead">${exportText(block.text)}</p>`;
-    case "note": return `<p class="note">${exportText(block.text)}</p>`;
+    case "label": return `<h4>${htmlText(block.text)}</h4>`;
+    case "paragraph": return `<p>${htmlText(block.text)}</p>`;
+    case "lead": return `<p class="lead">${htmlText(block.text)}</p>`;
+    case "note": return `<p class="note">${htmlText(block.text)}</p>`;
     case "code": return `<pre><code>${exportText(block.text)}</code></pre>`;
     case "list": {
-      const items = block.items.map((item) => `<li>${exportText(item)}</li>`).join("");
+      const items = block.items.map((item) => `<li>${htmlText(item)}</li>`).join("");
       return block.start === undefined ? `<ul>${items}</ul>` : `<ol start="${block.start}" style="padding-left:1.35rem">${items}</ol>`;
     }
     case "severity": return `<p class="problem-meta">${block.cells.map(htmlCell).join(" · ")}</p>`;
+    case "area-counts":
+      return `<p class="area-counts">By area: ${block.entries.map(([label, count], at) =>
+        `<span>${at ? "· " : ""}${exportText(label)} <strong>${exportText(count)}</strong></span>`,
+      ).join(" ")}</p>`;
     case "metrics": return htmlMetrics(block.entries, "metrics");
     case "table": {
       const cols = block.widths.map((width) => `<col style="width:${width}%">`).join("");

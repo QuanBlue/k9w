@@ -1,5 +1,5 @@
 // The small set of Office Open XML parts used by a Word security report.
-import { exportText, REPORT_LIGHT, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type SeverityPalette, type Table } from "./securityReport";
+import { exportText, REPORT_LIGHT, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type ReportText, type SeverityPalette, type Table } from "./securityReport";
 import { SEVERITIES } from "./security";
 import { zip } from "./zip";
 import logoUrl from "./assets/report-logo.png?inline";
@@ -48,20 +48,27 @@ const LINK_STYLE = ink(REPORT_LIGHT["menu-key"]) + '<w:u w:val="single"/>';
 const STYLES = `${XML}<w:styles xmlns:w="${WORD}">
 ${paraStyle("Normal", "Normal", '<w:widowControl/><w:spacing w:after="92" w:line="252" w:lineRule="auto"/>',
     '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>' + font(REPORT_LIGHT.text, 21), true)}
-${paraStyle("Title", "Title", keep + spacing(480, 480), MONO + font(REPORT_LIGHT.title, 55, true))}
-${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', MONO + font(REPORT_LIGHT.title, 31, true))}
-${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', MONO + font(REPORT_LIGHT.text, 26, true))}
-${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), MONO + font(REPORT_LIGHT.title, 21, true))}
+${paraStyle("Title", "Title", keep + spacing(480, 480), font(REPORT_LIGHT.title, 55, true))}
+${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', font(REPORT_LIGHT.title, 31, true))}
+${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', font(REPORT_LIGHT.text, 26, true))}
+${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), font(REPORT_LIGHT.title, 21, true))}
 ${paraStyle("ReportMeta", "Report metadata", keep + spacing(0, 110), font(REPORT_LIGHT.dim, 20))}
 ${paraStyle("ReportNote", "Report note", "<w:pBdr>" + border("left", REPORT_LIGHT.logo, 16) + "</w:pBdr>" + shade(REPORT_LIGHT["hit-bg"]) + spacing(55, 120) + '<w:ind w:left="108" w:right="108"/>', font(REPORT_LIGHT["hit-fg"], 21))}
-${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), MONO + font(REPORT_LIGHT["cursor-fg"], 18, true))}
-${paraStyle("ReportCell", "Report table cell", spacing(0, 0), MONO + font(REPORT_LIGHT.text, 18))}
-${paraStyle("ReportMetric", "Report metric", spacing(0, 0), MONO + font(REPORT_LIGHT.text, 28, true))}
+${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), font(REPORT_LIGHT["cursor-fg"], 18, true))}
+${paraStyle("ReportCell", "Report table cell", spacing(0, 0), font(REPORT_LIGHT.text, 18))}
+${paraStyle("ReportMetric", "Report metric", spacing(0, 0), font(REPORT_LIGHT.text, 28, true))}
 ${paraStyle("ReportCode", "Report code", "<w:keepLines/>" + shade(REPORT_LIGHT.bg) + spacing(35, 110) + '<w:ind w:left="100" w:right="100"/>',
     MONO + font(REPORT_LIGHT.text, 19))}
 ${paraStyle("ReportList", "Report list item", spacing(0, 75) + '<w:ind w:left="245" w:hanging="245"/>', font(REPORT_LIGHT.text, 21))}
 ${paraStyle("Footer", "footer", "<w:pBdr>" + border("top", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(95, 0) + '<w:jc w:val="right"/>', font(REPORT_LIGHT.dim, 18))}
 </w:styles>`;
+
+function textRuns(text: ReportText, properties = ""): string {
+  if (typeof text === "string") return run(text, properties);
+  return text.map((span) => typeof span === "string"
+    ? run(span, properties)
+    : run(span.code, MONO + properties)).join("");
+}
 
 interface Hyperlinks {
   id(url: string): string;
@@ -70,12 +77,12 @@ interface Hyperlinks {
 function cellRun(cell: Cell | string, links: Hyperlinks): string {
   if (typeof cell === "string") return run(cell);
   if (cell.url) {
-    return `<w:hyperlink r:id="${links.id(cell.url)}">${run(cell.text, LINK_STYLE)}</w:hyperlink>`;
+    return `<w:hyperlink r:id="${links.id(cell.url)}">${textRuns(cell.text, LINK_STYLE)}</w:hyperlink>`;
   }
-  if (cell.anchor) return `<w:hyperlink w:anchor="${cell.anchor}">${run(cell.text, LINK_STYLE)}</w:hyperlink>`;
-  if (!cell.severity) return run(cell.text);
+  if (cell.anchor) return `<w:hyperlink w:anchor="${cell.anchor}">${textRuns(cell.text, LINK_STYLE)}</w:hyperlink>`;
+  if (!cell.severity) return textRuns(cell.text);
   const [ink, fill] = SEVERITY_INK[cell.severity];
-  return run(cell.text, `<w:b/><w:color w:val="${ink}"/>${shade(fill)}`);
+  return textRuns(cell.text, `<w:b/><w:color w:val="${ink}"/>${shade(fill)}`);
 }
 
 function wordTable(table: Table, links: Hyperlinks, variant?: "metadata" | "metrics"): string {
@@ -139,19 +146,24 @@ function wordBlock(block: Block, links: Hyperlinks, palette?: SeverityPalette): 
     }
     case "analysis":
       return p(run(block.text), "ReportLabel") + block.blocks.map((child) => wordBlock(child, links)).join("\n");
-    case "label": return p(run(block.text), "ReportLabel");
-    case "paragraph": return p(run(block.text));
-    case "lead": return p(run(block.text), "Normal", "<w:keepNext/>");
-    case "note": return p(run(block.text), "ReportNote");
+    case "label": return p(textRuns(block.text), "ReportLabel");
+    case "paragraph": return p(textRuns(block.text));
+    case "lead": return p(textRuns(block.text), "Normal", "<w:keepNext/>");
+    case "note": return p(textRuns(block.text), "ReportNote");
     case "code": return p(run(block.text), "ReportCode");
     case "list": return block.items.map((item, i) => {
       const marker = block.start === undefined ? "•" : `${block.start + i}.`;
-      return p(run(`${marker}\t${item}`), "ReportList");
+      const prefix = `${marker}\t`;
+      return p(textRuns(typeof item === "string" ? prefix + item : [prefix, ...item]), "ReportList");
     }).join("");
     case "severity": {
-      const cells = block.cells.map((cell) => palette && !cell.severity ? run(cell.text, textStyle) : cellRun(cell, links));
+      const cells = block.cells.map((cell) => palette && !cell.severity ? textRuns(cell.text, textStyle) : cellRun(cell, links));
       return p(cells.join(run("  ·  ", textStyle)), "ReportMeta", fill ? shade(fill) : "");
     }
+    case "area-counts":
+      return p(run("By area: ", ink(REPORT_LIGHT.dim)) + block.entries.map(([label, count], at) =>
+        run(`${at ? " ·\u00a0" : ""}${label}\u00a0`, ink(REPORT_LIGHT.dim)) + run(count, "<w:b/>"),
+      ).join(""));
     case "metrics": return wordMetrics(block.entries, links, "metrics");
     case "table": return wordTable(block, links);
   }

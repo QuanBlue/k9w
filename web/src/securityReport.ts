@@ -42,6 +42,22 @@ export const SEVERITY_SOLID: Record<Severity, SeverityPalette> = {
   low: ["FFFFFF", "3B82F6"],
 };
 
+/** The k9w-light tokens from styles.css, shared by Word and HTML print. */
+export const REPORT_LIGHT = {
+  bg: "F4F1EA",
+  text: "262A30",
+  title: "08737A",
+  border: "728DAA",
+  logo: "BB480C",
+  dim: "60666F",
+  sep: "DCD6C8",
+  "input-bg": "FCFBF8",
+  "menu-key": "2A62A8",
+  "info-label": "8F5420",
+  "hit-bg": "FBDF8A",
+  "hit-fg": "262A30",
+};
+
 export interface ReportMeta {
   cluster: string;
   exportedBy: string;
@@ -72,6 +88,7 @@ export type Block =
   | { kind: "label" | "paragraph" | "lead" | "note" | "code"; text: string }
   | { kind: "list"; items: string[]; start?: number }
   | { kind: "severity"; cells: Cell[] }
+  | { kind: "analysis"; text: string; blocks: Block[] }
   | { kind: "metrics"; entries: [label: string, value: string][] };
 
 export interface ReportDocument {
@@ -302,7 +319,11 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
     for (const [at, group] of groups.entries()) {
       const [title, ...rest] = problemBlocks(group, report.advice);
       blocks.push({ ...title!, anchor: problemAnchor(at) } as Block, ...rest);
-      if (analysis) blocks.push(label("AI-generated analysis"), ...analysisBlocks(analysis.problems.get(group[0]!.id)));
+      if (analysis) blocks.push({
+        kind: "analysis",
+        text: "AI-generated analysis",
+        blocks: analysisBlocks(analysis.problems.get(group[0]!.id)),
+      });
     }
   }
   blocks.push(

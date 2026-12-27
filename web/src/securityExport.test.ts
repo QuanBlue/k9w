@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildSecurityDocx, buildSecurityExport, buildSecurityHtml, HTML_SCRIPT } from "./securityExport";
+import { REPORT_LIGHT } from "./securityReport";
 import type { ReportAnalysis } from "./securityReportAnalysis";
 import { FAKE_EXPORT_META, FAKE_REPORT } from "./test/securityReport";
 import { unzip } from "./test/zip";
@@ -73,8 +75,13 @@ describe("HTML security export", () => {
     expect(html).toContain("break-before: page");
     expect(html).toContain("overflow-wrap: anywhere");
     expect(html).toContain('href="https://nvd.nist.gov/vuln/detail/CVE-2026-900101"');
-    // One fixed script (fold and sort), nothing else active.
-    expect(html.replace(`<script>${HTML_SCRIPT}</script>`, "")).not.toMatch(/<script|<link|@import|<img|src=/i);
+    const icon = html.match(/<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,([^"]+)">/);
+    expect(icon).not.toBeNull();
+    const svg = decodeURIComponent(icon![1]!);
+    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(html).toContain(svg);
+    // All assets are inline, with one fixed script for the report controls.
+    expect(html.replace(`<script>${HTML_SCRIPT}</script>`, "").replace(icon![0], "")).not.toMatch(/<script|<link|@import|<img|src=/i);
     expect(html).toContain('<details class="problem" id="problem_1" data-sev="4" open>');
     expect(html).toContain("Expand all");
     // The cover (logo, k9w, scan and summary) is a page of its own.
@@ -89,6 +96,19 @@ describe("HTML security export", () => {
       expect(html).toContain(`<span class="chip" style="color:#${ink};background:#${pale}">${label}</span>`);
     }
     expect(html).toContain('<table class="index">');
+  });
+
+  it("uses the app's k9s screen and k9w-light print tokens", () => {
+    const appStyles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+    const [screen, print] = buildSecurityHtml(FAKE_REPORT, FAKE_EXPORT_META).split("@media print");
+    expect(screen).toContain("color-scheme: dark");
+    expect(print).toContain("color-scheme: light");
+    for (const [token, light] of Object.entries(REPORT_LIGHT)) {
+      const pair = appStyles.match(new RegExp(`--${token}: light-dark\\(#([\\da-f]{6}), #([\\da-f]{6})\\)`, "i"));
+      expect(pair?.[1]?.toUpperCase(), token).toBe(light);
+      expect(print).toContain(`--${token}: #${light};`);
+      expect(screen).toContain(`--${token}: #${pair?.[2]?.toUpperCase()};`);
+    }
   });
 
   it("escapes hostile cluster strings and only links validated CVE IDs", () => {
@@ -116,7 +136,7 @@ describe("optional report analysis", () => {
       model: "Example model",
       summary: { text: "## Hành động ưu tiên\n\n1. Review the route\n2. Limit management access\n\n[Reference](https://example.test/track)" },
       problems: new Map([
-        ["checkout-endpoint", { text: `## Kiểm tra\n\n- Review access\n\n${HOSTILE}\n\n~~~yaml\nmanagement: disabled\n~~~\n\n![image](https://example.test/image)`, samples: 1, total: 2 }],
+        ["checkout-endpoint", { text: `## Kiểm tra\n\n- Review access\n\n${HOSTILE}\n\n~~~yaml\nmanagement: disabled\n~~~\n\n![image](https://example.test/image)`, samples: 1, total: 2, note: "Review the remaining records." }],
         ["cart-image", { note: "The model was unavailable." }],
       ]),
     };
@@ -138,6 +158,13 @@ describe("optional report analysis", () => {
     expect(html).toContain('<ol start="1"');
     expect(html).toContain("<ul><li>Review access</li></ul>");
     expect(html).toContain("<pre><code>management: disabled</code></pre>");
+    const problemAnalysis = [...html.matchAll(/<details class="analysis"><summary>AI-generated analysis<\/summary>([\s\S]*?)<\/details>/g)];
+    expect(problemAnalysis).toHaveLength(5);
+    expect(problemAnalysis[0]?.[1]).toContain("1 of 2 finding records");
+    expect(problemAnalysis[0]?.[1]).toContain("<h4>Kiểm tra</h4>");
+    expect(problemAnalysis[0]?.[1]).toContain("Review the remaining records.");
+    expect(problemAnalysis[1]?.[1]).toContain("Analysis unavailable. The model was unavailable.");
+    expect(html).toMatch(/<h2 class="new-page">AI summary and action plan<\/h2>\s*<p class="note">/);
     expect(html).not.toContain('href="https://example.test/');
     expect(doc).toMatch(/ReportLabel[^\n]+Kiểm tra/);
     expect(doc).toContain('1.</w:t><w:tab/><w:t xml:space="preserve">Review the route');
@@ -152,6 +179,7 @@ describe("optional report analysis", () => {
     expect(html).toEqual(buildSecurityHtml(FAKE_REPORT, FAKE_EXPORT_META));
     expect(docx).toEqual(buildSecurityDocx(FAKE_REPORT, FAKE_EXPORT_META));
     expect(html).not.toContain("AI-generated");
+    expect(html).not.toContain('<details class="analysis"');
     expect(unzip(docx)["word/document.xml"]).not.toContain("AI-generated");
   });
 });
@@ -169,6 +197,10 @@ describe("Word security export", () => {
     expect(doc).toMatch(/Heading2[^\n]*>Container runs as root \(accepted risk\)<\/w:t>/);
     expect(doc).toContain("<w:tblHeader/>");
     expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
+    expect(doc).toMatch(/w:color w:val="BB480C"[^\n]+>k9w<\/w:t>/);
+    expect(doc).toContain('w:fill="F4F1EA"');
+    expect(parts["word/styles.xml"]).toMatch(/w:styleId="Heading1"[^\n]+w:color w:val="08737A"/);
+    expect(parts["word/styles.xml"]).toMatch(/w:styleId="ReportHead"[^\n]+w:color w:val="08737A"/);
     for (const { label, header, text, ink, pale, category } of SEVERITY_COLOURS) {
       const shading = `<w:shd w:val="clear" w:color="auto" w:fill="${header}"/>`;
       const palette = `<w:shd w:val="clear" w:color="auto" w:fill="${pale}"/>`;

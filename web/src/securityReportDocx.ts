@@ -1,5 +1,5 @@
 // The small set of Office Open XML parts used by a Word security report.
-import { exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type SeverityPalette, type Table } from "./securityReport";
+import { exportText, REPORT_LIGHT, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type SeverityPalette, type Table } from "./securityReport";
 import { SEVERITIES } from "./security";
 import { zip } from "./zip";
 import logoUrl from "./assets/report-logo.png?inline";
@@ -42,23 +42,24 @@ const shade = (fill: string) => `<w:shd w:val="clear" w:color="auto" w:fill="${f
 const keep = "<w:keepNext/><w:keepLines/>";
 const CENTRED = '<w:jc w:val="center"/>';
 const ink = (color: string) => `<w:color w:val="${color}"/>`;
+const LINK_STYLE = ink(REPORT_LIGHT["menu-key"]) + '<w:u w:val="single"/>';
 
 const STYLES = `${XML}<w:styles xmlns:w="${WORD}">
 ${paraStyle("Normal", "Normal", '<w:widowControl/><w:spacing w:after="92" w:line="252" w:lineRule="auto"/>',
-    '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>' + font("192B43", 21), true)}
-${paraStyle("Title", "Title", keep + spacing(480, 480), font("192B43", 55, true))}
-${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", "CDD9E7") + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', font("214F7C", 31, true))}
-${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', font("192B43", 26, true))}
-${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), font("214F7C", 21, true))}
-${paraStyle("ReportMeta", "Report metadata", keep + spacing(0, 110), font("425973", 20))}
-${paraStyle("ReportNote", "Report note", "<w:pBdr>" + border("left", "B37A20", 16) + "</w:pBdr>" + shade("FFF5DF") + spacing(55, 120) + '<w:ind w:left="108" w:right="108"/>', font("574119", 21))}
-${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), font("274562", 18, true))}
-${paraStyle("ReportCell", "Report table cell", spacing(0, 0), font("192B43", 18))}
-${paraStyle("ReportMetric", "Report metric", spacing(0, 0), font("192B43", 28, true))}
-${paraStyle("ReportCode", "Report code", "<w:keepLines/>" + shade("F1F5FA") + spacing(35, 110) + '<w:ind w:left="100" w:right="100"/>',
-    '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' + font("192B43", 19))}
-${paraStyle("ReportList", "Report list item", spacing(0, 75) + '<w:ind w:left="245" w:hanging="245"/>', font("192B43", 21))}
-${paraStyle("Footer", "footer", "<w:pBdr>" + border("top", "CDD9E7") + "</w:pBdr>" + spacing(95, 0) + '<w:jc w:val="right"/>', font("425973", 18))}
+    '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>' + font(REPORT_LIGHT.text, 21), true)}
+${paraStyle("Title", "Title", keep + spacing(480, 480), font(REPORT_LIGHT.title, 55, true))}
+${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', font(REPORT_LIGHT.title, 31, true))}
+${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', font(REPORT_LIGHT.text, 26, true))}
+${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), font(REPORT_LIGHT.title, 21, true))}
+${paraStyle("ReportMeta", "Report metadata", keep + spacing(0, 110), font(REPORT_LIGHT.dim, 20))}
+${paraStyle("ReportNote", "Report note", "<w:pBdr>" + border("left", REPORT_LIGHT.logo, 16) + "</w:pBdr>" + shade(REPORT_LIGHT["hit-bg"]) + spacing(55, 120) + '<w:ind w:left="108" w:right="108"/>', font(REPORT_LIGHT["hit-fg"], 21))}
+${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), font(REPORT_LIGHT.title, 18, true))}
+${paraStyle("ReportCell", "Report table cell", spacing(0, 0), font(REPORT_LIGHT.text, 18))}
+${paraStyle("ReportMetric", "Report metric", spacing(0, 0), font(REPORT_LIGHT.text, 28, true))}
+${paraStyle("ReportCode", "Report code", "<w:keepLines/>" + shade(REPORT_LIGHT.bg) + spacing(35, 110) + '<w:ind w:left="100" w:right="100"/>',
+    '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' + font(REPORT_LIGHT.text, 19))}
+${paraStyle("ReportList", "Report list item", spacing(0, 75) + '<w:ind w:left="245" w:hanging="245"/>', font(REPORT_LIGHT.text, 21))}
+${paraStyle("Footer", "footer", "<w:pBdr>" + border("top", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(95, 0) + '<w:jc w:val="right"/>', font(REPORT_LIGHT.dim, 18))}
 </w:styles>`;
 
 interface Hyperlinks {
@@ -68,9 +69,9 @@ interface Hyperlinks {
 function cellRun(cell: Cell | string, links: Hyperlinks): string {
   if (typeof cell === "string") return run(cell);
   if (cell.url) {
-    return `<w:hyperlink r:id="${links.id(cell.url)}">${run(cell.text, '<w:color w:val="14598D"/><w:u w:val="single"/>')}</w:hyperlink>`;
+    return `<w:hyperlink r:id="${links.id(cell.url)}">${run(cell.text, LINK_STYLE)}</w:hyperlink>`;
   }
-  if (cell.anchor) return `<w:hyperlink w:anchor="${cell.anchor}">${run(cell.text, '<w:color w:val="14598D"/><w:u w:val="single"/>')}</w:hyperlink>`;
+  if (cell.anchor) return `<w:hyperlink w:anchor="${cell.anchor}">${run(cell.text, LINK_STYLE)}</w:hyperlink>`;
   if (!cell.severity) return run(cell.text);
   const [ink, fill] = SEVERITY_INK[cell.severity];
   return run(cell.text, `<w:b/><w:color w:val="${ink}"/>${shade(fill)}`);
@@ -94,10 +95,10 @@ function wordTable(table: Table, links: Hyperlinks, variant?: "metadata" | "metr
     return `<w:tr><w:trPr><w:cantSplit/>${header ? "<w:tblHeader/>" : ""}</w:trPr>${columns}</w:tr>`;
   }
   const margin = (edge: string, n: number) => `<w:${edge} w:w="${n}" w:type="dxa"/>`;
-  const columns = `<w:tblW w:w="${TEXT_WIDTH}" w:type="dxa"/><w:tblBorders>${border("bottom", "CDD9E7")}${border("insideH", "D7E0EB")}</w:tblBorders>` +
+  const columns = `<w:tblW w:w="${TEXT_WIDTH}" w:type="dxa"/><w:tblBorders>${border("bottom", REPORT_LIGHT.border)}${border("insideH", REPORT_LIGHT.sep)}</w:tblBorders>` +
     `<w:tblLayout w:type="fixed"/><w:tblCellMar>${margin("top", 74)}${margin("left", 112)}${margin("bottom", 74)}${margin("right", 112)}</w:tblCellMar>`;
-  const head = row(table.headers, "E5EDF7", "ReportHead", true);
-  const body = table.rows.map((r, at) => row(r, variant || at % 2 ? "F2F6FB" : "FFFFFF", variant === "metrics" ? "ReportMetric" : "ReportCell")).join("");
+  const head = row(table.headers, REPORT_LIGHT.bg, "ReportHead", true);
+  const body = table.rows.map((r, at) => row(r, variant || at % 2 ? REPORT_LIGHT["input-bg"] : "FFFFFF", variant === "metrics" ? "ReportMetric" : "ReportCell")).join("");
   return `<w:tbl><w:tblPr>${columns}</w:tblPr><w:tblGrid>${grid}</w:tblGrid>${head}${body}</w:tbl>`;
 }
 
@@ -135,6 +136,8 @@ function wordBlock(block: Block, links: Hyperlinks, palette?: SeverityPalette): 
       const id = block.anchor.split("_")[1];
       return `<w:bookmarkStart w:id="${id}" w:name="${block.anchor}"/>${xml}<w:bookmarkEnd w:id="${id}"/>`;
     }
+    case "analysis":
+      return p(run(block.text), "ReportLabel") + block.blocks.map((child) => wordBlock(child, links)).join("\n");
     case "label": return p(run(block.text), "ReportLabel");
     case "paragraph": return p(run(block.text));
     case "lead": return p(run(block.text), "Normal", "<w:keepNext/>");
@@ -187,9 +190,9 @@ export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
     }
     return wordBlock(block, links, palette);
   });
-  const body = logo() + p(run("k9w", font("192B43", 44, true)), "Normal", spacing(0, 40) + CENTRED) +
-    p(run(REPORT_TAGLINE, font("425973", 22)), "Normal", spacing(0, 160) + CENTRED) +
-    p(run(doc.app), "ReportLabel", CENTRED) + p(run(REPORT_TITLE), "Title", CENTRED) +
+  const body = logo() + p(run("k9w", font(REPORT_LIGHT.logo, 44, true)), "Normal", spacing(0, 40) + CENTRED) +
+    p(run(REPORT_TAGLINE, font(REPORT_LIGHT.dim, 22)), "Normal", spacing(0, 160) + CENTRED) +
+    p(run(doc.app, ink(REPORT_LIGHT["info-label"])), "ReportLabel", CENTRED) + p(run(REPORT_TITLE), "Title", CENTRED) +
     wordMetrics(doc.meta, links, "metadata") + blocks.join("\n");
   const section = `<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="${A4_WIDTH}" w:h="${A4_HEIGHT}"/>` +
     `<w:pgMar w:top="850" w:right="${SIDE_MARGIN}" w:bottom="950" w:left="${SIDE_MARGIN}" w:header="400" w:footer="430" w:gutter="0"/></w:sectPr>`;

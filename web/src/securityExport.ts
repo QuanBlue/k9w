@@ -2,11 +2,11 @@
 
 import type { SecurityReport } from "./security";
 import { SEVERITIES } from "./security";
-import { documentOf, exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
+import { documentOf, exportText, REPORT_LIGHT, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
 import { reportDocx } from "./securityReportDocx";
 
 /** The k9w mark, the same drawing as the favicon. */
-const LOGO = `<svg class="logo" viewBox="0 0 512 512" role="img" aria-label="k9w"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const LOGO = `<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="k9w"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const SEVERITY_HEADERS = SEVERITIES.map((s, at) => {
   const [ink, fill] = SEVERITY_SOLID[s];
@@ -14,66 +14,107 @@ const SEVERITY_HEADERS = SEVERITIES.map((s, at) => {
 .problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${fill}; color: #${ink}; }`;
 }).join("\n");
 
+// The dark-side values of the corresponding k9s tokens in styles.css.
+const REPORT_DARK: typeof REPORT_LIGHT = {
+  bg: "0A0E14",
+  text: "E6EAEF",
+  title: "4DD9E3",
+  border: "3382CF",
+  logo: "EA9D36",
+  dim: "8997A6",
+  sep: "19293B",
+  "input-bg": "0C0F12",
+  "menu-key": "4295EA",
+  "info-label": "EA9D36",
+  "hit-bg": "55460F",
+  "hit-fg": "EFEADB",
+};
+
+const themeVars = (theme: typeof REPORT_LIGHT) =>
+  Object.entries(theme).map(([key, value]) => `    --${key}: #${value};`).join("\n");
+
 const HTML_STYLE = `
-:root { color-scheme: light; font: 15px/1.52 system-ui, sans-serif; color: #192b43; background: #eef2f7; }
+:root {
+${themeVars(REPORT_DARK)}
+  --mono: ui-monospace, Consolas, monospace;
+  --surface: var(--input-bg);
+  --table-head: var(--sep);
+  color-scheme: dark;
+  font: 15px/1.52 system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
 * { box-sizing: border-box; }
 body { margin: 0; }
-.sheet { max-width: 62rem; margin: 2rem auto; padding: 2.6rem 3.3rem; background: #fff; border: 1px solid #d7e0eb; border-radius: .65rem; }
-header { border-top: 5px solid #235b91; padding-top: 3rem; }
+.sheet { max-width: 62rem; margin: 2rem auto; padding: 2.6rem 3.3rem; background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; }
+header { border-top: 5px solid var(--border); padding-top: 3rem; }
 .brand { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 0 0 3rem; }
 .logo { width: 7rem; height: 7rem; flex: none; margin-bottom: .9rem; }
-.tagline { margin: 0 0 1.1rem; font-size: 1.05rem; color: #425973; }
-.name { margin: 0 0 .25rem; font-size: 2.3rem; font-weight: 800; line-height: 1.1; letter-spacing: -.03em; }
+.tagline { margin: 0 0 1.1rem; font-size: 1.05rem; color: var(--dim); }
+.name { margin: 0 0 .25rem; font-size: 2.3rem; font-weight: 800; line-height: 1.1; letter-spacing: -.03em; color: var(--logo); }
+h1, h2, h3, h4, .name, .app, dt, th, summary, .toolbar button, .top { font-family: var(--mono); }
 h1, h2, h3, h4 { line-height: 1.2; break-after: avoid; }
-.app { margin: 0; font-size: .87rem; font-weight: 700; color: #235b91; letter-spacing: .02em; }
-h1 { margin: 2.4rem 0 0; font-size: 2.55rem; letter-spacing: -.045em; }
-h2 { margin: 1.75rem 0 .6rem; padding-bottom: .36rem; border-bottom: 1px solid #cdd9e7; font-size: 1.5rem; color: #214f7c; }
+.app { margin: 0; font-size: .87rem; font-weight: 700; color: var(--info-label); letter-spacing: .02em; }
+h1 { margin: 2.4rem 0 0; font-size: 2.55rem; letter-spacing: -.045em; color: var(--title); }
+h2 { margin: 1.75rem 0 .6rem; padding-bottom: .36rem; border-bottom: 1px solid var(--sep); font-size: 1.5rem; color: var(--title); }
 h3 { margin: 1.55rem 0 .35rem; font-size: 1.23rem; }
-h4 { margin: .82rem 0 .18rem; font-size: 1rem; color: #214f7c; }
+h4 { margin: .82rem 0 .18rem; font-size: 1rem; color: var(--title); }
 p, ul, pre, table { margin: .35rem 0 .72rem; }
 p, li, dd, th, td, h3 { overflow-wrap: anywhere; white-space: pre-wrap; }
-dl { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); margin: 0 0 1rem; background: #eff4fa; border-radius: .35rem; }
+dl { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); margin: 0 0 1rem; background: var(--bg); border-radius: .35rem; }
 dl > div { padding: .65rem .8rem; }
-dt { font-size: .79rem; font-weight: 700; color: #425973; }
+dt { font-size: .79rem; font-weight: 700; color: var(--dim); }
 dd { margin: .16rem 0 0; }
 .metrics { margin-bottom: .4rem; }
 .metrics dd { font-size: 1.18rem; font-weight: 700; line-height: 1.2; }
 table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: .87rem; }
 thead { display: table-header-group; break-after: avoid; }
 tr { break-inside: avoid; }
-th, td { vertical-align: top; padding: .46rem .55rem; border-bottom: 1px solid #d7e0eb; }
-th { background: #e5edf7; color: #274562; }
-tbody tr:nth-child(even) { background: #f6f8fc; }
-.note { padding: .5rem .72rem; border-left: 3px solid #b37a20; background: #fff5df; color: #574119; }
+th, td { vertical-align: top; padding: .46rem .55rem; border-bottom: 1px solid var(--sep); }
+th { background: var(--table-head); color: var(--title); }
+tbody tr:nth-child(even) { background: var(--bg); }
+.note { padding: .5rem .72rem; border-left: 3px solid var(--logo); background: var(--hit-bg); color: var(--hit-fg); }
 .chip { display: inline-block; padding: .04rem .34rem; border-radius: .3rem; font-weight: 700; }
-.problem-meta { color: #425973; break-after: avoid; }
+.problem-meta { color: var(--dim); break-after: avoid; }
 .lead { break-after: avoid; }
 ul { padding-left: 1.35rem; }
 li + li { margin-top: .2rem; }
-pre { padding: .65rem .8rem; border: 1px solid #d7e0eb; border-radius: .28rem; background: #f5f7fb; font: .87rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
-a { color: #14598d; text-underline-offset: .14em; }
-.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin: .5rem 0 .8rem; position: sticky; top: 0; padding: .4rem 0; background: #fff; }
+pre { padding: .65rem .8rem; border: 1px solid var(--sep); border-radius: .28rem; background: var(--bg); font: .87rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
+a { color: var(--menu-key); text-underline-offset: .14em; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin: .5rem 0 .8rem; position: sticky; top: 0; padding: .4rem 0; background: var(--surface); }
 .toolbar[hidden] { display: none; }
-.toolbar button { font: inherit; font-size: .87rem; padding: .28rem .7rem; color: #214f7c; background: #eff4fa; border: 1px solid #cdd9e7; border-radius: .35rem; cursor: pointer; }
-.toolbar button:hover { background: #e5edf7; }
-.problem { border: 1px solid #d7e0eb; border-radius: .4rem; padding: 0 1rem; margin: 0 0 .75rem; }
+.toolbar button { font-size: .87rem; padding: .28rem .7rem; color: var(--title); background: var(--bg); border: 1px solid var(--border); border-radius: .35rem; cursor: pointer; }
+.toolbar button:hover { background: var(--table-head); }
+.problem { border: 1px solid var(--sep); border-radius: .4rem; padding: 0 1rem; margin: 0 0 .75rem; scroll-margin-top: 3.5rem; }
 .problem[open] { padding-bottom: .5rem; }
-.problem { scroll-margin-top: 3.5rem; }
-.top { position: fixed; right: 1.2rem; bottom: 1.2rem; padding: .4rem .8rem; font-size: .87rem; font-weight: 700; text-decoration: none; color: #fff; background: #235b91; border-radius: 2rem; box-shadow: 0 2px 8px rgb(25 43 67 / 30%); }
+.top { position: fixed; right: 1.2rem; bottom: 1.2rem; padding: .4rem .8rem; font-size: .87rem; font-weight: 700; text-decoration: none; color: var(--title); background: var(--bg); border: 1px solid var(--border); border-radius: 2rem; }
 html { scroll-behavior: smooth; }
 .problem > summary { cursor: pointer; margin: 0 -1rem; padding: .65rem 1rem; border-radius: .35rem; break-after: avoid; }
 .problem > summary h3 { display: inline; margin: 0 0 0 .35rem; }
 .problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; color: inherit; }
+.analysis { margin: 1rem 0 .5rem; border: 1px solid var(--border); border-radius: .35rem; }
+.analysis > summary { cursor: pointer; padding: .55rem .75rem; color: var(--title); background: var(--bg); font-weight: 700; overflow-wrap: anywhere; break-after: avoid; }
+.analysis-content { padding: .35rem .75rem .5rem; }
 ${SEVERITY_HEADERS}
-@media (max-width: 44rem) {
+@media screen and (max-width: 44rem) {
   .sheet { margin: 0; padding: 1.25rem; border: 0; border-radius: 0; }
-  .sheet + .sheet { border-top: .6rem solid #eef2f7; }
+  .sheet + .sheet { border-top: .6rem solid var(--sep); }
   header dl { grid-template-columns: repeat(2, minmax(0,1fr)); }
   th, td { padding: .3rem; }
 }
 @page { size: A4; margin: 15mm; }
 @media print {
-  :root { font-size: 10pt; line-height: 1.4; background: #fff; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  :root {
+${themeVars(REPORT_LIGHT)}
+    --surface: #fff;
+    --table-head: var(--bg);
+    color-scheme: light;
+    background: var(--surface);
+    font-size: 10pt;
+    line-height: 1.4;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
   .sheet { margin: 0; max-width: none; padding: 0; border: 0; }
   .sheet + .sheet { border: 0; break-before: page; }
   header dd { font-size: .86rem; }
@@ -119,6 +160,8 @@ function htmlBlock(block: Block): string {
       const tag = block.level === 1 ? "h2" : "h3";
       return `<${tag}${block.newPage ? ' class="new-page"' : ""}>${exportText(block.text)}</${tag}>`;
     }
+    case "analysis":
+      return `<details class="analysis"><summary>${exportText(block.text)}</summary><div class="analysis-content">\n${block.blocks.map(htmlBlock).join("\n")}\n</div></details>`;
     case "label": return `<h4>${exportText(block.text)}</h4>`;
     case "paragraph": return `<p>${exportText(block.text)}</p>`;
     case "lead": return `<p class="lead">${exportText(block.text)}</p>`;
@@ -156,9 +199,9 @@ export const HTML_SCRIPT = `
   const bar = document.querySelector(".toolbar");
   if (!bar) return;
   const list = document.querySelector(".problems");
-  const problems = [...list.children];
+  const problems = [...list.querySelectorAll(":scope > details.problem")];
   const tables = [...document.querySelectorAll("table.index tbody")].map((body) => [body, [...body.rows]]);
-  const rank = (el) => Number((el.querySelector("[data-sev]") || el).dataset.sev || 0);
+  const rank = (el) => Number(el.dataset.sev || 0);
   const open = (value) => problems.forEach((p) => { p.open = value; });
   let worstFirst = true;
   const sort = bar.querySelector("[data-act=sort]");
@@ -173,7 +216,17 @@ export const HTML_SCRIPT = `
     list.append(...[...problems].sort(by));
     for (const [body, rows] of tables) body.append(...[...rows].sort(by));
   });
-  addEventListener("beforeprint", () => open(true));
+  const printable = [...problems, ...list.querySelectorAll("details.analysis")];
+  let folded;
+  addEventListener("beforeprint", () => {
+    if (folded) return;
+    folded = printable.filter((section) => !section.open);
+    folded.forEach((section) => { section.open = true; });
+  });
+  addEventListener("afterprint", () => {
+    folded?.forEach((section) => { section.open = false; });
+    folded = undefined;
+  });
   bar.hidden = false;
 })();
 `;
@@ -225,6 +278,7 @@ export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${REPORT_TITLE}</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(LOGO)}">
 <style>${HTML_STYLE}</style>
 </head>
 <body><main>

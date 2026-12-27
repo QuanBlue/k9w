@@ -25,19 +25,21 @@ import { xmlText } from "./xml";
 
 export const REPORT_TITLE = "Security check report";
 export const REPORT_TAGLINE = "Kubernetes web console";
-export const SEVERITY_INK: Record<Severity, readonly [text: string, fill: string]> = {
-  critical: ["9F1638", "FCE4EB"],
-  high: ["99401B", "FCE9DA"],
-  medium: ["775500", "FFF1CD"],
+export type SeverityPalette = readonly [text: string, fill: string];
+
+export const SEVERITY_INK: Record<Severity, SeverityPalette> = {
+  critical: ["B91C1C", "FEE2E2"],
+  high: ["C2410C", "FFEDD5"],
+  medium: ["854D0E", "FEF9C3"],
   low: ["20558B", "E6F0FC"],
 };
 
-/** Brighter fills for a problem's header, which carries white text. */
-export const SEVERITY_SOLID: Record<Severity, string> = {
-  critical: "E11D48",
-  high: "EA580C",
-  medium: "D97706",
-  low: "2563EB",
+/** Text and fill for a problem header. */
+export const SEVERITY_SOLID: Record<Severity, SeverityPalette> = {
+  critical: ["FFFFFF", "DC2626"],
+  high: ["FFFFFF", "EA580C"],
+  medium: ["422006", "FACC15"],
+  low: ["FFFFFF", "2563EB"],
 };
 
 export interface ReportMeta {

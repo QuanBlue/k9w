@@ -1,5 +1,5 @@
 // The small set of Office Open XML parts used by a Word security report.
-import { exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
+import { exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type SeverityPalette, type Table } from "./securityReport";
 import { SEVERITIES } from "./security";
 import { zip } from "./zip";
 import logoUrl from "./assets/report-logo.png?inline";
@@ -41,7 +41,7 @@ const font = (color: string, halfPoints: number, bold = false) =>
 const shade = (fill: string) => `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`;
 const keep = "<w:keepNext/><w:keepLines/>";
 const CENTRED = '<w:jc w:val="center"/>';
-const WHITE = '<w:color w:val="FFFFFF"/>';
+const ink = (color: string) => `<w:color w:val="${color}"/>`;
 
 const STYLES = `${XML}<w:styles xmlns:w="${WORD}">
 ${paraStyle("Normal", "Normal", '<w:widowControl/><w:spacing w:after="92" w:line="252" w:lineRule="auto"/>',
@@ -80,10 +80,17 @@ function wordTable(table: Table, links: Hyperlinks, variant?: "metadata" | "metr
   const widths = table.widths.map((pct) => Math.round(TEXT_WIDTH * pct / 100));
   widths[widths.length - 1]! += TEXT_WIDTH - widths.reduce((a, b) => a + b, 0);
   const grid = widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("");
+  const metrics = variant === "metrics" ? table.headers.map((label) => {
+    const severity = SEVERITIES.find((s) => s === label.toLowerCase());
+    return severity && SEVERITY_INK[severity];
+  }) : [];
   function row(cells: Table["rows"][number], fill: string, style: string, header = false) {
-    const columns = cells.map((cell, at) =>
-      `<w:tc><w:tcPr><w:tcW w:w="${widths[at]}" w:type="dxa"/>${shade(fill)}</w:tcPr>${p(cellRun(cell, links), style)}</w:tc>`,
-    ).join("");
+    const columns = cells.map((cell, at) => {
+      const palette = metrics[at];
+      const top = palette && header ? `<w:tcBorders>${border("top", palette[0], 12)}</w:tcBorders>` : "";
+      const content = palette && typeof cell === "string" ? run(cell, ink(palette[0])) : cellRun(cell, links);
+      return `<w:tc><w:tcPr><w:tcW w:w="${widths[at]}" w:type="dxa"/>${top}${shade(palette?.[1] ?? fill)}</w:tcPr>${p(content, style)}</w:tc>`;
+    }).join("");
     return `<w:tr><w:trPr><w:cantSplit/>${header ? "<w:tblHeader/>" : ""}</w:trPr>${columns}</w:tr>`;
   }
   const margin = (edge: string, n: number) => `<w:${edge} w:w="${n}" w:type="dxa"/>`;
@@ -99,11 +106,7 @@ function wordMetrics(entries: ReportDocument["meta"], links: Hyperlinks, variant
     kind: "table",
     headers: entries.map(([label]) => label),
     widths: [25, 25, 25, 25],
-    // A severity count takes its severity's colours.
-    rows: [entries.map(([label, value]) => {
-      const severity = variant === "metrics" ? SEVERITIES.find((s) => s === label.toLowerCase()) : undefined;
-      return severity ? { text: value, severity } : value;
-    })],
+    rows: [entries.map(([, value]) => value)],
   }, links, variant);
 }
 
@@ -121,11 +124,12 @@ function logo(): string {
 
 const logoBytes = () => Uint8Array.from(atob(logoUrl.slice(logoUrl.indexOf(",") + 1)), (c) => c.charCodeAt(0));
 
-/** `fill` colours a problem's two title lines with its severity; their text turns white. */
-function wordBlock(block: Block, links: Hyperlinks, fill?: string): string {
+function wordBlock(block: Block, links: Hyperlinks, palette?: SeverityPalette): string {
+  const [textColor, fill] = palette ?? [];
+  const textStyle = textColor ? ink(textColor) : undefined;
   switch (block.kind) {
     case "heading": {
-      const xml = p(run(block.text, fill ? WHITE : undefined), `Heading${block.level}`, (block.newPage ? "<w:pageBreakBefore/>" : "") + (fill ? shade(fill) : ""));
+      const xml = p(run(block.text, textStyle), `Heading${block.level}`, (block.newPage ? "<w:pageBreakBefore/>" : "") + (fill ? shade(fill) : ""));
       if (!block.anchor) return xml;
       // A bookmark around the heading's paragraph: where the index links lead.
       const id = block.anchor.split("_")[1];
@@ -141,12 +145,8 @@ function wordBlock(block: Block, links: Hyperlinks, fill?: string): string {
       return p(run(`${marker}\t${item}`), "ReportList");
     }).join("");
     case "severity": {
-      if (!fill) return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta");
-      // The severity label keeps its own colour on white. The category text is white.
-      const cells = block.cells.map((cell) => typeof cell === "string" ? run(cell, WHITE)
-        : cell.severity ? run(cell.text, `<w:b/><w:color w:val="${SEVERITY_INK[cell.severity][0]}"/>${shade("FFFFFF")}`)
-        : run(cell.text, WHITE));
-      return p(cells.join(run("  ·  ", WHITE)), "ReportMeta", shade(fill));
+      const cells = block.cells.map((cell) => palette && !cell.severity ? run(cell.text, textStyle) : cellRun(cell, links));
+      return p(cells.join(run("  ·  ", textStyle)), "ReportMeta", fill ? shade(fill) : "");
     }
     case "metrics": return wordMetrics(block.entries, links, "metrics");
     case "table": return wordTable(block, links);
@@ -176,16 +176,16 @@ export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
       return id;
     },
   };
-  let fill: string | undefined;
+  let palette: SeverityPalette | undefined;
   const blocks = doc.blocks.map((block, at) => {
     const next = doc.blocks[at + 1];
     if (block.kind === "heading") {
       const severity = block.level === 2 && next?.kind === "severity" ? next.cells[0]?.severity : undefined;
-      fill = severity && SEVERITY_SOLID[severity];
+      palette = severity && SEVERITY_SOLID[severity];
     } else if (block.kind !== "severity") {
-      fill = undefined;
+      palette = undefined;
     }
-    return wordBlock(block, links, fill);
+    return wordBlock(block, links, palette);
   });
   const body = logo() + p(run("k9w", font("192B43", 44, true)), "Normal", spacing(0, 40) + CENTRED) +
     p(run(REPORT_TAGLINE, font("425973", 22)), "Normal", spacing(0, 160) + CENTRED) +

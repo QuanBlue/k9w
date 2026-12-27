@@ -9,9 +9,9 @@ import { reportDocx } from "./securityReportDocx";
 const LOGO = `<svg class="logo" viewBox="0 0 512 512" role="img" aria-label="k9w"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const SEVERITY_HEADERS = SEVERITIES.map((s, at) => {
-  const fill = SEVERITY_SOLID[s];
+  const [ink, fill] = SEVERITY_SOLID[s];
   return `.problem[data-sev="${SEVERITIES.length - at}"] { border-color: #${fill}; }
-.problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${fill}; color: #fff; }`;
+.problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${fill}; color: #${ink}; }`;
 }).join("\n");
 
 const HTML_STYLE = `
@@ -63,9 +63,7 @@ a { color: #14598d; text-underline-offset: .14em; }
 html { scroll-behavior: smooth; }
 .problem > summary { cursor: pointer; margin: 0 -1rem; padding: .65rem 1rem; border-radius: .35rem; break-after: avoid; }
 .problem > summary h3 { display: inline; margin: 0 0 0 .35rem; }
-.problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; }
-.problem > summary .chip { background: #fff !important; }
-.problem > summary .problem-meta { color: #fff; }
+.problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; color: inherit; }
 ${SEVERITY_HEADERS}
 @media (max-width: 44rem) {
   .sheet { margin: 0; padding: 1.25rem; border: 0; border-radius: 0; }

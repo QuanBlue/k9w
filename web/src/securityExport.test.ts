@@ -6,7 +6,12 @@ import { unzip } from "./test/zip";
 
 const HOSTILE = '<script>alert("x")</script> & \u202e\u0001\uD800\uFFFE';
 const ESCAPED = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; ‹U+202E›";
-const HEADER_FILLS = ["E11D48", "EA580C", "D97706", "2563EB"];
+const SEVERITY_COLOURS = [
+  { label: "Critical", header: "DC2626", text: "FFFFFF", ink: "B91C1C", pale: "FEE2E2", category: "Endpoints" },
+  { label: "High", header: "EA580C", text: "FFFFFF", ink: "C2410C", pale: "FFEDD5", category: "Images" },
+  { label: "Medium", header: "FACC15", text: "422006", ink: "854D0E", pale: "FEF9C3", category: "Access" },
+  { label: "Low", header: "2563EB", text: "FFFFFF", ink: "20558B", pale: "E6F0FC", category: "Settings" },
+];
 
 function hostileReport() {
   const report = structuredClone(FAKE_REPORT);
@@ -76,8 +81,10 @@ describe("HTML security export", () => {
     expect(cover).toContain('<p class="name">k9w</p>');
     expect(cover).toContain("Summary</h2>");
     expect(cover).not.toContain("Not checked</h2>");
-    for (const [at, fill] of HEADER_FILLS.entries()) {
-      expect(html).toContain(`.problem[data-sev="${4 - at}"] > summary { background: #${fill}; color: #fff; }`);
+    for (const [at, { label, header, text, ink, pale }] of SEVERITY_COLOURS.entries()) {
+      expect(html).toContain(`.problem[data-sev="${4 - at}"] > summary { background: #${header}; color: #${text}; }`);
+      expect(cover).toContain(`<div style="background:#${pale};border-top:3px solid #${ink}"><dt style="color:#${ink}">${label}</dt>`);
+      expect(html).toContain(`<span class="chip" style="color:#${ink};background:#${pale}">${label}</span>`);
     }
     expect(html).toContain('<table class="index">');
   });
@@ -159,10 +166,15 @@ describe("Word security export", () => {
     expect(doc).toContain('<w:pStyle w:val="Heading2"/>');
     expect(doc).toContain("<w:tblHeader/>");
     expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
-    for (const fill of HEADER_FILLS) {
-      const shading = `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`;
-      expect(doc).toContain(`<w:pStyle w:val="Heading2"/>${shading}</w:pPr><w:r><w:rPr><w:color w:val="FFFFFF"/>`);
-      expect(doc).toContain(`<w:pStyle w:val="ReportMeta"/>${shading}</w:pPr>`);
+    for (const { label, header, text, ink, pale, category } of SEVERITY_COLOURS) {
+      const shading = `<w:shd w:val="clear" w:color="auto" w:fill="${header}"/>`;
+      const palette = `<w:shd w:val="clear" w:color="auto" w:fill="${pale}"/>`;
+      const textStyle = `<w:color w:val="${text}"/>`;
+      expect(doc).toContain(`<w:pStyle w:val="Heading2"/>${shading}</w:pPr><w:r><w:rPr>${textStyle}`);
+      const metadata = doc.split("\n").find((line) => line.includes(`<w:pStyle w:val="ReportMeta"/>${shading}</w:pPr>`));
+      expect(metadata).toContain(`${textStyle}</w:rPr><w:t xml:space="preserve">${category}</w:t>`);
+      expect(doc).toContain(`<w:top w:val="single" w:sz="12" w:color="${ink}"/></w:tcBorders>${palette}`);
+      expect(doc).toContain(`<w:b/><w:color w:val="${ink}"/>${palette}</w:rPr><w:t xml:space="preserve">${label}</w:t>`);
     }
     expect(doc).toMatch(/<w:pageBreakBefore\/><\/w:pPr><w:r><w:t xml:space="preserve">Not checked/);
     expect(doc).toContain('<w:shd w:val="clear"');

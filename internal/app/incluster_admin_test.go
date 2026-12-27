@@ -149,7 +149,7 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 	}
 	rows, _ := m["settings"].([]any)
 	// The backup keys are in Admin > Backup (backupSettingsAPI).
-	if want := len(settings.Keys) - len(settings.InGroup(settings.GroupBackup)); len(rows) != want {
+	if want := len(settings.Keys) - len(settings.InGroup(settings.GroupBackup)) - len(settings.InGroup(settings.GroupSecurity)); len(rows) != want {
 		t.Fatalf("%d rows, want %d", len(rows), want)
 	}
 	indexByKey := func(list []any) map[string]map[string]any {

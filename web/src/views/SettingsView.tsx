@@ -34,6 +34,7 @@ import {
   type SettingsSection as SectionId,
 } from "../adminSettings";
 import { formatLocaleDateTime, isValidTimezone, timezoneOptions } from "../timezone";
+import { formatNextScan } from "../securitySchedule";
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import { InfoTip } from "../components/InfoTip";
@@ -44,11 +45,13 @@ import { DialogBox, Hints } from "../components/MenuBox";
 import { useEnv } from "./env";
 import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
 import { DebugImagesField, DebugImagesReadOnly } from "./DebugImagesField";
+import { SecurityScheduleField } from "./SecurityScheduleField";
 import type { SettingsStore } from "./settingsStore";
 
 const TITLES: Record<SectionId, string> = { security: "Security", server: "Server", backup: "Backup" };
 
 const GROUPS_ADMIN_ONLY = "Only members of k9w:super-admin can change the group allowlist.";
+const SCAN_SCHEDULE_HELP = "Off keeps manual scans available. Daily and Weekly run at the selected time in the selected timezone. Custom cron uses five fields (minute, hour, day of month, month, day of week) in UTC by default. Add CRON_TZ= followed by an IANA timezone before the fields to use another timezone.";
 const inputId = (key: string) => `set-in-${key}`;
 const rowId = (key: string) => `set-row-${key}`;
 
@@ -133,6 +136,7 @@ const SETTING_HELM_KEYS: Readonly<Record<string, string>> = {
   "session-idle-timeout": "auth.sessionIdleTimeout",
   "session-absolute-timeout": "auth.sessionAbsoluteTimeout",
   "exec-idle-timeout": "execIdleTimeout",
+  "security-schedule": "security.schedule",
   "state-read-timeout": "state.readTimeout",
   "state-unreadable-after": "state.unreadableAfter",
   "log-level": "logLevel",
@@ -474,6 +478,9 @@ export function SettingsSection(props: {
     if (s.key === "timezone" && !isValidTimezone(e)) {
       return "Expected an IANA timezone (e.g. Asia/Ho_Chi_Minh, UTC) or empty for browser local.";
     }
+    if (s.kind === "cron" && !e.trim()) {
+      return "Enter a cron expression or choose Off.";
+    }
     if (s.key === "external-url" && e.trim() !== "") {
       try {
         const u = new URL(e.trim());
@@ -664,7 +671,10 @@ export function SettingsSection(props: {
                   const problem = () => problemOf(s);
                   const known = () => knownOptions(s, userGroups());
                   const helpId = `${rowId(s.key)}-help`;
-                  const desc = () => describe(s.help);
+                  const desc = () => {
+                    const d = describe(s.help);
+                    return s.kind === "cron" ? { ...d, text: SCAN_SCHEDULE_HELP } : d;
+                  };
                   const describedBy = () => (desc().text ? helpId : undefined);
                   const depth = settingDepth(s.key);
                   const selectRow = () => setSel(i());
@@ -697,7 +707,7 @@ export function SettingsSection(props: {
                       <div class="set-id">
                         <div class="set-head">
                           <label id={`${rowId(s.key)}-name`} class="set-key" for={s.kind === "bool" ? undefined : inputId(s.key)}>
-                            {s.key}
+                            {s.kind === "cron" ? "Scan schedule" : s.key}
                           </label>
                           <Show when={desc().text}>
                             <InfoTip id={helpId} for={inputId(s.key)} label={`Info for ${s.key}`} text={desc().text} data={{ "data-setting-help": s.key }} />
@@ -737,6 +747,15 @@ export function SettingsSection(props: {
                             <span class="set-help set-from" data-note>
                               {s.note}
                             </span>
+                          </Show>
+                          <Show when={s.kind === "cron"}>
+                            <Show when={s.next} fallback={s.value === "off" ? <span class="set-help">Manual scans only</span> : undefined}>
+                              {(next) => (
+                                <span class="set-help">
+                                  {dirty(s) ? "Next scan on the saved schedule" : "Next scan"} {formatNextScan(next())}
+                                </span>
+                              )}
+                            </Show>
                           </Show>
                           <span class="set-meta">
                             <Show when={desc().env}>{(e) => <span>{e()} · </span>}</Show>
@@ -789,6 +808,20 @@ export function SettingsSection(props: {
                         }
                       >
                       <span class="set-edit">
+                        <Show
+                          when={s.kind !== "cron"}
+                          fallback={
+                            <SecurityScheduleField
+                              id={inputId(s.key)}
+                              value={valueOf(s)}
+                              disabled={off()}
+                              describedBy={describedBy()}
+                              onChange={(v) => st.edit(s, v)}
+                              onFocus={selectRow}
+                              onDone={focusList}
+                            />
+                          }
+                        >
                         <Show
                           when={s.kind !== "json-list"}
                           fallback={
@@ -996,6 +1029,7 @@ export function SettingsSection(props: {
                               onDone={focusList}
                             />
                           </Show>
+                        </Show>
                         </Show>
                         </Show>
                       </span>

@@ -29,6 +29,7 @@ var (
 	ErrRateLimited = errors.New("wait one minute between manual security checks")
 	ErrUnavailable = errors.New("the security check is unavailable")
 	errAlreadyRun  = errors.New("the scheduled security check already ran")
+	errRescheduled = errors.New("the security check schedule changed")
 	errLeaseLost   = errors.New("the security check lease expired or changed")
 )
 
@@ -69,6 +70,10 @@ type Service struct {
 
 	mu sync.Mutex
 	wg sync.WaitGroup
+
+	// The scheduler observes a new channel with each schedule, including off.
+	scheduled       cron.Schedule
+	scheduleChanged chan struct{}
 }
 
 func NewService(ctx context.Context, o ServiceOptions) *Service {
@@ -79,8 +84,11 @@ func NewService(ctx context.Context, o ServiceOptions) *Service {
 		o.Logger = slog.Default()
 	}
 	ctx, end := context.WithCancel(ctx)
-	s := &Service{o: o, key: sealKey(o.Key), ctx: ctx, end: end}
-	if o.Schedule != nil && o.Clusters != nil && o.Scan != nil {
+	s := &Service{
+		o: o, key: sealKey(o.Key), ctx: ctx, end: end,
+		scheduled: o.Schedule, scheduleChanged: make(chan struct{}),
+	}
+	if o.Clusters != nil && o.Scan != nil {
 		s.wg.Go(s.schedule)
 	}
 	return s
@@ -93,23 +101,50 @@ func (s *Service) Close() {
 	s.wg.Wait()
 }
 
+// SetSchedule replaces the timer on this replica. A nil schedule leaves
+// manual scans available and keeps the scheduler waiting for a new schedule.
+func (s *Service) SetSchedule(schedule cron.Schedule) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.scheduleChanged)
+	s.scheduled, s.scheduleChanged = schedule, make(chan struct{})
+}
+
+func (s *Service) scheduleSnapshot() (cron.Schedule, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scheduled, s.scheduleChanged
+}
+
 func (s *Service) schedule() {
 	for {
-		next := s.next(s.o.Now())
+		schedule, changed := s.scheduleSnapshot()
+		next := nextScan(schedule, s.o.Now())
 		if next.IsZero() {
-			return
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-changed:
+				continue
+			}
 		}
 		t := time.NewTimer(next.Sub(s.o.Now()))
 		select {
 		case <-s.ctx.Done():
 			t.Stop()
 			return
+		case <-changed:
+			t.Stop()
+			continue
 		case <-t.C:
 		}
 		for _, cluster := range s.o.Clusters() {
 			ctx, cancel := context.WithTimeout(s.ctx, readTimeout)
-			err := s.start(ctx, cluster, Trigger{User: "system"}, next)
+			err := s.start(ctx, cluster, Trigger{User: "system"}, next, changed)
 			cancel()
+			if errors.Is(err, errRescheduled) {
+				break
+			}
 			switch {
 			case err == nil, errors.Is(err, errAlreadyRun), errors.Is(err, ErrRunning), errors.Is(err, ErrUnavailable):
 			default:
@@ -119,20 +154,20 @@ func (s *Service) schedule() {
 	}
 }
 
-func (s *Service) next(now time.Time) time.Time {
-	if s.o.Schedule == nil {
+func nextScan(schedule cron.Schedule, now time.Time) time.Time {
+	if schedule == nil {
 		return time.Time{}
 	}
-	return s.o.Schedule.Next(now.UTC())
+	return schedule.Next(now.UTC())
 }
 
 // Start acquires a shared lease and starts a manual scan independently of the
 // request lifetime. The rate limit and lease apply across replicas.
 func (s *Service) Start(ctx context.Context, cluster string, trigger Trigger) error {
-	return s.start(ctx, cluster, trigger, time.Time{})
+	return s.start(ctx, cluster, trigger, time.Time{}, nil)
 }
 
-func (s *Service) start(ctx context.Context, cluster string, trigger Trigger, slot time.Time) error {
+func (s *Service) start(ctx context.Context, cluster string, trigger Trigger, slot time.Time, scheduleChanged <-chan struct{}) error {
 	if s.o.Scan == nil || s.o.Enabled != nil && !s.o.Enabled(ctx, cluster) {
 		return ErrUnavailable
 	}
@@ -143,6 +178,9 @@ func (s *Service) start(ctx context.Context, cluster string, trigger Trigger, sl
 	id := hex.EncodeToString(leaseID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if scheduleChanged != nil && scheduleChanged != s.scheduleChanged {
+		return errRescheduled
+	}
 	if s.ctx.Err() != nil {
 		return ErrUnavailable
 	}
@@ -327,7 +365,9 @@ func (s *Service) Report(ctx context.Context, cluster string) (Report, error) {
 	case v.State == "":
 		v.State = "never"
 	}
-	if next := s.next(now); !next.IsZero() {
+	v.Next = nil
+	schedule, _ := s.scheduleSnapshot()
+	if next := nextScan(schedule, now); !next.IsZero() {
 		v.Next = &next
 	}
 	v.Findings = nonNil(v.Findings)

@@ -40,7 +40,7 @@ func TestRuntimeSettingsDebug(t *testing.T) {
 	rs := mustRuntimeSettings(t, store.NewMemoryBackend(), &base, new(slog.LevelVar), false, false, slog.New(slog.DiscardHandler))
 
 	// Only the 4 global debug settings remain in Admin > Server > Debug; node settings moved per-cluster.
-	rows := (&settingsAPI{cfg: &base, runtime: rs}).rows(nil)
+	rows := (&settingsAPI{cfg: &base, runtime: rs}).rows(t.Context(), nil)
 	found := map[string]settingRow{}
 	for _, r := range rows {
 		if r.Group == settings.GroupDebug {

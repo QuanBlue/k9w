@@ -19,6 +19,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/store"
+	"github.com/robfig/cron/v3"
 )
 
 const settingsSecretDataKey = "settings.json"
@@ -47,6 +48,8 @@ type runtimeSettings struct {
 	onFeatures func(old, now config.Features)
 	// onDebug is called after the debug settings changed.
 	onDebug func(old, now config.Debug)
+	// onSecuritySchedule is called after the scan schedule changed.
+	onSecuritySchedule func(cron.Schedule)
 
 	// legacyDebug captures retired debug-node-* keys read from k9w-settings so
 	// first-start migration can seed per-cluster debug settings before they are dropped.
@@ -94,6 +97,12 @@ func (s *runtimeSettings) SetOnDebug(f func(old, now config.Debug)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onDebug = f
+}
+
+func (s *runtimeSettings) SetOnSecuritySchedule(f func(cron.Schedule)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onSecuritySchedule = f
 }
 
 // SetAuth binds the auth service so timeout updates apply live.
@@ -259,7 +268,7 @@ func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 		"debug-images", "debug-sysadmin-profile", "debug-node-role", "debug-pod-ttl",
 		"state-read-timeout", "state-unreadable-after",
 		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone",
-		"terminal-max-sessions", "terminal-file-max-bytes":
+		"terminal-max-sessions", "terminal-file-max-bytes", "security-schedule":
 		return true, ""
 	case "log-level":
 		if s.logLevel == nil {
@@ -479,6 +488,14 @@ func (s *runtimeSettings) applyOverridesWarn(base config.Config, values map[stri
 			}
 			cfg.Timezone = tz
 			clean[k] = tz
+		case "security-schedule":
+			if err := cfg.SecurityCheck.SetSchedule(v); err != nil {
+				if e := dropOrFail(k, "invalid_setting", err.Error()); e != nil {
+					return cfg, nil, nil, e
+				}
+				continue
+			}
+			clean[k] = cfg.SecurityCheck.ScheduleValue()
 		}
 	}
 
@@ -533,10 +550,11 @@ func (s *runtimeSettings) applyLiveSideEffects(cfg config.Config, vals map[strin
 	s.mu.Lock()
 	old := s.effective.Features
 	oldDbg := s.effective.Debug
+	oldSchedule := s.effective.SecurityCheck.ScheduleValue()
 	s.effective = cfg
 	s.overrides = vals
 	s.warnings = warns
-	authSvc, onFeatures, onDebug := s.auth, s.onFeatures, s.onDebug
+	authSvc, onFeatures, onDebug, onSecuritySchedule := s.auth, s.onFeatures, s.onDebug, s.onSecuritySchedule
 	s.mu.Unlock()
 
 	if s.logLevel != nil {
@@ -552,6 +570,9 @@ func (s *runtimeSettings) applyLiveSideEffects(cfg config.Config, vals map[strin
 	}
 	if onDebug != nil && oldDbg.NodeEnabled != cfg.Debug.NodeEnabled {
 		onDebug(oldDbg, cfg.Debug)
+	}
+	if onSecuritySchedule != nil && oldSchedule != cfg.SecurityCheck.ScheduleValue() {
+		onSecuritySchedule(cfg.SecurityCheck.Schedule)
 	}
 }
 

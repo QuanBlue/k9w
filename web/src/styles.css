@@ -4196,6 +4196,18 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   width: 100%;
   height: calc(var(--row-h) + 8px);
 }
+.set-scan-schedule {
+  display: grid;
+  gap: 4px;
+}
+.set-scan-time {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+}
+.set-scan-time .set-input {
+  width: auto;
+}
 .set-value {
   color: var(--text);
   overflow-wrap: anywhere;

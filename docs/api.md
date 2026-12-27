@@ -451,14 +451,15 @@ could both succeed; the CLI (`k9w user`) still works then.
 
 ### B.7 Server settings
 
-**In a cluster** the settings are the Helm chart's: `GET /api/admin/settings` answers the
-same rows (effective `value`, `default`, `source` of `default`, `env` or `flag`, `help`;
-no setting is a secret) plus `"readOnly": true`, `"hint"` (the settings come from the chart
-values: change them with `helm upgrade --set`), `pending: null`, `file: ""` and `restartedAt`
-(when the pod started). `PUT /api/admin/settings` and `POST /api/admin/settings/confirm`
-answer `409 settings_managed` and change nothing. The group routes of B.9 answer
-`409 groups_managed` there. `/api/me` carries `"inCluster": true`. The rest of this section
-is local mode.
+**In a cluster** with the runtime settings Secret available, `GET /api/admin/settings` includes
+`"live": true`, `"readOnly": false`, `"file": "Secret k9w-settings"` and `"pending": null`.
+The row's `default` is the deployment value. A runtime edit returns
+`200 {restarting: false, confirmBy: null, url}` and takes effect on the serving replica and then
+on its peers. Rows with `deploymentSet: true` refuse changes with `409 helm_managed` and
+accept removal of stored console overrides. Rows with `readOnly: true` use Helm values. Without
+the runtime settings Secret, GET returns `"readOnly": true`, `"file": ""` and `"hint"`
+and the settings write routes return `409 settings_managed`. The group routes of B.9 answer
+`409 groups_managed` in a cluster. `/api/me` carries `"inCluster": true`.
 
 Local mode, same guard as B.6 (admin group; changes need the `Origin`, CSRF token, a
 JSON body and a two-factor step-up within 5 minutes). The settings are an overlay of the `serve`
@@ -474,6 +475,7 @@ Editable keys (anything else is `400 unknown_setting`):
 | features | `read-only`, `feature-exec`, `terminal-max-sessions`, `terminal-file-max-bytes`, `feature-secret-reveal`, `feature-port-forward`, `feature-ai` |
 | sessions | `session-idle-timeout`, `session-absolute-timeout`, `exec-idle-timeout` |
 | access | `groups` |
+| security | `security-schedule` |
 | network | `listen`, `external-url`, `trusted-proxies`, `kubeconfig`, `context` (these five need a confirmation), `log-level` (does not) |
 
 | Method | Path | Body | Answer |
@@ -483,9 +485,15 @@ Editable keys (anything else is `400 unknown_setting`):
 | POST | `/api/admin/settings/confirm` | none | `200 {}` |
 
 - `value` is the effective value as a string (lists comma-joined, durations in Go format).
-  `default` is the value with no flag, environment variable or web value. `source` is
-  `default`, `env`, `flag` or `web`. `kind` is `bool`, `duration`, `string` or `list`.
-  `help` is the flag's usage text. `pending` is `null` or `{deadline, keys, secondsLeft}`.
+  `source` is `default`, `env`, `flag`, `helm` or `web`. In local mode `default` is
+  usually the built-in value. `help` is the flag's usage text. `pending` is `null` or
+  `{deadline, keys, secondsLeft}`.
+- The `security-schedule` row
+  uses `kind: "cron"`, `default` as the deployment schedule, and an optional RFC 3339
+  `next`. The row is returned when the security check is enabled for the deployment or
+  for at least one cluster. Set `"security-schedule":"off"` for manual scans only, or give five
+  cron fields with an optional `CRON_TZ` prefix (UTC by default). Invalid schedules return
+  `400 invalid_setting`.
 - `null` removes the web value, so the flag, the environment or the default applies again.
 - PUT checks the new values with `config.Load(original arguments + overlay)`:
   `400 invalid_setting` (the message names the flag). Then: `400 nothing_to_change` when
@@ -3146,7 +3154,7 @@ Errors use `{"error":{"code":"feature_disabled","message":"the security check is
 
 ### S.1 `GET /api/security`
 
-A new report returns `200` with this JSON. When scheduled, `next` is an RFC 3339 timestamp.
+A new report returns `200` with this JSON. When scheduled, `next` is an RFC 3339 timestamp from the effective schedule in B.7. With automatic scans off, the report omits `next`.
 
 ```json
 {"state":"never","next":"2026-12-27T02:00:00Z","findings":[],"gaps":[],"checked":{},"advice":{},"canScan":true}

@@ -5,7 +5,7 @@
 // sidebar. The section registers its keys with the console (not with the app), which adds
 // its own: the console is the one view the app knows. Routes: /ns/_/admin/<section>.
 
-import { Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { createEffect, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { adminRoute, sectionsFor, stepSection, type AdminSection } from "../admin";
 import { adminDenied, isAdmin, isSuperAdmin } from "../api";
 import type { AiKeep } from "../ai/admin/keep";
@@ -67,8 +67,10 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
   // The AI section keeps its edits while the admin looks at another section.
   const aiKeep: AiKeep = {};
   onCleanup(() => aiKeep.dispose?.());
-  // The settings are a super-admin's: a cluster admin would only be refused them.
-  onMount(() => superAdmin && void store.reload());
+  // Re-read Security on entry because another Admin section can enable the scan.
+  createEffect(on(section, (active, previous) => {
+    if (superAdmin && (previous === undefined || active === "security")) void store.reload();
+  }));
 
   return (
     <SideConsole

@@ -78,7 +78,7 @@ func TestRuntimeSettingsRefuseDeploymentSet(t *testing.T) {
 		t.Fatalf("default setting: %v %s", err, rs.ExecIdle())
 	}
 	rows := map[string]settingRow{}
-	for _, r := range (&settingsAPI{cfg: &base, runtime: rs}).rows(nil) {
+	for _, r := range (&settingsAPI{cfg: &base, runtime: rs}).rows(t.Context(), nil) {
 		rows[r.Key] = r
 	}
 	if r := rows["feature-exec"]; !r.DeploymentSet || r.Source != "helm" {
@@ -96,7 +96,7 @@ func TestRuntimeSettingsRefuseDeploymentSet(t *testing.T) {
 	if rs.Features().Exec {
 		t.Fatal("stored console value does not apply")
 	}
-	if r := (&settingsAPI{cfg: &base, runtime: rs}).rows(nil); func() bool {
+	if r := (&settingsAPI{cfg: &base, runtime: rs}).rows(t.Context(), nil); func() bool {
 		for _, x := range r {
 			if x.Key == "feature-exec" {
 				return !x.DeploymentSet || x.Source != "web"

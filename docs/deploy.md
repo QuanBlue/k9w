@@ -146,7 +146,7 @@ encrypted), read the usage charts, and export or restore the whole state ([Backu
   so restarts, upgrades and new pods keep them. A pod writes what it counted every 30 seconds
   and when it stops; a pod that dies without a shutdown loses at most that.
 - **Security** and **Server.** Super-admins can change runtime settings, including
-  session and state timeouts, without restarting pods. The overrides in `k9w-settings`
+  session and state timeouts and the security scan schedule, without restarting pods. The overrides in `k9w-settings`
   take precedence over Helm values until reset. Change deployment settings such as
   `auth.groups` and `externalURL` with `helm upgrade`. For the full Helm-vs-console
   precedence matrix and what `helm upgrade` changes in each area, see
@@ -273,7 +273,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `httpRoute.hostname` / `httpRoute.path` | `""` / `""` | As `ingress.host` / `ingress.path`, for the HTTPRoute |
 | `networkPolicy.enabled` | `true` | |
 | `security.enabled` | `false` | Enable the cluster security check and its read-only ClusterRole |
-| `security.schedule` | `0 2 * * *` | Cron schedule for the security check |
+| `security.schedule` | `0 2 * * *` | Deployment schedule for enabled security checks, daily at 02:00 UTC. The default can be changed live in **Admin > Security > Security scans**. A custom Helm value locks the row. Use `off` for manual scans only |
 | `security.skipNamespaces` | `[]` | Namespaces excluded from probing |
 | `security.probe.enabled` | `true` | Probe workload endpoints from inside the cluster when the check is enabled |
 | `security.scanner.enabled` | `false` | Install the image scanner when the security check is enabled |
@@ -1772,7 +1772,7 @@ several, and needs no database and no volume.
 | `k9w-alertmanager` | Hashed Alertmanager tokens, compressed pushed and pulled alerts, pull status, routing, silences, notification log, and alert history. The shared Secret holds up to 1 MiB | routing and silences |
 | `k9w-security` | Security findings and accepted risks, sealed | yes |
 | `k9w-security-images` | Image inventory, scanner results and CVE feeds. The scanner can rebuild it | no |
-| `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session, exec and state timeouts, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
+| `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session, exec and state timeouts, security scan schedule, log level, timezone) shared across replicas without restarting pods. A pod does not start while it exists but cannot be read, since it may be stricter than the values | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each, plus the **Record Secret history** switch in `k9w-history-0`). Without them the history is off | yes |
 | `k9w-events-0` … `k9w-events-7` | What k9w refused and, as far as `ai.config.questionLog` allows, the questions behind it (encrypted with a key derived from `conv-key`, 30 days, at most 900 KiB each). A pod starts without them | with the conversations only |

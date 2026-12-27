@@ -51,6 +51,7 @@ const (
 	KindString   = "string"
 	KindList     = "list"
 	KindJSONList = "json-list"
+	KindCron     = "cron"
 )
 
 // Groups of keys.
@@ -60,6 +61,7 @@ const (
 	GroupState    = "state"
 	GroupSessions = "sessions"
 	GroupAccess   = "access"
+	GroupSecurity = "security"
 	GroupNetwork  = "network"
 	// GroupBackup are the scheduled backups to object storage. They are
 	// edited in Admin > Backup (their own API, for super-admins only), not
@@ -107,6 +109,7 @@ var Keys = []Key{
 	{"state-read-timeout", GroupState, KindDuration, config.DefaultStateReadTimeout.String(), false, nil},
 	{"state-unreadable-after", GroupState, KindDuration, config.DefaultStateUnreadableAfter.String(), false, nil},
 	{"groups", GroupAccess, KindList, strings.Join(config.DefaultGroups, ","), false, nil},
+	{"security-schedule", GroupSecurity, KindCron, config.DefaultSecuritySchedule, false, nil},
 	{"listen", GroupNetwork, KindString, config.DefaultListen, true, nil},
 	{"external-url", GroupNetwork, KindString, "", true, nil},
 	{"trusted-proxies", GroupNetwork, KindList, "", true, nil},
@@ -260,6 +263,8 @@ func Value(cfg *config.Config, key string) string {
 		return strings.ToLower(cfg.LogLevel.String())
 	case "timezone":
 		return cfg.Timezone
+	case "security-schedule":
+		return cfg.SecurityCheck.ScheduleValue()
 	}
 	o := cfg.ObjectBackup
 	switch key {

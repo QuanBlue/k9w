@@ -50,23 +50,8 @@ func securityFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Sec
 }
 
 func (v *SecurityCheck) validate() error {
-	schedule := cmp.Or(strings.TrimSpace(v.scheduleRaw), DefaultSecuritySchedule)
-	v.Schedule = nil
-	if schedule != "off" {
-		// Five cron fields and optional timezone. Interval descriptors have
-		// different start times on different replicas.
-		parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-		if (strings.HasPrefix(schedule, "TZ=") || strings.HasPrefix(schedule, "CRON_TZ=")) && len(strings.Fields(schedule)) != 6 {
-			return fmt.Errorf("--security-schedule: need a timezone followed by five cron fields")
-		}
-		parsed, err := parser.Parse(schedule)
-		if err != nil {
-			return fmt.Errorf("--security-schedule: %w", err)
-		}
-		if parsed.Next(time.Now().UTC()).IsZero() {
-			return fmt.Errorf("--security-schedule: the schedule has no upcoming run")
-		}
-		v.Schedule = parsed
+	if err := v.SetSchedule(v.scheduleRaw); err != nil {
+		return err
 	}
 	v.SkipNamespaces = nil
 	for ns := range strings.SplitSeq(v.skipRaw, ",") {
@@ -81,5 +66,47 @@ func (v *SecurityCheck) validate() error {
 	}
 	slices.Sort(v.SkipNamespaces)
 	v.SkipNamespaces = slices.Compact(v.SkipNamespaces)
+	return nil
+}
+
+// ScheduleValue returns the schedule as it appears in settings and audit logs.
+func (v SecurityCheck) ScheduleValue() string {
+	return cmp.Or(v.scheduleRaw, DefaultSecuritySchedule)
+}
+
+// SetSchedule shares validation between startup and live settings. Use an
+// explicit UTC prefix for unqualified cron so Helm's 0 2 * * * compares equal
+// to the built-in default and the same clock is used on every replica.
+func (v *SecurityCheck) SetSchedule(raw string) error {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		fields = strings.Fields(DefaultSecuritySchedule)
+	}
+	if len(fields) == 1 && fields[0] == "off" {
+		v.scheduleRaw, v.Schedule = "off", nil
+		return nil
+	}
+	zone := "UTC"
+	if prefix, tz, ok := strings.Cut(fields[0], "="); ok && (prefix == "CRON_TZ" || prefix == "TZ") {
+		if tz == "" || len(fields) != 6 {
+			return fmt.Errorf("--security-schedule: need a timezone followed by five cron fields")
+		}
+		// The scanner passed UTC to cron.Next even with the Local prefix.
+		if tz != "Local" {
+			zone = tz
+		}
+		fields = fields[1:]
+	}
+	value := "CRON_TZ=" + zone + " " + strings.Join(fields, " ")
+	// Interval descriptors have different start times on different replicas.
+	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	parsed, err := parser.Parse(value)
+	if err != nil {
+		return fmt.Errorf("--security-schedule: %w", err)
+	}
+	if parsed.Next(time.Now().UTC()).IsZero() {
+		return fmt.Errorf("--security-schedule: the schedule has no upcoming run")
+	}
+	v.scheduleRaw, v.Schedule = value, parsed
 	return nil
 }

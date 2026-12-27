@@ -38,6 +38,10 @@ With Helm, for every cluster:
 |---|---|---|
 | `security.enabled` | `false` | Turns `:security` on for every cluster. `true` locks the switch in the console |
 
+## Schedule scans
+
+Open **Admin > Security > Security scans** to choose Off, Daily, Weekly, or Custom cron for all enabled clusters. The deployment default is daily at 02:00 UTC, and Off leaves the **Scan** button available to super-admins. Changes to the default Helm schedule apply live across replicas. A custom value in Helm's `security.schedule` locks the row. See [Security scan schedule](../configuration.md#security-scan-schedule).
+
 ## Use the view
 
 - **One row per problem:** the same finding on several objects is one row with its count; click it or press <kbd>Enter</kbd> to show them under the row, as a tree; click again or press <kbd>Esc</kbd> to close. A filter searches every finding.

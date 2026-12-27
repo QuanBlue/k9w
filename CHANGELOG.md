@@ -7,6 +7,10 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Admin > Security lets super-admins set a daily, weekly, or custom security scan schedule, or run scans manually. Changes apply live across replicas on Helm deployments with the default schedule.
+
 ## [1.5.3] - 2026-12-27
 
 ### Added

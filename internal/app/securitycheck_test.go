@@ -7,10 +7,111 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/secscan"
 	"github.com/QuanBlue/k9w/internal/store"
 	"k8s.io/client-go/rest"
 )
+
+func TestSecurityScheduleSettingsApplyAcrossReplicas(t *testing.T) {
+	shared := store.NewMemoryBackend()
+	deps := func(d *Deps) {
+		d.SettingsBackend = shared
+		d.ReplicaPoll = 15 * time.Millisecond
+		d.SecurityCheckEngine = &SecurityCheckEngine{
+			Scan: func(context.Context, secscan.Input) (secscan.Result, error) { return secscan.Result{}, nil },
+		}
+	}
+	first := newClusterEnvWithDeps(t, "", deps, "--security-schedule=0 2 * * *")
+	second := newClusterEnvWithDeps(t, "", deps, "--security-schedule=0 2 * * *", "--security")
+	root, other := adminClient(t, first), adminClient(t, second)
+
+	row := func(c *client) map[string]any {
+		r := c.do("GET", "/api/admin/settings", "")
+		expect(t, r, 200, "")
+		for _, raw := range r.json()["settings"].([]any) {
+			v := raw.(map[string]any)
+			if v["key"] == "security-schedule" {
+				return v
+			}
+		}
+		return nil
+	}
+	if got := row(root); got != nil {
+		t.Fatalf("schedule visible before any cluster enables the feature: %v", got)
+	}
+	expect(t, root.do("PUT", clustersPath+"/default/security", `{"enabled":true}`), 200, "")
+	expect(t, put(root, `{"values":{"security-schedule":"0 2 30 2 *"}}`), 400, "invalid_setting")
+	if got := row(root); got["value"] != config.DefaultSecuritySchedule || got["default"] != config.DefaultSecuritySchedule ||
+		got["source"] != "default" || got["deploymentSet"] != nil || got["kind"] != "cron" || got["next"] == nil {
+		t.Fatalf("default schedule row: %v", got)
+	}
+
+	first.addUser("viewer", "k9w:viewer")
+	viewer := first.client()
+	viewer.enroll("viewer")
+	expect(t, put(viewer, `{"values":{"security-schedule":"off"}}`), 403, "admin_required")
+
+	const rescheduled = "CRON_TZ=Asia/Bangkok 30 9 * * *"
+	change := put(root, `{"values":{"security-schedule":"`+rescheduled+`"}}`)
+	expect(t, change, 200, "")
+	if change.json()["restarting"] != false {
+		t.Fatalf("schedule update requested a restart: %s", change.body)
+	}
+	saved := row(root)
+	next, err := time.Parse(time.RFC3339, saved["next"].(string))
+	if err != nil || next.Hour() != 2 || next.Minute() != 30 || saved["source"] != "web" {
+		t.Fatalf("changed schedule row: %v", saved)
+	}
+	report := func(c *client) map[string]any {
+		r := c.do("GET", "/api/security", "")
+		expect(t, r, 200, "")
+		return r.json()
+	}
+	if got := report(root)["next"]; got != saved["next"] {
+		t.Fatalf("report next = %v, settings next = %v", got, saved["next"])
+	}
+	waitFor(t, "the edited schedule on the second replica", func() bool {
+		return row(other)["value"] == rescheduled && report(other)["next"] == row(other)["next"]
+	})
+	snap, err := shared.Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := decodeRuntimeDoc(snap.Data[settingsSecretDataKey])
+	if err != nil || values["security-schedule"] != rescheduled {
+		t.Fatalf("stored schedule: %v %v", values, err)
+	}
+	if log := first.audit.String(); !strings.Contains(log, `"action":"settings_change","resource":"settings","namespace":"","name":"security-schedule","outcome":"success"`) {
+		t.Fatalf("no audit entry for the schedule change: %s", log)
+	}
+
+	expect(t, put(root, `{"values":{"security-schedule":"off"}}`), 200, "")
+	if got := row(root); got["value"] != "off" || got["next"] != nil || report(root)["next"] != nil {
+		t.Fatalf("disabled schedule row: %v", got)
+	}
+	waitFor(t, "manual-only mode on the second replica", func() bool {
+		return row(other)["value"] == "off" && report(other)["next"] == nil
+	})
+	expect(t, root.do("POST", "/api/security/scan", ""), 202, "")
+
+	expect(t, put(root, `{"values":{"security-schedule":null}}`), 200, "")
+	if got := row(root); got["value"] != config.DefaultSecuritySchedule || got["source"] != "default" || got["next"] == nil {
+		t.Fatalf("reset schedule row: %v", got)
+	}
+	waitFor(t, "the reset schedule on the second replica", func() bool {
+		return row(other)["source"] == "default" && report(other)["next"] != nil
+	})
+
+	locked := newClusterEnvWithDeps(t, "", func(d *Deps) {
+		d.SettingsBackend = store.NewMemoryBackend()
+	}, "--security-schedule=off", "--security")
+	lockedRoot := adminClient(t, locked)
+	if got := row(lockedRoot); got["value"] != "off" || got["default"] != "off" || got["deploymentSet"] != true || got["source"] != "helm" {
+		t.Fatalf("deployment-set schedule row: %v", got)
+	}
+	expect(t, put(lockedRoot, `{"values":{"security-schedule":"30 2 * * *"}}`), 409, "helm_managed")
+}
 
 func TestSecurityCheckAppRoutes(t *testing.T) {
 	inputs := make(chan secscan.Input, 1)

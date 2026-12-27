@@ -1,5 +1,5 @@
 // The small set of Office Open XML parts used by a Word security report.
-import { exportText, REPORT_INTRO, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
+import { exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
 import { SEVERITIES } from "./security";
 import { zip } from "./zip";
 import logoUrl from "./assets/report-logo.png?inline";
@@ -40,11 +40,13 @@ const font = (color: string, halfPoints: number, bold = false) =>
   `${bold ? "<w:b/>" : ""}<w:color w:val="${color}"/><w:sz w:val="${halfPoints}"/>`;
 const shade = (fill: string) => `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`;
 const keep = "<w:keepNext/><w:keepLines/>";
+const CENTRED = '<w:jc w:val="center"/>';
+const WHITE = '<w:color w:val="FFFFFF"/>';
 
 const STYLES = `${XML}<w:styles xmlns:w="${WORD}">
 ${paraStyle("Normal", "Normal", '<w:widowControl/><w:spacing w:after="92" w:line="252" w:lineRule="auto"/>',
     '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>' + font("192B43", 21), true)}
-${paraStyle("Title", "Title", keep + "<w:pBdr>" + border("top", "235B91", 24) + "</w:pBdr>" + spacing(170, 195), font("192B43", 55, true))}
+${paraStyle("Title", "Title", keep + spacing(480, 480), font("192B43", 55, true))}
 ${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", "CDD9E7") + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', font("214F7C", 31, true))}
 ${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', font("192B43", 26, true))}
 ${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), font("214F7C", 21, true))}
@@ -106,24 +108,24 @@ function wordMetrics(entries: ReportDocument["meta"], links: Hyperlinks, variant
 }
 
 const DRAWING = "http://schemas.openxmlformats.org/drawingml/2006";
-/** The k9w mark, 0.7 inch square. */
+/** The k9w mark, 1.2 inch square, centred. */
 function logo(): string {
-  const size = 'cx="640080" cy="640080"';
+  const size = 'cx="1097280" cy="1097280"';
   return p(`<w:r><w:drawing><wp:inline xmlns:wp="${DRAWING}/wordprocessingDrawing"><wp:extent ${size}/><wp:docPr id="1" name="k9w logo" descr="k9w"/>` +
     `<a:graphic xmlns:a="${DRAWING}/main"><a:graphicData uri="${DRAWING}/picture"><pic:pic xmlns:pic="${DRAWING}/picture">` +
     '<pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>' +
     '<pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
     `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
-    "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
+    "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>", "Normal", spacing(360, 120) + CENTRED);
 }
 
 const logoBytes = () => Uint8Array.from(atob(logoUrl.slice(logoUrl.indexOf(",") + 1)), (c) => c.charCodeAt(0));
 
-/** `fill` colours a problem's two title lines with its severity. */
+/** `fill` colours a problem's two title lines with its severity; their text turns white. */
 function wordBlock(block: Block, links: Hyperlinks, fill?: string): string {
   switch (block.kind) {
     case "heading": {
-      const xml = p(run(block.text), `Heading${block.level}`, (block.newPage ? "<w:pageBreakBefore/>" : "") + (fill ? shade(fill) : ""));
+      const xml = p(run(block.text, fill ? WHITE : undefined), `Heading${block.level}`, (block.newPage ? "<w:pageBreakBefore/>" : "") + (fill ? shade(fill) : ""));
       if (!block.anchor) return xml;
       // A bookmark around the heading's paragraph: where the index links lead.
       const id = block.anchor.split("_")[1];
@@ -138,7 +140,14 @@ function wordBlock(block: Block, links: Hyperlinks, fill?: string): string {
       const marker = block.start === undefined ? "•" : `${block.start + i}.`;
       return p(run(`${marker}\t${item}`), "ReportList");
     }).join("");
-    case "severity": return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta", fill ? shade(fill) : "");
+    case "severity": {
+      if (!fill) return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta");
+      // On the dark fill the severity keeps its own colour on a white label; the rest is white.
+      const cells = block.cells.map((cell) => typeof cell === "string" ? run(cell, WHITE)
+        : cell.severity ? run(cell.text, `<w:b/><w:color w:val="${SEVERITY_INK[cell.severity][0]}"/>${shade("FFFFFF")}`)
+        : run(cell.text, WHITE));
+      return p(cells.join(run("  ·  ", WHITE)), "ReportMeta", shade(fill));
+    }
     case "metrics": return wordMetrics(block.entries, links, "metrics");
     case "table": return wordTable(block, links);
   }
@@ -172,13 +181,15 @@ export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
     const next = doc.blocks[at + 1];
     if (block.kind === "heading") {
       const severity = block.level === 2 && next?.kind === "severity" ? next.cells[0]?.severity : undefined;
-      fill = severity && SEVERITY_INK[severity][1];
+      fill = severity && SEVERITY_INK[severity][0];
     } else if (block.kind !== "severity") {
       fill = undefined;
     }
     return wordBlock(block, links, fill);
   });
-  const body = logo() + p(run(doc.app), "ReportLabel") + p(run(REPORT_TITLE), "Title") + p(run(REPORT_INTRO)) +
+  const body = logo() + p(run("k9w", font("192B43", 44, true)), "Normal", spacing(0, 40) + CENTRED) +
+    p(run(REPORT_TAGLINE, font("425973", 22)), "Normal", spacing(0, 160) + CENTRED) +
+    p(run(doc.app), "ReportLabel", CENTRED) + p(run(REPORT_TITLE), "Title", CENTRED) +
     wordMetrics(doc.meta, links, "metadata") + blocks.join("\n");
   const section = `<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="${A4_WIDTH}" w:h="${A4_HEIGHT}"/>` +
     `<w:pgMar w:top="850" w:right="${SIDE_MARGIN}" w:bottom="950" w:left="${SIDE_MARGIN}" w:header="400" w:footer="430" w:gutter="0"/></w:sectPr>`;

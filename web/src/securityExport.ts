@@ -2,16 +2,16 @@
 
 import type { SecurityReport } from "./security";
 import { SEVERITIES } from "./security";
-import { documentOf, exportText, REPORT_INTRO, REPORT_TITLE, SEVERITY_INK,type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
+import { documentOf, exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
 import { reportDocx } from "./securityReportDocx";
 
 /** The k9w mark, the same drawing as the favicon. */
 const LOGO = `<svg class="logo" viewBox="0 0 512 512" role="img" aria-label="k9w"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const SEVERITY_HEADERS = SEVERITIES.map((s, at) => {
-  const [ink, fill] = SEVERITY_INK[s];
-  return `.problem[data-sev="${SEVERITIES.length - at}"] { border-color: #${ink}55; }
-.problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${fill}; box-shadow: inset 4px 0 #${ink}; }`;
+  const [ink] = SEVERITY_INK[s];
+  return `.problem[data-sev="${SEVERITIES.length - at}"] { border-color: #${ink}; }
+.problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${ink}; color: #fff; }`;
 }).join("\n");
 
 const HTML_STYLE = `
@@ -19,13 +19,14 @@ const HTML_STYLE = `
 * { box-sizing: border-box; }
 body { margin: 0; }
 .sheet { max-width: 62rem; margin: 2rem auto; padding: 2.6rem 3.3rem; background: #fff; border: 1px solid #d7e0eb; border-radius: .65rem; }
-header { border-top: 5px solid #235b91; padding-top: 1.1rem; }
-.brand { display: flex; align-items: center; gap: .9rem; margin: 0 0 1rem; }
-.logo { width: 3.6rem; height: 3.6rem; flex: none; }
-.intro { margin: 0 0 1.15rem; color: #425973; }
+header { border-top: 5px solid #235b91; padding-top: 3rem; }
+.brand { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 0 0 3rem; }
+.logo { width: 7rem; height: 7rem; flex: none; margin-bottom: .9rem; }
+.tagline { margin: 0 0 1.1rem; font-size: 1.05rem; color: #425973; }
+.name { margin: 0 0 .25rem; font-size: 2.3rem; font-weight: 800; line-height: 1.1; letter-spacing: -.03em; }
 h1, h2, h3, h4 { line-height: 1.2; break-after: avoid; }
 .app { margin: 0; font-size: .87rem; font-weight: 700; color: #235b91; letter-spacing: .02em; }
-h1 { margin: 0 0 1.15rem; font-size: 2.55rem; letter-spacing: -.045em; }
+h1 { margin: 2.4rem 0 0; font-size: 2.55rem; letter-spacing: -.045em; }
 h2 { margin: 1.75rem 0 .6rem; padding-bottom: .36rem; border-bottom: 1px solid #cdd9e7; font-size: 1.5rem; color: #214f7c; }
 h3 { margin: 1.55rem 0 .35rem; font-size: 1.23rem; }
 h4 { margin: .82rem 0 .18rem; font-size: 1rem; color: #214f7c; }
@@ -64,6 +65,7 @@ html { scroll-behavior: smooth; }
 .problem > summary h3 { display: inline; margin: 0 0 0 .35rem; }
 .problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; }
 .problem > summary .chip { background: #fff !important; }
+.problem > summary .problem-meta { color: #fff; }
 ${SEVERITY_HEADERS}
 @media (max-width: 44rem) {
   .sheet { margin: 0; padding: 1.25rem; border: 0; border-radius: 0; }
@@ -229,7 +231,7 @@ export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): str
 </head>
 <body><main>
 <section class="sheet cover">
-<header><div class="brand">${LOGO}<p class="app">${exportText(doc.app)}</p></div><h1>${REPORT_TITLE}</h1><p class="intro">${exportText(REPORT_INTRO)}</p>${htmlMetrics(doc.meta)}</header>
+<header><div class="brand">${LOGO}<p class="name">k9w</p><p class="tagline">${REPORT_TAGLINE}</p><p class="app">${exportText(doc.app)}</p><h1>${REPORT_TITLE}</h1></div>${htmlMetrics(doc.meta)}</header>
 ${htmlBody(doc.blocks.slice(0, rest))}
 </section>
 <section class="sheet">

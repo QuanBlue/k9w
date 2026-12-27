@@ -24,9 +24,7 @@ import type { AnalysisResult, ReportAnalysis } from "./securityReportAnalysis";
 import { xmlText } from "./xml";
 
 export const REPORT_TITLE = "Security check report";
-export const REPORT_INTRO = "k9w is a web console for Kubernetes that works like k9s in the browser. " +
-  "Its security check looks for exposed endpoints, vulnerable container images, risky workload settings and broad access rights. " +
-  "This report is a snapshot of one cluster.";
+export const REPORT_TAGLINE = "Kubernetes web console";
 export const SEVERITY_INK: Record<Severity, readonly [text: string, fill: string]> = {
   critical: ["9F1638", "FCE4EB"],
   high: ["99401B", "FCE9DA"],
@@ -308,7 +306,7 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
       : paragraph("There are no recently resolved findings in this report."),
   );
   return {
-    app: `Scanned by k9w${meta.version ? ` ${meta.version}` : ""} · Kubernetes web console`,
+    app: `Scanned by k9w${meta.version ? ` ${meta.version}` : ""}`,
     meta: [
       ["Cluster", meta.cluster || "Unknown"],
       [report.finished ? "Scan finished" : "Scan started", timestamp(report.finished || report.started)],

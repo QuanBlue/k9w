@@ -39,6 +39,7 @@ const spacing = (before: number, after: number) => `<w:spacing w:before="${befor
 const font = (color: string, halfPoints: number, bold = false) =>
   `${bold ? "<w:b/>" : ""}<w:color w:val="${color}"/><w:sz w:val="${halfPoints}"/>`;
 const shade = (fill: string) => `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`;
+const MONO = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>';
 const keep = "<w:keepNext/><w:keepLines/>";
 const CENTRED = '<w:jc w:val="center"/>';
 const ink = (color: string) => `<w:color w:val="${color}"/>`;
@@ -47,17 +48,17 @@ const LINK_STYLE = ink(REPORT_LIGHT["menu-key"]) + '<w:u w:val="single"/>';
 const STYLES = `${XML}<w:styles xmlns:w="${WORD}">
 ${paraStyle("Normal", "Normal", '<w:widowControl/><w:spacing w:after="92" w:line="252" w:lineRule="auto"/>',
     '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>' + font(REPORT_LIGHT.text, 21), true)}
-${paraStyle("Title", "Title", keep + spacing(480, 480), font(REPORT_LIGHT.title, 55, true))}
-${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', font(REPORT_LIGHT.title, 31, true))}
-${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', font(REPORT_LIGHT.text, 26, true))}
-${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), font(REPORT_LIGHT.title, 21, true))}
+${paraStyle("Title", "Title", keep + spacing(480, 480), MONO + font(REPORT_LIGHT.title, 55, true))}
+${paraStyle("Heading1", "heading 1", keep + "<w:pBdr>" + border("bottom", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(230, 115) + '<w:outlineLvl w:val="0"/>', MONO + font(REPORT_LIGHT.title, 31, true))}
+${paraStyle("Heading2", "heading 2", keep + spacing(220, 80) + '<w:outlineLvl w:val="1"/>', MONO + font(REPORT_LIGHT.text, 26, true))}
+${paraStyle("ReportLabel", "Report label", keep + spacing(95, 38), MONO + font(REPORT_LIGHT.title, 21, true))}
 ${paraStyle("ReportMeta", "Report metadata", keep + spacing(0, 110), font(REPORT_LIGHT.dim, 20))}
 ${paraStyle("ReportNote", "Report note", "<w:pBdr>" + border("left", REPORT_LIGHT.logo, 16) + "</w:pBdr>" + shade(REPORT_LIGHT["hit-bg"]) + spacing(55, 120) + '<w:ind w:left="108" w:right="108"/>', font(REPORT_LIGHT["hit-fg"], 21))}
-${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), font(REPORT_LIGHT.title, 18, true))}
-${paraStyle("ReportCell", "Report table cell", spacing(0, 0), font(REPORT_LIGHT.text, 18))}
-${paraStyle("ReportMetric", "Report metric", spacing(0, 0), font(REPORT_LIGHT.text, 28, true))}
+${paraStyle("ReportHead", "Report table header", keep + spacing(0, 0), MONO + font(REPORT_LIGHT["cursor-fg"], 18, true))}
+${paraStyle("ReportCell", "Report table cell", spacing(0, 0), MONO + font(REPORT_LIGHT.text, 18))}
+${paraStyle("ReportMetric", "Report metric", spacing(0, 0), MONO + font(REPORT_LIGHT.text, 28, true))}
 ${paraStyle("ReportCode", "Report code", "<w:keepLines/>" + shade(REPORT_LIGHT.bg) + spacing(35, 110) + '<w:ind w:left="100" w:right="100"/>',
-    '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' + font(REPORT_LIGHT.text, 19))}
+    MONO + font(REPORT_LIGHT.text, 19))}
 ${paraStyle("ReportList", "Report list item", spacing(0, 75) + '<w:ind w:left="245" w:hanging="245"/>', font(REPORT_LIGHT.text, 21))}
 ${paraStyle("Footer", "footer", "<w:pBdr>" + border("top", REPORT_LIGHT.border) + "</w:pBdr>" + spacing(95, 0) + '<w:jc w:val="right"/>', font(REPORT_LIGHT.dim, 18))}
 </w:styles>`;
@@ -95,9 +96,9 @@ function wordTable(table: Table, links: Hyperlinks, variant?: "metadata" | "metr
     return `<w:tr><w:trPr><w:cantSplit/>${header ? "<w:tblHeader/>" : ""}</w:trPr>${columns}</w:tr>`;
   }
   const margin = (edge: string, n: number) => `<w:${edge} w:w="${n}" w:type="dxa"/>`;
-  const columns = `<w:tblW w:w="${TEXT_WIDTH}" w:type="dxa"/><w:tblBorders>${border("bottom", REPORT_LIGHT.border)}${border("insideH", REPORT_LIGHT.sep)}</w:tblBorders>` +
+  const columns = `<w:tblW w:w="${TEXT_WIDTH}" w:type="dxa"/><w:tblBorders>${["top", "left", "bottom", "right"].map((edge) => border(edge, REPORT_LIGHT.border)).join("")}${border("insideH", REPORT_LIGHT.sep)}</w:tblBorders>` +
     `<w:tblLayout w:type="fixed"/><w:tblCellMar>${margin("top", 74)}${margin("left", 112)}${margin("bottom", 74)}${margin("right", 112)}</w:tblCellMar>`;
-  const head = row(table.headers, REPORT_LIGHT.bg, "ReportHead", true);
+  const head = row(table.headers, REPORT_LIGHT.title, "ReportHead", true);
   const body = table.rows.map((r, at) => row(r, variant || at % 2 ? REPORT_LIGHT["input-bg"] : "FFFFFF", variant === "metrics" ? "ReportMetric" : "ReportCell")).join("");
   return `<w:tbl><w:tblPr>${columns}</w:tblPr><w:tblGrid>${grid}</w:tblGrid>${head}${body}</w:tbl>`;
 }

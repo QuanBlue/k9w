@@ -14,101 +14,83 @@ const SEVERITY_HEADERS = SEVERITIES.map((s, at) => {
 .problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${fill}; color: #${ink}; }`;
 }).join("\n");
 
-// The dark-side values of the corresponding k9s tokens in styles.css.
-const REPORT_DARK: typeof REPORT_LIGHT = {
-  bg: "0A0E14",
-  text: "E6EAEF",
-  title: "4DD9E3",
-  border: "3382CF",
-  logo: "EA9D36",
-  dim: "8997A6",
-  sep: "19293B",
-  "input-bg": "0C0F12",
-  "menu-key": "4295EA",
-  "info-label": "EA9D36",
-  "hit-bg": "55460F",
-  "hit-fg": "EFEADB",
-};
-
-const themeVars = (theme: typeof REPORT_LIGHT) =>
-  Object.entries(theme).map(([key, value]) => `    --${key}: #${value};`).join("\n");
+const LIGHT_VARS = Object.entries(REPORT_LIGHT)
+  .map(([key, value]) => `  --${key}: #${value};`).join("\n");
 
 const HTML_STYLE = `
 :root {
-${themeVars(REPORT_DARK)}
-  --mono: ui-monospace, Consolas, monospace;
+${LIGHT_VARS}
+  --mono: Consolas, "Noto Sans Mono", "Liberation Mono", ui-monospace, monospace;
   --surface: var(--input-bg);
-  --table-head: var(--sep);
-  color-scheme: dark;
-  font: 15px/1.52 system-ui, sans-serif;
+  color-scheme: light;
+  font: 15px/1.55 var(--mono);
   color: var(--text);
   background: var(--bg);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
-.sheet { max-width: 62rem; margin: 2rem auto; padding: 2.6rem 3.3rem; background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; }
-header { border-top: 5px solid var(--border); padding-top: 3rem; }
-.brand { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 0 0 3rem; }
+.sheet { max-width: 68rem; margin: 2rem auto; padding: 2rem 2.5rem; background: var(--surface); border: 1px solid var(--border); }
+header { border-top: 1px solid var(--border); padding-top: 2rem; }
+.brand { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 0 0 2rem; }
 .logo { width: 7rem; height: 7rem; flex: none; margin-bottom: .9rem; }
 .tagline { margin: 0 0 1.1rem; font-size: 1.05rem; color: var(--dim); }
 .name { margin: 0 0 .25rem; font-size: 2.3rem; font-weight: 800; line-height: 1.1; letter-spacing: -.03em; color: var(--logo); }
-h1, h2, h3, h4, .name, .app, dt, th, summary, .toolbar button, .top { font-family: var(--mono); }
 h1, h2, h3, h4 { line-height: 1.2; break-after: avoid; }
 .app { margin: 0; font-size: .87rem; font-weight: 700; color: var(--info-label); letter-spacing: .02em; }
 h1 { margin: 2.4rem 0 0; font-size: 2.55rem; letter-spacing: -.045em; color: var(--title); }
-h2 { margin: 1.75rem 0 .6rem; padding-bottom: .36rem; border-bottom: 1px solid var(--sep); font-size: 1.5rem; color: var(--title); }
+.report-section { border: 1px solid var(--border); margin: 2rem 0 1rem; padding: 0 1rem .5rem; }
+h2 { width: fit-content; max-width: 100%; margin: -.6em 0 .65rem; padding: 0 .4rem; background: var(--surface); font-size: 1.3rem; color: var(--title); overflow-wrap: anywhere; }
 h3 { margin: 1.55rem 0 .35rem; font-size: 1.23rem; }
 h4 { margin: .82rem 0 .18rem; font-size: 1rem; color: var(--title); }
 p, ul, pre, table { margin: .35rem 0 .72rem; }
 p, li, dd, th, td, h3 { overflow-wrap: anywhere; white-space: pre-wrap; }
-dl { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); margin: 0 0 1rem; background: var(--bg); border-radius: .35rem; }
+dl { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); margin: 0 0 1rem; background: var(--bg); border: 1px solid var(--sep); }
 dl > div { padding: .65rem .8rem; }
+dl > div + div { border-left: 1px solid var(--sep); }
 dt { font-size: .79rem; font-weight: 700; color: var(--dim); }
 dd { margin: .16rem 0 0; }
 .metrics { margin-bottom: .4rem; }
 .metrics dd { font-size: 1.18rem; font-weight: 700; line-height: 1.2; }
-table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: .87rem; }
+table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid var(--border); text-align: left; font-size: .87rem; }
 thead { display: table-header-group; break-after: avoid; }
 tr { break-inside: avoid; }
 th, td { vertical-align: top; padding: .46rem .55rem; border-bottom: 1px solid var(--sep); }
-th { background: var(--table-head); color: var(--title); }
+th { background: var(--title); color: var(--cursor-fg); }
 tbody tr:nth-child(even) { background: var(--bg); }
 .note { padding: .5rem .72rem; border-left: 3px solid var(--logo); background: var(--hit-bg); color: var(--hit-fg); }
-.chip { display: inline-block; padding: .04rem .34rem; border-radius: .3rem; font-weight: 700; }
+.chip { display: inline-block; padding: .04rem .34rem; font-weight: 700; }
 .problem-meta { color: var(--dim); break-after: avoid; }
 .lead { break-after: avoid; }
 ul { padding-left: 1.35rem; }
 li + li { margin-top: .2rem; }
-pre { padding: .65rem .8rem; border: 1px solid var(--sep); border-radius: .28rem; background: var(--bg); font: .87rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
+pre { padding: .65rem .8rem; border: 1px solid var(--sep); background: var(--bg); font: .87rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
 a { color: var(--menu-key); text-underline-offset: .14em; }
 .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin: .5rem 0 .8rem; position: sticky; top: 0; padding: .4rem 0; background: var(--surface); }
 .toolbar[hidden] { display: none; }
-.toolbar button { font-size: .87rem; padding: .28rem .7rem; color: var(--title); background: var(--bg); border: 1px solid var(--border); border-radius: .35rem; cursor: pointer; }
-.toolbar button:hover { background: var(--table-head); }
-.problem { border: 1px solid var(--sep); border-radius: .4rem; padding: 0 1rem; margin: 0 0 .75rem; scroll-margin-top: 3.5rem; }
+.toolbar button { font: inherit; font-size: .87rem; padding: .28rem .7rem; color: var(--title); background: var(--bg); border: 1px solid var(--border); cursor: pointer; }
+.toolbar button:hover, .top:hover { background: var(--title); color: var(--cursor-fg); }
+.problem { border: 1px solid var(--sep); padding: 0 1rem; margin: 0 0 .75rem; scroll-margin-top: 3.5rem; }
 .problem[open] { padding-bottom: .5rem; }
-.top { position: fixed; right: 1.2rem; bottom: 1.2rem; padding: .4rem .8rem; font-size: .87rem; font-weight: 700; text-decoration: none; color: var(--title); background: var(--bg); border: 1px solid var(--border); border-radius: 2rem; }
+.top { position: fixed; right: 1.2rem; bottom: 1.2rem; padding: .4rem .8rem; font-size: .87rem; font-weight: 700; text-decoration: none; color: var(--title); background: var(--bg); border: 1px solid var(--border); }
 html { scroll-behavior: smooth; }
-.problem > summary { cursor: pointer; margin: 0 -1rem; padding: .65rem 1rem; border-radius: .35rem; break-after: avoid; }
+.problem > summary { cursor: pointer; margin: 0 -1rem; padding: .65rem 1rem; break-after: avoid; }
 .problem > summary h3 { display: inline; margin: 0 0 0 .35rem; }
 .problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; color: inherit; }
-.analysis { margin: 1rem 0 .5rem; border: 1px solid var(--border); border-radius: .35rem; }
+.analysis { margin: 1rem 0 .5rem; border: 1px solid var(--border); }
 .analysis > summary { cursor: pointer; padding: .55rem .75rem; color: var(--title); background: var(--bg); font-weight: 700; overflow-wrap: anywhere; break-after: avoid; }
 .analysis-content { padding: .35rem .75rem .5rem; }
 ${SEVERITY_HEADERS}
 @media screen and (max-width: 44rem) {
-  .sheet { margin: 0; padding: 1.25rem; border: 0; border-radius: 0; }
-  .sheet + .sheet { border-top: .6rem solid var(--sep); }
+  .sheet { margin: 0; padding: 1.25rem; border: 0; }
+  .sheet + .sheet { border-top: 1px solid var(--border); }
+  .report-section { padding-inline: .65rem; }
   header dl { grid-template-columns: repeat(2, minmax(0,1fr)); }
   th, td { padding: .3rem; }
 }
 @page { size: A4; margin: 15mm; }
 @media print {
   :root {
-${themeVars(REPORT_LIGHT)}
     --surface: #fff;
-    --table-head: var(--bg);
-    color-scheme: light;
     background: var(--surface);
     font-size: 10pt;
     line-height: 1.4;
@@ -119,7 +101,9 @@ ${themeVars(REPORT_LIGHT)}
   .sheet + .sheet { border: 0; break-before: page; }
   header dd { font-size: .86rem; }
   dl > div { padding-block: .45rem; }
-  h2 { margin-top: 1.2rem; }
+  .report-section { margin-top: 1rem; }
+  .report-section.new-page { padding-top: .7rem; }
+  .report-section.new-page > h2 { margin-top: 0; }
   h3 { margin-top: 1rem; }
   h4 { margin-top: .52rem; }
   p, ul, pre, table { margin-bottom: .45rem; }
@@ -158,7 +142,7 @@ function htmlBlock(block: Block): string {
   switch (block.kind) {
     case "heading": {
       const tag = block.level === 1 ? "h2" : "h3";
-      return `<${tag}${block.newPage ? ' class="new-page"' : ""}>${exportText(block.text)}</${tag}>`;
+      return `<${tag}>${exportText(block.text)}</${tag}>`;
     }
     case "analysis":
       return `<details class="analysis"><summary>${exportText(block.text)}</summary><div class="analysis-content">\n${block.blocks.map(htmlBlock).join("\n")}\n</div></details>`;
@@ -241,6 +225,7 @@ function htmlBody(blocks: Block[]): string {
   const out: string[] = [];
   let inside = false;
   let listed = false;
+  let section = false;
   const close = () => {
     if (inside) out.push("</details>");
     inside = false;
@@ -257,15 +242,19 @@ function htmlBody(blocks: Block[]): string {
       out.push(`<details class="problem"${block.anchor ? ` id="${block.anchor}"` : ""} data-sev="${sev}" open><summary>${htmlBlock(block)}${next?.kind === "severity" ? htmlBlock(next) : ""}</summary>`);
       return;
     }
-    if (block.kind === "heading" && listed) {
+    if (block.kind === "heading") {
       close();
-      out.push("</div>");
+      if (listed) out.push("</div>");
+      if (section) out.push("</section>");
+      out.push(`<section class="report-section${block.newPage ? " new-page" : ""}">`);
       listed = false;
+      section = true;
     }
     out.push(htmlBlock(block));
   });
   close();
   if (listed) out.push("</div>");
+  if (section) out.push("</section>");
   return out.join("\n");
 }
 

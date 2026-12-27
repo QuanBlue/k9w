@@ -42,7 +42,7 @@ export const SEVERITY_SOLID: Record<Severity, SeverityPalette> = {
   low: ["FFFFFF", "3B82F6"],
 };
 
-/** The k9w-light tokens from styles.css, shared by Word and HTML print. */
+/** The k9w-light tokens from styles.css, shared by both report formats. */
 export const REPORT_LIGHT = {
   bg: "F4F1EA",
   text: "262A30",
@@ -56,6 +56,7 @@ export const REPORT_LIGHT = {
   "info-label": "8F5420",
   "hit-bg": "FBDF8A",
   "hit-fg": "262A30",
+  "cursor-fg": "FFFFFF",
 };
 
 export interface ReportMeta {

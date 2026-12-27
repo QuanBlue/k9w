@@ -98,16 +98,17 @@ describe("HTML security export", () => {
     expect(html).toContain('<table class="index">');
   });
 
-  it("uses the app's k9s screen and k9w-light print tokens", () => {
+  it("uses the app's k9w-light tokens for the terminal layout on screen and in print", () => {
     const appStyles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
     const [screen, print] = buildSecurityHtml(FAKE_REPORT, FAKE_EXPORT_META).split("@media print");
-    expect(screen).toContain("color-scheme: dark");
-    expect(print).toContain("color-scheme: light");
+    expect(screen).toContain("color-scheme: light");
+    expect(screen).toContain("font: 15px/1.55 var(--mono)");
+    expect(screen).toContain("th { background: var(--title); color: var(--cursor-fg); }");
+    expect(print).toContain("--surface: #fff");
+    expect(print).not.toContain("color-scheme: dark");
     for (const [token, light] of Object.entries(REPORT_LIGHT)) {
-      const pair = appStyles.match(new RegExp(`--${token}: light-dark\\(#([\\da-f]{6}), #([\\da-f]{6})\\)`, "i"));
-      expect(pair?.[1]?.toUpperCase(), token).toBe(light);
-      expect(print).toContain(`--${token}: #${light};`);
-      expect(screen).toContain(`--${token}: #${pair?.[2]?.toUpperCase()};`);
+      expect(appStyles.toLowerCase()).toContain(`--${token}: light-dark(#${light.toLowerCase()},`);
+      expect(screen).toContain(`--${token}: #${light};`);
     }
   });
 
@@ -164,7 +165,7 @@ describe("optional report analysis", () => {
     expect(problemAnalysis[0]?.[1]).toContain("<h4>Kiểm tra</h4>");
     expect(problemAnalysis[0]?.[1]).toContain("Review the remaining records.");
     expect(problemAnalysis[1]?.[1]).toContain("Analysis unavailable. The model was unavailable.");
-    expect(html).toMatch(/<h2 class="new-page">AI summary and action plan<\/h2>\s*<p class="note">/);
+    expect(html).toMatch(/<section class="report-section new-page">\s*<h2>AI summary and action plan<\/h2>\s*<p class="note">/);
     expect(html).not.toContain('href="https://example.test/');
     expect(doc).toMatch(/ReportLabel[^\n]+Kiểm tra/);
     expect(doc).toContain('1.</w:t><w:tab/><w:t xml:space="preserve">Review the route');
@@ -198,9 +199,11 @@ describe("Word security export", () => {
     expect(doc).toContain("<w:tblHeader/>");
     expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
     expect(doc).toMatch(/w:color w:val="BB480C"[^\n]+>k9w<\/w:t>/);
-    expect(doc).toContain('w:fill="F4F1EA"');
+    expect(parts["word/styles.xml"]).toMatch(/w:styleId="ReportCode"[^\n]+w:fill="F4F1EA"/);
+    expect(doc).toMatch(/w:fill="08737A"[^\n]+w:pStyle w:val="ReportHead"/);
+    expect(doc).toMatch(/<w:tblBorders><w:top [^\n]+<w:right /);
     expect(parts["word/styles.xml"]).toMatch(/w:styleId="Heading1"[^\n]+w:color w:val="08737A"/);
-    expect(parts["word/styles.xml"]).toMatch(/w:styleId="ReportHead"[^\n]+w:color w:val="08737A"/);
+    expect(parts["word/styles.xml"]).toMatch(/w:styleId="ReportHead"[^\n]+w:ascii="Consolas"[^\n]+w:color w:val="FFFFFF"/);
     for (const { label, header, text, ink, pale, category } of SEVERITY_COLOURS) {
       const shading = `<w:shd w:val="clear" w:color="auto" w:fill="${header}"/>`;
       const palette = `<w:shd w:val="clear" w:color="auto" w:fill="${pale}"/>`;

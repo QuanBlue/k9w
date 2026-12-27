@@ -37,7 +37,7 @@ export const SEVERITY_INK: Record<Severity, SeverityPalette> = {
 /** Text and fill for a problem header. */
 export const SEVERITY_SOLID: Record<Severity, SeverityPalette> = {
   critical: ["FFFFFF", "DC2626"],
-  high: ["FFFFFF", "EA580C"],
+  high: ["FFFFFF", "F97316"],
   medium: ["422006", "FACC15"],
   low: ["FFFFFF", "2563EB"],
 };

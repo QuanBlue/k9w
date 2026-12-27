@@ -8,7 +8,7 @@ const HOSTILE = '<script>alert("x")</script> & \u202e\u0001\uD800\uFFFE';
 const ESCAPED = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; ‹U+202E›";
 const SEVERITY_COLOURS = [
   { label: "Critical", header: "DC2626", text: "FFFFFF", ink: "B91C1C", pale: "FEE2E2", category: "Endpoints" },
-  { label: "High", header: "EA580C", text: "FFFFFF", ink: "C2410C", pale: "FFEDD5", category: "Images" },
+  { label: "High", header: "F97316", text: "FFFFFF", ink: "C2410C", pale: "FFEDD5", category: "Images" },
   { label: "Medium", header: "FACC15", text: "422006", ink: "854D0E", pale: "FEF9C3", category: "Access" },
   { label: "Low", header: "2563EB", text: "FFFFFF", ink: "20558B", pale: "E6F0FC", category: "Settings" },
 ];

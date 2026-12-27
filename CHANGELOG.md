@@ -7,6 +7,18 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The exported security report has the terminal style of k9w on a light background, with framed sections, a readable font for text, a code font for names and paths, and the k9w logo as the tab icon.
+- AI analysis in the report is folded until opened, and opens for print.
+- Code blocks in the HTML and Word report are dark with syntax colours; the HTML report adds indent guides and a **Copy** button.
+- Low severity is gray instead of blue, and the severity counts and summary lines on the cover page are tidier.
+
+### Fixed
+
+- A problem header in the Word report is one solid block.
+- The scan schedule form in Admin > Security starts from your display timezone instead of UTC.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

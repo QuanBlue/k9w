@@ -387,7 +387,7 @@ describe("buildGroupedRows", () => {
     expect(rows[0]!.cells[2]).toBe("4 findings · shop/web, shop/cart, shop/db, …");
     expect(rows[0]!.cells[3]).toBe("Public (config)");
     expect(rows[0]!.cells[1]).toBe("▸ Runs as root");
-    expect(rows[1]!.cells[1]).toBe("  Other");
+    expect(rows[1]!.cells[1]).toBe("Other");
 
     const open = buildGroupedRows([f("a", "web"), f("b", "cart", { container: "app" })], new Set(["g:medium:Runs as root"]));
     expect(open.map((r) => [r.uid, r.parent, r.cells[1]])).toEqual([

@@ -512,7 +512,6 @@ export function buildGroupedRows(findings: readonly Finding[], expanded: Readonl
   groups.forEach(([key, group], i) => {
     const row = rows[i]!;
     if (group.length < 2) {
-      row.cells[1] = `  ${row.cells[1] as string}`;
       return;
     }
     const worst = group.reduce((a, b) => (exposureRank(b.exposure) < exposureRank(a.exposure) ? b : a));

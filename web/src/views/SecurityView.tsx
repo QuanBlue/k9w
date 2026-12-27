@@ -495,7 +495,11 @@ export default function SecurityView(): JSX.Element {
     const entry = rowEntry(key);
     if (!entry) return undefined;
     if (col === "SEVERITY") return severityClass(entry.finding.severity);
-    if (col === "TITLE" && isChild(key)) return lastKeys().has(key) ? "sec-tree last" : "sec-tree";
+    if (col === "TITLE") {
+      if (isChild(key)) return lastKeys().has(key) ? "sec-tree last" : "sec-tree";
+      // A problem on one object has no arrow: it lines up with the titles that have one.
+      return m.filter() || key.startsWith(GROUP_PREFIX) ? undefined : "sec-single";
+    }
     return undefined;
   };
 

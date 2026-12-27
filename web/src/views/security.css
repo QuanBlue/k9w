@@ -535,6 +535,10 @@
   }
 }
 
+.td.sec-single {
+  padding-left: calc(2px + 2ch);
+}
+
 /* The tree under an opened problem: one unbroken line from the arrow down to the last finding. */
 .td.sec-tree {
   position: relative;

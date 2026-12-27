@@ -543,16 +543,19 @@ export function buildGroupedRows(findings: readonly Finding[], expanded: Readonl
 
 const CHECKED_ORDER = ["workloads", "services", "routes", "probes", "images"];
 
-export function formatCheckedSummary(checked: Record<string, number> | undefined): string {
-  if (!checked) return "nothing checked yet";
+export function checkedCounts(checked: Record<string, number> | undefined): [key: string, count: number][] {
+  if (!checked) return [];
   const keys = [
     ...CHECKED_ORDER.filter((k) => typeof checked[k] === "number"),
     ...Object.keys(checked)
       .filter((k) => !CHECKED_ORDER.includes(k) && typeof checked[k] === "number")
       .sort(),
   ];
-  if (keys.length === 0) return "nothing checked yet";
-  return keys.map((k) => `${checked[k]} ${safeText(k)}`).join(", ");
+  return keys.map((key) => [key, checked[key]!]);
+}
+
+export function formatCheckedSummary(checked: Record<string, number> | undefined): string {
+  return checkedCounts(checked).map(([key, count]) => `${count} ${safeText(key)}`).join(", ") || "nothing checked yet";
 }
 
 export function formatGapsBrief(gaps: readonly Gap[] | undefined): string {

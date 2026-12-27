@@ -5,7 +5,7 @@ import {
   cveUrl,
   exposureRank,
   exposureShort,
-  formatCheckedSummary,
+  checkedCounts,
   formatEpss,
   formatObjectCell,
   formatObjectRef,
@@ -52,6 +52,7 @@ export const REPORT_LIGHT = {
   dim: "60666F",
   sep: "DCD6C8",
   "input-bg": "FCFBF8",
+  "input-border": "8B8F96",
   "menu-key": "2A62A8",
   "info-label": "8F5420",
   "hit-bg": "FBDF8A",
@@ -79,6 +80,13 @@ export interface Cell {
   anchor?: string;
 }
 
+type CountEntry = [label: string, count: number];
+export interface SeverityTile {
+  label: string;
+  count: number;
+  colors: SeverityPalette;
+}
+
 export interface Table {
   kind: "table";
   headers: string[];
@@ -90,11 +98,12 @@ export type Block =
   | Table
   | { kind: "heading"; level: 1 | 2; text: string; newPage?: boolean; anchor?: string }
   | { kind: "label" | "paragraph" | "lead" | "note"; text: ReportText }
-  | { kind: "code"; text: string }
+  | { kind: "code"; text: string; language: string }
   | { kind: "list"; items: ReportText[]; start?: number }
   | { kind: "severity"; cells: Cell[] }
   | { kind: "analysis"; text: string; blocks: Block[] }
-  | { kind: "metrics" | "area-counts"; entries: [label: string, value: string][] };
+  | { kind: "severity-tiles"; tiles: SeverityTile[] }
+  | { kind: "summary-counts"; rows: [heading: string, entries: CountEntry[]][] };
 
 export interface ReportDocument {
   app: string;
@@ -157,7 +166,7 @@ function analysisBlocks(result: AnalysisResult | undefined): Block[] {
       switch (b.t) {
         case "h": blocks.push(label(markdownText(b.inl))); break;
         case "p": blocks.push(paragraph(markdownText(b.inl))); break;
-        case "code": blocks.push({ kind: "code", text: b.text }); break;
+        case "code": blocks.push({ kind: "code", text: b.text, language: b.lang }); break;
         case "quote": append(b.blocks); break;
         case "table":
           blocks.push({ kind: "list", items: b.rows.map((row) => joinText(row.map((cell) => markdownText(cell.inl)), " · ")) });
@@ -252,7 +261,7 @@ function problemBlocks(group: Finding[], advice: SecurityReport["advice"]): Bloc
     ...(!fixes.size ? [paragraph("No fix guidance was recorded.")] : []),
   );
   if (samples.size) {
-    blocks.push(label("Sample YAML"), ...[...samples].map((text): Block => ({ kind: "code", text })));
+    blocks.push(label("Sample YAML"), ...[...samples].map((text): Block => ({ kind: "code", text, language: "yaml" })));
   }
   if (checks.size) blocks.push(label("How to verify"), ...[...checks].map(paragraph));
   if (rotate.size) blocks.push(label("Rotate these"), { kind: "list", items: [...rotate].map((ref) => [codeSpan(ref)]) });
@@ -297,14 +306,22 @@ export function documentOf(report: SecurityReport, meta: ReportMeta, now: Date):
     heading("Summary"),
     paragraph(`${active.length} active · ${accepted.length} accepted · ${resolved.length} resolved`),
     {
-      kind: "metrics",
-      entries: SEVERITIES.map((s) => [severityCell(s).text, String(severity[s])]),
+      kind: "severity-tiles",
+      tiles: SEVERITIES.map((level) => ({
+        label: severityCell(level).text,
+        count: severity[level],
+        colors: severity[level] ? SEVERITY_SOLID[level] : [REPORT_LIGHT.dim, REPORT_LIGHT["input-bg"]],
+      })),
     },
     {
-      kind: "area-counts",
-      entries: (["endpoint", "image", "config", "access"] as const).map((c) => [categoryLabel(c), String(active.filter((f) => f.category === c).length)]),
+      kind: "summary-counts",
+      rows: [
+        ["By area", (["endpoint", "image", "config", "access"] as const).map((c) =>
+          [categoryLabel(c), active.filter((f) => f.category === c).length])],
+        ["Checked", checkedCounts(report.checked).map(([label, count]) =>
+          [label.charAt(0).toUpperCase() + label.slice(1), count])],
+      ],
     },
-    paragraph(`Checked: ${formatCheckedSummary(report.checked)}.`),
     paragraph("Exposure is based on cluster configuration. k9w checks from inside the cluster. External reachability and rules at an external proxy are outside its coverage."),
   ];
   if (report.state === "running") blocks.push(note(

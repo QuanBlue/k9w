@@ -3,6 +3,7 @@
 import type { SecurityReport } from "./security";
 import { SEVERITIES } from "./security";
 import { documentOf, exportText, REPORT_LIGHT, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type ReportMeta, type ReportText } from "./securityReport";
+import { CODE_COLORS, reportCodeTokens } from "./securityReportCode";
 import { reportDocx } from "./securityReportDocx";
 
 /** The k9w mark, the same drawing as the favicon. */
@@ -49,11 +50,16 @@ dl > div { padding: .65rem .8rem; }
 dl > div + div { border-left: 1px solid var(--sep); }
 dt { font-size: .79rem; font-weight: 700; color: var(--dim); }
 dd { margin: .16rem 0 0; }
-.metrics { margin-bottom: .4rem; }
-.area-counts { color: var(--dim); }
-.area-counts span { white-space: nowrap; }
-.area-counts strong { color: var(--text); }
-.metrics dd { font-size: 1.18rem; font-weight: 700; line-height: 1.2; }
+.severity-tiles { gap: 12px; background: none; border: 0; margin: .65rem 0 .9rem; }
+.severity-tiles > div { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 5.4rem; text-align: center; padding: .65rem .5rem; border: 1px solid transparent; }
+.severity-tiles > div + div { border-left-color: transparent; }
+.severity-tiles > .zero { border-color: var(--input-border); }
+.severity-tiles dt { color: inherit; }
+.severity-tiles dd { order: -1; margin: 0 0 .15rem; font-size: 2.13rem; font-weight: 800; line-height: 1.1; }
+.summary-counts { display: grid; gap: .2rem; margin: 0 0 .72rem; color: var(--dim); break-inside: avoid; }
+.summary-counts p { margin: 0; white-space: normal; }
+.summary-counts span { display: inline-block; max-width: 100%; }
+.summary-counts strong { color: var(--text); }
 table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid var(--border); text-align: left; font-size: .87rem; }
 thead { display: table-header-group; break-after: avoid; }
 tr { break-inside: avoid; }
@@ -88,7 +94,7 @@ ${SEVERITY_HEADERS}
   .sheet { margin: 0; padding: 1.25rem; border: 0; }
   .sheet + .sheet { border-top: 1px solid var(--border); }
   .report-section { padding-inline: .65rem; }
-  header dl { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  header dl, .severity-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); }
   th, td { padding: .3rem; }
 }
 @page { size: A4; margin: 15mm; }
@@ -138,15 +144,10 @@ function htmlCell(cell: Cell | string): string {
   return `<span class="chip" style="color:#${ink};background:#${fill}">${text}</span>`;
 }
 
-function htmlMetrics(entries: ReportDocument["meta"], className?: string): string {
-  return `<dl${className ? ` class="${className}"` : ""}>${entries.map(([key, value]) => {
-    // A severity tile takes its severity's colours.
-    const sev = SEVERITIES.find((s) => s === key.toLowerCase() && className === "metrics");
-    const [ink, fill] = sev ? SEVERITY_INK[sev] : [];
-    const tile = sev ? ` style="background:#${fill};border-top:3px solid #${SEVERITY_SOLID[sev][1]}"` : "";
-    const text = sev ? ` style="color:#${ink}"` : "";
-    return `<div${tile}><dt${text}>${exportText(key)}</dt><dd${text}>${exportText(value)}</dd></div>`;
-  }).join("")}</dl>`;
+function htmlMetadata(entries: ReportDocument["meta"]): string {
+  return `<dl>${entries.map(([key, value]) =>
+    `<div><dt>${exportText(key)}</dt><dd>${exportText(value)}</dd></div>`,
+  ).join("")}</dl>`;
 }
 
 function htmlBlock(block: Block): string {
@@ -161,17 +162,28 @@ function htmlBlock(block: Block): string {
     case "paragraph": return `<p>${htmlText(block.text)}</p>`;
     case "lead": return `<p class="lead">${htmlText(block.text)}</p>`;
     case "note": return `<p class="note">${htmlText(block.text)}</p>`;
-    case "code": return `<pre><code>${exportText(block.text)}</code></pre>`;
+    case "code": {
+      const tokens = reportCodeTokens(block.text, block.language).map(({ text, tone }) => {
+        const escaped = exportText(text).replaceAll("\r", "&#13;");
+        return tone ? `<span style="color:#${CODE_COLORS[tone]}">${escaped}</span>` : escaped;
+      });
+      return `<pre><code>${tokens.join("")}</code></pre>`;
+    }
     case "list": {
       const items = block.items.map((item) => `<li>${htmlText(item)}</li>`).join("");
       return block.start === undefined ? `<ul>${items}</ul>` : `<ol start="${block.start}" style="padding-left:1.35rem">${items}</ol>`;
     }
     case "severity": return `<p class="problem-meta">${block.cells.map(htmlCell).join(" · ")}</p>`;
-    case "area-counts":
-      return `<p class="area-counts">By area: ${block.entries.map(([label, count], at) =>
-        `<span>${at ? "· " : ""}${exportText(label)} <strong>${exportText(count)}</strong></span>`,
-      ).join(" ")}</p>`;
-    case "metrics": return htmlMetrics(block.entries, "metrics");
+    case "severity-tiles":
+      return `<dl class="severity-tiles">${block.tiles.map(({ label, count, colors: [ink, fill] }) =>
+        `<div${count ? "" : ' class="zero"'} style="background:#${fill};color:#${ink}"><dt>${exportText(label)}</dt><dd>${count}</dd></div>`,
+      ).join("")}</dl>`;
+    case "summary-counts":
+      return `<div class="summary-counts">${block.rows.map(([heading, entries]) =>
+        `<p>${exportText(heading)}: ${entries.map(([label, count], at) =>
+          `<span>${at ? "· " : ""}${exportText(label)} <strong>${count}</strong></span>`,
+        ).join(" ") || "nothing checked yet"}</p>`,
+      ).join("")}</div>`;
     case "table": {
       const cols = block.widths.map((width) => `<col style="width:${width}%">`).join("");
       const head = block.headers.map((name) => `<th scope="col">${exportText(name)}</th>`).join("");
@@ -287,7 +299,7 @@ export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): str
 </head>
 <body><main>
 <section class="sheet cover">
-<header><div class="brand">${LOGO}<p class="name">k9w</p><p class="tagline">${REPORT_TAGLINE}</p><p class="app">${exportText(doc.app)}</p><h1>${REPORT_TITLE}</h1></div>${htmlMetrics(doc.meta)}</header>
+<header><div class="brand">${LOGO}<p class="name">k9w</p><p class="tagline">${REPORT_TAGLINE}</p><p class="app">${exportText(doc.app)}</p><h1>${REPORT_TITLE}</h1></div>${htmlMetadata(doc.meta)}</header>
 ${htmlBody(doc.blocks.slice(0, rest))}
 </section>
 <section class="sheet">

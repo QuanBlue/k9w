@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildSecurityDocx, buildSecurityExport, buildSecurityHtml, HTML_SCRIPT } from "./securityExport";
 import { REPORT_LIGHT } from "./securityReport";
+import { reportCodeTokens } from "./securityReportCode";
 import type { ReportAnalysis } from "./securityReportAnalysis";
 import { FAKE_EXPORT_META, FAKE_REPORT } from "./test/securityReport";
 import { unzip } from "./test/zip";
@@ -39,7 +40,7 @@ function expectReportOrder(content: string) {
   }
   expect(content).toContain("5 active · 1 accepted · 1 resolved");
   expect(content).toContain("Unchecked parts are not safe");
-  expect(content).toContain("37 workloads");
+  expect(content).toContain("Workloads");
   expect(content).toContain("checkout-api");
   expect(content).toContain("catalog-api");
   expect(content).toContain("returns-worker");
@@ -89,8 +90,9 @@ describe("HTML security export", () => {
     expect(cover).toContain('<svg class="logo"');
     expect(cover).toContain('<p class="name">k9w</p>');
     expect(cover).toContain("Summary</h2>");
-    expect(cover).toContain('<p class="area-counts">By area: <span>Endpoints <strong>2</strong></span> <span>· Images <strong>1</strong></span> <span>· Settings <strong>1</strong></span> <span>· Access <strong>1</strong></span></p>');
-    expect(cover?.match(/<dl class="metrics">/g)).toHaveLength(1);
+    expect(cover).toContain('<div class="summary-counts"><p>By area: <span>Endpoints <strong>2</strong></span> <span>· Images <strong>1</strong></span> <span>· Settings <strong>1</strong></span> <span>· Access <strong>1</strong></span></p>');
+    expect(cover).toContain('<p>Checked: <span>Workloads <strong>37</strong></span> <span>· Services <strong>19</strong></span> <span>· Routes <strong>8</strong></span> <span>· Probes <strong>64</strong></span> <span>· Images <strong>21</strong></span></p></div>');
+    expect(cover?.match(/<dl class="severity-tiles">/g)).toHaveLength(1);
     expect(cover).toContain("header { padding-top: 2rem; }");
     expect(html).toContain("<code>Deployment / checkout-api</code>");
     expect(html).toContain("<code>shop/checkout:8080/actuator/env</code> · HTTP 200");
@@ -100,7 +102,8 @@ describe("HTML security export", () => {
     expect(cover).not.toContain("Not checked</h2>");
     for (const [at, { label, header, text, ink, pale }] of SEVERITY_COLOURS.entries()) {
       expect(html).toContain(`.problem[data-sev="${4 - at}"] > summary { background: #${header}; color: #${text}; }`);
-      expect(cover).toContain(`<div style="background:#${pale};border-top:3px solid #${header}"><dt style="color:#${ink}">${label}</dt>`);
+      const tileStyle = label === "Low" ? ' class="zero" style="background:#FCFBF8;color:#60666F"' : ` style="background:#${header};color:#${text}"`;
+      expect(cover).toContain(`<div${tileStyle}><dt>${label}</dt>`);
       expect(html).toContain(`<span class="chip" style="color:#${ink};background:#${pale}">${label}</span>`);
     }
     expect(html).toContain('<table class="index">');
@@ -166,7 +169,7 @@ describe("optional report analysis", () => {
     expect(html).toContain("<h4>Kiểm tra</h4>");
     expect(html).toContain('<ol start="1"');
     expect(html).toContain("<ul><li>Review access</li></ul>");
-    expect(html).toContain("<pre><code>management: disabled</code></pre>");
+    expect(html).toContain('<pre><code><span style="color:#1F5F99">management</span>: <span style="color:#23774A">disabled</span></code></pre>');
     expect(html).toContain("<p>Check <code>/actuator/env</code> now.</p>");
     const problemAnalysis = [...html.matchAll(/<details class="analysis"><summary>AI-generated analysis<\/summary>([\s\S]*?)<\/details>/g)];
     expect(problemAnalysis).toHaveLength(5);
@@ -179,8 +182,31 @@ describe("optional report analysis", () => {
     expect(doc).toMatch(/ReportLabel[^\n]+Kiểm tra/);
     expect(doc).toMatch(/>1\.<\/w:t><w:tab\/>[^\n]*>Review the route<\/w:t>/);
     expect(doc).toMatch(/Check <\/w:t><\/w:r><w:r><w:rPr><w:rFonts [^\n]+>\/actuator\/env<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> now\./);
-    expect(doc).toMatch(/ReportCode[^\n]+management: disabled/);
+    expect(doc).toMatch(/ReportCode[^\n]+w:color w:val="1F5F99"[^\n]+>management<\/w:t>[^\n]+w:color w:val="23774A"[^\n]+>disabled/);
     expect(parts["word/_rels/document.xml.rels"]).not.toContain("example.test");
+  });
+
+  it("highlights code without losing whitespace or letting tokens inject markup", () => {
+    const yaml = 'message: "<script>alert(1)</script> & text"\ncount: 37 # sample\nenabled: false';
+    const shell = 'DIR="foo # bar" # comment\r\nprintf %s "$DIR"';
+    const json = '{"count": 37, "enabled": false, "message": "<script>"}';
+    for (const [lang, source] of [["yaml", yaml], ["bash", shell], ["json", json]] as const) {
+      expect(reportCodeTokens(source, lang).map((token) => token.text).join("")).toBe(source);
+    }
+    expect(reportCodeTokens(json, "json").filter((token) => token.tone === "literal").map((token) => token.text)).toEqual(["37", "false"]);
+    expect(reportCodeTokens(shell, "bash")).toContainEqual({ text: "# comment", tone: "comment" });
+    expect(reportCodeTokens(json, "unknown")).toEqual([{ text: json }]);
+    const meta = {
+      ...FAKE_EXPORT_META,
+      analysis: { summary: { text: `~~~yaml\n${yaml}\n~~~` }, problems: new Map() },
+    };
+    const html = buildSecurityHtml(FAKE_REPORT, meta);
+    const code = html.match(/<pre><code>([\s\S]*?)<\/code><\/pre>/)?.[1];
+    expect(code?.replace(/<\/?span[^>]*>/g, "")).toBe(yaml.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"));
+    expect(code).toContain('<span style="color:#60666F"># sample</span>');
+    const doc = unzip(buildSecurityDocx(FAKE_REPORT, meta))["word/document.xml"]!;
+    expect(doc).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; text");
+    expect(doc).toContain('w:color w:val="8A3FB8"/></w:rPr><w:t xml:space="preserve">37</w:t>');
   });
 
   it("keeps the ordinary reports free of analysis sections when the option is off", () => {
@@ -207,7 +233,9 @@ describe("Word security export", () => {
     expect(doc).toContain('<w:pStyle w:val="Heading2"/>');
     expect(doc).toMatch(/Heading2[^\n]*>Container runs as root \(accepted risk\)<\/w:t>/);
     expect(doc).toContain("<w:tblHeader/>");
-    expect(doc).toMatch(/<w:pStyle w:val="Normal"\/><\/w:pPr><w:r><w:rPr><w:color w:val="60666F"\/><\/w:rPr><w:t xml:space="preserve">By area: /);
+    expect(doc).toMatch(/<w:spacing w:before="115" w:after="45"\/><\/w:pPr><w:r><w:rPr><w:color w:val="60666F"\/><\/w:rPr><w:t xml:space="preserve">By area: /);
+    expect(doc).toMatch(/<w:spacing w:before="0" w:after="45"\/><\/w:pPr><w:r><w:rPr><w:color w:val="60666F"\/><\/w:rPr><w:t xml:space="preserve">Checked: /);
+    expect(doc).toContain('<w:t xml:space="preserve">Workloads </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">37</w:t>');
     expect(doc).toContain('<w:t xml:space="preserve">Endpoints </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">2</w:t>');
     expect(doc).toMatch(/<w:rFonts w:ascii="Consolas"[^>]+\/><\/w:rPr><w:t xml:space="preserve">Deployment \/ checkout-api/);
     expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
@@ -221,10 +249,14 @@ describe("Word security export", () => {
       const shading = `<w:shd w:val="clear" w:color="auto" w:fill="${header}"/>`;
       const palette = `<w:shd w:val="clear" w:color="auto" w:fill="${pale}"/>`;
       const textStyle = `<w:color w:val="${text}"/>`;
-      expect(doc).toContain(`<w:pStyle w:val="Heading2"/>${shading}</w:pPr><w:r><w:rPr>${textStyle}`);
-      const metadata = doc.split("\n").find((line) => line.includes(`<w:pStyle w:val="ReportMeta"/>${shading}</w:pPr>`));
-      expect(metadata).toContain(`${textStyle}</w:rPr><w:t xml:space="preserve">${category}</w:t>`);
-      expect(doc).toContain(`<w:top w:val="single" w:sz="12" w:color="${header}"/></w:tcBorders>${palette}`);
+      const title = doc.split("\n").find((line) => line.includes('<w:pStyle w:val="Heading2"/>') && line.includes(shading));
+      expect(title).toContain(`${textStyle}</w:rPr><w:t xml:space="preserve">`);
+      expect(title).toContain(`<w:r><w:br/></w:r>`);
+      expect(title).toContain(`<w:t xml:space="preserve">${category}</w:t></w:r></w:p>`);
+      expect(title).toContain(`<w:t xml:space="preserve">${label}</w:t>`);
+      const tileFill = label === "Low" ? "FCFBF8" : header;
+      const tileInk = label === "Low" ? "60666F" : text;
+      expect(doc).toMatch(new RegExp(`w:fill="${tileFill}"[^\n]+w:color w:val="${tileInk}"/><w:sz w:val="48"[^\n]+>${label}</w:t>`));
       expect(doc).toContain(`<w:b/><w:color w:val="${ink}"/>${palette}</w:rPr><w:t xml:space="preserve">${label}</w:t>`);
     }
     expect(doc).toMatch(/<w:pageBreakBefore\/><\/w:pPr><w:r><w:t xml:space="preserve">Not checked/);

@@ -38,8 +38,8 @@ export const SEVERITY_INK: Record<Severity, SeverityPalette> = {
 export const SEVERITY_SOLID: Record<Severity, SeverityPalette> = {
   critical: ["FFFFFF", "DC2626"],
   high: ["FFFFFF", "F97316"],
-  medium: ["422006", "FACC15"],
-  low: ["FFFFFF", "2563EB"],
+  medium: ["FFFFFF", "EAB308"],
+  low: ["FFFFFF", "3B82F6"],
 };
 
 export interface ReportMeta {

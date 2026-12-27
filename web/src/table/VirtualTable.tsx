@@ -101,7 +101,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     const namePos = vis.findIndex((ci) => cols[ci]?.name.toUpperCase() === "NAME");
     const protectIdx = namePos >= 0 ? namePos : 0;
     const fit = !m.wide() && (!!props.rowActions || narrow());
-    const t = columnTemplate(fit ? fitWidths(nat, avail, ch, reserve, protectIdx) : nat, Math.max(0, avail - reserve), ch);
+    const t = columnTemplate(fit ? fitWidths(nat, avail, ch, reserve, protectIdx) : nat, Math.max(0, avail - reserve), ch, vis.map((ci) => cols[ci]?.fixed));
     return t && reserve > 0 ? `${t} ${reserve}px` : t;
   });
   /** A name with the characters a "-f" filter matched marked. */

@@ -19,14 +19,14 @@ export function isNumericCol(c: Col): boolean {
  * availPx is the room in the frame, chPx the width of one character. When the natural widths
  * do not fit, they stay as they are and the table scrolls sideways.
  */
-export function columnTemplate(widths: readonly number[], availPx: number, chPx: number): string {
+export function columnTemplate(widths: readonly number[], availPx: number, chPx: number, fixed: readonly (boolean | undefined)[] = []): string {
   const n = widths.length;
   if (n === 0) return "";
   const natural = widths.reduce((a, w) => a + w + GAP_CH, 0);
-  const extra = chPx > 0 ? Math.max(0, Math.floor((availPx - natural * chPx) / n)) : 0;
+  const extra = chPx > 0 ? Math.max(0, Math.floor((availPx - natural * chPx) / (widths.filter((_, i) => !fixed[i]).length || 1))) : 0;
   return widths
     .map((w, i) => {
-      const base = extra > 0 ? `calc(${w + GAP_CH}ch + ${extra}px)` : `${w + GAP_CH}ch`;
+      const base = extra > 0 && !fixed[i] ? `calc(${w + GAP_CH}ch + ${extra}px)` : `${w + GAP_CH}ch`;
       // The last column takes what rounding left, so the cursor bar reaches the frame edge.
       return i === n - 1 ? `minmax(${base}, 1fr)` : base;
     })

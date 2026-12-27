@@ -486,17 +486,89 @@
   color: var(--dim);
 }
 
+.sec-prog-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 1ch;
+}
+
+/* Not reached yet: sunk into the background. */
+.sec-prog-steps li:not(.sec-prog-done, .sec-prog-now) {
+  opacity: 0.45;
+}
+
+.sec-prog-mark {
+  display: inline-block;
+  width: 1.1em;
+  text-align: center;
+}
+
 .sec-prog-done {
-  color: var(--text);
+  color: var(--on);
 }
 
 .sec-prog-now {
   color: var(--pending);
   font-weight: 700;
+  animation: sec-pulse 1.4s ease-in-out infinite;
+}
+
+.sec-prog-now .sec-prog-mark {
+  width: 0.9em;
+  height: 0.9em;
+  margin: 0 0.1em;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: sec-spin 0.8s linear infinite;
+}
+
+@keyframes sec-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sec-pulse {
+  50% {
+    opacity: 0.6;
+  }
+}
+
+/* The tree under an opened problem: one unbroken line from the arrow down to the last finding. */
+.td.sec-tree {
+  position: relative;
+  padding-left: 4ch;
+}
+.td.sec-tree::before,
+.td.sec-tree::after {
+  content: "";
+  position: absolute;
+  left: calc(2px + 0.5ch);
+  border: 0 solid color-mix(in srgb, var(--dim) 60%, transparent);
+}
+.td.sec-tree::before {
+  top: 0;
+  bottom: 0;
+  border-left-width: 1px;
+}
+.td.sec-tree.last::before {
+  bottom: 50%;
+}
+.td.sec-tree::after {
+  top: 50%;
+  width: 2.2ch;
+  border-top-width: 1px;
+}
+.tr.sel .td.sec-tree::before,
+.tr.sel .td.sec-tree::after {
+  border-color: currentColor;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sec-prog-fill {
+  .sec-prog-fill,
+  .sec-prog-now,
+  .sec-prog-now .sec-prog-mark {
     animation: none;
     transition: none;
   }

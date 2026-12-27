@@ -36,6 +36,8 @@ export interface Col {
   name: string;
   priority: number;
   type?: string;
+  /** Keeps its natural width: no share of the frame's leftover width. */
+  fixed?: boolean;
 }
 
 export interface Row {

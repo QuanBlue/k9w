@@ -392,8 +392,8 @@ describe("buildGroupedRows", () => {
     const open = buildGroupedRows([f("a", "web"), f("b", "cart", { container: "app" })], new Set(["g:medium:Runs as root"]));
     expect(open.map((r) => [r.uid, r.parent, r.cells[1]])).toEqual([
       ["g:medium:Runs as root", undefined, "▾ Runs as root"],
-      ["a", "g:medium:Runs as root", "    ├─ web"],
-      ["b", "g:medium:Runs as root", "    └─ cart (app)"],
+      ["a", "g:medium:Runs as root", "web"],
+      ["b", "g:medium:Runs as root", "cart (app)"],
     ]);
   });
 });

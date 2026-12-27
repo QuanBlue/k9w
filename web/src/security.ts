@@ -141,7 +141,7 @@ export const SECURITY_TABS: readonly { id: SecurityTab; title: string }[] = [
 ];
 
 export const SECURITY_COLS: Col[] = [
-  { name: "SEVERITY", priority: 0 },
+  { name: "SEVERITY", priority: 0, fixed: true },
   { name: "TITLE", priority: 0 },
   { name: "OBJECT", priority: 0 },
   { name: "EXPOSURE", priority: 0 },
@@ -532,7 +532,8 @@ export function buildGroupedRows(findings: readonly Finding[], expanded: Readonl
       const name = safeText(finding.container ? `${finding.object.name} (${finding.container})` : finding.object.name);
       child.parent = key;
       child.cells[0] = "";
-      child.cells[1] = `    ${at === group.length - 1 ? "└─" : "├─"} ${name}`;
+      // The tree lines are drawn by CSS, so they are not in the text the filter and sort read.
+      child.cells[1] = name;
       children.push(child);
     });
   });

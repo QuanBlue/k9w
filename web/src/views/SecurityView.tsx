@@ -51,6 +51,7 @@ import {
   type SecurityTab,
   type Severity,
 } from "../security";
+import { lastMembers } from "../groups";
 import type { SecurityExportKind } from "../securityExport";
 import type { ReportAnalysis } from "../securityReportAnalysis";
 import { createTableModel } from "../table/model";
@@ -487,10 +488,14 @@ export default function SecurityView(): JSX.Element {
     return !!f && (groups().get(groupKey(f))?.length ?? 0) > 1;
   };
 
+  /** The findings that end their group as shown: the tree line stops there. */
+  const lastKeys = createMemo(() => lastMembers(m.keys(), (k) => m.row(k)()?.parent));
+
   const cellClass = (col: string, _text: string, key: string): string | undefined => {
     const entry = rowEntry(key);
     if (!entry) return undefined;
     if (col === "SEVERITY") return severityClass(entry.finding.severity);
+    if (col === "TITLE" && isChild(key)) return lastKeys().has(key) ? "sec-tree last" : "sec-tree";
     return undefined;
   };
 
@@ -603,7 +608,8 @@ export default function SecurityView(): JSX.Element {
                   <For each={SCAN_STEPS}>
                     {(s, i) => (
                       <li classList={{ "sec-prog-done": i() < scan()!.step, "sec-prog-now": i() === scan()!.step }}>
-                        {i() < scan()!.step ? "✓" : i() === scan()!.step ? "▸" : "·"} {s.title}
+                        <span class="sec-prog-mark">{i() < scan()!.step ? "✓" : i() === scan()!.step ? "" : "○"}</span>
+                        {s.title}
                       </li>
                     )}
                   </For>

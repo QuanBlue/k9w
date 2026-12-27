@@ -103,6 +103,13 @@ func TestSecurityScheduleSettingsApplyAcrossReplicas(t *testing.T) {
 		return row(other)["source"] == "default" && report(other)["next"] != nil
 	})
 
+	const explicitUTC = "CRON_TZ=UTC 0 2 * * *"
+	expect(t, put(root, `{"values":{"security-schedule":"`+explicitUTC+`"}}`), 200, "")
+	waitFor(t, "the explicit UTC schedule on the second replica", func() bool {
+		got := row(other)
+		return got["value"] == explicitUTC && got["source"] == "web"
+	})
+
 	locked := newClusterEnvWithDeps(t, "", func(d *Deps) {
 		d.SettingsBackend = store.NewMemoryBackend()
 	}, "--security-schedule=off", "--security")

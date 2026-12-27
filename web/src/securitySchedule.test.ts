@@ -13,6 +13,10 @@ it("uses the personal, server, or browser timezone in display preference order",
   setPersonalTimezone("Asia/Ho_Chi_Minh");
   expect(describeScanSchedule("0 2 * * *")).toBe("Daily at 09:00 (Asia/Ho_Chi_Minh)");
   expect(describeScanSchedule("CRON_TZ=UTC 0 2 * * *")).toBe("Daily at 02:00 (UTC)");
+  setPersonalTimezone("");
+  noteServerTimezone();
+  expect(readScanSchedule("off").zone).toBe(browserTimezone() || "UTC");
+  noteServerTimezone("Asia/Tokyo");
   setPersonalTimezone(BROWSER_TIMEZONE);
   expect(readScanSchedule("off").zone).toBe(browserTimezone() || "UTC");
 });

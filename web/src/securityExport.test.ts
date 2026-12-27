@@ -6,6 +6,7 @@ import { unzip } from "./test/zip";
 
 const HOSTILE = '<script>alert("x")</script> & \u202e\u0001\uD800\uFFFE';
 const ESCAPED = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; ‹U+202E›";
+const HEADER_FILLS = ["E11D48", "EA580C", "D97706", "2563EB"];
 
 function hostileReport() {
   const report = structuredClone(FAKE_REPORT);
@@ -75,7 +76,9 @@ describe("HTML security export", () => {
     expect(cover).toContain('<p class="name">k9w</p>');
     expect(cover).toContain("Summary</h2>");
     expect(cover).not.toContain("Not checked</h2>");
-    expect(html).toContain('.problem[data-sev="4"] > summary { background: #9F1638; color: #fff; }');
+    for (const [at, fill] of HEADER_FILLS.entries()) {
+      expect(html).toContain(`.problem[data-sev="${4 - at}"] > summary { background: #${fill}; color: #fff; }`);
+    }
     expect(html).toContain('<table class="index">');
   });
 
@@ -156,7 +159,11 @@ describe("Word security export", () => {
     expect(doc).toContain('<w:pStyle w:val="Heading2"/>');
     expect(doc).toContain("<w:tblHeader/>");
     expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
-    expect(doc).toMatch(/Heading2"\/><w:shd [^>]*w:fill="9F1638"\/>/);
+    for (const fill of HEADER_FILLS) {
+      const shading = `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`;
+      expect(doc).toContain(`<w:pStyle w:val="Heading2"/>${shading}</w:pPr><w:r><w:rPr><w:color w:val="FFFFFF"/>`);
+      expect(doc).toContain(`<w:pStyle w:val="ReportMeta"/>${shading}</w:pPr>`);
+    }
     expect(doc).toMatch(/<w:pageBreakBefore\/><\/w:pPr><w:r><w:t xml:space="preserve">Not checked/);
     expect(doc).toContain('<w:shd w:val="clear"');
     expect(doc).toContain('<w:pStyle w:val="ReportCode"/>');

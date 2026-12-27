@@ -2,16 +2,16 @@
 
 import type { SecurityReport } from "./security";
 import { SEVERITIES } from "./security";
-import { documentOf, exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
+import { documentOf, exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
 import { reportDocx } from "./securityReportDocx";
 
 /** The k9w mark, the same drawing as the favicon. */
 const LOGO = `<svg class="logo" viewBox="0 0 512 512" role="img" aria-label="k9w"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const SEVERITY_HEADERS = SEVERITIES.map((s, at) => {
-  const [ink] = SEVERITY_INK[s];
-  return `.problem[data-sev="${SEVERITIES.length - at}"] { border-color: #${ink}; }
-.problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${ink}; color: #fff; }`;
+  const fill = SEVERITY_SOLID[s];
+  return `.problem[data-sev="${SEVERITIES.length - at}"] { border-color: #${fill}; }
+.problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${fill}; color: #fff; }`;
 }).join("\n");
 
 const HTML_STYLE = `

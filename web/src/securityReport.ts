@@ -32,6 +32,14 @@ export const SEVERITY_INK: Record<Severity, readonly [text: string, fill: string
   low: ["20558B", "E6F0FC"],
 };
 
+/** Brighter fills for a problem's header, which carries white text. */
+export const SEVERITY_SOLID: Record<Severity, string> = {
+  critical: "E11D48",
+  high: "EA580C",
+  medium: "D97706",
+  low: "2563EB",
+};
+
 export interface ReportMeta {
   cluster: string;
   exportedBy: string;

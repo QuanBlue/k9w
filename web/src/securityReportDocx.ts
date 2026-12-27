@@ -1,5 +1,5 @@
 // The small set of Office Open XML parts used by a Word security report.
-import { exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
+import { exportText, REPORT_TAGLINE, REPORT_TITLE, SEVERITY_INK, SEVERITY_SOLID, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
 import { SEVERITIES } from "./security";
 import { zip } from "./zip";
 import logoUrl from "./assets/report-logo.png?inline";
@@ -142,7 +142,7 @@ function wordBlock(block: Block, links: Hyperlinks, fill?: string): string {
     }).join("");
     case "severity": {
       if (!fill) return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta");
-      // On the dark fill the severity keeps its own colour on a white label; the rest is white.
+      // The severity label keeps its own colour on white. The category text is white.
       const cells = block.cells.map((cell) => typeof cell === "string" ? run(cell, WHITE)
         : cell.severity ? run(cell.text, `<w:b/><w:color w:val="${SEVERITY_INK[cell.severity][0]}"/>${shade("FFFFFF")}`)
         : run(cell.text, WHITE));
@@ -181,7 +181,7 @@ export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
     const next = doc.blocks[at + 1];
     if (block.kind === "heading") {
       const severity = block.level === 2 && next?.kind === "severity" ? next.cells[0]?.severity : undefined;
-      fill = severity && SEVERITY_INK[severity][0];
+      fill = severity && SEVERITY_SOLID[severity];
     } else if (block.kind !== "severity") {
       fill = undefined;
     }

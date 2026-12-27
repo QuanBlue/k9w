@@ -7,6 +7,8 @@ All notable changes to k9w are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-27
+
 ### Changed
 
 - The exported security report has the terminal style of k9w on a light background, with framed sections, a readable font for text, a code font for names and paths, and the k9w logo as the tab icon.

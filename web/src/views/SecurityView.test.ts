@@ -578,7 +578,7 @@ describe("SecurityView", () => {
 
     // Cell class & rowState callbacks
     expect(h.frame.cellClass("SEVERITY", "[!] CRIT", "f-actuator")).toBe("sec-sev-critical");
-    expect(h.frame.cellClass("TITLE", "x", "f-actuator")).toBeUndefined();
+    expect(h.frame.cellClass("TITLE", "x", "f-actuator")).toBe("sec-single");
     expect(h.frame.rowState("f-actuator")).toBe("st-err");
     expect(h.frame.rowState("f-resolved")).toBeUndefined();
 

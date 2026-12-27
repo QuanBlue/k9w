@@ -1,7 +1,8 @@
 // Builds the two client-side downloads from the same report snapshot.
 
 import type { SecurityReport } from "./security";
-import { documentOf, exportText, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
+import { SEVERITIES } from "./security";
+import { documentOf, exportText, REPORT_TITLE, SEVERITY_INK,type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
 import { reportDocx } from "./securityReportDocx";
 
 const HTML_STYLE = `
@@ -37,6 +38,15 @@ ul { padding-left: 1.35rem; }
 li + li { margin-top: .2rem; }
 pre { padding: .65rem .8rem; border: 1px solid #d7e0eb; border-radius: .28rem; background: #f5f7fb; font: .87rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
 a { color: #14598d; text-underline-offset: .14em; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin: .5rem 0 .8rem; position: sticky; top: 0; padding: .4rem 0; background: #fff; }
+.toolbar[hidden] { display: none; }
+.toolbar button { font: inherit; font-size: .87rem; padding: .28rem .7rem; color: #214f7c; background: #eff4fa; border: 1px solid #cdd9e7; border-radius: .35rem; cursor: pointer; }
+.toolbar button:hover { background: #e5edf7; }
+.problem { border: 1px solid #d7e0eb; border-radius: .4rem; padding: 0 1rem; margin: 0 0 .75rem; }
+.problem[open] { padding-bottom: .5rem; }
+.problem > summary { cursor: pointer; padding: .65rem 0; break-after: avoid; }
+.problem > summary h3 { display: inline; margin: 0 0 0 .35rem; }
+.problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; }
 @media (max-width: 44rem) {
   main { margin: 0; padding: 1.25rem; border: 0; border-radius: 0; }
   header dl { grid-template-columns: repeat(2, minmax(0,1fr)); }
@@ -55,6 +65,8 @@ a { color: #14598d; text-underline-offset: .14em; }
   th, td { padding-block: .32rem; }
   pre { padding-block: .5rem; }
   .new-page { break-before: page; }
+  .toolbar { display: none; }
+  .problem { border: 0; padding: 0; }
   p, li { widows: 2; orphans: 2; }
   header, dl { break-inside: avoid; }
 }`;
@@ -95,9 +107,80 @@ function htmlBlock(block: Block): string {
       const cols = block.widths.map((width) => `<col style="width:${width}%">`).join("");
       const head = block.headers.map((name) => `<th scope="col">${exportText(name)}</th>`).join("");
       const rows = block.rows.map((r) => `<tr>${r.map((c) => `<td>${htmlCell(c)}</td>`).join("")}</tr>`).join("\n");
+      // The problem index follows the severity sort: its rows carry the rank.
+      if (block.headers[1] === "Problem" && block.headers[2] === "Affected objects") {
+        const ranked = block.rows.map((r) => `<tr data-sev="${severityRankOf(r[0])}">${r.map((c) => `<td>${htmlCell(c)}</td>`).join("")}</tr>`).join("\n");
+        return `<table class="index"><colgroup>${cols}</colgroup><thead><tr>${head}</tr></thead><tbody>\n${ranked}\n</tbody></table>`;
+      }
       return `<table><colgroup>${cols}</colgroup><thead><tr>${head}</tr></thead><tbody>\n${rows}\n</tbody></table>`;
     }
   }
+}
+
+/** The only script in a report: fixed text, nothing from the cluster goes into it. */
+export const HTML_SCRIPT = `
+(() => {
+  const bar = document.querySelector(".toolbar");
+  if (!bar) return;
+  const list = document.querySelector(".problems");
+  const problems = [...list.children];
+  const tables = [...document.querySelectorAll("table.index tbody")].map((body) => [body, [...body.rows]]);
+  const rank = (el) => Number((el.querySelector("[data-sev]") || el).dataset.sev || 0);
+  const open = (value) => problems.forEach((p) => { p.open = value; });
+  let worstFirst = true;
+  const sort = bar.querySelector("[data-act=sort]");
+  bar.addEventListener("click", (event) => {
+    const act = event.target.dataset.act;
+    if (act === "expand") open(true);
+    if (act === "collapse") open(false);
+    if (act !== "sort") return;
+    worstFirst = !worstFirst;
+    sort.textContent = worstFirst ? "Severity: high to low" : "Severity: low to high";
+    const by = (a, b) => (worstFirst ? rank(b) - rank(a) : rank(a) - rank(b));
+    list.append(...[...problems].sort(by));
+    for (const [body, rows] of tables) body.append(...[...rows].sort(by));
+  });
+  addEventListener("beforeprint", () => open(true));
+  bar.hidden = false;
+})();
+`;
+
+const TOOLBAR = `<div class="toolbar" hidden><button type="button" data-act="expand">Expand all</button><button type="button" data-act="collapse">Collapse all</button><button type="button" data-act="sort">Severity: high to low</button></div>`;
+
+const severityRankOf = (cell: Cell | string | undefined) =>
+  typeof cell === "object" && cell.severity ? 4 - SEVERITIES.indexOf(cell.severity) : 0;
+
+/** Each problem (a level 2 heading and what follows it) folds on its own; all start open. */
+function htmlBody(blocks: Block[]): string {
+  const out: string[] = [];
+  let inside = false;
+  let listed = false;
+  const close = () => {
+    if (inside) out.push("</details>");
+    inside = false;
+  };
+  blocks.forEach((block, i) => {
+    // The severity line is part of its problem's title, so it shows while folded.
+    if (block.kind === "severity" && inside && blocks[i - 1]?.kind === "heading") return;
+    if (block.kind === "heading" && block.level === 2) {
+      close();
+      if (!listed) out.push(TOOLBAR, '<div class="problems">');
+      listed = inside = true;
+      const next = blocks[i + 1];
+      const sev = severityRankOf(next?.kind === "severity" ? next.cells[0] : undefined);
+      out.push(`<details class="problem" data-sev="${sev}" open><summary>${htmlBlock(block)}${next?.kind === "severity" ? htmlBlock(next) : ""}</summary>`);
+      return;
+    }
+    if (block.kind === "heading" && listed) {
+      close();
+      out.push("</div>");
+      listed = false;
+    }
+    out.push(htmlBlock(block));
+  });
+  close();
+  if (listed) out.push("</div>");
+  return out.join("\n");
 }
 
 export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): string {
@@ -112,8 +195,8 @@ export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): str
 </head>
 <body><main>
 <header><h1>${REPORT_TITLE}</h1>${htmlMetrics(doc.meta)}</header>
-${doc.blocks.map(htmlBlock).join("\n")}
-</main></body>
+${htmlBody(doc.blocks)}
+</main><script>${HTML_SCRIPT}</script></body>
 </html>
 `;
 }

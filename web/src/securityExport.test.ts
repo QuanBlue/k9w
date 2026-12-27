@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSecurityDocx, buildSecurityExport, buildSecurityHtml } from "./securityExport";
+import { buildSecurityDocx, buildSecurityExport, buildSecurityHtml, HTML_SCRIPT } from "./securityExport";
 import type { ReportAnalysis } from "./securityReportAnalysis";
 import { FAKE_EXPORT_META, FAKE_REPORT } from "./test/securityReport";
 import { unzip } from "./test/zip";
@@ -63,14 +63,18 @@ describe("HTML security export", () => {
     expect(html).toContain("break-before: page");
     expect(html).toContain("overflow-wrap: anywhere");
     expect(html).toContain('href="https://nvd.nist.gov/vuln/detail/CVE-2026-900101"');
-    expect(html).not.toMatch(/<script|<link|@import|<img|src=/i);
+    // One fixed script (fold and sort), nothing else active.
+    expect(html.replace(`<script>${HTML_SCRIPT}</script>`, "")).not.toMatch(/<script|<link|@import|<img|src=/i);
+    expect(html).toContain('<details class="problem" data-sev="4" open>');
+    expect(html).toContain("Expand all");
+    expect(html).toContain('<table class="index">');
   });
 
   it("escapes hostile cluster strings and only links validated CVE IDs", () => {
     const html = buildSecurityHtml(hostileReport(), { ...FAKE_EXPORT_META, cluster: HOSTILE });
     expect(html).toContain(ESCAPED);
     expect(html).toContain('javascript:alert(1)&quot;');
-    expect(html).not.toMatch(/<script|href="javascript:|[\u0001\uD800\uFFFE]/u);
+    expect(html.replace(`<script>${HTML_SCRIPT}</script>`, "")).not.toMatch(/<script|href="javascript:|[\u0001\uD800\uFFFE]/u);
     expect(html).toContain("A scan is still running");
     expect(html).toContain("omitted 13 lower-priority findings");
   });
@@ -107,7 +111,7 @@ describe("optional report analysis", () => {
       expect(content).toContain("Analysis unavailable. The model was unavailable.");
       expect(content).toContain("1 of 2 finding records");
       expect(content).toContain(ESCAPED);
-      expect(content).not.toMatch(/<script|<img|[\u0001\uD800\uFFFE]/u);
+      expect(content.replace(`<script>${HTML_SCRIPT}</script>`, "")).not.toMatch(/<script|<img|[\u0001\uD800\uFFFE]/u);
     }
     expect(html).toContain("<h4>Kiểm tra</h4>");
     expect(html).toContain('<ol start="1"');

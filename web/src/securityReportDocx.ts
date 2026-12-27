@@ -1,7 +1,8 @@
 // The small set of Office Open XML parts used by a Word security report.
-import { exportText, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
+import { exportText, REPORT_INTRO, REPORT_TITLE, SEVERITY_INK, type Block, type Cell, type ReportDocument, type Table } from "./securityReport";
 import { SEVERITIES } from "./security";
 import { zip } from "./zip";
+import logoUrl from "./assets/report-logo.png?inline";
 
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -104,10 +105,25 @@ function wordMetrics(entries: ReportDocument["meta"], links: Hyperlinks, variant
   }, links, variant);
 }
 
-function wordBlock(block: Block, links: Hyperlinks): string {
+const DRAWING = "http://schemas.openxmlformats.org/drawingml/2006";
+/** The k9w mark, 0.7 inch square. */
+function logo(): string {
+  const size = 'cx="640080" cy="640080"';
+  return p(`<w:r><w:drawing><wp:inline xmlns:wp="${DRAWING}/wordprocessingDrawing"><wp:extent ${size}/><wp:docPr id="1" name="k9w logo" descr="k9w"/>` +
+    `<a:graphic xmlns:a="${DRAWING}/main"><a:graphicData uri="${DRAWING}/picture"><pic:pic xmlns:pic="${DRAWING}/picture">` +
+    '<pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>' +
+    '<pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+    "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
+}
+
+const logoBytes = () => Uint8Array.from(atob(logoUrl.slice(logoUrl.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+
+/** `fill` colours a problem's two title lines with its severity. */
+function wordBlock(block: Block, links: Hyperlinks, fill?: string): string {
   switch (block.kind) {
     case "heading": {
-      const xml = p(run(block.text), `Heading${block.level}`, block.newPage ? "<w:pageBreakBefore/>" : "");
+      const xml = p(run(block.text), `Heading${block.level}`, (block.newPage ? "<w:pageBreakBefore/>" : "") + (fill ? shade(fill) : ""));
       if (!block.anchor) return xml;
       // A bookmark around the heading's paragraph: where the index links lead.
       const id = block.anchor.split("_")[1];
@@ -122,7 +138,7 @@ function wordBlock(block: Block, links: Hyperlinks): string {
       const marker = block.start === undefined ? "•" : `${block.start + i}.`;
       return p(run(`${marker}\t${item}`), "ReportList");
     }).join("");
-    case "severity": return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta");
+    case "severity": return p(block.cells.map((cell) => cellRun(cell, links)).join(run("  ·  ")), "ReportMeta", fill ? shade(fill) : "");
     case "metrics": return wordMetrics(block.entries, links, "metrics");
     case "table": return wordTable(block, links);
   }
@@ -136,6 +152,7 @@ const override = (part: string, type: string) =>
 const TYPES = `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="png" ContentType="image/png"/>
 ${override("document", "document.main")}${override("styles", "styles")}${override("footer1", "footer")}
 </Types>`;
 
@@ -150,8 +167,19 @@ export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
       return id;
     },
   };
-  const body = p(run(doc.app), "ReportLabel") + p(run(REPORT_TITLE), "Title") + wordMetrics(doc.meta, links, "metadata") +
-    doc.blocks.map((block) => wordBlock(block, links)).join("\n");
+  let fill: string | undefined;
+  const blocks = doc.blocks.map((block, at) => {
+    const next = doc.blocks[at + 1];
+    if (block.kind === "heading") {
+      const severity = block.level === 2 && next?.kind === "severity" ? next.cells[0]?.severity : undefined;
+      fill = severity && SEVERITY_INK[severity][1];
+    } else if (block.kind !== "severity") {
+      fill = undefined;
+    }
+    return wordBlock(block, links, fill);
+  });
+  const body = logo() + p(run(doc.app), "ReportLabel") + p(run(REPORT_TITLE), "Title") + p(run(REPORT_INTRO)) +
+    wordMetrics(doc.meta, links, "metadata") + blocks.join("\n");
   const section = `<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="${A4_WIDTH}" w:h="${A4_HEIGHT}"/>` +
     `<w:pgMar w:top="850" w:right="${SIDE_MARGIN}" w:bottom="950" w:left="${SIDE_MARGIN}" w:header="400" w:footer="430" w:gutter="0"/></w:sectPr>`;
   const pageNumber = `<w:fldSimple w:instr=" PAGE ">${run("1")}</w:fldSimple>`;
@@ -160,10 +188,12 @@ export function reportDocx(doc: ReportDocument, now: Date): Uint8Array {
     { name: "_rels/.rels", data: relations(relation("rId1", "officeDocument", "word/document.xml")) },
     { name: "word/_rels/document.xml.rels", data: relations(
       relation("rId1", "styles", "styles.xml") + relation("rId2", "footer", "footer1.xml") +
+      relation("rIdLogo", "image", "media/logo.png") +
       [...ids].map(([url, id]) => relation(id, "hyperlink", url, true)).join(""),
     ) },
     { name: "word/document.xml", data: `${XML}<w:document xmlns:w="${WORD}" xmlns:r="${OFFICE_REL}"><w:body>${body}${section}</w:body></w:document>` },
     { name: "word/styles.xml", data: STYLES },
+    { name: "word/media/logo.png", data: logoBytes() },
     { name: "word/footer1.xml", data: `${XML}<w:ftr xmlns:w="${WORD}">${p(run("Security check report  ·  Page ") + pageNumber, "Footer")}</w:ftr>` },
   ], now);
 }

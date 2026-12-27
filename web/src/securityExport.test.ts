@@ -69,6 +69,13 @@ describe("HTML security export", () => {
     expect(html.replace(`<script>${HTML_SCRIPT}</script>`, "")).not.toMatch(/<script|<link|@import|<img|src=/i);
     expect(html).toContain('<details class="problem" id="problem_1" data-sev="4" open>');
     expect(html).toContain("Expand all");
+    // The cover (logo, k9w, scan and summary) is a page of its own.
+    const [cover] = html.split('<section class="sheet">');
+    expect(cover).toContain('<svg class="logo"');
+    expect(cover).toContain("web console for Kubernetes");
+    expect(cover).toContain("Summary</h2>");
+    expect(cover).not.toContain("Not checked</h2>");
+    expect(html).toContain('.problem[data-sev="4"] > summary { background: #FCE4EB;');
     expect(html).toContain('<table class="index">');
   });
 
@@ -141,13 +148,16 @@ describe("Word security export", () => {
   it("packages Word parts, styled headings, a repeating table header and an A4 page footer", () => {
     const parts = unzip(buildSecurityDocx(FAKE_REPORT, FAKE_EXPORT_META));
     expect(Object.keys(parts).sort()).toEqual([
-      "[Content_Types].xml", "_rels/.rels", "word/_rels/document.xml.rels", "word/document.xml", "word/footer1.xml", "word/styles.xml",
+      "[Content_Types].xml", "_rels/.rels", "word/_rels/document.xml.rels", "word/document.xml", "word/footer1.xml", "word/media/logo.png", "word/styles.xml",
     ]);
     const doc = parts["word/document.xml"]!;
     expectReportOrder(doc);
     expect(doc).toContain('<w:pStyle w:val="Heading1"/>');
     expect(doc).toContain('<w:pStyle w:val="Heading2"/>');
     expect(doc).toContain("<w:tblHeader/>");
+    expect(doc).toContain('<a:blip r:embed="rIdLogo"/>');
+    expect(doc).toMatch(/Heading2"\/><w:shd [^>]*w:fill="FCE4EB"\/>/);
+    expect(doc).toMatch(/<w:pageBreakBefore\/><\/w:pPr><w:r><w:t xml:space="preserve">Not checked/);
     expect(doc).toContain('<w:shd w:val="clear"');
     expect(doc).toContain('<w:pStyle w:val="ReportCode"/>');
     expect(doc).toContain('w:pgSz w:w="11906" w:h="16838"');
@@ -178,7 +188,7 @@ describe("Word security export", () => {
     expect(doc).toContain("<w:br/>");
     expect(doc).toContain("A scan is still running");
     expect(doc).toContain("omitted 13 lower-priority findings");
-    for (const xml of Object.values(parts)) expect(xml).not.toMatch(/<script|[\u0001\uD800\uFFFE]/u);
+    for (const [name, xml] of Object.entries(parts)) if (!name.endsWith(".png")) expect(xml).not.toMatch(/<script|[\u0001\uD800\uFFFE]/u);
     expect(parts["word/_rels/document.xml.rels"]).not.toContain("javascript:");
   });
 

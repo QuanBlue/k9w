@@ -2,17 +2,29 @@
 
 import type { SecurityReport } from "./security";
 import { SEVERITIES } from "./security";
-import { documentOf, exportText, REPORT_TITLE, SEVERITY_INK,type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
+import { documentOf, exportText, REPORT_INTRO, REPORT_TITLE, SEVERITY_INK,type Block, type Cell, type ReportDocument, type ReportMeta } from "./securityReport";
 import { reportDocx } from "./securityReportDocx";
+
+/** The k9w mark, the same drawing as the favicon. */
+const LOGO = `<svg class="logo" viewBox="0 0 512 512" role="img" aria-label="k9w"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+const SEVERITY_HEADERS = SEVERITIES.map((s, at) => {
+  const [ink, fill] = SEVERITY_INK[s];
+  return `.problem[data-sev="${SEVERITIES.length - at}"] { border-color: #${ink}55; }
+.problem[data-sev="${SEVERITIES.length - at}"] > summary { background: #${fill}; box-shadow: inset 4px 0 #${ink}; }`;
+}).join("\n");
 
 const HTML_STYLE = `
 :root { color-scheme: light; font: 15px/1.52 system-ui, sans-serif; color: #192b43; background: #eef2f7; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-main { max-width: 62rem; margin: 2rem auto; padding: 2.6rem 3.3rem; background: #fff; border: 1px solid #d7e0eb; border-radius: .65rem; }
+.sheet { max-width: 62rem; margin: 2rem auto; padding: 2.6rem 3.3rem; background: #fff; border: 1px solid #d7e0eb; border-radius: .65rem; }
 header { border-top: 5px solid #235b91; padding-top: 1.1rem; }
+.brand { display: flex; align-items: center; gap: .9rem; margin: 0 0 1rem; }
+.logo { width: 3.6rem; height: 3.6rem; flex: none; }
+.intro { margin: 0 0 1.15rem; color: #425973; }
 h1, h2, h3, h4 { line-height: 1.2; break-after: avoid; }
-.app { margin: 0 0 .35rem; font-size: .87rem; font-weight: 700; color: #235b91; letter-spacing: .02em; }
+.app { margin: 0; font-size: .87rem; font-weight: 700; color: #235b91; letter-spacing: .02em; }
 h1 { margin: 0 0 1.15rem; font-size: 2.55rem; letter-spacing: -.045em; }
 h2 { margin: 1.75rem 0 .6rem; padding-bottom: .36rem; border-bottom: 1px solid #cdd9e7; font-size: 1.5rem; color: #214f7c; }
 h3 { margin: 1.55rem 0 .35rem; font-size: 1.23rem; }
@@ -48,18 +60,22 @@ a { color: #14598d; text-underline-offset: .14em; }
 .problem { scroll-margin-top: 3.5rem; }
 .top { position: fixed; right: 1.2rem; bottom: 1.2rem; padding: .4rem .8rem; font-size: .87rem; font-weight: 700; text-decoration: none; color: #fff; background: #235b91; border-radius: 2rem; box-shadow: 0 2px 8px rgb(25 43 67 / 30%); }
 html { scroll-behavior: smooth; }
-.problem > summary { cursor: pointer; padding: .65rem 0; break-after: avoid; }
+.problem > summary { cursor: pointer; margin: 0 -1rem; padding: .65rem 1rem; border-radius: .35rem; break-after: avoid; }
 .problem > summary h3 { display: inline; margin: 0 0 0 .35rem; }
 .problem > summary .problem-meta { display: inline; margin-left: .8rem; font-size: .87rem; }
+.problem > summary .chip { background: #fff !important; }
+${SEVERITY_HEADERS}
 @media (max-width: 44rem) {
-  main { margin: 0; padding: 1.25rem; border: 0; border-radius: 0; }
+  .sheet { margin: 0; padding: 1.25rem; border: 0; border-radius: 0; }
+  .sheet + .sheet { border-top: .6rem solid #eef2f7; }
   header dl { grid-template-columns: repeat(2, minmax(0,1fr)); }
   th, td { padding: .3rem; }
 }
 @page { size: A4; margin: 15mm; }
 @media print {
   :root { font-size: 10pt; line-height: 1.4; background: #fff; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  main { margin: 0; max-width: none; padding: 0; border: 0; }
+  .sheet { margin: 0; max-width: none; padding: 0; border: 0; }
+  .sheet + .sheet { border: 0; break-before: page; }
   header dd { font-size: .86rem; }
   dl > div { padding-block: .45rem; }
   h2 { margin-top: 1.2rem; }
@@ -71,6 +87,7 @@ html { scroll-behavior: smooth; }
   .new-page { break-before: page; }
   .toolbar, .top { display: none; }
   .problem { border: 0; padding: 0; }
+  .problem > summary { margin: 0; padding-inline: .6rem; }
   p, li { widows: 2; orphans: 2; }
   header, dl { break-inside: avoid; }
 }`;
@@ -201,6 +218,7 @@ function htmlBody(blocks: Block[]): string {
 
 export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): string {
   const doc = documentOf(report, meta, meta.now ?? new Date());
+  const rest = doc.blocks.findIndex((b) => b.kind === "heading" && b.newPage);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -210,8 +228,13 @@ export function buildSecurityHtml(report: SecurityReport, meta: ReportMeta): str
 <style>${HTML_STYLE}</style>
 </head>
 <body><main>
-<header><p class="app">${exportText(doc.app)}</p><h1>${REPORT_TITLE}</h1>${htmlMetrics(doc.meta)}</header>
-${htmlBody(doc.blocks)}
+<section class="sheet cover">
+<header><div class="brand">${LOGO}<p class="app">${exportText(doc.app)}</p></div><h1>${REPORT_TITLE}</h1><p class="intro">${exportText(REPORT_INTRO)}</p>${htmlMetrics(doc.meta)}</header>
+${htmlBody(doc.blocks.slice(0, rest))}
+</section>
+<section class="sheet">
+${htmlBody(doc.blocks.slice(rest))}
+</section>
 <a class="top" href="#top" title="Back to the top">↑ Top</a>
 </main><script>${HTML_SCRIPT}</script></body>
 </html>

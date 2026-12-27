@@ -4,6 +4,7 @@ import { ApiError, type SettingInfo, type SettingsState } from "../api";
 import { MANAGED_SETTINGS_TEXT, presetSettingFocus } from "../adminSettings";
 import type { Binding } from "../keys";
 import { createRouter } from "../router";
+import { setPersonalTimezone } from "../timezone";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
@@ -2232,6 +2233,30 @@ describe("SettingsSection: wording, read-only rows and odd page states", () => {
     expect(textOf(m.root)).toContain("Manual scans only");
     expect(textOf(m.root)).not.toContain("Next scan");
     m.dispose();
+  });
+
+  it("shows an implicit UTC schedule in the personal timezone without editing it, and saves that zone when enabling a schedule", async () => {
+    setPersonalTimezone("Asia/Ho_Chi_Minh");
+    try {
+      const m = await mount([{ ...schedule, value: "0 2 * * *", default: "0 2 * * *" }], securityPage);
+      expect(textOf(m.root)).toContain("Daily at 09:00 (Asia/Ho_Chi_Minh)");
+      expect(findAll(m.root, "input").find((i) => i.props.type === "time")?.props.value).toBe("09:00");
+      expect(m.st().changes()).toEqual([]);
+      m.dispose();
+
+      const off = await mount([{ ...schedule, value: "off", next: undefined }], securityPage);
+      const mode = findAll(off.root, "button").find((b) => b.props.id === "set-in-security-schedule")!;
+      mode.props.onClick({ detail: 1 });
+      findAll(off.root, "li").find((li) => li.props["data-value"] === "weekly")!.props.onClick({ preventDefault: vi.fn() });
+      off.act("settingSave");
+      h.putSettings.mockResolvedValueOnce({ restarting: false });
+      h.getSettings.mockResolvedValueOnce({ settings: [], live: true });
+      await off.st().applySummary();
+      expect(h.putSettings).toHaveBeenLastCalledWith({ "security-schedule": "CRON_TZ=Asia/Ho_Chi_Minh 0 2 * * 1" });
+      off.dispose();
+    } finally {
+      setPersonalTimezone("");
+    }
   });
 
   it("hides the scan section without the feature and allows a Helm-locked row to remove a previous override", async () => {

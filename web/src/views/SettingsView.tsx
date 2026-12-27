@@ -51,7 +51,7 @@ import type { SettingsStore } from "./settingsStore";
 const TITLES: Record<SectionId, string> = { security: "Security", server: "Server", backup: "Backup" };
 
 const GROUPS_ADMIN_ONLY = "Only members of k9w:super-admin can change the group allowlist.";
-const SCAN_SCHEDULE_HELP = "Off keeps manual scans available. Daily and Weekly run at the selected time in the selected timezone. Custom cron uses five fields (minute, hour, day of month, month, day of week) in UTC by default. Add CRON_TZ= followed by an IANA timezone before the fields to use another timezone.";
+const SCAN_SCHEDULE_HELP = "Off keeps manual scans available. Saving a Daily or Weekly edit schedules scans at the selected time in the selected timezone. Existing schedules with no timezone run in UTC and show the local time of their next occurrence. Custom cron uses five fields (minute, hour, day of month, month, day of week) in UTC by default. Add CRON_TZ= followed by an IANA timezone before the fields to use another timezone.";
 const inputId = (key: string) => `set-in-${key}`;
 const rowId = (key: string) => `set-row-${key}`;
 

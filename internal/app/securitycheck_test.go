@@ -111,6 +111,14 @@ func TestSecurityScheduleSettingsApplyAcrossReplicas(t *testing.T) {
 		t.Fatalf("deployment-set schedule row: %v", got)
 	}
 	expect(t, put(lockedRoot, `{"values":{"security-schedule":"30 2 * * *"}}`), 409, "helm_managed")
+
+	helmCron := newClusterEnvWithDeps(t, "", func(d *Deps) {
+		d.SettingsBackend = store.NewMemoryBackend()
+	}, "--security-schedule=30 2 * * MON", "--security")
+	if got := row(adminClient(t, helmCron)); got["value"] != "30 2 * * MON" || got["default"] != got["value"] ||
+		got["deploymentSet"] != true || got["source"] != "helm" || got["next"] == nil {
+		t.Fatalf("deployment-set UTC schedule row: %v", got)
+	}
 }
 
 func TestSecurityCheckAppRoutes(t *testing.T) {

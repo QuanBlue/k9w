@@ -298,7 +298,12 @@ func (s *runtimeSettings) deploymentSet(key string) bool {
 	if !ok {
 		return false
 	}
-	return settings.Value(&s.base, key) != k.Default
+	value := settings.Value(&s.base, key)
+	if key == "security-schedule" {
+		// An explicit UTC prefix on the chart default also leaves it editable.
+		value = strings.TrimPrefix(value, "CRON_TZ=UTC ")
+	}
+	return value != k.Default
 }
 
 func decodeRuntimeDoc(raw []byte) (map[string]string, error) {
